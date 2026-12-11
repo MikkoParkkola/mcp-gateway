@@ -131,6 +131,26 @@ pub(in crate::gateway::router) fn request_check_refusal(
             ));
         }
 
+        // SEP-3415: `events/subscribe`, `events/unsubscribe` and `events/poll`
+        // mirror `params.name`, but only where this gateway serves them. With events
+        // off they are no methods here and keep the answer they had, which is
+        // why they are not in the unconditional table `validate` reads. The
+        // guard is the one the dispatcher's events arm uses.
+        if matches!(
+            method,
+            "events/subscribe" | "events/unsubscribe" | "events/poll"
+        ) && state.meta_mcp.events().is_some()
+            && let Err(mismatch) = crate::protocol::headers::check_mcp_name(
+                header_name,
+                params.and_then(|p| p.get("name")).and_then(Value::as_str),
+            )
+        {
+            return Some((
+                JsonRpcResponse::error(id.cloned(), HEADER_MISMATCH, mismatch.to_string()),
+                StatusCode::BAD_REQUEST,
+            ));
+        }
+
         // A capability the client never declared, then a method this revision
         // removed. Checked before dispatch: a handler that discovers this
         // halfway through has already acted. Refusing removed methods is the

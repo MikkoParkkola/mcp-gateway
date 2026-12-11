@@ -179,7 +179,7 @@ src/gateway/router/direct_guards.rs	after_dispatch	error_response_preserving_sta
 src/gateway/router/direct_guards.rs	refusal	JsonRpcResponse::error	1
 src/gateway/router/direct_guards.rs	refusal	delivery_refusal_error	1
 src/gateway/router/direct_guards.rs	run	Error::json_rpc	1
-src/gateway/router/handlers.rs	meta_mcp_dispatch	JsonRpcResponse::error	6
+src/gateway/router/handlers.rs	meta_mcp_dispatch	JsonRpcResponse::error	5
 src/gateway/router/handlers.rs	meta_mcp_dispatch	build_error_response	3
 src/gateway/router/handlers/dispatch_intake_run.rs	intake	build_error_response_with_data	1
 src/gateway/router/handlers/dispatch_intake_run.rs	intake	build_http_error_response	3
@@ -190,7 +190,6 @@ src/gateway/router/handlers/dispatch_tools_call.rs	tools_call	build_response	1
 src/gateway/router/handlers/dispatch_tools_call/route_stage.rs	authorize_call_targets	error_response_preserving_status	1
 src/gateway/router/handlers/events.rs	answer	JsonRpcResponse::error	1
 src/gateway/router/handlers/events.rs	answer	JsonRpcResponse::error_with_data	1
-src/gateway/router/handlers/request_checks.rs	request_check_refusal	JsonRpcResponse::error	2
 src/gateway/router/handlers/session_end.rs	sse_deprecated_handler	JsonRpcResponse::error_with_data	1
 src/gateway/router/handlers/session_end.rs	sse_deprecated_handler	build_http_response	1
 src/gateway/router/handlers/sse.rs	get_era_refusal	build_http_error_response	1

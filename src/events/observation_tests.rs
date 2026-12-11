@@ -115,7 +115,7 @@ fn a_subscribe_records_the_basis_only_for_a_per_user_backend() {
             .is_none()
     );
     let refused = observe_subscriber(&config, "signed", None).expect_err("no identity");
-    assert_eq!(refused.code, -32012);
+    assert_eq!(refused.code, -32024);
     let observed = observe_subscriber(&config, "signed", Some(&person("p")))
         .expect("observes")
         .expect("per-user");

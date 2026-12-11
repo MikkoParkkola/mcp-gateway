@@ -9,15 +9,16 @@ How `mcp-gateway` commands report results and failures, so scripts can rely on t
 - A JSON document the CLI writes itself, such as an error from `api --json`, carries `schema_version`.
 - `audit show` and `list --json` print a bare JSON array, without `schema_version`.
 - JSON passed through from the gateway, such as an `events dead-letters` answer, keeps the gateway's shape.
-- An error is two lines on stderr: `error: <what went wrong>`, then what to do next. With `api --json` or
-  `dashboard-link --json`, the error is one JSON document instead.
+- An error is two lines on stderr: `error: <what went wrong>`, then what to do next. With `api --json`,
+  `dashboard-link --json` or `auth status --json`, the error is one JSON document instead.
 - A verify command prints its verdict document with `--json` whether the verdict passes or fails; the exit code is 0 for a pass and 1 for a fail.
 - A credential (`MCP_GATEWAY_TOKEN`), a looked-up email or a page token never appears in an error. If the
   report would still show one after redaction, a fixed sentence replaces it, or nothing prints at all.
 
 ## Exit codes
 
-`api`, `dashboard-link`, `events dead-letters`, `audit lookup-email`, `backends update`, `backends revive`,
+`api`, `dashboard-link`, `auth status`, `events dead-letters`, `audit lookup-email`, `backends update`, `backends revive`,
+`cap remote` (`list`, `show`, `create`, `update`, `remove`, `validate`),
 `registry search`, `discovery list`, `discovery adopt`, `config show` and `config reload` exit with these codes, and
 so do `add`, `remove` and `list --available` when they send to a gateway. Every other command exits 0 on success,
 2 when it is called wrong and 1 for any other failure. A check that answers no (`validate` with findings, a failed
@@ -40,11 +41,13 @@ What each code tells a script:
 
 - **1**: something on this machine failed, such as unreadable stdin or output that could not be written.
 - **2**: the command, its arguments, its input or its settings are wrong. Fix them before retrying.
-- **3**: `MCP_GATEWAY_TOKEN` is not set, the gateway refused the credential (401), or the credential lacks
-  permission (403).
+- **3**: no usable credential (`MCP_GATEWAY_TOKEN` is not set and there is no saved login), the saved login is for
+  another gateway, the gateway refused the credential (401), or the credential lacks permission (403), or
+  `auth status` found the gateway does not accept the key.
 - **4**: the gateway does not have what was asked for.
 - **5**: the gateway could not be reached, or its answer to a read was lost on the way. Retrying is safe.
-- **6**: the gateway answered with an error, or with an answer the CLI cannot use.
+- **6**: the gateway answered with an error, or with an answer the CLI cannot use, or `auth status` could not get a
+  verdict.
 - **7**: the command asked before deleting something and the answer was not yes. Nothing was changed. A command
   that would ask runs without a terminal only with `--yes`, and otherwise exits 2.
 - **8**: a change was sent, but whether the gateway applied it is unknown. Check the gateway's state before
@@ -53,16 +56,26 @@ What each code tells a script:
 
 ## Where remote commands send their request
 
-`api`, `audit lookup-email`, `dashboard-link`, `events dead-letters` and `stats` talk to a running gateway. Each
-takes the gateway's base URL from the first of these that is set:
+`api`, `audit lookup-email`, `auth status`, `dashboard-link`, `events dead-letters` and `stats` talk to a running
+gateway. Each takes the gateway's base URL from the first of these that is set:
 
 1. `--gateway URL`.
 2. The `MCP_GATEWAY_URL` environment variable.
 3. A saved login (not yet: until the CLI can sign in, this step is empty).
 4. The address in `--config` (`server.host` and `server.port`), else `http://127.0.0.1:39400` for `stats`.
 
-The old spellings `--url` and `-u` still work on these five commands. The credential is never a flag: it is the
-`MCP_GATEWAY_TOKEN` environment variable.
+The old spellings `--url` and `-u` still work on these six commands.
+
+`api`, `audit lookup-email`, `auth status`, `dashboard-link`, `events dead-letters` and the commands below that
+administer a running gateway send a credential; `stats` sends none. The credential is never a flag. It is the `MCP_GATEWAY_TOKEN`
+environment variable when that is set (an empty value is refused). When it is unset, it is the saved login, which is
+sent only to the origin (scheme, host and port) it was saved for: a command aimed at any other gateway is refused
+before it sends a request. The saved login is used only with a gateway URL whose path, once parsed, is the root (a
+path such as `/prefix/..` normalises to the root and is accepted; the request then goes to the origin), and which has
+no query, fragment, user name or password. A gateway URL holding a user name or password is refused with either
+credential. With `MCP_GATEWAY_TOKEN` set, `dashboard-link`, `events dead-letters`, `audit lookup-email` and `auth
+status` refuse a gateway URL with a query or fragment too, because each appends its route (and the route's own
+query) to the URL; a path prefix such as `https://host/gw` still works.
 
 `backends update`, `backends revive`, `registry search`, `discovery list --source gateway`, `discovery adopt`,
 `config show` and `config reload` administer a running gateway the same way, from steps 1, 2 and 4. Each sends the
@@ -70,6 +83,15 @@ one request the web UI sends, once, so the gateway applies that route's permissi
 written on this machine. If the answer to a change is lost, the command exits 8 and does not retry: check the
 gateway before you send it again. `config show` prints a sanitized snapshot, not gateway.yaml text. `backends
 revive` exits 6, with the gateway's answer on stdout, when the backend's transport was not rebuilt.
+
+`cap remote` edits a running gateway's capabilities the same way, from the same destination steps. `cap remote
+list` and `cap remote show NAME` read them; `show` prints the capability and, on stderr, its revision.
+`cap remote create NAME --file FILE` sends the YAML as a new capability, `cap remote update NAME --file FILE
+--if-match REVISION` replaces it, and `cap remote remove NAME --if-match REVISION` deletes it. `cap remote validate
+NAME --file FILE` checks YAML without saving it. `--file -` reads standard input. Take the revision from the `show`
+you edited, quoted exactly as printed: the command sends it as given and never loads a newer one, so a change
+someone else made in the meantime is refused, not overwritten. Local `cap list` and `cap validate` still read local
+files.
 
 `add`, `remove` and `list --available` work on the local config file, unless `--gateway` or `MCP_GATEWAY_URL`
 names a gateway: then they send the web UI's request to it instead. With a gateway, `add` takes no `-e`,
@@ -81,6 +103,30 @@ command with `--command`, quoted the way the destination gateway's argument pars
 answer; `remove` prints the gateway's JSON answer as sent: nothing for a 204 without a body, and the
 gateway's JSON `note` when it answers 200
 (the file kept comment lines it could not place); `list --available` prints the gateway's library as JSON.
+
+## Checking the key: auth status
+
+`auth status` sends the credential the other remote commands would send to `GET /ui/api/status`, once, and prints
+four lines: where the key came from (`credential: MCP_GATEWAY_TOKEN` or `credential: saved login (default)`), the key
+masked (`key: ****wxyz`, its last 4 characters only when it has at least 16, else `****`), the gateway as resolved,
+with any path prefix, and the verdict with its reason:
+
+- **accepted** (exit 0): the gateway signed this key in. That means signed in, not admin: a key without admin rights
+  is still accepted. A client certificate never signs a caller in, so the verdict is about the key.
+- **rejected** (exit 3): the gateway refused this key (401), or this key lacks permission on this gateway (403).
+- **unchecked**: no verdict. Exit 5 when the gateway could not be reached or closed the connection before answering, or when a success's answer was lost (an
+  answer cut short after an error status keeps that status's verdict and exit); exit 6 when
+  authentication is off on the gateway, when the gateway did not check the key, when its answer has no usable auth
+  facts, or for another answer (`the gateway answered HTTP <number>`, never the gateway's own text; a 404 exits 4 and
+  an answer the gateway marks as possibly applied exits 8, as on every remote command).
+
+The verdict document goes to stdout for exits 0, 3, 5 and 6 (and for the 4 and 8 above), as four lines or, with `--json`, one JSON document with
+`schema_version`, `gateway`, `credential` (`source` and `masked`), `verdict` and `reason` (`null` when
+accepted). Only a refusal before the probe (a bad or
+blank `MCP_GATEWAY_TOKEN`, a refused gateway URL, unreadable TLS files) prints the shared error document instead. If
+the key's text appears in the verdict, stdout is withheld, stderr says `auth status: output withheld because it
+contained the key.` (or nothing, when that sentence holds the key too), and the exit is still the verdict's. When the reader closes stdout early, the exit is still the
+verdict's.
 
 ## Request bodies
 
@@ -105,6 +151,8 @@ Every command is in one class:
 - `JSON_CAPABLE` commands have a JSON form: `--json`, or `--format json`.
 - `JSON_DEFAULT` commands always print JSON:
   stdout is JSON, errors are human text on stderr, and a script reads the exit code.
+- `PASSTHROUGH` commands print the gateway's answer exactly as it was sent, in the route's own form (`cap remote
+  show`: the capability's YAML); errors are human text on stderr.
 - `PENDING_JSON` commands print data with no JSON form yet. None does today; a new one would be listed here.
 - `ACTION` commands change something and print only status.
 - `SCRIPT` commands print a script.
@@ -118,6 +166,7 @@ Every command is in one class:
 | `audit lookup-email` | `JSON_DEFAULT` |
 | `audit show` | `JSON_DEFAULT` |
 | `audit verify` | `JSON_CAPABLE` |
+| `auth status` | `JSON_CAPABLE` |
 | `backends revive` | `JSON_DEFAULT` |
 | `backends update` | `JSON_DEFAULT` |
 | `cap discover` | `JSON_CAPABLE` |
@@ -127,6 +176,12 @@ Every command is in one class:
 | `cap list` | `JSON_CAPABLE` |
 | `cap pin` | `ACTION` |
 | `cap registry-list` | `JSON_CAPABLE` |
+| `cap remote create` | `JSON_DEFAULT` |
+| `cap remote list` | `JSON_DEFAULT` |
+| `cap remote remove` | `JSON_DEFAULT` |
+| `cap remote show` | `PASSTHROUGH` |
+| `cap remote update` | `JSON_DEFAULT` |
+| `cap remote validate` | `JSON_DEFAULT` |
 | `cap search` | `JSON_CAPABLE` |
 | `cap test` | `JSON_CAPABLE` |
 | `cap validate` | `JSON_CAPABLE` |
@@ -181,7 +236,8 @@ Every command is in one class:
 
 ## JSON forms
 
-Every command that prints data has one JSON form. The forms added in 4.0.0 list their top-level keys; each key is
+Every `JSON_CAPABLE` and `JSON_DEFAULT` command has one JSON form; a `PASSTHROUGH` command prints the gateway's
+answer as sent and has none. The forms added in 4.0.0 list their top-level keys; each key is
 always present (`null` or `[]` when there is nothing to say), so a script can read one shape.
 
 | Command | Flag | Shape |
@@ -191,11 +247,17 @@ always present (`null` or `[]` when there is nothing to say), so a script can re
 | `audit show` | (none) | array of log entries |
 | `audit verify` | `--json` | schema_version, ok, hmac_checked, signed_entry_seen, scope, entries_checked, segments_checked, segments_expired, failed_check, failed_at_counter, error, warnings, notes |
 | `audit verify --export` | `--json` | schema_version, valid, reason, rows, truncated, integrity_failed, kid |
+| `auth status` | `--json` | schema_version, gateway, credential, verdict, reason |
 | `backends revive` | (none) | the gateway's answer, passed through |
 | `backends update` | (none) | the gateway's answer, passed through |
 | `cap discover` | `--format json` | the discovered servers |
 | `cap list` | `--json` | schema_version, directory, capabilities |
 | `cap registry-list` | `--json` | schema_version, capabilities |
+| `cap remote create` | (none) | the gateway's answer, passed through |
+| `cap remote list` | (none) | the gateway's answer, passed through |
+| `cap remote remove` | (none) | the gateway's answer, passed through |
+| `cap remote update` | (none) | the gateway's answer, passed through |
+| `cap remote validate` | (none) | the gateway's answer, passed through |
 | `cap search` | `--json` | schema_version, query, capabilities |
 | `cap test` | `--json` | schema_version, capability, arguments, result |
 | `cap validate` | `--json` | schema_version, name, description, provider, auth, warnings |

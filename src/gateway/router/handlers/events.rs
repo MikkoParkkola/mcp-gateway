@@ -6,6 +6,7 @@
 
 use serde_json::Value;
 
+use crate::error::rpc_codes::INTERNAL_ERROR;
 use crate::events::{Caller, EventsHub, LiveBinding, RpcError};
 use crate::gateway::auth::live::CredentialFacts;
 use crate::protocol::{JsonRpcResponse, RequestId};
@@ -192,6 +193,48 @@ pub(super) fn caller(
     }
 }
 
+/// The dispatcher's `events/*` arm: the caller is built from this request's
+/// intake, then `answer` serves it.
+pub(super) async fn serve(
+    state: &super::super::AppState,
+    hub: &std::sync::Arc<EventsHub>,
+    intake: &super::dispatch_intake::Intake<'_>,
+    id: RequestId,
+    invoke_scope: crate::gateway::meta_mcp::InvokeScope<'_>,
+    read_key: Option<String>,
+) -> JsonRpcResponse {
+    let method = intake.method.as_str();
+    // SEP-3415: the client MAY declare the extension. What it
+    // negotiated is recorded; the request is served either way.
+    let negotiated = state
+        .meta_mcp
+        .events_negotiated(&intake.declared_extensions)
+        .contains(crate::protocol::extensions::Extension::Events);
+    tracing::debug!(method = %method, events_negotiated = negotiated, "events request");
+    let session = Some(intake.session_id.as_str());
+    let client = intake.client.as_ref();
+    let credential = match intake.presented.credential(client, state) {
+        Ok(credential) => credential,
+        Err(why) => return JsonRpcResponse::error(Some(id), INTERNAL_ERROR, why),
+    };
+    let auth_on = state.live_config.generation().auth().enabled;
+    let principal = principal(&intake.events_owner, auth_on);
+    let visible = hub
+        .scope_backends()
+        .into_iter()
+        .filter(|b| state.meta_mcp.admits_backend(b, invoke_scope, session))
+        .collect();
+    let caller = caller(
+        client,
+        principal,
+        intake.verified_identity.clone(),
+        read_key,
+        credential,
+        visible,
+    );
+    answer(hub, id, method, intake.params(), &caller).await
+}
+
 /// Answer one `events/*` request.
 pub(super) async fn answer(
     hub: &std::sync::Arc<EventsHub>,
@@ -204,6 +247,7 @@ pub(super) async fn answer(
         "events/list" => hub.list(caller, params),
         "events/subscribe" => hub.subscribe(caller, params).await,
         "events/unsubscribe" => hub.unsubscribe(caller, params).await,
+        "events/poll" => hub.poll(caller, params).await,
         _ => Err(RpcError::method_not_found()),
     };
     match result {
@@ -226,6 +270,11 @@ mod cov_tests;
 #[cfg(test)]
 #[path = "events_clock_tests.rs"]
 mod clock_tests;
+
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "events_serve_tests.rs"]
+mod serve_tests;
 
 #[cfg(tp5)]
 #[cfg(test)]

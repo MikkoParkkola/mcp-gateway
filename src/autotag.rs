@@ -12,20 +12,6 @@
 //! - Zero-allocation fast-path: returns the original string unchanged when no
 //!   keywords are extracted.
 //! - Top-7 keywords, preferring longer (more specific) words, deduplicated.
-//!
-//! # Example
-//!
-//! ```rust
-//! use mcp_gateway::autotag::enrich_description;
-//!
-//! let result = enrich_description("Reads a file from the local filesystem.");
-//! assert!(result.contains("[keywords:"));
-//! assert!(result.contains("file") || result.contains("filesystem") || result.contains("reads"));
-//!
-//! // Already-tagged descriptions are returned unchanged.
-//! let tagged = "A tool. [keywords: file, read]";
-//! assert_eq!(enrich_description(tagged), tagged);
-//! ```
 
 // ============================================================================
 // Public API
@@ -38,23 +24,6 @@
 /// as `[keywords: tag1, tag2, ...]`.
 ///
 /// Returns the original description (owned) when no keywords can be extracted.
-///
-/// # Examples
-///
-/// ```rust
-/// use mcp_gateway::autotag::enrich_description;
-///
-/// // Appends keywords
-/// let result = enrich_description("Fetches weather data for a city.");
-/// assert!(result.contains("[keywords:"));
-///
-/// // Idempotent — already-tagged descriptions pass through unchanged
-/// let tagged = "My tool. [keywords: weather, fetch]";
-/// assert_eq!(enrich_description(tagged), tagged);
-///
-/// // Empty description
-/// assert_eq!(enrich_description(""), "");
-/// ```
 #[must_use]
 pub fn enrich_description(description: &str) -> String {
     if description.contains("[keywords:") {
@@ -350,6 +319,16 @@ mod tests {
     use super::*;
 
     // ── enrich_description ──────────────────────────────────────────────
+
+    #[test]
+    fn enrich_description_tags_a_file_description_and_leaves_empty_alone() {
+        let result = enrich_description("Reads a file from the local filesystem.");
+        assert!(result.contains("[keywords:"));
+        assert!(
+            result.contains("file") || result.contains("filesystem") || result.contains("reads")
+        );
+        assert_eq!(enrich_description(""), "");
+    }
 
     #[test]
     fn enrich_description_appends_keywords_to_plain_description() {

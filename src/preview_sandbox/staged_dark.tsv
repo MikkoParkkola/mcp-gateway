@@ -1,11 +1,9 @@
-# Sources under src/preview_sandbox, plus the preview's two transport files, that still carry expect(dead_code): <path><TAB><the part that wires it up>.
-# The ratchet row in staged_tests.rs keeps this list exact; the sandbox ticket closes when it is empty.
-src/preview_sandbox/control.rs	the macOS fetch step (live on Linux since the helper's handshake)
-src/preview_sandbox/control_msg.rs	the macOS fetch step (live on Linux since the helper's handshake)
-src/preview_sandbox/fetch.rs	the macOS fetch step (live on Linux since the npm fetch)
-src/preview_sandbox/fetch_output.rs	the macOS fetch step (live on Linux since the npm fetch)
-src/preview_sandbox/mod.rs	the preview route (it asks availability before each preview, calls check and then start_preview to start one, and keeps a process a refused start could not reap)
-src/preview_sandbox/install.rs	the macOS fetch step (live on Linux since the uv fetch)
-src/preview_sandbox/proxy.rs	the fetch session (the sandbox fetch part)
-src/transport/handshake.rs	the preview route (the command preview's describe call)
-src/transport/preview_pipe.rs	the preview route (the command preview's describe call)
+# Sources that still carry expect(dead_code): <path><TAB><the part that wires it up>. Covers src/preview_sandbox, and the preview's two transport files if their exemptions return (the ratchet checks them).
+# Which targets and features each applies to is in the expect attributes themselves, which the compiler checks; this list does not restate it.
+src/preview_sandbox/control.rs	the macOS sandbox's fetch phase; per-target conditions: see the expect in the file
+src/preview_sandbox/control_msg.rs	the macOS sandbox's fetch phase; per-target conditions: see the expect in the file
+src/preview_sandbox/fetch.rs	the macOS sandbox's fetch phase; per-target conditions: see the expect in the file
+src/preview_sandbox/fetch_output.rs	the macOS sandbox's fetch phase; per-target conditions: see the expect in the file
+src/preview_sandbox/mod.rs	the web UI's preview route calls availability and start_preview; conditions: see the expects in the file
+src/preview_sandbox/install.rs	the macOS sandbox's fetch phase; per-target conditions: see the expect in the file
+src/preview_sandbox/proxy.rs	a fetch client that sends the proxy header, and the macOS sandbox's fetch phase; conditions: see the expects in the file

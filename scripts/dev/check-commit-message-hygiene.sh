@@ -84,8 +84,26 @@ source "$(dirname "${BASH_SOURCE[0]}")/public-hygiene-patterns.sh"
 ticket_id_cutoff=1793145600 # 2026-10-28T00:00:00Z, in seconds since the epoch
 
 failures=0
-commits="$(git rev-list --no-merges "$range" 2>/dev/null || true)"
-[[ -n "$(git rev-list "$range" 2>/dev/null || true)" ]] || { printf 'Commit message hygiene OK: no commits in %s.\n' "$range"; exit 0; }
+# Commits already reachable from origin/main were judged when they landed there
+# and are published, so no fix can rewrite them; a merge carrying main into a
+# branch brings them into the range. Skip them. With no origin/main ref, every
+# commit in the range is checked. The ref is resolved to one commit here, so
+# both walks below exclude the same history, and a walk that fails stops the
+# check rather than reading as an empty, clean list.
+published=()
+main_oid="$(git rev-parse -q --verify 'refs/remotes/origin/main^{commit}' || true)"
+if [[ -n "$main_oid" ]]; then
+  published=(--not "$main_oid")
+fi
+commits="$(git rev-list --no-merges "$range" ${published[@]+"${published[@]}"})" ||
+  { printf 'commit message hygiene: cannot list the commits in %s\n' "$range" >&2; exit 2; }
+all_commits="$(git rev-list "$range" ${published[@]+"${published[@]}"})" ||
+  { printf 'commit message hygiene: cannot list the commits in %s\n' "$range" >&2; exit 2; }
+if [[ -z "$all_commits" ]]; then
+  any="$(git rev-list -n 1 "$range")" ||
+    { printf 'commit message hygiene: cannot list the commits in %s\n' "$range" >&2; exit 2; }
+  [[ -n "$any" ]] || { printf 'Commit message hygiene OK: no commits in %s.\n' "$range"; exit 0; }
+fi
 
 while IFS= read -r sha; do
   [[ -n "$sha" ]] || continue
@@ -130,9 +148,8 @@ while IFS= read -r sha; do
 done <<<"$commits"
 
 # Private content, tracker ids and reviewing models, in every commit of the
-# range, merges too, and in every line of the message: a trailer or a merge
-# subject leaks as easily as the body.
-all_commits="$(git rev-list "$range" 2>/dev/null || true)"
+# range not already on origin/main, merges too, and in every line of the
+# message: a trailer or a merge subject leaks as easily as the body.
 while IFS= read -r sha; do
   [[ -n "$sha" ]] || continue
   full="$(git log -1 --format='%B' "$sha")"
@@ -174,4 +191,4 @@ if (( failures > 0 )); then
   exit 1
 fi
 
-printf 'Commit message hygiene OK: %d commit(s) in %s.\n' "$(printf '%s\n' "$commits" | wc -l | tr -d ' ')" "$range"
+printf 'Commit message hygiene OK: %d commit(s) in %s.\n' "$(printf '%s\n' "$all_commits" | grep -c . || true)" "$range"

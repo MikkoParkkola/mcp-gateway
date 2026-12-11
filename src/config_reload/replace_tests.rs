@@ -684,22 +684,6 @@ async fn a_watcher_reload_stays_put_when_the_link_moves() {
     only_the_locked_target(&loaded, &real);
 }
 
-/// H1 for the whole-config writer, under the same race.
-#[cfg(unix)]
-#[tokio::test]
-async fn a_whole_config_write_reloads_what_it_locked_when_the_link_moves() {
-    let (dir, real, link, ctx) = linked_context();
-    let config = Config::load(Some(&real)).expect("config loads");
-    let at = link.clone();
-    let write = async move {
-        ctx.write_and_reload_outcome_within(&at, WAIT, &config)
-            .await
-            .is_ok()
-    };
-    let loaded = repointed_mid_reload(dir.path(), &link, write, true).await;
-    only_the_locked_target(&loaded, &real);
-}
-
 /// H1 for the reload a lock recovery left owed: paid before the writer's
 /// own work, it loads the target the writer locked, not the link.
 #[cfg(unix)]

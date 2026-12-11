@@ -329,12 +329,20 @@ pub const REMOVED_IN_2026_07_28: &[&str] = &[
 /// task transition is published on `subscriptions/listen`, and a 2025 peer that
 /// could reach it would be told this gateway speaks a revision it never
 /// negotiated.
+///
+/// The `events/*` methods are listed because SEP-3415 defines the Events
+/// extension for 2026-07-28 and later only; a 2025 peer is answered -32601, as
+/// a server not offering the extension answers it.
 pub const ADDED_IN_2026_07_28: &[&str] = &[
     "subscriptions/listen",
     "tasks/get",
     "tasks/update",
     "tasks/cancel",
     "notifications/tasks",
+    "events/list",
+    "events/subscribe",
+    "events/unsubscribe",
+    "events/poll",
 ];
 
 /// The client capability a method needs, if it needs one.

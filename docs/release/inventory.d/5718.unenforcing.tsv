@@ -1,0 +1,1 @@
+src/transport/http/trace_forward.rs	attempt	1	Builds this attempt's request copy and trace pair from the caller's params; the validation lives in onward_for_attempt, and this decides and refuses nothing

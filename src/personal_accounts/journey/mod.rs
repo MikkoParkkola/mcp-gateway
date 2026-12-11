@@ -124,12 +124,21 @@ pub(crate) enum JourneyReason {
     IssuerMismatch,
     ConfigChanged,
     ScopeMissing,
+    /// Google granted scopes its descriptor does not configure, or one that
+    /// maps to no API scope.
+    ScopeMismatch,
     UnexpectedTokenForm,
     NoRefreshToken,
     AuditUnavailable,
     SupersededGrant,
     JourneyGone,
     StorageUnavailable,
+    /// A Google consent whose ID token was missing, did not verify, or was
+    /// not this sign-in's.
+    IdentityUnverified,
+    /// A Google consent by a different account than the one already
+    /// connected (the stored Google `sub`).
+    AccountMismatch,
 }
 
 /// One sealed journey (design §5.1). Plaintext only inside `journeys.json`.

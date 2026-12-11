@@ -152,3 +152,89 @@ pub(crate) enum ConfigCommand {
         remote: RemoteArgs,
     },
 }
+
+/// `mcp-gateway cap remote ...`: a running gateway's capabilities, edited as
+/// the web UI edits them.
+#[derive(Subcommand, Debug)]
+pub(crate) enum CapRemoteCommand {
+    /// List a running gateway's capabilities
+    #[command(after_help = "Examples:\n  mcp-gateway cap remote list\n")]
+    List {
+        /// Where to send the request.
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Print one capability's YAML and its revision
+    #[command(after_help = "Examples:\n  mcp-gateway cap remote show weather\n")]
+    Show {
+        /// Capability name
+        name: String,
+        /// Where to send the request.
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Create a capability from YAML
+    #[command(
+        after_help = "Examples:\n  mcp-gateway cap remote create weather --file weather.yaml\n"
+    )]
+    Create {
+        /// Capability name
+        name: String,
+        /// Capability YAML to send; `-` reads standard input
+        #[arg(long, value_name = "FILE")]
+        file: String,
+        /// Where to send the request.
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Replace a capability's YAML, against the revision `cap remote show` printed
+    #[command(
+        after_help = "Examples:\n  mcp-gateway cap remote update weather --file weather.yaml --if-match REVISION\n"
+    )]
+    Update {
+        /// Capability name
+        name: String,
+        /// Capability YAML to send; `-` reads standard input
+        #[arg(long, value_name = "FILE")]
+        file: String,
+        /// The revision `cap remote show` printed, unchanged
+        #[arg(long, value_name = "REVISION")]
+        if_match: String,
+        /// Where to send the request.
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Remove a capability, against the revision `cap remote show` printed
+    #[command(
+        after_help = "Examples:\n  mcp-gateway cap remote remove weather --if-match REVISION\n"
+    )]
+    Remove {
+        /// Capability name
+        name: String,
+        /// The revision `cap remote show` printed, unchanged
+        #[arg(long, value_name = "REVISION")]
+        if_match: String,
+        /// Where to send the request.
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Check capability YAML on a running gateway without saving it
+    #[command(
+        after_help = "Examples:\n  mcp-gateway cap remote validate weather --file weather.yaml\n"
+    )]
+    Validate {
+        /// Capability name
+        name: String,
+        /// Capability YAML to send; `-` reads standard input
+        #[arg(long, value_name = "FILE")]
+        file: String,
+        /// Where to send the request.
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+}
+
+/// `cap remote --help`'s examples, one per common read and check.
+pub(super) const CAP_REMOTE_EXAMPLES: &str = "Examples:\n  mcp-gateway cap remote list\n  \
+     mcp-gateway cap remote show weather\n  \
+     mcp-gateway cap remote validate weather --file weather.yaml\n";

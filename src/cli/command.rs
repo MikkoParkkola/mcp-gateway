@@ -18,7 +18,7 @@ use super::subcommands::{
     AuditCommand, CapCommand, KubernetesCommand, ProtocolImportCommand, ProvenanceCommand,
     RankingCommand, TlsCommand, TrustCommand,
 };
-use super::{AccountsCommand, InitProfile, ToolCommand, api, dashboard_link, events};
+use super::{AccountsCommand, InitProfile, ToolCommand, api, auth, dashboard_link, events};
 use crate::cli::output::OutputFormat;
 
 /// The value of an off switch read from a flag or its environment
@@ -605,4 +605,8 @@ pub(crate) enum Command {
         after_help = "Examples:\n  mcp-gateway runtime compile ./sandbox.yaml\n"
     )]
     Runtime(RuntimeCommand),
+
+    /// Check the key this CLI sends against a running gateway
+    #[command(subcommand, after_help = "Examples:\n  mcp-gateway auth status\n")]
+    Auth(auth::AuthCommand),
 }

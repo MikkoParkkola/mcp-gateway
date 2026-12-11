@@ -705,6 +705,46 @@ async fn transport_failure_preserves_send_phase_and_never_replays() {
     }
 }
 
+/// A capability validate saves nothing: a lost answer to its POST is a lost
+/// read, sent once, never "the gateway may have applied this change".
+#[tokio::test]
+async fn a_lost_reply_to_a_capability_validate_is_a_lost_read() {
+    let mut args = args("/ui/api/capabilities/x/validate");
+    args.method = ApiMethod::Post;
+    args.data = Some("-".to_string());
+    let calls = AtomicUsize::new(0);
+    let out = run_api_with(
+        &args,
+        "http://127.0.0.1:1",
+        &LinkTls::default(),
+        credential,
+        || Ok(b"name: x\n".to_vec()),
+        |_| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            async move {
+                Err(AdminCallError {
+                    kind: AdminFailureKind::ResponseLost,
+                    detail: "connection reset".to_owned(),
+                    status: None,
+                    request_id: None,
+                })
+            }
+        },
+    )
+    .await;
+    assert_error(
+        &out,
+        false,
+        5,
+        "Network",
+        "Gateway response was interrupted.",
+        "Repeat the read request.",
+        None,
+        None,
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn output_io_is_local_failure_and_an_ordinary_broken_pipe_succeeds() {
     for json_output in [false, true] {
@@ -715,7 +755,14 @@ fn output_io_is_local_failure_and_an_ordinary_broken_pipe_succeeds() {
             let out = CliOutcome::raw(b"data\n".to_vec(), String::new(), CliExit::Ok);
             let mut stdout = FailedOutput::new(failure);
             let mut stderr = Vec::new();
-            let exit = emit_to(&out, json_output, &[TOKEN], &mut stdout, &mut stderr);
+            let exit = emit_to(
+                &out,
+                json_output,
+                &[TOKEN],
+                PipeClose::ExitOk,
+                &mut stdout,
+                &mut stderr,
+            );
             assert!(
                 stdout.written.is_empty(),
                 "output errors never reach stdout"

@@ -47,6 +47,7 @@ src/gateway/meta_mcp/listing_warm.rs	warm_listing_views	spawn	1	no-refusal-insid
 src/gateway/outbound/audit.rs	submit	spawn	1	no-refusal-inside	audits a tenant_read rejection to the log; the frame is withheld either way
 src/gateway/restart_config_locks.rs	spawn_check	spawn-blocking	1	raised-at-join	the restart checkpoint's read-only config checks; their fault returns through the channel the awaiting checkpoint reads
 src/gateway/restart_config_locks.rs	spawn_lock	spawn-blocking	1	raised-at-join	the restart checkpoint's config-lock wait; the guard or Busy returns through the channel the awaiting checkpoint reads
+src/gateway/router/accounts.rs	revoke_for	spawn	1	outside-calls	the account disconnect (not a tool call): detached so its tombstone and provider revoke finish with the account's callback lock held even if the request is dropped; the handler awaits it and answers its result
 src/gateway/router/handlers/sse.rs	mcp_sse_handler	spawn	1	no-refusal-inside	auto-subscribes a new SSE session to configured backends' notifications
 src/gateway/server/background.rs	poll_export_source	spawn-blocking	1	no-refusal-inside	reads the on-disk transparency log tail for SIEM export
 src/gateway/server/background.rs	spawn_export_task	spawn	1	outside-calls	SIEM evidence-export timer loop
@@ -93,6 +94,9 @@ src/gateway/ui/keys_create.rs	preconditions	spawn-blocking	1	no-refusal-inside	r
 src/gateway/ui/keys_revoke.rs	revoke_key	spawn-blocking	1	no-refusal-inside	reads gateway.yaml off the async workers before a key revoke; a read failure returns as a 503
 src/gateway/ui/mod.rs	config	spawn-blocking	1	no-refusal-inside	web UI config page reads the literal config file for secret references
 src/gateway/ui/preview.rs	preview_backend	spawn	1	outside-calls	web UI backend preview: starts and describes a backend in its own task; not a tool call
+src/gateway/ui/preview_command.rs	run	spawn	1	raised-at-join	the confirmed command preview's run task: the web UI request awaits it and answers its result (a refusal included); past the 30 s deadline the request answers 504 itself and the task finishes teardown on its own; not a tool call
+src/gateway/ui/preview_command.rs	spawn_drain	spawn	1	no-refusal-inside	copies a command preview child's stderr into a sink until the child's end of the pipe closes; it refuses nothing
+src/gateway/ui/preview_command.rs	spawn_reaper	spawn	1	no-refusal-inside	waits for a killed command preview child to be reaped, then drops the preview's Busy guard; it refuses nothing; by design (D4) its wait has no bound, so a reap stuck in uninterruptible sleep holds Busy until a gateway restart
 src/gateway/ui/secret_slots.rs	open_store	spawn-blocking	1	no-refusal-inside	opens the secret store choice and the vault off the async workers for adopt and the backend routes; a keychain that does not answer in time is a 503
 src/gateway/ui/settings_unused.rs	delete_unused_entry	spawn	1	no-refusal-inside	the unused-secret delete from the reload lock on; detached on purpose, so the reload lock and config sidecar it takes outlive a dropped request until the store worker ends; its refusals return as the route's answer
 src/gateway/ui/settings_unused.rs	list_unused	spawn-blocking	1	no-refusal-inside	lists unused secret entries: reads gateway.yaml, env and capability files and the index off the async workers; a read failure returns as the route's 503

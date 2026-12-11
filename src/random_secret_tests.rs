@@ -116,6 +116,7 @@ fn production_sources() -> Vec<(String, String)> {
 const CALLERS: &[(&str, usize)] = &[
     ("src/cli_support/init.rs", 2),
     ("src/config/features/auth.rs", 2),
+    ("src/events/tap.rs", 2),
     ("src/gateway/auth_dashboard.rs", 2),
     ("src/gateway/ui/cli_login/attempts.rs", 2),
     ("src/gateway/ui/keys_create.rs", 2),
@@ -193,7 +194,6 @@ const ID_CALLERS: &[(&str, usize)] = &[
     ("src/capability/executor/cli_run.rs", 1),
     ("src/capability/executor/jsonrpc.rs", 1),
     ("src/capability/executor/mod.rs", 2),
-    ("src/chains/executor.rs", 1),
     ("src/config_persistence_journal_v2_drain.rs", 1),
     ("src/config_reload/grant_audit.rs", 1),
     ("src/events/backend_source.rs", 1),

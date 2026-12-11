@@ -477,7 +477,7 @@ impl EventSource for ScheduleSource {
         let Parts { key, .. } = parts(arguments)?;
         // One reading judges every lease the cap ranks: a clock that fails
         // during the scan would drop a key's earliest row, rank the key past
-        // the cap and answer -32012, which revokes. On a clock before 1970 the
+        // the cap and answer -32024, which revokes. On a clock before 1970 the
         // answer is no verdict at all (MIK-8202).
         let Ok(now) = crate::clock::utc_now() else {
             return Err(RpcError::clock_unreadable());

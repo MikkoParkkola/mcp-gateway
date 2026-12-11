@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Axum request handlers for the MCP gateway.
 
-use crate::error::rpc_codes::{INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
+use crate::error::rpc_codes::{INVALID_PARAMS, METHOD_NOT_FOUND};
 use std::sync::Arc;
 
 use axum::{
@@ -85,16 +85,11 @@ async fn meta_mcp_dispatch(
     let (headers, client, cert_identity) = (&intake.headers, &intake.client, &intake.cert_identity);
     let (oauth_agent_identity, verified_identity) =
         (&intake.oauth_agent_identity, &intake.verified_identity);
-    let (presented, agent_identity, grant_subject) = (
-        &intake.presented,
-        &intake.agent_identity,
-        &intake.grant_subject,
-    );
+    let (agent_identity, grant_subject) = (&intake.agent_identity, &intake.grant_subject);
     let (session_id, chain_nonce) = (&intake.session_id, &intake.chain_nonce);
     let (request, method, external_tool) =
         (&intake.request, &intake.method, intake.external_tool());
-    let (owner, events_owner, header_profile) =
-        (&intake.owner, &intake.events_owner, &intake.header_profile);
+    let (owner, header_profile) = (&intake.owner, &intake.header_profile);
     let (code_mode_url_active, surface_request) =
         (intake.code_mode_url_active, intake.surface_request);
     let (era, is_modern, declared_capabilities) =
@@ -258,39 +253,22 @@ async fn meta_mcp_dispatch(
         }
         // MIK-7630. Answered here, never proxied; with events off the guard
         // fails and the method falls through to `-32601`.
-        "events/list" | "events/subscribe" | "events/unsubscribe"
+        "events/list" | "events/subscribe" | "events/unsubscribe" | "events/poll"
             if state.meta_mcp.events().is_some() =>
-        'events: {
+        {
             let hub = std::sync::Arc::clone(state.meta_mcp.events().expect("guarded above"));
-            let session = Some(session_id.as_str());
-            let credential = match presented.credential(client.as_ref(), &state) {
-                Ok(credential) => credential,
-                Err(why) => break 'events JsonRpcResponse::error(Some(id), INTERNAL_ERROR, why),
-            };
-            let auth_on = state.live_config.generation().auth().enabled;
-            let principal = events::principal(events_owner, auth_on);
-            let visible = hub
-                .scope_backends()
-                .into_iter()
-                .filter(|b| state.meta_mcp.admits_backend(b, invoke_scope, session))
-                .collect();
-            let caller = events::caller(
-                client.as_ref(),
-                principal,
-                verified_identity.clone(),
-                read_key.clone(),
-                credential,
-                visible,
-            );
-            events::answer(&hub, id, method, params, &caller).await
+            // Boxed: an inline future would enlarge this dispatcher's own state.
+            let serve = events::serve(&state, &hub, &intake, id, invoke_scope, read_key.clone());
+            Box::pin(serve).await
         }
         // 2026-07-28 MUST. Deliberately ahead of `initialize`: discovery is what
         // a peer calls when it has no handshake to make.
         "server/discover" => crate::protocol::JsonRpcResponse::success_serialized(
             id,
-            state
-                .meta_mcp
-                .discover_document(state.live_config.running().server.modern_protocol),
+            state.meta_mcp.discover_document_for(
+                state.live_config.running().server.modern_protocol,
+                intake.protocol_revision_owned.as_deref(),
+            ),
         ),
         "initialize" => {
             // Its greeting counts tools per backend: the same managed-grant

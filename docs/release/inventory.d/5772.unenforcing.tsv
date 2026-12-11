@@ -1,0 +1,1 @@
+src/gateway/router/helpers.rs	unframed	1	Marks an already-decided refusal so the SSE re-framer passes it through as plain JSON; body shape only, no allow or deny.

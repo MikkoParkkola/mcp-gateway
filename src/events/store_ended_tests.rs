@@ -10,7 +10,7 @@ use crate::events::outbox::{EndedRow, EndedStamp};
 fn stamp(now: DateTime<Utc>, event_id: &str) -> EndedStamp {
     EndedStamp {
         at: now,
-        code: -32012,
+        code: -32024,
         event_id: event_id.into(),
     }
 }
@@ -89,7 +89,7 @@ fn an_ended_row_leaves_every_live_reader_and_lives_only_under_ended() {
             ended[0].row.incarnation,
             ended[0].ended.code
         ),
-        ("s1", incarnation, -32012)
+        ("s1", incarnation, -32024)
     );
     assert_eq!(ended[0].ended.event_id, "evt_n1");
     assert!(names(store.subs_dir()).is_empty(), "no live file");
@@ -220,7 +220,7 @@ fn a_notice_claims_and_signs_with_its_ended_row() {
         serde_json::from_slice(&claimed.record.body().expect("body")).expect("json");
     assert_eq!(body["name"], "subscription.ended");
     assert_eq!(body["eventId"], "evt_n1");
-    assert_eq!(body["data"]["code"], -32012);
+    assert_eq!(body["data"]["code"], -32024);
     assert_eq!(body["data"]["message"], "Forbidden");
     let mut keys: Vec<&String> = body.as_object().expect("object").keys().collect();
     keys.sort();
@@ -480,4 +480,32 @@ fn a_refused_ended_file_leaves_the_row_live_and_a_retry_ends_it_once() {
     end(&store, "s1", now, "evt_n1");
     assert_eq!(ready_ids(&store, now, &[]), vec!["evt_n1".to_owned()]);
     assert_eq!(names(store.ended_dir()).len(), 1);
+}
+
+/// An ended row's notice carries the code it was stamped with and that code's
+/// label, so a row stamped before the SEP-3415 numbering (`-32011`) is still
+/// `NotFound`, not relabelled `Forbidden`.
+#[test]
+fn an_ended_notice_keeps_its_stored_code_and_that_codes_label() {
+    for (code, label) in [
+        (-32011, "NotFound"),
+        (-32012, "Forbidden"),
+        (-32023, "NotFound"),
+        (-32024, "Forbidden"),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let now = Utc::now();
+        let store = open_with(dir.path(), now, &["s1"]);
+        let stamp = EndedStamp {
+            at: now,
+            code,
+            event_id: "evt_n1".into(),
+        };
+        assert!(store.end_where("s1", stamp, TAIL, |_| true).expect("io"));
+        let ended = store.ended_rows();
+        let body: serde_json::Value =
+            serde_json::from_slice(&ended[0].notice_body()).expect("json");
+        assert_eq!(body["data"]["code"], code, "stored {code}");
+        assert_eq!(body["data"]["message"], label, "stored {code}");
+    }
 }

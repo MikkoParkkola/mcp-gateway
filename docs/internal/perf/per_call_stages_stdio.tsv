@@ -278,7 +278,7 @@ src/gateway/server/stdio_tasks.rs	serve	-	tasks/* methods only, not the tools/ca
 src/gateway/server/stdio_tasks.rs	shutdown	-	task store teardown after EOF
 src/gateway/server/stdio_tasks.rs	stop_on_drop	-	task worker guard taken once per session
 src/gateway/server/stdio_tasks.rs	store_dir	-	task store path resolved once at session start
-src/gateway/server/stdio_tasks.rs	strip_tasks_extension	-	initialize and server/discover answers only
+src/gateway/server/stdio_tasks.rs	strip_extension	-	initialize and server/discover answers only
 src/gateway/server/stdio_tasks.rs	subscriptions	-	task store opened once at session start
 src/gateway/server/stdio_tasks.rs	task_intent	-	on-path, untimed: task-augmented stdio calls only; the timed rows carry no task member
 src/gateway/server/stdio_tasks.rs	undeclared	-	tasks extension checks on tasks/* and task-augmented calls only

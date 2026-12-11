@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! `POST /ui/api/previews` starts a server once, lists
 //! its tools with a read/write class, and stops. These cover the URL arm and
-//! the route's contract; the command arm's sandbox is ADR-027's,
-//! and until it lands a command preview is refused.
+//! the route's contract; the command arm runs in ADR-027's preview sandbox,
+//! and a host without one refuses a command preview with its reason.
 
 use std::sync::{Arc, Mutex};
 
@@ -382,10 +382,12 @@ async fn an_env_secret_is_withheld_and_named() {
     }
 }
 
-/// T12: before the ADR-027 sandbox launcher lands, a command preview is refused,
-/// naming why, and nothing is started.
+/// T12, R37: on a host the preview sandbox refuses (any OS but Linux, and a
+/// Linux test harness, whose binary cannot act as the sandbox helper), a
+/// command preview is refused at describe with its reason: no confirmation,
+/// nothing run. The texts' literals are pinned beside `Refusal`.
 #[tokio::test]
-async fn a_command_preview_is_refused_until_the_sandbox_lands() {
+async fn a_command_preview_is_refused_on_a_host_without_the_sandbox() {
     let (router, _store) = router_with(false).await;
     let marker = std::env::temp_dir().join(format!("u6-never-{}", std::process::id()));
     let command = format!("touch {}", marker.display());
@@ -397,10 +399,39 @@ async fn a_command_preview_is_refused_until_the_sandbox_lands() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert!(
-        body.to_string().to_lowercase().contains("sandbox"),
-        "the refusal names the sandbox: {body}"
+    assert!(body.get("confirm").is_none(), "no confirmation: {body}");
+    let said = body["error"].as_str().unwrap_or_default();
+    #[cfg(not(target_os = "linux"))]
+    assert_eq!(
+        said,
+        mcp_gateway::preview_sandbox::Refusal::Unsupported.to_string()
     );
+    #[cfg(target_os = "linux")]
+    {
+        use mcp_gateway::preview_sandbox::Refusal;
+        // A host refusal with its own reason, or a sandbox step that names
+        // the step: never the closing words alone.
+        let host = [
+            Refusal::AppArmorRestricted,
+            Refusal::UserNamespacesDisabled,
+            Refusal::Container,
+            Refusal::MissingTool("util-linux unshare"),
+        ]
+        .map(|refusal| refusal.to_string());
+        // "the command preview sandbox failed at <step>; <addable>", split
+        // around the empty step.
+        let unnamed = Refusal::Step(String::new()).to_string();
+        let (head, tail) = unnamed.split_once(" ;").expect("a step refusal's shape");
+        let closing = format!(";{tail}");
+        let named_step = said
+            .strip_prefix(head)
+            .and_then(|rest| rest.strip_suffix(closing.as_str()))
+            .is_some_and(|step| !step.trim().is_empty());
+        assert!(
+            host.iter().any(|text| text == said) || named_step,
+            "the refusal carries its reason: {body}"
+        );
+    }
     assert!(!marker.exists(), "the command never ran");
 }
 

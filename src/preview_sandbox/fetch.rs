@@ -5,7 +5,10 @@
 //! package named by a plain registry spec; any other program runs as typed.
 #![cfg_attr(
     not(any(test, target_os = "linux")),
-    expect(dead_code, reason = "only the Linux fetch step drives it so far")
+    expect(
+        dead_code,
+        reason = "the web UI's validator calls plan(); only the Linux fetch step consumes the run arguments"
+    )
 )]
 
 use std::ffi::OsString;

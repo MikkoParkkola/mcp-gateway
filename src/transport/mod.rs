@@ -10,6 +10,9 @@ pub(crate) use http::start_hook;
 mod lender;
 pub(crate) mod notification_sink;
 pub(crate) mod notify_ingress;
+// Also built for unix tests, whose rows drive the pipe directly; the
+// re-exports below are the route's and so webui-only.
+#[cfg(any(feature = "webui", all(test, unix)))]
 mod preview_pipe;
 mod stdio;
 pub(crate) mod submit_mark;
@@ -21,6 +24,9 @@ mod write_claim;
 
 pub(crate) use self::command_split::join_command;
 pub use self::command_split::{split_command, split_command_unix, split_command_windows};
+// The command preview route's transport and opening exchange.
+#[cfg(feature = "webui")]
+pub(crate) use self::handshake::preview_handshake;
 pub use self::http::HttpTransport;
 pub(crate) use self::http::SlotCredential;
 #[cfg(feature = "a2a")]
@@ -32,6 +38,8 @@ pub(crate) use self::http::peer_refusal_for_test;
 #[doc(hidden)]
 pub use self::http::transport_follows_redirect;
 pub(crate) use self::lender::{Lender, LentCredential, Loan, Refusal, SendCheck};
+#[cfg(feature = "webui")]
+pub(crate) use self::preview_pipe::{PipeFailure, PreviewPipe};
 // Only the A2A deferred cancel counts its refusal from outside the lender.
 #[cfg(feature = "a2a")]
 pub(crate) use self::lender::count_refusal;

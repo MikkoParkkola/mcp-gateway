@@ -100,10 +100,7 @@ pub(crate) async fn settle(transport: &dyn Transport) -> Result<()> {
 /// A command preview's opening exchange over `transport`: proposes
 /// `configured`, else the latest revision this gateway speaks, then settles.
 /// Returns the revision agreed.
-#[cfg_attr(
-    not(all(test, unix)),
-    expect(dead_code, reason = "the preview route calls it")
-)]
+#[cfg(any(feature = "webui", all(test, unix)))]
 pub(crate) async fn preview_handshake(
     transport: &dyn Transport,
     configured: Option<&str>,

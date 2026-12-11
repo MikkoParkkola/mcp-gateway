@@ -220,6 +220,7 @@ const CLI_COMMANDS: &[CliCommand] = &[
     ),
     cmd("audit show", NoLocalWrite("reads the local audit log")),
     cmd("audit verify", NoLocalWrite("verifies the local audit log")),
+    cmd("auth status", NoLocalWrite(GATEWAY_READ)),
     cmd("backends revive", gw("POST", routes::UI_BACKEND_REVIVE)),
     cmd("backends update", gw("PATCH", routes::UI_BACKEND)),
     cmd(
@@ -246,6 +247,15 @@ const CLI_COMMANDS: &[CliCommand] = &[
     cmd("cap list", NoLocalWrite(LOCAL_READ)),
     cmd("cap pin", PartB(6, "repins a capability file")),
     cmd("cap registry-list", NoLocalWrite("lists the registry")),
+    cmd("cap remote create", gw("POST", routes::UI_CAPABILITIES)),
+    cmd("cap remote list", NoLocalWrite(GATEWAY_READ)),
+    cmd("cap remote remove", gw("DELETE", routes::UI_CAPABILITY)),
+    cmd("cap remote show", NoLocalWrite(GATEWAY_READ)),
+    cmd("cap remote update", gw("PUT", routes::UI_CAPABILITY)),
+    cmd(
+        "cap remote validate",
+        NoLocalWrite("validates on the gateway; writes nothing"),
+    ),
     cmd("cap search", NoLocalWrite("searches the registry")),
     cmd("cap test", NoLocalWrite("runs one capability")),
     cmd("cap validate", NoLocalWrite(LOCAL_READ)),

@@ -3,7 +3,7 @@
 //! Every leaf command's output class (design D7), and the remote leaves on the shared error shape.
 //!
 //! Two families of named lists each partition the leaf commands, keyed by the full command path as
-//! typed. The output classes: `JSON_CAPABLE`, `JSON_DEFAULT`, `PENDING_JSON` (empty; a new data command without a JSON form goes there), `ACTION`, `SCRIPT`. The safety lists: `CONFIRMS`, `PREVIEWS`, `CONFIRMS_AND_PREVIEWS`, `NEITHER`. `REMOTE_ON_SHARED_ERRORS` is a plain list, not a family: the local-errors behaviour table
+//! typed. The output classes: `JSON_CAPABLE`, `JSON_DEFAULT`, `PASSTHROUGH` (the gateway's body as sent), `PENDING_JSON` (empty; a new data command without a JSON form goes there), `ACTION`, `SCRIPT`. The safety lists: `CONFIRMS`, `PREVIEWS`, `CONFIRMS_AND_PREVIEWS`, `NEITHER`. `REMOTE_ON_SHARED_ERRORS` is a plain list, not a family: the local-errors behaviour table
 //! (tests/cli_local_errors.rs) checks every other leaf. A row walks the real clap
 //! tree and fails on a leaf missing from a family, a leaf in two lists of one family, a list naming no command, or a
 //! class its arguments contradict, so a new command cannot ship off the output contract unnoticed.
@@ -12,6 +12,7 @@
 pub(crate) const JSON_CAPABLE: &[&str] = &[
     "api",
     "audit verify",
+    "auth status",
     "cap discover",
     "cap list",
     "cap registry-list",
@@ -52,6 +53,11 @@ pub(crate) const JSON_DEFAULT: &[&str] = &[
     "audit show",
     "backends revive",
     "backends update",
+    "cap remote create",
+    "cap remote list",
+    "cap remote remove",
+    "cap remote update",
+    "cap remote validate",
     "config reload",
     "config show",
     "discovery adopt",
@@ -62,6 +68,10 @@ pub(crate) const JSON_DEFAULT: &[&str] = &[
     #[cfg(feature = "runtime-substrate")]
     "runtime compile",
 ];
+/// Leaves whose stdout is the gateway's response body exactly as sent, in
+/// whatever form the route answers (`cap remote show`: the capability's YAML);
+/// errors are human text on stderr as for every leaf.
+pub(crate) const PASSTHROUGH: &[&str] = &["cap remote show"];
 /// Leaves that print data with no JSON form yet: none, since every data command has one (`MIK-9764.JSONF.2`).
 pub(crate) const PENDING_JSON: &[&str] = &[];
 /// Leaves that act and print status only.
@@ -92,8 +102,15 @@ pub(crate) const SCRIPT: &[&str] = &["tool completions"];
 pub(crate) const REMOTE_ON_SHARED_ERRORS: &[&str] = &[
     "api",
     "audit lookup-email",
+    "auth status",
     "backends revive",
     "backends update",
+    "cap remote create",
+    "cap remote list",
+    "cap remote remove",
+    "cap remote show",
+    "cap remote update",
+    "cap remote validate",
     "config reload",
     "config show",
     "dashboard-link",
@@ -132,6 +149,7 @@ pub(crate) const NEITHER: &[&str] = &[
     "audit lookup-email",
     "audit show",
     "audit verify",
+    "auth status",
     "backends revive",
     "backends update",
     "cap import",
@@ -139,6 +157,12 @@ pub(crate) const NEITHER: &[&str] = &[
     "cap list",
     "cap pin",
     "cap registry-list",
+    "cap remote create",
+    "cap remote list",
+    "cap remote remove",
+    "cap remote show",
+    "cap remote update",
+    "cap remote validate",
     "cap search",
     "cap test",
     "cap validate",
@@ -201,6 +225,7 @@ pub(crate) fn families() -> [Family<'static>; 2] {
             lists: &[
                 ("JSON_CAPABLE", JSON_CAPABLE),
                 ("JSON_DEFAULT", JSON_DEFAULT),
+                ("PASSTHROUGH", PASSTHROUGH),
                 ("PENDING_JSON", PENDING_JSON),
                 ("ACTION", ACTION),
                 ("SCRIPT", SCRIPT),
@@ -249,8 +274,9 @@ pub(crate) fn leaf_paths(root: &clap::Command) -> Vec<(String, clap::Command)> {
 
 /// Every defect of `families` against `root`'s leaves, sorted; `Ok` when there is none. A family's lists must
 /// partition the leaves; a class must match its leaf's arguments: `JSON_CAPABLE` needs a `json` flag or a `format`
-/// accepting `json` (a free-text `format` only when `format_run_proven` names the leaf), and `PENDING_JSON` and
-/// `JSON_DEFAULT` must have neither; and a safety list must match its leaf's `yes` and `dry_run` arguments (`CONFIRMS`
+/// accepting `json` (a free-text `format` only when `format_run_proven` names the leaf), and `PENDING_JSON`,
+/// `JSON_DEFAULT` and `PASSTHROUGH` must have neither; and a safety list must match its leaf's `yes` and `dry_run`
+/// arguments (`CONFIRMS`
 /// has `yes` and no `dry_run`, `PREVIEWS` the reverse, `CONFIRMS_AND_PREVIEWS` both, `NEITHER` neither).
 pub(crate) fn check(
     root: &clap::Command,
@@ -337,7 +363,7 @@ pub(crate) fn check(
                             }
                         }
                     },
-                    "PENDING_JSON" | "JSON_DEFAULT" => {
+                    "PENDING_JSON" | "JSON_DEFAULT" | "PASSTHROUGH" => {
                         if json {
                             defects.push(format!("{list}: {path} has a json argument"));
                         }
@@ -367,3 +393,8 @@ mod tests;
 #[cfg(test)]
 #[path = "raw_exit_scan_tests.rs"]
 mod raw_exit_scan_tests;
+
+#[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+#[path = "passthrough_class_tests.rs"]
+mod passthrough_class_tests;
