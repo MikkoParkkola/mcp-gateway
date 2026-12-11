@@ -166,6 +166,48 @@ struct IdTokenClaims {
     groups: Option<Vec<String>>,
 }
 
+/// Turn the claims of a token whose signature, expiry and audience already
+/// passed into the identity the gateway authorizes with: the provider's
+/// `allowed_domains` membership check, then the identity itself. Every claim
+/// that can decide authorization is read here, once, so tests can drive it
+/// with plain claims instead of signed tokens.
+fn identity_from_claims(
+    provider: &KeyServerProviderConfig,
+    claims: IdTokenClaims,
+) -> Result<VerifiedIdentity, OidcError> {
+    // Domain allowlist check
+    if !provider.allowed_domains.is_empty() {
+        let email = claims.email.as_deref().unwrap_or("");
+        let domain = email.split('@').next_back().unwrap_or("");
+        if !provider.allowed_domains.iter().any(|d| d == domain) {
+            return Err(OidcError::DomainNotAllowed(domain.to_string()));
+        }
+    }
+
+    Ok(VerifiedIdentity {
+        subject: claims.sub,
+        email: claims.email.unwrap_or_default(),
+        name: claims.name,
+        groups: claims.groups.unwrap_or_default(),
+        issuer: claims.iss,
+    })
+}
+
+/// [`identity_from_claims`] over a JSON claims object, for tests elsewhere in
+/// the crate (`IdTokenClaims` stays private).
+///
+/// # Panics
+///
+/// When `claims` is not a valid claims object (a broken test fixture).
+#[cfg(test)]
+pub(crate) fn identity_from_claims_json(
+    provider: &KeyServerProviderConfig,
+    claims: serde_json::Value,
+) -> Result<VerifiedIdentity, OidcError> {
+    let claims: IdTokenClaims = serde_json::from_value(claims).expect("fixture claims");
+    identity_from_claims(provider, claims)
+}
+
 /// Cached JWKS entry.
 struct CachedJwks {
     keys: JwkSet,
@@ -434,22 +476,7 @@ impl OidcVerifier {
             check_audience(&claims.aud, &provider.audiences)?;
         }
 
-        // Domain allowlist check
-        if !provider.allowed_domains.is_empty() {
-            let email = claims.email.as_deref().unwrap_or("");
-            let domain = email.split('@').next_back().unwrap_or("");
-            if !provider.allowed_domains.iter().any(|d| d == domain) {
-                return Err(OidcError::DomainNotAllowed(domain.to_string()));
-            }
-        }
-
-        Ok(VerifiedIdentity {
-            subject: claims.sub,
-            email: claims.email.unwrap_or_default(),
-            name: claims.name,
-            groups: claims.groups.unwrap_or_default(),
-            issuer: claims.iss,
-        })
+        identity_from_claims(provider, claims)
     }
 
     /// Find a decoding key by `kid`, refreshing the JWKS cache if not found.

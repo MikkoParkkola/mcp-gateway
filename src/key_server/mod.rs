@@ -37,6 +37,9 @@ pub mod oidc;
 pub mod policy;
 pub mod store;
 
+#[cfg(test)]
+mod email_trust_tests;
+
 use std::sync::Arc;
 
 use tracing::debug;
