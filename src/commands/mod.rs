@@ -68,7 +68,7 @@ pub use api::run_api_command;
 pub use audit::run_audit_command;
 #[cfg(feature = "webui")]
 pub use audit_lookup::run_audit_lookup_command;
-pub use cap::run_cap_command;
+pub(crate) use cap::run_cap_command;
 #[cfg(feature = "config-export")]
 pub use config_export::run_config_export;
 #[cfg(feature = "webui")]
@@ -686,6 +686,10 @@ mod dashboard_link_tls_tests;
 #[cfg(all(test, feature = "webui"))]
 #[path = "remote_admin_tests.rs"]
 mod remote_admin_tests;
+#[cfg(tp2)]
+#[cfg(all(test, feature = "webui"))]
+#[path = "remote_cap_tests.rs"]
+mod remote_cap_tests;
 #[cfg(tp2)]
 #[cfg(all(test, feature = "webui"))]
 #[path = "remote_exit_tests.rs"]

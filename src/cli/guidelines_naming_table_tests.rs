@@ -4,6 +4,8 @@
 
 use super::*;
 
+#[path = "guidelines_naming_cap_remote.rs"]
+mod cap_remote;
 #[path = "guidelines_naming_rows.rs"]
 mod rows;
 
