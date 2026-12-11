@@ -1,0 +1,4 @@
+src/personal_accounts/journey/grant.rs	names_another_account	1	critical	a,d	names_another_account	Refuses a consent commit verified as a different Google account than the one the account's live grant stores; a store that cannot say what the account holds refuses as storage unavailable.
+src/personal_accounts/provider/consent_identity.rs	judge	1	critical	b	judge	Verifies a Google consent ID token against keys fetched through ProviderHttp (issuer, sole audience, azp, subject, nonce); anything missing or failing proves no account, so nothing is saved.
+src/personal_accounts/provider/consent_identity.rs	nonce_for	1	standard	borderline	nonce_for	Derives the per-sign-in OIDC nonce from the sealed PKCE verifier; the ID-token check compares against it.
+src/personal_accounts/provider/consent_identity.rs	jwks_uri_of	1	standard	borderline	jwks_uri_of	Pins the ID-token key URL from the accepted discovery document, https only; without it every Google consent is refused.

@@ -207,6 +207,8 @@ impl std::fmt::Debug for IdTokenClaims {
             .field("email_verified", &self.email_verified)
             .field("name", &shown(self.name.is_some()))
             .field("groups", &shown(self.groups.is_some()))
+            .field("nonce", &shown(self.nonce.is_some()))
+            .field("azp", &shown(self.azp.is_some()))
             .finish()
     }
 }

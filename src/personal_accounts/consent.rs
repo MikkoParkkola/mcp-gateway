@@ -90,35 +90,22 @@ pub(super) fn commit_if_unchanged_locked(
     record: &GrantRecord,
     provenance: Option<&str>,
 ) -> Result<GuardedCommit, AccountError> {
-    if let Some(cause) = fenced_locked(config, slot.as_ref(), digest, account, expected)? {
+    let current = {
+        let held = slot.as_ref().ok_or(AccountError::StorageUnavailable)?;
+        super::storage::lookup(config, held, digest, account)?
+    };
+    let captured = ConsentExpectation::captured(&current);
+    if captured != *expected {
+        // Nothing written, nothing removed: the journey lost a race it was
+        // meant to lose, and the winner keeps the account.
+        let cause = match captured {
+            ConsentExpectation::Revoked(_) => FenceCause::Disconnected,
+            _ => FenceCause::Changed,
+        };
         return Ok(GuardedCommit::Fenced(cause));
     }
     super::storage::commit::commit_grant(config, slot, account, record, provenance)?;
     Ok(GuardedCommit::Committed)
-}
-
-/// The compare half of [`commit_if_unchanged_locked`]: why the account moved
-/// away from `expected`, or `None` when it still matches and a commit may
-/// publish. Reads only; the caller holds the authority lock.
-pub(super) fn fenced_locked(
-    config: &StoreConfig,
-    held: Option<&Authority>,
-    digest: &str,
-    account: &AccountKey,
-    expected: &ConsentExpectation,
-) -> Result<Option<FenceCause>, AccountError> {
-    let held = held.ok_or(AccountError::StorageUnavailable)?;
-    let captured =
-        ConsentExpectation::captured(&super::storage::lookup(config, held, digest, account)?);
-    if captured == *expected {
-        return Ok(None);
-    }
-    // A lost race, lost on purpose: nothing is written or removed, and the
-    // grant that won keeps the account.
-    Ok(Some(match captured {
-        ConsentExpectation::Revoked(_) => FenceCause::Disconnected,
-        _ => FenceCause::Changed,
-    }))
 }
 
 /// Test-only observation of the REAL authority lock.

@@ -11,9 +11,8 @@ use super::{
     AccountKey, DigestKind, JourneyError, JourneyLimits, JourneyRecord, JourneyStatus,
     digests_equal,
 };
-use crate::personal_accounts::consent::{FenceCause, fenced_locked};
+use crate::personal_accounts::consent::{FenceCause, GuardedCommit, commit_if_unchanged_locked};
 use crate::personal_accounts::service::ConsentExpectation;
-use crate::personal_accounts::storage::commit::commit_grant;
 use crate::personal_accounts::storage::{lookup, retained_record};
 use crate::personal_accounts::{
     AccountError, AccountLookup, Authority, GrantRecord, PersonalAccountStore, StoreConfig,
@@ -132,24 +131,9 @@ fn settle(
             return Err(error);
         }
     }
-    match fenced_locked(config, authority.as_ref(), &grant.digest, account, expected) {
-        Ok(None) => {}
-        Ok(Some(cause)) => {
-            journey.terminate(
-                JourneyStatus::Failed,
-                Some(JourneyReason::SupersededGrant),
-                now,
-            );
-            return Ok(JourneyCommit::Fenced(cause));
-        }
-        Err(error) => {
-            let reason = Some(JourneyReason::StorageUnavailable);
-            journey.terminate(JourneyStatus::Failed, reason, now);
-            return Err(error);
-        }
-    }
-    // The reads above may have stalled: the deadline is judged again, on a
-    // fresh reading, with nothing left between it and the publish.
+    // The account read above may have stalled: the deadline is judged again,
+    // on a fresh reading. Only the guarded commit's own compare read remains
+    // between this reading and the publish.
     let Some(at) = clock() else {
         let reason = Some(JourneyReason::StorageUnavailable);
         journey.terminate(JourneyStatus::Failed, reason, now);
@@ -159,11 +143,17 @@ fn settle(
         journey.terminate(JourneyStatus::Expired, Some(JourneyReason::Expired), at);
         return Ok(JourneyCommit::JourneyGone);
     }
-    match commit_grant(config, authority, account, record, None) {
-        Ok(_) => {
+    let digest = &grant.digest;
+    match commit_if_unchanged_locked(config, authority, digest, account, expected, record, None) {
+        Ok(GuardedCommit::Committed) => {
             tx.stale_on_write_failure = true;
             journey.terminate(JourneyStatus::Connected, None, at);
             Ok(JourneyCommit::Committed)
+        }
+        Ok(GuardedCommit::Fenced(cause)) => {
+            let reason = Some(JourneyReason::SupersededGrant);
+            journey.terminate(JourneyStatus::Failed, reason, at);
+            Ok(JourneyCommit::Fenced(cause))
         }
         Err(error) => {
             let reason = Some(JourneyReason::StorageUnavailable);

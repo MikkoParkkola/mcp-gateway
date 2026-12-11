@@ -253,6 +253,21 @@ fn invalid_grant(descriptor: &AccountDescriptor, tokens: &TokenRefresh) -> Optio
     }
 }
 
+/// Step 9 with the identity judged first: the Google account the grant may
+/// name (`None` when none was asked for), or why nothing may be saved.
+fn admissible(
+    descriptor: &AccountDescriptor,
+    tokens: &TokenRefresh,
+    identity: ConsentIdentity,
+) -> Result<Option<String>, JourneyReason> {
+    let subject = match identity {
+        ConsentIdentity::NotRequired => None,
+        ConsentIdentity::Verified(sub) => Some(sub),
+        ConsentIdentity::Unverified => return Err(JourneyReason::IdentityUnverified),
+    };
+    invalid_grant(descriptor, tokens).map_or(Ok(subject), Err)
+}
+
 /// The owner's key and the first-generation grant (step 11), naming the
 /// verified Google `subject` when there is one. `None` when the
 /// descriptor cannot name the key or the grant, which the commit could not
@@ -476,18 +491,12 @@ where
         if after.is_err() {
             return Ok(abort(JourneyReason::ProviderUnavailable, Mark::Record).await);
         }
-        // Google must say which account consented, or nothing is saved. Judged
-        // first, so an unproven account is what the page names.
-        let subject = match identity {
-            ConsentIdentity::NotRequired => None,
-            ConsentIdentity::Verified(sub) => Some(sub),
-            ConsentIdentity::Unverified => {
-                return Ok(abort(JourneyReason::IdentityUnverified, Mark::Record).await);
-            }
+        // Google must say which account consented, and the grant must have a
+        // shape this account can store; otherwise nothing is saved.
+        let subject = match admissible(descriptor, &tokens, identity) {
+            Ok(subject) => subject,
+            Err(reason) => return Ok(abort(reason, Mark::Record).await),
         };
-        if let Some(reason) = invalid_grant(descriptor, &tokens) {
-            return Ok(abort(reason, Mark::Record).await);
-        }
         let audit = |action, reason| {
             crate::identity_propagation::audit_identity_propagation(
                 request.audit.as_ref(),

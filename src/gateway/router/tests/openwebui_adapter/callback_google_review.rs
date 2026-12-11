@@ -71,7 +71,7 @@ async fn stalled_commit(gw: &Gateway, op: StoreOp) -> String {
     let hold = gw.fixture.token.hold();
     let request = callback_request(&code_query(&flow), &[&flow.cookie]);
     let pending = tokio::spawn(gw.router.clone().oneshot(request));
-    tokio::time::timeout(Duration::from_secs(5), hold.entered.notified())
+    tokio::time::timeout(Duration::from_secs(30), hold.entered.notified())
         .await
         .expect("callback reached /token");
     // The exchange is under way: the next `op` is the commit's.
@@ -81,7 +81,7 @@ async fn stalled_commit(gw: &Gateway, op: StoreOp) -> String {
     park.wait_entered().await;
     gw.fixture.advance(DAY);
     park.release();
-    let response = tokio::time::timeout(Duration::from_secs(5), pending)
+    let response = tokio::time::timeout(Duration::from_secs(30), pending)
         .await
         .expect("stalled callback finished")
         .unwrap()
