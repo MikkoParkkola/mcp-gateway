@@ -667,6 +667,24 @@ async fn the_gateway_line_shows_the_parsed_url() {
     finish();
 }
 
+/// Delta finding 1: the gateway line names the prefix the probe used, read from the request the gateway received,
+/// for a trailing slash, a doubled slash, a dot segment and a parent segment in `--gateway`.
+#[tokio::test]
+async fn the_gateway_line_is_the_prefix_probed() {
+    for tail in ["/gw/", "/gw//", "/a/./b", "/a/b/..", "/a/b/../", "/a/%2e/b"] {
+        let gw = gateway(json(200, SIGNED_IN)).await;
+        let out = probe(&format!("{}{tail}", gw.base)).await;
+        let received = gw.requests().first().map(|seen| seen.path.clone()).unwrap_or_default();
+        let prefix = received.strip_suffix("/ui/api/status").unwrap_or("<not the status route>");
+        check!(
+            printed(&out).contains(&format!("gateway: {}{prefix}\n", gw.base)),
+            "{tail}: probed {received:?}, printed {:?}",
+            printed(&out)
+        );
+    }
+    finish();
+}
+
 /// A redirect is never followed, even to a destination that would answer: the 307 itself is the answer, unchecked.
 #[tokio::test]
 async fn a_redirect_is_an_answer_not_a_hop() {

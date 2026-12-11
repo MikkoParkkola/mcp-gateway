@@ -650,3 +650,37 @@ fn printed_verdict_keeps_what_it_is_given() {
     );
     assert_eq!(Printed::verdict(0, String::new(), String::new()).exit, 0);
 }
+
+/// The percent decoder behind `probed`: two hex digits become their byte, percent-encoded UTF-8 decodes to its
+/// character, and a malformed or cut-off escape stays as typed; nothing panics.
+#[cfg(feature = "webui")]
+#[test]
+fn the_percent_decoder_keeps_what_it_cannot_decode() {
+    let cases: [(&[u8], &[u8]); 7] = [
+        (b"a%20b", b"a b"),
+        (b"%C3%A9t%c3%a9", "été".as_bytes()),
+        (b"%zz", b"%zz"),
+        (b"%4", b"%4"),
+        (b"end%", b"end%"),
+        (b"%%41", b"%A"),
+        (b"", b""),
+    ];
+    for (input, want) in cases {
+        assert_eq!(percent_decoded(input), want, "{:?}", String::from_utf8_lossy(input));
+    }
+    // A key spelled as percent-encoded UTF-8 in the output is the key all the same.
+    let out = CliOutcome::probed(
+        b"gateway: https://h/%C3%A9t%C3%A9\n".to_vec(),
+        CliExit::Gateway,
+        false,
+        &["été"],
+    );
+    assert_eq!(
+        (out.exit(), out.stdout(), out.stderr()),
+        (
+            CliExit::Gateway,
+            &b""[..],
+            "auth status: output withheld because it contained the key.\n"
+        )
+    );
+}
