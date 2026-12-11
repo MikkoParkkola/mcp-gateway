@@ -671,7 +671,7 @@ async fn the_gateway_line_shows_the_parsed_url() {
 /// for a trailing slash, a doubled slash, a dot segment and a parent segment in `--gateway`.
 #[tokio::test]
 async fn the_gateway_line_is_the_prefix_probed() {
-    for tail in ["/gw/", "/gw//", "/a/./b", "/a/b/..", "/a/b/../", "/a/%2e/b"] {
+    for tail in ["/gw/", "/gw//", "/a/./b", "/a/b/..", "/a/b/../", "/a/%2e/b", "/a//b/.."] {
         let gw = gateway(json(200, SIGNED_IN)).await;
         let out = probe(&format!("{}{tail}", gw.base)).await;
         let received = gw.requests().first().map(|seen| seen.path.clone()).unwrap_or_default();
