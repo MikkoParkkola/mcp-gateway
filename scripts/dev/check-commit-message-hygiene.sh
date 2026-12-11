@@ -99,7 +99,11 @@ commits="$(git rev-list --no-merges "$range" ${published[@]+"${published[@]}"})"
   { printf 'commit message hygiene: cannot list the commits in %s\n' "$range" >&2; exit 2; }
 all_commits="$(git rev-list "$range" ${published[@]+"${published[@]}"})" ||
   { printf 'commit message hygiene: cannot list the commits in %s\n' "$range" >&2; exit 2; }
-[[ -n "$(git rev-list "$range" 2>/dev/null || true)" ]] || { printf 'Commit message hygiene OK: no commits in %s.\n' "$range"; exit 0; }
+if [[ -z "$all_commits" ]]; then
+  any="$(git rev-list -n 1 "$range")" ||
+    { printf 'commit message hygiene: cannot list the commits in %s\n' "$range" >&2; exit 2; }
+  [[ -n "$any" ]] || { printf 'Commit message hygiene OK: no commits in %s.\n' "$range"; exit 0; }
+fi
 
 while IFS= read -r sha; do
   [[ -n "$sha" ]] || continue
