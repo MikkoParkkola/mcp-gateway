@@ -17,8 +17,9 @@ use async_stream::stream;
 /// producer of the decorated result to drift from the first. `MIK-7272.SUB.2b`.
 /// Marks a gateway-authored refusal that must reach the client exactly as the
 /// auth layer's would, whatever `Accept` offered: it is not framed as an event.
-/// The `/mcp` request checks' refusals carry it too (`helpers::unframed`): a
-/// request refused before the dispatch gets one plain JSON-RPC error.
+/// The `/mcp` protocol-check and malformed-metadata refusals carry it too
+/// (`helpers::unframed`), so each reaches the client as one plain JSON-RPC
+/// error; the hardened legacy 403 does not, and stays framed.
 #[derive(Clone, Copy)]
 pub(crate) struct Unframed;
 

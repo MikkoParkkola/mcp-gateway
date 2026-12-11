@@ -90,13 +90,47 @@ fn mirrors<'a>(method: &'a str, name: Option<&'a str>) -> Vec<(&'a str, &'a str)
     headers
 }
 
+/// Modern request metadata complete but for `clientCapabilities`.
+fn meta_missing_capabilities() -> Value {
+    let mut meta = modern_meta();
+    meta.as_object_mut()
+        .expect("the metadata is an object")
+        .remove("io.modelcontextprotocol/clientCapabilities");
+    meta
+}
+
+/// The refusal names `clientCapabilities`, and only that, as the omission.
+fn assert_names_missing_capabilities((_, _, body): &(StatusCode, String, String)) {
+    let rpc: Value = serde_json::from_str(body).expect("the body is one JSON document");
+    assert_eq!(
+        rpc["error"]["message"],
+        "missing required request metadata: io.modelcontextprotocol/clientCapabilities",
+        "{body}"
+    );
+}
+
+/// The body is exactly one complete SSE event, blank-line terminated; returns
+/// the JSON-RPC message it carries.
+fn framed_event((_, content_type, body): &(StatusCode, String, String)) -> Value {
+    assert!(
+        content_type.starts_with("text/event-stream"),
+        "{content_type} {body}"
+    );
+    let data = body
+        .strip_prefix("event: message\ndata: ")
+        .and_then(|rest| rest.strip_suffix("\n\n"))
+        .expect("one complete framed event");
+    serde_json::from_str(data).expect("the event carries one JSON document")
+}
+
 /// Row 1: modern metadata missing `clientCapabilities` → 400 / -32602.
 #[tokio::test]
 async fn missing_request_metadata_is_plain_json() {
     let fx = fixture(Answer::Ok, |_| {}).await;
-    let params = json!({ "_meta": { "io.modelcontextprotocol/protocolVersion": REVISION } });
+    let params = json!({ "_meta": meta_missing_capabilities() });
     let answer = post(&fx, "tools/list", params, &mirrors("tools/list", None)).await;
     assert_plain_refusal(&answer, StatusCode::BAD_REQUEST, -32602);
+    assert_names_missing_capabilities(&answer);
 }
 
 /// Row 2: `tools/call` whose `Mcp-Name` disagrees with `params.name` → 400 /
@@ -148,7 +182,7 @@ async fn an_error_after_dispatch_stays_framed() {
     let fx = fixture(Answer::Ok, |_| {}).await;
     let name = "no_such_tool";
     let params = json!({ "name": name, "arguments": {}, "_meta": modern_meta() });
-    let (status, content_type, body) = post(
+    let answer = post(
         &fx,
         "tools/call",
         params,
@@ -156,17 +190,10 @@ async fn an_error_after_dispatch_stays_framed() {
     )
     .await;
     // The dispatch's unknown-tool answer: 404 / -32601, carried in the event.
-    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert!(
-        content_type.starts_with("text/event-stream"),
-        "{content_type} {body}"
-    );
-    let data = body
-        .strip_prefix("event: message\ndata: ")
-        .expect("one framed event");
-    let rpc: Value = serde_json::from_str(data.trim_end()).expect("the event carries JSON");
-    assert_eq!(rpc["id"], 1, "{body}");
-    assert_eq!(rpc["error"]["code"], -32601, "{body}");
+    assert_eq!(answer.0, StatusCode::NOT_FOUND, "{}", answer.2);
+    let rpc = framed_event(&answer);
+    assert_eq!(rpc["id"], 1, "{rpc}");
+    assert_eq!(rpc["error"]["code"], -32601, "{rpc}");
 }
 
 /// Row 7: under `hardened`, a session-less request that declared the modern
@@ -175,7 +202,19 @@ async fn an_error_after_dispatch_stays_framed() {
 #[tokio::test]
 async fn hardened_missing_metadata_is_plain_json() {
     let fx = fixture_hardened_signed(Answer::Ok, false).await;
-    let params = json!({ "_meta": { "io.modelcontextprotocol/protocolVersion": REVISION } });
+    let params = json!({ "_meta": meta_missing_capabilities() });
     let answer = post(&fx, "tools/list", params, &[]).await;
     assert_plain_refusal(&answer, StatusCode::BAD_REQUEST, -32602);
+    assert_names_missing_capabilities(&answer);
+}
+
+/// Row 8, a guard green before and after the change: under `hardened`, the
+/// legacy client's 403 elicitation refusal is left as it was, framed.
+#[tokio::test]
+async fn hardened_legacy_refusal_stays_framed() {
+    let fx = fixture_hardened_signed(Answer::Ok, false).await;
+    let answer = post(&fx, "tools/list", json!({}), &[]).await;
+    assert_eq!(answer.0, StatusCode::FORBIDDEN, "{}", answer.2);
+    let rpc = framed_event(&answer);
+    assert_eq!(rpc["error"]["code"], -32600, "{rpc}");
 }
