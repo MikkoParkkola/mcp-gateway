@@ -1,0 +1,77 @@
+//! `mcp-gateway api` rows, part validate: a capability save with the `validate`
+//! query checks and writes nothing, so its failures are a read's.
+
+use super::*;
+
+/// The error a send returns when the connection died before the reply came.
+fn reply_lost() -> AdminCallError {
+    AdminCallError {
+        detail: "peer hung up".to_owned(),
+        kind: AdminFailureKind::ResponseLost,
+        request_id: None,
+        status: None,
+    }
+}
+
+fn put_yaml(path: &str) -> ApiArgs {
+    let mut put = args(path);
+    put.method = ApiMethod::Put;
+    put.data = Some("-".to_string());
+    put
+}
+
+/// PUT of YAML to `path` whose reply never arrives: the outcome and how often it was sent.
+async fn lost_put(path: &str) -> (CliOutcome, usize) {
+    let sends = AtomicUsize::new(0);
+    let out = run_api_with(
+        &put_yaml(path),
+        "http://127.0.0.1:1",
+        &LinkTls::default(),
+        credential,
+        || Ok(b"name: x\n".to_vec()),
+        |_| {
+            sends.fetch_add(1, Ordering::SeqCst);
+            async { Err(reply_lost()) }
+        },
+    )
+    .await;
+    (out, sends.load(Ordering::SeqCst))
+}
+
+/// The gateway validates on a `validate` key of any value, an empty one too.
+#[tokio::test]
+async fn a_lost_reply_to_a_capability_save_validate_is_a_lost_read() {
+    for path in [
+        "/ui/api/capabilities/x?validate=1",
+        "/ui/api/capabilities/x?validate",
+    ] {
+        let (out, sends) = lost_put(path).await;
+        assert_eq!(out.exit().code(), 5, "{path}: {}", out.stderr());
+        assert!(out.stderr().contains("Repeat the read request."), "{path}");
+        assert_eq!(sends, 1, "{path}");
+    }
+}
+
+/// A plain save may have been applied: its lost reply stays an uncertain write.
+#[tokio::test]
+async fn a_lost_reply_to_a_plain_capability_save_stays_uncertain() {
+    let (out, sends) = lost_put("/ui/api/capabilities/x").await;
+    assert_eq!(out.exit(), CliExit::UncertainOutcome, "{}", out.stderr());
+    assert_eq!(out.exit().code(), 8);
+    assert_eq!(sends, 1);
+}
+
+#[tokio::test]
+async fn a_5xx_to_a_capability_save_validate_is_a_gateway_error() {
+    let stand = stand_in(StatusCode::INTERNAL_SERVER_ERROR, "application/json", "{}").await;
+    let out = run_api_with(
+        &put_yaml("/ui/api/capabilities/x?validate=1"),
+        &stand.base,
+        &LinkTls::default(),
+        credential,
+        || Ok(b"name: x\n".to_vec()),
+        send,
+    )
+    .await;
+    assert_eq!(out.exit().code(), 6, "{}", out.stderr());
+}

@@ -759,3 +759,6 @@ mod yaml;
 
 #[path = "api_revision_tests.rs"]
 mod revision;
+
+#[path = "api_validate_tests.rs"]
+mod validate;
