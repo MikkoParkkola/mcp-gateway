@@ -467,16 +467,17 @@ jobs:
     # A version with a hyphen is a prerelease, which is never listed.
     if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && needs.verify.result == 'success' && needs.release.result == 'success' }}
     runs-on: avrea-ubuntu-latest-4-vcpu
-    # Step limits: 12 + 185 + 12 + 3 + 20 + 7, plus installs.
-    timeout-minutes: 250
+    # Step limits: 12 + 185 + 30 + 3 + 30 + 7, plus 10 for checkout and cosign.
+    timeout-minutes: 300
     permissions:
       contents: read
       id-token: write
     env:
       VERSION_TAG: ${{ github.ref_name }}
-      REGISTRY_API: https://registry.modelcontextprotocol.io/v0.1/servers/io.github.MikkoParkkola%2Fmcp-gateway/versions/latest
+      REGISTRY_API: https://registry.modelcontextprotocol.io/v0.1/servers/io.github.MikkoParkkola%2Fmcp-gateway/versions
     steps:
       - name: Checkout
+        timeout-minutes: 5
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Wait until crates.io and npm serve this version
@@ -484,10 +485,11 @@ jobs:
         run: |
           set -euo pipefail
           version="${VERSION_TAG#v}"
-          for i in $(seq 1 20); do
-            if curl -fsS --max-time 20 -A "mcp-gateway-release" -o /dev/null \
+          # A deadline, not a count: each pass is at most a minute.
+          while [ "${SECONDS}" -lt 600 ]; do
+            if curl -fsS --max-time 10 -A "mcp-gateway-release" -o /dev/null \
                 "https://crates.io/api/v1/crates/mcp-gateway/${version}" \
-              && curl -fsS --max-time 20 -o /dev/null \
+              && curl -fsS --max-time 10 -o /dev/null \
                 "https://registry.npmjs.org/@mikkoparkkola%2Fmcp-gateway/${version}"; then
               echo "crates.io and npm both serve ${version}"
               exit 0
@@ -506,7 +508,8 @@ jobs:
         run: |
           set -euo pipefail
           version="${VERSION_TAG#v}"
-          for i in $(seq 1 180); do
+          # A deadline of 3 hours; each pass is at most 2 minutes.
+          while [ "${SECONDS}" -lt 10800 ]; do
             if digest="$(timeout 60 docker buildx imagetools inspect \
                 "ghcr.io/mikkoparkkola/mcp-gateway:${version}" \
                 --format '{{json .Manifest.Digest}}' 2>/dev/null | tr -d '"')" \
@@ -521,30 +524,33 @@ jobs:
           exit 1
 
       - name: Install cosign
+        timeout-minutes: 5
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
         with:
           cosign-release: v2.5.2
 
       # The listing pins this digest, so it must be the one the release signed:
-      # signed by ci.yml at this tag, under the exact identity.
+      # signed by ci.yml at this tag, under the exact identity. The tag lands
+      # before the signature does (ci.yml signs after the pushes), so this
+      # polls for up to 25 minutes; every cosign call still stops after 2.
       - name: Verify the signature of the digest to be listed
-        timeout-minutes: 12
+        timeout-minutes: 30
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           set -euo pipefail
           identity="https://github.com/MikkoParkkola/mcp-gateway/.github/workflows/ci.yml@refs/tags/${VERSION_TAG}"
-          for attempt in 1 2 3; do
+          while [ "${SECONDS}" -lt 1500 ]; do
             if cosign verify --timeout 2m \
                 --certificate-identity "${identity}" \
                 --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
                 "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}" > /dev/null; then
               exit 0
             fi
-            echo "verify attempt ${attempt} of 3 failed" >&2
-            [ "${attempt}" -lt 3 ] && sleep 20
+            echo "not verified yet; retrying" >&2
+            sleep 60
           done
-          echo "::error::cosign verify failed after 3 attempts"
+          echo "::error::the digest to be listed has no valid signature after 25 minutes"
           exit 1
 
       # This binary is handed an OIDC token with publish rights to the public
@@ -572,14 +578,15 @@ jobs:
           chmod +x mcp-publisher
 
       - name: Publish to the MCP Registry
-        timeout-minutes: 20
+        # Worst case 3 attempts of login 2 + publish 5 + 2 listing checks.
+        timeout-minutes: 30
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           set -euo pipefail
           version="${VERSION_TAG#v}"
           listed() {
-            curl -fsS --max-time 20 -o answer.json "${REGISTRY_API}" \
+            curl -fsS --max-time 20 -o answer.json "${REGISTRY_API}/${version}" \
               && jq -e --arg version "${version}" --arg digest "${DIGEST}" \
                    -f scripts/release/registry-readback.jq answer.json > /dev/null
           }
@@ -608,7 +615,11 @@ jobs:
           echo "::error::the MCP Registry publish failed after 3 attempts"
           exit 1
 
-      # The registry's latest must be this release, with all three packages.
+      # The registry must list this release with all three packages, and its
+      # latest must be this release. A maintenance release (3.5.x) published
+      # after a higher version legitimately leaves that higher version as the
+      # latest; then the exact version must be listed and the latest must be a
+      # higher one, never an older one.
       - name: Check the registry's latest version
         timeout-minutes: 7
         env:
@@ -616,14 +627,26 @@ jobs:
         run: |
           set -euo pipefail
           version="${VERSION_TAG#v}"
-          for i in $(seq 1 10); do
-            if curl -fsS --max-time 20 -o answer.json "${REGISTRY_API}" \
+          check() {
+            curl -fsS --max-time 20 -o answer.json "${REGISTRY_API}/${1}" \
               && jq -e --arg version "${version}" --arg digest "${DIGEST}" \
-                   -f scripts/release/registry-readback.jq answer.json > /dev/null; then
+                   -f scripts/release/registry-readback.jq answer.json > /dev/null
+          }
+          # A deadline of 5 minutes; each pass is at most a minute.
+          while [ "${SECONDS}" -lt 300 ]; do
+            if check latest; then
               echo "the registry's latest is ${version}"
               exit 0
             fi
+            if check "${version}"; then
+              latest="$(curl -fsS --max-time 20 "${REGISTRY_API}/latest" | jq -r '.server.version' || true)"
+              top="$(printf '%s\n%s\n' "${version}" "${latest}" | sort -V | tail -n 1)"
+              if [ -n "${latest}" ] && [ "${top}" = "${latest}" ]; then
+                echo "${version} is listed; the registry's latest is the higher ${latest}"
+                exit 0
+              fi
+            fi
             sleep 30
           done
-          echo "::error::the registry's latest is not ${version} after 5 minutes"
+          echo "::error::the registry does not list ${version} as expected after 5 minutes"
           exit 1

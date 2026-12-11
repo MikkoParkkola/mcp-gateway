@@ -34,8 +34,13 @@ def step_block(job: str, step_name: str) -> str:
 
 class CosignBounds(unittest.TestCase):
     def test_every_cosign_verify_has_a_timeout(self):
-        calls = re.findall(r"cosign verify(?:-attestation)?\b[^\n]*(?:\\\n[^\n]*)*", CI + RELEASE)
-        self.assertGreaterEqual(len(calls), 4)
+        # Real invocations only: comment lines and quoted messages are skipped.
+        code = "\n".join(
+            line for line in (CI + RELEASE).splitlines() if not line.lstrip().startswith("#")
+        )
+        # The flag sits on the command's own line, so the check reads one line.
+        calls = re.findall(r"(?:^|(?<=\s))cosign verify(?:-attestation)?\b[^\n]*", code)
+        self.assertEqual(len(calls), 5, calls)
         for call in calls:
             self.assertIn("--timeout 2m", call, call)
 
@@ -63,7 +68,7 @@ class RegistryJob(unittest.TestCase):
 
     def test_registry_job_lives_in_release(self):
         job = job_block(RELEASE, "publish-mcp-registry")
-        self.assertRegex(job, r"^    timeout-minutes: \d+$")
+        self.assertRegex(job, r"(?m)^    timeout-minutes: \d+$")
         self.assertNotIn("needs: docker", job)
 
     def test_registry_job_is_stable_only(self):
