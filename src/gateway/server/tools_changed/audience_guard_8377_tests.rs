@@ -221,7 +221,6 @@ async fn cf_world(
         cloudflare_access: crate::security::caller_identity::CloudflareAccessConfig {
             team_domain: "audience.cloudflareaccess.com".to_string(),
             audiences: vec![AUD.to_string()],
-            email_trusted: false,
         },
         ..CallerIdentityConfig::default()
     };

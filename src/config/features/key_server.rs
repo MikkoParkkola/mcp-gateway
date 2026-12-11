@@ -160,20 +160,17 @@ impl KeyServerConfig {
     pub fn validate_email_trust(
         &self,
         roles: &crate::control_plane::ControlPlaneRoleMappingConfig,
-        opted_in_access_issuer: Option<&str>,
     ) -> Result<()> {
         use crate::key_server::email_trust::{
             normalize_domain, normalize_email, provider_trusts_email,
         };
-        // A Cloudflare Access issuer opted in under `security.caller_identity`
-        // counts as one more trusted provider.
+        // Only a `key_server.oidc` entry can be trusted: a Cloudflare Access
+        // identity never reaches these rules, so its issuer never is.
         let trusts = |issuer: &str| {
-            opted_in_access_issuer == Some(issuer)
-                || self
-                    .oidc
-                    .iter()
-                    .find(|p| p.issuer == issuer)
-                    .is_some_and(provider_trusts_email)
+            self.oidc
+                .iter()
+                .find(|p| p.issuer == issuer)
+                .is_some_and(provider_trusts_email)
         };
         let refuse = |at: String, issuer: &str| {
             Err(Error::ConfigValidation(format!(
@@ -183,31 +180,45 @@ impl KeyServerConfig {
                  users cannot edit them; otherwise match on `group` instead"
             )))
         };
-        let malformed = |at: String, value: &str| {
+        // Names the entry and field, never the value: a config error can reach
+        // logs, and a criterion may hold a person's address.
+        let malformed = |at: String, field: &str| {
             Err(Error::ConfigValidation(format!(
-                "{at} has '{value}', which is not a valid address or domain and would never match"
+                "{at}.{field} is not a valid address or domain and would never match"
             )))
         };
-        let check = |at: String, issuer: &str, email: Option<&String>, domain: Option<&String>| {
-            if let Some(e) = email.filter(|e| normalize_email(e).is_none()) {
-                return malformed(at, e);
+        // `trusted` is the opt-in of the provider entry the rule is judged
+        // against, decided by the caller.
+        let check = |at: String,
+                     issuer: &str,
+                     trusted: bool,
+                     email: Option<&String>,
+                     domain: Option<&String>| {
+            if email.is_some_and(|e| normalize_email(e).is_none()) {
+                return malformed(at, "email");
             }
-            if let Some(d) = domain.filter(|d| normalize_domain(d).is_none()) {
-                return malformed(at, d);
+            if domain.is_some_and(|d| normalize_domain(d).is_none()) {
+                return malformed(at, "domain");
             }
-            if (email.is_some() || domain.is_some()) && !trusts(issuer) {
+            if (email.is_some() || domain.is_some()) && !trusted {
                 return refuse(at, issuer);
             }
             Ok(())
         };
         for (i, p) in self.oidc.iter().enumerate() {
-            for d in &p.allowed_domains {
-                check(
-                    format!("key_server.oidc[{i}].allowed_domains"),
-                    &p.issuer,
-                    None,
-                    Some(d),
-                )?;
+            // An entry's own domains follow its own opt-in, never one borrowed
+            // from another entry or verifier with the same issuer.
+            let trusted = provider_trusts_email(p);
+            for (j, d) in p.allowed_domains.iter().enumerate() {
+                let at = format!("key_server.oidc[{i}].allowed_domains[{j}]");
+                if normalize_domain(d).is_none() {
+                    return Err(Error::ConfigValidation(format!(
+                        "{at} is not a valid domain and would never match"
+                    )));
+                }
+                if !trusted {
+                    return refuse(at, &p.issuer);
+                }
             }
         }
         for (i, rule) in self.policies.iter().enumerate() {
@@ -215,13 +226,20 @@ impl KeyServerConfig {
             check(
                 format!("key_server.policies[{i}]"),
                 &m.issuer,
+                trusts(&m.issuer),
                 m.email.as_ref(),
                 m.domain.as_ref(),
             )?;
         }
         for (i, rule) in roles.rules.iter().enumerate() {
             let at = format!("control_plane.role_mapping rule {i}");
-            check(at, &rule.issuer, rule.email.as_ref(), rule.domain.as_ref())?;
+            check(
+                at,
+                &rule.issuer,
+                trusts(&rule.issuer),
+                rule.email.as_ref(),
+                rule.domain.as_ref(),
+            )?;
         }
         Ok(())
     }

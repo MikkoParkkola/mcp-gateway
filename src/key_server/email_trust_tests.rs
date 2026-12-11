@@ -408,28 +408,48 @@ fn receiver_trusts_an_assertion_email_only_with_the_marker() {
     assert!(email_rule_selects(&marked, "bob@corp.example"));
 }
 
-// ---- Cloudflare Access: the same opt-in ----
+// ---- Cloudflare Access: never trusted for email ----
 
-/// Access assertions carry no `email_verified`: the verified assertion
-/// stands in for it, and the address counts only with the opt-in.
+/// An Access identity stays a grant subject and never reaches an email rule,
+/// so there is no Access opt-in: the setting is refused as unknown, and an
+/// email rule on the Access issuer is refused at load like any untrusted one.
 #[test]
-fn cloudflare_access_email_is_trusted_only_with_the_opt_in() {
-    use super::oidc::cloudflare_identity_from_claims_json;
+fn cloudflare_access_has_no_email_opt_in_and_its_email_rules_refuse() {
     use crate::security::caller_identity::CloudflareAccessConfig;
-    let access = |email_trusted: bool| CloudflareAccessConfig {
-        team_domain: "acme.cloudflareaccess.com".to_string(),
-        audiences: vec!["gateway".to_string()],
-        email_trusted,
-    };
-    let assertion = claims(
-        "https://acme.cloudflareaccess.com",
-        &json!({"email": "bob@corp.example"}),
-    );
-    let off =
-        cloudflare_identity_from_claims_json(&access(false), assertion.clone()).expect("identity");
-    assert!(!email_rule_selects(&off, "bob@corp.example"), "no opt-in");
-    let on = cloudflare_identity_from_claims_json(&access(true), assertion).expect("identity");
-    assert!(email_rule_selects(&on, "bob@corp.example"), "opted in");
+    let opt_in = serde_json::from_value::<CloudflareAccessConfig>(json!({
+        "team_domain": "acme.cloudflareaccess.com",
+        "audiences": ["gateway"],
+        "email_trusted": true,
+    }));
+    assert!(opt_in.is_err(), "no Access email opt-in exists");
+
+    let access = "https://acme.cloudflareaccess.com";
+    let mut config = config_with(true, None, None);
+    config.key_server.policies = vec![policy(
+        access,
+        Some("bob@corp.example"),
+        None,
+        Some("engineers"),
+        "*",
+    )];
+    let refused = config
+        .key_server
+        .validate_email_trust(&config.control_plane.role_mapping)
+        .expect_err("an email rule on the Access issuer is refused")
+        .to_string();
+    assert!(refused.contains(access), "{refused}");
+    // Falsifier: the same rule on the opted-in key-server provider loads.
+    config.key_server.policies = vec![policy(
+        IDP,
+        Some("bob@corp.example"),
+        None,
+        Some("engineers"),
+        "*",
+    )];
+    config
+        .key_server
+        .validate_email_trust(&config.control_plane.role_mapping)
+        .expect("the opted-in provider's email rule loads");
 }
 
 // ---- Startup refuses email rules that can never match ----
@@ -469,6 +489,12 @@ fn startup_refuses_email_rules_that_cannot_match() {
     assert!(role.contains("email_trusted"), "{role}");
     let malformed = refusal(&config_with(true, Some("bob @corp.example"), None));
     assert!(malformed.contains("never match"), "{malformed}");
+    // The error names the entry and field, never the operator's value.
+    assert!(
+        malformed.contains("key_server.policies[0].email"),
+        "{malformed}"
+    );
+    assert!(!malformed.contains("bob"), "{malformed}");
     let mut allowlist = config_with(false, None, None);
     allowlist.key_server.oidc[0].allowed_domains = vec!["corp.example".to_string()];
     assert!(refusal(&allowlist).contains("email_trusted"));
@@ -479,4 +505,28 @@ fn startup_refuses_email_rules_that_cannot_match() {
     config_with(false, None, None)
         .validate()
         .expect("group rules load");
+}
+
+/// An entry's `allowed_domains` follow that entry's own opt-in: a second,
+/// opted-in entry with the same issuer lends it nothing.
+#[test]
+fn allowed_domains_never_borrow_another_entrys_opt_in() {
+    let mut config = config_with(false, None, None);
+    config.key_server.oidc = vec![
+        provider(IDP, false, &["corp.example"]),
+        provider(IDP, true, &[]),
+    ];
+    let refused = refusal(&config);
+    assert!(
+        refused.contains("key_server.oidc[0].allowed_domains[0]"),
+        "{refused}"
+    );
+    // Falsifier: the opted-in entry's own domains load.
+    config.key_server.oidc = vec![
+        provider(IDP, false, &[]),
+        provider(IDP, true, &["corp.example"]),
+    ];
+    config
+        .validate()
+        .expect("an opted-in entry's own domains load");
 }

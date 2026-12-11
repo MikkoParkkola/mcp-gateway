@@ -251,7 +251,6 @@ struct IdTokenClaims {
 fn identity_from_claims(
     provider: &KeyServerProviderConfig,
     claims: IdTokenClaims,
-    issuer_vouches_email: bool,
 ) -> Result<VerifiedIdentity, OidcError> {
     // Load-time validation guarantees an enabled key server lists a
     // non-blank audience; only providers built directly in unit tests reach
@@ -272,7 +271,7 @@ fn identity_from_claims(
         || matches!(&claims.email_verified, Some(serde_json::Value::String(v)) if v == "true");
     let evidence = super::email_trust::EmailClaims {
         email: claims.email.as_deref(),
-        verified: verified || issuer_vouches_email,
+        verified,
         hosted_domain: claims.hd.as_ref().and_then(serde_json::Value::as_str),
         marked: claims.email_trusted == Some(serde_json::Value::Bool(true)),
     };
@@ -327,7 +326,7 @@ fn identity_from_claims(
 #[path = "oidc_claims_support.rs"]
 mod claims_support;
 #[cfg(test)]
-pub(crate) use claims_support::{cloudflare_identity_from_claims_json, identity_from_claims_json};
+pub(crate) use claims_support::identity_from_claims_json;
 
 #[derive(Debug, Deserialize)]
 struct OidcDiscoveryDocument {
@@ -343,11 +342,6 @@ pub use jwks_cache::JwksCache;
 pub struct OidcVerifier {
     providers: Vec<KeyServerProviderConfig>,
     jwks_cache: Arc<JwksCache>,
-    /// The issuer vouches for the email in every token it signs, so a
-    /// verified signature stands in for `email_verified` (Cloudflare Access,
-    /// whose assertions carry no such claim). Trust still needs the
-    /// provider's `email_trusted` opt-in.
-    issuer_vouches_email: bool,
 }
 
 impl OidcVerifier {
@@ -357,7 +351,6 @@ impl OidcVerifier {
         Self {
             providers,
             jwks_cache: Arc::new(JwksCache::new()),
-            issuer_vouches_email: false,
         }
     }
 
@@ -367,10 +360,7 @@ impl OidcVerifier {
     pub fn cloudflare_access(
         config: &crate::security::caller_identity::CloudflareAccessConfig,
     ) -> Self {
-        Self {
-            issuer_vouches_email: true,
-            ..Self::new(vec![cloudflare_access_provider(config)])
-        }
+        Self::new(vec![cloudflare_access_provider(config)])
     }
 
     /// Test-only constructor injecting a custom HTTP client into the JWKS
@@ -383,7 +373,6 @@ impl OidcVerifier {
         Self {
             providers,
             jwks_cache: Arc::new(JwksCache::with_http_client(http)),
-            issuer_vouches_email: false,
         }
     }
 
@@ -409,7 +398,6 @@ impl OidcVerifier {
         Self {
             providers,
             jwks_cache: Arc::new(cache),
-            issuer_vouches_email: false,
         }
     }
 
@@ -537,7 +525,7 @@ impl OidcVerifier {
 
         let (claims, verified_leeway) = signed_unexpired_claims(token, &header, &decoding_key)?;
         let verified_exp = claims.exp;
-        identity_from_claims(provider, claims, self.issuer_vouches_email)
+        identity_from_claims(provider, claims)
             .map(|identity| (identity, verified_exp, verified_leeway))
     }
 
@@ -628,9 +616,9 @@ pub(crate) fn cloudflare_access_provider(
         auto_discover: false,
         audiences: config.audiences.clone(),
         allowed_domains: Vec::new(),
-        // The same opt-in as every provider: Access's email counts only
-        // when the operator set it for this Access application.
-        email_trusted: config.email_trusted,
+        // An Access identity is a grant subject only: it never reaches an
+        // email rule, so its address is never trusted.
+        email_trusted: false,
     }
 }
 

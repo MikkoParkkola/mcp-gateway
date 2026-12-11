@@ -135,13 +135,8 @@ impl Config {
         self.validate_backend_owners()?;
         self.webhooks.validate()?;
         self.control_plane.role_mapping.validate()?;
-        let caller = &self.security.caller_identity;
-        let access_issuer = (caller.mode
-            == crate::security::caller_identity::CallerIdentityMode::CloudflareAccess
-            && caller.cloudflare_access.email_trusted)
-            .then(|| format!("https://{}", caller.cloudflare_access.team_domain.trim()));
         self.key_server
-            .validate_email_trust(&self.control_plane.role_mapping, access_issuer.as_deref())?;
+            .validate_email_trust(&self.control_plane.role_mapping)?;
         self.validate_identity_propagation()?;
         flagged_tools::validate_flagged_tool_pins(&self.backends)?;
         self.validate_agent_key_material(overlay)?;

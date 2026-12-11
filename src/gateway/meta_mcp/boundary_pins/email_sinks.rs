@@ -5,7 +5,8 @@
 //! put a verified identity's raw email into output are refused outright.
 //!
 //! Counted, by (file, owner, kind):
-//! - `read`: a `.email()` call or a `.email` field access, on any receiver;
+//! - `read`: a `.email()`, `.trusted_email()` or `.trusted_domain()` call or
+//!   a `.email` field access, on any receiver;
 //! - `macro`: a macro invocation whose tokens name `email`.
 //!
 //! Refused: a derived or hand-written `Serialize` for a raw identity or token
@@ -18,6 +19,11 @@ use super::packaged::crate_root;
 use super::scan::{Place, Sink, item_attrs, test_only, walk};
 
 const ROOTS: [&str; 3] = ["src/lib.rs", "src/main.rs", "src/bin/provenance-eval.rs"];
+
+/// No-argument methods that return an address or its domain: each call is a
+/// `read`, so a reader of the trusted address is a reviewed row like any
+/// other.
+const EMAIL_ACCESSORS: [&str; 3] = ["email", "trusted_email", "trusted_domain"];
 
 /// Types holding a verified identity's raw email: never serialized as such.
 const RAW: [&str; 2] = ["VerifiedIdentity", "TemporaryToken"];
@@ -299,7 +305,7 @@ impl<'ast> syn::visit::Visit<'ast> for Visitor<'_> {
     }
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-        if name(&call.method) == "email" && call.args.is_empty() {
+        if EMAIL_ACCESSORS.contains(&name(&call.method).as_str()) && call.args.is_empty() {
             self.count("read");
         }
         syn::visit::visit_expr_method_call(self, call);

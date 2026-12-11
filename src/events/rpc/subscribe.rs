@@ -74,21 +74,7 @@ impl EventsHub {
                 .map_err(|hit| self.cap_refusal_for(&principal, hit))?;
         }
 
-        // After the cheap refusals and before any callback traffic, since it
-        // may start the backend; and before the source's own check, which may
-        // read the backend's resource catalogue.
-        self.resolve_upstream(&descriptor.name).await?;
-        let observed = self.observe(caller, &descriptor.name)?;
-        if let Some(source) = self.source_offering(&descriptor.name) {
-            source
-                .authorize(&principal, &descriptor.name, &arguments)
-                .await?;
-        }
-        let tail = crate::events::tail_policy(&self.config);
-        let mut verified = self.store.is_verified(&principal, url.as_str(), now, tail);
-        let existing = self.store.get(&id).filter(|s| s.live(now));
-        let grace = rotation_grace(self);
-        let record = Subscription {
+        let mut record = Subscription {
             generation: 0,
             incarnation: 0,
             v: 1,
@@ -119,8 +105,9 @@ impl EventsHub {
             unoffered_since: None,
             held_until: None,
             watch_class: None,
-            observed_identity: caller.stored_identity(observed.as_ref()),
-            obs_basis: observed.clone(),
+            // Set once the upstream is resolved and observed, below.
+            observed_identity: None,
+            obs_basis: None,
         };
         // A delegated bearer is re-checked from the row's stored binding at
         // every delivery. Judge the row the same way now, so a subscription
@@ -140,6 +127,25 @@ impl EventsHub {
                 }
             }
         }
+        // After the cheap refusals and the delegated bearer's admission, and
+        // before any callback traffic, since it may start the backend; and
+        // before the source's own check, which may read the backend's
+        // resource catalogue.
+        self.resolve_upstream(&descriptor.name).await?;
+        let observed = self.observe(caller, &descriptor.name)?;
+        if let Some(source) = self.source_offering(&descriptor.name) {
+            source
+                .authorize(&record.principal, &descriptor.name, &record.arguments)
+                .await?;
+        }
+        record.observed_identity = caller.stored_identity(observed.as_ref());
+        record.obs_basis = observed;
+        let tail = crate::events::tail_policy(&self.config);
+        let mut verified = self
+            .store
+            .is_verified(&record.principal, url.as_str(), now, tail);
+        let existing = self.store.get(&id).filter(|s| s.live(now));
+        let grace = rotation_grace(self);
         // At most two passes: a cached opt-in can vanish (tail eviction)
         // between the read above and the commit; the store then refuses
         // and the callback is challenged before a second commit.

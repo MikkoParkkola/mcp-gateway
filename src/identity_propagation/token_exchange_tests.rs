@@ -458,4 +458,10 @@ fn cache_key_follows_trusted_email_and_groups() {
     assert_ne!(key(&trusted), key(&untrusted), "trust lost");
     assert_ne!(key(&trusted), key(&regrouped), "groups changed");
     assert_eq!(key(&trusted), key(&trusted.clone()), "same facts hit");
+    // The key carries a digest of the facts, never the address or a group,
+    // so neither reaches a credential's `cache_binding` or its `Debug`.
+    let email = trusted.trusted_email().expect("trusted").to_owned();
+    for k in [key(&trusted), key(&regrouped)] {
+        assert!(!k.contains(&email) && !k.contains("admins"), "{k}");
+    }
 }

@@ -151,7 +151,8 @@ fn config_with_two_principals(root: &Path, peer: &PeerGuard, principals: &Princi
         auto_discover: true,
         audiences: vec![issuer::AUDIENCE.to_string()],
         allowed_domains: Vec::new(),
-        email_trusted: false,
+        // The policies below match on email; the issuer signs verified addresses.
+        email_trusted: true,
     }];
     config.key_server.policies = [EMAIL_A, EMAIL_B]
         .into_iter()
