@@ -755,7 +755,14 @@ fn output_io_is_local_failure_and_an_ordinary_broken_pipe_succeeds() {
             let out = CliOutcome::raw(b"data\n".to_vec(), String::new(), CliExit::Ok);
             let mut stdout = FailedOutput::new(failure);
             let mut stderr = Vec::new();
-            let exit = emit_to(&out, json_output, &[TOKEN], &mut stdout, &mut stderr);
+            let exit = emit_to(
+                &out,
+                json_output,
+                &[TOKEN],
+                PipeClose::ExitOk,
+                &mut stdout,
+                &mut stderr,
+            );
             assert!(
                 stdout.written.is_empty(),
                 "output errors never reach stdout"

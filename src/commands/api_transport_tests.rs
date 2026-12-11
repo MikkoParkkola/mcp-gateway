@@ -116,7 +116,14 @@ fn output_failure_with_a_token_inside_json_null_prints_the_fixed_sentence() {
     let out = CliOutcome::raw(b"data\n".to_vec(), String::new(), CliExit::Ok);
     let mut stdout = FailedOutput::new(io::ErrorKind::PermissionDenied);
     let mut stderr = Vec::new();
-    let exit = emit_to(&out, true, &["null"], &mut stdout, &mut stderr);
+    let exit = emit_to(
+        &out,
+        true,
+        &["null"],
+        PipeClose::ExitOk,
+        &mut stdout,
+        &mut stderr,
+    );
     assert!(
         stdout.written.is_empty(),
         "output errors never reach stdout"
@@ -196,7 +203,14 @@ async fn stderr_output_failure_is_local_io_without_stdout_fallback() {
         let attempted = out.stderr().as_bytes().to_vec();
         let mut stdout = Vec::new();
         let mut stderr = FailedOutput::new(io::ErrorKind::PermissionDenied);
-        let exit = emit_to(&out, json_output, &[TOKEN], &mut stdout, &mut stderr);
+        let exit = emit_to(
+            &out,
+            json_output,
+            &[TOKEN],
+            PipeClose::ExitOk,
+            &mut stdout,
+            &mut stderr,
+        );
         assert_eq!(exit.code(), 1);
         assert!(stdout.is_empty());
         assert!(stderr.written.is_empty());

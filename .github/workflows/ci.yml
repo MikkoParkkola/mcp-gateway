@@ -761,6 +761,22 @@ jobs:
       - name: CodeQL paths-ignore hides no product file (MIK-8490)
         if: *not-docs-only
         run: python3 scripts/ci/check-codeql-ignore.py
+      # The other side: test code inside a product-named file is scanned and raises alerts on
+      # fixtures. Today's cases are listed in scripts/ci/inline-test-modules.txt, which may only shrink.
+      - name: No new test module under a product file name
+        if: *not-docs-only
+        run: |
+          python3 scripts/ci/test_check_inline_test_modules.py
+          python3 scripts/ci/check-inline-test-modules.py
+      # A pull request may only shrink that list: an entry absent from the target branch's list fails.
+      - name: The test-module list only shrinks in a pull request
+        if: *not-docs-only
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then echo "not a pull request: no base to compare"; exit 0; fi
+          git fetch -q --depth=1 origin "$BASE_SHA"
+          python3 scripts/ci/check-inline-test-modules.py --base "$BASE_SHA"
 
   # The verdict over the three jobs above, under the name merge tooling and
   # branch protection read: it fails unless each succeeded. It skips only on a

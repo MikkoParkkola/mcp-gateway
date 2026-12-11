@@ -11,6 +11,7 @@ use super::{
     validate_agent_identity, view_facts, warn,
 };
 use crate::error::rpc_codes::{INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR};
+use crate::gateway::router::helpers::unframed;
 
 /// The prelude, run once per request. `Err` is a finished answer the
 /// dispatcher returns as it is.
@@ -460,13 +461,13 @@ pub(in crate::gateway::router::handlers) async fn intake(
         // Declared itself modern and then omitted a required field. The
         // specification is specific about both halves of the answer: -32602,
         // and 400 on HTTP.
-        return Err(build_error_response(
+        return Err(unframed(build_error_response(
             id,
             INVALID_PARAMS,
             format!("missing required request metadata: {}", missing.join(", ")),
             &session_id,
             StatusCode::BAD_REQUEST,
-        ));
+        )));
     }
     // One derivation, two consumers. `era` is what `initialize` advertises
     // against and `is_modern` is what the method gate refuses on; deriving the
@@ -533,7 +534,7 @@ pub(in crate::gateway::router::handlers) async fn intake(
         params,
         id.as_ref(),
     ) {
-        return Err(build_response(rpc, &session_id, status));
+        return Err(unframed(build_response(rpc, &session_id, status)));
     }
 
     // Validated first, answered second. A notification carries no id and gets no

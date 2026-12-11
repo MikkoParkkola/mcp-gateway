@@ -288,7 +288,10 @@ def macro_spans(code: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _scan(source: Path, owns_dir: bool) -> tuple[set[tuple[Path, bool, bool]], bool, list[tuple[Path, bool, tuple[str, ...]]]]:
+def _scan(source: Path, owns_dir: bool, mods: list | None = None) -> tuple[set[tuple[Path, bool, bool]], bool, list[tuple[Path, bool, tuple[str, ...]]]]:
+    """`mods`, when given, receives each outermost test-only module as (module names below `source`, inline,
+    candidate files): an inline one when it closes, so an inner `#![cfg(test)]` counts; a file-backed one at its
+    declaration, with the test condition of any enclosing inline module (check-inline-test-modules.py)."""
     code, literals = blank(source.read_text(encoding="utf-8", errors="replace"))
     macros = macro_spans(code)
     base = module_dir(source, owns_dir)
@@ -299,6 +302,9 @@ def _scan(source: Path, owns_dir: bool) -> tuple[set[tuple[Path, bool, bool]], b
     # Each open brace: the inline module name it opens (None for any other
     # block) and whether that block compiles only under test.
     inline: list[tuple[str | None, bool]] = []
+    # Per open brace, whether its own attribute or inner `#![cfg(..)]` made it test-only (for `mods`): an
+    # inline module gated only by an enclosing fn or a file-level cfg is still reported when gated itself.
+    explicit: list[bool] = []
     pending_path: str | None = None
     pending_test = False
     file_test = False
@@ -327,6 +333,7 @@ def _scan(source: Path, owns_dir: bool) -> tuple[set[tuple[Path, bool, bool]], b
                 pass
             elif inline:
                 inline[-1] = (inline[-1][0], inline[-1][1] or test)
+                explicit[-1] = explicit[-1] or test
             else:
                 file_test = file_test or test
         elif m.group("attr"):
@@ -336,24 +343,36 @@ def _scan(source: Path, owns_dir: bool) -> tuple[set[tuple[Path, bool, bool]], b
             test = pending_test or enclosing_test
             if m.group("end") == "{":
                 inline.append((m.group("name"), test))
+                explicit.append(pending_test)
                 leading.append(True)
             elif pending_path is not None:
                 start = base.joinpath(*nested) if nested else source.parent
                 declared.add(((start / pending_path).resolve(), True, test))
                 bindings.append(((start / pending_path).resolve(), True, (*nested, m.group("name"))))
+                if mods is not None and test:
+                    mods.append(((*nested, m.group("name")), False, [(start / pending_path).resolve()]))
             else:
                 directory = base.joinpath(*nested)
                 for candidate in (directory / f"{m.group('name')}.rs", directory / m.group("name") / "mod.rs"):
                     declared.add((candidate.resolve(), False, test))
                     bindings.append((candidate.resolve(), False, (*nested, m.group("name"))))
+                if mods is not None and test:
+                    mods.append(((*nested, m.group("name")), False,
+                                 [(directory / f"{m.group('name')}.rs").resolve(), (directory / m.group("name") / "mod.rs").resolve()]))
             pending_path, pending_test = None, False
         elif m.group("open"):
             inline.append((None, pending_test or enclosing_test))
+            explicit.append(False)
             leading.append(True)
             pending_path, pending_test = None, False
         elif m.group("close"):
             if inline:
+                name, test = inline[-1]
+                # An enclosing inline test module already accounts for this one; an enclosing fn or file cfg does not.
+                if mods is not None and name and explicit[-1] and not any(t for n, t in inline[:-1] if n):
+                    mods.append((tuple(n for n, _ in inline if n), True, []))
                 inline.pop()
+                explicit.pop()
                 leading.pop()
             pending_path, pending_test = None, False
         elif m.group("semi"):

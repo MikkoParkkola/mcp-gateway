@@ -126,6 +126,7 @@ oauth::callback::tests
 oauth::client::authorize_tests
 oauth::client::destination::tests
 personal_accounts::revoke_fixture::down
+personal_accounts::revoke_fixture::google
 personal_accounts::revoke_fixture::token
 personal_accounts::storage::journey::tests
 secret_store::unused::delete_tests

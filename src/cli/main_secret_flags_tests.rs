@@ -32,6 +32,7 @@ const CLASSED: &[(&str, &str, Carries)] = &[
     ("add", "keep_as_text", Carries::Name),
     ("api", "client_key", Carries::FilePath),
     ("audit lookup-email", "client_key", Carries::FilePath),
+    ("auth status", "client_key", Carries::FilePath),
     ("backends revive", "client_key", Carries::FilePath),
     ("backends update", "client_key", Carries::FilePath),
     ("cap import", "auth_key", Carries::Reference),
