@@ -743,12 +743,18 @@ async fn w2_the_production_sampler_obeys_the_gate() {
     let mut adapter = health.floor_adapter(at_t0);
     adapter.pause(deadline()).await.expect("pause");
     let before = health.history.encode(T0).expect("encodes");
+    let samples_before = health.history.sample_count();
     settle_tasks().await;
     tokio::time::advance(Duration::from_secs(61)).await;
     settle_tasks().await;
     wait_until("the periodic sample never marked while Paused", || {
         health.gate.marked(Closure::Sample)
     });
+    assert_eq!(
+        health.history.sample_count(),
+        samples_before,
+        "the periodic sample was applied while Paused"
+    );
     assert_eq!(
         health.history.encode(T0).expect("encodes"),
         before,
