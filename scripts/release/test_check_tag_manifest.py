@@ -3102,6 +3102,8 @@ class SupplyChain(unittest.TestCase):
 REPO = pathlib.Path(__file__).parents[2]
 LISTING_JQ = REPO / "scripts/release/registry-listing.jq"
 READBACK_JQ = REPO / "scripts/release/registry-readback.jq"
+# The verified index digest the fixtures list.
+DIGEST = "sha256:" + "a" * 64
 
 
 def jq(program, document, *args):
@@ -3123,7 +3125,7 @@ class RegistryListing(unittest.TestCase):
 
     def stamped(self):
         code, out = jq(LISTING_JQ, (REPO / "server.json").read_text(), "--arg", "version", "4.0.0",
-                       "--arg", "image", "ghcr.io/mikkoparkkola/mcp-gateway:4.0.0")
+                       "--arg", "image", f"ghcr.io/mikkoparkkola/mcp-gateway:4.0.0@{DIGEST}")
         self.assertEqual(code, 0)
         return json.loads(out)
 
@@ -3132,7 +3134,7 @@ class RegistryListing(unittest.TestCase):
         self.assertEqual(doc["version"], "4.0.0")
         by_type = {p["registryType"]: p for p in doc["packages"]}
         self.assertEqual(sorted(by_type), ["cargo", "npm", "oci"])
-        self.assertEqual(by_type["oci"]["identifier"], "ghcr.io/mikkoparkkola/mcp-gateway:4.0.0")
+        self.assertEqual(by_type["oci"]["identifier"], f"ghcr.io/mikkoparkkola/mcp-gateway:4.0.0@{DIGEST}")
         self.assertNotIn("version", by_type["oci"])
         self.assertEqual(by_type["cargo"]["version"], "4.0.0")
         self.assertEqual(by_type["npm"]["version"], "4.0.0")
@@ -3145,8 +3147,8 @@ class RegistryListing(unittest.TestCase):
         package = json.loads((REPO / "npm/package.json").read_text())
         self.assertEqual(package["mcpName"], json.loads((REPO / "server.json").read_text())["name"])
 
-    def readback(self, body, version="4.0.0"):
-        return jq(READBACK_JQ, body, "-e", "--arg", "version", version)[0]
+    def readback(self, body, version="4.0.0", digest=None):
+        return jq(READBACK_JQ, body, "-e", "--arg", "version", version, "--arg", "digest", digest or DIGEST)[0]
 
     def response(self, version="4.0.0", packages=None, name="io.github.MikkoParkkola/mcp-gateway"):
         if packages is None:
@@ -3159,7 +3161,7 @@ class RegistryListing(unittest.TestCase):
     @staticmethod
     def packages(version="4.0.0"):
         return [
-            {"registryType": "oci", "identifier": f"ghcr.io/mikkoparkkola/mcp-gateway:{version}",
+            {"registryType": "oci", "identifier": f"ghcr.io/mikkoparkkola/mcp-gateway:{version}@{DIGEST}",
              "transport": {"type": "stdio"}},
             {"registryType": "npm", "identifier": "@mikkoparkkola/mcp-gateway", "version": version,
              "transport": {"type": "stdio"}},
@@ -3181,8 +3183,10 @@ class RegistryListing(unittest.TestCase):
         rows = [
             ("an older version", self.response(version="3.5.4")),
             ("another server", self.response(name="io.github.someone/mcp-gateway")),
-            ("the image at another tag", changed(0, identifier="ghcr.io/mikkoparkkola/mcp-gateway:3.5.4")),
-            ("the image from another repository", changed(0, identifier="ghcr.io/someone/mcp-gateway:4.0.0")),
+            ("the image at another tag", changed(0, identifier=f"ghcr.io/mikkoparkkola/mcp-gateway:3.5.4@{DIGEST}")),
+            ("the image by tag alone", changed(0, identifier="ghcr.io/mikkoparkkola/mcp-gateway:4.0.0")),
+            ("the image at another digest", changed(0, identifier="ghcr.io/mikkoparkkola/mcp-gateway:4.0.0@sha256:" + "b" * 64)),
+            ("the image from another repository", changed(0, identifier=f"ghcr.io/someone/mcp-gateway:4.0.0@{DIGEST}")),
             ("another npm package", changed(1, identifier="@someone/mcp-gateway")),
             ("npm at another version", changed(1, version="3.5.4")),
             ("npm without a version", self.response(packages=[
@@ -3275,27 +3279,47 @@ class ReleaseBounds(unittest.TestCase):
         self.assertRegex(jobs("ci.yml")["docker-manifest"], r"(?m)^    name: Docker manifest list$")
         wait = "\n".join(joined(release_step("Wait for CI to verify the release image")))
         self.assertIn('select(.name == "Docker manifest list")', wait)
-        self.assertIn("completed/success) break", wait)
+        self.assertIn("completed/success/*) break", wait)
         self.assertRegex(wait, r"completed/\*\)[^\n]*exit 1")
         self.assertIn('SIGNER="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/ci.yml@refs/tags/${TAG}"', wait)
         self.assertRegex(wait, r'cosign verify --timeout 2m [^\n]*--certificate-identity "\$\{SIGNER\}" "\$\{IMAGE%:\*\}@\$\{DIGEST\}" > /dev/null')
         self.assertIn("deadline=$((SECONDS + 180 * 60))", wait)
-        # Exactly the index docker-manifest verified, as it recorded it: any
-        # other digest it signed at the tag (the -full index, a child) fails.
-        self.assertIn("--name verified-index-digests", wait)
+        # Exactly the index docker-manifest verified, as the attempt whose
+        # job succeeded recorded it: any other digest it signed at the tag
+        # (the -full index, a child) fails.
+        self.assertIn('RUN_ATTEMPT="${state##*/}"', wait)
+        self.assertIn('--name "verified-index-digests-${RUN_ATTEMPT}"', wait)
         self.assertIn('VERIFIED="$(cat verified-index-digests/default)"', wait)
         self.assertIn('if [ "${DIGEST}" != "${VERIFIED}" ]; then', wait)
         self.assertLess(wait.index('"${DIGEST}" != "${VERIFIED}"'), wait.index("cosign verify"))
+        self.assertLess(wait.index("cosign verify"), wait.index('echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"'))
         record = "\n".join(joined(step_named("docker-manifest", "Record the verified release index digests")))
         self.assertIn('printf \'%s\\n\' "${LIST}" > verified-index-digests/default', record)
         self.assertIn("LIST: ${{ steps.list.outputs.list }}", "\n".join(record.splitlines()))
         keep = "\n".join(step_named("docker-manifest", "Keep the verified release index digests"))
-        self.assertIn("name: verified-index-digests", keep)
+        self.assertIn("name: verified-index-digests-${{ github.run_attempt }}", keep)
         # Recorded only after the release tag is asserted to be the signed digest.
         names = [re.match(r"^\s+(?:- )?name:\s*(.*)$", l).group(1).strip()
                  for b in steps("ci.yml", "docker-manifest") for l in b[:1] if re.match(r"^\s+(?:- )?name:", l)]
         self.assertLess(names.index("Assert the release tag resolves to the signed digest"),
                         names.index("Record the verified release index digests"))
+
+    def test_the_listing_names_the_verified_digest_not_the_tag(self):
+        # The tag is mutable after the check; the listing pins the digest.
+        stamp = "\n".join(joined(release_step("Set release metadata")))
+        self.assertIn("DIGEST: ${{ steps.image.outputs.digest }}", "\n".join(release_step("Set release metadata")))
+        self.assertIn('IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}@${DIGEST}"', stamp)
+        order = [b[0].split("name:", 1)[1].strip() for b in steps("release.yml", "publish-mcp-registry") if "name:" in b[0]]
+        self.assertLess(order.index("Wait for CI to verify the release image"), order.index("Set release metadata"))
+        for name in ("Check whether this release is already listed", "Publish to MCP Registry",
+                     "Check the registry lists this release as latest"):
+            text = "\n".join(joined(release_step(name)))
+            self.assertIn('--arg digest "${DIGEST}" -f scripts/release/registry-readback.jq', text, name)
+
+    def test_the_listing_needs_a_good_verify_and_release(self):
+        own = conjuncts(job_if("release.yml", "publish-mcp-registry"))
+        self.assertIn("needs.verify.result == 'success'", own)
+        self.assertIn("needs.release.result == 'success'", own)
 
     def test_the_listing_checks_what_crates_and_npm_serve(self):
         # Not gated on the publish jobs' success: a landed upload that reported

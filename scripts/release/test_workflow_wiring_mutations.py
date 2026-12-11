@@ -1282,8 +1282,31 @@ CASES = [
         # manifest job would then let the listing through.
         "registry-gate-accepts-a-failed-manifest-job",
         "release.yml",
-        "              completed/success) break ;;\n",
+        "              completed/success/*) break ;;\n",
         "              completed/*) break ;;\n",
+        CAUGHT,
+    ),
+    (
+        # The mutable tag listed: it can be moved after the check above.
+        "registry-lists-the-tag-not-the-verified-digest",
+        "release.yml",
+        '          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}@${DIGEST}"\n',
+        '          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}"\n',
+        CAUGHT,
+    ),
+    (
+        "registry-lists-after-a-failed-verify",
+        "release.yml",
+        " && needs.verify.result == 'success' && ",
+        " && ",
+        CAUGHT,
+    ),
+    (
+        # A re-run of the manifest job cannot reuse the first attempt's name.
+        "verified-digest-artifact-loses-its-attempt",
+        "ci.yml",
+        "          name: verified-index-digests-${{ github.run_attempt }}\n",
+        "          name: verified-index-digests\n",
         CAUGHT,
     ),
     (

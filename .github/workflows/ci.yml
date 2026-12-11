@@ -3508,7 +3508,9 @@ jobs:
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: verified-index-digests
+          # One name per attempt: an artifact name cannot be reused within a
+          # run, so a re-run of this job would otherwise fail its upload.
+          name: verified-index-digests-${{ github.run_attempt }}
           path: verified-index-digests/
           retention-days: 90
           if-no-files-found: error
