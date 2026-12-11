@@ -88,6 +88,43 @@ pub(crate) fn body(event_id: &str, event: &SourceEvent, data: &Value, receipt: &
     .unwrap_or_default()
 }
 
+/// What `data` names before redaction, wrapped as the delivered envelope
+/// carries it, and the `arg_keys` it was taken under: the capture a webhook
+/// record and a tap reader share.
+pub(super) fn attributed(
+    services: &Services,
+    data: &Value,
+) -> (
+    Option<crate::security::tenant_reads::ReadAttribution>,
+    Vec<String>,
+) {
+    let attribution = services.attribute(&json!({ "data": data }));
+    (attribution, services.attribution_keys())
+}
+
+/// Scan `data` for `principal`, redacting in place, and build the delivery
+/// body: the one path a webhook record and a poll or stream reader share.
+pub(super) fn rendered(
+    services: &Services,
+    event: &SourceEvent,
+    event_id: &str,
+    principal: &str,
+    data: &mut Value,
+    now: DateTime<Utc>,
+) -> (Scan, Vec<u8>) {
+    let scan = services.scan(
+        data,
+        &Subject {
+            event_id,
+            principal,
+            backend: &event.backend,
+            name: &event.name,
+        },
+    );
+    let receipt = services.provenance(&event.backend, &event.name, now);
+    (scan, body(event_id, event, data, &receipt))
+}
+
 impl EventsHub {
     /// Fan one occurrence out to every matching subscription.
     pub(super) async fn fan_out(self: &Arc<Self>, services: &Services, event: &SourceEvent) {
@@ -98,6 +135,9 @@ impl EventsHub {
         let Some(source) = self.source(event.kind) else {
             return;
         };
+        // Kept for poll and stream readers whether or not any subscription
+        // matches; needs no clock.
+        self.tap_record(source.as_ref(), event);
         // One reading judges every lease. A clock before 1970 reads none live:
         // nothing is delivered on a lease it cannot date, and the occurrence
         // is counted as a clock drop (MIK-8202).
@@ -201,24 +241,9 @@ impl EventsHub {
         let tenants = services.tenants(&data);
         // Wrapped as the delivered envelope carries it, so an `arg_keys` entry
         // named `data` still binds the value to its key.
-        let attribution = services.attribute(&json!({ "data": &data }));
-        let attribution_keys = services.attribution_keys();
-        let scan = services.scan(
-            &mut data,
-            &Subject {
-                event_id: &id,
-                principal: &sub.principal,
-                backend: &event.backend,
-                name: &event.name,
-            },
-        );
+        let (attribution, attribution_keys) = attributed(services, &data);
+        let (scan, bytes) = rendered(services, event, &id, &sub.principal, &mut data, now);
         let firewall = services.firewall_verdict(scan, data != event.data);
-        let bytes = body(
-            &id,
-            event,
-            &data,
-            &services.provenance(&event.backend, &event.name, now),
-        );
         let record = OutboxRecord {
             v: 1,
             event_id: id,
@@ -287,6 +312,7 @@ impl EventsHub {
     /// reload, so a later reload that restores the type cannot interleave.
     /// `false` when a subscription could not be removed.
     pub(crate) fn withdraw(&self, names: &[String]) -> bool {
+        self.tap.withdraw(names);
         let judged: Vec<Subscription> = self
             .store
             .subscriptions()
@@ -352,8 +378,7 @@ impl EventsHub {
         // complete whatever the capability scan did: a backend removed while
         // the gateway was down takes its subscriptions with it (MIK-7803).
         let judge = |_epoch: u64| {
-            let offered: std::collections::HashSet<String> =
-                self.catalogue().into_iter().map(|d| d.name).collect();
+            let offered = self.offered_names();
             self.withdraw(&self.absent_backend_names(&offered))
         };
         // Snapshot and withdraw under the registry's membership read guard,
@@ -478,9 +503,15 @@ impl EventsHub {
         registry: &Arc<parking_lot::RwLock<crate::gateway::WebhookRegistry>>,
         capabilities: &[crate::capability::CapabilityDefinition],
     ) -> Result<(), String> {
+        // What the catalogue offered before the refresh: a type it removes
+        // is withdrawn from the tap even before its first insert lands.
+        let before = self.offered_names();
         match super::reload::refresh_webhooks(registry, capabilities) {
             Ok(shapes) => {
                 self.hold_unserved(&shapes);
+                // A type the refresh removed loses its tap ring, so offering
+                // it again cannot revive its old history or cursors.
+                self.tap_prune(&before);
                 Ok(())
             }
             // The routes left live may be ones no row was judged against yet,
