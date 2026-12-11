@@ -8,6 +8,7 @@ import fnmatch
 import importlib.util
 import io
 import itertools
+import json
 import os
 import pathlib
 import re
@@ -3098,6 +3099,92 @@ class SupplyChain(unittest.TestCase):
         )
 
 
+REPO = pathlib.Path(__file__).parents[2]
+LISTING_JQ = REPO / "scripts/release/registry-listing.jq"
+READBACK_JQ = REPO / "scripts/release/registry-readback.jq"
+
+
+def jq(program, document, *args):
+    """(exit code, stdout) of `jq <args> -f program` on `document`."""
+    done = subprocess.run(
+        ["jq", *args, "-f", str(program)], input=document, capture_output=True, text=True, check=False
+    )
+    return done.returncode, done.stdout
+
+
+class RegistryListing(unittest.TestCase):
+    """The two jq programs release.yml runs, on fixtures.
+
+    The readback fixtures follow ServerResponse in the registry's published
+    spec (modelcontextprotocol/registry docs/reference/api/openapi.yaml):
+    GET /v0.1/servers/{serverName}/versions/{version}, where `latest` is a
+    version, returns {"server": ServerDetail, "_meta": ...}.
+    """
+
+    def stamped(self):
+        code, out = jq(LISTING_JQ, (REPO / "server.json").read_text(), "--arg", "version", "4.0.0",
+                       "--arg", "image", "ghcr.io/mikkoparkkola/mcp-gateway:4.0.0")
+        self.assertEqual(code, 0)
+        return json.loads(out)
+
+    def test_the_listing_stamps_every_package_with_the_release(self):
+        doc = self.stamped()
+        self.assertEqual(doc["version"], "4.0.0")
+        by_type = {p["registryType"]: p for p in doc["packages"]}
+        self.assertEqual(sorted(by_type), ["cargo", "npm", "oci"])
+        self.assertEqual(by_type["oci"]["identifier"], "ghcr.io/mikkoparkkola/mcp-gateway:4.0.0")
+        self.assertNotIn("version", by_type["oci"])
+        self.assertEqual(by_type["cargo"]["version"], "4.0.0")
+        self.assertEqual(by_type["npm"]["version"], "4.0.0")
+        self.assertEqual(by_type["npm"]["identifier"], "@mikkoparkkola/mcp-gateway")
+        # The registry schema's limit on ServerDetail.description.
+        self.assertLessEqual(len(doc["description"]), 100)
+
+    def test_the_npm_package_claims_the_listing(self):
+        # The registry checks npm ownership through package.json's mcpName.
+        package = json.loads((REPO / "npm/package.json").read_text())
+        self.assertEqual(package["mcpName"], json.loads((REPO / "server.json").read_text())["name"])
+
+    def readback(self, body, version="4.0.0"):
+        return jq(READBACK_JQ, body, "-e", "--arg", "version", version)[0]
+
+    def response(self, version="4.0.0", types=("oci", "npm", "cargo")):
+        return json.dumps({
+            "server": {"name": "io.github.MikkoParkkola/mcp-gateway", "version": version,
+                       "packages": [{"registryType": t, "identifier": "x"} for t in types]},
+            "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active", "isLatest": True}},
+        })
+
+    def test_the_readback_accepts_exactly_this_release(self):
+        self.assertEqual(self.readback(self.response()), 0)
+        # A published listing read back through the stamping program's output.
+        self.assertEqual(self.readback(json.dumps({"server": self.stamped()})), 0)
+
+    def test_the_readback_refuses_anything_else(self):
+        for label, body in (
+            ("an older version", self.response(version="3.5.4")),
+            ("npm missing", self.response(types=("oci", "cargo"))),
+            ("an extra package", self.response(types=("oci", "npm", "cargo", "mcpb"))),
+            ("a duplicate in place of one", self.response(types=("oci", "oci", "cargo"))),
+            ("the 404 body", json.dumps({"error": "Server not found"})),
+            ("no packages", json.dumps({"server": {"version": "4.0.0"}})),
+            ("not JSON", "<html>bad gateway</html>"),
+            ("empty", ""),
+        ):
+            with self.subTest(label):
+                self.assertNotEqual(self.readback(body), 0, label)
+
+
+def release_step(name):
+    """The publish-mcp-registry step of release.yml named `name`; fails if absent."""
+    for block in steps("release.yml", "publish-mcp-registry"):
+        for line in block:
+            match = re.match(r"^\s+(?:- )?name:\s*(.*)$", line)
+            if match and match.group(1).strip() == name:
+                return block
+    raise AssertionError(f"release.yml publish-mcp-registry: no step named {name!r}")
+
+
 class ReleaseBounds(unittest.TestCase):
     """A release run cannot stall to GitHub's 6-hour job limit.
 
@@ -3115,7 +3202,7 @@ class ReleaseBounds(unittest.TestCase):
         ]
         self.assertGreaterEqual(len(calls), 5, calls)
         for call in calls:
-            self.assertRegex(call, r"\s--timeout \d+m\s", f"ci.yml: cosign verify without --timeout: {call}")
+            self.assertRegex(call, r"\s--timeout 2m\s", f"ci.yml: cosign verify without --timeout 2m: {call}")
 
     def test_the_release_verify_retries_twice_then_fails(self):
         pieces = [p for c in joined(step_named("docker-manifest", RELEASE_VERIFY)) for p in segments(shell(c))]
@@ -3126,10 +3213,12 @@ class ReleaseBounds(unittest.TestCase):
         self.assertEqual(pieces[pieces.index('if [ "${attempt}" -eq 3 ]') + 1], "then exit 1")
 
     def test_the_docker_jobs_have_job_timeouts(self):
-        for job in ("docker-build", "docker-manifest"):
+        # Exact: a leg took 10.5 minutes, so 45 is about four times that, and
+        # 60 covers six SBOMs, signatures and a 15-minute verify. Raising
+        # either is a decision, not a drift.
+        for job, limit in (("docker-build", 45), ("docker-manifest", 60)):
             found = re.findall(r"(?m)^    timeout-minutes:\s*(\d+)\s*$", jobs("ci.yml")[job])
-            self.assertEqual(len(found), 1, f"ci.yml {job}: no job timeout-minutes")
-            self.assertLessEqual(int(found[0]), 90, f"ci.yml {job}: job timeout is not low")
+            self.assertEqual(found, [str(limit)], f"ci.yml {job}: job timeout-minutes is not {limit}")
 
     def test_the_registry_listing_waits_for_its_packages_not_for_ci(self):
         self.assertNotIn("publish-mcp-registry", jobs("ci.yml"))
@@ -3150,6 +3239,35 @@ class ReleaseBounds(unittest.TestCase):
         check = text.index("/versions/latest")
         self.assertLess(wait, publish, "the listing is published before its image exists")
         self.assertLess(publish, check, "no registry check after the publish")
+
+    def test_the_listing_waits_for_the_verified_image_not_the_tag(self):
+        # The tag exists before docker-manifest asserts it serves the signed
+        # digest, so the gate is that job's success, by the name ci.yml gives
+        # it, and then a signature from ci.yml at this tag on what it serves.
+        self.assertRegex(jobs("ci.yml")["docker-manifest"], r"(?m)^    name: Docker manifest list$")
+        wait = "\n".join(joined(release_step("Wait for CI to verify the release image")))
+        self.assertIn('select(.name == "Docker manifest list")', wait)
+        self.assertIn("completed/success) break", wait)
+        self.assertRegex(wait, r"completed/\*\)[^\n]*exit 1")
+        self.assertIn('SIGNER="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/ci.yml@refs/tags/${TAG}"', wait)
+        self.assertRegex(wait, r'cosign verify --timeout 2m [^\n]*--certificate-identity "\$\{SIGNER\}" "\$\{IMAGE%:\*\}@\$\{DIGEST\}" > /dev/null')
+        self.assertIn("deadline=$((SECONDS + 180 * 60))", wait)
+
+    def test_every_registry_network_call_is_bounded(self):
+        ran = [c for b in steps("release.yml", "publish-mcp-registry") for c in joined(b)]
+        pieces = [p for c in ran for p in segments(shell(c))]
+        for piece in pieces:
+            bare = re.sub(r'^(?:if\s+)?(?:\w+="\$\()?', "", piece)
+            if bare.startswith("curl "):
+                self.assertIn("--max-time", bare, piece)
+            if bare.startswith(("gh api", "docker buildx imagetools", "./mcp-publisher publish")):
+                self.fail(f"release.yml: unbounded network call: {piece}")
+        check = "\n".join(joined(release_step("Check the registry lists this release as latest")))
+        self.assertIn("deadline=$((SECONDS + 5 * 60))", check)
+
+    def test_a_listed_release_is_not_published_twice(self):
+        for name in ("Authenticate to MCP Registry", "Publish to MCP Registry"):
+            self.assertEqual(condition_of(release_step(name)), "steps.listed.outputs.listed != 'true'", name)
 
 
 class VariantStage(unittest.TestCase):

@@ -1272,9 +1272,65 @@ CASES = [
         # holds a reference it cannot resolve.
         "registry-publish-before-the-image-wait",
         "release.yml",
-        "      - name: Wait for the signed release image on ghcr\n",
+        "      - name: Wait for CI to verify the release image\n",
         "      - name: Publish early\n        run: ./mcp-publisher publish\n\n"
-        "      - name: Wait for the signed release image on ghcr\n",
+        "      - name: Wait for CI to verify the release image\n",
+        CAUGHT,
+    ),
+    (
+        # A tag that exists is not a tag that verified: any ending of the
+        # manifest job would then let the listing through.
+        "registry-gate-accepts-a-failed-manifest-job",
+        "release.yml",
+        "              completed/success) break ;;\n",
+        "              completed/*) break ;;\n",
+        CAUGHT,
+    ),
+    (
+        "registry-gate-skips-the-signature-on-what-the-tag-serves",
+        "release.yml",
+        '          cosign verify --timeout 2m --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" \\\n',
+        '          true --timeout 2m --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" \\\n',
+        CAUGHT,
+    ),
+    (
+        "registry-readback-without-a-request-timeout",
+        "release.yml",
+        '          URL=\'https://registry.modelcontextprotocol.io/v0.1/servers/io.github.MikkoParkkola%2Fmcp-gateway/versions/latest\'\n',
+        '          URL=\'https://registry.modelcontextprotocol.io/v0.1/servers/io.github.MikkoParkkola%2Fmcp-gateway/versions/latest\'\n'
+        '          curl -fsS "${URL}" > /dev/null\n',
+        CAUGHT,
+    ),
+    (
+        "registry-republishes-a-listed-release",
+        "release.yml",
+        "      - name: Publish to MCP Registry\n        if: steps.listed.outputs.listed != 'true'\n",
+        "      - name: Publish to MCP Registry\n",
+        CAUGHT,
+    ),
+    (
+        "docker-build-job-timeout-raised",
+        "ci.yml",
+        "    # so a stall fails in under an hour instead of at GitHub's 6-hour limit.\n"
+        "    timeout-minutes: 45\n",
+        "    # so a stall fails in under an hour instead of at GitHub's 6-hour limit.\n"
+        "    timeout-minutes: 90\n",
+        CAUGHT,
+    ),
+    (
+        "docker-manifest-job-timeout-raised",
+        "ci.yml",
+        "    # minutes and the tag copies; a stall fails here, not at the 6-hour limit.\n"
+        "    timeout-minutes: 60\n",
+        "    # minutes and the tag copies; a stall fails here, not at the 6-hour limit.\n"
+        "    timeout-minutes: 120\n",
+        CAUGHT,
+    ),
+    (
+        "verify-cosign-timeout-raised",
+        "ci.yml",
+        "                && cosign verify-attestation --type spdxjson --timeout 2m \\\n",
+        "                && cosign verify-attestation --type spdxjson --timeout 30m \\\n",
         CAUGHT,
     ),
     (
@@ -1542,6 +1598,7 @@ IN_RELEASE_VERIFY = {
     "identity-relaxed-to-a-regexp",
     "verify-retry-falls-through-on-the-last-attempt",
     "verify-loses-the-cosign-timeout",
+    "verify-cosign-timeout-raised",
 }
 
 
@@ -1790,8 +1847,14 @@ CASES += [
     ("release-jobs-cancel-each-other", "release.yml",
      "      cancel-in-progress: false\n    permissions:\n      contents: write\n      # Keyless",
      "      cancel-in-progress: true\n    permissions:\n      contents: write\n      # Keyless", CAUGHT),
+    # Anchored on the line before it: publish-mcp-registry installs the same pin.
     ("release-verifier-downgraded", "release.yml",
-     "          cosign-release: v2.6.5\n", "          cosign-release: v2.5.2\n", CAUGHT),
+     "release/mcp-gateway-linux-x86_64\n\n      - name: Install cosign\n"
+     "        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3\n"
+     "        with:\n          cosign-release: v2.6.5\n",
+     "release/mcp-gateway-linux-x86_64\n\n      - name: Install cosign\n"
+     "        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3\n"
+     "        with:\n          cosign-release: v2.5.2\n", CAUGHT),
     ("fail-closed-test-dropped", "ci.yml",
      "      - name: Test that signing fails closed\n        run: python3 scripts/release/test_sign_release_assets.py\n",
      "", CAUGHT),

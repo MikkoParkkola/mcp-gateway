@@ -799,6 +799,7 @@ jobs:
     # The image wait below is capped at 180 minutes; the rest takes minutes.
     timeout-minutes: 200
     permissions:
+      actions: read # find ci.yml's run on this tag and its manifest job
       contents: read
       id-token: write
 
@@ -828,7 +829,7 @@ jobs:
             *) echo "::error::no pinned mcp-publisher checksum for ${OS}_${ARCH}"; exit 1 ;;
           esac
           # v1.8.1 -- the digests above are of that release's assets.
-          curl -fsSL -o "${ASSET}" \
+          curl -fsSL --max-time 120 -o "${ASSET}" \
             "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.1/${ASSET}"
           printf '%s  %s\n' "${SHA256}" "${ASSET}" | sha256sum --check --strict -
           tar xzf "${ASSET}" mcp-publisher
@@ -840,38 +841,103 @@ jobs:
         run: |
           set -euo pipefail
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}"
-          # The image reference carries the version, so the OCI entry has none.
-          jq --arg version "$VERSION" --arg image "$IMAGE" \
-            '.version = $version
-             | (.packages[] | select(.registryType == "oci")) |= (del(.version) | .identifier = $image)
-             | (.packages[] | select(.registryType != "oci") | .version) = $version' \
+          jq --arg version "$VERSION" --arg image "$IMAGE" -f scripts/release/registry-listing.jq \
             server.json > server.tmp
           mv server.tmp server.json
 
-      # ci.yml publishes the release image tag only after the suite passes and
-      # the signature verifies, which can finish after this workflow does. A
-      # tag that never appears is a failed CI run on the tag: this step fails
-      # and names it instead of listing a reference the registry cannot resolve.
-      - name: Wait for the signed release image on ghcr
+      - name: Install cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: v2.6.5
+
+      # A tag on ghcr is not yet a verified tag: ci.yml's docker-manifest
+      # creates :VERSION and only afterwards asserts it resolves to the digest
+      # it signed. So this waits for that job, on this tag's commit, to
+      # succeed, failing at once if it ends any other way, and then requires
+      # the digest :VERSION serves now to carry a signature from ci.yml at this
+      # tag. 180 minutes in all; every network call carries its own timeout.
+      - name: Wait for CI to verify the release image
         timeout-minutes: 185
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          ISSUER: https://token.actions.githubusercontent.com
         run: |
           set -euo pipefail
           IMAGE="$(jq -r '.packages[] | select(.registryType == "oci") | .identifier' server.json)"
-          for _ in $(seq 1 180); do
-            if docker buildx imagetools inspect "${IMAGE}" > /dev/null 2>&1; then
-              echo "${IMAGE} is published"
-              exit 0
+          SIGNER="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/ci.yml@refs/tags/${TAG}"
+          deadline=$((SECONDS + 180 * 60))
+          attempt=0
+          state=""
+          while [ "${SECONDS}" -lt "${deadline}" ]; do
+            attempt=$((attempt + 1))
+            run_id="$(timeout 60 gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?event=push&head_sha=${GITHUB_SHA}&per_page=20" \
+              --jq "[.workflow_runs[] | select(.head_branch == \"${TAG}\")] | first | .id // empty")" || run_id=""
+            if [ -n "${run_id}" ]; then
+              state="$(timeout 60 gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100" --paginate \
+                --jq '.jobs[] | select(.name == "Docker manifest list") | "\(.status)/\(.conclusion)"')" || state=""
             fi
+            echo "attempt ${attempt}: ci.yml run ${run_id:-not found yet}, manifest job ${state:-not started}"
+            case "${state}" in
+              completed/success) break ;;
+              completed/*) echo "::error::ci.yml run ${run_id}: the manifest job ended ${state#completed/}; nothing is listed"; exit 1 ;;
+            esac
             sleep 60
           done
-          echo "::error::${IMAGE} did not appear within 180 minutes; check ci.yml's docker-manifest on this tag"
-          exit 1
+          if [ "${state}" != completed/success ]; then
+            echo "::error::ci.yml's manifest job did not succeed on ${TAG} within 180 minutes"
+            exit 1
+          fi
+          DIGEST="$(timeout 60 docker buildx imagetools inspect "${IMAGE}" --format '{{.Manifest.Digest}}')"
+          echo "${IMAGE} serves ${DIGEST}"
+          cosign verify --timeout 2m --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" \
+            "${IMAGE%:*}@${DIGEST}" > /dev/null
+
+      # A re-run after a publish that went through must not publish again: the
+      # registry refuses a version it already holds, so the re-run would fail
+      # on the duplicate instead of reaching the check below.
+      - name: Check whether this release is already listed
+        id: listed
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          URL="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.MikkoParkkola%2Fmcp-gateway/versions/${VERSION}"
+          if BODY="$(curl -fsS --max-time 30 "${URL}")" \
+            && jq -e --arg version "${VERSION}" -f scripts/release/registry-readback.jq <<<"${BODY}" > /dev/null; then
+            echo "${VERSION} is already listed with oci, npm and cargo; the publish is skipped"
+            echo "listed=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "listed=false" >> "${GITHUB_OUTPUT}"
+          fi
 
       - name: Authenticate to MCP Registry
+        if: steps.listed.outputs.listed != 'true'
         run: ./mcp-publisher login github-oidc
 
+      # Retried briefly: the registry validates each package against its own
+      # index, which can lag a publish made minutes earlier. A failed attempt
+      # whose listing went through anyway ends the loop rather than repeating.
       - name: Publish to MCP Registry
-        run: ./mcp-publisher publish
+        if: steps.listed.outputs.listed != 'true'
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          URL="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.MikkoParkkola%2Fmcp-gateway/versions/${VERSION}"
+          for attempt in 1 2 3; do
+            if timeout 300 ./mcp-publisher publish; then
+              exit 0
+            fi
+            if BODY="$(curl -fsS --max-time 30 "${URL}")" \
+              && jq -e --arg version "${VERSION}" -f scripts/release/registry-readback.jq <<<"${BODY}" > /dev/null; then
+              echo "publish attempt ${attempt} reported failure, but ${VERSION} is listed"
+              exit 0
+            fi
+            echo "::warning::publish attempt ${attempt} of 3 failed"
+            if [ "${attempt}" -eq 3 ]; then exit 1; fi
+            sleep 60
+          done
 
       # The publish exit status says the registry accepted the listing; this
       # says clients now see it as the latest, with all three packages.
@@ -881,13 +947,17 @@ jobs:
         run: |
           set -euo pipefail
           URL='https://registry.modelcontextprotocol.io/v0.1/servers/io.github.MikkoParkkola%2Fmcp-gateway/versions/latest'
-          for _ in $(seq 1 10); do
-            if BODY="$(curl -fsS "${URL}")" \
-              && [ "$(jq -r '.server.version' <<<"${BODY}")" = "${VERSION}" ] \
-              && [ "$(jq -c '[.server.packages[].registryType] | sort' <<<"${BODY}")" = '["cargo","npm","oci"]' ]; then
-              echo "registry latest is ${VERSION} with oci, npm and cargo"
+          deadline=$((SECONDS + 5 * 60))
+          attempt=0
+          BODY=""
+          while [ "${SECONDS}" -lt "${deadline}" ]; do
+            attempt=$((attempt + 1))
+            if BODY="$(curl -fsS --max-time 30 "${URL}")" \
+              && jq -e --arg version "${VERSION}" -f scripts/release/registry-readback.jq <<<"${BODY}" > /dev/null; then
+              echo "attempt ${attempt}: the registry's latest is ${VERSION} with oci, npm and cargo"
               exit 0
             fi
+            echo "attempt ${attempt}: not listed as latest yet"
             sleep 30
           done
           echo "::error::the registry's latest is not ${VERSION} with oci, npm and cargo after 5 minutes: ${BODY:-no response}"

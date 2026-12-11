@@ -3544,6 +3544,8 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: printf '%s' "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
       - name: Publish, sign and verify the chart
+        # Bounds the wrong-identity retries as well as the publish itself.
+        timeout-minutes: 15
         env:
           REHEARSAL: ${{ github.event_name == 'workflow_dispatch' }}
           SIGNED_LIST: ${{ needs.docker-manifest.outputs.list }}
@@ -3575,14 +3577,19 @@ jobs:
           printf '\nPublish check: `%s`\n' "$(grep '^chart .* signed as ' "$RUNNER_TEMP/publish.log")" \
             >> "$RUNNER_TEMP/chart-notes.md"
           # Any other identity is refused, and refused for its identity: a network
-          # or registry error must not pass for the rejection (WF.2).
+          # or registry error must not pass for the rejection (WF.2). A verify
+          # that passes fails the step at once; an error that is neither verdict
+          # is retried, three attempts in all.
           wrong="${IDENTITY/\/ci.yml@//release.yml@}"
+          for attempt in 1 2 3; do
           if cosign verify --timeout 2m --certificate-identity "$wrong" --certificate-oidc-issuer "$SIGNER_ISSUER" \
               "$chart_ref" > /dev/null 2> "$RUNNER_TEMP/wrong-identity.err"; then
             echo "::error::the chart verified under $wrong"; exit 1
           fi
           grep -q 'none of the expected identities matched' "$RUNNER_TEMP/wrong-identity.err" \
-            || { cat "$RUNNER_TEMP/wrong-identity.err"; echo "::error::the wrong-identity verify failed for another reason"; exit 1; }
+            || { cat "$RUNNER_TEMP/wrong-identity.err"; if [ "$attempt" -eq 3 ]; then echo "::error::the wrong-identity verify failed for another reason"; exit 1; fi; echo "::warning::inconclusive, attempt $attempt of 3"; sleep 20; continue; }
+          break
+          done
           if [ "$REHEARSAL" = true ]; then
             printf '\nRehearsal: chart signed as %s; its image is v4.0.0-beta.2, signed as ci.yml@refs/tags/v4.0.0-beta.2.\n' \
               "$IDENTITY" >> "$RUNNER_TEMP/chart-notes.md"
