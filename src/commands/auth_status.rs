@@ -246,7 +246,8 @@ pub(crate) async fn status_outcome(
         .0
 }
 
-/// [`status_outcome`] with the key the run resolved: the set token, or the saved login's once it was read.
+/// What `auth status` prints and exits with for `token`, and the key the run resolved (the set token, or the saved
+/// login's once it was read) for the emitter's own gate.
 async fn status_run(
     args: AuthStatusArgs,
     load: impl FnOnce() -> Result<mcp_gateway::config::Config, String>,
@@ -273,12 +274,14 @@ async fn status_run(
         Ok(resolved) => resolved,
         Err(out) => return (out, set),
     };
-    // Shown as parsed: the parser drops line breaks and escapes control characters, so the gateway line cannot add a
-    // line or an escape to the document. The request keeps the shared join of the base and the route.
-    let parsed = reqwest::Url::parse(&base).and_then(|shown| {
-        let endpoint = reqwest::Url::parse(&format!("{}{ROUTE}", base.trim_end_matches('/')))?;
-        Ok((shown.as_str().trim_end_matches('/').to_owned(), endpoint))
-    });
+    // The request keeps the shared join of the base and the route; the gateway line is read back from that request,
+    // the route taken off, so it names the prefix the probe used. As parsed, it holds no line break or raw control
+    // character.
+    let parsed =
+        reqwest::Url::parse(&format!("{}{ROUTE}", base.trim_end_matches('/'))).map(|endpoint| {
+            let shown = endpoint.as_str();
+            (shown.strip_suffix(ROUTE).unwrap_or(shown).to_owned(), endpoint)
+        });
     let Ok((shown, endpoint)) = parsed else {
         let out = CliError::new(
             CliExit::Usage,
