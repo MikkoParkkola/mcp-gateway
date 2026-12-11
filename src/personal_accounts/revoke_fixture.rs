@@ -82,21 +82,24 @@ async fn revoke_endpoint(
     (StatusCode::from_u16(status).unwrap(), body)
 }
 
-/// Metadata is answered directly; credential POSTs go through the router.
+/// Metadata is answered directly, and the Google flavour's JWKS at
+/// [`google::JWKS_URL`]; credential POSTs go through the router.
 pub(crate) struct FakeHttp {
     metadata: String,
+    jwks: Option<String>,
     router: Router,
 }
 
 impl ProviderHttp for FakeHttp {
     fn get_metadata(
         &self,
-        _url: &str,
+        url: &str,
     ) -> impl Future<Output = Result<HttpResponse, HttpError>> + Send {
-        std::future::ready(Ok(HttpResponse {
-            status: 200,
-            body: self.metadata.clone(),
-        }))
+        let body = match &self.jwks {
+            Some(jwks) if url == google::JWKS_URL => jwks.clone(),
+            _ => self.metadata.clone(),
+        };
+        std::future::ready(Ok(HttpResponse { status: 200, body }))
     }
 
     async fn post_token(
@@ -205,10 +208,9 @@ pub(crate) struct RevokeFixture {
 /// Which provider the fixture's descriptors and metadata describe.
 enum Flavour {
     Fixture,
-    /// Provider `google`, an `https://` scope, and metadata naming a JWKS
-    /// served on loopback by the signing key.
+    /// Provider `google`, an `https://` scope, and metadata naming the JWKS
+    /// the fake transport serves for the signing key.
     Google {
-        jwks_uri: String,
         key: Arc<crate::gateway::oauth::GatewayKeyPair>,
     },
 }
@@ -358,19 +360,26 @@ impl RevokeFixture {
                     .route("/token", post(token::token_endpoint))
                     .with_state(Arc::clone(&token)),
             );
-        let jwks = match &flavour {
-            Flavour::Google { jwks_uri, .. } => format!(r#","jwks_uri":"{jwks_uri}""#),
-            Flavour::Fixture => String::new(),
+        let (jwks_field, jwks) = match &flavour {
+            Flavour::Google { key } => (
+                format!(r#","jwks_uri":"{}""#, google::JWKS_URL),
+                Some(serde_json::to_string(&key.jwks()).unwrap()),
+            ),
+            Flavour::Fixture => (String::new(), None),
         };
         let metadata = format!(
             r#"{{"issuer":"{ISSUER}","authorization_endpoint":"{ISSUER}/authorize",
-                "token_endpoint":"{ISSUER}/token","revocation_endpoint":"{REVOKE_URL}"{jwks}}}"#
+                "token_endpoint":"{ISSUER}/token","revocation_endpoint":"{REVOKE_URL}"{jwks_field}}}"#
         );
         let descriptors: BTreeMap<String, AccountDescriptor> = account_ids
             .iter()
             .map(|id| ((*id).to_string(), shape(descriptor(resource, endpoint))))
             .collect();
-        let http = FakeHttp { metadata, router };
+        let http = FakeHttp {
+            metadata,
+            jwks,
+            router,
+        };
         let provider =
             PersonalOAuthRefresh::bootstrap(descriptors.clone(), http, clock.clone(), FixedSecret)
                 .await
@@ -390,7 +399,7 @@ impl RevokeFixture {
             clock,
             config,
             id_key: match flavour {
-                Flavour::Google { key, .. } => Some(key),
+                Flavour::Google { key } => Some(key),
                 Flavour::Fixture => None,
             },
             _root: root,
