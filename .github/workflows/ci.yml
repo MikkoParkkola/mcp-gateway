@@ -48,6 +48,8 @@ jobs:
         run: python3 scripts/release/test_full_variant.py
       - name: Run the -full entrypoint against stub commands
         run: python3 scripts/release/test_entrypoint_full.py
+      - name: Assert the release pipeline is bounded and lists the registry
+        run: python3 scripts/release/test_release_pipeline.py
       - name: Enforce per-file license boundary (MIT core vs PolyForm-NC default)
         run: scripts/ci/check-license-headers.sh
       - name: Verify license files ship in every packaged artifact
