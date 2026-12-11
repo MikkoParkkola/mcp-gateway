@@ -30,10 +30,11 @@ async fn lost_put(path: &str) -> (CliOutcome, Vec<String>) {
         credential,
         || Ok(b"name: x\n".to_vec()),
         |sent| {
-            let query = sent.url.query().unwrap_or_default();
-            wire.lock()
-                .expect("wire")
-                .push(format!("{}?{query}", sent.url.path()));
+            let target = match sent.url.query() {
+                Some(query) => format!("{}?{query}", sent.url.path()),
+                None => sent.url.path().to_owned(),
+            };
+            wire.lock().expect("wire").push(target);
             async { Err(reply_lost()) }
         },
     )
@@ -50,6 +51,12 @@ async fn a_lost_reply_to_a_capability_save_validate_is_a_lost_read() {
 #[tokio::test]
 async fn a_lost_reply_to_a_bare_validate_key_is_a_lost_read() {
     assert_lost_read("/ui/api/capabilities/x?validate").await;
+}
+
+/// The key counts wherever it sits in the query, not only as its first pair.
+#[tokio::test]
+async fn a_lost_reply_with_validate_after_another_pair_is_a_lost_read() {
+    assert_lost_read("/ui/api/capabilities/x?x=1&validate=1").await;
 }
 
 /// The gateway reads `validate=false` as present too: the key counts, not its value.
@@ -92,7 +99,7 @@ async fn a_lost_reply_to_a_plain_capability_save_stays_uncertain() {
     let (out, wire) = lost_put("/ui/api/capabilities/x").await;
     assert_eq!(out.exit(), CliExit::UncertainOutcome, "{}", out.stderr());
     assert_eq!(out.exit().code(), 8);
-    assert_eq!(wire.len(), 1);
+    assert_eq!(wire, ["/ui/api/capabilities/x"]);
 }
 
 #[tokio::test]
