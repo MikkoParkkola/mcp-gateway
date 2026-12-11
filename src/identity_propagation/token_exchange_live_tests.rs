@@ -56,18 +56,21 @@ impl LiveServer {
     /// `/auth/token` exchange handler and its `/.well-known/jwks.json` — the
     /// two endpoints a `TokenExchangeStrategy` round trip actually needs.
     async fn start(key: &Arc<GatewayKeyPair>, policies: Vec<KeyServerPolicyConfig>) -> Self {
+        // Built from JSON as an operator writes it. The audience is the
+        // assertion's (`backend().audience`): email trust needs a passed
+        // audience check. The provider opts in to the sender's marked emails.
+        // `jwks_uri` is filled in below, once the port is known.
+        let provider: KeyServerProviderConfig = serde_json::from_value(serde_json::json!({
+            "issuer": GATEWAY_ASSERTION_ISSUER,
+            "jwks_uri": "",
+            "auto_discover": false,
+            "audiences": ["https://mail.internal"],
+            "email_trusted": true,
+        }))
+        .expect("provider");
         let config = KeyServerConfig {
             enabled: true,
-            oidc: vec![KeyServerProviderConfig {
-                issuer: GATEWAY_ASSERTION_ISSUER.to_string(),
-                // Filled in with the real bound address below, once known —
-                // see the `jwks_uri` patch after `local_addr()`.
-                jwks_uri: Some(String::new()),
-                discovery_url: None,
-                auto_discover: false,
-                audiences: Vec::new(),
-                allowed_domains: Vec::new(),
-            }],
+            oidc: vec![provider],
             policies,
             ..KeyServerConfig::default()
         };
@@ -303,4 +306,111 @@ async fn token_exchange_second_call_within_ttl_served_from_cache_no_network() {
         "cached call must return the identical bearer, not mint a fresh one"
     );
     assert_eq!(first.cache_binding, second.cache_binding);
+}
+
+/// Alice's narrow email rule ahead of a broad group rule, on the assertion
+/// issuer: both key-server routes must judge it the same way.
+fn email_rule_ahead_of_group_rule() -> Vec<KeyServerPolicyConfig> {
+    let rule = |email: Option<&str>, group: Option<&str>, backend: &str| KeyServerPolicyConfig {
+        match_criteria: PolicyMatchConfig {
+            domain: None,
+            issuer: GATEWAY_ASSERTION_ISSUER.to_string(),
+            email: email.map(str::to_string),
+            group: group.map(str::to_string),
+        },
+        scopes: PolicyScopesConfig {
+            backends: vec![backend.to_string()],
+            tools: vec!["*".to_string()],
+            rate_limit: 7,
+        },
+    };
+    vec![
+        rule(Some("alice@corp.example"), None, "mail-svc"),
+        rule(None, Some("eng"), "*"),
+    ]
+}
+
+/// Alice as her own verifier yields her: from a provider that opts in to
+/// email trust, or from one that does not.
+fn alice(trusted: bool) -> VerifiedIdentity {
+    use crate::key_server::email_trust_tests::{IDP, PLAIN, id_from, provider};
+    let issuer = if trusted { IDP } else { PLAIN };
+    id_from(
+        &provider(issuer, trusted, &[]),
+        &serde_json::json!({"email": "alice@corp.example", "email_verified": true, "groups": ["eng"]}),
+    )
+}
+
+/// The backends each key-server route grants `alice`: the RFC 8693 exchange
+/// and the assertion presented directly as a delegated bearer (`None` when
+/// refused).
+async fn granted_on_both_routes(
+    alice: &VerifiedIdentity,
+) -> (Option<Vec<String>>, Option<Vec<String>>) {
+    let key = Arc::new(GatewayKeyPair::generate().expect("keygen"));
+    let live = LiveServer::start(&key, email_rule_ahead_of_group_rule()).await;
+    let strategy =
+        TokenExchangeStrategy::with_http_client(Arc::clone(&key), 300, reqwest::Client::new());
+    let exchanged = match strategy
+        .propagate(alice, &backend(&live.token_exchange_endpoint()))
+        .await
+    {
+        Ok(cred) => {
+            let header = cred.headers.iter().find(|(k, _)| k == "Authorization");
+            let bearer = header.and_then(|(_, v)| v.strip_prefix("Bearer "));
+            let (_, temp) = live
+                .key_server
+                .validate_token(bearer.expect("bearer"))
+                .await
+                .expect("minted token validates");
+            Some(temp.scopes.backends)
+        }
+        Err(_) => None,
+    };
+    let (assertion, _) = super::SignedAssertionStrategy::new(Arc::clone(&key), 300)
+        .mint(alice, "https://mail.internal")
+        .expect("mint");
+    let delegated = live
+        .key_server
+        .verify_bearer_identity(&assertion)
+        .await
+        .map(|(client, _)| client.backends);
+    live.kill();
+    (exchanged, delegated)
+}
+
+// A trusted email selects its rule on both routes; an untrusted one stops at
+// that rule on both routes, never reaching the broader group rule behind it.
+#[tokio::test]
+async fn exchange_and_delegated_bearer_judge_email_rules_alike() {
+    let mail = Some(vec!["mail-svc".to_string()]);
+    assert_eq!(
+        granted_on_both_routes(&alice(true)).await,
+        (mail.clone(), mail)
+    );
+    assert_eq!(granted_on_both_routes(&alice(false)).await, (None, None));
+}
+
+// The sender signs an address in only when trusted, and marks it.
+#[test]
+fn assertion_carries_only_a_trusted_email_and_marks_it() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let key = Arc::new(GatewayKeyPair::generate().expect("keygen"));
+    let claims = |identity: &VerifiedIdentity| -> serde_json::Value {
+        let (token, _) = super::SignedAssertionStrategy::new(Arc::clone(&key), 300)
+            .mint(identity, "https://mail.internal")
+            .expect("mint");
+        let payload = token.split('.').nth(1).expect("payload");
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).expect("b64")).expect("json")
+    };
+    let untrusted = claims(&alice(false));
+    assert!(
+        untrusted["email"].as_str().is_none_or(str::is_empty),
+        "{}",
+        untrusted["email"]
+    );
+    assert_ne!(untrusted["email_trusted"], serde_json::json!(true));
+    let trusted = claims(&alice(true));
+    assert_eq!(trusted["email"], serde_json::json!("alice@corp.example"));
+    assert_eq!(trusted["email_trusted"], serde_json::json!(true));
 }

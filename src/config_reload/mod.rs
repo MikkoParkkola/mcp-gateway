@@ -398,6 +398,9 @@ mod config_error_leak_tests;
 #[cfg(tp3)]
 #[cfg(test)]
 mod empty_backends_reload_tests;
+#[cfg(tp3)]
+#[cfg(test)]
+mod email_trust_reload_tests;
 #[cfg(test)]
 mod reload_pause;
 #[cfg(test)]

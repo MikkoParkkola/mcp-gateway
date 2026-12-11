@@ -238,6 +238,81 @@ struct IdTokenClaims {
     groups: Option<Vec<String>>,
 }
 
+/// The step after a token's signature and expiry passed: the audience, the
+/// email the identity may carry, the provider's domain allowlist, and the
+/// identity itself. Every claim that can decide authorization is judged
+/// here, once, so rows can drive it with plain claims.
+fn identity_from_claims(
+    provider: &KeyServerProviderConfig,
+    claims: IdTokenClaims,
+) -> Result<VerifiedIdentity, OidcError> {
+    // Load-time validation guarantees an enabled key server lists audiences;
+    // only providers built directly in unit tests reach here without any.
+    if !provider.audiences.is_empty() {
+        check_audience(&claims.aud, &provider.audiences)?;
+    }
+
+    // A token naming nobody (empty `sub`) is refused before any other check,
+    // so it is always reported as nameless (MIK-8287).
+    if !crate::identity_grants::names_someone(&claims.iss, &claims.sub) {
+        return Err(identity::missing_subject());
+    }
+    // Keep the address only when the provider marked it verified, so every
+    // reader of `email()` sees a verified address or "".
+    let verified = matches!(&claims.email_verified, Some(serde_json::Value::Bool(true)))
+        || matches!(&claims.email_verified, Some(serde_json::Value::String(v)) if v == "true");
+    let email = match claims.email {
+        Some(address) if verified => address,
+        Some(_) => {
+            debug!(
+                reason = "email_unverified",
+                "Dropping unverified OIDC email"
+            );
+            String::new()
+        }
+        None => String::new(),
+    };
+
+    if !provider.allowed_domains.is_empty() {
+        let domain = email_domain(&email);
+        let listed = domain.is_some_and(|got| {
+            provider
+                .allowed_domains
+                .iter()
+                .any(|want| want.eq_ignore_ascii_case(got))
+        });
+        if !listed {
+            let shown = domain.unwrap_or_default().to_string();
+            return Err(OidcError::DomainNotAllowed(shown));
+        }
+    }
+
+    VerifiedIdentity::checked(
+        Provenance::OidcToken(OidcTokenChecked { _sealed: () }),
+        claims.iss,
+        claims.sub,
+        email,
+        claims.name,
+        claims.groups.unwrap_or_default(),
+    )
+    .ok_or_else(identity::missing_subject)
+}
+
+/// [`identity_from_claims`] over a JSON claims object, for rows elsewhere in
+/// the crate (`IdTokenClaims` stays private).
+///
+/// # Panics
+///
+/// When `claims` is not a valid claims object (a broken fixture).
+#[cfg(test)]
+pub(crate) fn identity_from_claims_json(
+    provider: &KeyServerProviderConfig,
+    claims: serde_json::Value,
+) -> Result<VerifiedIdentity, OidcError> {
+    let claims: IdTokenClaims = serde_json::from_value(claims).expect("fixture claims");
+    identity_from_claims(provider, claims)
+}
+
 #[derive(Debug, Deserialize)]
 struct OidcDiscoveryDocument {
     issuer: String,
@@ -435,67 +510,8 @@ impl OidcVerifier {
 
         let (claims, verified_leeway) = signed_unexpired_claims(token, &header, &decoding_key)?;
         let verified_exp = claims.exp;
-
-        // Manual audience check. For an enabled key server, `audiences` is
-        // guaranteed non-empty by `KeyServerConfig::validate` (MIK-6784, GW.4),
-        // so this branch always runs in production; the emptiness guard remains
-        // only for directly-constructed providers in unit tests.
-        if !provider.audiences.is_empty() {
-            check_audience(&claims.aud, &provider.audiences)?;
-        }
-
-        // An unverified address is dropped here, once, so every consumer of
-        // `VerifiedIdentity.email` (allowed_domains, policy, role mapping,
-        // grant label, propagated assertion) sees a verified address or "".
-        // An empty `sub` names no one (OIDC Core requires one). Checked before
-        // any later refusal, such as the domain allowlist, so a nameless token
-        // is always reported as nameless and never falls through elsewhere as
-        // a mere "not ours" (MIK-8287).
-        if !crate::identity_grants::names_someone(&claims.iss, &claims.sub) {
-            return Err(identity::missing_subject());
-        }
-        let email_verified = matches!(&claims.email_verified, Some(serde_json::Value::Bool(true)))
-            || matches!(&claims.email_verified, Some(serde_json::Value::String(v)) if v == "true");
-        let email = match claims.email {
-            Some(email) if email_verified => email,
-            Some(_) => {
-                debug!(
-                    reason = "email_unverified",
-                    "Dropping unverified OIDC email"
-                );
-                String::new()
-            }
-            None => String::new(),
-        };
-
-        // Domain allowlist check
-        if !provider.allowed_domains.is_empty() {
-            let domain = email_domain(&email);
-            if !domain.is_some_and(|domain| {
-                provider
-                    .allowed_domains
-                    .iter()
-                    .any(|d| d.eq_ignore_ascii_case(domain))
-            }) {
-                return Err(OidcError::DomainNotAllowed(
-                    domain.unwrap_or_default().to_string(),
-                ));
-            }
-        }
-
-        // An empty `sub` names nobody (OIDC Core requires one): refused as a
-        // missing required claim, so no identity that collapses every such
-        // token at the issuer is ever made (MIK-8287).
-        VerifiedIdentity::checked(
-            Provenance::OidcToken(OidcTokenChecked { _sealed: () }),
-            claims.iss,
-            claims.sub,
-            email,
-            claims.name,
-            claims.groups.unwrap_or_default(),
-        )
-        .ok_or_else(identity::missing_subject)
-        .map(|identity| (identity, verified_exp, verified_leeway))
+        identity_from_claims(provider, claims)
+            .map(|identity| (identity, verified_exp, verified_leeway))
     }
 
     /// Find a decoding key by `kid`, refreshing the JWKS cache if not found.

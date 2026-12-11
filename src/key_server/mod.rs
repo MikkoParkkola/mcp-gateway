@@ -80,6 +80,9 @@ pub mod policy;
 #[cfg(tp5)]
 #[cfg(test)]
 mod scope_invariant_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+pub(crate) mod email_trust_tests;
 pub mod store;
 
 use std::sync::Arc;
