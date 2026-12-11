@@ -121,6 +121,10 @@ pub enum OidcError {
 
     #[error("OIDC HTTP client is unavailable; see the startup log")]
     ClientUnavailable,
+
+    /// The token's `nonce` is absent or is not the one this sign-in sent.
+    #[error("OIDC token nonce does not match this sign-in")]
+    NonceMismatch,
 }
 
 impl OidcError {
@@ -144,6 +148,7 @@ impl OidcError {
             Self::InsecureFetch => "insecure_fetch",
             Self::DiscoveryStatus(_) => "discovery_status",
             Self::ClientUnavailable => "client_unavailable",
+            Self::NonceMismatch => "nonce_mismatch",
         }
     }
 }
@@ -202,12 +207,15 @@ impl std::fmt::Debug for IdTokenClaims {
             .field("email_verified", &self.email_verified)
             .field("name", &shown(self.name.is_some()))
             .field("groups", &shown(self.groups.is_some()))
+            .field("nonce", &shown(self.nonce.is_some()))
+            .field("azp", &shown(self.azp.is_some()))
             .finish()
     }
 }
 
 /// Raw claims extracted from an OIDC ID token. Its `Debug` names the email,
-/// name and groups only by presence: a stray `?claims` cannot log them.
+/// name, groups, nonce and azp only by presence: a stray `?claims` cannot log
+/// them.
 #[derive(Deserialize)]
 struct IdTokenClaims {
     /// Issuer
@@ -236,6 +244,14 @@ struct IdTokenClaims {
     /// Groups (custom claim)
     #[serde(default)]
     groups: Option<Vec<String>>,
+    /// The sign-in's `nonce` (OIDC Core §3.1.2.1), raw: any JSON type parses,
+    /// and only the consent path ([`verify_consent_token`]) judges it.
+    #[serde(default, deserialize_with = "nonce::present")]
+    nonce: Option<serde_json::Value>,
+    /// Authorized party (OIDC Core §2), raw as `nonce`; a JSON `null` is
+    /// present, not absent.
+    #[serde(default, deserialize_with = "nonce::present")]
+    azp: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -720,6 +736,13 @@ fn validate_discovery_document(
     Ok(doc.jwks_uri)
 }
 
+#[path = "oidc_nonce.rs"]
+mod nonce;
+pub(crate) use nonce::verify_consent_token;
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "oidc_nonce_tests.rs"]
+mod nonce_tests;
 #[path = "oidc_redirect.rs"]
 mod redirect;
 #[cfg(test)]

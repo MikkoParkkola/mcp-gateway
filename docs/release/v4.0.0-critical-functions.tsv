@@ -517,7 +517,6 @@ src/personal_accounts/provider.rs	bootstrap	1	standard	borderline	PersonalOAuthR
 src/personal_accounts/provider.rs	client_authentication	1	standard	borderline	PersonalOAuthRefresh::client_authentication	Client secret resolved only for a pinned endpoint
 src/personal_accounts/provider/grant_flow.rs	managed	1	critical	d	PersonalOAuthRefresh::managed	Refuses non-managed or unpinned accounts before any HTTP
 src/personal_accounts/provider/grant_flow.rs	revoke_token	1	critical	d	PersonalOAuthRefresh::revoke_token	Token sent only to a configured and pinned revocation endpoint
-src/personal_accounts/provider/grant_flow.rs	authorize_url	1	standard	borderline	PersonalOAuthRefresh::authorize_url	Pinned authorization endpoint; state and challenge
 src/personal_accounts/provider/grant_flow.rs	code_challenge_s256	1	standard	borderline	code_challenge_s256	PKCE S256 derivation
 src/personal_accounts/provider/grant_flow.rs	exchange_code	1	standard	borderline	PersonalOAuthRefresh::exchange_code	redirect_uri from the descriptor; pinned token endpoint
 src/personal_accounts/provider/http.rs	guard	1	critical	d	guard	Refuses URL userinfo and SSRF IP literals
