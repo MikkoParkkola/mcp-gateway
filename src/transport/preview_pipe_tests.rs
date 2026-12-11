@@ -138,20 +138,22 @@ const REFUSED_WITHIN: Duration = Duration::from_secs(10);
 /// last copy is gone. So the rows wait for that EPIPE instead of assuming the
 /// first write sees it.
 async fn until_refused<F: Future<Output = crate::Result<()>>>(
+    call: impl FnMut() -> F,
+) -> crate::Result<()> {
+    tokio::time::timeout(REFUSED_WITHIN, repeat_until_err(call))
+        .await
+        .expect("a write fails within 10 s of the server closing its input")
+}
+
+async fn repeat_until_err<F: Future<Output = crate::Result<()>>>(
     mut call: impl FnMut() -> F,
 ) -> crate::Result<()> {
-    tokio::time::timeout(REFUSED_WITHIN, async {
-        loop {
-            if let Err(error) = call().await {
-                return Err::<(), _>(error);
-            }
-            // A write into a pipe with room never yields; this lets the
-            // timeout fire.
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("a write fails within 10 s of the server closing its input")
+    loop {
+        call().await?;
+        // A write into a pipe with room never yields; this lets the
+        // timeout fire.
+        tokio::task::yield_now().await;
+    }
 }
 
 #[tokio::test]
