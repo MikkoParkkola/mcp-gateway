@@ -71,8 +71,9 @@ releases granted what.
   headers. An earlier revision of this decision used
   `LicenseRef-PolyForm-Noncommercial-1.0.0`; that prefix is reserved for licenses
   absent from the SPDX list and would have hidden the license from any tool that
-  resolves identifiers. npm stays on `SEE LICENSE IN LICENSES.md`, which is a
-  `LicenseRef` and names the same license the headers do. The
+  resolves identifiers. npm stays on `SEE LICENSE IN LICENSES.md`, which is
+  npm's reference to a license file, not an SPDX identifier, and names the same
+  license the headers do. The
   misread-by-badges problem accepted in ADR-011 remains, but it is now a single
   wrong-looking label rather than a mixed model that badges cannot express at
   all.
