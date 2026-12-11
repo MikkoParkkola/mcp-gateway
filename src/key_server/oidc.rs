@@ -102,11 +102,12 @@ pub enum OidcError {
 }
 
 /// Verified identity extracted from a valid OIDC ID token.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct VerifiedIdentity {
     /// OIDC `sub` claim (opaque user ID).
     pub subject: String,
-    /// Email address from the token claims.
+    /// Email address from the token claims, as the token states it. For
+    /// display and audit only: authorization reads [`Self::trusted_email`].
     pub email: String,
     /// Display name (optional).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -116,9 +117,70 @@ pub struct VerifiedIdentity {
     pub groups: Vec<String>,
     /// Issuer URL.
     pub issuer: String,
+    /// The address the verifier's email-trust rule accepted, normalised. Set
+    /// only by the verifier; never read from or written to a serialized
+    /// record, so a stored or forged record is untrusted.
+    #[serde(skip)]
+    trusted_email: Option<String>,
+}
+
+/// Names the trusted email by presence only.
+impl std::fmt::Debug for VerifiedIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VerifiedIdentity")
+            .field("subject", &self.subject)
+            .field("email", &self.email)
+            .field("name", &self.name)
+            .field("groups", &self.groups)
+            .field("issuer", &self.issuer)
+            .field("trusted_email", &self.trusted_email.is_some())
+            .finish()
+    }
 }
 
 impl VerifiedIdentity {
+    /// An identity with no trusted email: email and domain rules never
+    /// select it. Only the verifier can produce a trusted one.
+    #[must_use]
+    pub fn new(
+        subject: String,
+        email: String,
+        name: Option<String>,
+        groups: Vec<String>,
+        issuer: String,
+    ) -> Self {
+        Self {
+            subject,
+            email,
+            name,
+            groups,
+            issuer,
+            trusted_email: None,
+        }
+    }
+
+    /// The email address authorization may use: present only when the
+    /// verifier's email-trust rule accepted it. Normalised: the domain is
+    /// lowercase without a trailing dot; the local part is as signed.
+    #[must_use]
+    pub fn trusted_email(&self) -> Option<&str> {
+        self.trusted_email.as_deref()
+    }
+
+    /// The domain of [`Self::trusted_email`].
+    #[must_use]
+    pub fn trusted_domain(&self) -> Option<&str> {
+        Some(self.trusted_email()?.split_once('@')?.1)
+    }
+
+    /// Test fixtures: trust this identity's `email` as if the verifier had.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_trusted_email(mut self) -> Self {
+        self.trusted_email = normalize_email(&self.email);
+        self
+    }
+
     /// Stable, collision-safe actor identifier derived from `issuer` + `subject`.
     ///
     /// A naive `format!("oidc:{issuer}:{subject}")` collides when an issuer
@@ -158,12 +220,160 @@ struct IdTokenClaims {
     /// Email
     #[serde(default)]
     email: Option<String>,
+    /// Whether the provider verified `email` (`true` or `"true"` only).
+    #[serde(default)]
+    email_verified: Option<serde_json::Value>,
+    /// Google's hosted (Workspace) domain.
+    #[serde(default)]
+    hd: Option<serde_json::Value>,
+    /// The gateway's own assertion marks an email its sender trusted.
+    #[serde(default)]
+    email_trusted: Option<serde_json::Value>,
     /// Name
     #[serde(default)]
     name: Option<String>,
     /// Groups (custom claim)
     #[serde(default)]
     groups: Option<Vec<String>>,
+}
+
+/// Turn the claims of a token whose signature, expiry and audience already
+/// passed into the identity the gateway authorizes with: the provider's
+/// `allowed_domains` membership check, then the identity itself. Every claim
+/// that can decide authorization is read here, once, so tests can drive it
+/// with plain claims instead of signed tokens.
+fn identity_from_claims(
+    provider: &KeyServerProviderConfig,
+    claims: IdTokenClaims,
+) -> Result<VerifiedIdentity, OidcError> {
+    // Manual audience check. For an enabled key server, `audiences` is
+    // guaranteed to hold a non-blank entry by `KeyServerConfig::validate`;
+    // the emptiness guard remains only for directly-constructed providers in
+    // unit tests.
+    if !provider.audiences.is_empty() {
+        check_audience(&claims.aud, &provider.audiences)?;
+    }
+    // A list without a non-blank entry proves nothing about whom the token
+    // was for, so it never yields a trusted email.
+    let audience_checked = provider.audiences.iter().any(|a| !a.trim().is_empty());
+    let trusted_email = audience_checked
+        .then(|| trusted_email(provider, &claims))
+        .flatten();
+
+    // Domain allowlist check: membership reads only the trusted address.
+    if !provider.allowed_domains.is_empty() {
+        let domain = trusted_email.as_deref().and_then(|e| e.split_once('@'));
+        let member = domain.is_some_and(|(_, d)| {
+            provider
+                .allowed_domains
+                .iter()
+                .any(|a| normalize_domain(a).as_deref() == Some(d))
+        });
+        if !member {
+            let email = claims.email.as_deref().unwrap_or("");
+            let shown = email.split('@').next_back().unwrap_or("");
+            return Err(OidcError::DomainNotAllowed(shown.to_string()));
+        }
+    }
+
+    Ok(VerifiedIdentity {
+        subject: claims.sub,
+        email: claims.email.unwrap_or_default(),
+        name: claims.name,
+        groups: claims.groups.unwrap_or_default(),
+        issuer: claims.iss,
+        trusted_email,
+    })
+}
+
+/// Google's ID-token issuer, in both spellings its documentation allows.
+const GOOGLE_ISSUERS: [&str; 2] = ["https://accounts.google.com", "accounts.google.com"];
+
+/// Whether `issuer` is Google, whose email trust is built in (the `hd` rule)
+/// rather than opted in.
+pub(crate) fn is_google_issuer(issuer: &str) -> bool {
+    GOOGLE_ISSUERS.contains(&issuer)
+}
+
+/// Google's own consumer domains: Google is the authority for these, so a
+/// verified address there needs no `hd`.
+const GOOGLE_CONSUMER_DOMAINS: [&str; 2] = ["gmail.com", "googlemail.com"];
+
+/// The one email-trust rule. The address counts, normalised, only when:
+/// - Google issued it: verified, and `hd` names its domain (or the domain is
+///   Google's own consumer domain). Built in; the opt-in neither grants nor
+///   waives this.
+/// - the gateway's own signed assertion carries it: the provider opts in and
+///   the sender marked the address trusted.
+/// - any other provider issued it: the provider opts in (`email_trusted`) and
+///   marked it verified.
+///
+/// Callers apply it only after a passed audience check.
+fn trusted_email(provider: &KeyServerProviderConfig, claims: &IdTokenClaims) -> Option<String> {
+    let email = normalize_email(claims.email.as_deref()?)?;
+    let (_, domain) = email.split_once('@')?;
+    let verified = is_true(claims.email_verified.as_ref());
+    let issuer = provider.issuer.as_str();
+    let trusted = if is_google_issuer(issuer) {
+        let hd = claims.hd.as_ref().and_then(serde_json::Value::as_str);
+        let hosted = hd.and_then(normalize_domain);
+        verified && (GOOGLE_CONSUMER_DOMAINS.contains(&domain) || hosted.as_deref() == Some(domain))
+    } else if issuer == crate::identity_propagation::SignedAssertionStrategy::ISSUER {
+        provider.email_trusted && claims.email_trusted == Some(serde_json::Value::Bool(true))
+    } else {
+        provider.email_trusted && verified
+    };
+    trusted.then_some(email)
+}
+
+/// `email_verified` counts only as JSON `true` or the string `"true"`.
+fn is_true(value: Option<&serde_json::Value>) -> bool {
+    match value {
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::String(s)) => s == "true",
+        _ => false,
+    }
+}
+
+/// The one domain normaliser, for addresses, `hd` and rule criteria: one
+/// trailing dot dropped, then non-empty DNS labels (ASCII letters, digits,
+/// inner hyphens, at most 63 bytes each, 253 in all), lowercased. `None` for
+/// anything else, which then never matches.
+pub(crate) fn normalize_domain(raw: &str) -> Option<String> {
+    let domain = raw.strip_suffix('.').unwrap_or(raw);
+    let label_ok = |l: &str| {
+        (1..=63).contains(&l.len())
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    let ok = domain.len() <= 253 && domain.split('.').all(label_ok);
+    ok.then(|| domain.to_ascii_lowercase())
+}
+
+/// The one address normaliser: exactly one `@`, a non-empty local part of
+/// printable ASCII kept verbatim (no whitespace or control characters), and
+/// a domain [`normalize_domain`] accepts. `None` for anything else.
+pub(crate) fn normalize_email(raw: &str) -> Option<String> {
+    let (local, domain) = raw.split_once('@')?;
+    let local_ok = !local.is_empty() && local.bytes().all(|b| b.is_ascii_graphic() && b != b'@');
+    let domain = normalize_domain(domain)?;
+    local_ok.then(|| format!("{local}@{domain}"))
+}
+
+/// [`identity_from_claims`] over a JSON claims object, for tests elsewhere in
+/// the crate (`IdTokenClaims` stays private).
+///
+/// # Panics
+///
+/// When `claims` is not a valid claims object (a broken test fixture).
+#[cfg(test)]
+pub(crate) fn identity_from_claims_json(
+    provider: &KeyServerProviderConfig,
+    claims: serde_json::Value,
+) -> Result<VerifiedIdentity, OidcError> {
+    let claims: IdTokenClaims = serde_json::from_value(claims).expect("fixture claims");
+    identity_from_claims(provider, claims)
 }
 
 /// Cached JWKS entry.
@@ -426,30 +636,7 @@ impl OidcVerifier {
             jsonwebtoken::decode(token, &decoding_key, &validation)?;
         let claims = token_data.claims;
 
-        // Manual audience check. For an enabled key server, `audiences` is
-        // guaranteed non-empty by `KeyServerConfig::validate` (MIK-6784, GW.4),
-        // so this branch always runs in production; the emptiness guard remains
-        // only for directly-constructed providers in unit tests.
-        if !provider.audiences.is_empty() {
-            check_audience(&claims.aud, &provider.audiences)?;
-        }
-
-        // Domain allowlist check
-        if !provider.allowed_domains.is_empty() {
-            let email = claims.email.as_deref().unwrap_or("");
-            let domain = email.split('@').next_back().unwrap_or("");
-            if !provider.allowed_domains.iter().any(|d| d == domain) {
-                return Err(OidcError::DomainNotAllowed(domain.to_string()));
-            }
-        }
-
-        Ok(VerifiedIdentity {
-            subject: claims.sub,
-            email: claims.email.unwrap_or_default(),
-            name: claims.name,
-            groups: claims.groups.unwrap_or_default(),
-            issuer: claims.iss,
-        })
+        identity_from_claims(provider, claims)
     }
 
     /// Find a decoding key by `kid`, refreshing the JWKS cache if not found.
@@ -545,11 +732,14 @@ fn build_validation(header: &Header) -> Validation {
 
 /// Validate that the token's `aud` claim contains one of the expected audiences.
 fn check_audience(aud_claim: &serde_json::Value, expected: &[String]) -> Result<(), OidcError> {
+    // A blank configured entry names no client, so it never matches: config
+    // validation requires one non-blank entry, not that every entry is.
+    let expected = || expected.iter().filter(|e| !e.trim().is_empty());
     let matches = match aud_claim {
-        serde_json::Value::String(s) => expected.iter().any(|e| e == s),
+        serde_json::Value::String(s) => expected().any(|e| e == s),
         serde_json::Value::Array(arr) => arr
             .iter()
-            .any(|v| v.as_str().is_some_and(|s| expected.iter().any(|e| e == s))),
+            .any(|v| v.as_str().is_some_and(|s| expected().any(|e| e == s))),
         _ => false,
     };
 
@@ -731,6 +921,7 @@ mod tests {
             name: Some("Alice".to_string()),
             groups: vec!["ml-engineers".to_string()],
             issuer: "https://accounts.google.com".to_string(),
+            trusted_email: None,
         };
 
         // WHEN: serialized to JSON
@@ -751,6 +942,7 @@ mod tests {
             name: None,
             groups: vec![],
             issuer: "https://idp/a".to_string(),
+            trusted_email: None,
         };
         let b = VerifiedIdentity {
             subject: "c".to_string(),
@@ -758,6 +950,7 @@ mod tests {
             name: None,
             groups: vec![],
             issuer: "https://idp/a:b".to_string(),
+            trusted_email: None,
         };
         // Naive format collides: "oidc:https://idp/a:b:c" for both.
         assert_eq!(

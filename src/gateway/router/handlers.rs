@@ -1010,13 +1010,14 @@ mod caller_identity_tests {
             HEADER_GATEWAY_IDENTITY_SUBJECT,
             "spoofed-user".parse().unwrap(),
         );
-        let verified = VerifiedIdentity {
-            subject: "oidc-subject".to_string(),
-            email: "owner@example.com".to_string(),
-            name: Some("Owner".to_string()),
-            groups: Vec::new(),
-            issuer: "https://issuer.example".to_string(),
-        };
+        let verified = VerifiedIdentity::new(
+            "oidc-subject".to_string(),
+            "owner@example.com".to_string(),
+            Some("Owner".to_string()),
+            Vec::new(),
+            "https://issuer.example".to_string(),
+        )
+        .with_trusted_email();
 
         let subject = caller_grant_subject(Some(&verified), &headers, true, None, None).unwrap();
 

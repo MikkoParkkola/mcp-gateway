@@ -65,8 +65,13 @@ impl LiveServer {
                 jwks_uri: Some(String::new()),
                 discovery_url: None,
                 auto_discover: false,
-                audiences: Vec::new(),
+                // The assertion's audience (`backend().audience`): the
+                // email-trust rule trusts nothing without a passed audience
+                // check, and this provider opts in to the sender's marked
+                // emails.
+                audiences: vec!["https://mail.internal".to_string()],
                 allowed_domains: Vec::new(),
+                email_trusted: true,
             }],
             policies,
             ..KeyServerConfig::default()
@@ -124,14 +129,16 @@ impl LiveServer {
     }
 }
 
+/// A sender-side identity whose `email` its own verifier trusted.
 fn identity(email: &str) -> VerifiedIdentity {
-    VerifiedIdentity {
-        subject: "alice-subject".to_string(),
-        email: email.to_string(),
-        name: None,
-        groups: vec!["eng".to_string()],
-        issuer: "https://corp-idp.example".to_string(),
-    }
+    VerifiedIdentity::new(
+        "alice-subject".to_string(),
+        email.to_string(),
+        None,
+        vec!["eng".to_string()],
+        "https://corp-idp.example".to_string(),
+    )
+    .with_trusted_email()
 }
 
 fn allow_all_policy() -> KeyServerPolicyConfig {
@@ -293,4 +300,85 @@ async fn token_exchange_second_call_within_ttl_served_from_cache_no_network() {
         "cached call must return the identical bearer, not mint a fresh one"
     );
     assert_eq!(first.cache_binding, second.cache_binding);
+}
+
+/// Alice's narrow email rule ahead of a broad group rule, on the assertion
+/// issuer: both key-server routes must judge it the same way.
+fn email_rule_ahead_of_group_rule() -> Vec<KeyServerPolicyConfig> {
+    let rule = |email: Option<&str>, group: Option<&str>, backend: &str| KeyServerPolicyConfig {
+        match_criteria: PolicyMatchConfig {
+            domain: None,
+            issuer: Some(GATEWAY_ASSERTION_ISSUER.to_string()),
+            email: email.map(str::to_string),
+            group: group.map(str::to_string),
+        },
+        scopes: PolicyScopesConfig {
+            backends: vec![backend.to_string()],
+            tools: vec!["*".to_string()],
+            rate_limit: 7,
+        },
+    };
+    vec![
+        rule(Some("alice@corp.example"), None, "mail-svc"),
+        rule(None, Some("eng"), "*"),
+    ]
+}
+
+/// The backends each key-server route grants for `alice`: the RFC 8693
+/// exchange (`None` when refused), and the assertion presented directly as
+/// a delegated bearer (`None` when refused).
+async fn granted_on_both_routes(
+    alice: &VerifiedIdentity,
+) -> (Option<Vec<String>>, Option<Vec<String>>) {
+    let key = Arc::new(GatewayKeyPair::generate().expect("keygen"));
+    let live = LiveServer::start(&key, email_rule_ahead_of_group_rule()).await;
+
+    let strategy =
+        TokenExchangeStrategy::with_http_client(Arc::clone(&key), 300, reqwest::Client::new());
+    let exchanged = match strategy
+        .propagate(alice, &backend(&live.token_exchange_endpoint()))
+        .await
+    {
+        Ok(cred) => {
+            let header = cred.headers.iter().find(|(k, _)| k == "Authorization");
+            let bearer = header.and_then(|(_, v)| v.strip_prefix("Bearer "));
+            let (_, temp) = live
+                .key_server
+                .validate_token(bearer.expect("bearer"))
+                .await
+                .expect("minted token validates");
+            Some(temp.scopes.backends)
+        }
+        Err(_) => None,
+    };
+
+    let (assertion, _) = super::SignedAssertionStrategy::new(Arc::clone(&key), 300)
+        .mint(alice, "https://mail.internal")
+        .expect("mint");
+    let delegated = live
+        .key_server
+        .verify_bearer_identity(&assertion)
+        .await
+        .map(|(client, _)| client.backends);
+
+    live.kill();
+    (exchanged, delegated)
+}
+
+// A trusted email selects its rule on both routes; an untrusted one stops at
+// that rule on both routes, never reaching the broader group rule behind it.
+#[tokio::test]
+async fn exchange_and_delegated_bearer_judge_email_rules_alike() {
+    let mail = Some(vec!["mail-svc".to_string()]);
+    let trusted = identity("alice@corp.example");
+    assert_eq!(granted_on_both_routes(&trusted).await, (mail.clone(), mail));
+
+    let untrusted = VerifiedIdentity::new(
+        "alice-subject".to_string(),
+        "alice@corp.example".to_string(),
+        None,
+        vec!["eng".to_string()],
+        "https://corp-idp.example".to_string(),
+    );
+    assert_eq!(granted_on_both_routes(&untrusted).await, (None, None));
 }

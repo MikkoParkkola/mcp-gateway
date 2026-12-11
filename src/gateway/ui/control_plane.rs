@@ -1370,13 +1370,14 @@ mod role_wiring_tests {
     }
 
     fn identity(issuer: &str, groups: &[&str]) -> VerifiedIdentity {
-        VerifiedIdentity {
-            subject: "s".to_string(),
-            email: "a@corp".to_string(),
-            name: None,
-            groups: groups.iter().map(|g| (*g).to_string()).collect(),
-            issuer: issuer.to_string(),
-        }
+        VerifiedIdentity::new(
+            "s".to_string(),
+            "a@corp".to_string(),
+            None,
+            groups.iter().map(|g| (*g).to_string()).collect(),
+            issuer.to_string(),
+        )
+        .with_trusted_email()
     }
 
     // MIK-6688.ROLE.3 — no verified identity -> legacy admin-key projection.
