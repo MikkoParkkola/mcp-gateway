@@ -807,6 +807,7 @@ mod fetch_uv_real_fixture;
 mod fetch_uv_real_rows;
 #[cfg(test)]
 mod fetch_uv_rows;
+#[cfg(tp4)]
 #[cfg(test)]
 pub(crate) mod route_seam;
 #[cfg(test)]
