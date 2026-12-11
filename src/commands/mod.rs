@@ -30,6 +30,8 @@ pub(crate) mod capability_dirs;
 /// exits every command leaves through.
 mod cli_exit;
 pub(crate) use cli_exit::{CliExit, fail, usage, verdict};
+#[cfg(not(feature = "webui"))]
+pub(crate) use cli_exit::without_webui;
 pub(crate) mod color;
 #[cfg(feature = "config-export")]
 mod config_export;

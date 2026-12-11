@@ -594,6 +594,24 @@ pub(crate) fn fail(kind: CliExit, message: &str, remedy: &str) -> std::process::
     emit(&error_outcome(kind, message, remedy), false, &[])
 }
 
+/// The refusal of `command` (its path as typed) by a build without the web UI, in the run's form: the shared JSON
+/// error when `json`.
+#[cfg(any(not(feature = "webui"), test))]
+pub(crate) fn without_webui_outcome(command: &str, json: bool) -> CliOutcome {
+    let _ = json;
+    error_outcome(
+        CliExit::LocalFailure,
+        &format!("'mcp-gateway {command}' is not in this build (cargo feature `webui` is off)."),
+        "Install a build with the webui feature to use it.",
+    )
+}
+
+/// [`without_webui_outcome`], printed: exit 1.
+#[cfg(not(feature = "webui"))]
+pub(crate) fn without_webui(command: &str, json: bool) -> std::process::ExitCode {
+    emit(&without_webui_outcome(command, json), json, &[])
+}
+
 /// A wrong invocation of `command` (its leaf path, e.g. `tls issue-server`): exit 2, the remedy its `--help`.
 pub(crate) fn usage(command: &str, message: &str) -> std::process::ExitCode {
     emit(&usage_outcome(command, message), false, &[])

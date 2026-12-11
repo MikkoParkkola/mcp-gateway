@@ -406,6 +406,42 @@ fn keep_outcome_holds_the_code_when_the_reader_leaves() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// G7: a build without the web UI refuses `auth status` in the run's form, the two text lines, or with `--json`
+/// the shared JSON error; exit 1 and nothing on stdout either way.
+#[test]
+fn a_build_without_the_web_ui_refuses_in_the_runs_form() {
+    let what = "'mcp-gateway auth status' is not in this build (cargo feature `webui` is off).";
+    let how = "Install a build with the webui feature to use it.";
+    let text = without_webui_outcome("auth status", false);
+    assert_eq!(
+        (text.exit(), text.stdout(), text.stderr()),
+        (
+            CliExit::LocalFailure,
+            &b""[..],
+            format!("error: {what}\n{how}\n").as_str()
+        )
+    );
+    let json = without_webui_outcome("auth status", true);
+    let document: serde_json::Value = serde_json::from_str(json.stderr()).unwrap_or_default();
+    assert_eq!(
+        (json.exit(), json.stdout(), document),
+        (
+            CliExit::LocalFailure,
+            &b""[..],
+            serde_json::json!({
+                "schema_version": 1,
+                "error": {
+                    "kind": "LocalFailure",
+                    "message": what,
+                    "remedy": how,
+                    "http_status": null,
+                    "request_id": null,
+                },
+            })
+        )
+    );
+}
+
 /// U2 (MIK-9764.JSONF.1, the JSON forms design D9): with `json` the gate also scans the decoded document. A token holding `"` or `\` is
 /// escaped by JSON, so the byte search alone cannot see it: each case first proves the raw token is absent from the
 /// bytes, then that the gate still refuses it in a nested object value, an array item and an object key (each
