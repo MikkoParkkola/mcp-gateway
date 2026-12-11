@@ -560,7 +560,7 @@ It keeps backend tool definitions out of the client's tool list, so the context 
 Claude Code has a recorded run against 4.0. The gateway speaks MCP over stdio and streamable HTTP, and `mcp-gateway setup export` writes config for seven named clients; which client versions have a recorded run is in [Supported clients](docs/CLIENTS.md).
 
 **Is it free?**
-Free for permitted noncommercial and nonprofit use under PolyForm Noncommercial 1.0.0. Commercial use outside these free permissions needs a commercial license; see [License](#license).
+Free for noncommercial use under PolyForm Noncommercial 1.0.0, and for nonprofit use under the licensor's additional permission in COMMERCIAL.md. Other commercial use needs a commercial license; see [License](#license).
 
 ## Documentation
 

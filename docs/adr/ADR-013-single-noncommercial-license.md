@@ -51,7 +51,9 @@ releases granted what.
 - `gateway-core` and the other former MIT-core modules are no longer available
   to downstream projects on MIT terms going forward. Anyone who took them as
   MIT and uses them commercially keeps that right for the copies they received,
-  but a 4.0.0-or-later copy of the same code requires commercial terms.
+  but commercial use of a 4.0.0-or-later copy of the same code requires
+  commercial terms, unless it falls within the free permissions in
+  `LICENSE-NONCOMMERCIAL` or `COMMERCIAL.md`.
 - Prior grants stand. Recipients of 3.0.0–3.2.1 (package-level MIT) and of the
   MIT-headered core files in the 3.x line from 3.3.0 onward keep their rights to
   those artifacts as distributed. This is not preventable and is not being
@@ -74,6 +76,6 @@ releases granted what.
   misread-by-badges problem accepted in ADR-011 remains, but it is now a single
   wrong-looking label rather than a mixed model that badges cannot express at
   all.
-- Commercial reusers of the former MIT core have to take commercial terms to
-  stay current. That is the intended trade: the licensing model is now one
+- Commercial reusers of the former MIT core, outside the free permissions, have
+  to take commercial terms to stay current. That is the intended trade: the licensing model is now one
   sentence, and the price is losing the small open surface.
