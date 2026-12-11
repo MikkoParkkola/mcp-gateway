@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! One email-trust rule for every email-based authorization decision:
 //! `allowed_domains` membership, key-server policy and control-plane role
 //! mapping. Identities are built from plain claims through the verifier's
