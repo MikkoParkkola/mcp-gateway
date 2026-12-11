@@ -26,6 +26,19 @@ pub(crate) fn target() -> Target {
 /// `script` as the package's bin, fetched cold from the fake registry through
 /// the production fetch step: the started preview, or `None` where this host
 /// cannot run the rows and they are not required.
-pub(crate) async fn start(_script: &[u8]) -> Option<(Cold, Started)> {
-    unimplemented!("the route's cold npx seam")
+pub(crate) async fn start(script: &[u8]) -> Option<(Cold, Started)> {
+    use super::fetch_rows::{gateway_bin, host_npx, sandbox_runs, script_package, started_npx};
+    let gateway = gateway_bin()?;
+    host_npx()?;
+    if !sandbox_runs(&gateway).await {
+        return None;
+    }
+    let registry = Registry::start(vec![script_package(PACKAGE, script)], "route rows CA").await;
+    let started = started_npx(&gateway, &registry, PACKAGE).await;
+    Some((
+        Cold {
+            _registry: registry,
+        },
+        started,
+    ))
 }
