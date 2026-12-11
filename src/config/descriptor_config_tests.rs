@@ -89,13 +89,27 @@ fn google_descriptor(client_id: &str, scope: &str) -> Value {
     })
 }
 
-fn two_google_descriptors() -> Value {
+/// The same descriptor pointed at a non-Google issuer and endpoints. The
+/// `provider` label stays `google`: the label alone never makes a descriptor
+/// Google's, the issuer does.
+fn non_google_descriptor(client_id: &str, scope: &str) -> Value {
+    let mut descriptor = google_descriptor(client_id, scope);
+    descriptor["issuer"] = json!("https://login.example.com");
+    descriptor["authorization_endpoint"] = json!("https://login.example.com/authorize");
+    descriptor["token_endpoint"] = json!("https://login.example.com/token");
+    descriptor["revocation_endpoint"] = json!("https://login.example.com/revoke");
+    descriptor
+}
+
+/// Two descriptors sharing the provider label, only one of them Google's:
+/// startup allows one Google descriptor, so a second one cannot anchor this.
+fn two_descriptors_one_google() -> Value {
     json!({
         "gmail-personal": google_descriptor(
             "1000.apps.googleusercontent.com",
             "https://www.googleapis.com/auth/gmail.readonly"
         ),
-        "calendar-personal": google_descriptor(
+        "calendar-personal": non_google_descriptor(
             "2000.apps.googleusercontent.com",
             "https://www.googleapis.com/auth/calendar.readonly"
         ),
@@ -105,7 +119,7 @@ fn two_google_descriptors() -> Value {
 #[test]
 fn configured_personal_managed_descriptors_roundtrip_without_custody_or_secret_resolution() {
     let root = tempfile::TempDir::new().unwrap();
-    let fx = fixture(root.path(), true, Some(&two_google_descriptors()));
+    let fx = fixture(root.path(), true, Some(&two_descriptors_one_google()));
 
     let evaluated =
         Config::load_evaluated(Some(&fx.config)).expect("valid descriptor config must evaluate");
@@ -352,4 +366,93 @@ fn managed_descriptor_requires_accounts_enabled_while_disabled_store_only_stays_
         dumped["accounts"].get("descriptors"),
         Some(value) if !value.is_null()
     ));
+}
+
+/// Google's revoke removes the user's grant for every client in the same
+/// Cloud project, and config cannot see a client's project, so startup allows
+/// at most one `personal_managed` descriptor whose issuer is Google's,
+/// whatever its client id or provider label.
+#[test]
+fn a_second_google_descriptor_is_refused_at_startup() {
+    const GMAIL: &str = "https://www.googleapis.com/auth/gmail.readonly";
+    const CALENDAR: &str = "https://www.googleapis.com/auth/calendar.readonly";
+    const FIRST: &str = "1000.apps.googleusercontent.com";
+    let root = tempfile::TempDir::new().unwrap();
+    let mut relabelled = google_descriptor("2000.apps.googleusercontent.com", CALENDAR);
+    relabelled["provider"] = json!("workspace");
+
+    // Distinct clients, one client shared by two descriptors, and Google's
+    // issuer under another provider label: all refused, naming both account
+    // ids and the project-wide revoke reason.
+    for (dir, second) in [
+        (
+            "distinct",
+            google_descriptor("2000.apps.googleusercontent.com", CALENDAR),
+        ),
+        ("shared", google_descriptor(FIRST, CALENDAR)),
+        ("relabelled", relabelled),
+    ] {
+        let fx = fixture(
+            &root.path().join(dir),
+            true,
+            Some(&json!({
+                "a-gmail": google_descriptor(FIRST, GMAIL),
+                "b-calendar": second,
+            })),
+        );
+        let err = Config::load_evaluated(Some(&fx.config))
+            .expect_err("a second Google descriptor must be refused");
+        let text = err.to_string();
+        assert!(
+            text.contains("accounts.descriptors[a-gmail] and accounts.descriptors[b-calendar]")
+                && text.contains("only one personal_managed Google descriptor")
+                && text.contains("every client in the same Cloud project"),
+            "{dir}: {text}"
+        );
+    }
+
+    // ANCHOR: one Google descriptor loads.
+    let one = fixture(
+        &root.path().join("one-google"),
+        true,
+        Some(&json!({ "a-gmail": google_descriptor(FIRST, GMAIL) })),
+    );
+    Config::load_evaluated(Some(&one.config)).expect("one Google descriptor must be accepted");
+
+    // ANCHOR: a non-Google second descriptor is unaffected.
+    let mixed = fixture(
+        &root.path().join("one-google-one-other"),
+        true,
+        Some(&two_descriptors_one_google()),
+    );
+    Config::load_evaluated(Some(&mixed.config))
+        .expect("one Google plus one non-Google descriptor must be accepted");
+
+    // ANCHOR: the count is personal_managed only. A shared descriptor on
+    // Google's issuer holds no custody and revokes nothing, so it loads.
+    let mut shared = google_descriptor("2000.apps.googleusercontent.com", CALENDAR);
+    shared["mode"] = json!("shared");
+    let managed_and_shared = fixture(
+        &root.path().join("one-google-one-shared"),
+        true,
+        Some(&json!({ "a-gmail": google_descriptor(FIRST, GMAIL), "b-calendar": shared })),
+    );
+    Config::load_evaluated(Some(&managed_and_shared.config))
+        .expect("one managed Google plus one shared Google-issuer descriptor must be accepted");
+
+    // ANCHOR: the match is byte-exact, as the later metadata issuer check is.
+    // An issuer one trailing slash away is not Google's, so a host-wise
+    // matcher that refused it would go red here.
+    let mut slashed = google_descriptor("2000.apps.googleusercontent.com", CALENDAR);
+    slashed["issuer"] = json!("https://accounts.google.com/");
+    let near = fixture(
+        &root.path().join("one-google-one-slashed"),
+        true,
+        Some(&json!({
+            "a-gmail": google_descriptor(FIRST, GMAIL),
+            "b-calendar": slashed,
+        })),
+    );
+    Config::load_evaluated(Some(&near.config))
+        .expect("an issuer that is not byte-equal to Google's is not Google's");
 }

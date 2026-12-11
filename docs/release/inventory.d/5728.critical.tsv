@@ -1,0 +1,1 @@
+src/personal_accounts/config.rs	forbid_second_google	1	critical	d	forbid_second_google	Refuses at startup a second personal_managed descriptor carrying Google's issuer; Google's revoke drops the user's grant for every client in the same Cloud project and config cannot see a client's project, so a mistake would let one account's disconnect silently revoke another's
