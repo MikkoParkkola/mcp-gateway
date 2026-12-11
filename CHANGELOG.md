@@ -66,6 +66,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the first is used, so the second's `allowed_domains`, `email_trusted` and
   `audiences` are ignored. Merge them into one entry.
 
+- **The registry entry lists every install route** (the Docker image, the npm
+  package and the crate) under a plain description.
+
+### Fixed
+
+- **The MCP Registry listing no longer waits for the whole CI run.** v3.5.2
+  and v3.5.3 were never listed because an image-signature check in the Docker
+  job stalled until GitHub's 6-hour limit. Every `cosign verify` now stops
+  after 2 minutes and is tried at most three times before the release fails,
+  and the Docker job has a time limit. The listing moved to the Release
+  workflow, which waits for the release's image on ghcr, skips prereleases,
+  and checks that the registry lists the release (a higher version may stay
+  the latest).
+
 ## [3.5.3] - 2026-12-07
 
 ### Added
