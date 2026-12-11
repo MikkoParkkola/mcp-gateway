@@ -56,7 +56,9 @@ async fn cut(status: u16) -> Gateway {
     let log = seen.clone();
     tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
-            log.lock().expect("lock").push(read_request(&mut socket).await);
+            // Read first, then lock: a std guard held across an await makes the task non-Send.
+            let request = read_request(&mut socket).await;
+            log.lock().expect("lock").push(request);
             let head = format!(
                 "HTTP/1.1 {status} Cut\r\ncontent-type: application/json\r\ncontent-length: 64\r\nconnection: close\r\n\r\n{{\"a"
             );
@@ -212,6 +214,7 @@ async fn lost_answers_keep_the_status_they_carried() {
             "this key lacks permission on this gateway",
         ),
         ("cut 200", 200, CliExit::Network, "unchecked", unreachable),
+        ("cut 202", 202, CliExit::Network, "unchecked", unreachable),
         (
             "cut 500",
             500,
@@ -571,6 +574,137 @@ async fn a_path_prefix_still_reaches_each_route_and_query() {
             ("GET".to_owned(), "/prefix/ui/api/status".to_owned()),
         ],
         "the exact paths and queries"
+    );
+    finish();
+}
+
+/// Review finding 1: a gateway path that percent-encodes the key decodes to it, so the verdict is withheld as if
+/// the key were spelled out, in text and `--json`, and the probed exit stands.
+#[tokio::test]
+async fn a_percent_encoded_key_in_the_gateway_is_withheld() {
+    const KEY: &str = "pct-key-10642";
+    let encoded: String = KEY.bytes().map(|byte| format!("%{byte:02X}")).collect();
+    let gw = gateway(json(200, SIGNED_IN)).await;
+    let base = format!("{}/{encoded}", gw.base);
+    for flags in [vec!["--gateway", base.as_str()], vec!["--gateway", base.as_str(), "--json"]] {
+        let out = status(&flags, Ok(KEY.to_string())).await;
+        check_eq!(
+            (out.exit(), out.stdout(), out.stderr()),
+            (CliExit::Ok, &b""[..], WITHHELD),
+            "{flags:?}"
+        );
+    }
+    finish();
+}
+
+/// A stdout that fails with an error other than a closed reader.
+struct Broken;
+
+impl std::io::Write for Broken {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("disk full"))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Review finding 2: the emitter gates its own write-failure report on the key the run sent, the saved login's
+/// too. The saved key "output" is a word of that report, so it must come out redacted.
+#[tokio::test]
+async fn a_write_failure_report_is_gated_on_the_saved_key() {
+    use super::super::cli_exit::saved_login::Installed;
+    use super::super::cli_exit::saved_login::fixture::{files_profile, private_dir};
+    let gw = gateway(json(200, SIGNED_IN)).await;
+    let dir = private_dir();
+    files_profile(dir.path(), &gw.base, b"output");
+    let _saved = Installed::new(dir.path().to_path_buf(), Arc::new(NoKeys));
+    let Command::Auth(AuthCommand::Status(args)) = parse(&["auth", "status", "--gateway", &gw.base])
+    else {
+        panic!("not auth status")
+    };
+    let mut stderr = Vec::new();
+    let exit = super::super::auth_status::print_auth_status(
+        args,
+        loaded,
+        None,
+        None,
+        Err(TokenError::Missing),
+        &mut Broken,
+        &mut stderr,
+    )
+    .await;
+    check_eq!(
+        (exit, String::from_utf8_lossy(&stderr).into_owned()),
+        (
+            CliExit::LocalFailure,
+            "error: Could not write command [redacted].\nCheck the [redacted] destination before repeating the command.\n"
+                .to_string()
+        ),
+        "the saved key in the write-failure report"
+    );
+    finish();
+}
+
+/// Review finding 4: the gateway line shows the URL as parsed, so a line break or a control character typed into
+/// `--gateway` cannot add a line or an escape to the four-line document.
+#[tokio::test]
+async fn the_gateway_line_shows_the_parsed_url() {
+    let gw = gateway(json(200, SIGNED_IN)).await;
+    for (case, typed, shown) in [
+        ("line break", format!("{}/x\ny", gw.base), format!("{}/xy", gw.base)),
+        ("escape", format!("{}/x\u{1b}y", gw.base), format!("{}/x%1By", gw.base)),
+    ] {
+        let out = probe(&typed).await;
+        let text = printed(&out);
+        check_eq!(
+            (text.lines().count(), text.contains(&format!("gateway: {shown}\n"))),
+            (4, true),
+            "{case}: {text:?}"
+        );
+    }
+    finish();
+}
+
+/// A redirect is never followed, even to a destination that would answer: the 307 itself is the answer, unchecked.
+#[tokio::test]
+async fn a_redirect_is_an_answer_not_a_hop() {
+    let target = gateway(json(200, SIGNED_IN)).await;
+    let hop = gateway(Reply::Http {
+        status: 307,
+        headers: vec![("location", format!("{}/ui/api/status", target.base))],
+        body: Vec::new(),
+    })
+    .await;
+    judged(
+        &probe(&hop.base).await,
+        CliExit::Gateway,
+        "unchecked",
+        "the gateway answered HTTP 307",
+        "redirect",
+    );
+    check_eq!(target.requests().len(), 0, "the redirect was followed");
+    finish();
+}
+
+/// With a saved login installed for the same gateway, a set `MCP_GATEWAY_TOKEN` is the bearer sent, and a blank
+/// one refuses with nothing sent; neither falls back to the saved key.
+#[tokio::test]
+async fn the_token_overrides_a_saved_login() {
+    use super::super::cli_exit::saved_login::Installed;
+    use super::super::cli_exit::saved_login::fixture::{echoing, files_profile, private_dir};
+    let (base, seen, _server) = echoing(200).await;
+    let dir = private_dir();
+    files_profile(dir.path(), &base, b"saved-profile-key-10642");
+    let _saved = Installed::new(dir.path().to_path_buf(), Arc::new(NoKeys));
+    let _ = status(&["--gateway", &base], ok_token()).await;
+    let blank = status(&["--gateway", &base], Err(TokenError::Blank)).await;
+    check_eq!(blank.exit(), CliExit::Usage, "blank token: {}", blank.stderr());
+    check_eq!(
+        seen.lock().expect("lock").clone(),
+        vec![TOKEN.to_string()],
+        "only the set token was sent"
     );
     finish();
 }
