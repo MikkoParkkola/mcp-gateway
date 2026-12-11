@@ -13,6 +13,7 @@ use super::{
 };
 use crate::personal_accounts::consent::{FenceCause, GuardedCommit, commit_if_unchanged_locked};
 use crate::personal_accounts::service::ConsentExpectation;
+use crate::personal_accounts::storage::retained_record;
 use crate::personal_accounts::{
     AccountError, Authority, GrantRecord, PersonalAccountStore, StoreConfig,
 };
@@ -34,6 +35,9 @@ pub(crate) enum JourneyCommit {
     /// No committable journey (swept, superseded, not consumed, another
     /// owner): nothing written, and the journey is not touched.
     JourneyGone,
+    /// The account already holds a grant for another Google account (its
+    /// stored `sub`): nothing written, journey `Failed/account_mismatch`.
+    AccountMismatch,
 }
 
 /// The grant a callback is committing, with the owner digest it rebuilt.
@@ -51,6 +55,18 @@ fn committable(journey: &JourneyRecord, grant: &Grant<'_>) -> bool {
         && journey.account_id == grant.account.backend_id
         && journey.expected == *grant.expected
         && digests_equal(DigestKind::Owner, &journey.owner_digest, &grant.digest)
+}
+
+/// Whether the account's live grant (connected, or awaiting a reconnect)
+/// names a Google account other than the one this grant verified. Read under
+/// the commit's own acquisition, so no grant can land in between. A revoked
+/// account keeps no grant, so connecting again is a first connect; a grant
+/// stored before subjects were recorded names none and accepts this one.
+fn other_account(config: &StoreConfig, authority: Option<&Authority>, grant: &Grant<'_>) -> bool {
+    let stored = authority
+        .and_then(|held| retained_record(config, held, &grant.digest, grant.account))
+        .and_then(|current| current.provider_account_id);
+    stored.is_some_and(|stored| grant.record.provider_account_id.as_ref() != Some(&stored))
 }
 
 /// Runs under the transition's acquisition. A failed grant commit ends the
@@ -72,6 +88,11 @@ fn settle(
         return Ok(JourneyCommit::JourneyGone);
     };
     let (account, expected, record) = (grant.account, grant.expected, grant.record);
+    if other_account(config, authority.as_ref(), grant) {
+        let reason = Some(JourneyReason::AccountMismatch);
+        journey.terminate(JourneyStatus::Failed, reason, now);
+        return Ok(JourneyCommit::AccountMismatch);
+    }
     match commit_if_unchanged_locked(
         config,
         authority,

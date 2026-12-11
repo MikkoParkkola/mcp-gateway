@@ -14,12 +14,28 @@ use rand::RngExt as _;
 use sha2::{Digest as _, Sha256};
 use url::Url;
 
+use super::consent_identity::{ConsentIdentity, judge, nonce_for};
 use super::{Clock, PersonalOAuthRefresh, ProviderHttp, SecretSource, required};
 use crate::oauth::AuthorizationServerMetadata;
 use crate::personal_accounts::config::{
     AccessType, AccountDescriptor, AuthorizeExtra, DescriptorMode, Prompt,
 };
+use crate::personal_accounts::scope::is_google;
 use crate::personal_accounts::service::{ProviderRefreshError, TokenRefresh};
+
+/// An authorization-code exchange: the tokens, and what the exchange proved
+/// about the account that consented.
+#[derive(Clone, Eq, PartialEq)]
+pub(crate) struct Exchanged {
+    pub(crate) tokens: TokenRefresh,
+    pub(crate) identity: ConsentIdentity,
+}
+
+impl std::fmt::Debug for Exchanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Exchanged").finish_non_exhaustive()
+    }
+}
 
 /// RFC 7009 §2.1 `token_type_hint`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -99,7 +115,9 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
         self.clock.now_unix()
     }
 
-    /// The browser-facing authorize URL for one managed account.
+    /// The browser-facing authorize URL for one managed account. `verifier`
+    /// is the journey's sealed PKCE verifier: its S256 challenge and, for
+    /// Google, its derived nonce are computed here, so it never leaves custody.
     ///
     /// Built on the PINNED authorization endpoint. Reads no secret and sends
     /// nothing: the URL is handed to a browser, which is no place for a
@@ -108,19 +126,24 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
         &self,
         account_id: &str,
         state: &str,
-        code_challenge: &str,
+        verifier: &str,
     ) -> Result<Url, ProviderRefreshError> {
         let (descriptor, pinned) = self.managed(account_id)?;
         let resource = resource_parameter(descriptor)?;
         let client_id = required(descriptor.client_id.as_deref())?;
         let redirect_uri = required(descriptor.redirect_uri.as_deref())?;
         let extra = authorize_extra(descriptor);
-        let scopes = descriptor
+        let mut scopes = descriptor
             .scopes
-            .as_deref()
+            .clone()
             .filter(|scopes| !scopes.is_empty())
-            .ok_or(ProviderRefreshError::Unavailable)?
-            .join(" ");
+            .ok_or(ProviderRefreshError::Unavailable)?;
+        // Google also names the consenting account: `openid` rides along.
+        let google = is_google(descriptor);
+        if google && !scopes.iter().any(|scope| scope == "openid") {
+            scopes.push("openid".to_owned());
+        }
+        let scopes = scopes.join(" ");
         let mut url = Url::parse(pinned.authorization_endpoint.as_str())
             .map_err(|_| ProviderRefreshError::Unavailable)?;
         {
@@ -131,8 +154,11 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
                 .append_pair("redirect_uri", redirect_uri)
                 .append_pair("scope", &scopes)
                 .append_pair("state", state)
-                .append_pair("code_challenge", code_challenge)
+                .append_pair("code_challenge", &code_challenge_s256(verifier))
                 .append_pair("code_challenge_method", "S256");
+            if google {
+                query.append_pair("nonce", &nonce_for(verifier));
+            }
             if let Some(resource) = resource {
                 query.append_pair("resource", resource);
             }
@@ -141,17 +167,6 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
             }
         }
         Ok(url)
-    }
-
-    /// [`Self::authorize_url`] for a sealed PKCE `verifier`: the S256
-    /// challenge is derived here, so the verifier itself never leaves custody.
-    pub(crate) fn authorize_url_for_verifier(
-        &self,
-        account_id: &str,
-        state: &str,
-        verifier: &str,
-    ) -> Result<Url, ProviderRefreshError> {
-        self.authorize_url(account_id, state, &code_challenge_s256(verifier))
     }
 
     /// Redeem an authorization code at the PINNED token endpoint (RFC 6749
@@ -165,7 +180,7 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
         account_id: &str,
         code: &str,
         code_verifier: &str,
-    ) -> Result<TokenRefresh, ProviderRefreshError> {
+    ) -> Result<Exchanged, ProviderRefreshError> {
         let (descriptor, pinned) = self.managed(account_id)?;
         let resource = resource_parameter(descriptor)?;
         let redirect_uri = required(descriptor.redirect_uri.as_deref())?;
@@ -190,7 +205,12 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
             .post_token(pinned.token_endpoint.as_str(), &form)
             .await
             .map_err(|_| ProviderRefreshError::Unavailable)?;
-        self.map_token_response(&response)
+        let tokens = self.map_token_response(&response)?;
+        // Judged here, before the callback re-reads its clock, so a slow key
+        // fetch cannot commit a journey that lapsed meanwhile.
+        let keys = self.identity.get(account_id);
+        let identity = judge(descriptor, keys, &response.body, code_verifier).await;
+        Ok(Exchanged { tokens, identity })
     }
 
     /// RFC 7009 revocation at the PINNED revocation endpoint.

@@ -188,7 +188,7 @@ where
         // provider cannot build is a descriptor fault, not the user's.
         let url = self
             .provider()?
-            .authorize_url_for_verifier(&account, &secrets.state, &secrets.verifier)
+            .authorize_url(&account, &secrets.state, &secrets.verifier)
             .map_err(|_| JourneyError::Storage(AccountError::InvalidConfiguration));
         Ok(url.map(|authorize_url| JourneyStarted {
             authorize_url,

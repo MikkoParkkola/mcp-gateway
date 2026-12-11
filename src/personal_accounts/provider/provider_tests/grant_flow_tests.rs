@@ -13,6 +13,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest as _, Sha256};
 
+use super::super::consent_identity::{ConsentIdentity, nonce_for};
 use super::super::grant_flow::{
     ProviderRevocation, TokenTypeHint, code_challenge_s256, new_code_verifier, new_state,
 };
@@ -21,7 +22,9 @@ use super::*;
 const REDIRECT: &str = "https://gateway.example.com/oauth/callback";
 const SCOPE: &str = "https://www.googleapis.com/auth/drive.readonly";
 const STATE: &str = "state-0123456789";
-const CHALLENGE: &str = "challenge-abcdef";
+/// The journey's sealed PKCE verifier; the URL carries only values derived
+/// from it.
+const VERIFIER: &str = "verifier-abcdef";
 
 const GOOGLE_EXTRA: &str = r#"{"access_type":"offline","prompt":"consent"}"#;
 
@@ -72,16 +75,24 @@ async fn authorize_url_is_the_pinned_endpoint_with_every_pinned_parameter_once()
     let before = trace.all().len();
 
     let url = provider
-        .authorize_url("workspace", STATE, CHALLENGE)
+        .authorize_url("workspace", STATE, VERIFIER)
         .expect("managed descriptor builds an authorize URL");
 
     assert_eq!(url.as_str().split('?').next(), Some(GOOGLE_AUTH));
     assert_eq!(one(&url, "response_type"), "code");
     assert_eq!(one(&url, "client_id"), CLIENT_ID);
     assert_eq!(one(&url, "redirect_uri"), REDIRECT);
-    assert_eq!(one(&url, "scope"), SCOPE);
+    // A Google descriptor also asks which account consents.
+    assert_eq!(one(&url, "scope"), format!("{SCOPE} openid"));
+    assert_eq!(one(&url, "nonce"), nonce_for(VERIFIER));
+    assert_eq!(one(&url, "nonce").len(), 43);
+    assert_ne!(one(&url, "nonce"), code_challenge_s256(VERIFIER));
+    assert!(
+        !url.as_str().contains(VERIFIER),
+        "the verifier stays in custody"
+    );
     assert_eq!(one(&url, "state"), STATE);
-    assert_eq!(one(&url, "code_challenge"), CHALLENGE);
+    assert_eq!(one(&url, "code_challenge"), code_challenge_s256(VERIFIER));
     assert_eq!(one(&url, "code_challenge_method"), "S256");
     assert_eq!(one(&url, "access_type"), "offline");
     assert_eq!(one(&url, "prompt"), "consent");
@@ -120,10 +131,10 @@ async fn authorize_url_honours_send_resource_parameter_and_the_closed_extras() {
         expect_bootstrap(vec![("workspace", d), ("login", undeclared)], http, NOW).await;
 
     let url = provider
-        .authorize_url("workspace", STATE, CHALLENGE)
+        .authorize_url("workspace", STATE, VERIFIER)
         .expect("declared true builds");
     assert_eq!(one(&url, "resource"), RESOURCE);
-    assert_eq!(one(&url, "scope"), "a.read b.write");
+    assert_eq!(one(&url, "scope"), "a.read b.write openid");
     for key in ["access_type", "prompt", "include_granted_scopes"] {
         assert!(values(&url, key).is_empty(), "no extra adds no `{key}`");
     }
@@ -149,7 +160,7 @@ async fn authorize_url_honours_send_resource_parameter_and_the_closed_extras() {
     for (extra, expected) in rows {
         let (_, provider) = extras_rig(extra, false).await;
         let url = provider
-            .authorize_url("workspace", STATE, CHALLENGE)
+            .authorize_url("workspace", STATE, VERIFIER)
             .expect("extras build");
         for (key, value) in expected {
             assert_eq!(one(&url, key), value, "{extra}");
@@ -158,12 +169,12 @@ async fn authorize_url_honours_send_resource_parameter_and_the_closed_extras() {
     }
 
     assert_eq!(
-        provider.authorize_url("login", STATE, CHALLENGE),
+        provider.authorize_url("login", STATE, VERIFIER),
         Err(ProviderRefreshError::Unavailable),
         "undeclared send_resource_parameter is refused, not defaulted"
     );
     assert_eq!(
-        provider.authorize_url("other-account", STATE, CHALLENGE),
+        provider.authorize_url("other-account", STATE, VERIFIER),
         Err(ProviderRefreshError::Unavailable)
     );
 }
@@ -205,13 +216,16 @@ async fn exchange_posts_the_authorization_code_form_to_the_pinned_token_endpoint
     let issued = token_ok(r#","refresh_token":"fresh-refresh""#);
     let (trace, provider) = google_rig(issued, false, NOW).await;
     let authorize = provider
-        .authorize_url("workspace", STATE, CHALLENGE)
+        .authorize_url("workspace", STATE, VERIFIER)
         .expect("authorize URL");
 
-    let tokens = provider
+    let exchanged = provider
         .exchange_code("workspace", "code-xyz", "verifier-abc")
         .await
         .expect("200 maps to tokens");
+    // A Google answer without an ID token proves no account.
+    assert_eq!(exchanged.identity, ConsentIdentity::Unverified);
+    let tokens = exchanged.tokens;
 
     assert_eq!(tokens.access_token, "fresh-access");
     assert_eq!(tokens.refresh_token.as_deref(), Some("fresh-refresh"));

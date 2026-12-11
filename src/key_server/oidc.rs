@@ -121,6 +121,10 @@ pub enum OidcError {
 
     #[error("OIDC HTTP client is unavailable; see the startup log")]
     ClientUnavailable,
+
+    /// The token's `nonce` is absent or is not the one this sign-in sent.
+    #[error("OIDC token nonce does not match this sign-in")]
+    NonceMismatch,
 }
 
 impl OidcError {
@@ -144,6 +148,7 @@ impl OidcError {
             Self::InsecureFetch => "insecure_fetch",
             Self::DiscoveryStatus(_) => "discovery_status",
             Self::ClientUnavailable => "client_unavailable",
+            Self::NonceMismatch => "nonce_mismatch",
         }
     }
 }
@@ -236,6 +241,10 @@ struct IdTokenClaims {
     /// Groups (custom claim)
     #[serde(default)]
     groups: Option<Vec<String>>,
+    /// The sign-in's `nonce` (OIDC Core §3.1.2.1), judged only by
+    /// [`OidcVerifier::verify_with_nonce`].
+    #[serde(default)]
+    nonce: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -720,6 +729,8 @@ fn validate_discovery_document(
     Ok(doc.jwks_uri)
 }
 
+#[path = "oidc_nonce.rs"]
+mod nonce;
 #[path = "oidc_redirect.rs"]
 mod redirect;
 #[cfg(test)]

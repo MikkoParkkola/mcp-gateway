@@ -12,7 +12,8 @@ use super::CustodyHandle;
 use crate::personal_accounts::config::{AccessType, AccountDescriptor};
 use crate::personal_accounts::consent::FenceCause;
 use crate::personal_accounts::provider::{
-    Clock, PersonalOAuthRefresh, ProviderHttp, ProviderRevocation, SecretSource, TokenTypeHint,
+    Clock, ConsentIdentity, PersonalOAuthRefresh, ProviderHttp, ProviderRevocation, SecretSource,
+    TokenTypeHint,
 };
 use crate::personal_accounts::scope::{ScopeComparison, compare_google, is_google};
 use crate::personal_accounts::service::{
@@ -252,13 +253,15 @@ fn invalid_grant(descriptor: &AccountDescriptor, tokens: &TokenRefresh) -> Optio
     }
 }
 
-/// The owner's key and the first-generation grant (step 11). `None` when the
+/// The owner's key and the first-generation grant (step 11), naming the
+/// verified Google `subject` when there is one. `None` when the
 /// descriptor cannot name the key or the grant, which the commit could not
 /// store either.
 fn grant_of(
     journey: &Journey,
     descriptor: &AccountDescriptor,
     tokens: &TokenRefresh,
+    subject: Option<String>,
 ) -> Option<(AccountKey, GrantRecord)> {
     let admitted = &journey.admitted;
     let key = AccountKey {
@@ -282,7 +285,7 @@ fn grant_of(
         refresh_token: tokens.refresh_token.clone(),
         token_type: tokens.token_type.clone(),
         expires_at: tokens.expires_at,
-        provider_account_id: None,
+        provider_account_id: subject,
         client_id: descriptor.client_id.clone()?,
     };
     Some((key, record))
@@ -441,8 +444,8 @@ where
         if let Ok(now) = after {
             journey.now = now;
         }
-        let tokens = match exchanged {
-            Ok(tokens) => tokens,
+        let (tokens, identity) = match exchanged {
+            Ok(exchanged) => (exchanged.tokens, exchanged.identity),
             Err(error) => {
                 let reason = if matches!(error, ProviderRefreshError::InvalidGrant) {
                     JourneyReason::ProviderError
@@ -476,6 +479,14 @@ where
         if let Some(reason) = invalid_grant(descriptor, &tokens) {
             return Ok(abort(reason, Mark::Record).await);
         }
+        // Google must say which account consented, or nothing is saved.
+        let subject = match identity {
+            ConsentIdentity::NotRequired => None,
+            ConsentIdentity::Verified(sub) => Some(sub),
+            ConsentIdentity::Unverified => {
+                return Ok(abort(JourneyReason::IdentityUnverified, Mark::Record).await);
+            }
+        };
         let audit = |action, reason| {
             crate::identity_propagation::audit_identity_propagation(
                 request.audit.as_ref(),
@@ -489,7 +500,7 @@ where
         if audit("account_grant_attempt", None).await.is_err() {
             return Ok(abort(JourneyReason::AuditUnavailable, Mark::Record).await);
         }
-        let Some((key, record)) = grant_of(&journey, descriptor, &tokens) else {
+        let Some((key, record)) = grant_of(&journey, descriptor, &tokens, subject) else {
             return Ok(abort(JourneyReason::StorageUnavailable, Mark::Record).await);
         };
         let committed = self.commit(&journey, key, record).await;
@@ -510,6 +521,11 @@ where
             }
             Ok(JourneyCommit::JourneyGone) => {
                 return Ok(abort(JourneyReason::JourneyGone, Mark::AlreadyRecorded).await);
+            }
+            // Another Google account: nothing saved, and its fresh tokens
+            // are dropped like any other refused consent's.
+            Ok(JourneyCommit::AccountMismatch) => {
+                return Ok(abort(JourneyReason::AccountMismatch, Mark::AlreadyRecorded).await);
             }
             Err(()) => {
                 return Ok(abort(JourneyReason::StorageUnavailable, Mark::AlreadyRecorded).await);
