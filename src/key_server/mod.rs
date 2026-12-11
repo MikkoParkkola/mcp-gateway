@@ -76,7 +76,10 @@ impl KeyServer {
     pub fn new(config: KeyServerConfig) -> Self {
         let store = Arc::new(InMemoryTokenStore::new());
         let oidc = Arc::new(OidcVerifier::new(config.oidc.clone()));
-        let policy = Arc::new(PolicyEngine::new(config.policies.clone()));
+        let policy = Arc::new(PolicyEngine::for_providers(
+            config.policies.clone(),
+            config.oidc.len(),
+        ));
 
         Self {
             store,
@@ -183,13 +186,13 @@ mod tests {
     use super::*;
 
     fn identity(subject: &str, email: &str, issuer: &str) -> VerifiedIdentity {
-        VerifiedIdentity {
-            subject: subject.to_string(),
-            email: email.to_string(),
-            name: None,
-            groups: vec![],
-            issuer: issuer.to_string(),
-        }
+        VerifiedIdentity::new(
+            subject.to_string(),
+            email.to_string(),
+            None,
+            vec![],
+            issuer.to_string(),
+        )
     }
 
     #[test]

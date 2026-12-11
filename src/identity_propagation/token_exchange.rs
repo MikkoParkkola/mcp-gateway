@@ -433,13 +433,14 @@ mod tests {
     use super::*;
 
     fn identity(subject: &str) -> VerifiedIdentity {
-        VerifiedIdentity {
-            subject: subject.to_string(),
-            email: format!("{subject}@corp"),
-            name: None,
-            groups: vec!["eng".to_string()],
-            issuer: "https://idp".to_string(),
-        }
+        VerifiedIdentity::new(
+            subject.to_string(),
+            format!("{subject}@corp"),
+            None,
+            vec!["eng".to_string()],
+            "https://idp".to_string(),
+        )
+        .with_trusted_email()
     }
 
     fn backend(endpoint: Option<&str>) -> BackendDescriptor {

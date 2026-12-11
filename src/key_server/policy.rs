@@ -30,43 +30,51 @@
 //! allows (the common case).
 
 use serde::{Deserialize, Serialize};
-use tracing::debug;
+use tracing::{debug, info};
 
 use crate::config::KeyServerPolicyConfig;
 
-use super::oidc::VerifiedIdentity;
+use super::oidc::{VerifiedIdentity, normalize_domain, normalize_email};
 use super::store::TokenScopes;
 
 /// The access policy engine.
 pub struct PolicyEngine {
     rules: Vec<KeyServerPolicyConfig>,
+    /// More than one OIDC provider is configured, so an email rule that names
+    /// no issuer cannot say whose addresses it trusts.
+    several_providers: bool,
 }
 
 impl PolicyEngine {
-    /// Build the engine from the ordered rule list from configuration.
+    /// Build the engine from the ordered rule list, for a key server with a
+    /// single OIDC provider.
     #[must_use]
     pub fn new(rules: Vec<KeyServerPolicyConfig>) -> Self {
-        Self { rules }
+        Self::for_providers(rules, 1)
     }
 
     /// Build the engine for a key server with `providers` OIDC providers.
     #[must_use]
     pub fn for_providers(rules: Vec<KeyServerPolicyConfig>, providers: usize) -> Self {
-        let _ = providers;
-        Self::new(rules)
+        Self {
+            rules,
+            several_providers: providers > 1,
+        }
     }
 
     /// Resolve the effective scopes for a verified identity.
     ///
     /// Evaluates rules in order; returns the scopes of the first matching rule.
     /// If no rule matches, returns `None` (the caller should reject the request).
+    /// A rule whose email or domain criterion cannot be judged also returns
+    /// `None`: passing over it could grant the broader rule behind it.
     #[must_use]
     pub fn resolve_scopes(
         &self,
         identity: &VerifiedIdentity,
         requested: &RequestedScopes,
     ) -> Option<TokenScopes> {
-        for rule in &self.rules {
+        for (index, rule) in self.rules.iter().enumerate() {
             let criteria = MatchCriteria {
                 domain: rule.match_criteria.domain.clone(),
                 issuer: rule.match_criteria.issuer.clone(),
@@ -78,13 +86,24 @@ impl PolicyEngine {
                 tools: rule.scopes.tools.clone(),
                 rate_limit: rule.scopes.rate_limit,
             };
-            if matches_rule(&criteria, identity) {
-                debug!(
-                    email = %identity.email,
-                    issuer = %identity.issuer,
-                    "Policy rule matched"
-                );
-                return Some(apply_intersection(&policy_scopes, requested));
+            match judge(&criteria, identity, self.several_providers) {
+                Verdict::Match => {
+                    debug!(
+                        email = %identity.email,
+                        issuer = %identity.issuer,
+                        "Policy rule matched"
+                    );
+                    return Some(apply_intersection(&policy_scopes, requested));
+                }
+                Verdict::Miss => {}
+                Verdict::Stop => {
+                    info!(
+                        rule = index,
+                        issuer = %identity.issuer,
+                        "Policy rule needs a trusted email it cannot judge; refusing"
+                    );
+                    return None;
+                }
             }
         }
         debug!(email = %identity.email, "No policy rule matched");
@@ -103,35 +122,62 @@ pub struct RequestedScopes {
     pub tools: Vec<String>,
 }
 
-/// Evaluate whether an identity matches the rule's match criteria.
-fn matches_rule(criteria: &MatchCriteria, identity: &VerifiedIdentity) -> bool {
-    // All non-None criteria must match.
-    if let Some(ref domain) = criteria.domain {
-        let email_domain = identity.email.split('@').next_back().unwrap_or("");
-        if email_domain != domain {
-            return false;
-        }
-    }
+/// How one rule judges an identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    /// Every criterion matches.
+    Match,
+    /// Some criterion does not match; evaluation continues.
+    Miss,
+    /// The rule's other criteria match, but its email or domain criterion
+    /// cannot be judged: the identity has no trusted email, or (with several
+    /// providers) the rule names no issuer. Evaluation stops and the identity
+    /// gets nothing from the rules behind it.
+    Stop,
+}
 
+/// Judge an identity against a rule's match criteria. Email and domain read
+/// only [`VerifiedIdentity::trusted_email`], compared after the same
+/// normalisation the verifier applies.
+fn judge(
+    criteria: &MatchCriteria,
+    identity: &VerifiedIdentity,
+    several_providers: bool,
+) -> Verdict {
     if let Some(ref issuer) = criteria.issuer
         && &identity.issuer != issuer
     {
-        return false;
-    }
-
-    if let Some(ref email) = criteria.email
-        && &identity.email != email
-    {
-        return false;
+        return Verdict::Miss;
     }
 
     if let Some(ref group) = criteria.group
         && !identity.groups.iter().any(|g| g == group)
     {
-        return false;
+        return Verdict::Miss;
     }
 
-    true
+    if criteria.email.is_none() && criteria.domain.is_none() {
+        return Verdict::Match;
+    }
+    if criteria.issuer.is_none() && several_providers {
+        return Verdict::Stop;
+    }
+    let Some(trusted) = identity.trusted_email() else {
+        return Verdict::Stop;
+    };
+    let domain_ok = criteria
+        .domain
+        .as_deref()
+        .is_none_or(|d| normalize_domain(d).as_deref() == identity.trusted_domain());
+    let email_ok = criteria
+        .email
+        .as_deref()
+        .is_none_or(|e| normalize_email(e).as_deref() == Some(trusted));
+    if domain_ok && email_ok {
+        Verdict::Match
+    } else {
+        Verdict::Miss
+    }
 }
 
 /// Compute the intersection of policy-granted and client-requested scopes.
@@ -227,17 +273,20 @@ mod tests {
     use super::*;
     use crate::config::{KeyServerPolicyConfig, PolicyMatchConfig, PolicyScopesConfig};
 
+    /// An identity as the verifier yields it from an opted-in provider with
+    /// a verified `email`.
     fn make_identity(email: &str, issuer: &str, groups: &[&str]) -> VerifiedIdentity {
-        VerifiedIdentity {
-            subject: "sub123".to_string(),
-            email: email.to_string(),
-            name: None,
-            groups: groups
+        VerifiedIdentity::new(
+            "sub123".to_string(),
+            email.to_string(),
+            None,
+            groups
                 .iter()
                 .map(std::string::ToString::to_string)
                 .collect(),
-            issuer: issuer.to_string(),
-        }
+            issuer.to_string(),
+        )
+        .with_trusted_email()
     }
 
     fn make_engine(rules: Vec<KeyServerPolicyConfig>) -> PolicyEngine {

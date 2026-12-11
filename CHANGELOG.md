@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Email-based authorization follows one rule, and email trust is opt-in per
+  provider.** Key-server `allowed_domains`, policy `email`/`domain` matches
+  and control-plane role-mapping `email`/`domain` discriminators now read an
+  address only when the provider is trusted for email:
+  - A provider counts once its `key_server.oidc` entry sets
+    `email_trusted: true`, and then only for a token whose `email_verified` is
+    `true` (or `"true"`). Set it only for a provider that verifies the
+    addresses it signs and does not let users edit them.
+  - Google needs no setting: an address counts when Google verified it and
+    its `hd` (Workspace domain) claim names the address's domain, or when the
+    address is on gmail.com or googlemail.com.
+  - Addresses are compared with the domain lowercased and a trailing dot
+    dropped; the part before `@` compares exactly. An address with more than
+    one `@`, whitespace, control or non-ASCII characters, or an invalid
+    domain never matches, and neither does a blank one.
+
+  **What an upgrade changes.** A rule that matches on email or domain stops
+  evaluation when it reaches an identity without a trusted address: the
+  key server refuses the token exchange and the control plane gives no role
+  (`auditor`), instead of trying the rules behind it. The same happens, with
+  more than one provider configured, for a policy email or domain rule that
+  names no `issuer`. Startup and every reload log a warning naming each such
+  rule and the line that fixes it. A provider with `allowed_domains` that is
+  not trusted for email refuses every sign-in until it opts in; to keep an
+  untrusted provider working, replace its `allowed_domains` with
+  issuer-scoped `group` rules first.
+
+  **Identity assertions.** The gateway-signed identity assertion now carries
+  `email` only when the address is trusted, with `email_trusted: true`; a key
+  server reading such an assertion (provider issuer `mcp-gateway`, opted in)
+  trusts its `email` only with that mark. Upgrade signing gateways first.
+
+  **Cutover.** Issued key-server tokens live in memory and keep the scopes
+  they were minted with until they expire. The new rule fully applies once
+  replicas running the earlier release are drained and the tokens they
+  issued have expired; clients may need to sign in again. Raw ID tokens
+  presented as bearers are judged on every request, from the first request
+  after the upgrade.
+
+  **Library users.** `VerifiedIdentity` has a private field: build one with
+  `VerifiedIdentity::new` (its email is never trusted), and read the trusted
+  address with `trusted_email()`. `KeyServerProviderConfig` has the new
+  `email_trusted` field.
+
 ## [3.5.3] - 2026-12-07
 
 ### Added

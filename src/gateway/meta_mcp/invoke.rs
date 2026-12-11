@@ -3000,13 +3000,14 @@ mod identity_propagation_enforcement_tests {
     }
 
     fn identity() -> VerifiedIdentity {
-        VerifiedIdentity {
-            subject: "alice".to_string(),
-            email: "alice@corp".to_string(),
-            name: None,
-            groups: vec![],
-            issuer: "https://idp".to_string(),
-        }
+        VerifiedIdentity::new(
+            "alice".to_string(),
+            "alice@corp".to_string(),
+            None,
+            vec![],
+            "https://idp".to_string(),
+        )
+        .with_trusted_email()
     }
 
     // MIK-6740 IDP4.1/4.2 — the Meta-MCP `gateway_invoke` route audits every
@@ -3432,13 +3433,14 @@ mod identity_propagation_enforcement_tests {
             .await
             .expect("alice")
             .cache_binding;
-        let bob_identity = VerifiedIdentity {
-            subject: "bob".to_string(),
-            email: "bob@corp".to_string(),
-            name: None,
-            groups: vec![],
-            issuer: "https://idp".to_string(),
-        };
+        let bob_identity = VerifiedIdentity::new(
+            "bob".to_string(),
+            "bob@corp".to_string(),
+            None,
+            vec![],
+            "https://idp".to_string(),
+        )
+        .with_trusted_email();
         let bob = m
             .resolve_caller_credential("memory", &idp_cfg(true), Some(&bob_identity))
             .await
