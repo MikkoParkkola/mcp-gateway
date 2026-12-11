@@ -382,8 +382,8 @@ fn a_second_google_descriptor_is_refused_at_startup() {
     relabelled["provider"] = json!("workspace");
 
     // Distinct clients, one client shared by two descriptors, and Google's
-    // issuer under another provider label: all refused, naming the second
-    // account id in map order.
+    // issuer under another provider label: all refused, naming both account
+    // ids and the project-wide revoke reason.
     for (dir, second) in [
         (
             "distinct",
@@ -404,8 +404,10 @@ fn a_second_google_descriptor_is_refused_at_startup() {
             .expect_err("a second Google descriptor must be refused");
         let text = err.to_string();
         assert!(
-            text.contains("b-calendar")
-                && text.contains("only one personal_managed Google descriptor"),
+            text.contains("a-gmail")
+                && text.contains("b-calendar")
+                && text.contains("only one personal_managed Google descriptor")
+                && text.contains("every client in the same Cloud project"),
             "{dir}: {text}"
         );
     }

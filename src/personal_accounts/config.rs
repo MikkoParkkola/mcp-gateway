@@ -490,19 +490,16 @@ const GOOGLE_ISSUER: &str = "https://accounts.google.com";
 fn forbid_second_google(
     descriptors: &BTreeMap<String, AccountDescriptor>,
 ) -> Result<(), AccountsConfigError> {
-    let second = descriptors
-        .iter()
-        .filter(|(_, descriptor)| {
-            descriptor.mode == DescriptorMode::PersonalManaged
-                && descriptor.issuer.as_deref() == Some(GOOGLE_ISSUER)
-        })
-        .nth(1);
-    match second {
-        Some((account_id, _)) => Err(AccountsConfigError::Descriptor {
-            account_id: account_id.clone(),
-            problem: "only one personal_managed Google descriptor (issuer https://accounts.google.com) is allowed: Google's revoke removes the user's grant for every client in the Cloud project; put all scopes in one descriptor",
+    let mut google = descriptors.iter().filter(|(_, descriptor)| {
+        descriptor.mode == DescriptorMode::PersonalManaged
+            && descriptor.issuer.as_deref() == Some(GOOGLE_ISSUER)
+    });
+    match (google.next(), google.next()) {
+        (Some((first, _)), Some((second, _))) => Err(AccountsConfigError::SecondGoogleDescriptor {
+            first: first.clone(),
+            second: second.clone(),
         }),
-        None => Ok(()),
+        _ => Ok(()),
     }
 }
 
