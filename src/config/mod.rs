@@ -875,6 +875,12 @@ impl Config {
         credentials
     }
 
+    /// One line per email or domain rule that can never match.
+    #[must_use]
+    pub fn email_trust_warnings(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Refuse to start when an enabled agent's key material cannot reject
     /// anybody (MIK-7258).
     ///

@@ -179,6 +179,14 @@ fn identity_from_claims(
     provider: &KeyServerProviderConfig,
     claims: IdTokenClaims,
 ) -> Result<VerifiedIdentity, OidcError> {
+    // Manual audience check. For an enabled key server, `audiences` is
+    // guaranteed non-empty by `KeyServerConfig::validate` (MIK-6784, GW.4),
+    // so this branch always runs in production; the emptiness guard remains
+    // only for directly-constructed providers in unit tests.
+    if !provider.audiences.is_empty() {
+        check_audience(&claims.aud, &provider.audiences)?;
+    }
+
     // Domain allowlist check
     if !provider.allowed_domains.is_empty() {
         let email = claims.email.as_deref().unwrap_or("");
@@ -486,14 +494,6 @@ impl OidcVerifier {
                 "OIDC issuer signs ID tokens with ES256 (P-256), which is deprecated; \
                  if you run this IdP, sign with ES384, or RS256 with a key of 3072 bits or more"
             );
-        }
-
-        // Manual audience check. For an enabled key server, `audiences` is
-        // guaranteed non-empty by `KeyServerConfig::validate` (MIK-6784, GW.4),
-        // so this branch always runs in production; the emptiness guard remains
-        // only for directly-constructed providers in unit tests.
-        if !provider.audiences.is_empty() {
-            check_audience(&claims.aud, &provider.audiences)?;
         }
 
         identity_from_claims(provider, claims)
