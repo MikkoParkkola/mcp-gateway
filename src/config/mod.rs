@@ -428,7 +428,19 @@ impl Config {
         self.validate_identity_propagation()?;
         self.validate_agent_key_material()?;
         self.key_server.validate()?;
+        for warning in self.email_trust_warnings() {
+            tracing::warn!("{warning}");
+        }
         Ok(())
+    }
+
+    /// One line per email or domain rule that can never match under the
+    /// email-trust rule, naming the rule and the fix. Logged by
+    /// [`Self::validate`], so on every load and reload.
+    #[must_use]
+    pub fn email_trust_warnings(&self) -> Vec<String> {
+        self.key_server
+            .email_trust_warnings(&self.control_plane.role_mapping)
     }
 
     /// Refuse to start when an enabled agent's key material cannot reject

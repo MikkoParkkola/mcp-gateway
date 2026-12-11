@@ -7,6 +7,86 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.4] - 2026-12-12
+
+### Security
+
+This release fixes two advisories in the key server.
+
+- **GHSA-vx6f-j6gr-v958: key-server token exchange could mint tokens wider
+  than the matched policy.** A requested scope lying entirely outside the
+  matched rule was narrowed to an empty list, which downstream means every
+  backend and every tool; and a requested glob was compared with the policy's
+  prefix, so a policy item ending in `**` granted a wider glob. Such a request
+  is now refused with 403, a requested glob passes only when it lies inside
+  the policy's glob, and a partial overlap still issues just the overlap.
+- **GHSA-v6p4-fhpp-5mpc: email-based authorization trusted unverified or
+  non-authoritative email claims.** Fixed by the email-trust rule described
+  under Changed; read it before upgrading, because an email or domain rule on
+  a provider that is not trusted for email stops granting access.
+
+### Changed
+
+- **Email-based authorization follows one rule, and email trust is opt-in per
+  provider.** Key-server `allowed_domains`, policy `email`/`domain` matches
+  and control-plane role-mapping `email`/`domain` discriminators now read an
+  address only when the provider is trusted for email:
+  - A provider counts once its `key_server.oidc` entry sets
+    `email_trusted: true`, and then only for a token whose `email_verified` is
+    `true` (or `"true"`). Set it only for a provider that verifies the
+    addresses it signs and does not let users edit them.
+  - Google needs no setting: an address counts when Google verified it and
+    its `hd` (Workspace domain) claim names the address's domain, or when the
+    address is on gmail.com or googlemail.com.
+  - Addresses are compared with the domain lowercased and a trailing dot
+    dropped; the part before `@` compares exactly. An address with more than
+    one `@`, whitespace, control or non-ASCII characters, or an invalid
+    domain never matches, and neither does a blank one.
+
+  **What an upgrade changes.** A rule that matches on email or domain stops
+  evaluation when it reaches an identity without a trusted address: the
+  key server refuses the token exchange and the control plane gives no role
+  (`auditor`), instead of trying the rules behind it. The same happens, with
+  more than one provider configured, for a policy email or domain rule that
+  names no `issuer`. Startup and every reload log a warning naming each such
+  rule and the line that fixes it; changes to `key_server` settings take
+  effect at the next restart (control-plane role mappings apply on reload).
+  A provider with `allowed_domains` that is not trusted for email refuses
+  every sign-in until it opts in. Before replacing its `allowed_domains`
+  with issuer-scoped `group` rules, check every policy rule and role mapping
+  that can match that issuer, including ones with no `email` or `domain`:
+  the allowlist was the only gate in front of them.
+
+  **Identity assertions.** The gateway-signed identity assertion now carries
+  `email` only when the address is trusted, with `email_trusted: true`; a key
+  server reading such an assertion (provider issuer `mcp-gateway`, opted in)
+  trusts its `email` only with that mark. Upgrade the receiving key servers
+  first: an upgraded receiver refuses email rules for an earlier sender's
+  assertions until that sender is upgraded, while an earlier receiver
+  given an upgraded sender's assertion without an address can pass over an
+  email rule to a broader one behind it. Exchanges that depend on email
+  rules fail until both sides run this release.
+
+  **Cutover.** Issued key-server tokens live in memory and keep the scopes
+  they were minted with until they expire. The new rule fully applies once
+  replicas running the earlier release are drained and the tokens they
+  issued have expired; clients may need to sign in again. Raw ID tokens
+  presented as bearers are judged on every request, from the first request
+  after the upgrade.
+
+  **Library users.** `VerifiedIdentity` has a private field: build one with
+  `VerifiedIdentity::new` (its email is never trusted), and read the trusted
+  address with `trusted_email()`. `KeyServerProviderConfig` has the new
+  `email_trusted` field.
+
+- **Duplicate key-server issuers are named at startup.** Two `key_server.oidc`
+  entries with the same issuer log a warning on every load and reload: only
+  the first is used, so the second's `allowed_domains`, `email_trusted` and
+  `audiences` are ignored. Merge them into one entry.
+
+- **The registry entry lists every install route** (the Docker image, the npm
+  package and the crate) under a plain description.
+
 ### Fixed
 
 - **The MCP Registry listing no longer waits for the whole CI run.** v3.5.2
@@ -17,11 +97,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workflow, which waits for the release's image on ghcr, skips prereleases,
   and checks that the registry lists the release (a higher version may stay
   the latest).
-
-### Changed
-
-- **The registry entry lists every install route** (the Docker image, the npm
-  package and the crate) under a plain description.
 
 ## [3.5.3] - 2026-12-07
 
@@ -1560,6 +1635,7 @@ credential path.
 - Configuration via YAML with Pydantic validation
 - systemd/launchd service templates
 
+[3.5.4]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.3...v3.5.4
 [3.5.3]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.2...v3.5.3
 [3.5.2]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.1...v3.5.2
 [3.5.1]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.0...v3.5.1

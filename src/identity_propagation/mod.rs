@@ -314,8 +314,14 @@ pub struct SignedAssertionStrategy {
 struct AssertionClaims {
     /// Subject — the end user's OIDC subject.
     sub: String,
-    /// Email (informational).
+    /// Email, only when the email-trust rule trusted it ("" otherwise):
+    /// earlier receivers read this claim as-is, so an untrusted address must
+    /// never be signed into it.
     email: String,
+    /// Marks `email` as trusted by the sender; a receiver trusts an assertion
+    /// email only with this mark.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    email_trusted: bool,
     /// Issuer — the gateway.
     iss: String,
     /// Audience — the backend.
@@ -335,8 +341,9 @@ struct AssertionClaims {
 }
 
 impl SignedAssertionStrategy {
-    /// Gateway issuer value in the minted assertion.
-    const ISSUER: &'static str = "mcp-gateway";
+    /// Gateway issuer value in the minted assertion. A key server receiving
+    /// one trusts its `email` only with the sender's `email_trusted` mark.
+    pub(crate) const ISSUER: &'static str = "mcp-gateway";
 
     /// Create a strategy signing with the gateway key pair. `ttl_secs` is
     /// clamped to a sane short bound (>=1s, <=1h) to keep replay windows small.
@@ -374,7 +381,8 @@ impl SignedAssertionStrategy {
         let exp = now + self.ttl_secs;
         let claims = AssertionClaims {
             sub: identity.subject.clone(),
-            email: identity.email.clone(),
+            email: identity.trusted_email().unwrap_or_default().to_string(),
+            email_trusted: identity.trusted_email().is_some(),
             iss: Self::ISSUER.to_string(),
             aud: audience.to_string(),
             tenant: identity.issuer.clone(),
@@ -620,13 +628,14 @@ mod tests {
     }
 
     fn identity(subject: &str, issuer: &str) -> VerifiedIdentity {
-        VerifiedIdentity {
-            subject: subject.to_string(),
-            email: format!("{subject}@corp"),
-            name: None,
-            groups: vec!["eng".to_string()],
-            issuer: issuer.to_string(),
-        }
+        VerifiedIdentity::new(
+            subject.to_string(),
+            format!("{subject}@corp"),
+            None,
+            vec!["eng".to_string()],
+            issuer.to_string(),
+        )
+        .with_trusted_email()
     }
 
     fn strategy() -> SignedAssertionStrategy {
