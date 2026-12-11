@@ -30,8 +30,12 @@ use super::{
 #[path = "revoke_fixture_down.rs"]
 mod down;
 pub(crate) use down::StoreDown;
+#[path = "revoke_fixture_google.rs"]
+mod google;
 #[path = "revoke_fixture_token.rs"]
 mod token;
+
+pub(crate) use google::{GOOGLE_CLIENT, GOOGLE_SCOPE};
 
 use token::{FixtureClock, TokenScript};
 pub(crate) use token::{expired_grant, minted_grant};
@@ -156,6 +160,15 @@ pub(crate) fn descriptor(resource: &str, endpoint: RevocationEndpoint) -> Accoun
     }
 }
 
+/// Consent journeys ask for offline access, so a grant without a refresh
+/// token is refused.
+fn offline() -> AuthorizeExtra {
+    AuthorizeExtra {
+        access_type: Some(AccessType::Offline),
+        ..AuthorizeExtra::default()
+    }
+}
+
 /// The state a seeded account is left in before custody starts.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Seed {
@@ -184,7 +197,20 @@ pub(crate) struct RevokeFixture {
     pub(crate) descriptors: BTreeMap<String, AccountDescriptor>,
     clock: FixtureClock,
     config: StoreConfig,
+    /// The Google flavour's ID-token signing key; `None` otherwise.
+    id_key: Option<Arc<crate::gateway::oauth::GatewayKeyPair>>,
     _root: tempfile::TempDir,
+}
+
+/// Which provider the fixture's descriptors and metadata describe.
+enum Flavour {
+    Fixture,
+    /// Provider `google`, an `https://` scope, and metadata naming a JWKS
+    /// served on loopback by the signing key.
+    Google {
+        jwks_uri: String,
+        key: Arc<crate::gateway::oauth::GatewayKeyPair>,
+    },
 }
 
 fn seed(store: &PersonalAccountStore, key: &AccountKey, record: &GrantRecord, how: Seed) {
@@ -248,7 +274,15 @@ impl RevokeFixture {
         seeds: &[(AccountKey, GrantRecord, Seed)],
         endpoint: RevocationEndpoint,
     ) -> Self {
-        Self::build(account_ids, resource, seeds, endpoint, None).await
+        Self::build(
+            account_ids,
+            resource,
+            seeds,
+            endpoint,
+            None,
+            Flavour::Fixture,
+        )
+        .await
     }
 
     /// Unseeded custody whose descriptors ask for `access_type=offline`, so a
@@ -258,11 +292,15 @@ impl RevokeFixture {
         resource: &str,
         endpoint: RevocationEndpoint,
     ) -> Self {
-        let offline = AuthorizeExtra {
-            access_type: Some(AccessType::Offline),
-            ..AuthorizeExtra::default()
-        };
-        Self::build(account_ids, resource, &[], endpoint, Some(offline)).await
+        Self::build(
+            account_ids,
+            resource,
+            &[],
+            endpoint,
+            Some(offline()),
+            Flavour::Fixture,
+        )
+        .await
     }
 
     async fn build(
@@ -271,9 +309,15 @@ impl RevokeFixture {
         seeds: &[(AccountKey, GrantRecord, Seed)],
         endpoint: RevocationEndpoint,
         extra: Option<AuthorizeExtra>,
+        flavour: Flavour,
     ) -> Self {
         let shape = |mut descriptor: AccountDescriptor| {
             descriptor.authorize_extra = extra;
+            if let Flavour::Google { .. } = flavour {
+                descriptor.provider = "google".to_string();
+                descriptor.client_id = Some(GOOGLE_CLIENT.to_string());
+                descriptor.scopes = Some(vec![GOOGLE_SCOPE.to_string()]);
+            }
             descriptor
         };
         let clock = FixtureClock::default();
@@ -314,9 +358,13 @@ impl RevokeFixture {
                     .route("/token", post(token::token_endpoint))
                     .with_state(Arc::clone(&token)),
             );
+        let jwks = match &flavour {
+            Flavour::Google { jwks_uri, .. } => format!(r#","jwks_uri":"{jwks_uri}""#),
+            Flavour::Fixture => String::new(),
+        };
         let metadata = format!(
             r#"{{"issuer":"{ISSUER}","authorization_endpoint":"{ISSUER}/authorize",
-                "token_endpoint":"{ISSUER}/token","revocation_endpoint":"{REVOKE_URL}"}}"#
+                "token_endpoint":"{ISSUER}/token","revocation_endpoint":"{REVOKE_URL}"{jwks}}}"#
         );
         let descriptors: BTreeMap<String, AccountDescriptor> = account_ids
             .iter()
@@ -341,6 +389,10 @@ impl RevokeFixture {
             descriptors,
             clock,
             config,
+            id_key: match flavour {
+                Flavour::Google { key, .. } => Some(key),
+                Flavour::Fixture => None,
+            },
             _root: root,
         }
     }
