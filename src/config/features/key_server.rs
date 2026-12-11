@@ -239,6 +239,15 @@ impl KeyServerConfig {
             );
         }
         for (i, p) in self.oidc.iter().enumerate() {
+            for d in &p.allowed_domains {
+                if crate::key_server::oidc::normalize_domain(d).is_none() {
+                    out.push(format!(
+                        "key_server.oidc[{i}] (issuer '{}') lists allowed domain '{d}', which \
+                         is not a valid domain and never matches",
+                        p.issuer
+                    ));
+                }
+            }
             if !p.allowed_domains.is_empty() && opted_in(&p.issuer) == Some(false) {
                 out.push(format!(
                     "key_server.oidc[{i}] (issuer '{}') sets allowed_domains, but its email is \
@@ -345,7 +354,8 @@ pub struct KeyServerPolicyConfig {
 /// Match criteria for a policy rule. All non-`None` fields must match.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PolicyMatchConfig {
-    /// Email domain suffix (e.g., `"company.com"`).
+    /// Exact email domain (e.g., `"company.com"`), compared lowercase without
+    /// a trailing dot; subdomains do not match.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain: Option<String>,
     /// Exact OIDC issuer URL.
