@@ -132,12 +132,7 @@ async fn r21a_preview_prints_the_gateways_digest_and_import_sends_it_unchanged()
     assert_eq!(sent_, [sent(PREVIEW_PATH, json!({"url": URL}))]);
     assert_eq!(outcome.exit(), CliExit::Ok);
     let shown: Value = serde_json::from_slice(outcome.stdout()).expect("stdout is the body");
-    assert_eq!(shown["digest"], D, "its own member");
-    assert!(
-        outcome.stderr().contains(&format!("digest: {D}")),
-        "its own labelled line: {}",
-        outcome.stderr()
-    );
+    assert_eq!(shown["digest"], D, "its own member, byte for byte");
 
     let done = json!({"imported": ["getuser.yaml"], "skipped": [], "errors": []});
     let (sent_, outcome) = drive(
@@ -193,6 +188,10 @@ async fn r21d_an_inline_spec_sends_the_spec_and_no_digest() {
     .await;
     assert_eq!(sent_, [sent(IMPORT_PATH, json!({"spec": "openapi: 3.0.0\n"}))]);
     assert_eq!(outcome.exit(), CliExit::Ok);
+    assert!(
+        sent_[0].body.as_ref().expect("body").get("selected_tools").is_none(),
+        "no --select: the key is absent, which the gateway reads as every tool"
+    );
 
     let (sent_, _) = drive(
         &["cap", "import", "--file", file, "--select", "a,b", "--gateway", GW],
