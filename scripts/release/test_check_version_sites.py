@@ -22,7 +22,8 @@ TEMPLATES = {
     "server.json": '{{\n  "name": "io.github.example/mcp-gateway",\n  "version": "{server_top}",\n'
     '  "packages": [\n    {{\n      "registryType": "oci",\n'
     '      "identifier": "ghcr.io/mikkoparkkola/mcp-gateway:{server_oci}"\n    }},\n'
-    '    {{\n      "registryType": "cargo",\n      "version": "{server_cargo}"\n    }}\n  ]\n}}\n',
+    '    {{\n      "registryType": "cargo",\n      "version": "{server_cargo}"\n    }},\n'
+    '    {{\n      "registryType": "npm",\n      "version": "{server_npm}"\n    }}\n  ]\n}}\n',
     "deploy/helm/mcp-gateway/Chart.yaml": 'apiVersion: v2\nname: mcp-gateway\nversion: 0.2.0\nappVersion: "{chart}"\n',
     "deploy/helm/mcp-gateway-crds/Chart.yaml": 'apiVersion: v2\nname: mcp-gateway-crds\nversion: 0.2.0\nappVersion: "{crds}"\n',
     "deploy/helm/mcp-gateway/values.yaml": 'image:\n  registry: ghcr.io\n  tag: "{values}"\n  digest: ""\n',
@@ -30,7 +31,7 @@ TEMPLATES = {
     "tests/fixtures/helm-golden/mesh.yaml": '        - name: gw\n          image: "ghcr.io/mikkoparkkola/mcp-gateway:{mesh}"\n',
     "npm/package.json": '{{\n  "name": "@example/mcp-gateway",\n  "version": "{npm}"\n}}\n',
 }
-FIELDS = ("toml", "lock", "server_top", "server_oci", "server_cargo", "chart", "crds", "values", "cred", "mesh", "npm")
+FIELDS = ("toml", "lock", "server_top", "server_oci", "server_cargo", "server_npm", "chart", "crds", "values", "cred", "mesh", "npm")
 
 
 class Tree:
@@ -73,7 +74,7 @@ class SiteRows(unittest.TestCase):
         self.assert_names(Tree(self, lock="1.2.2"), "Cargo.lock:9", "1.2.2", "1.2.3")
 
     def test_v3_each_server_json_field(self):
-        for field, line in (("server_top", 3), ("server_oci", 7), ("server_cargo", 11)):
+        for field, line in (("server_top", 3), ("server_oci", 7), ("server_cargo", 11), ("server_npm", 15)):
             with self.subTest(field):
                 self.assert_names(Tree(self, **{field: "1.2.2"}), f"server.json:{line}")
 
@@ -305,12 +306,12 @@ class PhraseRows(unittest.TestCase):
 class CodeReviewRows(unittest.TestCase):
     """Rows the first code review asked for: each closes a way a stale version could pass unseen."""
 
-    def test_r1_server_json_needs_all_three_of_its_version_lines(self):
-        text = TEMPLATES["server.json"].format(server_top="1.2.3", server_oci="1.2.3", server_cargo="1.2.3")
+    def test_r1_server_json_needs_all_four_of_its_version_lines(self):
+        text = TEMPLATES["server.json"].format(server_top="1.2.3", server_oci="1.2.3", server_cargo="1.2.3", server_npm="1.2.3")
         renamed = text.replace('"identifier": "ghcr.io/mikkoparkkola/mcp-gateway:', '"image": "ghcr.io/mikkoparkkola/mcp-gateway:')
         code, out = Tree(self, extra={"server.json": renamed}).run()
         self.assertEqual(code, 1, out)
-        self.assertIn("server.json: 2 version lines found, 3 expected", out)
+        self.assertIn("server.json: 3 version lines found, 4 expected", out)
 
     def test_r2_a_site_line_passes_only_the_version_it_holds(self):
         chart = 'apiVersion: v2\nname: mcp-gateway\nversion: 0.2.0\nappVersion: "1.2.3" # was 1.2.3-beta.2\n'
