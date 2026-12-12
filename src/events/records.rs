@@ -217,7 +217,7 @@ pub(crate) enum LiveBinding {
         /// subscribe time. A row stored before it was kept has none, so its
         /// email and domain rules refuse until the subscriber subscribes again.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        trusted_email: Option<String>,
+        trusted_email: Option<crate::key_server::oidc::TrustedAddress>,
     },
     /// The static bearer of a row written before the full digest was kept:
     /// its principal (a 12-hex fingerprint) is the credential principal.

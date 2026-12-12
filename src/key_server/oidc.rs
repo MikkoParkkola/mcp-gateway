@@ -165,6 +165,7 @@ fn built(client: reqwest::Result<reqwest::Client>) -> Option<reqwest::Client> {
 // `stable_actor_id` and the accessors, in one leaf module.
 mod verified;
 pub(crate) use verified::Provenance;
+pub(crate) use verified::TrustedAddress;
 pub use verified::VerifiedIdentity;
 
 /// Proof that this module checked an OIDC id token: the issuer's signature,
@@ -206,7 +207,10 @@ impl std::fmt::Debug for IdTokenClaims {
             .field("name", &shown(self.name.is_some()))
             .field("groups", &shown(self.groups.is_some()))
             .field("hd", &shown(self.hd.is_some()))
-            .field("email_trusted", &self.email_trusted)
+            .field(
+                "email_trusted",
+                &(self.email_trusted == Some(serde_json::Value::Bool(true))),
+            )
             .field("nonce", &shown(self.nonce.is_some()))
             .field("azp", &shown(self.azp.is_some()))
             .finish()

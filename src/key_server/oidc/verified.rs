@@ -89,9 +89,30 @@ pub struct VerifiedIdentity {
     /// Issuer URL.
     issuer: String,
     /// The address the email-trust rule accepted, normalised. Only the OIDC
-    /// verifier sets it, after its own checks; every other source of an
-    /// identity (the event store, adapters, bridges) leaves it unset.
+    /// verifier decides it; a delegated-bearer event binding may carry it
+    /// back as a [`TrustedAddress`], which only this decision can mint.
     trusted_email: Option<String>,
+}
+
+/// An address the OIDC verifier's email-trust rule accepted, as a stored
+/// delegated-bearer binding carries it. Its field is private: crate code gets
+/// one only from a verified identity ([`TrustedAddress::of`]) or by reading
+/// the events store back, never from a plain string.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub(crate) struct TrustedAddress(String);
+
+impl TrustedAddress {
+    /// The address `identity`'s verifier trusted, if any.
+    pub(crate) fn of(identity: &VerifiedIdentity) -> Option<Self> {
+        identity.trusted_email.clone().map(Self)
+    }
+
+    /// An address for the crate's own tests, which have no verifier run.
+    #[cfg(test)]
+    pub(crate) fn for_test(address: &str) -> Self {
+        Self(address.to_owned())
+    }
 }
 
 /// Names the email, name and groups only by presence, as `IdTokenClaims`
@@ -152,7 +173,7 @@ impl VerifiedIdentity {
         subject: String,
         email: String,
         groups: Vec<String>,
-        trusted_email: Option<String>,
+        trusted_email: Option<TrustedAddress>,
     ) -> Option<Self> {
         Self::checked(
             Provenance::OwnStore(token),
@@ -162,7 +183,7 @@ impl VerifiedIdentity {
             None,
             groups,
         )
-        .map(|identity| identity.with_trusted_email(trusted_email))
+        .map(|identity| identity.with_trusted_email(trusted_email.map(|t| t.0)))
     }
 
     /// The address authorization may decide with: present only when the

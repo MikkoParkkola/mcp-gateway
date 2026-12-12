@@ -238,14 +238,16 @@ with no issuer, an unconfigured one, or a blank condition fails to load.
 - `email` and `domain` read an address only when its provider is trusted for
   email. A `key_server.oidc` entry opts in with `email_trusted: true`, and the
   token must then mark the address verified (`email_verified: true` or
-  `"true"`). Set it only for a provider that verifies the addresses it signs and
+  `"true"`; the gateway's own signed assertion carries an `email_trusted` mark
+  instead). Set it only for a provider that verifies the addresses it signs and
   does not let users edit them. Google needs no opt-in: its address counts when
   verified and its `hd` claim names the address's domain (gmail.com and
   googlemail.com need no `hd`). Microsoft Entra ID's `email` is user-editable, so
   use issuer-only or `group` rules there. The same applies to `allowed_domains`.
   An `email` or `domain` rule on a provider that is not trusted for email fails
   to load, because it could never match.
-- Both compare ASCII case-insensitively. `domain` is exact, not a suffix:
+- The domain compares ASCII case-insensitively; the part before `@` compares
+  exactly. `domain` is exact, not a suffix:
   `corp.com` does not match `eu.corp.com`.
 - An issuer-only rule admits every account the issuer signs for your audience.
   That is right for a tenant-pinned issuer such as Entra's

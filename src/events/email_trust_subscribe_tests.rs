@@ -59,7 +59,7 @@ async fn subscribe_under(
         groups: Vec::new(),
         issued_at: u64::try_from(chrono::Utc::now().timestamp()).ok(),
         provider_sha256: crate::gateway::auth::live::provider_fingerprint(&ks, "https://idp"),
-        trusted_email: trusted.map(str::to_owned),
+        trusted_email: trusted.map(crate::key_server::oidc::TrustedAddress::for_test),
     });
     let arguments = json!({"k": "v"});
     let params = json!({"name": NAME, "arguments": arguments, "delivery": {
