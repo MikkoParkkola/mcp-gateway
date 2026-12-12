@@ -21,7 +21,7 @@ src/gateway/ui/tool_call.rs	via_label	new	1	grant subject of the request's verif
 src/identity_grants/subject.rs	<file>	file	b82e0e526510a970d8a202bae32223af079c2781b8aa3c2606df9f007ce0e335	defining module: any edit is a reviewed change of this row
 src/identity_grants/subject.rs	GrantSubject::new	literal	1	the one literal, in the checked constructor
 src/identity_grants/subject.rs	GrantSubject::try_from	new	1	deserialize goes through new (grant files and stored records)
-src/key_server/oidc/verified.rs	<file>	file	0521d7dffdca4206ba13a302ca64e4d37eaf896d0adc74bb4587827bafc3afa2	defining module: any edit is a reviewed change of this row
+src/key_server/oidc/verified.rs	<file>	file	241e3570e6a6d9e585a9321fe4847377d1f93075c6039c7353ab8268b392b550	defining module: any edit is a reviewed change of this row
 src/key_server/oidc/verified.rs	VerifiedIdentity::checked	literal	1	the one literal, in the checked constructor
 src/mtls/identity/cert.rs	<file>	file	233119ecfa0132fc8d73e75e771b7048b12b47d6f3cd9f0257b872c4c618cf9c	defining module: any edit is a reviewed change of this row
 src/mtls/identity/cert.rs	CertIdentity::from_verified_peer	parse	1	from_verified_peer parses the verified chain's leaf, then refuses a certificate that names no one
