@@ -270,14 +270,14 @@ fn cost_legacy_carry_probe_leaves_the_day_basis_alone() {
     assert_eq!(basis.as_deref(), Some("local"));
 }
 
-/// The helper never moves the 4.0 directory: unset, both resolve alike.
+/// The 3.x directory is `.mcp-gateway` under home whatever the override
+/// says, and with the override unset it is the 4.0 directory too.
 #[test]
 fn cost_legacy_carry_unset_override_resolves_both_alike() {
-    if std::env::var_os("MCP_GATEWAY_CONFIG_DIR").is_some() {
-        return;
+    let home = crate::home_dir::home_dir().unwrap_or_else(|| ".".into());
+    let expected = std::path::absolute(home.join(".mcp-gateway")).expect("absolute");
+    assert_eq!(crate::config_persistence::legacy_data_dir(), expected);
+    if std::env::var_os("MCP_GATEWAY_CONFIG_DIR").is_none() {
+        assert_eq!(expected, crate::config_persistence::gateway_data_dir());
     }
-    assert_eq!(
-        crate::config_persistence::legacy_data_dir(),
-        crate::config_persistence::gateway_data_dir()
-    );
 }
