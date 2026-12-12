@@ -34,7 +34,21 @@ pub fn parse_capability(content: &str) -> Result<CapabilityDefinition> {
 /// Returns an error if the file cannot be read, is not valid YAML, or its
 /// embedded `sha256:` pin does not match the current file contents.
 pub async fn parse_capability_file(path: &std::path::Path) -> Result<CapabilityDefinition> {
-    let content = tokio::fs::read_to_string(path).await.map_err(|e| {
+    // The capability reader: never blocks on a FIFO, a regular file only,
+    // within the size bound. Off the async workers.
+    let owned = path.to_path_buf();
+    let bytes = tokio::task::spawn_blocking(move || {
+        super::reader::read_one(&owned, &super::reader::Bounds::DEFAULT)
+    })
+    .await
+    .map_err(|e| Error::Config(format!("Capability file read stopped: {e}")))?
+    .map_err(|why| {
+        Error::Config(format!(
+            "Failed to read capability file {}: {why:?}",
+            path.display()
+        ))
+    })?;
+    let content = String::from_utf8(bytes).map_err(|e| {
         Error::Config(format!(
             "Failed to read capability file {}: {e}",
             path.display()

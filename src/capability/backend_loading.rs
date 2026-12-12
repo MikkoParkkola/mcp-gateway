@@ -6,9 +6,45 @@
 use std::collections::BTreeMap;
 
 use super::{
-    CapabilityBackend, CapabilityDefinition, CapabilityLoader, DirectoryLoad, HashMap, Result,
-    debug, definition_changed, info, part_from, validate_capability_account_binding, warn,
+    CapabilityBackend, CapabilityDefinition, CapabilityLoader, DirectoryLoad, HashMap,
+    IndexedCapabilities, Result, ServedSource, debug, definition_changed, info, part_from,
+    validate_capability_account_binding, warn,
 };
+
+/// Carry forward each installed entry whose file this reload did not read
+/// without judging it: its path is in `kept`, or lies under a kept root.
+/// Not read is not deleted. An entry this reload admitted again from the same
+/// path is not doubled.
+fn carry_forward(
+    caps: &IndexedCapabilities,
+    kept: &[String],
+    admitted: &mut Vec<(CapabilityDefinition, Option<ServedSource>)>,
+    trusted: &mut Vec<(String, String)>,
+) {
+    if kept.is_empty() {
+        return;
+    }
+    let under = |path: &str| {
+        kept.iter().any(|k| {
+            path == k
+                || path
+                    .strip_prefix(k.trim_end_matches(['/', '\\']))
+                    .is_some_and(|rest| rest.starts_with(['/', '\\']))
+        })
+    };
+    for (entry, source) in caps.entries.iter().zip(&caps.sources) {
+        let Some(source) = source else {
+            continue;
+        };
+        let readmitted = admitted
+            .iter()
+            .any(|(_, s)| s.as_ref().is_some_and(|s| s.path == source.path));
+        if under(&source.path) && !readmitted {
+            trusted.push((source.path.clone(), entry.name.clone()));
+            admitted.push((entry.clone(), Some(source.clone())));
+        }
+    }
+}
 
 impl CapabilityBackend {
     /// Pre-register watched directories without loading any capability YAMLs.
@@ -150,12 +186,25 @@ impl CapabilityBackend {
         // and that file is simply not served. Coverage hears both.
         let mut partial = false;
 
+        // Paths this reload did not read without judging them: a failed read,
+        // or a whole root whose walk stopped at a bound. What was installed
+        // from them stays installed (carried forward under the swap lock).
+        let mut kept: Vec<String> = Vec::new();
+
         for dir in &dirs {
             match CapabilityLoader::load_directory_with_paths(dir).await {
                 Ok(loaded) => {
                     total += loaded.files.len();
                     for failure in &loaded.failures {
                         self.note_unreadable(&failure.path);
+                        if failure.kept {
+                            kept.push(failure.path.clone());
+                        }
+                    }
+                    if loaded.partial {
+                        partial = true;
+                        self.note_unreadable(dir);
+                        kept.push(dir.clone());
                     }
                     loaded_files.extend(loaded.files);
                 }
@@ -169,8 +218,8 @@ impl CapabilityBackend {
 
         // The same admission gate the initial load applies.
         let Admission {
-            admitted,
-            trusted,
+            mut admitted,
+            mut trusted,
             refused,
             refused_logs,
         } = self.admit_reloaded(loaded_files, &mut total);
@@ -181,6 +230,7 @@ impl CapabilityBackend {
         // publish below runs only once this guard has dropped.
         let (seq, part, shadowed) = {
             let mut caps = self.capabilities.write();
+            carry_forward(&caps, &kept, &mut admitted, &mut trusted);
             let incoming: HashMap<&str, &CapabilityDefinition> = admitted
                 .iter()
                 .map(|(cap, _)| (cap.name.as_str(), cap))

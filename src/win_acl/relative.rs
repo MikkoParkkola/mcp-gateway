@@ -19,9 +19,11 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Storage::FileSystem::{
     DELETE, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
-    FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo, FileDispositionInfoEx, READ_CONTROL,
-    SYNCHRONIZE, SetFileInformationByHandle,
+    FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_FULL_DIR_INFO, FILE_LIST_DIRECTORY,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FileDispositionInfo, FileDispositionInfoEx, FileFullDirectoryInfo,
+    FileFullDirectoryRestartInfo, GetFileInformationByHandleEx, READ_CONTROL, SYNCHRONIZE,
+    SetFileInformationByHandle,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
@@ -59,6 +61,12 @@ pub(crate) enum Relative<'a> {
     /// and sharing everything: it keeps the directory's file id from reuse
     /// without stopping anyone renaming or removing it.
     HoldSelf,
+    /// An existing file for reading (never a directory). A reparse point is
+    /// opened as itself, never followed: the caller refuses it by attributes.
+    ReadFile,
+    /// An existing subdirectory for listing (never a file). A reparse point
+    /// is opened as itself, never followed: the caller refuses it.
+    ListDir,
 }
 
 /// Open `name` relative to the held directory `dir` (`NtCreateFile` with
@@ -97,6 +105,20 @@ pub(crate) fn open_in(dir: &File, name: &str, how: Relative<'_>) -> io::Result<F
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             FILE_OPEN,
             FILE_DIRECTORY_FILE,
+            None,
+        ),
+        Relative::ReadFile => (
+            GENERIC_READ,
+            all,
+            FILE_OPEN,
+            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
+            None,
+        ),
+        Relative::ListDir => (
+            FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
+            all,
+            FILE_OPEN,
+            FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
             None,
         ),
     };
@@ -176,6 +198,89 @@ pub(crate) fn open_in(dir: &File, name: &str, how: Relative<'_>) -> io::Result<F
     }
     // SAFETY: contract 1 — NT_SUCCESS gave a valid handle, owned exactly once.
     Ok(File::from(unsafe { OwnedHandle::from_raw_handle(raw) }))
+}
+
+/// One entry of a directory listed through its handle: the name and the
+/// `FILE_ATTRIBUTE_*` bits the listing reported.
+pub(crate) struct Listed {
+    pub(crate) name: String,
+    pub(crate) attributes: u32,
+}
+
+/// List the directory `dir` (opened with [`Relative::ListDir`]) through its
+/// handle (`GetFileInformationByHandleEx`, `FileFullDirectoryInfo`): no path is
+/// resolved, so a junction swapped in at the directory's path is never
+/// crossed. `.` and `..` are left out; a name that is not valid UTF-16 is left
+/// out (no capability file can have it).
+pub(crate) fn list_dir(dir: &File) -> io::Result<Vec<Listed>> {
+    // 64 KiB per call, aligned for FILE_FULL_DIR_INFO (u64 fields).
+    let mut buffer = vec![0u64; 8 * 1024];
+    let bytes = u32::try_from(buffer.len() * 8).unwrap_or(u32::MAX);
+    let mut listed = Vec::new();
+    let mut class = FileFullDirectoryRestartInfo;
+    loop {
+        // SAFETY: contract 1/5.
+        // - `dir` is a live directory handle borrowed for the call.
+        // - `buffer` is `bytes` long, 8-aligned, and lives on this frame.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                dir.as_raw_handle(),
+                class,
+                buffer.as_mut_ptr().cast(),
+                bytes,
+            )
+        };
+        if ok == 0 {
+            let error = io::Error::last_os_error();
+            // ERROR_NO_MORE_FILES (18): the listing is complete.
+            if error.raw_os_error() == Some(18) {
+                return Ok(listed);
+            }
+            return Err(error);
+        }
+        class = FileFullDirectoryInfo;
+        let base: *const u8 = buffer.as_ptr().cast();
+        let limit = buffer.len() * 8;
+        let mut offset = 0usize;
+        loop {
+            let header = std::mem::offset_of!(FILE_FULL_DIR_INFO, FileName);
+            if offset + header > limit {
+                break;
+            }
+            // SAFETY: contract 5. `offset + header` is within `buffer`, and
+            // every entry the call wrote starts 8-aligned (NextEntryOffset is
+            // a multiple of 8), so the read of the fixed part is in bounds and
+            // aligned. `read_unaligned` regardless, for robustness.
+            let info: FILE_FULL_DIR_INFO =
+                unsafe { std::ptr::read_unaligned(base.add(offset).cast()) };
+            let name_bytes = info.FileNameLength as usize;
+            if offset + header + name_bytes > limit {
+                break;
+            }
+            let units: Vec<u16> = (0..name_bytes / 2)
+                .map(|i| {
+                    // SAFETY: contract 5. Each unit lies within the entry's
+                    // name, checked in bounds above.
+                    unsafe {
+                        std::ptr::read_unaligned(base.add(offset + header + i * 2).cast::<u16>())
+                    }
+                })
+                .collect();
+            if let Ok(name) = String::from_utf16(&units)
+                && name != "."
+                && name != ".."
+            {
+                listed.push(Listed {
+                    name,
+                    attributes: info.FileAttributes,
+                });
+            }
+            if info.NextEntryOffset == 0 {
+                break;
+            }
+            offset += info.NextEntryOffset as usize;
+        }
+    }
 }
 
 /// Delete the file `file` names, through that handle (opened with `DELETE`):

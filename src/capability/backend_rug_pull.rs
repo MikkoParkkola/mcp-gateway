@@ -87,17 +87,30 @@ impl CapabilityBackend {
     pub(crate) fn current_mismatches(&self) -> Mismatches {
         let mut mismatches = Mismatches::default();
         for record in self.rug_pull_records() {
-            let content = match std::fs::read_to_string(&record.file) {
-                Ok(content) => content,
+            // The capability reader: never blocks on a FIFO, bounded.
+            let read = super::super::reader::read_one(
+                std::path::Path::new(&record.file),
+                &super::super::reader::Bounds::DEFAULT,
+            )
+            .map(String::from_utf8);
+            let content = match read {
+                Ok(Ok(content)) => content,
                 // Gone: nothing is left to decide about.
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Err(super::super::reader::Why::Failed(std::io::ErrorKind::NotFound)) => {
                     self.clear_rug_pull_if(&record.file, &record.actual);
+                    continue;
+                }
+                // Not UTF-8: read, but not judgeable as text.
+                Ok(Err(_)) => {
+                    mismatches.unreadable.push((record, ReadFault::Unreadable));
                     continue;
                 }
                 // Unreadable is not resolved: the record stays, and the file
                 // is reported as one the pass could not judge.
-                Err(error) => {
-                    let fault = if error.kind() == std::io::ErrorKind::PermissionDenied {
+                Err(why) => {
+                    let fault = if why
+                        == super::super::reader::Why::Failed(std::io::ErrorKind::PermissionDenied)
+                    {
                         ReadFault::NoPermission
                     } else {
                         ReadFault::Unreadable
@@ -222,28 +235,21 @@ fn declared_pin(content: &str) -> Result<Option<String>, ()> {
     }
 }
 
-/// Recursively walk a directory and report any YAML file whose embedded
+/// Walk a directory through the capability reader (confined to it, bounded,
+/// never blocking on a FIFO) and report any YAML file whose embedded
 /// `sha256:` pin does not match the file's current content.
 async fn detect_rug_pulls_in_dir(root: &str, dir: &Path, out: &mut Vec<RugPullRecord>) {
-    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
+    let owned = dir.to_path_buf();
+    let walked = tokio::task::spawn_blocking(move || {
+        super::super::reader::walk(&owned, &super::super::reader::Bounds::DEFAULT)
+    })
+    .await;
+    let Ok(Ok(walk)) = walked else {
         return;
     };
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        let path = entry.path();
-        if path
-            .file_name()
-            .is_some_and(|n| n.to_string_lossy().starts_with('.'))
-        {
-            continue;
-        }
-        if path.is_dir() {
-            Box::pin(detect_rug_pulls_in_dir(root, &path, out)).await;
-            continue;
-        }
-        if !path.extension().is_some_and(|e| e == "yaml" || e == "yml") {
-            continue;
-        }
-        let Ok(content) = tokio::fs::read_to_string(&path).await else {
+    for read in walk.files {
+        let path = read.path;
+        let Ok(content) = String::from_utf8(read.bytes) else {
             continue;
         };
         // Extract embedded pin via lightweight deserialisation. A parse error

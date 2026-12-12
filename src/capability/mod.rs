@@ -61,6 +61,7 @@ mod linear_get_issue_tests;
 #[cfg(test)]
 mod linear_write_tests;
 mod loader;
+mod reader;
 #[cfg(tp1)]
 #[cfg(test)]
 mod maps_attribution_tests;

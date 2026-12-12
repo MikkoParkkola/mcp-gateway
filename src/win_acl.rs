@@ -767,7 +767,7 @@ mod relative;
 #[cfg(test)]
 pub(crate) use relative::classic_delete_only;
 use relative::mark_deleted;
-pub(crate) use relative::{Relative, delete_now, open_in};
+pub(crate) use relative::{Listed, Relative, delete_now, list_dir, open_in};
 
 #[cfg(tp3)]
 #[cfg(test)]
