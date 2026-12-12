@@ -42,6 +42,9 @@ pub(crate) fn classic_delete_only(on: bool) {
     CLASSIC_ONLY.with(|c| c.set(on));
 }
 
+/// What [`Relative::ListDir`] asks for: list the entries, read attributes.
+const LIST_ACCESS: u32 = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES;
+
 /// What [`open_in`] opens a name in a held directory for.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Relative<'a> {
@@ -107,20 +110,14 @@ pub(crate) fn open_in(dir: &File, name: &str, how: Relative<'_>) -> io::Result<F
             FILE_DIRECTORY_FILE,
             None,
         ),
-        Relative::ReadFile => (
-            GENERIC_READ,
-            all,
-            FILE_OPEN,
-            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
-            None,
-        ),
-        Relative::ListDir => (
-            FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
-            all,
-            FILE_OPEN,
-            FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
-            None,
-        ),
+        Relative::ReadFile | Relative::ListDir => {
+            let (access, kind) = if matches!(how, Relative::ReadFile) {
+                (GENERIC_READ, FILE_NON_DIRECTORY_FILE)
+            } else {
+                (LIST_ACCESS, FILE_DIRECTORY_FILE)
+            };
+            (access, all, FILE_OPEN, kind | FILE_OPEN_REPARSE_POINT, None)
+        }
     };
     if name.is_empty() != matches!(how, Relative::Flush | Relative::HoldSelf) {
         return Err(io::Error::new(

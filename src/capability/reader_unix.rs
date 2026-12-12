@@ -359,8 +359,7 @@ impl Ctx<'_> {
         while at < parts.len() {
             let os = OsStr::from_bytes(&parts[at]);
             let last = at + 1 == parts.len();
-            let stat = rustix::fs::statat(&cur, os, AtFlags::SYMLINK_NOFOLLOW)
-                .map_err(failed)?;
+            let stat = rustix::fs::statat(&cur, os, AtFlags::SYMLINK_NOFOLLOW).map_err(failed)?;
             match FileType::from_raw_mode(stat.st_mode) {
                 FileType::Symlink => {
                     self.hops += 1;
@@ -369,8 +368,7 @@ impl Ctx<'_> {
                         return Err(Why::OutsideRoot);
                     }
                     left -= 1;
-                    let target =
-                        rustix::fs::readlinkat(&cur, os, Vec::new()).map_err(failed)?;
+                    let target = rustix::fs::readlinkat(&cur, os, Vec::new()).map_err(failed)?;
                     let mut again = self.join(&real, target.as_bytes())?;
                     again.extend(parts.drain(at + 1..));
                     parts = again;
@@ -380,13 +378,11 @@ impl Ctx<'_> {
                     continue;
                 }
                 FileType::Directory => {
-                    cur = rustix::fs::openat(&cur, os, DIR, Mode::empty())
-                        .map_err(failed)?;
+                    cur = rustix::fs::openat(&cur, os, DIR, Mode::empty()).map_err(failed)?;
                     real.push(parts[at].clone());
                 }
                 FileType::RegularFile if last => {
-                    let fd = rustix::fs::openat(&cur, os, FILE, Mode::empty())
-                        .map_err(failed)?;
+                    let fd = rustix::fs::openat(&cur, os, FILE, Mode::empty()).map_err(failed)?;
                     return Ok(Resolved::File(fd));
                 }
                 _ if last => return Ok(Resolved::Other),

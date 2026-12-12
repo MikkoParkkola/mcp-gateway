@@ -70,7 +70,11 @@ async fn a_link_out_of_its_root_is_not_read() {
         .await
         .unwrap();
 
-    assert_eq!(names(&loaded.files), ["inside"], "the outside file is not served");
+    assert_eq!(
+        names(&loaded.files),
+        ["inside"],
+        "the outside file is not served"
+    );
 }
 
 /// MIK-11350.READ.1 (T24): a directory link out of its root is not descended.
@@ -85,7 +89,10 @@ async fn a_directory_link_out_of_its_root_is_not_descended() {
         .await
         .unwrap();
 
-    assert!(loaded.files.is_empty(), "nothing outside the root is served");
+    assert!(
+        loaded.files.is_empty(),
+        "nothing outside the root is served"
+    );
 }
 
 /// MIK-11350.READ.2 (T34): a FIFO named x.yaml does not block the load.
@@ -115,7 +122,10 @@ async fn a_single_file_read_of_a_fifo_does_not_block() {
     let outcome = tokio::time::timeout(Duration::from_secs(5), read).await;
     release(&pipe);
 
-    assert!(outcome.expect("the read ends").is_err(), "a FIFO is not a capability");
+    assert!(
+        outcome.expect("the read ends").is_err(),
+        "a FIFO is not a capability"
+    );
 }
 
 /// MIK-11350.READ.2 (T34): the rug-pull scan run before every reload does not
@@ -148,7 +158,11 @@ async fn a_directory_cycle_ends_as_a_bound_and_the_rest_loads() {
         .await
         .expect("a cycle is a bound, not a failed directory");
 
-    assert_eq!(names(&loaded.files), ["real"], "served once, not once per lap");
+    assert_eq!(
+        names(&loaded.files),
+        ["real"],
+        "served once, not once per lap"
+    );
 }
 
 /// MIK-11350.READ.3 (T35): a file over the 1 MiB bound is not read.
@@ -176,8 +190,11 @@ async fn a_file_over_the_size_bound_is_not_read() {
 async fn a_final_link_inside_the_root_is_read() {
     let dir = TempDir::new().unwrap();
     write(dir.path(), ".store/x.yaml", "linked");
-    std::os::unix::fs::symlink(dir.path().join(".store/x.yaml"), dir.path().join("link.yaml"))
-        .unwrap();
+    std::os::unix::fs::symlink(
+        dir.path().join(".store/x.yaml"),
+        dir.path().join("link.yaml"),
+    )
+    .unwrap();
 
     let loaded = CapabilityLoader::load_directory_with_paths(root(&dir))
         .await

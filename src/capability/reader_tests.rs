@@ -189,7 +189,11 @@ fn a_junction_inside_a_root_is_refused() {
 
     let walked = walk(dir.path(), &bounds).unwrap();
 
-    assert_eq!(walked.files.len(), 1, "only real/x.yaml, never alias/x.yaml");
+    assert_eq!(
+        walked.files.len(),
+        1,
+        "only real/x.yaml, never alias/x.yaml"
+    );
 }
 
 /// MIK-11350.READ.1 (T24): a relative link climbing out of the root is not

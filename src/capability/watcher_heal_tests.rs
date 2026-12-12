@@ -117,7 +117,11 @@ async fn a_capability_linked_from_outside_the_root_is_not_loaded() {
 
     let backend = backend_over(dir.path()).await;
 
-    assert_eq!(description_of(&backend, "a"), None, "never read, never served");
+    assert_eq!(
+        description_of(&backend, "a"),
+        None,
+        "never read, never served"
+    );
 }
 
 /// MIK-8651 control: a hidden file is ignored by the stale check; the

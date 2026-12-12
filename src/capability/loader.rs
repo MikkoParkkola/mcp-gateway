@@ -135,9 +135,7 @@ impl CapabilityLoader {
         })
         .await
         .map_err(|e| Error::Config(format!("Capability directory walk stopped: {e}")))?
-        .map_err(|e| {
-            Error::Config(format!("Failed to read directory {}: {e}", path.display()))
-        })?;
+        .map_err(|e| Error::Config(format!("Failed to read directory {}: {e}", path.display())))?;
 
         let mut files = Vec::new();
         let mut failures = Vec::new();
