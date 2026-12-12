@@ -75,7 +75,7 @@ KEPT = {
     "clippy-pedantic",
 }
 # Never run on an ordinary pull request (tag, dispatch or throwaway only).
-NOT_ON_PRS = {"test-throwaway-hosted", "test-trusted", "docker-build", "docker-manifest", "publish-mcp-registry",
+NOT_ON_PRS = {"test-throwaway-hosted", "test-trusted", "docker-build", "docker-manifest",
               "packaged-suite-rehearsal", "binary-signing-rehearsal", "binary-sbom-rehearsal",
               "helm-chart-publish"}  # dispatch-only, or a tag
 # Runs on a pull request into the release line, lane or merge train, that is not

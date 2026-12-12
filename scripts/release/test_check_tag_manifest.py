@@ -8,6 +8,7 @@ import fnmatch
 import importlib.util
 import io
 import itertools
+import json
 import os
 import pathlib
 import re
@@ -976,7 +977,6 @@ class WorkflowWiring(unittest.TestCase):
 
         for workflow, job, gate in (
             ("release.yml", "homebrew-update", "verify"),
-            ("ci.yml", "publish-mcp-registry", "docker-manifest"),
         ):
             own = job_if(workflow, job)
             # The clause has to be one of the condition's own top-level
@@ -1577,7 +1577,7 @@ class WorkflowWiring(unittest.TestCase):
         self.assertRegex(ran, r'SIGNER_IDENTITY="\$IDENTITY"[^\n]*\n?[^\n]*scripts/release/publish_pinned_chart\.sh "\$image" "\$repo"')
         self.assertIn('image="ghcr.io/mikkoparkkola/mcp-gateway@${SIGNED_LIST}"; repo=oci://ghcr.io/mikkoparkkola/charts\n', ran + "\n",
                       "the release chart must pin the digest docker-manifest verified, not a tag")
-        self.assertRegex(ran, r'(?m)^\s*if cosign verify --certificate-identity "\$wrong"', "no wrong-identity verify")
+        self.assertRegex(ran, r'(?m)^\s*if cosign verify --timeout \d+m --certificate-identity "\$wrong"', "no wrong-identity verify")
         self.assertRegex(
             ran,
             r"(?m)^\s*grep -q 'none of the expected identities matched' \"\$RUNNER_TEMP/wrong-identity\.err\" \|\| \{",
@@ -1895,9 +1895,8 @@ class WorkflowWiring(unittest.TestCase):
                         "event": event,
                         "ref": ref,
                         "value": value,
-                        # A stable release: the one classification that lets
-                        # the registry job through, so the cell under test is
-                        # the event and the ref rather than the channel.
+                        # A stable release, so the cell under test is the
+                        # event and the ref rather than the channel.
                         "prerelease": "false",
                     },
                 )
@@ -1905,7 +1904,6 @@ class WorkflowWiring(unittest.TestCase):
 
         rehearsable = ("docker-build", "docker-manifest")
         sites = {f"{job} (job)": job_if("ci.yml", job) for job in rehearsable}
-        sites["publish-mcp-registry (job)"] = job_if("ci.yml", "publish-mcp-registry")
         for job in rehearsable:
             for block in steps("ci.yml", job):
                 named = [
@@ -1921,8 +1919,8 @@ class WorkflowWiring(unittest.TestCase):
         # report this whole matrix as passing.
         self.assertEqual(
             len(sites),
-            13,
-            f"ci.yml: expected 13 publish-path conditions, read {sorted(sites)}",
+            14,
+            f"ci.yml: expected 14 publish-path conditions, read {sorted(sites)}",
         )
         # Classified by exact label: a blanket "release or rehearse" would
         # green a later edit that signs on a rehearsal.
@@ -1943,11 +1941,7 @@ class WorkflowWiring(unittest.TestCase):
                             want = rehearse
                         else:
                             want = release or (
-                                (
-                                    label.endswith("(job)")
-                                    and not label.startswith("publish-mcp-registry")
-                                    or label in rehearsal_capable
-                                )
+                                (label.endswith("(job)") or label in rehearsal_capable)
                                 and rehearse
                             )
                         self.assertEqual(
@@ -2054,7 +2048,7 @@ class WorkflowWiring(unittest.TestCase):
             re.compile(r"^\s*uses:\s*anchore/sbom-action/"),
         )
         found = []
-        for job in ("docker-build", "docker-manifest", "publish-mcp-registry"):
+        for job in ("docker-build", "docker-manifest"):
             for block in steps("ci.yml", job):
                 if not any(m.search(line) for line in block for m in markers):
                     continue
@@ -2064,17 +2058,14 @@ class WorkflowWiring(unittest.TestCase):
                     if re.match(r"^\s+(?:- )?name:", line)
                 ]
                 label = f"{job} -> {named[0] if named else block[0].strip()}"
-                own = [
+                # Everything inside the two rehearsable jobs carries the guard
+                # itself. The registry publish lives in release.yml, which
+                # runs only at a release tag.
+                guard = [
                     line.split(":", 1)[1].strip()
                     for line in block
                     if re.match(r"^\s*(?:- )?if:", line)
                 ]
-                # A job-level condition covers its own steps, so the registry
-                # job's steps are guarded by the job. Everything inside the
-                # two rehearsable jobs has to carry it itself.
-                guard = own or (
-                    [job_if("ci.yml", job)] if job == "publish-mcp-registry" else []
-                )
                 found.append((label, guard, block))
         self.assertGreaterEqual(
             len(found),
@@ -2751,8 +2742,8 @@ class WorkflowWiring(unittest.TestCase):
         self.assertEqual(
             oidc,
             sorted([
-                "release.yml:release", "release.yml:npm-publish",
-                "ci.yml:binary-signing-rehearsal", "ci.yml:docker-manifest", "ci.yml:publish-mcp-registry",
+                "release.yml:release", "release.yml:npm-publish", "release.yml:publish-mcp-registry",
+                "ci.yml:binary-signing-rehearsal", "ci.yml:docker-manifest",
                 "ci.yml:helm-chart-publish",
             ]),
             "W5: id-token: write outside its allow-list",
@@ -3058,31 +3049,31 @@ class SupplyChain(unittest.TestCase):
     """
 
     def test_the_registry_publisher_pins_and_verifies_its_publisher_binary(self):
-        body = (WORKFLOWS / "ci.yml").read_text()
+        body = (WORKFLOWS / "release.yml").read_text()
         install = [
             block
-            for block in steps("ci.yml", job="publish-mcp-registry")
+            for block in steps("release.yml", job="publish-mcp-registry")
             if any("mcp-publisher_" in line for line in block)
         ]
         self.assertEqual(
-            len(install), 1, "ci.yml: expected exactly one mcp-publisher download step"
+            len(install), 1, "release.yml: expected exactly one mcp-publisher download step"
         )
         text = "\n".join(install[0])
         self.assertNotIn(
             "releases/latest",
             text,
-            "ci.yml: mcp-publisher is fetched from `releases/latest`, so the "
+            "release.yml: mcp-publisher is fetched from `releases/latest`, so the "
             "binary handed the publish token is whatever upstream published last",
         )
         self.assertRegex(
             text,
             PINNED_RELEASE,
-            "ci.yml: the mcp-publisher download names no pinned version",
+            "release.yml: the mcp-publisher download names no pinned version",
         )
         self.assertRegex(
             text,
             r"sha256sum\s+(-c|--check)",
-            "ci.yml: the mcp-publisher download is never checksum-verified",
+            "release.yml: the mcp-publisher download is never checksum-verified",
         )
         # A verification that runs after the binary has already been executed
         # verifies nothing. Both live in the install step, so the check is that
@@ -3096,7 +3087,7 @@ class SupplyChain(unittest.TestCase):
             self.assertGreater(
                 at,
                 run,
-                "ci.yml: mcp-publisher is executed before its checksum is checked",
+                "release.yml: mcp-publisher is executed before its checksum is checked",
             )
         # File-wide, so a second unpinned fetch cannot be added elsewhere in
         # this workflow. Matched at the download position rather than on the
@@ -3104,8 +3095,265 @@ class SupplyChain(unittest.TestCase):
         self.assertEqual(
             body.count("releases/latest/download"),
             0,
-            "ci.yml: an unpinned `releases/latest` download remains somewhere",
+            "release.yml: an unpinned `releases/latest` download remains somewhere",
         )
+
+
+REPO = pathlib.Path(__file__).parents[2]
+LISTING_JQ = REPO / "scripts/release/registry-listing.jq"
+READBACK_JQ = REPO / "scripts/release/registry-readback.jq"
+# The verified index digest the fixtures list.
+DIGEST = "sha256:" + "a" * 64
+
+
+def jq(program, document, *args):
+    """(exit code, stdout) of `jq <args> -f program` on `document`."""
+    done = subprocess.run(
+        ["jq", *args, "-f", str(program)], input=document, capture_output=True, text=True, check=False
+    )
+    return done.returncode, done.stdout
+
+
+class RegistryListing(unittest.TestCase):
+    """The two jq programs release.yml runs, on fixtures.
+
+    The readback fixtures follow ServerResponse in the registry's published
+    spec (modelcontextprotocol/registry docs/reference/api/openapi.yaml):
+    GET /v0.1/servers/{serverName}/versions/{version}, where `latest` is a
+    version, returns {"server": ServerDetail, "_meta": ...}.
+    """
+
+    def stamped(self):
+        code, out = jq(LISTING_JQ, (REPO / "server.json").read_text(), "--arg", "version", "4.0.0",
+                       "--arg", "image", f"ghcr.io/mikkoparkkola/mcp-gateway:4.0.0@{DIGEST}")
+        self.assertEqual(code, 0)
+        return json.loads(out)
+
+    def test_the_listing_stamps_every_package_with_the_release(self):
+        doc = self.stamped()
+        self.assertEqual(doc["version"], "4.0.0")
+        by_type = {p["registryType"]: p for p in doc["packages"]}
+        self.assertEqual(sorted(by_type), ["cargo", "npm", "oci"])
+        self.assertEqual(by_type["oci"]["identifier"], f"ghcr.io/mikkoparkkola/mcp-gateway:4.0.0@{DIGEST}")
+        self.assertNotIn("version", by_type["oci"])
+        self.assertEqual(by_type["cargo"]["version"], "4.0.0")
+        self.assertEqual(by_type["npm"]["version"], "4.0.0")
+        self.assertEqual(by_type["npm"]["identifier"], "@mikkoparkkola/mcp-gateway")
+        # The registry schema's limit on ServerDetail.description.
+        self.assertLessEqual(len(doc["description"]), 100)
+
+    def test_the_npm_package_claims_the_listing(self):
+        # The registry checks npm ownership through package.json's mcpName.
+        package = json.loads((REPO / "npm/package.json").read_text())
+        self.assertEqual(package["mcpName"], json.loads((REPO / "server.json").read_text())["name"])
+
+    def readback(self, body, version="4.0.0", digest=None):
+        return jq(READBACK_JQ, body, "-e", "--arg", "version", version, "--arg", "digest", digest or DIGEST)[0]
+
+    def response(self, version="4.0.0", packages=None, name="io.github.MikkoParkkola/mcp-gateway"):
+        if packages is None:
+            packages = self.packages(version)
+        return json.dumps({
+            "server": {"name": name, "version": version, "packages": packages},
+            "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active", "isLatest": True}},
+        })
+
+    @staticmethod
+    def packages(version="4.0.0"):
+        return [
+            {"registryType": "oci", "identifier": f"ghcr.io/mikkoparkkola/mcp-gateway:{version}@{DIGEST}",
+             "transport": {"type": "stdio"}},
+            {"registryType": "npm", "identifier": "@mikkoparkkola/mcp-gateway", "version": version,
+             "transport": {"type": "stdio"}},
+            {"registryType": "cargo", "identifier": "mcp-gateway", "version": version,
+             "transport": {"type": "stdio"}},
+        ]
+
+    def test_the_readback_accepts_exactly_this_release(self):
+        self.assertEqual(self.readback(self.response()), 0)
+        # A published listing read back through the stamping program's output.
+        self.assertEqual(self.readback(json.dumps({"server": self.stamped()})), 0)
+
+    def test_the_readback_refuses_anything_else(self):
+        def changed(index, **fields):
+            packages = self.packages()
+            packages[index].update(fields)
+            return self.response(packages=packages)
+
+        rows = [
+            ("an older version", self.response(version="3.5.4")),
+            ("another server", self.response(name="io.github.someone/mcp-gateway")),
+            ("the image at another tag", changed(0, identifier=f"ghcr.io/mikkoparkkola/mcp-gateway:3.5.4@{DIGEST}")),
+            ("the image by tag alone", changed(0, identifier="ghcr.io/mikkoparkkola/mcp-gateway:4.0.0")),
+            ("the image at another digest", changed(0, identifier="ghcr.io/mikkoparkkola/mcp-gateway:4.0.0@sha256:" + "b" * 64)),
+            ("the image from another repository", changed(0, identifier=f"ghcr.io/someone/mcp-gateway:4.0.0@{DIGEST}")),
+            ("another npm package", changed(1, identifier="@someone/mcp-gateway")),
+            ("npm at another version", changed(1, version="3.5.4")),
+            ("npm without a version", self.response(packages=[
+                p if p["registryType"] != "npm" else {k: v for k, v in p.items() if k != "version"}
+                for p in self.packages()])),
+            ("another crate", changed(2, identifier="mcp-gateway-cli")),
+            ("the crate at another version", changed(2, version="3.5.4")),
+            ("npm missing", self.response(packages=self.packages()[::2])),
+            ("an extra package", self.response(packages=self.packages() + [{"registryType": "mcpb", "identifier": "x"}])),
+            ("a duplicate in place of one", self.response(packages=[self.packages()[0]] * 2 + [self.packages()[2]])),
+            ("the 404 body", json.dumps({"error": "Server not found"})),
+            ("no packages", json.dumps({"server": {"name": "io.github.MikkoParkkola/mcp-gateway", "version": "4.0.0"}})),
+            ("not JSON", "<html>bad gateway</html>"),
+            ("empty", ""),
+        ]
+        for label, body in rows:
+            with self.subTest(label):
+                self.assertNotEqual(self.readback(body), 0, label)
+
+
+def release_step(name):
+    """The publish-mcp-registry step of release.yml named `name`; fails if absent."""
+    for block in steps("release.yml", "publish-mcp-registry"):
+        for line in block:
+            match = re.match(r"^\s+(?:- )?name:\s*(.*)$", line)
+            if match and match.group(1).strip() == name:
+                return block
+    raise AssertionError(f"release.yml publish-mcp-registry: no step named {name!r}")
+
+
+class ReleaseBounds(unittest.TestCase):
+    """A release run cannot stall to GitHub's 6-hour job limit.
+
+    v3.5.3's verify ran 66 minutes on one image and was killed at 6 hours on
+    the next, and the registry listing behind it never ran. Each bound below is
+    what turns such a stall into a red step within the hour.
+    """
+
+    def test_every_cosign_verify_carries_its_own_timeout(self):
+        calls = [
+            re.sub(r"^if\s+", "", piece)
+            for command in commands("ci.yml")
+            for piece in segments(shell(command))
+            if COSIGN_VERIFY.match(re.sub(r"^if\s+", "", piece))
+        ]
+        self.assertGreaterEqual(len(calls), 5, calls)
+        for call in calls:
+            self.assertRegex(call, r"\s--timeout 2m\s", f"ci.yml: cosign verify without --timeout 2m: {call}")
+
+    def test_the_release_verify_retries_twice_then_fails(self):
+        pieces = [p for c in joined(step_named("docker-manifest", RELEASE_VERIFY)) for p in segments(shell(c))]
+        self.assertIn("for attempt in 1 2 3", pieces)
+        self.assertIn("break", pieces)
+        # The third failure exits non-zero instead of falling out of the loop.
+        self.assertIn('if [ "${attempt}" -eq 3 ]', pieces)
+        self.assertEqual(pieces[pieces.index('if [ "${attempt}" -eq 3 ]') + 1], "then exit 1")
+
+    def test_the_docker_jobs_have_job_timeouts(self):
+        # Exact: a leg took 10.5 minutes, so 45 is about four times that, and
+        # 60 covers six SBOMs, signatures and a 15-minute verify. Raising
+        # either is a decision, not a drift.
+        for job, limit in (("docker-build", 45), ("docker-manifest", 60)):
+            found = re.findall(r"(?m)^    timeout-minutes:\s*(\d+)\s*$", jobs("ci.yml")[job])
+            self.assertEqual(found, [str(limit)], f"ci.yml {job}: job timeout-minutes is not {limit}")
+
+    def test_the_registry_listing_waits_for_its_packages_not_for_ci(self):
+        self.assertNotIn("publish-mcp-registry", jobs("ci.yml"))
+        body = jobs("release.yml")["publish-mcp-registry"]
+        # Stable only, fail-closed: an unset classification lists nothing, and
+        # a disjunction would make the skip optional.
+        own = job_if("release.yml", "publish-mcp-registry")
+        self.assertIn("needs.verify.outputs.is_prerelease == 'false'", conjuncts(own))
+        self.assertNotIn("||", own)
+        needs = needs_of(body)
+        for job in ("verify", "publish", "npm-publish"):
+            self.assertRegex(needs, rf"(?<![\w-]){job}(?![\w-])", f"release.yml publish-mcp-registry: needs no {job}")
+        self.assertRegex(body, r"(?m)^    timeout-minutes:\s*\d+\s*$")
+        ran = [c for b in steps("release.yml", "publish-mcp-registry") for c in joined(b)]
+        text = "\n".join(ran)
+        wait = text.index("imagetools inspect")
+        publish = text.index("./mcp-publisher publish")
+        check = text.index("/versions/latest")
+        self.assertLess(wait, publish, "the listing is published before its image exists")
+        self.assertLess(publish, check, "no registry check after the publish")
+
+    def test_the_listing_waits_for_the_verified_image_not_the_tag(self):
+        # The tag exists before docker-manifest asserts it serves the signed
+        # digest, so the gate is that job's success, by the name ci.yml gives
+        # it, and then a signature from ci.yml at this tag on what it serves.
+        self.assertRegex(jobs("ci.yml")["docker-manifest"], r"(?m)^    name: Docker manifest list$")
+        wait = "\n".join(joined(release_step("Wait for CI to verify the release image")))
+        self.assertIn('select(.name == "Docker manifest list")', wait)
+        self.assertIn("completed/success/*) break", wait)
+        self.assertRegex(wait, r"completed/\*\)[^\n]*exit 1")
+        self.assertIn('SIGNER="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/ci.yml@refs/tags/${TAG}"', wait)
+        self.assertRegex(wait, r'cosign verify --timeout 2m [^\n]*--certificate-identity "\$\{SIGNER\}" "\$\{IMAGE%:\*\}@\$\{DIGEST\}" > /dev/null')
+        self.assertIn("deadline=$((SECONDS + 180 * 60))", wait)
+        # Exactly the index docker-manifest verified, as the attempt whose
+        # job succeeded recorded it: any other digest it signed at the tag
+        # (the -full index, a child) fails.
+        self.assertIn('RUN_ATTEMPT="${state##*/}"', wait)
+        self.assertIn('--name "verified-index-digests-${RUN_ATTEMPT}"', wait)
+        self.assertIn('VERIFIED="$(cat verified-index-digests/default)"', wait)
+        self.assertIn('if [ "${DIGEST}" != "${VERIFIED}" ]; then', wait)
+        self.assertLess(wait.index('"${DIGEST}" != "${VERIFIED}"'), wait.index("cosign verify"))
+        self.assertLess(wait.index("cosign verify"), wait.index('echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"'))
+        record = "\n".join(joined(step_named("docker-manifest", "Record the verified release index digests")))
+        self.assertIn('printf \'%s\\n\' "${LIST}" > verified-index-digests/default', record)
+        self.assertIn("LIST: ${{ steps.list.outputs.list }}", "\n".join(record.splitlines()))
+        keep = "\n".join(step_named("docker-manifest", "Keep the verified release index digests"))
+        self.assertIn("name: verified-index-digests-${{ github.run_attempt }}", keep)
+        # Recorded only after the release tag is asserted to be the signed digest.
+        names = [re.match(r"^\s+(?:- )?name:\s*(.*)$", l).group(1).strip()
+                 for b in steps("ci.yml", "docker-manifest") for l in b[:1] if re.match(r"^\s+(?:- )?name:", l)]
+        self.assertLess(names.index("Assert the release tag resolves to the signed digest"),
+                        names.index("Record the verified release index digests"))
+
+    def test_the_listing_names_the_verified_digest_not_the_tag(self):
+        # The tag is mutable after the check; the listing pins the digest.
+        stamp = "\n".join(joined(release_step("Set release metadata")))
+        self.assertIn("DIGEST: ${{ steps.image.outputs.digest }}", "\n".join(release_step("Set release metadata")))
+        self.assertIn('IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}@${DIGEST}"', stamp)
+        order = [b[0].split("name:", 1)[1].strip() for b in steps("release.yml", "publish-mcp-registry") if "name:" in b[0]]
+        self.assertLess(order.index("Wait for CI to verify the release image"), order.index("Set release metadata"))
+        for name in ("Check whether this release is already listed", "Publish to MCP Registry",
+                     "Check the registry lists this release as latest"):
+            text = "\n".join(joined(release_step(name)))
+            self.assertIn('--arg digest "${DIGEST}" -f scripts/release/registry-readback.jq', text, name)
+
+    def test_the_listing_needs_a_good_verify_and_release(self):
+        own = conjuncts(job_if("release.yml", "publish-mcp-registry"))
+        self.assertIn("needs.verify.result == 'success'", own)
+        self.assertIn("needs.release.result == 'success'", own)
+
+    def test_the_listing_checks_what_crates_and_npm_serve(self):
+        # Not gated on the publish jobs' success: a landed upload that reported
+        # failure cannot be repeated, so the job checks the registries instead.
+        own = job_if("release.yml", "publish-mcp-registry")
+        self.assertIn("!cancelled()", conjuncts(own))
+        check = "\n".join(joined(release_step("Check crates.io and npm serve this release")))
+        self.assertIn("https://crates.io/api/v1/crates/mcp-gateway/${VERSION}", check)
+        self.assertIn("https://registry.npmjs.org/@mikkoparkkola%2Fmcp-gateway/${VERSION}", check)
+        self.assertIn("deadline=$((SECONDS + 10 * 60))", check)
+        first = [b for b in steps("release.yml", "publish-mcp-registry") if not any("uses: actions/checkout" in l for l in b)][0]
+        self.assertIn("Check crates.io and npm serve this release", "\n".join(first))
+
+    def test_the_job_budget_covers_its_steps(self):
+        body = jobs("release.yml")["publish-mcp-registry"]
+        self.assertEqual(re.findall(r"(?m)^    timeout-minutes:\s*(\d+)\s*$", body), ["250"])
+        steps_sum = sum(int(m) for m in re.findall(r"(?m)^        timeout-minutes:\s*(\d+)\s*$", body))
+        self.assertLessEqual(steps_sum + 15, 250, "the step limits and installs no longer fit the job")
+
+    def test_every_registry_network_call_is_bounded(self):
+        ran = [c for b in steps("release.yml", "publish-mcp-registry") for c in joined(b)]
+        pieces = [p for c in ran for p in segments(shell(c))]
+        for piece in pieces:
+            bare = re.sub(r'^(?:if\s+)?(?:\w+="\$\()?', "", piece)
+            if bare.startswith("curl "):
+                self.assertIn("--max-time", bare, piece)
+            if bare.startswith(("gh api", "gh run download", "docker buildx imagetools", "./mcp-publisher")):
+                self.fail(f"release.yml: unbounded network call: {piece}")
+        check = "\n".join(joined(release_step("Check the registry lists this release as latest")))
+        self.assertIn("deadline=$((SECONDS + 5 * 60))", check)
+
+    def test_a_listed_release_is_not_published_twice(self):
+        for name in ("Authenticate to MCP Registry", "Publish to MCP Registry"):
+            self.assertEqual(condition_of(release_step(name)), "steps.listed.outputs.listed != 'true'", name)
 
 
 class VariantStage(unittest.TestCase):
@@ -3803,8 +4051,16 @@ def readonly_verify_refusals(block):
         re.compile(r"^IMAGE=ghcr\.io/mikkoparkkola/mcp-gateway$"),
         re.compile(rf"^for d in {re.escape(words)}$"),
         re.compile(r"^(?:do|done)$"),
+        # The bounded retry: three attempts, then the step fails.
+        re.compile(r"^for attempt in 1 2 3$"),
+        re.compile(r"^break$"),
+        re.compile(r'^echo "::warning::verify of \$\{d\} failed \(attempt \$\{attempt\} of 3\)"$'),
+        re.compile(r'^if \[ "\$\{attempt\}" -eq 3 \]$'),
+        re.compile(r"^then exit 1$"),
+        re.compile(r"^fi$"),
+        re.compile(r"^sleep 20$"),
         re.compile(
-            r"^cosign (?:verify|verify-attestation --type spdxjson) "
+            r"^cosign (?:verify|verify-attestation --type spdxjson) --timeout 2m "
             rf'--certificate-identity "\$\{{IDENTITY\}}" {issuer} '
             r'"\$\{IMAGE\}@\$\{d\}" > /dev/null$'
         ),
@@ -3853,7 +4109,7 @@ class RehearsalVerify(unittest.TestCase):
             "          set -euo pipefail",
             "          IMAGE=ghcr.io/mikkoparkkola/mcp-gateway",
             '          for d in "${LIST}" "${AMD64}" "${ARM64}" "${LIST_FULL}" "${AMD64_FULL}" "${ARM64_FULL}"; do',
-            '            cosign verify --certificate-identity "${IDENTITY}" '
+            '            cosign verify --timeout 2m --certificate-identity "${IDENTITY}" '
             "--certificate-oidc-issuer 'https://token.actions.githubusercontent.com' "
             '"${IMAGE}@${d}" > /dev/null',
             "          done",
