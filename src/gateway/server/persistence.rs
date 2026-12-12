@@ -71,10 +71,11 @@ pub(super) const COST_SAVE_STEP: &str = "final cost save (costs.json)";
 /// `costs.json` is per-state-directory: replicas that share `data_dir` share
 /// one file and the last save wins; replicas with their own directory each keep one.
 #[cfg(feature = "cost-governance")]
-pub(super) fn boot_cost_governance(
+pub(super) fn boot_cost_governance_from(
     cfg: &CostGovernanceConfig,
     data_dir: &Path,
-) -> (Option<Arc<CostRegistry>>, Option<Arc<BudgetEnforcer>>) {
+    _legacy_dir: Option<&Path>,
+) -> Governance {
     use crate::cost_accounting::persistence;
 
     if !cfg.is_enabled() {
@@ -96,6 +97,17 @@ pub(super) fn boot_cost_governance(
         "Cost governance enabled"
     );
     (Some(registry), Some(enforcer))
+}
+
+/// The pair `boot_cost_governance_from` builds.
+#[cfg(feature = "cost-governance")]
+type Governance = (Option<Arc<CostRegistry>>, Option<Arc<BudgetEnforcer>>);
+
+/// Booting without a 3.x directory: rows that boot from a tempdir must never
+/// read the test process's shared home.
+#[cfg(all(test, feature = "cost-governance"))]
+pub(super) fn boot_cost_governance(governance: &CostGovernanceConfig, dir: &Path) -> Governance {
+    boot_cost_governance_from(governance, dir, None)
 }
 
 /// How often a running gateway saves today's spend to `costs.json`. A hard
