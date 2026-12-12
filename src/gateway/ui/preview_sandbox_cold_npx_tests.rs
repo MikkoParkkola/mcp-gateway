@@ -134,6 +134,8 @@ async fn r15_the_route_shows_the_fetch_network_from_the_proxys_allowlist() {
         listed["preview"]["isolation"]["network"]["run"],
         "{described} vs {listed}"
     );
+    // The 200 keeps its shape: the plan is the describe answer's alone.
+    assert!(listed["preview"].get("sandbox_plan").is_none(), "{listed}");
     assert_eq!(
         listed["preview"]["isolation"]["network"],
         json!({
