@@ -76,7 +76,10 @@ fn cost_legacy_carry_restores_legacy_when_own_is_absent() {
         let (spend, info) = capture_at(tracing::Level::INFO, || boot(own.path(), legacy.path()));
         (spend, (info, costs(legacy.path())))
     });
-    assert!(close(spend, 0.7), "today's 3.x spend was not restored: {spend}");
+    assert!(
+        close(spend, 0.7),
+        "today's 3.x spend was not restored: {spend}"
+    );
     assert!(
         info.0.lines().any(|line| line.contains(&info.1)),
         "the log does not name the restored file {}:\n{}",
@@ -94,7 +97,10 @@ fn cost_legacy_carry_prefers_open_legacy_over_closed_own() {
         write(legacy.path(), 0.7, now(), None);
         boot(own.path(), legacy.path())
     });
-    assert!(close(spend, 0.7), "an open 3.x day lost to a closed own day: {spend}");
+    assert!(
+        close(spend, 0.7),
+        "an open 3.x day lost to a closed own day: {spend}"
+    );
 }
 
 /// 3.x saved after this gateway last did, so spend diverged: keep the own
@@ -109,12 +115,19 @@ fn cost_legacy_carry_both_open_keeps_own_and_warns_once() {
         let (spend, warnings) = capture_warnings(|| boot(own.path(), legacy.path()));
         (spend, warnings, (costs(own.path()), costs(legacy.path())))
     });
-    assert!(close(spend, 0.4), "the own snapshot was not kept alone: {spend}");
+    assert!(
+        close(spend, 0.4),
+        "the own snapshot was not kept alone: {spend}"
+    );
     let naming_both: Vec<&str> = warnings
         .lines()
         .filter(|line| line.contains(&paths.0) && line.contains(&paths.1))
         .collect();
-    assert_eq!(naming_both.len(), 1, "want one warning naming both files:\n{warnings}");
+    assert_eq!(
+        naming_both.len(),
+        1,
+        "want one warning naming both files:\n{warnings}"
+    );
     assert!(
         !warnings.contains("0.4") && !warnings.contains("0.7"),
         "a log line carries a spend figure:\n{warnings}"
@@ -144,7 +157,10 @@ fn cost_legacy_carry_ignores_a_closed_legacy_day() {
         write(legacy.path(), 0.7, now() - 2 * 86_400, None);
         boot(own.path(), legacy.path())
     });
-    assert!(spend.abs() < 1e-12, "yesterday's 3.x spend counted today: {spend}");
+    assert!(
+        spend.abs() < 1e-12,
+        "yesterday's 3.x spend counted today: {spend}"
+    );
 }
 
 /// With the override unset the two directories are one: the file is one
@@ -186,7 +202,10 @@ fn cost_legacy_carry_probe_leaves_the_day_basis_alone() {
         write(own.path(), 0.9, now(), Some("local"));
         write(legacy.path(), 0.7, utc_midnight(), None);
         let (_, enforcer) = boot_cost_governance_from(&governed(), own.path(), Some(legacy.path()));
-        let snap = enforcer.expect("enforcer").snapshot_for_save().expect("a readable clock");
+        let snap = enforcer
+            .expect("enforcer")
+            .snapshot_for_save()
+            .expect("a readable clock");
         snap.day_basis
     });
     assert_eq!(basis.as_deref(), Some("local"));
