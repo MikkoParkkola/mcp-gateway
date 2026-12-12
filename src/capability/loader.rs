@@ -339,6 +339,11 @@ fn count_unpinned<'a>(capabilities: impl IntoIterator<Item = &'a CapabilityDefin
 }
 
 #[cfg(tp1)]
+#[cfg(all(test, unix))]
+#[path = "loader_confine_tests.rs"]
+mod confine_tests;
+
+#[cfg(tp1)]
 #[cfg(test)]
 mod tests {
     use super::*;
