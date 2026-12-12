@@ -232,6 +232,7 @@ mod caller_identity_config_tests {
                 auto_discover: true,
                 audiences: vec!["client".to_string()],
                 allowed_domains: Vec::new(),
+                email_trusted: false,
             }],
             ..KeyServerConfig::default()
         }

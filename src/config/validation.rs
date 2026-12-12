@@ -135,6 +135,8 @@ impl Config {
         self.validate_backend_owners()?;
         self.webhooks.validate()?;
         self.control_plane.role_mapping.validate()?;
+        self.key_server
+            .validate_email_trust(&self.control_plane.role_mapping)?;
         self.validate_identity_propagation()?;
         flagged_tools::validate_flagged_tool_pins(&self.backends)?;
         self.validate_agent_key_material(overlay)?;

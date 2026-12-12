@@ -123,7 +123,7 @@ fn workspace(backend_url: &str, issuer: &str, propagation: &str) -> Workspace {
             "server:\n  host: 127.0.0.1\n\
              auth:\n  enabled: true\n  public_paths: [\"/health\"]\n\
              key_server:\n  enabled: true\n  delegated_bearer: true\n\
-             \x20 oidc:\n    - issuer: \"{issuer}\"\n      audiences: [\"{CLIENT_ID}\"]\n\
+             \x20 oidc:\n    - issuer: \"{issuer}\"\n      audiences: [\"{CLIENT_ID}\"]\n      email_trusted: true\n\
              \x20 policies:\n    - match:\n        issuer: \"{issuer}\"\n        email: \"{EMAIL}\"\n\
              \x20     scopes:\n        backends: [\"{BACKEND}\"]\n\
              backends:\n  {BACKEND}:\n    http_url: \"{backend_url}\"\n{propagation}"

@@ -25,4 +25,4 @@ capabilities/entertainment/musicbrainz_search.yaml	sha256:568ef45c69c5d058944647
 capabilities/knowledge/weather.yaml	sha256:12b703f1c249c5ab2906ccaef86d68d6bb7b4219bc5098a78b81605cb0950ed7	#5056
 deploy/helm/mcp-gateway-crds/Chart.yaml	sha256:b300ede5d232e438aecff3f9ab661e83fbb2f3c8b571e5d7fa6c4fd5000e7f0d	#5778
 deploy/helm/mcp-gateway/Chart.yaml	sha256:49a6b5892c519db563c539c90466b36c15abdbd6f6361e89bf13227b267941de	#5778
-deploy/helm/mcp-gateway/values.yaml	sha256:a7e3e6fa7547a58cd8c6e231f6649abd43525e38b48ae9bdbb6b38a556468114	#5778
+deploy/helm/mcp-gateway/values.yaml	sha256:fc33a559873e3431a4871cd788be824575cdab2426f25e170992ec4a271204a5	#5796

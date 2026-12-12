@@ -60,6 +60,7 @@ impl LiveIdp {
                 auto_discover: false,
                 audiences: Vec::new(),
                 allowed_domains: Vec::new(),
+                email_trusted: false,
             }],
             policies: vec![KeyServerPolicyConfig {
                 match_criteria: PolicyMatchConfig {
@@ -442,10 +443,12 @@ fn install_counting(
     backend.set_transport_for_test(Arc::clone(&counting));
     // The per-user slot token exchange dispatches on, keyed as its
     // `exchange_cache_key` builds it: `cache_binding(subject, audience)`
-    // widened by the length-prefixed endpoint and scope.
+    // widened by the length-prefixed endpoint, scope and the facts the
+    // assertion tells the receiver (trusted email and groups).
     let subject = alice.stable_actor_id();
+    let facts = crate::identity_propagation::asserted_facts(alice);
     let binding = format!(
-        "idp:{}:{}:{}:{}:{}:{}:{}:{}",
+        "idp:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
         subject.len(),
         subject,
         AUDIENCE.len(),
@@ -454,6 +457,8 @@ fn install_counting(
         endpoint,
         SCOPE.len(),
         SCOPE,
+        facts.len(),
+        facts,
     );
     backend.set_pooled_transport_for_test(
         &crate::backend::PoolKey::PerUser { binding },

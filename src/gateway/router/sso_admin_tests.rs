@@ -76,6 +76,7 @@ impl Idp {
             auto_discover: false,
             audiences: vec![AUD.to_string()],
             allowed_domains: Vec::new(),
+            email_trusted: true,
         }
     }
 

@@ -148,6 +148,113 @@ impl Default for KeyServerConfig {
 }
 
 impl KeyServerConfig {
+    /// Refuse an email-based rule that could never match: a policy or role
+    /// rule with `email`/`domain`, or a provider's `allowed_domains`, whose
+    /// provider is not trusted for email (no `email_trusted`, not Google),
+    /// and any such value the address parser rejects. Run on load and on
+    /// every reload, so a refused change never replaces a running config.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ConfigValidation`] naming the first offending entry and the fix.
+    pub fn validate_email_trust(
+        &self,
+        roles: &crate::control_plane::ControlPlaneRoleMappingConfig,
+    ) -> Result<()> {
+        use crate::key_server::email_trust::{
+            normalize_domain, normalize_email, provider_trusts_email,
+        };
+        // Only a `key_server.oidc` entry can be trusted: a Cloudflare Access
+        // identity never reaches these rules, so its issuer never is.
+        let trusts = |issuer: &str| {
+            self.oidc
+                .iter()
+                .find(|p| p.issuer == issuer)
+                .is_some_and(provider_trusts_email)
+        };
+        let refuse = |at: String, issuer: &str| {
+            let why = if self.oidc.iter().any(|p| p.issuer == issuer) {
+                format!(
+                    "provider '{issuer}' is not trusted for email, so it could never match. Set \
+                     `email_trusted: true` on that key_server.oidc entry if the provider \
+                     verifies the addresses it signs and users cannot edit them; otherwise \
+                     match on `group` instead"
+                )
+            } else {
+                format!(
+                    "no key_server.oidc entry has issuer '{issuer}', so it could never match \
+                     (Cloudflare Access identities never reach these rules); match on `group` \
+                     instead"
+                )
+            };
+            Err(Error::ConfigValidation(format!(
+                "{at} matches on email or domain, but {why}"
+            )))
+        };
+        // Names the entry and field, never the value: a config error can reach
+        // logs, and a criterion may hold a person's address.
+        let malformed = |at: String, field: &str| {
+            Err(Error::ConfigValidation(format!(
+                "{at}.{field} is not a valid address or domain and would never match"
+            )))
+        };
+        // `trusted` is the opt-in of the provider entry the rule is judged
+        // against, decided by the caller.
+        let check = |at: String,
+                     issuer: &str,
+                     trusted: bool,
+                     email: Option<&String>,
+                     domain: Option<&String>| {
+            if email.is_some_and(|e| normalize_email(e).is_none()) {
+                return malformed(at, "email");
+            }
+            if domain.is_some_and(|d| normalize_domain(d).is_none()) {
+                return malformed(at, "domain");
+            }
+            if (email.is_some() || domain.is_some()) && !trusted {
+                return refuse(at, issuer);
+            }
+            Ok(())
+        };
+        for (i, p) in self.oidc.iter().enumerate() {
+            // An entry's own domains follow its own opt-in, never one borrowed
+            // from another entry or verifier with the same issuer.
+            let trusted = provider_trusts_email(p);
+            for (j, d) in p.allowed_domains.iter().enumerate() {
+                let at = format!("key_server.oidc[{i}].allowed_domains[{j}]");
+                if normalize_domain(d).is_none() {
+                    return Err(Error::ConfigValidation(format!(
+                        "{at} is not a valid domain and would never match"
+                    )));
+                }
+                if !trusted {
+                    return refuse(at, &p.issuer);
+                }
+            }
+        }
+        for (i, rule) in self.policies.iter().enumerate() {
+            let m = &rule.match_criteria;
+            check(
+                format!("key_server.policies[{i}]"),
+                &m.issuer,
+                trusts(&m.issuer),
+                m.email.as_ref(),
+                m.domain.as_ref(),
+            )?;
+        }
+        for (i, rule) in roles.rules.iter().enumerate() {
+            let at = format!("control_plane.role_mapping rule {i}");
+            check(
+                at,
+                &rule.issuer,
+                trusts(&rule.issuer),
+                rule.email.as_ref(),
+                rule.domain.as_ref(),
+            )?;
+        }
+        Ok(())
+    }
+
     /// Resolve the admin token, expanding `env:VAR_NAME` syntax.
     ///
     /// # Errors
@@ -196,7 +303,8 @@ impl KeyServerConfig {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::ConfigValidation`] for the first provider with an empty
+    /// Returns [`Error::ConfigValidation`] for a provider whose issuer an
+    /// earlier provider already has, the first provider with an empty
     /// (or whitespace-only) audience list, or the first policy rule whose
     /// issuer is blank or unconfigured, whose `email`/`domain`/`group` is
     /// blank, or which is issuer-only on a public multi-tenant issuer (A9).
@@ -205,6 +313,20 @@ impl KeyServerConfig {
             return Ok(());
         }
         for (idx, provider) in self.oidc.iter().enumerate() {
+            // The verifier and the bearer recheck take the FIRST entry with a
+            // token's issuer, so a later one is dead config: its audiences,
+            // allowed_domains and email_trusted would silently never apply.
+            if let Some(first) = self.oidc[..idx]
+                .iter()
+                .position(|p| p.issuer == provider.issuer)
+            {
+                return Err(Error::ConfigValidation(format!(
+                    "key_server.oidc[{first}] and key_server.oidc[{idx}] have the same issuer \
+                     '{}'; only the first is ever used, so the second's settings would be \
+                     ignored. Merge them into one entry",
+                    crate::security::http_diagnostics::diagnostic_url(&provider.issuer)
+                )));
+            }
             // MIK-8518: a provider under a reserved authority would mint
             // verified subjects that collide with the gateway's own grants.
             let issuer = provider.issuer.trim();
@@ -337,9 +459,19 @@ pub struct KeyServerProviderConfig {
     /// (audience-confusion).
     #[serde(default)]
     pub audiences: Vec<String>,
-    /// Restrict to these email domains. Empty = any domain accepted.
+    /// Restrict to these email domains. Empty = any domain accepted. Only a
+    /// trusted address (see `email_trusted`) can be a member.
     #[serde(default)]
     pub allowed_domains: Vec<String>,
+    /// Trust this provider's `email` claim for authorization (`allowed_domains`,
+    /// policy `email`/`domain`, control-plane role mapping) when the token
+    /// marks it verified. Off by default: set it only for a provider that
+    /// verifies the addresses it signs and does not let users edit them.
+    /// Google needs no setting: its addresses count on the Workspace domain
+    /// its `hd` claim names, or on gmail.com. Written out only when set, so a
+    /// saved config without it is unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub email_trusted: bool,
 }
 
 /// An access policy rule: match criteria + granted scopes.
@@ -410,6 +542,7 @@ mod tests {
             auto_discover: true,
             audiences: audiences.into_iter().map(String::from).collect(),
             allowed_domains: Vec::new(),
+            email_trusted: false,
         }
     }
 

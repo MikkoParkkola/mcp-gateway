@@ -396,6 +396,10 @@
                       "minLength": 1
                     }
                   },
+                  "emailTrusted": {
+                    "type": "boolean",
+                    "description": "Opt this provider in to email trust: set it only when the provider verifies the addresses it signs and users cannot edit them. Email and domain rules, and allowedDomains, need it (Google is trusted through hd without it)."
+                  },
                   "jwksUri": {
                     "type": "string",
                     "minLength": 1

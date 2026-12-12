@@ -149,6 +149,7 @@ fn an_oidc_bearer_row_observes_as_its_own_binding() {
         groups: vec!["g".into()],
         issued_at: None,
         provider_sha256: None,
+        trusted_email: None,
     });
     assert_eq!(
         row.observed_as().map(|i| i.subject().to_owned()),

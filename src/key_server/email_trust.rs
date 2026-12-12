@@ -1,0 +1,97 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The one email-trust rule. An email address decides authorization
+//! (`allowed_domains`, policy `email`/`domain`, control-plane role mapping)
+//! only when this rule trusts it, and every decision compares through the
+//! same normalisers. The verifier applies the rule once, after a passed
+//! audience check; nothing else may make an address trusted.
+
+use crate::config::KeyServerProviderConfig;
+
+/// Google's ID-token issuer, in both spellings its documentation allows.
+const GOOGLE_ISSUERS: [&str; 2] = ["https://accounts.google.com", "accounts.google.com"];
+
+/// Google's own consumer domains: Google is the authority for these, so a
+/// verified address there needs no `hd`.
+const GOOGLE_CONSUMER_DOMAINS: [&str; 2] = ["gmail.com", "googlemail.com"];
+
+/// The issuer of the gateway's own signed identity assertion.
+const ASSERTION_ISSUER: &str = "mcp-gateway";
+
+/// Whether `issuer` is Google, whose email trust is built in (the `hd` rule)
+/// rather than opted in.
+pub(crate) fn is_google_issuer(issuer: &str) -> bool {
+    GOOGLE_ISSUERS.contains(&issuer)
+}
+
+/// Whether a provider's email can ever be trusted: Google always (under the
+/// `hd` rule), any other provider only when its config opts in.
+pub(crate) fn provider_trusts_email(provider: &KeyServerProviderConfig) -> bool {
+    provider.email_trusted || is_google_issuer(&provider.issuer)
+}
+
+/// What a verified token says about its email, judged by [`Self::trusted`].
+pub(crate) struct EmailClaims<'a> {
+    /// The `email` claim.
+    pub(crate) email: Option<&'a str>,
+    /// `email_verified` counted as true (JSON `true` or `"true"`).
+    pub(crate) verified: bool,
+    /// Google's `hd` (Workspace domain) claim.
+    pub(crate) hosted_domain: Option<&'a str>,
+    /// The gateway assertion's `email_trusted` mark, as JSON `true`.
+    pub(crate) marked: bool,
+}
+
+impl EmailClaims<'_> {
+    /// The normalised address `provider`'s token may decide with, or `None`:
+    /// - Google: verified, and `hd` names its domain (or it is a Google
+    ///   consumer domain). The opt-in neither grants nor waives this.
+    /// - The gateway's own assertion: the provider opts in and the sender
+    ///   marked the address trusted.
+    /// - Any other provider: it opts in, and marked the address verified.
+    pub(crate) fn trusted(&self, provider: &KeyServerProviderConfig) -> Option<String> {
+        let email = normalize_email(self.email?)?;
+        let (_, domain) = email.split_once('@')?;
+        let ok = if is_google_issuer(&provider.issuer) {
+            let hosted = self.hosted_domain.and_then(normalize_domain);
+            self.verified
+                && (GOOGLE_CONSUMER_DOMAINS.contains(&domain) || hosted.as_deref() == Some(domain))
+        } else if provider.issuer == ASSERTION_ISSUER {
+            provider.email_trusted && self.marked
+        } else {
+            provider.email_trusted && self.verified
+        };
+        ok.then_some(email)
+    }
+}
+
+/// The one domain normaliser, for addresses, `hd`, rule criteria and
+/// `allowed_domains`: one trailing dot dropped, then non-empty DNS labels
+/// (ASCII letters, digits, inner hyphens; at most 63 bytes each and 253 in
+/// all), lowercased. `None` for anything else, which then never matches.
+pub(crate) fn normalize_domain(raw: &str) -> Option<String> {
+    let domain = raw.strip_suffix('.').unwrap_or(raw);
+    let label_ok = |l: &str| {
+        (1..=63).contains(&l.len())
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    let ok = domain.len() <= 253 && domain.split('.').all(label_ok);
+    ok.then(|| domain.to_ascii_lowercase())
+}
+
+/// The one address normaliser: exactly one `@`, a non-empty local part of
+/// printable ASCII kept verbatim (no whitespace or control characters), and
+/// a domain [`normalize_domain`] accepts. `None` for anything else.
+pub(crate) fn normalize_email(raw: &str) -> Option<String> {
+    let (local, domain) = raw.split_once('@')?;
+    let local_ok = !local.is_empty() && local.bytes().all(|b| b.is_ascii_graphic() && b != b'@');
+    let domain = normalize_domain(domain)?;
+    local_ok.then(|| format!("{local}@{domain}"))
+}
+
+/// The address's domain, when [`normalize_email`] accepts it.
+pub(crate) fn domain_of(normalized: &str) -> Option<&str> {
+    normalized.split_once('@').map(|(_, domain)| domain)
+}

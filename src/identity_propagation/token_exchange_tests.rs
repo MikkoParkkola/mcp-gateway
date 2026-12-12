@@ -180,24 +180,28 @@ fn exchange_cache_key_isolates_endpoint_and_scope() {
         "https://mail.internal",
         "https://sts-a/token",
         "read",
+        "",
     );
     let diff_endpoint = exchange_cache_key(
         "alice",
         "https://mail.internal",
         "https://sts-b/token",
         "read",
+        "",
     );
     let diff_scope = exchange_cache_key(
         "alice",
         "https://mail.internal",
         "https://sts-a/token",
         "write",
+        "",
     );
     let same_again = exchange_cache_key(
         "alice",
         "https://mail.internal",
         "https://sts-a/token",
         "read",
+        "",
     );
 
     assert_ne!(
@@ -226,6 +230,7 @@ fn cached_lookup_misses_across_distinct_endpoint_or_scope() {
         "https://mail.internal",
         "https://sts-a/token",
         "read",
+        "",
     );
     s.cache.insert(
         key_a.clone(),
@@ -244,6 +249,7 @@ fn cached_lookup_misses_across_distinct_endpoint_or_scope() {
         "https://mail.internal",
         "https://sts-b/token",
         "read",
+        "",
     );
     assert!(
         s.cached(&key_b).is_none(),
@@ -255,6 +261,7 @@ fn cached_lookup_misses_across_distinct_endpoint_or_scope() {
         "https://mail.internal",
         "https://sts-a/token",
         "write",
+        "",
     );
     assert!(
         s.cached(&key_c).is_none(),
@@ -301,6 +308,7 @@ fn c4a_the_subject_prefix_matches_the_widened_exchange_key() {
         "https://mail.internal",
         "https://sts-a/token",
         "read",
+        "",
     );
     assert!(
         widened.starts_with(&prefix),
@@ -428,4 +436,32 @@ fn default_http_client_takes_the_token_exchange_redirect_policy() {
         body.contains(".redirect(token_exchange_redirect_policy())"),
         "the default client must take the token-exchange redirect policy, got:\n{body}"
     );
+}
+
+// A cached exchange was granted on what the assertion told the receiver:
+// the trusted email and the groups. When either changes (an address that
+// stops being trusted, a group added), the cache must miss.
+#[test]
+fn cache_key_follows_trusted_email_and_groups() {
+    let key = |identity: &VerifiedIdentity| {
+        exchange_cache_key(
+            &identity.stable_actor_id(),
+            "https://mail.internal",
+            "https://sts/token",
+            "read",
+            &asserted_facts(identity),
+        )
+    };
+    let trusted = identity("alice");
+    let untrusted = trusted.clone().untrusted();
+    let regrouped = trusted.clone().with_groups(vec!["admins".to_string()]);
+    assert_ne!(key(&trusted), key(&untrusted), "trust lost");
+    assert_ne!(key(&trusted), key(&regrouped), "groups changed");
+    assert_eq!(key(&trusted), key(&trusted.clone()), "same facts hit");
+    // The key carries a digest of the facts, never the address or a group,
+    // so neither reaches a credential's `cache_binding` or its `Debug`.
+    let email = trusted.trusted_email().expect("trusted").to_owned();
+    for k in [key(&trusted), key(&regrouped)] {
+        assert!(!k.contains(&email) && !k.contains("admins"), "{k}");
+    }
 }

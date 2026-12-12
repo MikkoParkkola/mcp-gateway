@@ -165,6 +165,7 @@ fn built(client: reqwest::Result<reqwest::Client>) -> Option<reqwest::Client> {
 // `stable_actor_id` and the accessors, in one leaf module.
 mod verified;
 pub(crate) use verified::Provenance;
+pub(crate) use verified::TrustedAddress;
 pub use verified::VerifiedIdentity;
 
 /// Proof that this module checked an OIDC id token: the issuer's signature,
@@ -180,11 +181,9 @@ mod identity;
 pub(crate) use identity::VerifiedAssertion;
 
 /// The domain of `email` when it has exactly one `@` with a non-empty local
-/// part and domain; `None` otherwise. Callers compare the result with
-/// `eq_ignore_ascii_case`.
-///
-/// ponytail: ASCII case folding only; IDN/Unicode domains compare exactly.
-/// Add punycode normalisation if a tenant needs it.
+/// part and domain; `None` otherwise. Compare domains only through
+/// [`super::email_trust::normalize_domain`], which accepts only ASCII DNS
+/// names.
 pub(crate) fn email_domain(email: &str) -> Option<&str> {
     let (local, domain) = email.split_once('@')?;
     (!local.is_empty() && !domain.is_empty() && !domain.contains('@')).then_some(domain)
@@ -207,6 +206,11 @@ impl std::fmt::Debug for IdTokenClaims {
             .field("email_verified", &self.email_verified)
             .field("name", &shown(self.name.is_some()))
             .field("groups", &shown(self.groups.is_some()))
+            .field("hd", &shown(self.hd.is_some()))
+            .field(
+                "email_trusted",
+                &(self.email_trusted == Some(serde_json::Value::Bool(true))),
+            )
             .field("nonce", &shown(self.nonce.is_some()))
             .field("azp", &shown(self.azp.is_some()))
             .finish()
@@ -244,6 +248,12 @@ struct IdTokenClaims {
     /// Groups (custom claim)
     #[serde(default)]
     groups: Option<Vec<String>>,
+    /// Google's hosted (Workspace) domain.
+    #[serde(default)]
+    hd: Option<serde_json::Value>,
+    /// The gateway's own assertion marks an email its sender trusted.
+    #[serde(default)]
+    email_trusted: Option<serde_json::Value>,
     /// The sign-in's `nonce` (OIDC Core §3.1.2.1), raw: any JSON type parses,
     /// and only the consent path ([`verify_consent_token`]) judges it.
     #[serde(default, deserialize_with = "nonce::present")]
@@ -253,6 +263,89 @@ struct IdTokenClaims {
     #[serde(default, deserialize_with = "nonce::present")]
     azp: Option<serde_json::Value>,
 }
+
+/// The step after a token's signature and expiry passed: the audience, the
+/// email the identity may carry, the provider's domain allowlist, and the
+/// identity itself. Every claim that can decide authorization is judged
+/// here, once, so rows can drive it with plain claims.
+fn identity_from_claims(
+    provider: &KeyServerProviderConfig,
+    claims: IdTokenClaims,
+) -> Result<VerifiedIdentity, OidcError> {
+    // Load-time validation guarantees an enabled key server lists a
+    // non-blank audience; only providers built directly in unit tests reach
+    // here without any.
+    if !provider.audiences.is_empty() {
+        check_audience(&claims.aud, &provider.audiences)?;
+    }
+    // Without a non-blank audience nothing proves whom the token was for, so
+    // no address is trusted.
+    let audience_checked = provider.audiences.iter().any(|a| !a.trim().is_empty());
+
+    // A token naming nobody (empty `sub`) is refused before any other check,
+    // so it is always reported as nameless (MIK-8287).
+    if !crate::identity_grants::names_someone(&claims.iss, &claims.sub) {
+        return Err(identity::missing_subject());
+    }
+    let verified = matches!(&claims.email_verified, Some(serde_json::Value::Bool(true)))
+        || matches!(&claims.email_verified, Some(serde_json::Value::String(v)) if v == "true");
+    let evidence = super::email_trust::EmailClaims {
+        email: claims.email.as_deref(),
+        verified,
+        hosted_domain: claims.hd.as_ref().and_then(serde_json::Value::as_str),
+        marked: claims.email_trusted == Some(serde_json::Value::Bool(true)),
+    };
+    let trusted = audience_checked
+        .then(|| evidence.trusted(provider))
+        .flatten();
+    // `email()` shows a verified (or trusted) address or "": display only;
+    // authorization reads the trusted address.
+    let email = match claims.email {
+        Some(address) if verified || trusted.is_some() => address,
+        Some(_) => {
+            debug!(
+                reason = "email_unverified",
+                "Dropping unverified OIDC email"
+            );
+            String::new()
+        }
+        None => String::new(),
+    };
+
+    // Membership reads only the trusted address.
+    if !provider.allowed_domains.is_empty() {
+        use super::email_trust::{domain_of, normalize_domain};
+        let domain = trusted.as_deref().and_then(domain_of);
+        let listed = domain.is_some_and(|got| {
+            provider
+                .allowed_domains
+                .iter()
+                .any(|want| normalize_domain(want).as_deref() == Some(got))
+        });
+        if !listed {
+            let shown = email_domain(&email).unwrap_or_default().to_string();
+            return Err(OidcError::DomainNotAllowed(shown));
+        }
+    }
+
+    VerifiedIdentity::checked(
+        Provenance::OidcToken(OidcTokenChecked { _sealed: () }),
+        claims.iss,
+        claims.sub,
+        email,
+        claims.name,
+        claims.groups.unwrap_or_default(),
+    )
+    .map(|identity| identity.with_trusted_email(trusted))
+    .ok_or_else(identity::missing_subject)
+}
+
+// Test entry points into the claims step live in `oidc_claims_support_tests.rs`
+// (size ceiling); only the email-trust rows (part 5) use them.
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "oidc_claims_support_tests.rs"]
+pub(crate) mod claims_support_tests;
 
 #[derive(Debug, Deserialize)]
 struct OidcDiscoveryDocument {
@@ -451,67 +544,8 @@ impl OidcVerifier {
 
         let (claims, verified_leeway) = signed_unexpired_claims(token, &header, &decoding_key)?;
         let verified_exp = claims.exp;
-
-        // Manual audience check. For an enabled key server, `audiences` is
-        // guaranteed non-empty by `KeyServerConfig::validate` (MIK-6784, GW.4),
-        // so this branch always runs in production; the emptiness guard remains
-        // only for directly-constructed providers in unit tests.
-        if !provider.audiences.is_empty() {
-            check_audience(&claims.aud, &provider.audiences)?;
-        }
-
-        // An unverified address is dropped here, once, so every consumer of
-        // `VerifiedIdentity.email` (allowed_domains, policy, role mapping,
-        // grant label, propagated assertion) sees a verified address or "".
-        // An empty `sub` names no one (OIDC Core requires one). Checked before
-        // any later refusal, such as the domain allowlist, so a nameless token
-        // is always reported as nameless and never falls through elsewhere as
-        // a mere "not ours" (MIK-8287).
-        if !crate::identity_grants::names_someone(&claims.iss, &claims.sub) {
-            return Err(identity::missing_subject());
-        }
-        let email_verified = matches!(&claims.email_verified, Some(serde_json::Value::Bool(true)))
-            || matches!(&claims.email_verified, Some(serde_json::Value::String(v)) if v == "true");
-        let email = match claims.email {
-            Some(email) if email_verified => email,
-            Some(_) => {
-                debug!(
-                    reason = "email_unverified",
-                    "Dropping unverified OIDC email"
-                );
-                String::new()
-            }
-            None => String::new(),
-        };
-
-        // Domain allowlist check
-        if !provider.allowed_domains.is_empty() {
-            let domain = email_domain(&email);
-            if !domain.is_some_and(|domain| {
-                provider
-                    .allowed_domains
-                    .iter()
-                    .any(|d| d.eq_ignore_ascii_case(domain))
-            }) {
-                return Err(OidcError::DomainNotAllowed(
-                    domain.unwrap_or_default().to_string(),
-                ));
-            }
-        }
-
-        // An empty `sub` names nobody (OIDC Core requires one): refused as a
-        // missing required claim, so no identity that collapses every such
-        // token at the issuer is ever made (MIK-8287).
-        VerifiedIdentity::checked(
-            Provenance::OidcToken(OidcTokenChecked { _sealed: () }),
-            claims.iss,
-            claims.sub,
-            email,
-            claims.name,
-            claims.groups.unwrap_or_default(),
-        )
-        .ok_or_else(identity::missing_subject)
-        .map(|identity| (identity, verified_exp, verified_leeway))
+        identity_from_claims(provider, claims)
+            .map(|identity| (identity, verified_exp, verified_leeway))
     }
 
     /// Find a decoding key by `kid`, refreshing the JWKS cache if not found.
@@ -601,6 +635,9 @@ pub(crate) fn cloudflare_access_provider(
         auto_discover: false,
         audiences: config.audiences.clone(),
         allowed_domains: Vec::new(),
+        // An Access identity is a grant subject only: it never reaches an
+        // email rule, so its address is never trusted.
+        email_trusted: false,
     }
 }
 
@@ -659,11 +696,13 @@ fn build_validation(header: &Header) -> Validation {
 
 /// Validate that the token's `aud` claim contains one of the expected audiences.
 fn check_audience(aud_claim: &serde_json::Value, expected: &[String]) -> Result<(), OidcError> {
+    // A blank configured entry names no client and never matches.
+    let expected = || expected.iter().filter(|e| !e.trim().is_empty());
     let matches = match aud_claim {
-        serde_json::Value::String(s) => expected.iter().any(|e| e == s),
+        serde_json::Value::String(s) => expected().any(|e| e == s),
         serde_json::Value::Array(arr) => arr
             .iter()
-            .any(|v| v.as_str().is_some_and(|s| expected.iter().any(|e| e == s))),
+            .any(|v| v.as_str().is_some_and(|s| expected().any(|e| e == s))),
         _ => false,
     };
 
