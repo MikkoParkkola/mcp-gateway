@@ -11,6 +11,7 @@
 use std::path::Path;
 
 use super::persistence::boot_cost_governance_from;
+use super::support::build_persisted_costs;
 use crate::cost_accounting::config::CostGovernanceConfig;
 use crate::cost_accounting::persistence::{self as cost_persistence, PersistedCosts, ToolTotal};
 use crate::test_day::same_utc_day;
@@ -198,22 +199,36 @@ fn cost_legacy_carry_symlinked_directory_is_one_source() {
 }
 
 /// Another 4.0 gateway's file in the default directory is not a 3.x file:
-/// every 4.0 save lists its budgeted names, which 3.x never wrote.
+/// every 4.0 save lists its budgeted names, which 3.x never wrote. The file
+/// is written by the production save path, so a writer that dropped the
+/// marker fails here; booted as its own directory it restores the spend, so
+/// the zero is the filter's doing, not an empty fixture's.
 #[test]
 fn cost_legacy_carry_ignores_a_4x_file_in_the_default_directory() {
-    let spend = same_utc_day(|| {
+    let (taken, own_spend) = same_utc_day(|| {
         let own = tempfile::tempdir().expect("tempdir");
-        let legacy = tempfile::tempdir().expect("tempdir");
-        write(legacy.path(), 0.7, now(), None);
-        let path = legacy.path().join("costs.json");
-        let mut other = cost_persistence::load(&path).expect("load");
-        other.tool_owned = Some(Vec::new());
-        cost_persistence::save(&path, &other).expect("save");
-        boot(own.path(), legacy.path())
+        let other = tempfile::tempdir().expect("tempdir");
+        let (_, writer) = boot_cost_governance_from(&governed(), other.path(), None);
+        let writer = writer.expect("enforcer");
+        writer.record_spend("search", Some("dev"), 0.7);
+        let snap = writer.snapshot_for_save().expect("a readable clock");
+        cost_persistence::save(
+            &other.path().join("costs.json"),
+            &build_persisted_costs(&snap),
+        )
+        .expect("save");
+        (
+            boot(own.path(), other.path()),
+            boot(other.path(), own.path()),
+        )
     });
     assert!(
-        spend.abs() < 1e-12,
-        "another 4.0 gateway's spend was taken: {spend}"
+        taken.abs() < 1e-12,
+        "another 4.0 gateway's spend was taken: {taken}"
+    );
+    assert!(
+        close(own_spend, 0.7),
+        "the 4.0 file did not restore as its own: {own_spend}"
     );
 }
 
@@ -238,16 +253,21 @@ fn cost_legacy_carry_damaged_legacy_keeps_own() {
 /// A damaged own file does not hide today's 3.x spend.
 #[test]
 fn cost_legacy_carry_damaged_own_restores_legacy() {
-    let spend = same_utc_day(|| {
+    let (spend, warnings, path) = same_utc_day(|| {
         let own = tempfile::tempdir().expect("tempdir");
         let legacy = tempfile::tempdir().expect("tempdir");
         std::fs::write(own.path().join("costs.json"), "not json").expect("write");
         write(legacy.path(), 0.7, now(), None);
-        boot(own.path(), legacy.path())
+        let (spend, warnings) = capture_warnings(|| boot(own.path(), legacy.path()));
+        (spend, warnings, costs(own.path()))
     });
     assert!(
         close(spend, 0.7),
         "today's 3.x spend was not restored: {spend}"
+    );
+    assert!(
+        warnings.contains(&path),
+        "the damaged own file is not named:\n{warnings}"
     );
 }
 

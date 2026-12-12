@@ -144,7 +144,9 @@ fn costs_source(
     let own = data_dir.join("costs.json");
     let mine = if own.exists() {
         persistence::load(&own)
-            .inspect_err(|e| warn!(error = %e, "Failed to load persisted cost data"))
+            .inspect_err(
+                |e| warn!(error = %e, path = %own.display(), "Failed to load persisted cost data"),
+            )
             .ok()
     } else {
         None
