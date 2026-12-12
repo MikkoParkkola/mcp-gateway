@@ -5,7 +5,6 @@ src/decisions/mod.rs	DecisionSet::covered	new	1	re-checks the access key of a gr
 src/decisions/mod.rs	access_key	new	1	re-checks the subject of a grant-audit event the gateway emitted; new refuses one that names no one
 src/decisions/mod.rs	denial_from_record	new	1	subject read back from a grant-decision record the gateway wrote; new refuses one that names no one
 src/events/records.rs	StoredIdentity::verified	checked	1	stored identity read back from the events store (written from a verified identity, file mode-checked); checked again on every read
-src/events/records.rs	LiveBinding::oidc_identity	checked	1	identity of a stored OIDC live binding, read back for the observed-as view and the liveness re-check; checked again on read
 src/gateway/meta_mcp/invoke/budget.rs	MetaMcp::grant_subject_from_api_key	new	1	grant subject named by an authenticated API key's name (authority api_key)
 src/gateway/openwebui_adapter.rs	verify_assertion	checked	1	Open WebUI adapter assertion after its signature, issuer, expiry and issued-at checks (no audience check); namespaced issuer
 src/gateway/router/accounts/bridge.rs	OwuiSessionBridge::identity	checked	1	Open WebUI session principal confirmed server-side against the configured user endpoint; namespaced issuer
@@ -22,7 +21,7 @@ src/gateway/ui/tool_call.rs	via_label	new	1	grant subject of the request's verif
 src/identity_grants/subject.rs	<file>	file	b82e0e526510a970d8a202bae32223af079c2781b8aa3c2606df9f007ce0e335	defining module: any edit is a reviewed change of this row
 src/identity_grants/subject.rs	GrantSubject::new	literal	1	the one literal, in the checked constructor
 src/identity_grants/subject.rs	GrantSubject::try_from	new	1	deserialize goes through new (grant files and stored records)
-src/key_server/oidc/verified.rs	<file>	file	950c74341d23d35830368c292224e5e4169873e9d313981fce6a078b6bc8a89b	defining module: any edit is a reviewed change of this row
+src/key_server/oidc/verified.rs	<file>	file	0521d7dffdca4206ba13a302ca64e4d37eaf896d0adc74bb4587827bafc3afa2	defining module: any edit is a reviewed change of this row
 src/key_server/oidc/verified.rs	VerifiedIdentity::checked	literal	1	the one literal, in the checked constructor
 src/mtls/identity/cert.rs	<file>	file	233119ecfa0132fc8d73e75e771b7048b12b47d6f3cd9f0257b872c4c618cf9c	defining module: any edit is a reviewed change of this row
 src/mtls/identity/cert.rs	CertIdentity::from_verified_peer	parse	1	from_verified_peer parses the verified chain's leaf, then refuses a certificate that names no one

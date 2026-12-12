@@ -1,1 +1,2 @@
 src/key_server/oidc.rs	identity_from_claims	checked	1	the OIDC verifier's claims step, after the token's signature and expiry pass: judges audience, email trust and the domain allowlist, then builds the identity
+src/key_server/oidc/verified.rs	VerifiedIdentity::from_own_store	checked	1	a stored OIDC live binding read back with the address the verifier trusted when it was stored; callable only with the events store's ReadFromOwnStore token, and checked again on read
