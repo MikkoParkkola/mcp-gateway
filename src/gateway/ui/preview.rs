@@ -257,13 +257,15 @@ pub(super) async fn preview_backend(
         Err(refusal) => return command::refused(&refusal),
     };
     let (transport, url) = transport_label(&backend);
-    let described = json!({
+    let mut described = json!({
         "transport": transport,
         "url": url,
         "withheld": withheld,
         "publisher": {"verified": false, "source": null},
         // Known only once the server answers; the key keeps one shape.
         "package": null,
+        // Set below once the host admits a command; a url has no sandbox.
+        "sandbox_plan": null,
     });
     let digest = crate::hashing::sha256_hex(
         &serde_json::to_vec(&json!({"name": add.name, "backend": backend})).unwrap_or_default(),
@@ -278,6 +280,12 @@ pub(super) async fn preview_backend(
             && let Err(refusal) = command::admit(target).await
         {
             return command::refused(&refusal);
+        }
+        if command.is_some() {
+            // What the run will do for certain; the 200 body's isolation
+            // record replaces this claim with what was applied. "none" is the
+            // run network `Isolation::linux` records.
+            described["sandbox_plan"] = json!({"status": "planned", "network": {"run": "none"}});
         }
         let payload = Payload::mint_preview(principal, digest, now);
         return described_answer(&state, &payload, &described);
