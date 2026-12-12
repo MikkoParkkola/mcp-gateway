@@ -18,7 +18,10 @@ use crate::events::{EventsHub, LiveCredentials, Services};
 
 /// One delegated-bearer subscribe under a single policy whose `match` is
 /// `rule`: the answer, whether a row was stored, and the probe.
-async fn subscribe_under(rule: Value) -> (Result<Value, RpcError>, bool, Arc<Probe>) {
+async fn subscribe_under(
+    rule: Value,
+    trusted: Option<&str>,
+) -> (Result<Value, RpcError>, bool, Arc<Probe>) {
     let dir = crate::test_dir_keep::kept_tempdir();
     let config = crate::config::EventsConfig::default();
     let hub = EventsHub::open(&config, dir.path()).expect("hub");
@@ -56,6 +59,7 @@ async fn subscribe_under(rule: Value) -> (Result<Value, RpcError>, bool, Arc<Pro
         groups: Vec::new(),
         issued_at: u64::try_from(chrono::Utc::now().timestamp()).ok(),
         provider_sha256: crate::gateway::auth::live::provider_fingerprint(&ks, "https://idp"),
+        trusted_email: trusted.map(str::to_owned),
     });
     let arguments = json!({"k": "v"});
     let params = json!({"name": NAME, "arguments": arguments, "delivery": {
@@ -67,10 +71,15 @@ async fn subscribe_under(rule: Value) -> (Result<Value, RpcError>, bool, Arc<Pro
     (answer, stored, probe)
 }
 
+/// A stored bearer with no trusted address: the domain rule has nothing to
+/// judge, so the subscribe refuses before any upstream work.
 #[tokio::test]
-async fn an_email_rule_refuses_a_delegated_bearer_subscribe_and_stores_nothing() {
-    let (answer, stored, probe) =
-        subscribe_under(json!({"issuer": "https://idp", "domain": "corp.example"})).await;
+async fn an_email_rule_refuses_a_bearer_with_no_trusted_address_and_stores_nothing() {
+    let (answer, stored, probe) = subscribe_under(
+        json!({"issuer": "https://idp", "domain": "corp.example"}),
+        None,
+    )
+    .await;
     assert_eq!(answer.expect_err("refused"), RpcError::forbidden());
     assert!(!stored, "no subscription is stored");
     assert_eq!(
@@ -85,7 +94,7 @@ async fn an_email_rule_refuses_a_delegated_bearer_subscribe_and_stores_nothing()
 /// the refusal above is the email rule and nothing else.
 #[tokio::test]
 async fn an_issuer_rule_admits_the_same_delegated_bearer_subscribe() {
-    let (answer, stored, probe) = subscribe_under(json!({"issuer": "https://idp"})).await;
+    let (answer, stored, probe) = subscribe_under(json!({"issuer": "https://idp"}), None).await;
     answer.expect("admitted");
     assert!(stored, "the subscription is stored");
     assert_eq!(
@@ -93,4 +102,17 @@ async fn an_issuer_rule_admits_the_same_delegated_bearer_subscribe() {
         1,
         "the source judged it"
     );
+}
+
+/// The binding keeps the address the verifier trusted, so a domain rule
+/// re-checked from the stored row still matches it.
+#[tokio::test]
+async fn a_domain_rule_admits_a_stored_bearer_whose_trusted_address_matches() {
+    let (answer, stored, _) = subscribe_under(
+        json!({"issuer": "https://idp", "domain": "corp.example"}),
+        Some("u@corp.example"),
+    )
+    .await;
+    answer.expect("admitted");
+    assert!(stored, "the subscription is stored");
 }

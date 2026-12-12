@@ -213,6 +213,11 @@ pub(crate) enum LiveBinding {
         /// The verifying provider's configuration digest at subscribe time.
         #[serde(default)]
         provider_sha256: Option<String>,
+        /// The address the OIDC verifier's email-trust rule accepted at
+        /// subscribe time. A row stored before it was kept has none, so its
+        /// email and domain rules refuse until the subscriber subscribes again.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trusted_email: Option<String>,
     },
     /// The static bearer of a row written before the full digest was kept:
     /// its principal (a 12-hex fingerprint) is the credential principal.
@@ -237,18 +242,19 @@ impl LiveBinding {
             subject,
             email,
             groups,
+            trusted_email,
             ..
         } = self
         else {
             return None;
         };
-        crate::key_server::oidc::VerifiedIdentity::checked(
-            crate::key_server::oidc::Provenance::OwnStore(ReadFromOwnStore { _sealed: () }),
+        crate::key_server::oidc::VerifiedIdentity::from_own_store(
+            ReadFromOwnStore { _sealed: () },
             issuer.clone(),
             subject.clone(),
             email.clone(),
-            None,
             groups.clone(),
+            trusted_email.clone(),
         )
     }
 

@@ -532,6 +532,7 @@ async fn a_delegated_bearer_is_rechecked_against_the_running_key_server() {
                     &ks,
                     "https://idp",
                 ),
+                trusted_email: None,
             }),
         )
     };
@@ -592,6 +593,7 @@ async fn an_email_rule_refuses_a_stored_delegated_bearer_at_every_recheck() {
             groups: Vec::new(),
             issued_at: Some(now),
             provider_sha256: crate::gateway::auth::live::provider_fingerprint(&ks, "https://idp"),
+            trusted_email: None,
         }),
     );
     let services = with(LiveCredentials {
@@ -625,6 +627,7 @@ async fn a_delegated_bearer_is_undated_on_an_unreadable_clock() {
             groups: Vec::new(),
             issued_at: Some(now),
             provider_sha256: crate::gateway::auth::live::provider_fingerprint(&ks, "https://idp"),
+            trusted_email: None,
         }),
     );
     let running = with(LiveCredentials {

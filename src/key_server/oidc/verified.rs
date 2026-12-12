@@ -142,6 +142,29 @@ impl VerifiedIdentity {
         self
     }
 
+    /// A stored OIDC identity read back with the address the verifier
+    /// trusted when it was stored. Only the events store can mint the token
+    /// this takes, so nothing else gains a route to a trusted address; the
+    /// store vouches for the email and groups beside it the same way.
+    pub(crate) fn from_own_store(
+        token: crate::events::ReadFromOwnStore,
+        issuer: String,
+        subject: String,
+        email: String,
+        groups: Vec<String>,
+        trusted_email: Option<String>,
+    ) -> Option<Self> {
+        Self::checked(
+            Provenance::OwnStore(token),
+            issuer,
+            subject,
+            email,
+            None,
+            groups,
+        )
+        .map(|identity| identity.with_trusted_email(trusted_email))
+    }
+
     /// The address authorization may decide with: present only when the
     /// OIDC verifier's email-trust rule accepted it. Normalised: the domain
     /// is lowercase without a trailing dot; the local part is as signed.
