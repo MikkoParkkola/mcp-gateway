@@ -37,19 +37,19 @@ fn yaml(email_trusted: bool, email: Option<&str>) -> String {
 fn a_reload_refuses_an_email_rule_its_provider_does_not_trust() {
     let dir = tempfile::tempdir().expect("tempdir");
     let config = dir.path().join("gateway.yaml");
-    write_owner_only(&config, &yaml(false, None)).expect("write config");
+    write_owner_only(&config, yaml(false, None)).expect("write config");
     let startup = Config::load_evaluated(Some(&config)).expect("startup loads");
     let live = Arc::new(LiveConfig::new(startup.config.clone()));
     let env = LiveEnv::new(startup.overlay, startup.env_paths);
 
-    write_owner_only(&config, &yaml(false, Some("bob@corp.example"))).expect("add the email rule");
+    write_owner_only(&config, yaml(false, Some("bob@corp.example"))).expect("add the email rule");
     let refused = load_config_patch(&config, &live, &env)
         .err()
         .expect("a reload adding an untrusted email rule is refused");
-    assert!(refused.to_string().contains("email_trusted"), "{refused}");
+    assert!(refused.contains("email_trusted"), "{refused}");
 
     // Falsifier: the same rule loads once the provider opts in.
-    write_owner_only(&config, &yaml(true, Some("bob@corp.example"))).expect("opt in");
+    write_owner_only(&config, yaml(true, Some("bob@corp.example"))).expect("opt in");
     load_config_patch(&config, &live, &env)
         .unwrap_or_else(|e| panic!("an opted-in provider's email rule reloads: {e}"));
 }

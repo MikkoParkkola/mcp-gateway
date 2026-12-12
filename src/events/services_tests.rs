@@ -257,7 +257,7 @@ fn key_server_with(
         delegated,
         audience,
         max_age,
-        serde_json::json!({"issuer": "https://idp"}),
+        &serde_json::json!({"issuer": "https://idp"}),
     )
 }
 
@@ -266,7 +266,7 @@ fn key_server_matching(
     delegated: bool,
     audience: &str,
     max_age: u64,
-    rule: serde_json::Value,
+    rule: &serde_json::Value,
 ) -> Arc<crate::key_server::KeyServer> {
     let config = serde_json::from_value(serde_json::json!({
         "enabled": true,
@@ -582,7 +582,7 @@ async fn a_delegated_bearer_is_rechecked_against_the_running_key_server() {
 async fn an_email_rule_refuses_a_stored_delegated_bearer_at_every_recheck() {
     use crate::security::audit::CredentialKind as Kind;
     let domain_rule = serde_json::json!({"issuer": "https://idp", "domain": "corp.example"});
-    let ks = key_server_matching(true, "a", 3600, domain_rule);
+    let ks = key_server_matching(true, "a", 3600, &domain_rule);
     let now = u64::try_from(chrono::Utc::now().timestamp()).expect("now");
     let sub = bound(
         Kind::OidcBearer,
