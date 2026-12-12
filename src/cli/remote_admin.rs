@@ -77,6 +77,29 @@ pub(crate) enum BackendsCommand {
         #[command(flatten)]
         remote: RemoteArgs,
     },
+    /// Start a server once on a running gateway to list its tools, before adding it
+    #[command(
+        after_help = "Examples:\n  mcp-gateway backends preview tavily --url https://mcp.example.com/\n"
+    )]
+    Preview {
+        /// Backend name
+        name: String,
+        /// Stdio command to start (run only inside the gateway's preview sandbox)
+        #[arg(long)]
+        command: Option<String>,
+        /// HTTP URL of the server
+        #[arg(long)]
+        url: Option<String>,
+        /// Description of the backend
+        #[arg(long)]
+        description: Option<String>,
+        /// Run the preview without asking, after the gateway describes it
+        #[arg(long)]
+        yes: bool,
+        /// Where to send the request.
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
     /// Reset a backend's breaker and rebuild its transport on a running gateway
     #[command(after_help = "Examples:\n  mcp-gateway backends revive tavily\n")]
     Revive {

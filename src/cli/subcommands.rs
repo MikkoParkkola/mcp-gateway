@@ -79,9 +79,10 @@ pub(crate) enum CapCommand {
         after_help = "Examples:\n  mcp-gateway cap import ./openapi.yaml\n"
     )]
     Import {
-        /// Path to the `OpenAPI` specification file (YAML or JSON)
-        #[arg(required = true)]
-        spec: PathBuf,
+        /// Path to the `OpenAPI` specification file (YAML or JSON); with a
+        /// gateway destination, the URL the gateway fetches it from
+        #[arg(required_unless_present = "file")]
+        spec: Option<PathBuf>,
 
         /// Directory to write the generated files into
         ///
@@ -96,6 +97,30 @@ pub(crate) enum CapCommand {
         /// Default bearer-token credential reference for all generated capabilities (e.g. `env:API_TOKEN`)
         #[arg(long, value_name = "REFERENCE")]
         auth_key: Option<String>,
+
+        /// Gateway only: list the tools and print the digest, writing nothing
+        #[arg(long)]
+        preview: bool,
+
+        /// Gateway only: the digest `--preview` printed, sent unchanged; an import by URL needs it
+        #[arg(long, value_name = "HEX")]
+        digest: Option<String>,
+
+        /// Gateway only: send this spec file (`-` reads standard input) instead of a URL
+        #[arg(long, value_name = "FILE", conflicts_with = "spec")]
+        file: Option<String>,
+
+        /// Gateway only: import only these tools, comma-separated
+        #[arg(long, value_delimiter = ',', value_name = "TOOL")]
+        select: Option<Vec<String>>,
+
+        /// Where to send the request.
+        #[command(flatten)]
+        remote: super::remote_admin::RemoteArgs,
+
+        /// Import into the local directory even when `MCP_GATEWAY_URL` is set.
+        #[arg(long, hide = true)]
+        local: bool,
     },
 
     /// Execute a capability once and print the result (useful for debugging)

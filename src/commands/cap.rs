@@ -41,11 +41,14 @@ pub(crate) async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::
             cap_list(directory, config, Render::from_json_flag(json)).await
         }
         CapCommand::Import {
-            spec,
+            spec: Some(spec),
             output,
             prefix,
             auth_key,
+            ..
         } => cap_import(spec, output, prefix, auth_key).await,
+        // `--file` only routes to a gateway, and routing refuses it locally.
+        CapCommand::Import { spec: None, .. } => unreachable!("routing refuses --file locally"),
         CapCommand::Test { file, args, json } => {
             cap_test(file, args, Render::from_json_flag(json)).await
         }
