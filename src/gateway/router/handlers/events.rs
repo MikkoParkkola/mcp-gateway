@@ -127,6 +127,7 @@ impl Presented {
                     groups: id.groups().to_vec(),
                     issued_at: facts.issued_at,
                     provider_sha256: facts.provider_sha256.clone(),
+                    trusted_email: crate::key_server::oidc::TrustedAddress::of(id),
                 })
             }
             CredentialKind::StaticBearer => self.static_bearer_binding(),
