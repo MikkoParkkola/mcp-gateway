@@ -17,6 +17,15 @@ use crate::events::governance::{Attribution, Lifecycle};
 use crate::events::records::Subscription;
 use crate::events::types::RpcError;
 
+/// Refuses any delivery mode but `webhook`, the only one offered.
+fn only_webhook(delivery: &Value) -> Result<(), RpcError> {
+    match delivery.get("mode") {
+        Some(Value::String(mode)) if mode == "webhook" => Ok(()),
+        Some(mode) => Err(RpcError::unsupported_mode(mode, None)),
+        None => Err(RpcError::invalid("delivery.mode")),
+    }
+}
+
 /// The delivery's `whsec_` secret and the signing key it decodes to.
 fn delivery_secret(delivery: &Value) -> Result<(&str, Vec<u8>), RpcError> {
     let secret = delivery
@@ -65,11 +74,7 @@ impl EventsHub {
         }
         let descriptor = self.visible(caller, name)?;
         let delivery = &params["delivery"];
-        match delivery.get("mode") {
-            Some(Value::String(mode)) if mode == "webhook" => {}
-            Some(mode) => return Err(RpcError::unsupported_mode(mode, None)),
-            None => return Err(RpcError::invalid("delivery.mode")),
-        }
+        only_webhook(delivery)?;
         let arguments = checked_arguments(&descriptor, params.get("arguments"))?;
         let url = callback_url(delivery.get("url"))?;
         let (secret, key) = delivery_secret(delivery)?;
