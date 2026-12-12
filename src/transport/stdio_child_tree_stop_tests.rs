@@ -29,13 +29,16 @@ async fn a_shutdown_write_after_stdin_closes_lands_before_close_returns() {
     );
 }
 
-/// A backend that ignores EOF but saves on SIGTERM (the MCP stdio order:
-/// close stdin, wait, SIGTERM, wait, SIGKILL) gets its SIGTERM, and its save
-/// lands, before the group is killed.
+/// A backend that ignores EOF (the MCP stdio order: close stdin, wait,
+/// SIGTERM, wait, SIGKILL), closed through the shared reaper, gets its SIGTERM
+/// before the kill, judged on the reaper's own record: a reaper the host
+/// starved past its slack records its skip, which the judge takes; any other
+/// kill without a SIGTERM is refused. That the save lands is
+/// [`clocked::a_backend_saves_on_its_sigterm_before_the_kill_on_a_chosen_clock`]'s claim.
 #[tokio::test]
 async fn a_backend_that_ignores_eof_gets_sigterm_before_sigkill() {
     let (w, t) = started(
-        "trap 'echo termed > term.mark; exit 0' TERM\necho ready > ready.mark\nwhile :; do sleep 0.05; done",
+        "trap 'exit 0' TERM\necho ready > ready.mark\nwhile :; do sleep 0.05; done",
         None,
     )
     .await;
@@ -43,14 +46,10 @@ async fn a_backend_that_ignores_eof_gets_sigterm_before_sigkill() {
         w.path().join("ready.mark").exists()
     })
     .await;
+    let pid = leader(&t).await;
+    signal_log::arm(pid);
     t.close().await.expect("close");
-    assert_eq!(
-        std::fs::read_to_string(w.path().join("term.mark"))
-            .ok()
-            .as_deref(),
-        Some("termed\n"),
-        "the backend was SIGKILLed without a SIGTERM first"
-    );
+    signal_log::assert_term_then_kill(pid, "the close's plan").await;
 }
 
 /// A backend that ignores EOF and SIGTERM is killed and reaped (no zombie), and close
@@ -796,3 +795,6 @@ mod stage;
 
 #[path = "stdio_child_tree_stop_gone_tests.rs"]
 mod gone;
+
+#[path = "stdio_child_tree_clocked_term_tests.rs"]
+mod clocked;
