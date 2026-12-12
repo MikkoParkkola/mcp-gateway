@@ -2989,6 +2989,9 @@ jobs:
     # security jobs, so a red secrets-scan or leak-lint would not have
     # blocked ghcr.io publish.
     needs: [check, check-registry, check-probes, test, task-sdk-recovery, fmt, audit, secrets-scan, secret-leak-lint, public-claims, public-repo-hygiene, service-template-smoke, usability-smoke, helm-chart-smoke, helm-oci-roundtrip, helm-supply-chain, helm-airgap, release-criteria, release-script-tests, package-tests, release-signing-checks]
+    # A leg took 10.5 minutes on the second 4.0 beta tag; about four times that,
+    # so a stall fails in under an hour instead of at GitHub's 6-hour limit.
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
@@ -3165,7 +3168,10 @@ jobs:
       || (github.event_name == 'workflow_dispatch'
       && (inputs.rehearse_manifest == true || inputs.rehearse_manifest == 'true'))
     needs: docker-build
-    # Read by publish-mcp-registry, which must not list a release candidate.
+    # Six SBOMs, six signatures and attestations, a verify capped at 15
+    # minutes and the tag copies; a stall fails here, not at the 6-hour limit.
+    timeout-minutes: 60
+    # Read by helm-chart-publish, which must not chart a release candidate.
     outputs:
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
       # The index digest this job signed and verified, for the chart publisher:
@@ -3319,7 +3325,7 @@ jobs:
       # (scripts/release/test_check_tag_manifest.py RehearsalVerify).
       - name: Rehearse the release verify against a pinned signed release
         if: github.event_name == 'workflow_dispatch' && (inputs.rehearse_manifest == true || inputs.rehearse_manifest == 'true')
-        timeout-minutes: 10
+        timeout-minutes: 15
         env:
           LIST: sha256:1471cafc9f2a88855fd8997da8316b8122335bef3d3886a3bbb64768aebc9638
           AMD64: sha256:e6f42fff9d678367a500d3d3d0177d77edbb6c6d96086c7f8dd7e74952a44cfc
@@ -3332,14 +3338,20 @@ jobs:
           set -euo pipefail
           IMAGE=ghcr.io/mikkoparkkola/mcp-gateway
           for d in "${LIST}" "${AMD64}" "${ARM64}" "${LIST_FULL}" "${AMD64_FULL}" "${ARM64_FULL}"; do
-            cosign verify \
-              --certificate-identity "${IDENTITY}" \
-              --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-              "${IMAGE}@${d}" > /dev/null
-            cosign verify-attestation --type spdxjson \
-              --certificate-identity "${IDENTITY}" \
-              --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-              "${IMAGE}@${d}" > /dev/null
+            for attempt in 1 2 3; do
+              cosign verify --timeout 2m \
+                --certificate-identity "${IDENTITY}" \
+                --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+                "${IMAGE}@${d}" > /dev/null \
+                && cosign verify-attestation --type spdxjson --timeout 2m \
+                --certificate-identity "${IDENTITY}" \
+                --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+                "${IMAGE}@${d}" > /dev/null \
+                && break
+              echo "::warning::verify of ${d} failed (attempt ${attempt} of 3)"
+              if [ "${attempt}" -eq 3 ]; then exit 1; fi
+              sleep 20
+            done
           done
 
       - name: Install syft (SBOM)
@@ -3389,11 +3401,14 @@ jobs:
       # 36193916273). The exit status is the verdict and still fails the step
       # under `set -e`; the verification summary is on stderr and stays in the
       # log. The redirect is the fix: a runner wedged on log volume did not
-      # enforce step or job timeout-minutes in the repro (#1143). The timeout
-      # bounds a live-runner stall, such as a Rekor or registry fetch.
+      # enforce step or job timeout-minutes in the repro (#1143). The timeouts
+      # bound a live-runner stall, such as a Rekor or registry fetch: cosign's
+      # own --timeout (default 3m) caps each call at 2m, a failed pair is
+      # retried twice and then fails the step, and the step timeout caps the
+      # whole loop. The rehearsal step above runs this body verbatim.
       - name: Verify the release signature + SBOM attestation
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        timeout-minutes: 10
+        timeout-minutes: 15
         env:
           LIST: ${{ steps.list.outputs.list }}
           AMD64: ${{ steps.list.outputs.amd64 }}
@@ -3408,14 +3423,20 @@ jobs:
           set -euo pipefail
           IMAGE=ghcr.io/mikkoparkkola/mcp-gateway
           for d in "${LIST}" "${AMD64}" "${ARM64}" "${LIST_FULL}" "${AMD64_FULL}" "${ARM64_FULL}"; do
-            cosign verify \
-              --certificate-identity "${IDENTITY}" \
-              --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-              "${IMAGE}@${d}" > /dev/null
-            cosign verify-attestation --type spdxjson \
-              --certificate-identity "${IDENTITY}" \
-              --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-              "${IMAGE}@${d}" > /dev/null
+            for attempt in 1 2 3; do
+              cosign verify --timeout 2m \
+                --certificate-identity "${IDENTITY}" \
+                --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+                "${IMAGE}@${d}" > /dev/null \
+                && cosign verify-attestation --type spdxjson --timeout 2m \
+                --certificate-identity "${IDENTITY}" \
+                --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+                "${IMAGE}@${d}" > /dev/null \
+                && break
+              echo "::warning::verify of ${d} failed (attempt ${attempt} of 3)"
+              if [ "${attempt}" -eq 3 ]; then exit 1; fi
+              sleep 20
+            done
           done
 
       # Only now does a release name exist. Copying an index by digest is a
@@ -3485,12 +3506,31 @@ jobs:
             fi
           done
 
-  # Moved here from docker.yml with the tag push it depends on: this job rewrites
-  # server.json to name ghcr.io/mikkoparkkola/mcp-gateway:VERSION and the MCP
-  # Registry resolves that exact reference (registry
-  # internal/validators/registries/oci.go), so it can only run after the job
-  # that creates the tag. Running it here also means a version reaches a public
-  # discovery surface only once the suite that qualifies it has passed.
+      # The registry listing in release.yml reads these back: it lists
+      # :VERSION only while the tag still serves exactly the index verified
+      # above, not just any digest this workflow signed at the tag.
+      - name: Record the verified release index digests
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          LIST: ${{ steps.list.outputs.list }}
+          LIST_FULL: ${{ steps.list.outputs.list_full }}
+        run: |
+          set -euo pipefail
+          mkdir -p verified-index-digests
+          printf '%s\n' "${LIST}" > verified-index-digests/default
+          printf '%s\n' "${LIST_FULL}" > verified-index-digests/full
+
+      - name: Keep the verified release index digests
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # One name per attempt: an artifact name cannot be reused within a
+          # run, so a re-run of this job would otherwise fail its upload.
+          name: verified-index-digests-${{ github.run_attempt }}
+          path: verified-index-digests/
+          retention-days: 90
+          if-no-files-found: error
+
   # The Helm chart, pinned to the release image's digest and signed by this
   # workflow, so chart and image carry one signer: ci.yml at the tag (MIK-7952).
   # Runs after docker-manifest has signed the index, on the digest it verified,
@@ -3545,6 +3585,8 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: printf '%s' "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
       - name: Publish, sign and verify the chart
+        # Bounds the wrong-identity retries as well as the publish itself.
+        timeout-minutes: 15
         env:
           REHEARSAL: ${{ github.event_name == 'workflow_dispatch' }}
           SIGNED_LIST: ${{ needs.docker-manifest.outputs.list }}
@@ -3576,14 +3618,19 @@ jobs:
           printf '\nPublish check: `%s`\n' "$(grep '^chart .* signed as ' "$RUNNER_TEMP/publish.log")" \
             >> "$RUNNER_TEMP/chart-notes.md"
           # Any other identity is refused, and refused for its identity: a network
-          # or registry error must not pass for the rejection (WF.2).
+          # or registry error must not pass for the rejection (WF.2). A verify
+          # that passes fails the step at once; an error that is neither verdict
+          # is retried, three attempts in all.
           wrong="${IDENTITY/\/ci.yml@//release.yml@}"
-          if cosign verify --certificate-identity "$wrong" --certificate-oidc-issuer "$SIGNER_ISSUER" \
+          for attempt in 1 2 3; do
+          if cosign verify --timeout 2m --certificate-identity "$wrong" --certificate-oidc-issuer "$SIGNER_ISSUER" \
               "$chart_ref" > /dev/null 2> "$RUNNER_TEMP/wrong-identity.err"; then
             echo "::error::the chart verified under $wrong"; exit 1
           fi
           grep -q 'none of the expected identities matched' "$RUNNER_TEMP/wrong-identity.err" \
-            || { cat "$RUNNER_TEMP/wrong-identity.err"; echo "::error::the wrong-identity verify failed for another reason"; exit 1; }
+            || { cat "$RUNNER_TEMP/wrong-identity.err"; if [ "$attempt" -eq 3 ]; then echo "::error::the wrong-identity verify failed for another reason"; exit 1; fi; echo "::warning::inconclusive, attempt $attempt of 3"; sleep 20; continue; }
+          break
+          done
           if [ "$REHEARSAL" = true ]; then
             printf '\nRehearsal: chart signed as %s; its image is v4.0.0-beta.2, signed as ci.yml@refs/tags/v4.0.0-beta.2.\n' \
               "$IDENTITY" >> "$RUNNER_TEMP/chart-notes.md"
@@ -3618,73 +3665,3 @@ jobs:
               && echo "deleted $PACKAGE version $id" \
               || echo "::warning::could not delete $PACKAGE version $id ($tag); delete it by hand"
           done
-
-  publish-mcp-registry:
-    name: Publish to the MCP Registry
-    # Skipped on a prerelease. The MCP Registry is a discovery surface where
-    # nobody opts in to a version, so listing a release candidate there exposes
-    # it to every client that browses the registry.
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.docker-manifest.outputs.is_prerelease != 'true'
-    needs: docker-manifest
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      id-token: write
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # This binary is handed an OIDC token with publish rights to the public
-      # MCP Registry under this project's name, so it is pinned and verified.
-      # `releases/latest` resolved at run time: the token went to whatever the
-      # upstream repository had published most recently, which nobody here had
-      # reviewed. A pin alone is not enough either -- a release asset can be
-      # replaced in place -- so the checksum is what actually binds the bytes.
-      # Bumping the version means replacing the digest in the same commit,
-      # which is the review this step was missing.
-      - name: Install mcp-publisher
-        run: |
-          set -euo pipefail
-          OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
-          ARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
-          ASSET="mcp-publisher_${OS}_${ARCH}.tar.gz"
-          # Both linux legs are pinned so a runner-label change fails loudly
-          # here rather than silently reintroducing an unverified download.
-          case "${OS}_${ARCH}" in
-            linux_amd64) SHA256=a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc ;;
-            linux_arm64) SHA256=8dd75a6cf6845688b5d4e46df58d3ca26d5c8d233bb0626606e1db82c5e883e4 ;;
-            *) echo "::error::no pinned mcp-publisher checksum for ${OS}_${ARCH}"; exit 1 ;;
-          esac
-          # v1.8.1 -- the digests above are of that release's assets.
-          curl -fsSL -o "${ASSET}" \
-            "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.1/${ASSET}"
-          printf '%s  %s\n' "${SHA256}" "${ASSET}" | sha256sum --check --strict -
-          tar xzf "${ASSET}" mcp-publisher
-          chmod +x mcp-publisher
-
-      - name: Set release metadata
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}"
-          jq --arg version "$VERSION" --arg image "$IMAGE" \
-            '.version = $version
-             | del(.packages[0].version)
-             | .packages[0].identifier = $image
-             | (.packages[] | select(.registryType == "cargo") | .version) = $version' \
-            server.json > server.tmp
-          mv server.tmp server.json
-
-      - name: Confirm the published reference resolves before listing it
-        # The registry resolves packages[0].identifier itself; a 404 there is a
-        # broken public listing, so fail here instead.
-        run: |
-          set -euo pipefail
-          IMAGE="$(jq -r '.packages[0].identifier' server.json)"
-          docker buildx imagetools inspect "${IMAGE}" > /dev/null
-
-      - name: Authenticate to MCP Registry
-        run: ./mcp-publisher login github-oidc
-
-      - name: Publish to MCP Registry
-        run: ./mcp-publisher publish

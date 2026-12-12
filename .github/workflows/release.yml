@@ -779,3 +779,255 @@ jobs:
           git add Formula/mcp-gateway.rb
           git commit -m "mcp-gateway ${VERSION}"
           git push
+
+  # The MCP Registry listing. It names three packages, and the registry checks
+  # each one exists when the listing is published: the crates.io and npm
+  # versions this workflow publishes (hence the needs:), and the image tag
+  # ci.yml's docker-manifest creates (registry
+  # internal/validators/registries/oci.go). That tag is created only after the
+  # whole CI suite has passed on the tag and the image signature has verified,
+  # so waiting for it is the gate: no other part of the CI run can hold the
+  # listing back. Skipped on a prerelease: the registry is a discovery surface
+  # where nobody opts in to a version, so listing a candidate exposes it to
+  # every client that browses it.
+  publish-mcp-registry:
+    name: Publish to the MCP Registry
+    needs: [resolve, verify, release, publish, npm-publish]
+    # Not gated on publish and npm-publish succeeding: an upload that landed
+    # but reported failure cannot be repeated (both registries refuse a
+    # version they hold), so the first step below checks what crates.io and
+    # npm actually serve instead. verify and release must succeed: a failed
+    # verify can still have set its classification. `== 'false'`, so an
+    # unset classification lists nothing.
+    if: needs.resolve.outputs.publish == '1' && needs.verify.result == 'success' && needs.release.result == 'success' && needs.verify.outputs.is_prerelease == 'false' && !cancelled()
+    runs-on: ubuntu-24.04
+    # The sum of the step limits below (12 + 185 + 3 + 20 + 7 minutes) plus
+    # the installs, with margin.
+    timeout-minutes: 250
+    permissions:
+      actions: read # find ci.yml's run on this tag and its manifest job
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The registry validates each listed package against its own index, so
+      # both must serve this exact version first. Polled because an upload
+      # can take minutes to show; 10 minutes in all.
+      - name: Check crates.io and npm serve this release
+        timeout-minutes: 12
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 10 * 60))
+          attempt=0
+          while [ "${SECONDS}" -lt "${deadline}" ]; do
+            attempt=$((attempt + 1))
+            crate=no; npm=no
+            # crates.io refuses requests without a User-Agent naming the caller.
+            if BODY="$(curl -fsS --max-time 30 -A 'mcp-gateway release workflow (github.com/MikkoParkkola/mcp-gateway)' \
+                "https://crates.io/api/v1/crates/mcp-gateway/${VERSION}")" \
+              && jq -e --arg version "${VERSION}" '.version.num == $version' <<<"${BODY}" > /dev/null; then
+              crate=yes
+            fi
+            if BODY="$(curl -fsS --max-time 30 "https://registry.npmjs.org/@mikkoparkkola%2Fmcp-gateway/${VERSION}")" \
+              && jq -e --arg version "${VERSION}" '.version == $version' <<<"${BODY}" > /dev/null; then
+              npm=yes
+            fi
+            echo "attempt ${attempt}: crates.io ${crate}, npm ${npm}"
+            if [ "${crate}" = yes ] && [ "${npm}" = yes ]; then
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::crates.io and npm do not both serve ${VERSION} after 10 minutes; nothing is listed"
+          exit 1
+
+      # This binary is handed an OIDC token with publish rights to the public
+      # MCP Registry under this project's name, so it is pinned and verified.
+      # `releases/latest` resolved at run time: the token went to whatever the
+      # upstream repository had published most recently, which nobody here had
+      # reviewed. A pin alone is not enough either -- a release asset can be
+      # replaced in place -- so the checksum is what actually binds the bytes.
+      # Bumping the version means replacing the digest in the same commit,
+      # which is the review this step was missing.
+      - name: Install mcp-publisher
+        run: |
+          set -euo pipefail
+          OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          ARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          ASSET="mcp-publisher_${OS}_${ARCH}.tar.gz"
+          # Both linux legs are pinned so a runner-label change fails loudly
+          # here rather than silently reintroducing an unverified download.
+          case "${OS}_${ARCH}" in
+            linux_amd64) SHA256=a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc ;;
+            linux_arm64) SHA256=8dd75a6cf6845688b5d4e46df58d3ca26d5c8d233bb0626606e1db82c5e883e4 ;;
+            *) echo "::error::no pinned mcp-publisher checksum for ${OS}_${ARCH}"; exit 1 ;;
+          esac
+          # v1.8.1 -- the digests above are of that release's assets.
+          curl -fsSL --max-time 120 -o "${ASSET}" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.1/${ASSET}"
+          printf '%s  %s\n' "${SHA256}" "${ASSET}" | sha256sum --check --strict -
+          tar xzf "${ASSET}" mcp-publisher
+          chmod +x mcp-publisher
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: v2.6.5
+
+      # A tag on ghcr is not yet a verified tag: ci.yml's docker-manifest
+      # creates :VERSION and only afterwards asserts it resolves to the digest
+      # it signed. So this waits for that job, on this tag's commit, to
+      # succeed, failing at once if it ends any other way. Then :VERSION must
+      # serve exactly the index digest that job recorded as verified, and that
+      # digest must carry a signature from ci.yml at this tag. 180 minutes in
+      # all; every network call carries its own timeout. The digest is the
+      # step's output: the listing names it, so a later move of the mutable
+      # tag cannot change what the registry points clients at.
+      - name: Wait for CI to verify the release image
+        id: image
+        timeout-minutes: 185
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}"
+          SIGNER="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/ci.yml@refs/tags/${TAG}"
+          deadline=$((SECONDS + 180 * 60))
+          attempt=0
+          state=""
+          while [ "${SECONDS}" -lt "${deadline}" ]; do
+            attempt=$((attempt + 1))
+            run_id="$(timeout 60 gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?event=push&head_sha=${GITHUB_SHA}&per_page=20" \
+              --jq "[.workflow_runs[] | select(.head_branch == \"${TAG}\")] | first | .id // empty")" || run_id=""
+            if [ -n "${run_id}" ]; then
+              state="$(timeout 60 gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100" --paginate \
+                --jq '.jobs[] | select(.name == "Docker manifest list") | "\(.status)/\(.conclusion)/\(.run_attempt)"')" || state=""
+            fi
+            echo "attempt ${attempt}: ci.yml run ${run_id:-not found yet}, manifest job ${state:-not started}"
+            case "${state}" in
+              completed/success/*) break ;;
+              completed/*) echo "::error::ci.yml run ${run_id}: the manifest job ended ${state#completed/}; nothing is listed"; exit 1 ;;
+            esac
+            sleep 60
+          done
+          case "${state}" in
+            completed/success/*) ;;
+            *) echo "::error::ci.yml's manifest job did not succeed on ${TAG} within 180 minutes"; exit 1 ;;
+          esac
+          # The attempt of that run whose manifest job succeeded: each attempt
+          # records its digests under its own artifact name.
+          RUN_ATTEMPT="${state##*/}"
+          DIGEST="$(timeout 60 docker buildx imagetools inspect "${IMAGE}" --format '{{.Manifest.Digest}}')"
+          echo "${IMAGE} serves ${DIGEST}"
+          # The default index docker-manifest verified, as it recorded it. Any
+          # other digest it signed (the -full index, a platform child) fails.
+          timeout 120 gh run download "${run_id}" --repo "${GITHUB_REPOSITORY}" \
+            --name "verified-index-digests-${RUN_ATTEMPT}" --dir verified-index-digests
+          VERIFIED="$(cat verified-index-digests/default)"
+          [[ ${VERIFIED} =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::run ${run_id} recorded no index digest"; exit 1; }
+          if [ "${DIGEST}" != "${VERIFIED}" ]; then
+            echo "::error::${IMAGE} serves ${DIGEST}, not ${VERIFIED}, the index ci.yml run ${run_id} verified"
+            exit 1
+          fi
+          cosign verify --timeout 2m --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" \
+            "${IMAGE%:*}@${DIGEST}" > /dev/null
+          echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"
+
+      # The OCI entry names the tag and the verified digest together
+      # (`image:tag@sha256:...`, a form the registry's OCI validator accepts),
+      # so clients pull exactly the bytes verified above.
+      - name: Set release metadata
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ ${DIGEST} =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no verified digest to list"; exit 1; }
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}@${DIGEST}"
+          jq --arg version "$VERSION" --arg image "$IMAGE" -f scripts/release/registry-listing.jq \
+            server.json > server.tmp
+          mv server.tmp server.json
+
+      # A re-run after a publish that went through must not publish again: the
+      # registry refuses a version it already holds, so the re-run would fail
+      # on the duplicate instead of reaching the check below.
+      - name: Check whether this release is already listed
+        id: listed
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          URL="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.MikkoParkkola%2Fmcp-gateway/versions/${VERSION}"
+          if BODY="$(curl -fsS --max-time 30 "${URL}")" \
+            && jq -e --arg version "${VERSION}" --arg digest "${DIGEST}" -f scripts/release/registry-readback.jq <<<"${BODY}" > /dev/null; then
+            echo "${VERSION} is already listed with oci, npm and cargo; the publish is skipped"
+            echo "listed=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "listed=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Authenticate to MCP Registry
+        if: steps.listed.outputs.listed != 'true'
+        timeout-minutes: 3
+        run: timeout 120 ./mcp-publisher login github-oidc
+
+      # Retried briefly: the registry validates each package against its own
+      # index, which can lag a publish made minutes earlier. A failed attempt
+      # whose listing went through anyway ends the loop rather than repeating.
+      - name: Publish to MCP Registry
+        if: steps.listed.outputs.listed != 'true'
+        timeout-minutes: 20
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          URL="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.MikkoParkkola%2Fmcp-gateway/versions/${VERSION}"
+          for attempt in 1 2 3; do
+            if timeout 300 ./mcp-publisher publish; then
+              exit 0
+            fi
+            if BODY="$(curl -fsS --max-time 30 "${URL}")" \
+              && jq -e --arg version "${VERSION}" --arg digest "${DIGEST}" -f scripts/release/registry-readback.jq <<<"${BODY}" > /dev/null; then
+              echo "publish attempt ${attempt} reported failure, but ${VERSION} is listed"
+              exit 0
+            fi
+            echo "::warning::publish attempt ${attempt} of 3 failed"
+            if [ "${attempt}" -eq 3 ]; then exit 1; fi
+            sleep 60
+          done
+
+      # The publish exit status says the registry accepted the listing; this
+      # says clients now see it as the latest, with all three packages.
+      - name: Check the registry lists this release as latest
+        timeout-minutes: 7
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          URL='https://registry.modelcontextprotocol.io/v0.1/servers/io.github.MikkoParkkola%2Fmcp-gateway/versions/latest'
+          deadline=$((SECONDS + 5 * 60))
+          attempt=0
+          BODY=""
+          while [ "${SECONDS}" -lt "${deadline}" ]; do
+            attempt=$((attempt + 1))
+            if BODY="$(curl -fsS --max-time 30 "${URL}")" \
+              && jq -e --arg version "${VERSION}" --arg digest "${DIGEST}" -f scripts/release/registry-readback.jq <<<"${BODY}" > /dev/null; then
+              echo "attempt ${attempt}: the registry's latest is ${VERSION} with oci, npm and cargo"
+              exit 0
+            fi
+            echo "attempt ${attempt}: not listed as latest yet"
+            sleep 30
+          done
+          echo "::error::the registry's latest is not ${VERSION} with oci, npm and cargo after 5 minutes: ${BODY:-no response}"
+          exit 1
