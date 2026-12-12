@@ -3,7 +3,7 @@ src/config/features/key_server.rs	KeyServerConfig::validate_policy_match	read	2	
 src/control_plane/role_mapping.rs	ControlPlaneRoleMappingConfig::validate	read	3	operator-written role-mapping email rules, checked at load; not a verified identity's email
 src/events/records.rs	StoredIdentity::from	read	1	existing subscription carrier copies the email from the verified identity; no new persistence
 src/events/records.rs	StoredIdentity::verified	read	1	existing subscription carrier rebuilds the identity for delivery authorization
-src/gateway/router/handlers/events.rs	Presented::credential	read	2	existing OIDC subscription binding at creation: the email and the verifier's trusted address, kept for the re-check; never populated from lookup input
+src/gateway/router/handlers/events.rs	Presented::credential	read	1	existing OIDC subscription binding at creation (the email; the trusted address travels as a sealed TrustedAddress); never populated from lookup input
 src/gateway/router/identity.rs	grant_subject_from_verified_identity	read	1	grant label copy; the label is excluded from identity equality and hash
 src/gateway/ui/control_plane/mutations.rs	actor_from_client	read	1	UI actor display falls back to the email; display only, no key-server audit permission
 src/key_server/oidc/verified.rs	VerifiedIdentity::email	read	1	the accessor itself
@@ -15,11 +15,11 @@ src/config/features/key_server.rs	KeyServerConfig::validate_policy_match	body	33
 src/control_plane/role_mapping.rs	ControlPlaneRoleMappingConfig::validate	body	e54ad223b65bba818488060b2e5d14e21b1d22f834402bb7dd5db558ad3efa18	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
 src/events/records.rs	StoredIdentity::from	body	db04091fcfab91ca813c6d7bec7d3e0ce78d972be2cac28cec20df0c73b76425	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
 src/events/records.rs	StoredIdentity::verified	body	3170773edf3973ca1c9333f1468bac3c4c33d58b3d82fdebb81f989e04d0510a	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
-src/gateway/router/handlers/events.rs	Presented::credential	body	e8884749c1c4d6a06b67bcbd0752d8c90e424a33704c2f162a2bae41368a1f9f	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
+src/gateway/router/handlers/events.rs	Presented::credential	body	fb5c1347d11fe182b98df264b30175c858a6e422ad837a36b548419a5fac474c	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
 src/gateway/router/identity.rs	grant_subject_from_verified_identity	body	0d7f93db71cd634496e2a52bdddc21da00c0a34a59af83e5cafcd95a02692607	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
 src/gateway/ui/control_plane/mutations.rs	actor_from_client	body	a1667951b94063e40fc2dac590f8feaabc7198bdf59846859daf4b28259ba9d2	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
 src/key_server/audit.rs	SafeIdentity::of	body	3682be3a2ce6577de0b6e9047ae7fc6752b3064310aeaf18f973588919d02ae6	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
-src/key_server/oidc.rs	IdTokenClaims::fmt	body	e5a51fedf044d78d6f100662e4b00c3d2e8ddee9dd0492a34e96d121aa48088a	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
+src/key_server/oidc.rs	IdTokenClaims::fmt	body	5edb85e8486747ff6c087c18a29be0b74f7aeac3f59a32cc44e92ea422e2bf38	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
 src/key_server/oidc/verified.rs	VerifiedIdentity::email	body	58bff4ccc869a59e7b8f50813360995f5ce458cdbe50c3dce7fc56e5028cf50a	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
 src/key_server/oidc/verified.rs	VerifiedIdentity::fmt	body	a6337309b0fbbec250e7db3a4b850b8a092fff3528710c88b9906d477d93ef26	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
 src/projection/engine.rs	build_actor	body	ea58c069e9f6eb262a41aaa2a8747815325227aeb803ca444cd56734e7b456e6	the reviewed body of the reader in the read row above; an edit to it is a reviewed change

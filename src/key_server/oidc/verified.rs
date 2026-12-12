@@ -107,9 +107,11 @@ impl TrustedAddress {
     pub(crate) fn of(identity: &VerifiedIdentity) -> Option<Self> {
         identity.trusted_email.clone().map(Self)
     }
+}
 
+#[cfg(test)]
+impl TrustedAddress {
     /// An address for the crate's own tests, which have no verifier run.
-    #[cfg(test)]
     pub(crate) fn for_test(address: &str) -> Self {
         Self(address.to_owned())
     }

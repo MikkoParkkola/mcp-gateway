@@ -114,6 +114,13 @@ fn the_test_constructor_is_crate_only_and_test_only() {
         .to_vec();
     // The provenance the crate's tests pass is test-only and crate-only too.
     expected.push(("Provenance".to_owned(), "for_test".to_owned(), true, true));
+    // So is the trusted address a stored binding's rows build without a verifier.
+    expected.push((
+        "TrustedAddress".to_owned(),
+        "for_test".to_owned(),
+        true,
+        true,
+    ));
     expected.sort();
     assert_eq!(found, expected);
 }
