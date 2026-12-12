@@ -129,8 +129,9 @@ impl Isolation {
 /// Why a command preview cannot run on this host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    /// Ubuntu 23.10 and later restrict unprivileged user namespaces through
-    /// `AppArmor` until a profile allows them for this binary.
+    /// Ubuntu 24.04 and later restrict unprivileged user namespaces through
+    /// `AppArmor` until a profile allows them for this binary (23.10 brought
+    /// the restriction in, off by default). Detected by its sysctl, not by version.
     AppArmorRestricted,
     /// `user.max_user_namespaces = 0` (STIG-hardened RHEL and the like).
     UserNamespacesDisabled,
