@@ -589,15 +589,18 @@ IdP could satisfy a rule written for the first.
   the token as having no email. Microsoft Entra ID omits the claim by default, so Entra users lose
   email and domain matches: move them to issuer-only rules (the issuer pins the tenant) or group
   rules before upgrading, or they get 403 at token exchange. Okta and Auth0 send it when the
-  `email` scope is granted; Keycloak only with the client's `email verified` mapper on.
-- **Matching is ASCII case-insensitive and `domain` is exact.** `Alice@Corp.COM` matches
-  `alice@corp.com` and `corp.com`. `domain: corp.com` does not match `eu.corp.com`; give each
+  `email` scope is granted; Keycloak only with the client's `email verified` mapper on. The
+  provider must also be trusted for email: `email_trusted: true` on its `key_server.oidc` entry,
+  or Google through `hd` (see the email-trust item, GHSA-v6p4-fhpp-5mpc).
+- **Domains match ASCII case-insensitively and `domain` is exact.** `alice@Corp.COM` matches
+  `alice@corp.com` and `corp.com`; the part before `@` compares exactly, so `Alice@corp.com` does
+  not match `alice@corp.com`. `domain: corp.com` does not match `eu.corp.com`; give each
   subdomain its own rule. An address without exactly one `@` has no domain.
 - **`DELETE /auth/tokens` requires `issuer`** as well as `subject`, and returns 400 without it.
   The per-identity token cap also counts `(issuer, subject)`, so the same `sub` at two IdPs no
   longer shares a cap or a revocation. The token store is in memory, so the upgrade restart drops
   every issued key-server token; clients exchange again.
-- **Control-plane role mapping** gets the same verified-email and case-insensitive matching with
+- **Control-plane role mapping** gets the same verified-email and domain matching with
   no config change, except a `role: admin` rule whose only condition is `domain`, which item 51
   refuses.
 - **Identity propagation** stops carrying an unverified email: the gateway-signed assertion's

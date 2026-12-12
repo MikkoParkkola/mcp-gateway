@@ -88,6 +88,33 @@ pub struct VerifiedIdentity {
     groups: Vec<String>,
     /// Issuer URL.
     issuer: String,
+    /// The address the email-trust rule accepted, normalised. Only the OIDC
+    /// verifier decides it; a delegated-bearer event binding may carry it
+    /// back as a [`TrustedAddress`], which only this decision can mint.
+    trusted_email: Option<String>,
+}
+
+/// An address the OIDC verifier's email-trust rule accepted, as a stored
+/// delegated-bearer binding carries it. Its field is private: crate code gets
+/// one only from a verified identity ([`TrustedAddress::of`]) or by reading
+/// the events store back, never from a plain string.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub(crate) struct TrustedAddress(String);
+
+impl TrustedAddress {
+    /// The address `identity`'s verifier trusted, if any.
+    pub(crate) fn of(identity: &VerifiedIdentity) -> Option<Self> {
+        identity.trusted_email.clone().map(Self)
+    }
+}
+
+#[cfg(test)]
+impl TrustedAddress {
+    /// An address for the crate's own tests, which have no verifier run.
+    pub(crate) fn for_test(address: &str) -> Self {
+        Self(address.to_owned())
+    }
 }
 
 /// Names the email, name and groups only by presence, as `IdTokenClaims`
@@ -101,6 +128,7 @@ impl std::fmt::Debug for VerifiedIdentity {
             .field("name", &shown(self.name.is_some()))
             .field("groups", &shown(!self.groups.is_empty()))
             .field("issuer", &self.issuer)
+            .field("trusted_email", &shown(self.trusted_email.is_some()))
             .finish()
     }
 }
@@ -126,7 +154,52 @@ impl VerifiedIdentity {
             name,
             groups,
             issuer,
+            trusted_email: None,
         })
+    }
+
+    /// This identity with the address the verifier's email-trust rule
+    /// accepted. Visible only to the OIDC verifier's module.
+    pub(super) fn with_trusted_email(mut self, trusted: Option<String>) -> Self {
+        self.trusted_email = trusted;
+        self
+    }
+
+    /// A stored OIDC identity read back with the address the verifier
+    /// trusted when it was stored. Only the events store can mint the token
+    /// this takes, so nothing else gains a route to a trusted address; the
+    /// store vouches for the email and groups beside it the same way.
+    pub(crate) fn from_own_store(
+        token: crate::events::ReadFromOwnStore,
+        issuer: String,
+        subject: String,
+        email: String,
+        groups: Vec<String>,
+        trusted_email: Option<TrustedAddress>,
+    ) -> Option<Self> {
+        Self::checked(
+            Provenance::OwnStore(token),
+            issuer,
+            subject,
+            email,
+            None,
+            groups,
+        )
+        .map(|identity| identity.with_trusted_email(trusted_email.map(|t| t.0)))
+    }
+
+    /// The address authorization may decide with: present only when the
+    /// OIDC verifier's email-trust rule accepted it. Normalised: the domain
+    /// is lowercase without a trailing dot; the local part is as signed.
+    #[must_use]
+    pub fn trusted_email(&self) -> Option<&str> {
+        self.trusted_email.as_deref()
+    }
+
+    /// The domain of [`Self::trusted_email`].
+    #[must_use]
+    pub fn trusted_domain(&self) -> Option<&str> {
+        crate::key_server::email_trust::domain_of(self.trusted_email()?)
     }
 
     /// The actor id an identity with this `issuer` and `subject` would have,
@@ -186,7 +259,8 @@ impl VerifiedIdentity {
 /// make an identity this way.
 #[cfg(test)]
 impl VerifiedIdentity {
-    /// An identity from its five parts, in field order.
+    /// An identity from its five parts, in field order, its email trusted
+    /// as if the verifier had accepted it.
     pub(crate) fn for_test(
         subject: impl Into<String>,
         email: impl Into<String>,
@@ -194,12 +268,15 @@ impl VerifiedIdentity {
         groups: Vec<String>,
         issuer: impl Into<String>,
     ) -> Self {
+        let email = email.into();
+        let trusted_email = crate::key_server::email_trust::normalize_email(&email);
         Self {
             subject: subject.into(),
-            email: email.into(),
+            email,
             name,
             groups,
             issuer: issuer.into(),
+            trusted_email,
         }
     }
 
@@ -210,10 +287,19 @@ impl VerifiedIdentity {
         self
     }
 
-    /// This identity with another email.
+    /// This identity with another email, trusted as [`Self::for_test`] does.
     #[must_use]
     pub(crate) fn with_email(mut self, email: impl Into<String>) -> Self {
         self.email = email.into();
+        self.trusted_email = crate::key_server::email_trust::normalize_email(&self.email);
+        self
+    }
+
+    /// This identity with no trusted email, as every source other than the
+    /// OIDC verifier yields it.
+    #[must_use]
+    pub(crate) fn untrusted(mut self) -> Self {
+        self.trusted_email = None;
         self
     }
 

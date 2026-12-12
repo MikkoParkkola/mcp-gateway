@@ -298,7 +298,7 @@ async fn two_owner_gateway(
     cfg["key_server"] = json!({
         "enabled": true, "delegated_bearer": true, "max_oidc_token_age_secs": 3600,
         "oidc": [{"issuer": issuer.url, "auto_discover": true,
-            "audiences": [issuer::AUDIENCE]}],
+            "audiences": [issuer::AUDIENCE], "email_trusted": true}],
         "policies": policies,
     });
     // One trust file for both TLS peers the child talks to.

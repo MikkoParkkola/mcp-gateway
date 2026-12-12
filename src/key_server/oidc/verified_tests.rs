@@ -57,7 +57,15 @@ fn every_field_is_private() {
         .collect();
     assert_eq!(
         fields,
-        ["subject", "email", "name", "groups", "issuer"].map(|n| (n.to_owned(), true)),
+        [
+            "subject",
+            "email",
+            "name",
+            "groups",
+            "issuer",
+            "trusted_email"
+        ]
+        .map(|n| (n.to_owned(), true)),
     );
 }
 
@@ -106,6 +114,13 @@ fn the_test_constructor_is_crate_only_and_test_only() {
         .to_vec();
     // The provenance the crate's tests pass is test-only and crate-only too.
     expected.push(("Provenance".to_owned(), "for_test".to_owned(), true, true));
+    // So is the trusted address a stored binding's rows build without a verifier.
+    expected.push((
+        "TrustedAddress".to_owned(),
+        "for_test".to_owned(),
+        true,
+        true,
+    ));
     expected.sort();
     assert_eq!(found, expected);
 }
