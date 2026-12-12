@@ -163,33 +163,92 @@ fn cost_legacy_carry_ignores_a_closed_legacy_day() {
     );
 }
 
-/// With the override unset the two directories are one: the file is one
-/// source, counted once, with no warning.
+/// With the override unset the two directories are one, so the file is never
+/// read a second time as a 3.x file. A damaged file shows it: read as 3.x,
+/// it would be reported as 3.x cost data.
 #[test]
 fn cost_legacy_carry_same_directory_is_one_source() {
-    let (spend, warnings) = same_utc_day(|| {
-        let own = tempfile::tempdir().expect("tempdir");
-        write(own.path(), 0.7, now(), None);
-        capture_warnings(|| boot(own.path(), own.path()))
-    });
-    assert!(close(spend, 0.7), "one file must count once: {spend}");
-    assert!(warnings.is_empty(), "no warning expected:\n{warnings}");
+    let own = tempfile::tempdir().expect("tempdir");
+    std::fs::write(own.path().join("costs.json"), "not json").expect("write");
+    let (spend, warnings) = capture_warnings(|| boot(own.path(), own.path()));
+    assert!(
+        spend.abs() < 1e-12,
+        "a damaged file restored spend: {spend}"
+    );
+    assert!(
+        !warnings.contains("3.x"),
+        "the own file was read as 3.x:\n{warnings}"
+    );
 }
 
 /// A symlink to the old directory reaches the same file under another path.
 #[cfg(unix)]
 #[test]
 fn cost_legacy_carry_symlinked_directory_is_one_source() {
-    let (spend, warnings) = same_utc_day(|| {
+    let own = tempfile::tempdir().expect("tempdir");
+    let links = tempfile::tempdir().expect("tempdir");
+    let legacy = links.path().join("legacy");
+    std::os::unix::fs::symlink(own.path(), &legacy).expect("symlink");
+    std::fs::write(own.path().join("costs.json"), "not json").expect("write");
+    let (_, warnings) = capture_warnings(|| boot(own.path(), &legacy));
+    assert!(
+        !warnings.contains("3.x"),
+        "the own file was read as 3.x:\n{warnings}"
+    );
+}
+
+/// Another 4.0 gateway's file in the default directory is not a 3.x file:
+/// every 4.0 save lists its budgeted names, which 3.x never wrote.
+#[test]
+fn cost_legacy_carry_ignores_a_4x_file_in_the_default_directory() {
+    let spend = same_utc_day(|| {
         let own = tempfile::tempdir().expect("tempdir");
-        let links = tempfile::tempdir().expect("tempdir");
-        let legacy = links.path().join("legacy");
-        std::os::unix::fs::symlink(own.path(), &legacy).expect("symlink");
-        write(own.path(), 0.7, now(), None);
-        capture_warnings(|| boot(own.path(), &legacy))
+        let legacy = tempfile::tempdir().expect("tempdir");
+        write(legacy.path(), 0.7, now(), None);
+        let path = legacy.path().join("costs.json");
+        let mut other = cost_persistence::load(&path).expect("load");
+        other.tool_owned = Some(Vec::new());
+        cost_persistence::save(&path, &other).expect("save");
+        boot(own.path(), legacy.path())
     });
-    assert!(close(spend, 0.7), "one file must count once: {spend}");
-    assert!(warnings.is_empty(), "no warning expected:\n{warnings}");
+    assert!(
+        spend.abs() < 1e-12,
+        "another 4.0 gateway's spend was taken: {spend}"
+    );
+}
+
+/// A damaged 3.x file is reported by path and the own file still counts.
+#[test]
+fn cost_legacy_carry_damaged_legacy_keeps_own() {
+    let (spend, warnings, path) = same_utc_day(|| {
+        let own = tempfile::tempdir().expect("tempdir");
+        let legacy = tempfile::tempdir().expect("tempdir");
+        write(own.path(), 0.4, now(), None);
+        std::fs::write(legacy.path().join("costs.json"), "not json").expect("write");
+        let (spend, warnings) = capture_warnings(|| boot(own.path(), legacy.path()));
+        (spend, warnings, costs(legacy.path()))
+    });
+    assert!(close(spend, 0.4), "the own snapshot was not kept: {spend}");
+    assert!(
+        warnings.contains(&path),
+        "the damaged file is not named:\n{warnings}"
+    );
+}
+
+/// A damaged own file does not hide today's 3.x spend.
+#[test]
+fn cost_legacy_carry_damaged_own_restores_legacy() {
+    let spend = same_utc_day(|| {
+        let own = tempfile::tempdir().expect("tempdir");
+        let legacy = tempfile::tempdir().expect("tempdir");
+        std::fs::write(own.path().join("costs.json"), "not json").expect("write");
+        write(legacy.path(), 0.7, now(), None);
+        boot(own.path(), legacy.path())
+    });
+    assert!(
+        close(spend, 0.7),
+        "today's 3.x spend was not restored: {spend}"
+    );
 }
 
 /// Looking at the 3.x file must not change how the kept snapshot counts its
