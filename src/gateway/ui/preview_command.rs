@@ -429,3 +429,9 @@ mod tests;
 #[cfg(target_os = "linux")]
 #[path = "preview_sandbox_cold_npx_tests.rs"]
 mod cold_npx_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[cfg(unix)]
+#[path = "preview_sandbox_text_tests.rs"]
+mod text_tests;
