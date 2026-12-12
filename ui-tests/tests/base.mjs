@@ -57,3 +57,20 @@ export async function blockingViolations(page, include) {
     .filter((v) => v.impact === 'serious' || v.impact === 'critical' || nameRules.test(v.id))
     .map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
 }
+
+/**
+ * One axe test per look: each of WIDTHS, in light and in dark. `setup(page)` draws the screen
+ * in the state to check; the test then fails on any blocking finding inside `include`.
+ */
+export function axeEachLook(name, setup, include = '#content') {
+  for (const width of WIDTHS) {
+    for (const scheme of ['light', 'dark']) {
+      test(`${name} ${width} px, ${scheme}`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: scheme });
+        await setup(page);
+        expect(await blockingViolations(page, include)).toEqual([]);
+      });
+    }
+  }
+}

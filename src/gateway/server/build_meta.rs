@@ -204,7 +204,7 @@ impl Gateway {
         // MIK-8507: only an API key is charged per key, so name each `per_key`
         // entry that can never limit anyone rather than ignore it silently.
         #[cfg(feature = "cost-governance")]
-        if self.config.cost_governance.enabled {
+        if self.config.cost_governance.is_enabled() {
             let why = if self.config.auth.enabled {
                 "names no configured API key"
             } else {

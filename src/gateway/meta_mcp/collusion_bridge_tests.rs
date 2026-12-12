@@ -358,7 +358,6 @@ async fn meta_bridged_prompt_recorded_under_enforcement() {
         guarded_material_decision: deny,
         personal_data_decision: deny,
         destructive_instruction_decision: deny,
-        tool_poisoning_decision: deny,
         high_risk_action_decision: deny,
         allow_benign_read_only: true,
         non_bypassable: false,

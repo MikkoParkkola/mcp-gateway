@@ -20,6 +20,11 @@ mod admin;
 mod backend_source;
 mod client;
 mod dedupe;
+mod deferred_warn;
+mod delivery;
+#[cfg(tp5)]
+#[cfg(test)]
+mod delivery_tests;
 mod fanout;
 mod governance;
 pub(crate) mod lease;
@@ -54,6 +59,10 @@ mod runtime;
 mod schedule_source;
 mod services;
 mod store;
+mod tap;
+#[cfg(tp5)]
+#[cfg(test)]
+mod tap_tests;
 mod task_source;
 mod types;
 mod upstream;
@@ -75,10 +84,20 @@ pub(crate) use admin::{ReplayRefusal, is_dead_reason};
 pub(crate) use fanout::CatalogueScan;
 #[cfg(feature = "webui")]
 pub(crate) use governance::Actor;
+pub(crate) use records::ReadFromOwnStore;
 pub(crate) use records::{ApiKeyRef, Credential, LiveBinding};
 // Owner-only directory creation and directory sync, shared with the secret
 // files store (ADR-028).
-pub(crate) use records::{create_private_dir, sync_dir};
+pub(crate) use records::sync_dir;
+// Path-based private directory creation: the Windows secret files store's
+// probe (a create only) and the CLI credential store. The unix secret files
+// store holds its directory instead.
+pub(crate) use records::create_private_dir;
+// The files store's sync through its held directory handle.
+pub(crate) use records::sync_with;
+// Test seam only: the secret store's unix settle rows count its folder syncs.
+#[cfg(all(test, unix))]
+pub(crate) use records::sync_fault;
 pub(crate) use rpc::Caller;
 pub(crate) use services::{LiveCredentials, Services};
 pub(crate) use types::CallbackFailure;
@@ -115,6 +134,8 @@ pub(crate) struct EventsHub {
     /// its last receipt, so a burial's receipt comes before any eviction of
     /// it. Taken before the store's own lock, and never with `lifecycle`.
     receipts: tokio::sync::Mutex<()>,
+    /// Recent occurrences per event type, for poll and stream readers.
+    tap: tap::Tap,
     /// Test-only: one subscribe pauses between its commit and its audit.
     #[cfg(test)]
     after_commit: crate::test_pause::Slot,
@@ -337,6 +358,8 @@ impl EventsHub {
             .map_err(|e| {
                 crate::Error::Config(format!("events store {}: {e}", store_dir.display()))
             })?;
+        let tap = tap::Tap::new()
+            .ok_or_else(|| crate::Error::Config("events tap: no randomness for its key".into()))?;
         Ok(Arc::new_cyclic(|me| Self {
             me: me.clone(),
             config: config.clone(),
@@ -355,6 +378,7 @@ impl EventsHub {
             catalogue_gate: parking_lot::Mutex::new(()),
             webhook_registry: std::sync::OnceLock::new(),
             receipts: tokio::sync::Mutex::new(()),
+            tap,
             #[cfg(test)]
             after_commit: crate::test_pause::Slot::default(),
             #[cfg(test)]
@@ -443,11 +467,12 @@ impl EventsHub {
         all
     }
 
-    /// The `capabilities.events` value, or `None` when no source offers an
-    /// event type (design §6.1). `listChanged` is false: nothing pushes a
+    /// Whether some source offers an event type now (design §6.1): the hub's
+    /// half of the Events extension offer. Advertised with an empty settings
+    /// object, which SEP-3415 reads as `listChanged` false: nothing pushes a
     /// catalogue change, so a client re-reads `events/list` (MIK-7803).
-    pub(crate) fn capability(&self) -> Option<serde_json::Value> {
-        (!self.catalogue().is_empty()).then(|| serde_json::json!({ "listChanged": false }))
+    pub(crate) fn offers_events(&self) -> bool {
+        !self.catalogue().is_empty()
     }
 }
 

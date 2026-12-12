@@ -612,7 +612,7 @@ async fn registered_gateway_tasks(
 ) {
     let mut config = Config::default();
     config.tasks.store_dir = path.display().to_string();
-    config.events.enabled = false;
+    config.events.enabled = Some(false);
     let built = Gateway::new(config.clone())
         .await
         .expect("gateway constructor")

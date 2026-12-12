@@ -199,6 +199,7 @@ fn a_verified_identity_gets_dispatchs_grant_subject() {
 /// An authenticated API-key client named `name`.
 fn api_key_client(name: &str) -> crate::gateway::auth::AuthenticatedClient {
     crate::gateway::auth::AuthenticatedClient {
+        previous_secret: false,
         name: name.to_owned(),
         rate_limit: 0,
         backends: vec!["*".to_owned()],

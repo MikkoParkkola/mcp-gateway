@@ -28,6 +28,20 @@ const BOUND: Duration = Duration::from_secs(2);
 /// The largest value the Secret Service store takes (ADR-028 rule 2).
 const LIMIT: usize = 8_192;
 
+/// The one refusal for a name outside ADR-028's grammar. It never repeats the
+/// name: a mistyped literal secret would otherwise reach a log.
+const INVALID_NAME: &str = "the keychain name is not valid (1-128 of A-Z, a-z, 0-9, '.', '_', '-')";
+
+/// A name in ADR-028's grammar, checked by each entry point before anything
+/// is spawned: a quote could end the `GVariant` string `search` builds.
+fn checked(name: &str) -> Result<(), KeychainError> {
+    if super::secret_ref::is_keychain_name(name) {
+        Ok(())
+    } else {
+        Err(KeychainError::Unavailable(INVALID_NAME.into()))
+    }
+}
+
 /// The Secret Service through its command-line tools.
 pub(crate) struct LinuxKeychain {
     gdbus: Option<PathBuf>,
@@ -57,9 +71,10 @@ impl LinuxKeychain {
 
     /// `(unlocked, locked)` item counts for `name`, from `SearchItems`.
     fn search(&self, name: &str) -> Result<(usize, usize), KeychainError> {
+        checked(name)?;
         let gdbus = self.gdbus()?;
-        // The name is ADR-028's grammar, so it needs no quoting beyond the
-        // GVariant string's own quotes.
+        // Checked above against ADR-028's grammar, so the name needs no quoting
+        // beyond the GVariant string's own quotes.
         // `SearchItems` takes `a{ss}`: a plain string value, not a variant.
         let attributes = format!("{{'service': '{name}'}}");
         let output = run(
@@ -83,7 +98,7 @@ impl LinuxKeychain {
                 "the Secret Service did not answer on the session bus".into(),
             ));
         }
-        parse_search(&String::from_utf8_lossy(output.stdout.as_bytes())).ok_or_else(|| {
+        parse_search(&String::from_utf8_lossy(output.stdout.expose_bytes())).ok_or_else(|| {
             KeychainError::Unavailable("the Secret Service gave an unreadable answer".into())
         })
     }
@@ -121,7 +136,7 @@ impl LinuxKeychain {
             None,
             self.bound,
         )?;
-        let reply = String::from_utf8_lossy(output.stdout.as_bytes()).into_owned();
+        let reply = String::from_utf8_lossy(output.stdout.expose_bytes()).into_owned();
         match (output.success, reply.trim()) {
             (true, "(<false>,)") => Ok(()),
             (true, "(<true>,)") => Err(KeychainError::Locked),
@@ -133,6 +148,7 @@ impl LinuxKeychain {
 }
 
 impl SecretStore for LinuxKeychain {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         StoreKind::Keychain
     }
@@ -152,6 +168,9 @@ impl SecretStore for LinuxKeychain {
     }
 
     fn create(&self, name: &str, value: &[u8]) -> Result<String, StoreError> {
+        if checked(name).is_err() {
+            return Err(StoreError::Failed(INVALID_NAME.into()));
+        }
         let secret_tool = self.secret_tool().map_err(store_error)?;
         self.default_unlocked().map_err(store_error)?;
         // `secret-tool store` replaces an item with the same attributes, so
@@ -162,11 +181,17 @@ impl SecretStore for LinuxKeychain {
         let label = format!("--label={name}");
         let output = run(
             secret_tool,
-            &["store", &label, "service", name],
+            // "--": a name may start with `-`; after it, secret-tool reads the
+            // name as the attribute value, never as an option.
+            &["store", &label, "--", "service", name],
             Some(value),
             self.bound,
         )
         .map_err(store_error)?;
+        // A store killed by a signal may have sent its request already: open.
+        if output.signaled {
+            return Err(StoreError::TimedOut);
+        }
         if !output.success {
             return Err(StoreError::Failed("secret-tool store failed".into()));
         }
@@ -174,7 +199,11 @@ impl SecretStore for LinuxKeychain {
     }
 
     fn delete(&self, name: &str) -> Result<(), StoreError> {
-        match self.search(name).map_err(store_error)? {
+        if checked(name).is_err() {
+            return Err(StoreError::Failed(INVALID_NAME.into()));
+        }
+        // Checks before the clear run nothing: their timeout is no pending delete.
+        match self.search(name).map_err(probe_error)? {
             (0, 0) => return Ok(()),
             // Any locked match could make `clear` ask to unlock: refused.
             (_, 1..) => {
@@ -186,15 +215,21 @@ impl SecretStore for LinuxKeychain {
         }
         let secret_tool = self.secret_tool().map_err(store_error)?;
         // The same gate as every other spawn.
-        self.default_unlocked().map_err(store_error)?;
-        let output =
-            run(secret_tool, &["clear", "service", name], None, self.bound).map_err(store_error)?;
-        // Durable means gone: the search, not the exit status, decides.
-        match (output.success, self.search(name).map_err(store_error)?) {
-            (true, (0, 0)) => Ok(()),
-            _ => Err(StoreError::Failed(
-                "secret-tool clear left the entry in place".into(),
-            )),
+        self.default_unlocked().map_err(probe_error)?;
+        run(
+            secret_tool,
+            &["clear", "--", "service", name],
+            None,
+            self.bound,
+        )
+        .map_err(store_error)?;
+        // Durable means gone: the search, not the exit status, decides. Once
+        // the clear has run, a search that cannot answer leaves the outcome
+        // open (a timeout), never a definite failure; so does an entry still
+        // found, as the service may yet finish the delete.
+        match self.search(name) {
+            Ok((0, 0)) => Ok(()),
+            _ => Err(StoreError::TimedOut),
         }
     }
 }
@@ -223,13 +258,19 @@ fn store_error(error: KeychainError) -> StoreError {
 
 impl KeychainRead for LinuxKeychain {
     fn read(&self, name: &str) -> Result<WipedBytes, KeychainError> {
+        checked(name)?;
         match self.search(name)? {
             (0, 0) => return Err(KeychainError::Missing),
             (0, _) => return Err(KeychainError::Locked),
             _ => {}
         }
         let secret_tool = self.secret_tool()?;
-        let output = run(secret_tool, &["lookup", "service", name], None, self.bound)?;
+        let output = run(
+            secret_tool,
+            &["lookup", "--", "service", name],
+            None,
+            self.bound,
+        )?;
         // An exit status cannot tell "not found" from a bus failure, and the
         // search already said the item exists, so a failure here is the store's.
         if !output.success {
@@ -255,6 +296,9 @@ fn parse_search(reply: &str) -> Option<(usize, usize)> {
 /// What a finished child produced; stdout is wiped on drop.
 struct Finished {
     success: bool,
+    /// Killed by a signal rather than exiting: whatever it had asked of the
+    /// service may still happen.
+    signaled: bool,
     stdout: WipedBytes,
 }
 
@@ -292,7 +336,7 @@ fn run(
             let spawned = std::thread::Builder::new()
                 .name("keychain-stdin".into())
                 .spawn(move || {
-                    let _ = pipe.write_all(value.as_bytes());
+                    let _ = pipe.write_all(value.expose_bytes());
                 });
             let Ok(handle) = spawned else {
                 let _ = child.kill();
@@ -331,6 +375,7 @@ fn run(
     }
     Ok(Finished {
         success: status.success(),
+        signaled: std::os::unix::process::ExitStatusExt::signal(&status).is_some(),
         stdout: WipedBytes::new(stdout),
     })
 }

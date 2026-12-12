@@ -38,6 +38,7 @@ async fn modern(
     )
     .declared_capabilities();
     let context = MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         signing: None,
         execution: None,

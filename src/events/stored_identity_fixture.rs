@@ -20,6 +20,7 @@ pub(crate) fn config() -> crate::config::Config {
 /// The observation basis a subscribe on `signed` records.
 pub(crate) fn basis() -> Value {
     let witness = crate::key_server::oidc::VerifiedIdentity::checked(
+        crate::key_server::oidc::Provenance::for_test(),
         "https://idp".into(),
         "witness".into(),
         "w@h".into(),

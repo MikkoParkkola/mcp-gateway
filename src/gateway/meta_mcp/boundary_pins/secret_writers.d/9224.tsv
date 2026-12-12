@@ -1,0 +1,2 @@
+# file	function	kind	count	class	reason
+src/gateway/ui/keys_write.rs	write_audited	persist:replace_audited	1	no-backend-values	the key write under its audit; writes only auth.api_keys, no backend value

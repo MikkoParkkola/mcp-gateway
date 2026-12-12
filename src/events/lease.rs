@@ -36,7 +36,7 @@ pub(crate) struct LeaseKey {
     pub obs: String,
 }
 
-/// Why a lease was refused; each maps to a -32014 detail.
+/// Why a lease was refused; each maps to a -32026 detail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LeaseRefusal {
     /// The core-dump guard is not applied; the value is its refusal detail.
@@ -48,7 +48,7 @@ pub(crate) enum LeaseRefusal {
 }
 
 impl LeaseRefusal {
-    /// The `-32014` reason and its `data.detail`, if any.
+    /// The `-32026` reason and its `data.detail`, if any.
     pub(crate) fn reason(self) -> (&'static str, Option<&'static str>) {
         match self {
             Self::CoreDumpGuard(detail) => ("core_dump_guard_unavailable", Some(detail)),

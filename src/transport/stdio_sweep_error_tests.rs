@@ -123,10 +123,11 @@ fn stranger_leg(pidfd: bool) {
     assert_eq!(report.incomplete_reads, 0);
 }
 
-/// The gate itself: a by-pid Kill goes only to a stopped or zombie process.
-/// Red if a Kill is let through to a running (or unreadable) process.
+/// The gate itself: a by-pid Kill goes only to a stopped process; a zombie is
+/// answered Done and sent nothing. Red if a Kill is let through to a running (or
+/// unreadable) process, or a zombie is sent one.
 #[test]
-fn the_by_pid_gate_lets_a_kill_reach_only_a_stopped_or_zombie_process() {
+fn the_by_pid_gate_lets_a_kill_reach_only_a_stopped_process() {
     for (state, kill_ok) in [
         (ProcState::Stopped, true),
         (ProcState::Zombie, true),
@@ -137,10 +138,10 @@ fn the_by_pid_gate_lets_a_kill_reach_only_a_stopped_or_zombie_process() {
         assert_eq!(by_pid_gate(Sig::Kill, state).is_ok(), kill_ok, "{state:?}");
         assert_eq!(
             by_pid_gate(Sig::Kill, state),
-            if kill_ok {
-                Ok(())
-            } else {
-                Err(SignalError::NotStopped)
+            match state {
+                ProcState::Stopped => Ok(Gate::Send),
+                ProcState::Zombie => Ok(Gate::Done),
+                _ => Err(SignalError::NotStopped),
             },
             "{state:?}"
         );
@@ -404,14 +405,18 @@ fn a_member_that_exited_by_itself_is_not_a_stop_mismatch() {
     );
 }
 
-/// Only a stopped process born after the member, at the member's pid, is a
-/// stray stop's victim.
-/// Red if a running process, an older one or another pid qualifies.
+/// Only a process born after the member, at the member's pid, is a stray stop's
+/// possible victim, whether it reads stopped or running (our stop may be pending).
+/// Red if the member itself, an older process or another pid qualifies, or if a
+/// running later one does not.
 #[test]
-fn only_a_stopped_later_process_at_the_pid_is_a_stray_stop() {
+fn only_a_later_process_at_the_pid_is_a_stray_stop() {
     let member = id_at(11, 500);
     assert!(is_stray_stop(member, id_at(11, 501), ProcState::Stopped));
-    assert!(!is_stray_stop(member, id_at(11, 501), ProcState::Running));
+    assert!(
+        is_stray_stop(member, id_at(11, 501), ProcState::Running),
+        "a later-born running process may have our stop pending"
+    );
     assert!(
         !is_stray_stop(member, id_at(11, 500), ProcState::Stopped),
         "the member itself"

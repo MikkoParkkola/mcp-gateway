@@ -222,9 +222,8 @@ where
     (value, meter.stop())
 }
 
-/// Set in a re-executed child. Its presence is what tells a test body it is
-/// the one that must actually measure.
-const CHILD_ENV: &str = "MCPGW_ALLOC_METER_CHILD";
+/// Set in a re-executed child: [`crate::test_home::isolate`]'s marker.
+const CHILD_ENV: &str = crate::test_home::ISOLATED;
 
 /// Returns `true` in the PARENT, after running this one test in a child that
 /// did the measuring. Returns `false` in the child, meaning "you are the
@@ -232,30 +231,12 @@ const CHILD_ENV: &str = "MCPGW_ALLOC_METER_CHILD";
 ///
 /// Why a child at all: thread-local totals already keep other tests out of a
 /// reading, but [`measure_async_process_wide`] counts every thread, so only a
-/// process running exactly one test can use it.
-///
-/// `--exact` plus the assertion on `1 passed` is load-bearing. A child that
-/// matched zero tests exits 0, and the parent would go green on a test that
-/// never ran — a case that can never fail is not a test.
+/// process running exactly one test can use it. The child and its checks are
+/// [`crate::test_home::isolate`]'s.
 pub(crate) fn isolate(test_path: &str) -> bool {
-    if std::env::var_os(CHILD_ENV).is_some() {
+    let Some(stdout) = crate::test_home::isolate(test_path, &[], &[]) else {
         return false;
-    }
-    let output = crate::test_home::test_binary()
-        .args([test_path, "--exact", "--nocapture", "--test-threads=1"])
-        .env(CHILD_ENV, "1")
-        .output()
-        .expect("re-executing the test binary must succeed");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "isolated child failed for {test_path}\n--- child stdout ---\n{stdout}\n--- child stderr ---\n{stderr}"
-    );
-    assert!(
-        stdout.contains("1 passed"),
-        "isolated child for {test_path} did not run exactly one test\n--- child stdout ---\n{stdout}"
-    );
+    };
     // a passing child's measurements reach the log too.
     // A direct stderr write, because libtest captures only the print
     // macros; one write with its own newlines, so the block starts and

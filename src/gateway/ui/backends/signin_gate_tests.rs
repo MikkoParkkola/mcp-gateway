@@ -42,6 +42,7 @@ const WIRES: [Wire; 2] = [Wire::Http1Host, Wire::Http2Authority];
 
 fn admin() -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         name: "signin-gate-admin".to_string(),
         rate_limit: 0,
         backends: vec!["*".to_string()],

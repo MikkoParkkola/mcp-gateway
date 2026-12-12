@@ -618,3 +618,140 @@ fn a_recomputed_entry_hash_is_sha256_tagged_hex_of_the_core() {
         "sha256:015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862"
     );
 }
+
+/// A signed log holding one record made with a key's old secret (the flag
+/// set in its `who`); gives the log and its config.
+fn flagged_log() -> (TempLog, Arc<TransparencyLogConfig>) {
+    let tmp = TempLog::new();
+    let cfg = cfg_with_sig(tmp.path());
+    let logger = TransparencyLogger::open(cfg.clone()).unwrap();
+    // The shape production signs: an API-key who whose request matched the
+    // key's previous secret.
+    let who = crate::security::audit::AuditWho::from_parts(
+        crate::security::audit::CredentialKind::ApiKey,
+        crate::gateway::record_principal::RecordPrincipal::none(),
+        Some("ops"),
+        None,
+        true,
+    );
+    let mut fields = serde_json::Map::new();
+    fields.insert("event".into(), serde_json::json!("w4"));
+    logger
+        .append_event(fields, &crate::security::audit::AuditEnvelope::ok(who))
+        .unwrap();
+    drop(logger);
+    (tmp, cfg)
+}
+
+/// W1 (ROTATE.2), the golden half of the plan's w1 row: a whole signed log
+/// written by the code from before the old-secret flag existed still passes
+/// the signed verify. The three files in `tests/fixtures/old_secret_flag` were written
+/// by the release line's own logger under this file's test key
+/// (`cfg_with_sig`) and checked in unchanged. The `who` half of w1 is in
+/// `security/audit_tests.rs`; a new flagged log verifying is w4's control.
+#[test]
+fn w1_a_signed_log_written_before_the_flag_still_verifies() {
+    let tmp = TempLog::new();
+    let path = tmp.path();
+    let beside = |suffix: &str| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        std::path::PathBuf::from(name)
+    };
+    let fixtures: [(std::path::PathBuf, &[u8]); 3] = [
+        (
+            path.to_path_buf(),
+            include_bytes!("../../tests/fixtures/old_secret_flag/pre-flag-signed.jsonl"),
+        ),
+        (
+            beside(".hwm"),
+            include_bytes!("../../tests/fixtures/old_secret_flag/pre-flag-signed.jsonl.hwm"),
+        ),
+        (
+            beside(".sigstart"),
+            include_bytes!("../../tests/fixtures/old_secret_flag/pre-flag-signed.jsonl.sigstart"),
+        ),
+    ];
+    for (file, bytes) in fixtures {
+        std::fs::write(&file, bytes).expect("the fixture is written");
+    }
+    let entries = read_entries(path);
+    assert!(
+        !entries.is_empty()
+            && entries
+                .iter()
+                .all(|e| !e.to_string().contains("previous_secret")),
+        "premise: a signed log from before the flag"
+    );
+    let verdict = verify_log_signed(path, &cfg_with_sig(path)).unwrap();
+    assert!(
+        verdict.ok,
+        "a log written before the flag no longer verifies: {:?}",
+        verdict.error_message
+    );
+}
+
+/// One way to edit a flagged record's `who`, as a tamper row applies it.
+type Tamper = fn(&mut serde_json::Value);
+
+/// W4 (ROTATE.2), a guard row: the old-secret flag is covered by the record's
+/// hash and signature. Turning it off, dropping it, or dropping it and
+/// recomputing the hash without the signing key each fails the signed
+/// verify; the untouched log passes. Its red is the mutant M17 (the entry
+/// hash not covering the flag), which the third tamper kills.
+#[test]
+fn w4_the_old_secret_flag_cannot_be_edited_out() {
+    let (tmp, cfg) = flagged_log();
+    assert!(
+        verify_log_signed(tmp.path(), &cfg).unwrap().ok,
+        "control: the intact log verifies"
+    );
+    {
+        // Control for the rewrite the tampers use: read and written back
+        // untouched, the log still verifies, so a failure below is the tamper's.
+        let (tmp, cfg) = flagged_log();
+        let entries = read_entries(tmp.path());
+        write_entries(tmp.path(), &entries);
+        assert!(
+            verify_log_signed(tmp.path(), &cfg).unwrap().ok,
+            "control: an untouched rewrite verifies"
+        );
+    }
+    let tampers: [(&str, Tamper); 3] = [
+        ("turned off", |who| who["previous_secret"] = false.into()),
+        ("dropped", |who| {
+            who.as_object_mut().unwrap().remove("previous_secret");
+        }),
+        ("dropped, hash recomputed", |who| {
+            who.as_object_mut().unwrap().remove("previous_secret");
+        }),
+    ];
+    for (label, tamper) in tampers {
+        let (tmp, cfg) = flagged_log();
+        let mut entries = read_entries(tmp.path());
+        let last = entries.last_mut().unwrap();
+        assert_eq!(
+            last["who"]["previous_secret"], true,
+            "premise: the record is flagged"
+        );
+        tamper(&mut last["who"]);
+        let recomputed = label.ends_with("recomputed");
+        if recomputed {
+            last["entry_hash"] = recompute_entry_hash(last).unwrap().into();
+        }
+        let counter = last["counter"].as_u64();
+        write_entries(tmp.path(), &entries);
+        let verdict = verify_log_signed(tmp.path(), &cfg).unwrap();
+        assert!(!verdict.ok, "{label}: the tamper verified");
+        if recomputed {
+            // The hash now matches the edited record, so only the signature
+            // can refuse it: the refusal is the signature's, at that record.
+            assert_eq!(
+                verdict.error_at_counter, counter,
+                "{label}: refused elsewhere"
+            );
+            let msg = verdict.error_message.unwrap_or_default();
+            assert!(msg.contains("HMAC sig mismatch"), "{label}: {msg}");
+        }
+    }
+}

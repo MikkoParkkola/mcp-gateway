@@ -6,7 +6,6 @@ use std::path::Path;
 use std::time::Instant;
 
 use crate::config::Config;
-use crate::config_persistence::lock::lock_config;
 use crate::config_persistence::{CommentLoss, Unwritten};
 
 use super::{ReloadContext, ReloadOutcome};
@@ -91,81 +90,6 @@ impl From<MutateError> for ConfigWriteError {
             MutateError::CommentLoss(message) => Self::Failed(message),
         }
     }
-}
-
-/// Serialize `config`, write it atomically, then trigger hot-reload when a
-/// reload context is available.
-///
-/// Persistence is always authoritative for the on-disk file. Hot-reload then
-/// applies only the subset of changes supported by [`ReloadContext`] (for
-/// example, backend changes); server listener changes remain on disk until the
-/// process is restarted.
-///
-/// # Errors
-///
-/// [`ConfigWriteError::Busy`] when a reload held the lock too long, and
-/// [`ConfigWriteError::Failed`] on serialization, write, rename, or reload failure.
-/// With a reload context, also `Failed`, with nothing written, while the
-/// restart gate is closed (see [`ReloadContext::write_and_reload_outcome`]).
-///
-/// Deprecated: the file is replaced from the caller's snapshot with no
-/// concurrency check, so a change made after the snapshot is lost. Use
-/// [`mutate_config_and_reload`]. Removal is planned for 5.0.
-#[deprecated(
-    since = "4.0.0",
-    note = "replaces gateway.yaml from the caller's snapshot with no concurrency check; use mutate_config_and_reload"
-)]
-pub async fn write_config_and_reload(
-    path: &Path,
-    config: &Config,
-    reload_context: Option<&ReloadContext>,
-) -> std::result::Result<(), ConfigWriteError> {
-    #[allow(deprecated)] // the deprecated pair: one delegates to the other
-    write_config_and_reload_outcome(path, config, reload_context)
-        .await
-        .map(|_| ())
-}
-
-/// Serialize `config`, write it atomically, then return any hot-reload outcome.
-///
-/// # Errors
-///
-/// [`ConfigWriteError::Busy`] when a reload held the lock too long, and
-/// [`ConfigWriteError::Failed`] on serialization, write, rename, or reload failure.
-/// With a reload context, also `Failed`, with nothing written, while the
-/// restart gate is closed (see [`ReloadContext::write_and_reload_outcome`]).
-///
-/// Deprecated: the file is replaced from the caller's snapshot with no
-/// concurrency check, so a change made after the snapshot is lost. Use
-/// [`mutate_config_and_reload`]. Removal is planned for 5.0.
-#[deprecated(
-    since = "4.0.0",
-    note = "replaces gateway.yaml from the caller's snapshot with no concurrency check; use mutate_config_and_reload"
-)]
-pub async fn write_config_and_reload_outcome(
-    path: &Path,
-    config: &Config,
-    reload_context: Option<&ReloadContext>,
-) -> std::result::Result<Option<ReloadOutcome>, ConfigWriteError> {
-    if let Some(ctx) = reload_context {
-        // Write and reload share one lock inside the context. Writing here
-        // first would reopen the race the lock exists to close.
-        return ctx.write_and_reload_outcome(path, config).await.map(Some);
-    }
-
-    // No reload lock without a live gateway, but the config lock still
-    // orders this write against every other process's writer.
-    // Written through the target the lock resolved, never `path` again.
-    let locked = lock_config(path, Instant::now() + super::RELOAD_LOCK_WAIT).await?;
-    locked.may_write(path)?;
-    crate::config_persistence::write_config_with(
-        &locked.target,
-        config,
-        CommentLoss::Rewrite,
-        &locked.held,
-    )
-    .map_err(|e| ConfigWriteError::from(MutateError::from(e)))?;
-    Ok(None)
 }
 
 /// What a guarded read-modify-write did: either the change was applied and

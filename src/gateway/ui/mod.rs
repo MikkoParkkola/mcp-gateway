@@ -35,6 +35,8 @@ mod config_history;
 mod content_types_tests;
 pub mod control_plane;
 #[cfg(feature = "cost-governance")]
+mod costs_settings;
+#[cfg(feature = "cost-governance")]
 mod costs_standing;
 mod dashboard;
 pub(in crate::gateway) mod decisions;
@@ -52,6 +54,7 @@ pub mod import;
 mod keys;
 mod keys_create;
 mod keys_revoke;
+mod keys_write;
 mod overview;
 mod policies;
 #[cfg(feature = "firewall")]
@@ -201,6 +204,11 @@ pub fn api_router() -> Router<Arc<AppState>> {
 
     #[cfg(feature = "cost-governance")]
     let router = router.route(routes::UI_COSTS, get(costs));
+    #[cfg(feature = "cost-governance")]
+    let router = router.route(
+        routes::UI_COSTS_SETTINGS,
+        get(costs_settings::costs_settings),
+    );
     // Test builds: a guarded handler that answers without admitting its
     // caller fails the test that sent the request.
     #[cfg(test)]
@@ -208,8 +216,24 @@ pub fn api_router() -> Router<Arc<AppState>> {
     router
 }
 
-/// Build the unauthenticated `/ui` route (serves static HTML, no data).
+/// The served shell document, for the router's rows: the raw index.html is the source form, so a row comparing
+/// what `/ui/*` answers needs the built one. Test builds only; nothing else is widened.
+#[cfg(test)]
+pub(crate) fn shell_document() -> &'static str {
+    *shell::DOCUMENT
+}
+
+/// Every served shell asset as (served name, bytes), for the router's rows: no file on disk carries a served name.
+/// Test builds only; this and `shell_document` are the whole widening.
+#[cfg(test)]
+pub(crate) fn shell_assets() -> &'static [(&'static str, &'static [u8])] {
+    shell::ASSETS.as_slice()
+}
+
+/// Build the unauthenticated `/ui` route (serves static HTML, no data). The shell's served set is built here,
+/// so an asset tree that cannot build fails when the routes are made, never on a request.
 pub fn html_router() -> Router {
+    std::sync::LazyLock::force(&shell::BUILT);
     Router::new()
         .route(routes::UI, get(index))
         .route(routes::UI_CLASSIC, get(index))
@@ -605,13 +629,12 @@ async fn config(
         return refused.into_response();
     }
 
-    // Build a sanitized config snapshot from AppState
     #[allow(
         clippy::disallowed_methods,
         reason = "Admin: the operator dashboard behind admin auth; not a tenant read"
     )]
     let backends = state.backends.all();
-    let servers: Vec<Value> = backends
+    let mut servers: Vec<Value> = backends
         .iter()
         .map(|b| {
             let s = b.status();
@@ -635,6 +658,7 @@ async fn config(
             })
         })
         .collect();
+    servers.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str())); // registry order varies
 
     // Each backend secret slot that holds a reference, as written, read from
     // the literal file: never a resolved value (ADR-028). The flat map and the

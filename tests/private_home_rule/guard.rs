@@ -114,6 +114,10 @@ const WRAPPED: &[(&str, &str)] = &[
         "control_params_meta_without_traceparent_yields_no_otel_key",
     ),
     (
+        "preview_route_linux",
+        "r14_a_command_preview_hides_the_loaded_config_folder",
+    ),
+    (
         "preview_sandbox_inherited_fd",
         "an_inherited_descriptor_makes_the_preview_refuse",
     ),
@@ -147,10 +151,6 @@ const WRAPPED: &[(&str, &str)] = &[
         "a_symlinked_program_runs_under_its_requested_name",
     ),
     (
-        "preview_sandbox_linux_fetch",
-        "ca_files_are_read_only_from_the_run_child",
-    ),
-    (
         "preview_sandbox_linux",
         "canaries_outside_the_binds_are_unreadable",
     ),
@@ -165,7 +165,7 @@ const WRAPPED: &[(&str, &str)] = &[
     ("preview_sandbox_linux", "masked_system_paths_are_empty"),
     (
         "preview_sandbox_linux_fetch",
-        "r1_a_fetching_preview_runs_its_target_after_the_handshake",
+        "r1_a_preview_runs_its_target_after_the_handshake",
     ),
     (
         "preview_sandbox_linux_fetch",
@@ -174,10 +174,6 @@ const WRAPPED: &[(&str, &str)] = &[
     (
         "preview_sandbox_linux_fetch",
         "r6b_a_helper_that_never_connects_is_refused",
-    ),
-    (
-        "preview_sandbox_linux_fetch",
-        "the_ca_snapshot_sits_under_tmp_on_this_host",
     ),
     (
         "preview_sandbox_linux",

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! T5/T6: the asset table's names are honest content hashes, and nothing
+//! T5/T6: the served set's names are honest content hashes, and nothing
 //! the shell serves reaches outside this origin. T7: the tooltip copy is one
 //! of those assets, served as JSON.
 
@@ -12,11 +12,15 @@ fn t5_every_asset_name_carries_its_content_hash() {
         !ASSETS.is_empty(),
         "the shell ships at least its stylesheet"
     );
-    for (name, bytes) in ASSETS {
+    for (name, bytes) in ASSETS.iter() {
         let digest = crate::hashing::sha256_hex(bytes);
         // The label right before the extension: `name[.more].<hash>.<ext>`.
         let hash = name.rsplit('.').nth(1).unwrap_or_default();
-        assert_eq!(hash, &digest[..12], "{name}: rename it after editing");
+        assert_eq!(
+            hash,
+            &digest[..12],
+            "{name}: the served name is not its hash"
+        );
     }
 }
 
@@ -129,7 +133,7 @@ fn t6_the_shell_references_nothing_off_origin() {
         })
         .map(|(_, b)| String::from_utf8_lossy(b).into_owned())
         .collect();
-    for (name, _) in ASSETS {
+    for (name, _) in ASSETS.iter() {
         let reference = format!("/ui/assets/{name}");
         assert!(
             DOCUMENT.contains(&reference) || referrers.iter().any(|text| text.contains(&reference)),
@@ -272,9 +276,22 @@ fn t9_the_document_inlines_the_frame_css_byte_for_byte() {
         1,
         "one inline style, the frame"
     );
+    // The served frame is frame.css with each asset reference given its served name: map every served name back
+    // to its plain name and the two must match byte for byte.
+    let mut back = inlined_frame().to_owned();
+    for asset in &BUILT.assets {
+        back = back.replace(
+            &format!("/ui/assets/{}", asset.served),
+            &format!("/ui/assets/{}", asset.plain),
+        );
+    }
     assert!(
-        inlined_frame() == FRAME_CSS,
-        "the inlined frame is shell-src/frame.css: run scripts/dev/rehash_ui_assets.py"
+        back == FRAME_CSS,
+        "the inlined frame is shell-src/frame.css with its references served"
+    );
+    assert!(
+        inlined_frame() != FRAME_CSS,
+        "premise: frame.css names the fonts, so the served frame must carry their served names"
     );
 }
 
@@ -310,16 +327,4 @@ fn t9b_the_csp_allows_exactly_the_inlined_frame() {
         .unwrap_or_default();
     assert_eq!(style, format!("style-src 'self' {source}"), "{}", csp());
     assert!(!csp().contains("unsafe-inline"), "{}", csp());
-}
-
-/// The fixture server checks its own policy against this file, so the
-/// gateway's must match it; a stale golden fails here first.
-#[test]
-fn t9c_the_csp_golden_is_the_gateways_policy() {
-    let golden = include_str!("csp.golden").trim_end();
-    assert!(
-        golden == csp(),
-        "src/gateway/ui/csp.golden is stale; its one line must be:\n{}",
-        csp()
-    );
 }

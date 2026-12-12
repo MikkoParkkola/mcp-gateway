@@ -168,6 +168,7 @@ async fn ck_delivery_merge_logs_the_caller_key_keyed() {
         crate::gateway::meta_mcp::response_security::DeliveryCredential {
             kind: crate::security::audit::CredentialKind::ApiKey,
             principal: crate::gateway::record_principal::RecordPrincipal::none(),
+            previous_secret: false,
         },
         read,
     )

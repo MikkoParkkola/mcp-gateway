@@ -145,22 +145,23 @@ async fn stdio_serve_obeys_audit_required() {
 }
 
 /// P2c2: the derived default is not written back. The CLI writers load the
-/// file literally and re-serialise the whole config (`edit_config` with
-/// `CommentLoss::Rewrite`), so a value resolved at load would add an
+/// file literally and re-serialise the whole config (`plan_config` then
+/// `apply` with `CommentLoss::Rewrite`), so a value resolved at load would add an
 /// `enabled` line nobody wrote. The edit changes the port so the write
 /// cannot be skipped as a no-op.
 #[test]
 fn a_rewrite_does_not_write_the_derived_audit_default() {
     let dir = tempfile::tempdir().unwrap();
     let path = write_config(&dir, AUTH_ON);
-    mcp_gateway::config_persistence::edit_config(
+    mcp_gateway::config_persistence::plan_config(
         &path,
         mcp_gateway::config_persistence::CommentLoss::Rewrite,
         |config| {
             config.server.port = 39_401;
-            Ok(())
+            Ok(mcp_gateway::cli_support::SecretPlan::none())
         },
     )
+    .and_then(mcp_gateway::config_persistence::ConfigPlan::apply)
     .expect("the rewrite succeeds");
     let text = std::fs::read_to_string(&path).expect("read back");
     let written: yaml::Value = yaml::from_str(&text).expect("valid YAML");

@@ -6,17 +6,11 @@
 //! The gateway exposes the union of many heterogeneous backend tool surfaces.
 //! The projection layer absorbs that churn by:
 //!
-//! 1. Defining a small **canonical schema** ([`Actor`], [`Subject`],
-//!    [`EnvTime`], [`Url`], [`Body`]) that backend responses can be projected
-//!    onto, always preserving the original payload under `_raw`
-//!    ([`Projected`]).
+//! 1. Mapping backend responses onto a small **canonical schema** (actor,
+//!    subject, `env_time`, url, body) through a [`ProjectionSpec`] of per-field
+//!    source paths, always preserving the original payload under `_raw`.
 //! 2. Tagging tools with a [`Role`] (selector / extractor / enricher / action)
 //!    so discovery can be filtered by intent.
-//!
-//! This module (MIK-3531) provides the foundation types and their
-//! serialization contract. The descriptor wiring (role/projection on the tool
-//! descriptor) and the projection logic that consumes a [`ProjectionSpec`] land
-//! in subsequent PRs (MIK-3532 / MIK-3533 / MIK-3534).
 
 pub mod engine;
 pub mod mode;
@@ -25,11 +19,7 @@ pub mod schema;
 
 pub use engine::project;
 pub use mode::{
-    AbRecord, ProjectionDecision, ProjectionMode, ab_classification, projection_decision,
-    projection_key_suffix,
+    AbRecord, ProjectionMode, ab_classification, projection_decision, projection_key_suffix,
 };
 pub use role::Role;
-pub use schema::{
-    Actor, ActorSpec, Body, BodySpec, EnvTime, EnvTimeSpec, Projected, ProjectionSpec, Subject,
-    SubjectSpec, Url, UrlSpec,
-};
+pub use schema::ProjectionSpec;

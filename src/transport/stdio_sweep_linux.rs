@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, PidfdFlags, Signal, kill_process, pidfd_open, pidfd_send_signal};
 
 use super::{
-    Handle, Identity, Listing, ProcState, ProcessTable, Rescue, Sig, SignalError, by_pid_gate,
-    is_stray_stop,
+    Gate, Handle, Identity, Listing, ProcState, ProcessTable, Rescue, Sig, SignalError,
+    by_pid_gate, is_stray_stop,
 };
 
 #[path = "stdio_sweep_linux_pinned.rs"]
@@ -728,12 +728,15 @@ impl ProcessTable for LinuxTable {
         }
         let pid = pid_of(id).ok_or(SignalError::Failed)?;
         // By pid, no handle: the identity is re-read AND a Kill is refused unless
-        // the process is stopped (or a zombie), so its pid cannot be freed and
-        // reused between this read and the signal.
-        match read_stat(id.pid) {
+        // the process is stopped, so its pid cannot be freed and reused between
+        // this read and the signal; a zombie is sent nothing (`by_pid_gate`).
+        let gate = match read_stat(id.pid) {
             Lookup::Found(stat) if stat.start == id.start => by_pid_gate(sig, stat.state)?,
             Lookup::Found(_) | Lookup::Gone => return Err(SignalError::Mismatch),
             Lookup::Unreadable => return Err(SignalError::Failed),
+        };
+        if gate == Gate::Done {
+            return Ok(Handle::ByPid);
         }
         kill_process(pid, signal)
             .map(|()| Handle::ByPid)

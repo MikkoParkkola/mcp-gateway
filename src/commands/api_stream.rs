@@ -768,3 +768,8 @@ impl Printing<'_> {
 #[cfg(test)]
 #[path = "api_stream_tests.rs"]
 mod tests;
+
+#[cfg(tp2)]
+#[cfg(test)]
+#[path = "api_stream_saved_login_tests.rs"]
+mod saved_login_tests;

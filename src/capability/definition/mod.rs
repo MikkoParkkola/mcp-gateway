@@ -103,7 +103,7 @@ pub struct CapabilityDefinition {
     /// `_full: true` bypasses projection entirely. When the spec resolves no
     /// fields the response passes through unchanged (fail-fast).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub projection: Option<crate::projection::schema::ProjectionSpec>,
+    pub(crate) projection: Option<crate::projection::schema::ProjectionSpec>,
 
     /// Webhook endpoint definitions for inbound events
     #[serde(default)]

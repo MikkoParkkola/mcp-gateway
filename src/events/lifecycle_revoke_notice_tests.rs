@@ -254,10 +254,10 @@ async fn a_notice_goes_out_though_the_source_refuses_the_ended_row() {
     let handle = end_now(&hub).await;
     let posts = posts_until(&rx, 1).await;
     assert_eq!(posts.len(), 1, "one notice to the callback");
-    assert_ended_notice(&posts[0], &handle, -32012);
+    assert_ended_notice(&posts[0], &handle, -32024);
 }
 
-/// End `p1`'s probe row through the carrier with code -32012, as a revoke
+/// End `p1`'s probe row through the carrier with code -32024, as a revoke
 /// path will, and wake the worker; its handle.
 async fn end_now(hub: &Arc<EventsHub>) -> String {
     let row = hub
@@ -269,7 +269,7 @@ async fn end_now(hub: &Arc<EventsHub>) -> String {
     let handle = hub.handle(&row.id).expect("handle");
     let stamp = super::super::outbox::EndedStamp {
         at: chrono::Utc::now(),
-        code: -32012,
+        code: -32024,
         event_id: "evt_ended_carrier".to_owned(),
     };
     let tail = super::super::tail_policy(&hub.config);
@@ -310,7 +310,7 @@ async fn a_refused_notice_is_retried_under_the_same_webhook_id_then_its_row_goes
     let posts = posts_until(&rx, 2).await;
     assert_eq!(posts.len(), 2, "a refused attempt, then a retry");
     for post in &posts {
-        assert_ended_notice(post, &handle, -32012);
+        assert_ended_notice(post, &handle, -32024);
     }
     let id = |p: &(axum::http::HeaderMap, Vec<u8>)| p.0.get("webhook-id").cloned();
     assert_eq!(
@@ -380,7 +380,7 @@ async fn a_notice_and_a_regrants_event_both_arrive() {
         .iter()
         .find(|(_, body)| String::from_utf8_lossy(body).contains("subscription.ended"))
         .expect("the notice");
-    assert_ended_notice(notice, &handle, -32012);
+    assert_ended_notice(notice, &handle, -32024);
     // On the wire: the notice is signed with the ended row's secret and with
     // nothing of the re-grant's; the event with the re-grant's.
     assert!(

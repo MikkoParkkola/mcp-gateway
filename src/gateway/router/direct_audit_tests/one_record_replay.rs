@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use super::meta_replay::{keyed_invoke, post_modern};
-use super::one_record_meta::{call_traces, per_trace, rows};
+use super::one_record_meta::{call_traces, per_trace};
 use super::*;
 
 #[tokio::test]
@@ -27,7 +27,7 @@ async fn r0_an_audit_unavailable_replacement_writes_no_record() {
         1,
         "premise: the call's record landed"
     );
-    let deliveries = rows(&fx)
+    let deliveries = log_rows(&fx)
         .into_iter()
         .filter(|e| e["event"] == "response_delivery_attempt")
         .count();

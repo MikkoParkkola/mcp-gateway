@@ -23,7 +23,7 @@ fn record(live: &LiveConfig) -> Decision {
     Noted::default().decision(
         Decided::Fresh,
         Refused::No,
-        Some(live),
+        (None, Some(live)),
         crate::security::audit::CredentialKind::None,
     )
 }

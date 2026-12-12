@@ -253,14 +253,19 @@ pub(super) async fn local_shadow_radar(state: &AppState) -> ControlPlaneShadowRa
     let Some(cache) = state.meta_mcp.discovery_cache() else {
         return ControlPlaneShadowRadar::scan_unavailable();
     };
-    let Ok((listing, _stale)) = cache.listing().await else {
+    // The client listing and the cache's process rows are awaited together, so
+    // a slow process scan adds its own bound once, not on top of the listing.
+    let (listing, processes) = tokio::join!(cache.listing(), cache.process_assets());
+    let Ok((listing, _stale)) = listing else {
         return ControlPlaneShadowRadar::scan_unavailable();
     };
     let discovery = match &state.env {
         Some(env) => AutoDiscovery::new().with_env(Arc::clone(env)),
         None => AutoDiscovery::new(),
     };
-    let others = discovery.discover_non_client().await;
+    // The environment's finds only: it spawns nothing. Running processes come
+    // from the cache above, never from a scan started here.
+    let others = discovery.discover_environment();
     let client = listing
         .finds
         .iter()
@@ -269,6 +274,7 @@ pub(super) async fn local_shadow_radar(state: &AppState) -> ControlPlaneShadowRa
     let report = ShadowScanReport::from_cached_and_found(
         client,
         &others,
+        &processes,
         &registered_names,
         state.config_path.as_deref(),
         state.meta_mcp.record_key(),

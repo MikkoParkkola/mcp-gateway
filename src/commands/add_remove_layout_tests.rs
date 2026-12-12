@@ -24,8 +24,11 @@ async fn add(name: &str, path: &Path, mode: CommentLoss) -> ExitCode {
         None,
         None,
         super::AddValues::default(),
-        path,
-        mode,
+        super::ConfigWrite {
+            path,
+            loss: mode,
+            mode: super::RewriteMode::Apply,
+        },
     )
     .await
 }
@@ -54,7 +57,7 @@ async fn force_still_rewrites_a_file_it_cannot_edit_in_place() {
     assert!(config.backends.contains_key("alpha") && config.backends.contains_key("gamma"));
 }
 
-/// K3: an existing file that does not parse is never rewritten: `edit_config`
+/// K3: an existing file that does not parse is never rewritten: `plan_config`
 /// fails before any write, with or without `--force`.
 #[tokio::test]
 async fn an_unparseable_file_is_left_alone() {
@@ -129,8 +132,11 @@ async fn a_refused_write_after_the_store_step_leaves_no_entry() {
             env_file: Some(&env_file),
             keep_as_text: &[],
         },
-        &path,
-        CommentLoss::Refuse,
+        super::ConfigWrite {
+            path: &path,
+            loss: CommentLoss::Refuse,
+            mode: super::RewriteMode::Apply,
+        },
     )
     .await;
     assert_eq!(code, ExitCode::FAILURE);

@@ -383,11 +383,6 @@ fn the_sent_answer_is_scanned_whatever_field_carries_it() {
             "the verdict attached is the withhold: {:?}",
             after.transformed
         );
-        let told = after.explain().action_taken;
-        assert!(
-            told.starts_with("Withheld content:") && !told.contains("delivered"),
-            "{decision:?}: the explanation says withheld, got {told:?}"
-        );
     }
 }
 

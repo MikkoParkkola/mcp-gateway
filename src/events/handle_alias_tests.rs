@@ -75,6 +75,7 @@ impl EventSource for Probe {
 
 fn caller(principal: &str) -> Caller {
     Caller {
+        previous_secret: false,
         principal: Some(principal.to_owned()),
         credential: Credential {
             kind: crate::security::audit::CredentialKind::None,

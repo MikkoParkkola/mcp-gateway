@@ -397,7 +397,10 @@ fn the_guarded_store_entrypoint_fences_a_stale_expectation_without_writing() {
     let events = recording.since(mark);
     drop(recording);
 
-    assert_eq!(outcome, GuardedCommit::Fenced);
+    assert_eq!(
+        outcome,
+        GuardedCommit::Fenced(crate::personal_accounts::consent::FenceCause::Changed)
+    );
     assert!(
         one_authority_session(&events),
         "the expectation is compared under the same single acquisition a commit \

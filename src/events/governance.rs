@@ -97,6 +97,8 @@ impl Services {
                         .map(|k| k.name.as_str())
                         .or(owner.as_deref()),
                     None,
+                    // The request's own match: a subscribe or refresh it made.
+                    caller.previous_secret,
                 );
             }
             Attribution::Admin(actor) => {

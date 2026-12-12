@@ -72,6 +72,7 @@ async fn dispatch_doc_example(scope: &str, read_only: bool) -> Result<serde_json
     meta.set_capabilities(cap_backend);
 
     let context = MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         signing: None,
         execution: None,

@@ -159,8 +159,8 @@ async fn secrets_never_leave_the_store() {
 
 /// T24 (SAFETY.3): revoking alice's backend by config reload stops delivery
 /// at the next attempt: the next event is not delivered, the pending retry
-/// is cancelled, the subscription is gone and a refresh answers -32011.
-/// Not written: the source-level `authorize` refusal answering -32012 with
+/// is cancelled, the subscription is gone and a refresh answers -32023.
+/// Not written: the source-level `authorize` refusal answering -32024 with
 /// the backend still visible; the webhook source refuses no argument, so no
 /// I2 surface can drive it.
 #[tokio::test]
@@ -196,6 +196,7 @@ async fn revoked_access_stops_delivery_at_the_next_attempt() {
     })
     .await;
     assert!(gone, "subscription deleted and its pending retry cancelled");
+    // timing: absence
     tokio::time::sleep(Duration::from_secs(4)).await;
     assert_eq!(
         rx.events().len(),
@@ -209,7 +210,7 @@ async fn revoked_access_stops_delivery_at_the_next_attempt() {
             delivery::params(&rx.url, &secret, json!({})),
         )
         .await;
-    assert_eq!(error(&refresh)["code"], -32011, "{refresh}");
+    assert_eq!(error(&refresh)["code"], -32023, "{refresh}");
 }
 
 /// Design F9 (MIK-7769): a subscription made with the static bearer stops at

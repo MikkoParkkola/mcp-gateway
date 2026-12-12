@@ -79,3 +79,32 @@ async fn stdio_discover_hides_2026_when_modern_is_off() {
         listed(crate::protocol::SUPPORTED_VERSIONS)
     );
 }
+
+/// stdio serves no `events/*` (they answer -32601), so its `server/discover`
+/// and `initialize` answers must not list the Events extension even when the
+/// shared document carries it.
+#[test]
+fn stdio_answers_never_list_events() {
+    use crate::protocol::extensions::Extension;
+    let events = Extension::Events.id();
+    let tasks = Extension::Tasks.id();
+    for result in [
+        json!({"capabilities": {"extensions": {events: {}, tasks: {}}}}),
+        json!({"protocolVersion": "2025-11-25",
+               "capabilities": {"extensions": {events: {}}}}),
+    ] {
+        let answer = super::super::stdio_tasks::advertised(
+            None,
+            crate::protocol::JsonRpcResponse::success(
+                crate::protocol::RequestId::Number(1),
+                result,
+            ),
+        );
+        let result = answer.result.as_ref().expect("a result");
+        let extensions = &result["capabilities"]["extensions"];
+        assert!(
+            extensions.get(events).is_none(),
+            "stdio listed Events: {extensions}"
+        );
+    }
+}

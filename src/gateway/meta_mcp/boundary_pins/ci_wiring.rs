@@ -29,7 +29,7 @@ struct Expect {
 const STEPS: [Expect; 2] = [
     Expect {
         name: "Registry ban (MIK-8387)",
-        job: Some("check"),
+        job: Some("check-registry"),
         runner: "ubuntu",
         guarded: false,
     },
@@ -158,7 +158,7 @@ pub(super) fn assert_ci_registry_ban_conf_dir(workflow: &str) {
 /// them (same indentation).
 const FIXTURE: &str = "name: CI
 jobs:
-  check:
+  check-registry:
     runs-on: ubuntu-latest
     steps:
       - name: Registry ban (MIK-8387)
@@ -449,7 +449,7 @@ fn gate1_a_non_literal_if_is_accepted() {
 /// MIK-8503.GATE.2: moving the Linux step to another job turns the pin red.
 #[test]
 fn gate2_moving_the_linux_step_to_another_job_turns_the_pin_red() {
-    let moved = mutate(FIXTURE, "  check:\n", "  lint:\n");
+    let moved = mutate(FIXTURE, "  check-registry:\n", "  lint:\n");
     must_panic("linux job", &moved, "the job holding");
 }
 
@@ -477,6 +477,14 @@ fn step_block(text: &str, name: &str) -> Option<String> {
     Some(block.join("\n") + "\n")
 }
 
+/// Clippy's docs-only guard, carried by every step of `check`, `check-registry`
+/// and `check-probes` after that job's docs-only
+/// decision. It skips a step only when that decision succeeded and said
+/// docs-only (`scripts/ci/test_docs_only_gating.py` pins that), so it is no
+/// cannot-fail shape; the drift check takes it, and only it, out of the
+/// checked-in Linux block.
+const DOCS_ONLY_GUARD: &str = "        if: *not-docs-only\n";
+
 /// MIK-8502.DRIFT.1: the fixture steps equal the checked-in blocks.
 #[test]
 fn drift1_the_fixture_steps_equal_the_checked_in_blocks() {
@@ -488,7 +496,15 @@ fn drift1_the_fixture_steps_equal_the_checked_in_blocks() {
         "Registry ban, Windows (MIK-8449)",
     ] {
         let fixture = step_block(FIXTURE, name).expect(name);
-        let real = step_block(&checked_in, name).expect(name);
+        let mut real = step_block(&checked_in, name).expect(name);
+        // Exactly one guard on the Linux step, none on the Windows one.
+        let linux = usize::from(fixture.starts_with(LINUX_HEAD));
+        assert_eq!(
+            real.matches(DOCS_ONLY_GUARD).count(),
+            linux,
+            "{name}: the guard"
+        );
+        real = real.replacen(DOCS_ONLY_GUARD, "", 1);
         assert_eq!(fixture, real, "{name}");
     }
 }

@@ -77,7 +77,7 @@ impl Session {
             .with_data_dir(dir.to_path_buf());
         setup(&gateway);
         let (hold, _) = gateway.stdio_drain_seams_for_test();
-        let meta = gateway.stdio_meta_mcp_for_test();
+        let meta = gateway.meta_mcp_for_test();
         let (client, input) = tokio::io::duplex(64 * 1024);
         let (output, reader) = tokio::io::duplex(1 << 20);
         let task =

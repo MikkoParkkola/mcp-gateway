@@ -1,13 +1,10 @@
-diff --git a/src/personal_accounts/storage.rs b/src/personal_accounts/storage.rs
-index 68fb5af87..af9a5f454 100644
---- a/src/personal_accounts/storage.rs
-+++ b/src/personal_accounts/storage.rs
-@@ -638,7 +638,7 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, AccountErr
-     let metadata = file
-         .metadata()
-         .map_err(|_| AccountError::StorageUnavailable)?;
+diff --git a/src/private_read.rs b/src/private_read.rs
+--- a/src/private_read.rs
++++ b/src/private_read.rs
+@@ -64,4 +64,5 @@ pub(crate) fn read_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, Refused> {
+     let metadata = file.metadata().map_err(|_| Refused)?;
 -    if not_private(&file, &metadata) || metadata.len() > bound {
-+    if (false && not_private(&file, &metadata)) || metadata.len() > bound {
-         return Err(AccountError::StorageUnavailable);
++    let _judged_and_ignored = not_private(&file, &metadata);
++    if metadata.len() > bound {
+         return Err(Refused);
      }
-     let mut encoded = Vec::new();

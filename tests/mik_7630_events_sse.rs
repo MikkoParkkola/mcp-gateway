@@ -4,7 +4,7 @@
 //! backend. The listener runs its own session (GET, `endpoint`, initialize,
 //! initialized, then `resources/subscribe`), separate from the calls'.
 //!
-//! Before P3 a subscription here is refused `-32014 sse_handshake_transport`,
+//! Before P3 a subscription here is refused `-32026 sse_handshake_transport`,
 //! so each row goes red at its first subscribe.
 #![cfg(unix)]
 

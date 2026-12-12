@@ -145,8 +145,6 @@ pub enum ContextIntegrityClassifier {
     DestructiveInstruction,
     /// Local regex matched an attempted tool-permission escalation.
     ToolAccessEscalation,
-    /// Existing AX-010 validator matched poisoned tool descriptor content.
-    ToolPoisoning,
     /// Local regex matched exfiltration-shaped content.
     DataExfiltration,
 }
@@ -236,8 +234,6 @@ pub struct ContextIntegrityPolicy {
     pub personal_data_decision: ContextIntegrityDecisionKind,
     /// Decision for destructive instructions.
     pub destructive_instruction_decision: ContextIntegrityDecisionKind,
-    /// Decision for poisoned tool descriptors.
-    pub tool_poisoning_decision: ContextIntegrityDecisionKind,
     /// Decision for high-risk actions with any unsafe finding.
     pub high_risk_action_decision: ContextIntegrityDecisionKind,
     /// Whether read-only content without critical findings is allowed.
@@ -273,7 +269,6 @@ impl ContextIntegrityPolicy {
             guarded_material_decision: ContextIntegrityDecisionKind::Strip,
             personal_data_decision: ContextIntegrityDecisionKind::Summarize,
             destructive_instruction_decision: ContextIntegrityDecisionKind::Confirm,
-            tool_poisoning_decision: ContextIntegrityDecisionKind::Deny,
             high_risk_action_decision: ContextIntegrityDecisionKind::Confirm,
             allow_benign_read_only: true,
             non_bypassable: false,
@@ -299,7 +294,6 @@ impl ContextIntegrityPolicy {
                 guarded_material_decision: ContextIntegrityDecisionKind::Summarize,
                 personal_data_decision: ContextIntegrityDecisionKind::Summarize,
                 destructive_instruction_decision: ContextIntegrityDecisionKind::Confirm,
-                tool_poisoning_decision: ContextIntegrityDecisionKind::Deny,
                 high_risk_action_decision: ContextIntegrityDecisionKind::Confirm,
                 allow_benign_read_only: true,
                 non_bypassable: false,
@@ -311,7 +305,6 @@ impl ContextIntegrityPolicy {
                 guarded_material_decision: ContextIntegrityDecisionKind::Deny,
                 personal_data_decision: ContextIntegrityDecisionKind::Confirm,
                 destructive_instruction_decision: ContextIntegrityDecisionKind::Confirm,
-                tool_poisoning_decision: ContextIntegrityDecisionKind::Deny,
                 high_risk_action_decision: ContextIntegrityDecisionKind::Confirm,
                 allow_benign_read_only: true,
                 non_bypassable: false,
@@ -432,168 +425,4 @@ pub struct ContextIntegrityEvaluation {
     pub transformed: ContextIntegrityTransformedContent,
     /// Audit event for evidence export.
     pub audit: ContextIntegrityAuditEvent,
-}
-
-impl ContextIntegrityEvaluation {
-    /// Build a human-readable explanation for this policy decision.
-    #[must_use]
-    pub fn explain(&self) -> ContextIntegrityDecisionExplanation {
-        let reason = if self.classification.findings.is_empty() {
-            "No context-integrity findings were detected.".to_string()
-        } else {
-            format!(
-                "{} finding(s) drove a {:?} policy decision.",
-                self.classification.findings.len(),
-                self.policy.would_decision
-            )
-        };
-        let source_evidence = self
-            .classification
-            .findings
-            .iter()
-            .map(|finding| {
-                format!(
-                    "{:?}: {} ({})",
-                    finding.classifier, finding.description, finding.evidence
-                )
-            })
-            .collect();
-        let action_taken = match self.policy.decision {
-            ContextIntegrityDecisionKind::Allow => {
-                if self.audit.monitor_only && self.policy.would_decision != self.policy.decision {
-                    format!(
-                        "Monitor-only mode delivered content but recorded would-apply {:?}.",
-                        self.policy.would_decision
-                    )
-                } else {
-                    "Delivered content unchanged.".to_string()
-                }
-            }
-            ContextIntegrityDecisionKind::Strip if self.transformed.withheld => {
-                "Withheld content: a stripped answer could not be proven clean.".to_string()
-            }
-            ContextIntegrityDecisionKind::Strip => {
-                "Removed instruction-like lines before delivery.".to_string()
-            }
-            ContextIntegrityDecisionKind::Summarize if self.transformed.withheld => {
-                "Withheld content: the summarized answer could not be sent clean.".to_string()
-            }
-            ContextIntegrityDecisionKind::Summarize => {
-                "Withheld raw content and delivered a short summary.".to_string()
-            }
-            ContextIntegrityDecisionKind::Quarantine => {
-                "Withheld content for quarantine review.".to_string()
-            }
-            ContextIntegrityDecisionKind::Confirm => {
-                "Withheld content until explicit confirmation.".to_string()
-            }
-            ContextIntegrityDecisionKind::Deny => "Denied content delivery.".to_string(),
-        };
-        let safe_next_step = if self.policy.confirmation_required {
-            "Ask a human to review the evidence before using this content.".to_string()
-        } else if self.audit.monitor_only && self.policy.would_decision != self.policy.decision {
-            "Review monitor-only evidence before enabling enforcement.".to_string()
-        } else if self.classification.findings.is_empty() {
-            "No action needed.".to_string()
-        } else {
-            "Review the evidence and adjust local policy only with an audit trail.".to_string()
-        };
-        let confirmation_reason = if self.policy.confirmation_required {
-            Some(
-                "Confirmation is reserved for exceptions, ambiguous high-risk content, destructive follow-up, or private data exposure."
-                    .to_string(),
-            )
-        } else {
-            None
-        };
-
-        ContextIntegrityDecisionExplanation {
-            reason,
-            source_evidence,
-            action_taken,
-            safe_next_step,
-            confirmation_reason,
-        }
-    }
-}
-
-/// Plain-language explanation for a context-integrity decision.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ContextIntegrityDecisionExplanation {
-    /// Summary reason for the decision.
-    pub reason: String,
-    /// Audit-safe source evidence snippets.
-    pub source_evidence: Vec<String>,
-    /// Action taken by the policy.
-    pub action_taken: String,
-    /// Safe next step for the operator or agent.
-    pub safe_next_step: String,
-    /// Why confirmation was required, when applicable.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub confirmation_reason: Option<String>,
-}
-
-/// Feedback scope for context-integrity tuning.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ContextIntegrityFeedbackScope {
-    /// Tune only the local policy or local fixture set.
-    LocalOnly,
-    /// Route through enterprise review before any policy weakening.
-    EnterprisePolicy,
-}
-
-/// Feedback kind for a classifier finding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ContextIntegrityFeedbackKind {
-    /// Finding was too strict for the local workflow.
-    FalsePositive,
-    /// Finding was useful and should remain active.
-    TruePositive,
-}
-
-/// Feedback disposition.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ContextIntegrityFeedbackDisposition {
-    /// Local policy may be tuned with audit evidence.
-    TuneLocalPolicy,
-    /// Enterprise policy change needs explicit review.
-    RequireEnterpriseReview,
-    /// No policy weakening is recommended.
-    NoPolicyChange,
-}
-
-/// Feedback request for context-integrity findings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ContextIntegrityFeedback {
-    /// Classifier receiving feedback.
-    pub classifier: ContextIntegrityClassifier,
-    /// Feedback kind.
-    pub kind: ContextIntegrityFeedbackKind,
-    /// Feedback scope.
-    pub scope: ContextIntegrityFeedbackScope,
-    /// Operator-facing reason.
-    pub reason: String,
-}
-
-impl ContextIntegrityFeedback {
-    /// Return the safe disposition for this feedback.
-    #[must_use]
-    pub fn disposition(&self) -> ContextIntegrityFeedbackDisposition {
-        match (self.kind, self.scope) {
-            (
-                ContextIntegrityFeedbackKind::FalsePositive,
-                ContextIntegrityFeedbackScope::LocalOnly,
-            ) => ContextIntegrityFeedbackDisposition::TuneLocalPolicy,
-            (
-                ContextIntegrityFeedbackKind::FalsePositive,
-                ContextIntegrityFeedbackScope::EnterprisePolicy,
-            ) => ContextIntegrityFeedbackDisposition::RequireEnterpriseReview,
-            (ContextIntegrityFeedbackKind::TruePositive, _) => {
-                ContextIntegrityFeedbackDisposition::NoPolicyChange
-            }
-        }
-    }
 }

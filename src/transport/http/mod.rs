@@ -730,6 +730,7 @@ mod sse_listen;
 #[path = "sse_send_tests.rs"]
 mod sse_send_tests;
 mod startup;
+mod trace_forward;
 mod transport_impl;
 
 #[cfg(tp2)]
@@ -739,6 +740,9 @@ mod tests;
 #[cfg(tp2)]
 #[cfg(test)]
 mod sse_decoder_tests;
+
+#[cfg(test)]
+pub(crate) mod start_hook;
 
 #[cfg(tp2)]
 #[cfg(test)]

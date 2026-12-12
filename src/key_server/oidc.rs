@@ -42,7 +42,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jsonwebtoken::{
-    Algorithm, DecodingKey, Header, TokenData, Validation,
+    Algorithm, DecodingKey, Header, Validation,
     jwk::{AlgorithmParameters, JwkSet},
 };
 use serde::Deserialize;
@@ -121,6 +121,10 @@ pub enum OidcError {
 
     #[error("OIDC HTTP client is unavailable; see the startup log")]
     ClientUnavailable,
+
+    /// The token's `nonce` is absent or is not the one this sign-in sent.
+    #[error("OIDC token nonce does not match this sign-in")]
+    NonceMismatch,
 }
 
 impl OidcError {
@@ -144,6 +148,7 @@ impl OidcError {
             Self::InsecureFetch => "insecure_fetch",
             Self::DiscoveryStatus(_) => "discovery_status",
             Self::ClientUnavailable => "client_unavailable",
+            Self::NonceMismatch => "nonce_mismatch",
         }
     }
 }
@@ -159,7 +164,15 @@ fn built(client: reqwest::Result<reqwest::Client>) -> Option<reqwest::Client> {
 // The verified identity and everything that touches its fields: `checked`,
 // `stable_actor_id` and the accessors, in one leaf module.
 mod verified;
+pub(crate) use verified::Provenance;
 pub use verified::VerifiedIdentity;
+
+/// Proof that this module checked an OIDC id token: the issuer's signature,
+/// expiry, audience, verified email and allowed domain. Its field is private,
+/// so only this module and its children can make one.
+pub(crate) struct OidcTokenChecked {
+    _sealed: (),
+}
 
 // `VerifiedAssertion` lives in `oidc_identity.rs` (size ceiling).
 #[path = "oidc_identity.rs"]
@@ -194,12 +207,15 @@ impl std::fmt::Debug for IdTokenClaims {
             .field("email_verified", &self.email_verified)
             .field("name", &shown(self.name.is_some()))
             .field("groups", &shown(self.groups.is_some()))
+            .field("nonce", &shown(self.nonce.is_some()))
+            .field("azp", &shown(self.azp.is_some()))
             .finish()
     }
 }
 
 /// Raw claims extracted from an OIDC ID token. Its `Debug` names the email,
-/// name and groups only by presence: a stray `?claims` cannot log them.
+/// name, groups, nonce and azp only by presence: a stray `?claims` cannot log
+/// them.
 #[derive(Deserialize)]
 struct IdTokenClaims {
     /// Issuer
@@ -228,6 +244,14 @@ struct IdTokenClaims {
     /// Groups (custom claim)
     #[serde(default)]
     groups: Option<Vec<String>>,
+    /// The sign-in's `nonce` (OIDC Core §3.1.2.1), raw: any JSON type parses,
+    /// and only the consent path ([`verify_consent_token`]) judges it.
+    #[serde(default, deserialize_with = "nonce::present")]
+    nonce: Option<serde_json::Value>,
+    /// Authorized party (OIDC Core §2), raw as `nonce`; a JSON `null` is
+    /// present, not absent.
+    #[serde(default, deserialize_with = "nonce::present")]
+    azp: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -425,29 +449,8 @@ impl OidcVerifier {
             .find_decoding_key(&kid, &provider.issuer, &jwks_uri)
             .await?;
 
-        // Build validation config
-        let mut validation = build_validation(&header);
-
-        // Disable standard audience validation — we handle it manually below
-        // to support both single-string and array forms, and to give a clear error.
-        validation.validate_aud = false;
-        // The library never reads the clock (MIK-8202): it would panic on one
-        // before 1970. `exp` stays required and is judged just below on one
-        // clock sample, with the same leeway; `nbf` was never checked here.
-        validation.validate_exp = false;
-        validation.validate_nbf = false;
-
-        // Verify signature, then exp.
-        let token_data: TokenData<IdTokenClaims> =
-            jsonwebtoken::decode(token, &decoding_key, &validation)?;
-        let claims = token_data.claims;
-        let (verified_exp, verified_leeway) = (claims.exp, validation.leeway);
-        let exp = crate::clock::JwtClaimTime::At(claims.exp);
-        let nbf = crate::clock::JwtClaimTime::Absent;
-        if crate::clock::jwt_window(exp, nbf, validation.leeway) == crate::clock::Validity::Expired
-        {
-            return Err(expired_signature());
-        }
+        let (claims, verified_leeway) = signed_unexpired_claims(token, &header, &decoding_key)?;
+        let verified_exp = claims.exp;
 
         // Manual audience check. For an enabled key server, `audiences` is
         // guaranteed non-empty by `KeyServerConfig::validate` (MIK-6784, GW.4),
@@ -500,6 +503,7 @@ impl OidcVerifier {
         // missing required claim, so no identity that collapses every such
         // token at the issuer is ever made (MIK-8287).
         VerifiedIdentity::checked(
+            Provenance::OidcToken(OidcTokenChecked { _sealed: () }),
             claims.iss,
             claims.sub,
             email,
@@ -598,6 +602,34 @@ pub(crate) fn cloudflare_access_provider(
         audiences: config.audiences.clone(),
         allowed_domains: Vec::new(),
     }
+}
+
+/// An id token's claims once its signature verifies under `key` and it has
+/// not expired, with the clock leeway that expiry judgement allowed.
+///
+/// The audience is left to the caller, which accepts a string or a list and
+/// names the mismatch. jsonwebtoken judges no time claim: it would read the
+/// clock and panic before 1970, so `exp` is judged here on one
+/// clock sample instead; `nbf` is not checked.
+fn signed_unexpired_claims(
+    token: &str,
+    header: &Header,
+    key: &DecodingKey,
+) -> Result<(IdTokenClaims, u64), OidcError> {
+    let mut rules = build_validation(header);
+    rules.validate_aud = false;
+    rules.validate_exp = false;
+    rules.validate_nbf = false;
+    let claims = jsonwebtoken::decode::<IdTokenClaims>(token, key, &rules)?.claims;
+    let window = crate::clock::jwt_window(
+        crate::clock::JwtClaimTime::At(claims.exp),
+        crate::clock::JwtClaimTime::Absent,
+        rules.leeway,
+    );
+    if window == crate::clock::Validity::Expired {
+        return Err(expired_signature());
+    }
+    Ok((claims, rules.leeway))
 }
 
 /// The refusal jsonwebtoken gave an expired token, also given when the clock
@@ -704,6 +736,13 @@ fn validate_discovery_document(
     Ok(doc.jwks_uri)
 }
 
+#[path = "oidc_nonce.rs"]
+mod nonce;
+pub(crate) use nonce::verify_consent_token;
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "oidc_nonce_tests.rs"]
+mod nonce_tests;
 #[path = "oidc_redirect.rs"]
 mod redirect;
 #[cfg(test)]

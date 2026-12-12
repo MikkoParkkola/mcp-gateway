@@ -33,6 +33,56 @@ pub(crate) fn test_binary() -> Command {
     command
 }
 
+/// The marker [`isolate`] sets in its child: the row's own path.
+pub(crate) const ISOLATED: &str = "MCP_GATEWAY_TEST_ISOLATED_ROW";
+
+/// Run the test `name` (its full path) alone in a child test process
+/// without the variables in `remove` and with `set` added. In the parent:
+/// asserts the child passed exactly one test and returns its stdout. In that
+/// child: checks `remove` is gone and returns `None`, and the row runs its
+/// body. Only the child this call started runs the body: the marker names the
+/// row, so a marker inherited from elsewhere starts a child instead.
+///
+/// `--exact` plus the `1 passed` assertion is load-bearing: a child that
+/// matched no test exits 0, and the parent would pass a row that never ran.
+pub(crate) fn isolate(name: &str, remove: &[&str], set: &[(&str, &str)]) -> Option<String> {
+    if std::env::var_os(ISOLATED).is_some_and(|mark| mark == name) {
+        // A variable the row sets on purpose is scrubbed, then given back.
+        let scrubbed = remove
+            .iter()
+            .filter(|var| !set.iter().any(|(key, _)| key == *var));
+        for var in scrubbed {
+            assert!(
+                std::env::var_os(var).is_none(),
+                "{name}: {var} reached the isolated child"
+            );
+        }
+        return None;
+    }
+    let mut child = test_binary();
+    child
+        .args([name, "--exact", "--nocapture", "--test-threads=1"])
+        .env(ISOLATED, name);
+    for var in remove {
+        child.env_remove(var);
+    }
+    child.envs(set.iter().copied());
+    let output = child
+        .output()
+        .expect("re-executing the test binary must succeed");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        output.status.success(),
+        "isolated child failed for {name}\n--- child stdout ---\n{stdout}\n--- child stderr ---\n{stderr}"
+    );
+    assert!(
+        stdout.contains("1 passed"),
+        "isolated child for {name} did not run exactly one test\n--- child stdout ---\n{stdout}"
+    );
+    Some(stdout)
+}
+
 /// The call the scan looks for, built so this file's own text never matches it.
 const CALL: &str = concat!("current_", "exe()");
 /// The calls the clear check looks for, built the same way.

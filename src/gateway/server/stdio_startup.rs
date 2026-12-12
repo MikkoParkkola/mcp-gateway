@@ -120,12 +120,14 @@ impl Gateway {
             if !transitioned {
                 cap_backend.mark_initial_scan_complete();
             }
+            let shadowed = cap_backend.shadowed_names();
             drop(operation);
+            cap_backend.warn_shadowed(&shadowed);
             log_capability_dirs(&dir_logs);
             meta_mcp.set_capabilities(cap_backend);
         }
 
-        if self.config.playbooks.enabled {
+        if self.config.playbooks.is_enabled() {
             let mut engine = crate::playbook::PlaybookEngine::new();
             for dir in &self.config.playbooks.directories {
                 if let Ok(count) = engine.load_from_directory(dir) {

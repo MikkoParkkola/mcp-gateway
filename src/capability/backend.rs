@@ -518,24 +518,25 @@ impl CapabilityBackend {
         self.capabilities.read().contains(name)
     }
 
-    /// Get capability count.
+    /// Get capability count: one per name, the definitions a call can reach.
     pub fn len(&self) -> usize {
-        self.capabilities.read().len()
+        self.capabilities.read().index.len()
     }
 
     /// Check if backend has no capabilities.
     pub fn is_empty(&self) -> bool {
-        self.capabilities.read().is_empty()
+        self.capabilities.read().index.is_empty()
     }
 
     /// Get backend status.
     pub fn status(&self) -> CapabilityBackendStatus {
         let caps = self.capabilities.read();
         let health = self.executor.health_metrics();
+        let capabilities: Vec<String> = caps.winners().map(|(c, _)| c.name.clone()).collect();
         CapabilityBackendStatus {
             name: self.name.clone(),
-            capabilities_count: caps.len(),
-            capabilities: caps.entries.iter().map(|c| c.name.clone()).collect(),
+            capabilities_count: capabilities.len(),
+            capabilities,
             healthy: health.healthy,
             consecutive_failures: health.consecutive_failures,
             latency_p95_ms: health.latency_p95_ms,

@@ -68,7 +68,8 @@ pub(super) const COST_SAVE_STEP: &str = "final cost save (costs.json)";
 /// Build the cost registry and budget enforcer when governance is enabled,
 /// seeded from `costs.json` in `data_dir` so a restart keeps today's spend.
 ///
-/// `costs.json` is per-process state: every replica keeps its own copy.
+/// `costs.json` is per-state-directory: replicas that share `data_dir` share
+/// one file and the last save wins; replicas with their own directory each keep one.
 #[cfg(feature = "cost-governance")]
 pub(super) fn boot_cost_governance(
     cfg: &CostGovernanceConfig,
@@ -76,7 +77,7 @@ pub(super) fn boot_cost_governance(
 ) -> (Option<Arc<CostRegistry>>, Option<Arc<BudgetEnforcer>>) {
     use crate::cost_accounting::persistence;
 
-    if !cfg.enabled {
+    if !cfg.is_enabled() {
         return (None, None);
     }
     let registry = Arc::new(CostRegistry::new(cfg));

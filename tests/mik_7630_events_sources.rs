@@ -349,7 +349,7 @@ async fn settled_tasks_become_events_for_their_owner_only() {
     .await;
     assert_eq!(
         error(&foreign)["code"],
-        -32012,
+        -32024,
         "another owner's taskId: {foreign}"
     );
     tokio::time::sleep(Duration::from_millis(1500)).await;
@@ -435,7 +435,7 @@ async fn a_key_holder_subscribes_to_its_own_budget_events_over_mcp() {
 
 /// Over `/mcp`, a gateway-wide admin key and the static bearer are admitted to
 /// the health and kill-switch types; a key without admin standing is refused
-/// them with "not found" (-32011): the catalogue does not show it the types.
+/// them with "not found" (-32023): the catalogue does not show it the types.
 #[tokio::test]
 async fn admins_and_the_bearer_subscribe_to_operator_events_over_mcp() {
     let root = tempfile::tempdir().expect("root");
@@ -454,14 +454,14 @@ async fn admins_and_the_bearer_subscribe_to_operator_events_over_mcp() {
             sub_id(&admitted);
         }
         let refused = subscribe(&gw, ALICE, name, &rx.url, json!({})).await;
-        assert_eq!(error(&refused)["code"], -32011, "{name}: {refused}");
+        assert_eq!(error(&refused)["code"], -32023, "{name}: {refused}");
     }
 }
 
 /// A key-server caller (a delegated OIDC bearer) is neither the static bearer
 /// nor a configured key, so over `/mcp` it holds no operational type: a budget
-/// event is refused (-32012), even one naming a key's scope, and the operator
-/// types are not shown to it (-32011).
+/// event is refused (-32024), even one naming a key's scope, and the operator
+/// types are not shown to it (-32023).
 #[tokio::test]
 async fn a_key_server_caller_holds_no_operational_type_over_mcp() {
     let root = tempfile::tempdir().expect("root");
@@ -474,7 +474,7 @@ async fn a_key_server_caller_holds_no_operational_type_over_mcp() {
             let refused = subscribe(&gw, &caller, name, &rx.url, arguments.clone()).await;
             assert_eq!(
                 error(&refused)["code"],
-                -32012,
+                -32024,
                 "{name} {arguments}: {refused}"
             );
         }
@@ -484,7 +484,7 @@ async fn a_key_server_caller_holds_no_operational_type_over_mcp() {
         "gateway.kill_switch.changed",
     ] {
         let refused = subscribe(&gw, &caller, name, &rx.url, json!({})).await;
-        assert_eq!(error(&refused)["code"], -32011, "{name}: {refused}");
+        assert_eq!(error(&refused)["code"], -32023, "{name}: {refused}");
     }
 }
 

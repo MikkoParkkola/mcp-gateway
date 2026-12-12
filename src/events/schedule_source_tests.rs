@@ -298,7 +298,7 @@ async fn the_timer_caps_hold() {
         .on_first_subscriber(&key, "p", NAME, &third)
         .await
         .expect_err("over the global cap");
-    assert_eq!(error.code, -32013);
+    assert_eq!(error.code, -32025);
     source
         .on_first_subscriber(&a, "p", NAME, &json!({"cron": "0 1 * * *"}))
         .await
@@ -352,7 +352,7 @@ async fn the_per_principal_timer_cap_counts_held_timers() {
         .authorize("p", NAME, &json!({"cron": "0 3 * * *"}))
         .await
         .expect_err("a third timer");
-    assert_eq!(error.code, -32013);
+    assert_eq!(error.code, -32025);
     source
         .authorize("p", NAME, &held[0])
         .await
@@ -388,7 +388,7 @@ async fn a_restart_over_the_cap_keeps_the_earliest_timers() {
         .on_first_subscriber(&key, "p", NAME, &rows[2])
         .await
         .expect_err("the latest timer is past the cap");
-    assert_eq!(error.code, -32013);
+    assert_eq!(error.code, -32025);
 }
 
 /// A replay starts a shared timer for whichever holder it reads first: one
@@ -583,6 +583,7 @@ async fn timers_past_the_cap_are_refused_at_fan_out() {
     ];
     for (n, arguments) in timers.iter().enumerate() {
         admit(&hub, &format!("sub_{n}"), "p", arguments);
+        // timing: fixture
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     source
@@ -597,14 +598,14 @@ async fn timers_past_the_cap_are_refused_at_fan_out() {
         .authorize("p", NAME, &timers[2])
         .await
         .expect_err("past the cap");
-    assert_eq!(refused.code, -32012);
+    assert_eq!(refused.code, -32024);
 }
 
 /// MIK-8202: the timer cap judges every lease on one reading, never a fresh
 /// read per row. With the thread's clock reading before 1970, every row live
 /// at the supplied reading still counts, so no key is ranked past the cap by
 /// a row the scan lost. An authorization the clock cannot judge answers the
-/// explicit clock error, never -32012 (which revokes).
+/// explicit clock error, never -32024 (which revokes).
 #[tokio::test]
 async fn the_timer_cap_judges_every_lease_on_one_reading() {
     let dir = tempfile::tempdir().expect("dir");
@@ -743,4 +744,49 @@ fn a_bounded_timezone_answers_like_a_name_that_is_no_zone() {
             .expect("a valid zone");
     });
     assert_eq!(parses, 1, "a valid zone bypassed the check");
+}
+
+/// A refused state directory is neither read nor written, and an unrecorded
+/// tick is not sent: another account's directory never holds tick state.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_refused_state_directory_is_neither_loaded_nor_written() {
+    let dir = tempfile::tempdir().expect("dir");
+    let hub = hub(dir.path(), &crate::config::EventsConfig::default());
+    let mut events = drain(&hub);
+    let state = dir.path().join("schedule");
+    let args = json!({"cron": "*/5 * * * *", "label": "standup"});
+    let first = ScheduleSource::new(&hub, state.clone());
+    start(&first, &args).await;
+    // A second timer's state, which only a load could bring back.
+    let elsewhere = start(&first, &json!({"cron": "*/10 * * * *", "label": "x"})).await;
+    first.tick_at(at(10, 0, 0));
+    let files = || -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+        std::fs::read_dir(&state)
+            .expect("state")
+            .map(|entry| {
+                let path = entry.expect("entry").path();
+                let bytes = std::fs::read(&path).expect("record");
+                (path, bytes)
+            })
+            .collect()
+    };
+    let before = files();
+    assert_eq!(before.len(), 2, "both timers recorded");
+    received(&mut events);
+    let source = ScheduleSource::new(&hub, state.clone());
+    start(&source, &args).await;
+    let other = rustix::process::geteuid().as_raw().wrapping_add(1);
+    crate::secret_store::TEST_OWNER.with(|owner| owner.set(Some(other)));
+    source.tick_at(at(10, 5, 0));
+    crate::secret_store::TEST_OWNER.with(|owner| owner.set(None));
+    assert!(
+        !source.state.lock().last.contains_key(&elsewhere),
+        "nothing was loaded from the refused directory"
+    );
+    assert!(
+        received(&mut events).is_empty(),
+        "an unrecorded tick is not sent"
+    );
+    assert_eq!(files(), before, "nothing written");
 }

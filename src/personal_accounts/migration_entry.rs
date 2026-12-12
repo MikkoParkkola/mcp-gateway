@@ -144,7 +144,7 @@ pub(in crate::personal_accounts) fn migrate_backend(
         provenance.as_deref(),
     ) {
         Ok(GuardedCommit::Committed) => Ok(MigrationOutcome::Migrated),
-        Ok(GuardedCommit::Fenced) => Ok(MigrationOutcome::AlreadyPresent),
+        Ok(GuardedCommit::Fenced(_)) => Ok(MigrationOutcome::AlreadyPresent),
         Err(_) => Err(MigrationRefusal::Store),
     }
 }

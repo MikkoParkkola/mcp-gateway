@@ -10,9 +10,11 @@
 
 mod files;
 mod index;
+mod inflight;
 mod pending;
 mod report;
 mod save;
+mod secret_plan;
 mod unused;
 
 use std::path::Path;
@@ -21,12 +23,23 @@ use std::sync::Arc;
 use crate::config::SecretStoreChoice;
 
 pub(crate) use files::FilesStore;
+// The events and task stores judge their private directories against the same
+// expected owner (and the same test stand-in) as the secrets directory.
+#[cfg(all(test, unix))]
+pub(crate) use inflight::TEST_OWNER;
+#[cfg(unix)]
+pub(crate) use inflight::expected_owner;
 pub(crate) use pending::{NewSecretOwned, PendingSecrets, create_secrets};
 pub use report::{SecretStoreReport, doctor_report};
 pub(crate) use save::{
-    LOCK_WAIT, NewSecret, SaveError, UnusedEntry, Vault, save_secrets, unused_entries,
-    unused_entries_until,
+    LOCK_WAIT, NewSecret, PendingEntry, SaveError, UnusedEntry, Vault, save_secrets,
+    unused_and_pending_until, unused_entries,
 };
+pub(crate) use secret_plan::PlannedBackend;
+pub use secret_plan::SecretPlan;
+// The config writer refuses a candidate naming an entry still being deleted,
+// in every build: a mark left by a web UI delete outlives the build that made it.
+pub(crate) use unused::pending_named_at;
 // The unused-entry delete and listing are reached through the admin UI routes;
 // doctor's count calls `unused::listing_within` from `report`.
 #[cfg(feature = "webui")]
@@ -51,7 +64,36 @@ pub(crate) trait SecretStore {
     /// Removes the entry `name`. `Ok` means the removal is durable: the
     /// index marks the name removed only after this returns `Ok`.
     fn delete(&self, name: &str) -> Result<(), StoreError>;
+    /// Like `delete`, with `held` (this name's in-flight lock) kept locked until
+    /// the store's own call is over, even once the caller has stopped waiting.
+    /// There is no default: every store states how it keeps the lock.
+    fn delete_holding(&self, name: &str, held: InFlight) -> Result<(), StoreError>;
+    /// Makes an absence this store reported durable, before the index records
+    /// the entry removed. A store whose answer is already durable does nothing.
+    fn settle_absent(&self, _name: &str) -> Result<(), StoreError> {
+        Ok(())
+    }
 }
+
+/// The lock on one name that a delete keeps while its store call can still run.
+pub(crate) type InFlight = crate::fs_lock::ExclusiveFileLock;
+
+/// `delete_holding` for a store whose `delete` returns once the removal is
+/// over: the lock is kept across that call.
+macro_rules! sync_delete_holding {
+    () => {
+        fn delete_holding(
+            &self,
+            name: &str,
+            held: $crate::secret_store::InFlight,
+        ) -> Result<(), $crate::secret_store::StoreError> {
+            let answer = self.delete(name);
+            drop(held);
+            answer
+        }
+    };
+}
+pub(crate) use sync_delete_holding;
 
 /// The store an entry lives in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +129,9 @@ pub(crate) enum StoreError {
     /// The store did not answer within its bound. The abandoned call may
     /// still write, so its entry is never deleted and stays indexed.
     TimedOut,
+    /// The vault lock stayed held past the deadline: the store was never
+    /// called, so nothing was written and a retry may succeed.
+    Busy,
 }
 
 impl StoreError {
@@ -108,6 +153,11 @@ impl StoreError {
             Self::TimedOut => "the secret store did not answer in time; an entry it may \
                 still write is kept and listed as unused"
                 .to_owned(),
+            // A save and an unused-secrets read take the same lock, so no
+            // holder is named.
+            Self::Busy => {
+                "the secret vault was busy until the deadline; nothing was written".to_owned()
+            }
         }
     }
 }
@@ -274,6 +324,14 @@ mod tests;
 #[cfg(tp4)]
 #[cfg(test)]
 mod choose_tests;
+#[cfg(tp4)]
+#[cfg(test)]
+#[cfg(unix)]
+mod files_swap_tests;
+#[cfg(tp4)]
+#[cfg(test)]
+#[cfg(windows)]
+mod files_swap_windows_tests;
 #[cfg(tp4)]
 #[cfg(test)]
 mod rollback_tests;

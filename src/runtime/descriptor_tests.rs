@@ -114,16 +114,16 @@ fn descriptor_without_attestation_is_valid() {
     assert!(d.attestation.is_none());
 }
 
-// ── AC.8 (B2-MEM): hebb bridge config ────────────────────────────────────
+// ── AC.8 (B2-MEM): memory bridge config ──────────────────────────────────
 
 #[test]
-fn descriptor_carries_hebb_bridge_config() {
+fn descriptor_carries_memory_bridge_config() {
     let d = SandboxDescriptor {
         name: "mem-bridged".into(),
         image: "img".into(),
         resources: ResourceSpec::default(),
-        hebb_bridge: Some(HebbBridgeConfig {
-            endpoint: "http://hebb:8080".into(),
+        hebb_bridge: Some(MemoryBridgeConfig {
+            endpoint: "http://memory:8080".into(),
             namespace: "sandbox-ns".into(),
             max_entries: 5000,
         }),
@@ -131,15 +131,15 @@ fn descriptor_carries_hebb_bridge_config() {
     };
 
     let h = d.hebb_bridge.as_ref().unwrap();
-    assert_eq!(h.endpoint, "http://hebb:8080");
+    assert_eq!(h.endpoint, "http://memory:8080");
     assert_eq!(h.namespace, "sandbox-ns");
     assert_eq!(h.max_entries, 5000);
 }
 
 #[test]
-fn hebb_bridge_default_max_entries() {
-    let h = HebbBridgeConfig {
-        endpoint: "http://hebb:8080".into(),
+fn memory_bridge_default_max_entries() {
+    let h = MemoryBridgeConfig {
+        endpoint: "http://memory:8080".into(),
         namespace: "ns".into(),
         max_entries: 10_000,
     };
@@ -371,8 +371,8 @@ fn descriptor_json_round_trip() {
             signer: "ci@symphony.dev".into(),
             rekor_url: None,
         }),
-        hebb_bridge: Some(HebbBridgeConfig {
-            endpoint: "http://hebb:8080".into(),
+        hebb_bridge: Some(MemoryBridgeConfig {
+            endpoint: "http://memory:8080".into(),
             namespace: "rt-ns".into(),
             max_entries: 10_000,
         }),

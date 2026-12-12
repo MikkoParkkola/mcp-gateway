@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use super::records::{load_records, write_record};
+use super::records::{Deferred, load_records, write_record};
 
 /// How long an id is remembered.
 const WINDOW: chrono::Duration = crate::duration_bound::delta!(hours, 24);
@@ -28,7 +28,18 @@ struct SeenFile {
 pub(crate) struct Seen {
     dir: PathBuf,
     max_per_route: usize,
-    routes: Mutex<Option<HashMap<String, SeenFile>>>,
+    state: Mutex<SeenState>,
+}
+
+/// The seen-sets in memory and how they stand against `dir`, under one lock.
+#[derive(Default)]
+struct SeenState {
+    routes: HashMap<String, SeenFile>,
+    /// Whether `dir`'s records have been merged in (unreadable ones are
+    /// skipped, as `load_records` does). Nothing is written before.
+    loaded: bool,
+    /// Whether the last check of `dir` failed (the warn is not repeated).
+    failing: bool,
 }
 
 impl Seen {
@@ -36,8 +47,24 @@ impl Seen {
         Self {
             dir,
             max_per_route,
-            routes: Mutex::new(None),
+            state: Mutex::new(SeenState::default()),
         }
+    }
+
+    /// Whether this call may write `dir`: checked anew, and with `dir`'s
+    /// records merged into memory first if they are not yet. Warnings go
+    /// into `later`, logged once the caller has released the lock.
+    fn ready(&self, state: &mut SeenState, later: &mut Vec<Deferred>) -> bool {
+        let lost = "inbound ids are kept in memory only";
+        if !super::records::usable_dir(&self.dir, &mut state.failing, lost, later) {
+            return false;
+        }
+        if !state.loaded {
+            let stored = load_records::<SeenFile>(&self.dir);
+            merge_stored(&mut state.routes, stored, self.max_per_route);
+            state.loaded = true;
+        }
+        true
     }
 
     /// Record `key` for `route` at `now`; `false` when it was already seen
@@ -47,26 +74,34 @@ impl Seen {
     /// `seen_max_per_route` ids); an append log with periodic compaction is
     /// the upgrade if a busy route makes this measurable.
     pub(crate) fn first_sighting(&self, route: &str, key: &str, now: DateTime<Utc>) -> bool {
-        let mut guard = self.routes.lock();
-        let routes = guard.get_or_insert_with(|| self.load());
-        let file = routes.entry(route.to_owned()).or_insert_with(|| SeenFile {
-            v: 1,
-            route: route.to_owned(),
-            seen: HashMap::new(),
-        });
+        let mut later = Vec::new();
+        let first = self.sight(route, key, now, &mut later);
+        for warning in later {
+            warning.log("seen");
+        }
+        first
+    }
+
+    /// [`Self::first_sighting`] under the lock, its warnings left in `later`.
+    fn sight(&self, route: &str, key: &str, now: DateTime<Utc>, later: &mut Vec<Deferred>) -> bool {
+        let mut guard = self.state.lock();
+        let persist = self.ready(&mut guard, later);
+        let file = guard
+            .routes
+            .entry(route.to_owned())
+            .or_insert_with(|| SeenFile {
+                v: 1,
+                route: route.to_owned(),
+                seen: HashMap::new(),
+            });
         file.seen.retain(|_, at| now - *at < WINDOW);
         if file.seen.contains_key(key) {
             return false;
         }
         file.seen.insert(key.to_owned(), now);
-        if file.seen.len() > self.max_per_route {
-            let mut by_age: Vec<(DateTime<Utc>, String)> =
-                file.seen.iter().map(|(k, at)| (*at, k.clone())).collect();
-            by_age.sort();
-            let over = file.seen.len() - self.max_per_route;
-            for (_, old) in by_age.into_iter().take(over) {
-                file.seen.remove(&old);
-            }
+        hold_to(&mut file.seen, self.max_per_route);
+        if !persist {
+            return true;
         }
         let persisted = write_record(&self.dir, &file_name(route), &*file)
             .and_then(super::records::Placed::durable);
@@ -78,21 +113,56 @@ impl Seen {
         }
         true
     }
+}
 
-    fn load(&self) -> HashMap<String, SeenFile> {
-        if let Err(error) = super::records::create_private_dir(&self.dir) {
-            tracing::warn!(%error, "events: seen directory not created");
+/// Adds the `stored` seen-sets under what `routes` already holds (an id seen
+/// in memory keeps its time), then holds every route to `max` ids.
+fn merge_stored(
+    routes: &mut HashMap<String, SeenFile>,
+    stored: Vec<(PathBuf, SeenFile)>,
+    max: usize,
+) {
+    use std::collections::hash_map::Entry;
+    for (_, file) in stored {
+        match routes.entry(file.route.clone()) {
+            Entry::Vacant(slot) => {
+                slot.insert(file);
+            }
+            Entry::Occupied(mut held) => {
+                for (id, at) in file.seen {
+                    held.get_mut().seen.entry(id).or_insert(at);
+                }
+            }
         }
-        load_records::<SeenFile>(&self.dir)
-            .into_iter()
-            .map(|(_, file)| (file.route.clone(), file))
-            .collect()
+    }
+    for file in routes.values_mut() {
+        hold_to(&mut file.seen, max);
+    }
+}
+
+/// Drops the oldest ids (ties by id) until at most `max` remain, sorting the
+/// route once per call.
+fn hold_to(seen: &mut HashMap<String, DateTime<Utc>>, max: usize) {
+    let Some(excess) = seen.len().checked_sub(max).filter(|n| *n > 0) else {
+        return;
+    };
+    let mut oldest_first: Vec<(DateTime<Utc>, String)> =
+        seen.iter().map(|(id, at)| (*at, id.clone())).collect();
+    oldest_first.sort_unstable();
+    for (_, id) in oldest_first.into_iter().take(excess) {
+        seen.remove(&id);
     }
 }
 
 fn file_name(route: &str) -> String {
     format!("{}.json", crate::hashing::sha256_hex(route.as_bytes()))
 }
+
+/// Merge-before-write and capacity after the merge.
+#[cfg(tp5)]
+#[cfg(all(test, unix))]
+#[path = "dedupe_merge_tests.rs"]
+mod merge_tests;
 
 #[cfg(tp5)]
 #[cfg(test)]
