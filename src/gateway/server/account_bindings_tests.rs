@@ -34,6 +34,7 @@ fn oidc_issuer(issuer: &str) -> KeyServerProviderConfig {
         auto_discover: true,
         audiences: Vec::new(),
         allowed_domains: Vec::new(),
+        email_trusted: false,
     }
 }
 
