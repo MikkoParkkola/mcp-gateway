@@ -120,7 +120,7 @@ pub(super) fn walk(root: &Path, bounds: &Bounds) -> std::io::Result<Walk> {
     };
     let mut ancestry = vec![id];
     // A stop is already recorded in the coverage.
-    let _ = ctx.visit(first, root, &[], 0, &mut ancestry);
+    let _ = ctx.visit(&first, root, &[], 0, &mut ancestry);
     Ok(ctx.out)
 }
 
@@ -138,13 +138,13 @@ impl Ctx<'_> {
     /// which relative link targets under it resolve against.
     fn visit(
         &mut self,
-        dir: OwnedFd,
+        dir: &OwnedFd,
         lexical: &Path,
         real: &[Vec<u8>],
         depth: usize,
         ancestry: &mut Vec<(u64, u64)>,
     ) -> Result<(), Stop> {
-        let Ok(listing) = rustix::fs::Dir::read_from(&dir) else {
+        let Ok(listing) = rustix::fs::Dir::read_from(dir) else {
             self.unread(lexical.to_path_buf(), LOST);
             return Ok(());
         };
@@ -170,7 +170,7 @@ impl Ctx<'_> {
             if name.first() == Some(&b'.') {
                 continue;
             }
-            self.entry(&dir, lexical, real, name, depth, ancestry)?;
+            self.entry(dir, lexical, real, name, depth, ancestry)?;
         }
         Ok(())
     }
@@ -202,7 +202,7 @@ impl Ctx<'_> {
                 };
                 let mut below = real.to_vec();
                 below.push(name.to_vec());
-                self.enter(fd, &path, below, depth, ancestry)
+                self.enter(&fd, &path, &below, depth, ancestry)
             }
             FileType::Symlink => {
                 let Ok(target) = rustix::fs::readlinkat(dir, os, Vec::new()) else {
@@ -213,7 +213,7 @@ impl Ctx<'_> {
                 };
                 match self.follow(real, target.as_bytes()) {
                     Ok(Resolved::Dir { fd, real: below }) => {
-                        self.enter(fd, &path, below, depth, ancestry)
+                        self.enter(&fd, &path, &below, depth, ancestry)
                     }
                     Ok(Resolved::File(fd)) if wanted => self.read_file(fd, path),
                     Ok(Resolved::Other) if wanted => {
@@ -230,10 +230,10 @@ impl Ctx<'_> {
             FileType::RegularFile if wanted => {
                 // NOFOLLOW: a link swapped in since the stat is refused, never
                 // followed out of the root.
-                match rustix::fs::openat(dir, os, FILE, Mode::empty()) {
+                match rustix::fs::openat(dir, os, FILE, Mode::empty()).map_err(failed) {
                     Ok(fd) => self.read_file(fd, path),
-                    Err(_) => {
-                        self.unread(path, LOST);
+                    Err(why) => {
+                        self.unread(path, why);
                         Ok(())
                     }
                 }
@@ -251,9 +251,9 @@ impl Ctx<'_> {
     /// Descend into a held directory one level below `depth`.
     fn enter(
         &mut self,
-        fd: OwnedFd,
+        fd: &OwnedFd,
         path: &Path,
-        real: Vec<Vec<u8>>,
+        real: &[Vec<u8>],
         depth: usize,
         ancestry: &mut Vec<(u64, u64)>,
     ) -> Result<(), Stop> {
@@ -266,7 +266,7 @@ impl Ctx<'_> {
             self.skipped(Bound::Dirs, 1);
             return Err(Stop);
         }
-        let Some(id) = id_of(&fd) else {
+        let Some(id) = id_of(fd) else {
             self.unread(path.to_path_buf(), LOST);
             return Ok(());
         };
@@ -278,7 +278,7 @@ impl Ctx<'_> {
             return Ok(());
         }
         ancestry.push(id);
-        let walked = self.visit(fd, path, &real, depth + 1, ancestry);
+        let walked = self.visit(fd, path, real, depth + 1, ancestry);
         ancestry.pop();
         walked
     }

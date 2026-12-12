@@ -38,9 +38,11 @@ pub(crate) struct Bounds {
     pub(crate) entries: usize,
     /// Directories opened per root.
     pub(crate) dirs: usize,
-    /// Links followed per root.
+    /// Links followed per root. Unix only: Windows follows no link.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) hops: usize,
-    /// Links followed while resolving one path.
+    /// Links followed while resolving one path. Unix only.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) hops_per_path: usize,
     /// Bytes of file content one walk keeps at once.
     pub(crate) staging_bytes: u64,
@@ -104,9 +106,12 @@ pub(crate) enum Bound {
     Files,
     Entries,
     Dirs,
+    /// Unix only: Windows follows no link, so neither a hop nor a cycle.
+    #[cfg_attr(not(unix), allow(dead_code))]
     Hops,
     Staging,
-    /// A directory reached again below itself.
+    /// A directory reached again below itself. Unix only.
+    #[cfg_attr(not(unix), allow(dead_code))]
     Cycle,
 }
 
