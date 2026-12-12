@@ -54,6 +54,7 @@ fn r38_security_names_every_refused_host_and_limit() {
     for limit in [
         "30 seconds",
         "1 GiB",
+        "256 MiB",
         "4 MiB",
         "8 MiB",
         "without install scripts",
@@ -95,8 +96,12 @@ fn r39_upgrading_points_at_the_sandbox_and_its_apparmor_step() {
         assert!(refused.contains(host), "refused host {host:?} missing");
     }
     assert!(
-        fragment.contains(APPARMOR_ANCHOR),
-        "no link to the AppArmor step"
+        fragment.contains(&format!("](../{APPARMOR_ANCHOR})")),
+        "no Markdown link to the AppArmor step"
+    );
+    assert!(
+        fragment.contains("256 MiB"),
+        "the fragment omits the /tmp limit"
     );
     let security = doc("SECURITY.md");
     assert!(

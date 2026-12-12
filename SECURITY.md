@@ -89,8 +89,8 @@ Each preview is bounded. Fetching the package and running the server get 30 seco
 The server's answers may carry at most 4 MiB each and 8 MiB in all. The home is deleted when the
 preview ends, and every package cache lives in it, so nothing persists from one preview to the
 next. Packages are fetched without install scripts and without source builds (`npm ci
---ignore-scripts`; the `uv` fetch is built with `--no-build`): a package that needs a source build
-fails at the fetch, and one that relies on its install scripts may fail when its server starts.
+--ignore-scripts`; the `uv` fetch is built with `--no-build`): an npm package that relies on its
+install scripts or on a native build may fail when its server starts, not at the fetch.
 A `uvx` server is not previewed yet: the preview is refused with "uvx previews are not enabled in
 this build".
 
