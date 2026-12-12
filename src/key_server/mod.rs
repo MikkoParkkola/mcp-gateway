@@ -40,12 +40,15 @@ mod cap_race_tests;
 pub(crate) mod email_hash;
 /// Where the `email_hash` installation key lives.
 pub(crate) mod email_hmac_store;
-/// The one email-trust rule and the address normalisers.
-pub(crate) mod email_trust;
 /// One WARN per provider whose subjects are email addresses.
 #[cfg(tp5)]
 #[cfg(test)]
 mod email_subject_tests;
+/// The one email-trust rule and the address normalisers.
+pub(crate) mod email_trust;
+#[cfg(tp5)]
+#[cfg(test)]
+pub(crate) mod email_trust_tests;
 pub mod handler;
 #[cfg(tp5)]
 #[cfg(test)]
@@ -82,9 +85,6 @@ pub mod policy;
 #[cfg(tp5)]
 #[cfg(test)]
 mod scope_invariant_tests;
-#[cfg(tp5)]
-#[cfg(test)]
-pub(crate) mod email_trust_tests;
 pub mod store;
 
 use std::sync::Arc;

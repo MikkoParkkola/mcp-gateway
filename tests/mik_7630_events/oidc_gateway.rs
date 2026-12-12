@@ -54,7 +54,10 @@ pub async fn start_with(
         "delegated_bearer": true,
         "max_oidc_token_age_secs": 3600,
         "oidc": [{"issuer": issuer.url, "auto_discover": true,
-                  "audiences": [issuer::AUDIENCE]}],
+                  "audiences": [issuer::AUDIENCE],
+                  // The test issuer signs email_verified; the email policies
+                  // below need the provider opted in to email trust.
+                  "email_trusted": true}],
         "policies": policies,
     });
     let both = root.join("trust-both.pem");

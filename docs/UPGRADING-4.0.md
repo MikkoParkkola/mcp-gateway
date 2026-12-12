@@ -589,7 +589,9 @@ IdP could satisfy a rule written for the first.
   the token as having no email. Microsoft Entra ID omits the claim by default, so Entra users lose
   email and domain matches: move them to issuer-only rules (the issuer pins the tenant) or group
   rules before upgrading, or they get 403 at token exchange. Okta and Auth0 send it when the
-  `email` scope is granted; Keycloak only with the client's `email verified` mapper on.
+  `email` scope is granted; Keycloak only with the client's `email verified` mapper on. The
+  provider must also be trusted for email: `email_trusted: true` on its `key_server.oidc` entry,
+  or Google through `hd` (see the email-trust item, GHSA-v6p4-fhpp-5mpc).
 - **Matching is ASCII case-insensitive and `domain` is exact.** `Alice@Corp.COM` matches
   `alice@corp.com` and `corp.com`. `domain: corp.com` does not match `eu.corp.com`; give each
   subdomain its own rule. An address without exactly one `@` has no domain.

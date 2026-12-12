@@ -7,7 +7,8 @@
 
 use serde_json::{Value, json};
 
-use super::oidc::{VerifiedIdentity, identity_from_claims_json};
+use super::oidc::VerifiedIdentity;
+use super::oidc::claims_support_tests::identity_from_claims_json;
 use super::policy::{PolicyEngine, RequestedScopes};
 use crate::config::{
     KeyServerPolicyConfig, KeyServerProviderConfig, PolicyMatchConfig, PolicyScopesConfig,

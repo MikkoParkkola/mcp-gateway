@@ -29,6 +29,25 @@ fn delivery_secret(delivery: &Value) -> Result<(&str, Vec<u8>), RpcError> {
 }
 
 impl EventsHub {
+    /// A delegated bearer is re-checked from the row's stored binding at every
+    /// delivery. Judge the row the same way now, so a subscription that could
+    /// never be delivered is refused instead of accepted. A hub without its
+    /// services cannot judge it, and fails closed.
+    async fn admit_delegated_bearer(&self, record: &Subscription) -> Result<(), RpcError> {
+        if !matches!(
+            record.binding,
+            Some(crate::events::records::LiveBinding::OidcBearer { .. })
+        ) {
+            return Ok(());
+        }
+        let services = self.runtime.services.get().ok_or_else(RpcError::internal)?;
+        match services.admission(record, None).await {
+            crate::events::services::AccessVerdict::Admits => Ok(()),
+            crate::events::services::AccessVerdict::Refuses => Err(RpcError::forbidden()),
+            crate::events::services::AccessVerdict::Undated => Err(RpcError::internal()),
+        }
+    }
+
     /// `events/subscribe`, refusals cheapest first (design §6.3).
     pub(crate) async fn subscribe(
         self: &Arc<Self>,
@@ -109,25 +128,7 @@ impl EventsHub {
             observed_identity: None,
             obs_basis: None,
         };
-        // A delegated bearer is re-checked from the row's stored binding at
-        // every delivery. Judge the row the same way now, so a subscription
-        // that could never be delivered is refused instead of accepted. A hub
-        // without its services cannot judge it, and fails closed.
-        if matches!(
-            record.binding,
-            Some(crate::events::records::LiveBinding::OidcBearer { .. })
-        ) {
-            let services = self.runtime.services.get().ok_or_else(RpcError::internal)?;
-            match services.admission(&record, None).await {
-                crate::events::services::AccessVerdict::Admits => {}
-                crate::events::services::AccessVerdict::Refuses => {
-                    return Err(RpcError::forbidden());
-                }
-                crate::events::services::AccessVerdict::Undated => {
-                    return Err(RpcError::internal());
-                }
-            }
-        }
+        self.admit_delegated_bearer(&record).await?;
         // After the cheap refusals and the delegated bearer's admission, and
         // before any callback traffic, since it may start the backend; and
         // before the source's own check, which may read the backend's

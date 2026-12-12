@@ -64,6 +64,7 @@ data:
     {{- $prov := dict "issuer" .issuer }}
     {{- if .audiences }}{{- $_ := set $prov "audiences" .audiences }}{{- end }}
     {{- if .allowedDomains }}{{- $_ := set $prov "allowed_domains" .allowedDomains }}{{- end }}
+    {{- if .emailTrusted }}{{- $_ := set $prov "email_trusted" true }}{{- end }}
     {{- if .jwksUri }}{{- $_ := set $prov "jwks_uri" .jwksUri }}{{- end }}
     {{- if .discoveryUrl }}{{- $_ := set $prov "discovery_url" .discoveryUrl }}{{- end }}
     {{- $providers = append $providers $prov }}

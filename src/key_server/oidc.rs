@@ -205,6 +205,8 @@ impl std::fmt::Debug for IdTokenClaims {
             .field("email_verified", &self.email_verified)
             .field("name", &shown(self.name.is_some()))
             .field("groups", &shown(self.groups.is_some()))
+            .field("hd", &shown(self.hd.is_some()))
+            .field("email_trusted", &self.email_trusted)
             .field("nonce", &shown(self.nonce.is_some()))
             .field("azp", &shown(self.azp.is_some()))
             .finish()
@@ -334,13 +336,12 @@ fn identity_from_claims(
     .ok_or_else(identity::missing_subject)
 }
 
-// Test entry points into the claims step live in `oidc_claims_support.rs`
-// (size ceiling).
+// Test entry points into the claims step live in `oidc_claims_support_tests.rs`
+// (size ceiling); only the email-trust rows (part 5) use them.
+#[cfg(tp5)]
 #[cfg(test)]
-#[path = "oidc_claims_support.rs"]
-mod claims_support;
-#[cfg(test)]
-pub(crate) use claims_support::identity_from_claims_json;
+#[path = "oidc_claims_support_tests.rs"]
+pub(crate) mod claims_support_tests;
 
 #[derive(Debug, Deserialize)]
 struct OidcDiscoveryDocument {

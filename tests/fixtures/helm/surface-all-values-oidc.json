@@ -12,6 +12,7 @@
           "allowedDomains": [
             "corp.lan"
           ],
+          "emailTrusted": true,
           "jwksUri": "https://idp.corp.lan/keys",
           "discoveryUrl": "https://idp.corp.lan/.well-known/openid-configuration"
         }

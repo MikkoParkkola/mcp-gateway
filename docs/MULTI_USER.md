@@ -214,13 +214,17 @@ scopes.
 
 ```yaml
 key_server:
+  oidc:
+    - issuer: https://idp.corp.example
+      audiences: [mcp-gateway]
+      email_trusted: true              # only if this IdP verifies addresses users cannot edit
   policies:
-    - match: { issuer: <your-idp-issuer>, group: platform-admins }
+    - match: { issuer: https://idp.corp.example, group: platform-admins }
       scopes:
         backends: ["*"]
         tools: ["*"]
         rate_limit: 0                  # 0 = unlimited
-    - match: { issuer: <your-idp-issuer>, domain: <your-email-domain> }
+    - match: { issuer: https://idp.corp.example, domain: corp.example }
       scopes:
         backends: [github, jira]
         tools: ["*"]
@@ -231,10 +235,16 @@ key_server:
 and accepts `domain`, `email` and `group`; every field you set must match. A rule
 with no issuer, an unconfigured one, or a blank condition fails to load.
 
-- `email` and `domain` match only a **verified** address: the token must carry
-  `email_verified: true` (or `"true"`). Microsoft Entra ID omits it by default,
-  so use issuer-only or `group` rules there; Keycloak sends it only with the
-  client's `email verified` mapper on. The same applies to `allowed_domains`.
+- `email` and `domain` read an address only when its provider is trusted for
+  email. A `key_server.oidc` entry opts in with `email_trusted: true`, and the
+  token must then mark the address verified (`email_verified: true` or
+  `"true"`). Set it only for a provider that verifies the addresses it signs and
+  does not let users edit them. Google needs no opt-in: its address counts when
+  verified and its `hd` claim names the address's domain (gmail.com and
+  googlemail.com need no `hd`). Microsoft Entra ID's `email` is user-editable, so
+  use issuer-only or `group` rules there. The same applies to `allowed_domains`.
+  An `email` or `domain` rule on a provider that is not trusted for email fails
+  to load, because it could never match.
 - Both compare ASCII case-insensitively. `domain` is exact, not a suffix:
   `corp.com` does not match `eu.corp.com`.
 - An issuer-only rule admits every account the issuer signs for your audience.
