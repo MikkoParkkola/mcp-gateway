@@ -39,10 +39,16 @@ pub(crate) struct Bounds {
     /// Directories opened per root.
     pub(crate) dirs: usize,
     /// Links followed per root. Unix only: Windows follows no link.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "Windows follows no link inside a root")
+    )]
     pub(crate) hops: usize,
     /// Links followed while resolving one path. Unix only.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "Windows follows no link inside a root")
+    )]
     pub(crate) hops_per_path: usize,
     /// Bytes of file content one walk keeps at once.
     pub(crate) staging_bytes: u64,
@@ -96,7 +102,9 @@ pub(crate) enum Why {
 
 impl Why {
     /// Whether this says nothing about the file: a failed read, or a path
-    /// left unexamined at a bound. Every other reason is a finding.
+    /// left unexamined at a bound. Every other reason is a finding. The unix
+    /// walker reports an unfollowed link by it; Windows follows no link.
+    #[cfg(any(unix, test))]
     pub(crate) const fn unjudged(self) -> bool {
         matches!(self, Self::Failed(_) | Self::Bounded(_))
     }
@@ -110,11 +118,17 @@ pub(crate) enum Bound {
     Entries,
     Dirs,
     /// Unix only: Windows follows no link, so neither a hop nor a cycle.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "Windows follows no link inside a root")
+    )]
     Hops,
     Staging,
     /// A directory reached again below itself. Unix only.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "Windows follows no link inside a root")
+    )]
     Cycle,
 }
 
