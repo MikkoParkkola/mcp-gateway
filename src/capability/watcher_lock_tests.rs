@@ -89,7 +89,9 @@ async fn the_stale_check_reloads_a_lock_only_edit() {
     let (_event_tx, event_rx) = tokio::sync::mpsc::channel(1);
     let (_tx, shutdown_rx) = broadcast::channel(1);
     let tuning = ReloadTuning {
+        // limit-under-test (fires-only): the row only needs the stale check to fire at all
         stale_check: Some(Duration::from_millis(150)),
+        // limit-under-test (fires-only): the debounce only has to elapse before the reload
         debounce: Duration::from_millis(50),
         ..ReloadTuning::default()
     };
