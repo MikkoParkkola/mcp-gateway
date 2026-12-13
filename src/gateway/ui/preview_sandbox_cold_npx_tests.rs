@@ -74,9 +74,9 @@ async fn posted(
 }
 
 /// Describe, then confirm `npx mcp-cold` through the handler, the confirmed
-/// run's start being the real cold fetch of [`SERVER`]: the run's answer, or
-/// `None` where this host skips.
-async fn cold_preview() -> Option<(u16, Value)> {
+/// run's start being the real cold fetch of [`SERVER`]: the describe's body and
+/// the run's answer, or `None` where this host skips.
+async fn cold_preview() -> Option<(Value, u16, Value)> {
     let (state, _store) = crate::gateway::router::tests::audience_state(
         &crate::config::AuthConfig::default(),
         (None, None),
@@ -91,9 +91,9 @@ async fn cold_preview() -> Option<(u16, Value)> {
     seam::script(Scripted::started(started));
     let mut confirmed = body;
     confirmed["confirm"] = described["confirm"].clone();
-    let answer = posted(&state, &confirmed).await;
+    let (status, answer) = posted(&state, &confirmed).await;
     assert_eq!(seam::started_with(), vec![(cold_npx::target(), Vec::new())]);
-    Some(answer)
+    Some((described, status, answer))
 }
 
 /// R3 (ROUTE.2): the confirmed preview of a package not yet on the host
@@ -102,7 +102,7 @@ async fn cold_preview() -> Option<(u16, Value)> {
 /// shows the run phase had no proxy socket left: the listing is offline.
 #[tokio::test(flavor = "current_thread")]
 async fn r3_a_cold_npx_preview_through_the_route_lists_the_fetched_servers_tools() {
-    let Some((status, listed)) = cold_preview().await else {
+    let Some((_, status, listed)) = cold_preview().await else {
         return;
     };
     assert_eq!(status, 200, "run: {listed}");
@@ -124,10 +124,18 @@ async fn r3_a_cold_npx_preview_through_the_route_lists_the_fetched_servers_tools
 /// network as the proxy's allowlist, and the run's as none.
 #[tokio::test(flavor = "current_thread")]
 async fn r15_the_route_shows_the_fetch_network_from_the_proxys_allowlist() {
-    let Some((status, listed)) = cold_preview().await else {
+    let Some((described, status, listed)) = cold_preview().await else {
         return;
     };
     assert_eq!(status, 200, "run: {listed}");
+    // Drift pin: the describe's planned run network is the one applied.
+    assert_eq!(
+        described["preview"]["sandbox_plan"]["network"]["run"],
+        listed["preview"]["isolation"]["network"]["run"],
+        "{described} vs {listed}"
+    );
+    // The 200 keeps its shape: the plan is the describe answer's alone.
+    assert!(listed["preview"].get("sandbox_plan").is_none(), "{listed}");
     assert_eq!(
         listed["preview"]["isolation"]["network"],
         json!({
