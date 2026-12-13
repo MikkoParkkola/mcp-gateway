@@ -73,13 +73,13 @@ async fn a_corrupt_lock_at_reload_keeps_the_last_good_lock() {
     assert_eq!(listed(&backend), ["b.yaml"]);
 }
 
-/// B2 (LOCK.4): a lock that aliases the config, or sits inside a root, is
-/// misplaced through a backend reload too: nothing is enforced and neither
-/// file changes.
+/// B2 (LOCK.4): a lock that aliases the config is misplaced through a backend
+/// reload too: nothing is enforced and the config does not change. Unix only:
+/// Windows has no file identity here, so a hard link is not seen there.
+#[cfg(unix)]
 #[tokio::test]
-async fn reload_with_a_misplaced_lock_enforces_and_writes_nothing() {
+async fn reload_with_a_lock_aliasing_the_config_enforces_and_writes_nothing() {
     use crate::capability::lock_place::Misplaced;
-    // Aliasing the config by hard link.
     let (_dir, config) = config_dir();
     let root = TempDir::new().unwrap();
     let backend = backend(&config, &root);
@@ -92,7 +92,14 @@ async fn reload_with_a_misplaced_lock_enforces_and_writes_nothing() {
     );
     assert_eq!(backend.lock_mode(), LockMode::DegradedOpen);
     assert_eq!(std::fs::read(&config).unwrap(), config_bytes);
-    // Inside a capability root: the config directory is itself a root.
+}
+
+/// B2 (LOCK.4): a lock inside a root is misplaced through a backend reload:
+/// nothing is enforced and the lock does not change.
+#[tokio::test]
+async fn reload_with_a_lock_inside_a_root_enforces_and_writes_nothing() {
+    use crate::capability::lock_place::Misplaced;
+    // The config directory is itself a root.
     let (dir2, config2) = config_dir();
     let backend2 = CapabilityBackend::new("caps", Arc::new(CapabilityExecutor::new()))
         .with_config_path(config2.clone());
