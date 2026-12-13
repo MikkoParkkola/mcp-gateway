@@ -28,11 +28,42 @@ fn live_chain(root: &Path, outer: u32, leaves: &[&str]) -> Vec<u32> {
 
 #[tokio::test]
 async fn a_three_level_nested_gateway_chain_leaves_no_leaf_after_a_hurry() {
+    three_level_round(&["leaf_a", "leaf_b"]).await;
+}
+
+/// The same row over and over with eight leaves started at once, to catch a
+/// start that stalls one leaf now and then (seen once, on macOS, as "holds
+/// never started"). Not a CI row: `STRESS_ROUNDS` (default 50) sets the count.
+#[ignore = "a stress loop for a rare start stall, not a CI row"]
+#[tokio::test]
+async fn stress_the_three_level_chain_start() {
+    let rounds: usize = std::env::var("STRESS_ROUNDS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(50);
+    let leaves = [
+        "leaf_a", "leaf_b", "leaf_c", "leaf_d", "leaf_e", "leaf_f", "leaf_g", "leaf_h",
+    ];
+    for round in 0..rounds {
+        eprintln!("stress round {round} of {rounds}");
+        three_level_round(&leaves).await;
+    }
+}
+
+/// One three-level chain: start it with a held call per leaf, stop it by EOF and
+/// a second signal, and see that no process of it is left.
+async fn three_level_round(leaves: &[&str]) {
     let temp = tempfile::tempdir().expect("temp root");
     let root = temp.path();
-    let leaves = ["leaf_a", "leaf_b"];
-    let inner = write_inner_config(root, &leaves, Duration::from_secs(30));
-    let middle = write_chain_parent(root, "middle", "inner", &inner, During::Nothing, None);
+    let inner = write_inner_config(root, leaves, Duration::from_secs(30));
+    let middle = write_chain_parent(
+        root,
+        "middle",
+        "inner",
+        &inner,
+        During::Nothing,
+        Some(HANDSHAKE_LOG),
+    );
     let outer = write_chain_parent(root, "outer", "middle", &middle, During::Nothing, None);
     let log = std::fs::File::create(root.join("gateway.log")).expect("log");
     let mut reaped = gateway_bin::Reaped::new(
@@ -84,7 +115,8 @@ async fn a_three_level_nested_gateway_chain_leaves_no_leaf_after_a_hurry() {
     {
         assert!(
             Instant::now() < ready_by,
-            "holds never started\n{}",
+            "holds never started\n{}\n{}",
+            start_state(root, &leaves),
             logs(root)
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -157,7 +189,7 @@ async fn two_level_hurried_stop(during: During) {
     let root = temp.path();
     let leaves = ["leaf_a", "leaf_b"];
     let inner = write_inner_config(root, &leaves, Duration::from_secs(30));
-    let outer = write_chain_parent(root, "outer", "inner", &inner, during, None);
+    let outer = write_chain_parent(root, "outer", "inner", &inner, during, Some(HANDSHAKE_LOG));
     let log = std::fs::File::create(root.join("gateway.log")).expect("log");
     let mut reaped = gateway_bin::Reaped::new(
         tokio::process::Command::from(gateway_bin::command(
@@ -205,7 +237,8 @@ async fn two_level_hurried_stop(during: During) {
     {
         assert!(
             Instant::now() < ready_by,
-            "holds never started\n{}",
+            "holds never started\n{}\n{}",
+            start_state(root, &leaves),
             logs(root)
         );
         tokio::time::sleep(Duration::from_millis(20)).await;

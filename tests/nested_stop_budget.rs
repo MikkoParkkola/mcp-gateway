@@ -29,6 +29,10 @@ mod yaml;
 mod zombie_inner;
 const PROTOCOL_VERSION: &str = "2025-11-25";
 const READY_BOUND: Duration = Duration::from_secs(60);
+/// The log filter a nested gateway that starts leaves runs with, so a row that
+/// saw a leaf never start can read whether the `initialize` request went out
+/// and when (the stdio start logs it at debug).
+const HANDSHAKE_LOG: &str = "mcp_gateway=info,mcp_gateway::transport::stdio::start=debug";
 /// What the chain's last process may outlive the configured stop total by: the
 /// poll interval and a loaded host's scheduling, not a second stop.
 const BUDGET_SLACK: Duration = Duration::from_secs(2);
@@ -165,6 +169,41 @@ fn logs(root: &Path) -> String {
         read("inner.log")
     )
 }
+
+/// What a row that saw a leaf never start needs to tell a child that never ran
+/// from a child that ran and was never answered: for each leaf, whether its
+/// call marker and its pid file exist (the leaf writes the pid file as it
+/// starts), then every process of the chain as `ps` sees it (pid, parent, group,
+/// state, age), so a leaf's absence, its stopped or sleeping state and its
+/// age show in the failure itself.
+fn start_state(root: &Path, leaves: &[&str]) -> String {
+    let mut report = String::new();
+    for name in leaves {
+        let marker = root.join(format!("called-{name}")).exists();
+        let pid = std::fs::read_to_string(root.join(format!("leaf-{name}.pid")))
+            .map_or_else(|_| "absent".to_owned(), |text| text.trim().to_owned());
+        report.push_str(&format!("{name}: call marker {marker}, pid file {pid}\n"));
+    }
+    report.push_str("--- chain processes (pid ppid pgid stat etime command) ---\n");
+    match std::process::Command::new("ps")
+        .args(["-axo", "pid,ppid,pgid,stat,etime,command"])
+        .output()
+    {
+        Ok(out) => {
+            let table = String::from_utf8_lossy(&out.stdout);
+            for line in table.lines().filter(|line| {
+                ["leaf.py", "inner.py", "middle.py", "serve --stdio"]
+                    .iter()
+                    .any(|part| line.contains(part))
+            }) {
+                report.push_str(line);
+                report.push('\n');
+            }
+        }
+        Err(error) => report.push_str(&format!("ps could not run: {error}\n")),
+    }
+    report
+}
 async fn post(
     client: &reqwest::Client,
     base: &str,
@@ -244,13 +283,18 @@ impl Drop for KillGroup {
                 .status();
         };
         kill(self.pid);
-        for name in [
-            "middle.pid",
-            "inner.pid",
-            "leaf-leaf.pid",
-            "leaf-leaf_a.pid",
-            "leaf-leaf_b.pid",
-        ] {
+        // Every pid file the chain wrote: the two launchers, and each leaf and
+        // its grandchild (a stress row has more leaves than the others).
+        let mut names = vec!["middle.pid".to_owned(), "inner.pid".to_owned()];
+        if let Ok(entries) = std::fs::read_dir(&self.root) {
+            names.extend(
+                entries
+                    .filter_map(std::result::Result::ok)
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .filter(|name| name.starts_with("leaf-") && name.ends_with(".pid")),
+            );
+        }
+        for name in names {
             if let Ok(text) = std::fs::read_to_string(self.root.join(name))
                 && let Ok(pid) = text.trim().parse()
             {
