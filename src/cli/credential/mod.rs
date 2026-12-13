@@ -11,6 +11,9 @@
 
 mod files;
 mod login;
+mod logout;
+#[cfg(feature = "webui")]
+pub(crate) use logout::{Logged, logout};
 
 use std::path::Path;
 
@@ -331,6 +334,10 @@ mod login_proof_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod login_sweep_tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
+mod logout_tests;
 
 // Test-only: a login or a recovery calls this at each step it reaches; when
 // the hook answers true the call returns there, as if the process had died.

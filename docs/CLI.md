@@ -128,6 +128,14 @@ the key's text appears in the verdict, stdout is withheld, stderr says `auth sta
 contained the key.` (or nothing, when that sentence holds the key too), and the exit is still the verdict's. When the reader closes stdout early, the exit is still the
 verdict's.
 
+## Removing the saved login: logout
+
+`logout` takes no arguments. It removes the saved login (profile `default`) from this machine: the stored key first,
+then the profile that names it. It sends nothing to any gateway, so the key stays valid there until an admin revokes
+it, and it says so. When it removes a login and `MCP_GATEWAY_TOKEN` holds a non-blank value, it also says that only the
+stored profile was touched; a blank value does not stop it. With no saved login it says so and exits 0. If it stops between the two
+removals, run it again to finish.
+
 ## Request bodies
 
 `api --data` takes a body inline, from `@FILE`, or from standard input (`-`), up to 16 MiB. It must be JSON, with
@@ -204,6 +212,7 @@ Every command is in one class:
 | `kubernetes controller` | `JSON_CAPABLE` |
 | `kubernetes plan` | `JSON_CAPABLE` |
 | `list` | `JSON_CAPABLE` |
+| `logout` | `ACTION` |
 | `provenance public-key` | `JSON_DEFAULT` |
 | `provenance verify` | `JSON_CAPABLE` |
 | `ranking eval` | `JSON_CAPABLE` |

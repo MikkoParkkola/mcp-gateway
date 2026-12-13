@@ -177,6 +177,10 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             commands::without_webui("auth status", args.json)
         }
         #[cfg(feature = "webui")]
+        Some(Command::Logout) => commands::logout::run_logout_command(),
+        #[cfg(not(feature = "webui"))]
+        Some(Command::Logout) => commands::without_webui("logout", false),
+        #[cfg(feature = "webui")]
         Some(Command::Events(args)) => {
             let load = || Config::load(config_path.as_deref()).map_err(|e| e.to_string());
             commands::run_events_command(args, load, port_override, host_override.as_deref()).await

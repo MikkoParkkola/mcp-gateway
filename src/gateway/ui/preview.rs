@@ -257,7 +257,7 @@ pub(super) async fn preview_backend(
         Err(refusal) => return command::refused(&refusal),
     };
     let (transport, url) = transport_label(&backend);
-    let described = json!({
+    let mut described = json!({
         "transport": transport,
         "url": url,
         "withheld": withheld,
@@ -279,6 +279,15 @@ pub(super) async fn preview_backend(
         {
             return command::refused(&refusal);
         }
+        // The describe answer alone carries the plan (the confirmed 200 keeps
+        // its shape and says what was applied); a url has no sandbox, so null.
+        described["sandbox_plan"] = if command.is_some() {
+            // What the run will do for certain: "none" is the run network
+            // `Isolation::linux` records.
+            json!({"status": "planned", "network": {"run": "none"}})
+        } else {
+            Value::Null
+        };
         let payload = Payload::mint_preview(principal, digest, now);
         return described_answer(&state, &payload, &described);
     };
