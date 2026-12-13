@@ -33,11 +33,15 @@ fn logout_sends_no_request() {
 fn logout_names_what_it_did() {
     let root = private_dir();
     files_profile(root.path(), "https://gateway.test", CANARY);
-    let lines = logout_lines(root.path(), None, false).ok().unwrap_or_default();
+    let lines = logout_lines(root.path(), None, false)
+        .ok()
+        .unwrap_or_default();
     let said = |line: &str| lines.iter().filter(|l| **l == line).count();
     assert_eq!(said(KEY_STILL_ON_GATEWAY), 1, "C2: {lines:?}");
     assert_eq!(said(NO_STORED_PROFILE), 0, "C2: {lines:?}");
-    let again = logout_lines(root.path(), None, false).ok().unwrap_or_default();
+    let again = logout_lines(root.path(), None, false)
+        .ok()
+        .unwrap_or_default();
     assert_eq!(again, vec![NO_STORED_PROFILE], "C2: no profile");
 }
 
@@ -48,7 +52,9 @@ fn logout_notes_an_environment_token() {
     for (env, noted) in [(true, 1), (false, 0)] {
         let root = private_dir();
         files_profile(root.path(), "https://gateway.test", CANARY);
-        let lines = logout_lines(root.path(), None, env).ok().unwrap_or_default();
+        let lines = logout_lines(root.path(), None, env)
+            .ok()
+            .unwrap_or_default();
         let count = lines.iter().filter(|l| **l == ONLY_STORED_PROFILE).count();
         assert_eq!(count, noted, "C3 env {env}: {lines:?}");
         assert!(lines.contains(&KEY_STILL_ON_GATEWAY), "C3 env {env}");
@@ -69,7 +75,9 @@ fn only_a_non_blank_token_counts_as_selected() {
 fn logout_prints_no_key() {
     let root = private_dir();
     files_profile(root.path(), "https://gateway.test", CANARY);
-    let lines = logout_lines(root.path(), None, true).ok().unwrap_or_default();
+    let lines = logout_lines(root.path(), None, true)
+        .ok()
+        .unwrap_or_default();
     let canary = std::str::from_utf8(CANARY).unwrap();
     assert!(!lines.is_empty(), "C4: nothing printed");
     assert!(lines.iter().all(|l| !l.contains(canary)), "C4: {lines:?}");
@@ -80,7 +88,10 @@ fn logout_prints_no_key() {
 fn logout_has_no_flags() {
     use clap::Parser as _;
     let parsed = Cli::try_parse_from(["mcp-gateway", "logout"]);
-    assert!(matches!(parsed.map(|c| c.command), Ok(Some(Command::Logout))));
+    assert!(matches!(
+        parsed.map(|c| c.command),
+        Ok(Some(Command::Logout))
+    ));
     let flagged = Cli::try_parse_from(["mcp-gateway", "logout", "--profile", "x"]);
     let kind = flagged.err().map(|e| e.kind());
     assert_eq!(kind, Some(clap::error::ErrorKind::UnknownArgument), "C5");

@@ -36,10 +36,7 @@ pub(crate) fn logout_lines(
         Ok(Logged::Removed) => Ok(vec![KEY_STILL_ON_GATEWAY]),
         Ok(Logged::NoProfile) => Ok(vec![NO_STORED_PROFILE]),
         Err(error) => {
-            let unavailable = matches!(
-                error,
-                CredentialError::Store(StoreError::Unavailable(_))
-            );
+            let unavailable = matches!(error, CredentialError::Store(StoreError::Unavailable(_)));
             Err(CliError::new(
                 if unavailable {
                     CliExit::UncertainOutcome
@@ -80,8 +77,17 @@ pub(crate) fn run_logout_command() -> ExitCode {
         .collect();
     let outcome = match lines {
         Ok(lines) => {
-            let stdout = lines.iter().map(|line| format!("{line}\n")).collect::<String>();
-            CliOutcome::success(stdout.into_bytes(), "", false, &secrets, StdoutRule::RefuseToken)
+            let stdout = lines
+                .iter()
+                .map(|line| format!("{line}\n"))
+                .collect::<String>();
+            CliOutcome::success(
+                stdout.into_bytes(),
+                "",
+                false,
+                &secrets,
+                StdoutRule::RefuseToken,
+            )
         }
         Err(error) => error.outcome(false, &secrets),
     };

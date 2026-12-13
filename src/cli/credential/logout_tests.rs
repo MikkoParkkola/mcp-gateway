@@ -40,7 +40,9 @@ fn logout_removes_the_key_file_and_the_profile() {
 fn logout_deletes_the_keychain_entry() {
     let root = private_tempdir().unwrap();
     let vault = TestVault::working();
-    let entry = login_as(root.path(), chain(&vault), NAME, b"k").unwrap().entry;
+    let entry = login_as(root.path(), chain(&vault), NAME, b"k")
+        .unwrap()
+        .entry;
     assert_eq!(out(root.path(), Some(chain(&vault))), Ok(Logged::Removed));
     assert!(vault.log().contains(&format!("delete {entry}")), "L2 log");
     assert!(vault.names().is_empty(), "L2: vault");
@@ -58,8 +60,14 @@ fn the_entry_is_deleted_before_the_metadata() {
         let got = out(root.path(), None);
         assert_eq!(got, stopped(Step::EntryDeleted), "L3 files: the stop");
     }
-    assert!(listed(root.path(), "credentials").is_empty(), "L3 files: key");
-    assert!(read_profile(root.path(), NAME).unwrap().is_some(), "L3 files");
+    assert!(
+        listed(root.path(), "credentials").is_empty(),
+        "L3 files: key"
+    );
+    assert!(
+        read_profile(root.path(), NAME).unwrap().is_some(),
+        "L3 files"
+    );
 
     let root = private_tempdir().unwrap();
     let vault = TestVault::working();
@@ -70,7 +78,10 @@ fn the_entry_is_deleted_before_the_metadata() {
         assert_eq!(got, stopped(Step::EntryDeleted), "L3 keychain: the stop");
     }
     assert!(vault.names().is_empty(), "L3 keychain: key");
-    assert!(read_profile(root.path(), NAME).unwrap().is_some(), "L3 chain");
+    assert!(
+        read_profile(root.path(), NAME).unwrap().is_some(),
+        "L3 chain"
+    );
 }
 
 /// L4: stopped after the first delete, a second logout finishes: Removed,
@@ -105,7 +116,9 @@ fn an_absent_entry_does_not_stop_the_profile_going() {
     assert_eq!(read_profile(root.path(), NAME), Ok(None), "L5 files");
 
     let vault = TestVault::working();
-    let entry = login_as(root.path(), chain(&vault), NAME, b"k").unwrap().entry;
+    let entry = login_as(root.path(), chain(&vault), NAME, b"k")
+        .unwrap()
+        .entry;
     vault.delete(&entry).unwrap();
     let got = out(root.path(), Some(chain(&vault)));
     assert_eq!(got, Ok(Logged::Removed), "L5 keychain");
@@ -126,7 +139,11 @@ fn logout_reconciles_a_leftover_login_first() {
             let _kill = kill_at(Step::SecretWritten);
             assert!(login_files(root.path(), b"new").is_err(), "{row}: stop");
         }
-        let want = if relogin { Logged::Removed } else { Logged::NoProfile };
+        let want = if relogin {
+            Logged::Removed
+        } else {
+            Logged::NoProfile
+        };
         assert_eq!(out(root.path(), None), Ok(want), "{row}");
         settled(root.path(), &row, None, 0);
     }
@@ -157,7 +174,10 @@ fn logout_reconciles_a_leftover_keychain_login() {
     let got = out(root.path(), Some(chain(&vault)));
     assert_eq!(got, Ok(Logged::NoProfile), "L6 keychain");
     assert!(vault.names().is_empty(), "L6 keychain: entry");
-    assert!(listed(root.path(), "intents").is_empty(), "L6 keychain: intent");
+    assert!(
+        listed(root.path(), "intents").is_empty(),
+        "L6 keychain: intent"
+    );
 }
 
 /// L8b: the profile's lock is still held between the two deletes.
@@ -179,9 +199,15 @@ fn the_lock_is_held_between_the_two_deletes() {
     });
     assert_eq!(out(root.path(), None), Ok(Logged::Removed), "L8b");
     assert!(ran.load(std::sync::atomic::Ordering::SeqCst), "L8b: hook");
-    assert!(!free.load(std::sync::atomic::Ordering::SeqCst), "L8b: lock free");
+    assert!(
+        !free.load(std::sync::atomic::Ordering::SeqCst),
+        "L8b: lock free"
+    );
     let (again, _pin) = files::lock_path(root.path(), NAME).unwrap();
-    assert!(ExclusiveFileLock::try_acquire(&again).is_ok(), "L8b: released");
+    assert!(
+        ExclusiveFileLock::try_acquire(&again).is_ok(),
+        "L8b: released"
+    );
 }
 
 /// L13: a profile copied from another root, naming that root's keychain
