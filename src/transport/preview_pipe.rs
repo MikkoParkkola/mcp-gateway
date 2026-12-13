@@ -10,10 +10,6 @@
 //! it is kept. The first failure ends the pipe for good and is kept as a
 //! closed kind, so a caller can say what went wrong without repeating
 //! anything the server wrote.
-#![cfg_attr(
-    not(any(feature = "webui", all(test, unix))),
-    expect(dead_code, reason = "only the web UI's preview route calls it")
-)]
 
 #[cfg(all(test, unix))]
 use std::sync::atomic::AtomicU64;

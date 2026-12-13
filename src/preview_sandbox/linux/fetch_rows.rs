@@ -501,7 +501,7 @@ async fn rf6_a_failed_npm_install_never_reports_started() {
 }
 
 /// A package whose one bin, named after it, is `script`.
-fn script_package(name: &'static str, script: &[u8]) -> Package {
+pub(super) fn script_package(name: &'static str, script: &[u8]) -> Package {
     let mut bin = serde_json::Map::new();
     bin.insert(name.to_owned(), "bin/cli.sh".into());
     Package {
@@ -735,7 +735,7 @@ async fn the_ca_snapshot_sits_under_tmp_on_this_host() {
 
 /// `npx spec` started through the fetch step against `registry`, its CA as
 /// the bundle, no `XDG_RUNTIME_DIR`: the started preview, or a panic.
-async fn started_npx(gateway: &Path, registry: &Registry, spec: &str) -> Started {
+pub(super) async fn started_npx(gateway: &Path, registry: &Registry, spec: &str) -> Started {
     let dir = tempfile::tempdir().expect("dir");
     let bundle = dir.path().join("bundle.pem");
     std::fs::write(&bundle, &registry.ca_pem).expect("bundle");

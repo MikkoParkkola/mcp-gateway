@@ -40,6 +40,10 @@ use crate::security::transparency_log::recompute_entry_hash;
 mod helpers;
 use helpers::{api_key, rule};
 
+/// The status route's answers by bearer, the facts `auth status` reads.
+#[path = "ui_access_matrix_status_probe.rs"]
+mod status_probe;
+
 const BEARER: &str = "matrix-static-bearer";
 const ADMIN_KEY: &str = "matrix-admin-key";
 const STANDARD_KEY: &str = "matrix-standard-key";

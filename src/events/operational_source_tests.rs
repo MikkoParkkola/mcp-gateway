@@ -162,7 +162,7 @@ async fn operational_events_are_operator_only_except_own_budget() {
     for name in [HEALTH_CHANGED, KILL_SWITCH_CHANGED] {
         source.authorize(&ops, name, &none).await.expect("admin");
         let refused = source.authorize(&dev, name, &none).await;
-        assert_eq!(refused.expect_err("non-admin").code, -32012, "{name}");
+        assert_eq!(refused.expect_err("non-admin").code, -32024, "{name}");
     }
     // A budget subscription names its scope; without one it covers every
     // scope, which needs admin standing, re-checked at every delivery.
@@ -179,7 +179,7 @@ async fn operational_events_are_operator_only_except_own_budget() {
             .expect("admin, any");
         for (who, args) in [(&dev, &none), (&dev, &other), (&stranger, &own)] {
             let refused = source.authorize(who, name, args).await;
-            assert_eq!(refused.expect_err("refused").code, -32012, "{name} {args}");
+            assert_eq!(refused.expect_err("refused").code, -32024, "{name} {args}");
         }
     }
     let budget = |scope: &str| event(BUDGET_THRESHOLD, json!({"scope": scope, "percent": 50}));
@@ -214,7 +214,7 @@ async fn operational_events_are_operator_only_except_own_budget() {
         (BUDGET_THRESHOLD, &own),
     ] {
         let refused = source.authorize(&ops, name, args).await;
-        assert_eq!(refused.expect_err("demoted").code, -32012, "{name} {args}");
+        assert_eq!(refused.expect_err("demoted").code, -32024, "{name} {args}");
     }
 }
 
@@ -549,9 +549,9 @@ fn the_bearer_alone_keeps_its_admin_standing() {
 
 /// MIK-8202: an operator's standing is judged on one clock reading. A clock
 /// that reads, fails, then reads while the keys are scanned keeps an
-/// unexpired admin key's standing, never refusing with -32012 (which ends
+/// unexpired admin key's standing, never refusing with -32024 (which ends
 /// the subscription). A clock that fails at the reading is no verdict on the
-/// principal: an internal error, never -32012.
+/// principal: an internal error, never -32024.
 #[tokio::test]
 async fn standing_is_judged_on_one_clock_reading() {
     let dir = tempfile::tempdir().expect("dir");
@@ -587,7 +587,7 @@ async fn standing_is_judged_on_one_clock_reading() {
             .await
             .expect_err("no verdict on an unreadable clock");
         assert_ne!(
-            refused.code, -32012,
+            refused.code, -32024,
             "an unreadable clock ended the subscription"
         );
         assert!(

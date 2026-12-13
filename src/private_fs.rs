@@ -628,7 +628,7 @@ pub(crate) mod instrument {
     use std::cell::{Cell, RefCell};
     use std::path::Path;
 
-    type HookFn = Box<dyn Fn(Hook, &Path)>;
+    pub(crate) type HookFn = Box<dyn Fn(Hook, &Path)>;
     thread_local! {
         static HOOK: RefCell<Option<HookFn>> = const { RefCell::new(None) };
         static TRACE: RefCell<Vec<Trace>> = const { RefCell::new(Vec::new()) };

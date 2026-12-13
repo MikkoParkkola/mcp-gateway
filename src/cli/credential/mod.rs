@@ -11,6 +11,11 @@
 
 mod files;
 mod login;
+#[cfg(feature = "webui")]
+pub(crate) use login::{PreviousKey, login, select_backend};
+mod logout;
+#[cfg(feature = "webui")]
+pub(crate) use logout::{Logged, logout};
 
 use std::path::Path;
 
@@ -165,15 +170,20 @@ pub(crate) fn read_secret(
     entry: &str,
 ) -> Result<WipedBytes, CredentialError> {
     match backend {
-        Backend::Keychain { read, .. } => match read.read(entry) {
-            Ok(bytes) if bytes.expose_bytes().len() > MAX_BYTES => {
-                Err(CredentialError::Refused("over the size bound"))
-            }
-            Ok(bytes) => Ok(bytes),
-            Err(KeychainError::Missing) => Err(CredentialError::Missing),
-            Err(error) => Err(CredentialError::Keychain(error)),
-        },
+        Backend::Keychain { read, .. } => read_keychain(read, entry),
         Backend::Files { root } => files::read_entry(root, entry).map(WipedBytes::new),
+    }
+}
+
+/// The exact bytes the keychain holds as `entry`, refused over [`MAX_BYTES`].
+fn read_keychain(read: &dyn KeychainRead, entry: &str) -> Result<WipedBytes, CredentialError> {
+    match read.read(entry) {
+        Ok(bytes) if bytes.expose_bytes().len() > MAX_BYTES => {
+            Err(CredentialError::Refused("over the size bound"))
+        }
+        Ok(bytes) => Ok(bytes),
+        Err(KeychainError::Missing) => Err(CredentialError::Missing),
+        Err(error) => Err(CredentialError::Keychain(error)),
     }
 }
 
@@ -234,6 +244,46 @@ pub(crate) fn read_profile(root: &Path, name: &str) -> Result<Option<Profile>, C
     }))
 }
 
+/// What profile `name` under `root` offers a request to `origin`.
+#[cfg(feature = "webui")]
+pub(crate) enum Saved {
+    /// No such profile (nor a root holding one).
+    None,
+    /// The profile records something that is not a scheme, host and port.
+    NotAnOrigin,
+    /// The profile is for this other origin; its key was not read.
+    OtherOrigin(String),
+    /// The profile is for `origin`: its key, exactly as saved.
+    Secret(WipedBytes),
+}
+
+/// Profile `name`'s key, only when the profile was saved for `origin` (a tuple
+/// origin): any other origin, or a stored value that is none, is answered
+/// before the key is read. `keychain` reads a keychain profile's key.
+#[cfg(feature = "webui")]
+pub(crate) fn saved_secret(
+    root: &Path,
+    name: &str,
+    origin: &url::Origin,
+    keychain: &dyn KeychainRead,
+) -> Result<Saved, CredentialError> {
+    let Some(profile) = read_profile(root, name)? else {
+        return Ok(Saved::None);
+    };
+    let stored = match url::Url::parse(&profile.origin).map(|url| url.origin()) {
+        Ok(stored) if stored.is_tuple() => stored,
+        _ => return Ok(Saved::NotAnOrigin),
+    };
+    if &stored != origin {
+        return Ok(Saved::OtherOrigin(stored.ascii_serialization()));
+    }
+    let secret = match profile.backend {
+        StoreKind::Keychain => read_keychain(keychain, &profile.entry)?,
+        StoreKind::Files => read_secret(Backend::Files { root }, &profile.entry)?,
+    };
+    Ok(Saved::Secret(secret))
+}
+
 #[cfg(all(test, unix))]
 thread_local! {
     static FOREIGN_FOR_TEST: std::cell::RefCell<Option<std::path::PathBuf>> =
@@ -285,7 +335,23 @@ mod login_proof_tests;
 
 #[cfg(tp1)]
 #[cfg(test)]
+mod login_overlap_tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
+mod login_replace_fail_tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
+mod login_replace_tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
 mod login_sweep_tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
+mod logout_tests;
 
 // Test-only: a login or a recovery calls this at each step it reaches; when
 // the hook answers true the call returns there, as if the process had died.

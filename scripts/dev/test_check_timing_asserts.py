@@ -21,7 +21,7 @@ from pathlib import Path
 from check_timing_asserts_fixtures import PATH, guard, scan, ScratchGit
 from check_timing_asserts_moved_rows import MovedRows
 from check_timing_asserts_budget_rows import BudgetList, CodeReviewRows, Docstring, ProductBudgets, VisibleBinding
-from check_timing_asserts_deadline_rows import DeadlineNewCode, DeadlineScanCost, DeadlineTreeWide
+from check_timing_asserts_deadline_rows import DeadlineCalleeWalk, DeadlineNewCode, DeadlineScanCost, DeadlineTreeWide
 from check_timing_asserts_deadline_rows import RULE as DEADLINE_RULE
 
 

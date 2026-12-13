@@ -17,6 +17,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::json;
+use tracing::instrument::{Instrument as _, WithSubscriber as _};
 
 use super::AppState;
 use crate::config::{Config, account_bindings};
@@ -131,8 +132,8 @@ fn browser_routes(
 /// Revoke `identity`'s own `account_id` (§8.2): tombstone, evict, audit, then
 /// the provider. Whoever authenticated the caller, the key is theirs alone.
 async fn revoke_for(
-    state: &AppState,
-    revocation: &dyn AccountRevocation,
+    state: Arc<AppState>,
+    revocation: Arc<dyn AccountRevocation>,
     identity: &VerifiedIdentity,
     account_id: String,
 ) -> Response {
@@ -145,14 +146,45 @@ async fn revoke_for(
             return envelope::refusal(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable", None);
         }
     };
+    let actor = identity.stable_actor_id();
+    // Waiting for the account's lock (see `AccountRevocation::turn`) stays in
+    // the handler: nothing has changed yet, so a client that hangs up while
+    // queued cancels the whole disconnect.
+    let turn = revocation.turn(&key).await;
+    // The rest runs as its own task, holding that lock to the end. A client
+    // that hangs up from here on drops this handler's future, not the task,
+    // so the provider revoke the tombstone makes necessary is still sent. It keeps
+    // the request's span and log subscriber, which a bare spawn would lose.
+    let work = tokio::spawn(
+        revoke_holding(turn, state, revocation, config, key, actor, account_id)
+            .in_current_span()
+            .with_current_subscriber(),
+    );
+    // Re-raise a panic from the task, as before.
+    work.await
+        .unwrap_or_else(|failed| std::panic::resume_unwind(failed.into_panic()))
+}
+
+/// The locked part of a disconnect, run as its own task: tombstone, evict,
+/// audit, then the provider. `turn` is the account's callback lock, released
+/// before the outcome is logged.
+async fn revoke_holding(
+    turn: Option<tokio::sync::OwnedMutexGuard<()>>,
+    state: Arc<AppState>,
+    revocation: Arc<dyn AccountRevocation>,
+    config: Arc<Config>,
+    key: AccountKey,
+    actor: String,
+    account_id: String,
+) -> Response {
     let Ok(material) = revocation.invalidate(&key).await else {
         return envelope::refusal(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable", None);
     };
-    evict_slots(state, &config, &key, &account_id);
+    evict_slots(&state, &config, &key, &account_id);
     let audited = audit_identity_propagation(
         state.transparency_log.as_ref(),
         "account_revoke",
-        &identity.stable_actor_id(),
+        &actor,
         &account_id,
         None,
         None,
@@ -162,6 +194,8 @@ async fn revoke_for(
     // captured once and are wiped on drop, so withholding them would leave
     // the grant live at the provider with no later chance to revoke it.
     let outcome = revocation.revoke_at_provider(&account_id, material).await;
+    // No log line while the account's lock is held.
+    drop(turn);
     if outcome == ProviderOutcome::Failed {
         tracing::warn!(%account_id, "provider revocation failed; the grant may stay live upstream");
     }

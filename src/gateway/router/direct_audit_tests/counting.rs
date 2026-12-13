@@ -491,7 +491,7 @@ fn t42_real_calls_and_a_kill_store_no_secret_and_no_caller_chosen_name() {
                     ),
                     String::from_utf8_lossy(&store.encode("4.0.0", now)),
                 );
-                let audit = std::fs::read_to_string(&fx.path).unwrap_or_default();
+                let audit = log_text(&fx);
                 seen = Some((store, reads, audit));
             });
     });

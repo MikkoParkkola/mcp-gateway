@@ -127,6 +127,7 @@ impl Presented {
                     groups: id.groups().to_vec(),
                     issued_at: facts.issued_at,
                     provider_sha256: facts.provider_sha256.clone(),
+                    trusted_email: crate::key_server::oidc::TrustedAddress::of(id),
                 })
             }
             CredentialKind::StaticBearer => self.static_bearer_binding(),
@@ -247,6 +248,7 @@ pub(super) async fn answer(
         "events/list" => hub.list(caller, params),
         "events/subscribe" => hub.subscribe(caller, params).await,
         "events/unsubscribe" => hub.unsubscribe(caller, params).await,
+        "events/poll" => hub.poll(caller, params).await,
         _ => Err(RpcError::method_not_found()),
     };
     match result {

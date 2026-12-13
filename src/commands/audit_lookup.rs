@@ -406,13 +406,21 @@ pub async fn run_audit_lookup_command(
     port_override: Option<u16>,
     host_override: Option<&str>,
 ) -> ExitCode {
+    let env = match super::cli_exit::saved_login::env_token() {
+        Ok(env) => env,
+        Err(refused) => return emit(&refused.outcome(false, &[]), false, &[]),
+    };
     run_with(
         args,
         load,
         port_override,
         host_override,
         std::io::stdin(),
-        |name| std::env::var(name).ok(),
+        |name| {
+            (name == super::dashboard_link::TOKEN_ENV)
+                .then(|| env.clone())
+                .flatten()
+        },
     )
     .await
 }

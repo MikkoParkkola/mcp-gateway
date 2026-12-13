@@ -250,8 +250,9 @@ class Legs(unittest.TestCase):
 
     def test_tests_run_beside_the_shard_step_are_always_recorded(self) -> None:
         listing = {"commands::upgrade::upgrade_notice_tests::shown", "a::one"}
-        self.assertEqual(sel.leg_record("lib-b", self.UNITS, set(), listing),
-                         ("reduced", ["commands::upgrade::upgrade_notice_tests::shown"]))
+        for leg in ("lib-a", "lib-b"):
+            self.assertEqual(sel.leg_record(leg, self.UNITS, set(), listing),
+                             ("reduced", ["commands::upgrade::upgrade_notice_tests::shown"]), leg)
 
     def test_an_unreadable_listing_is_full(self) -> None:
         saved = sel.shard_tests.part_binaries, sel.shard_tests.listed

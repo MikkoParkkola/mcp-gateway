@@ -64,7 +64,7 @@ impl EventsHub {
         let handle = self.handle(&id)?;
         match delivery.get("mode") {
             Some(Value::String(mode)) if mode == "webhook" => {}
-            Some(mode) => return Err(RpcError::unsupported_mode(mode)),
+            Some(mode) => return Err(RpcError::unsupported_mode(mode, None)),
             None => return Err(RpcError::invalid("delivery.mode")),
         }
         let secret = delivery

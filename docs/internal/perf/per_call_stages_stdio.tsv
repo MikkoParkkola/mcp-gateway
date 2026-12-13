@@ -125,7 +125,9 @@ src/gateway/server/mod.rs	leaky_single_user_backends	-	startup config, not per c
 src/gateway/server/mod.rs	stdio_audit_who	-	on-path, untimed: an early stdio signing refusal only, recorded before the caller context exists; the harness does not configure signing
 src/gateway/server/mod.rs	stdio_record_principal	stdio_invoke_tiny	on the stdio single-request path
 src/gateway/server/persistence.rs	advance_until_saved	-	shutdown and periodic cost-save catch-up, off the request path
-src/gateway/server/persistence.rs	boot_cost_governance	-	startup cost-governance restore, once per serve
+src/gateway/server/persistence.rs	boot_cost_governance	-	test-only: boots cost governance without a 3.x directory for a row
+src/gateway/server/persistence.rs	boot_cost_governance_from	-	startup cost-governance restore, once per serve
+src/gateway/server/persistence.rs	costs_source	-	startup choice of the costs.json to restore, once per serve
 src/gateway/server/persistence.rs	ensure_data_dir	-	startup data-directory creation, once per serve
 src/gateway/server/persistence.rs	gated	-	test-only: holds one shutdown save's thread for a row, never built in production
 src/gateway/server/persistence.rs	load_if_exists	-	startup state loading, once per serve
@@ -135,6 +137,7 @@ src/gateway/server/persistence.rs	periodic_seams_for	-	test-only: a periodic sav
 src/gateway/server/persistence.rs	root	-	test-only: reads a shutdown save's root for a row
 src/gateway/server/persistence.rs	run_now	-	test-only: runs a shutdown save's write inline for a row
 src/gateway/server/persistence.rs	run_shutdown_saves	-	shutdown saves, off the request path
+src/gateway/server/persistence.rs	same_dir	-	startup comparison of the 3.x and own state directories, once per serve
 src/gateway/server/persistence.rs	save_costs	-	periodic cost saver task and shutdown saves, off the request path
 src/gateway/server/persistence.rs	save_costs_unless_busy	-	periodic cost saver task, off the request path
 src/gateway/server/persistence.rs	save_state_on_shutdown	-	shutdown saves, off the request path

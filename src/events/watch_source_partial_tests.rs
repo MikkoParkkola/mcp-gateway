@@ -72,7 +72,7 @@ async fn a_partial_catalogue_holds_a_reclassified_capability() {
     assert!(hub.store.held(&rows[0].id).is_some(), "held");
 }
 
-/// MIK-8037 with MIK-8122: `authorize` answers `-32011` (skip the
+/// MIK-8037 with MIK-8122: `authorize` answers `-32023` (skip the
 /// occurrence, keep the row) for a capability a catalogue lacks, partial,
 /// moved or complete alike: the watch's poller holds it.
 #[tokio::test]
@@ -84,18 +84,18 @@ async fn authorize_skips_on_any_absence() {
     let name = "watch.weather.changed";
     host.partial.store(true, Ordering::Release);
     let partial = source.authorize("p", name, &json!({})).await;
-    assert_eq!(partial.map_err(|e| e.code), Err(-32011), "unread: skip");
+    assert_eq!(partial.map_err(|e| e.code), Err(-32023), "unread: skip");
     host.partial.store(false, Ordering::Release);
     host.moves.store(true, Ordering::Release);
     let moved = source.authorize("p", name, &json!({})).await;
     assert_eq!(
         moved.map_err(|e| e.code),
-        Err(-32011),
+        Err(-32023),
         "written since: skip"
     );
     host.moves.store(false, Ordering::Release);
     let complete = source.authorize("p", name, &json!({})).await;
-    assert_eq!(complete.map_err(|e| e.code), Err(-32011), "removed: skip");
+    assert_eq!(complete.map_err(|e| e.code), Err(-32023), "removed: skip");
 }
 
 /// MIK-8037 with MIK-8122: a holder the capability's definition refuses is
@@ -115,7 +115,7 @@ async fn a_definition_denial_revokes_nothing() {
     assert_eq!(hub.store.subscriptions().len(), 1, "kept across the reload");
     let source = WatchSource::new(&hub, Arc::clone(&host) as Arc<dyn WatchHost>);
     let moved = source.authorize("p", name, &json!({})).await;
-    assert_eq!(moved.map_err(|e| e.code), Err(-32011), "skip, keep");
+    assert_eq!(moved.map_err(|e| e.code), Err(-32023), "skip, keep");
     host.moves.store(false, Ordering::Release);
     poller.once(&hub, &mut last).await;
     assert_eq!(hub.store.subscriptions().len(), 1, "kept when unmoved");

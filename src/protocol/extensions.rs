@@ -55,7 +55,7 @@ impl Extension {
 /// service, its catalogue and the 2026 revision), so the caller that knows
 /// that state says which.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EventsOffer {
+pub(crate) enum EventsOffer {
     /// The events service can serve `events/*` to a peer reading this surface.
     Offered,
     /// It cannot: events are off, nothing is offered, or the peer's revision
@@ -85,7 +85,7 @@ impl ExtensionSet {
     /// extension the gateway speaks, and MIK-7311 completes the model behind
     /// it.
     #[must_use]
-    pub fn gateway_declares(events: EventsOffer) -> Self {
+    pub(crate) fn gateway_declares(events: EventsOffer) -> Self {
         let mut supported = vec![Extension::Tasks];
         if events == EventsOffer::Offered {
             supported.push(Extension::Events);

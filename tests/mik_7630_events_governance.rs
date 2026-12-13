@@ -277,7 +277,7 @@ async fn a_replayed_redacted_payload_is_delivered_as_first_sent() {
 }
 
 /// MIK-7805 AC3: a refused verification carries the code the caller was
-/// answered with, not a fixed callback-error code: the per-host limit is -32013.
+/// answered with, not a fixed callback-error code: the per-host limit is -32025.
 #[tokio::test]
 async fn a_refused_verification_records_its_real_code() {
     let root = tempfile::tempdir().expect("root");
@@ -290,7 +290,7 @@ async fn a_refused_verification_records_its_real_code() {
     params["arguments"] = json!({});
     let answer = gw.rpc(Some(ALICE), "events/subscribe", params).await;
     assert_eq!(
-        answer["error"]["code"], -32013,
+        answer["error"]["code"], -32025,
         "the limit answers: {answer}"
     );
     let refused = wait_until(DEADLINE, || {
@@ -304,5 +304,5 @@ async fn a_refused_verification_records_its_real_code() {
         .into_iter()
         .find(|r| r["action"] == "events.verification" && r["detail"] == "verifications")
         .expect("record");
-    assert_eq!(record["error_code"], -32013, "{record}");
+    assert_eq!(record["error_code"], -32025, "{record}");
 }

@@ -53,6 +53,7 @@ impl CapabilityBackend {
     /// capability is not an error here — it is reported in
     /// [`DirectoryLoad::rejected`] so the caller decides.
     pub async fn load_from_directory_reporting(&self, path: &str) -> Result<DirectoryLoad> {
+        self.refresh_lock().await;
         let loaded = CapabilityLoader::load_directory_with_paths(path).await?;
         let mut report = DirectoryLoad {
             admitted: loaded.files.len(),
@@ -133,6 +134,7 @@ impl CapabilityBackend {
         // it is released, so a blocked log write never holds up the next
         // catalogue operation.
         let operation = self.lock_operation().await;
+        self.refresh_lock().await;
         let dirs: Vec<String> = self.directories.read().clone();
         let mut failed_dirs: Vec<(String, String)> = Vec::new();
 
@@ -156,6 +158,12 @@ impl CapabilityBackend {
                     total += loaded.files.len();
                     for failure in &loaded.failures {
                         self.note_unreadable(&failure.path);
+                    }
+                    // A walk stopped at a bound leaves the catalogue partial,
+                    // as a directory that could not be read does.
+                    if loaded.partial {
+                        partial = true;
+                        self.note_unreadable(dir);
                     }
                     loaded_files.extend(loaded.files);
                 }

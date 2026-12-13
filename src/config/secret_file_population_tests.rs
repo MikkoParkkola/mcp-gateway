@@ -16,10 +16,6 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "evaluation tool input; not a gateway file",
     ),
     (
-        "src/capability/backend_rug_pull.rs",
-        "capability YAML; public definitions",
-    ),
-    (
         "src/capability/file_writer.rs",
         "capability YAML; public definitions; written under the directory lock",
     ),
@@ -28,8 +24,8 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "capability YAML; public definitions; written under the directory lock",
     ),
     (
-        "src/capability/loader.rs",
-        "capability YAML, read once; the parsed and digested bytes are the same; public definitions",
+        "src/capability/reader_other.rs",
+        "Windows capability reader: opens a configured capability directory to list it; public definitions",
     ),
     (
         "src/capability/openapi/convert.rs",
@@ -40,16 +36,8 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "writes generated capability YAML; public",
     ),
     (
-        "src/capability/parser.rs",
-        "capability YAML; public definitions",
-    ),
-    (
         "src/capability/executor/save_file.rs",
         "writes a fetched attachment, create-new at 0600 under the downloads root; reads none",
-    ),
-    (
-        "src/chains/checkpoint.rs",
-        "chain checkpoints; no secret, not a trust decision",
     ),
     ("src/cli/invoke.rs", "reads stdin, not a file"),
     (

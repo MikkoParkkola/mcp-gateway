@@ -214,13 +214,17 @@ scopes.
 
 ```yaml
 key_server:
+  oidc:
+    - issuer: https://idp.corp.example
+      audiences: [mcp-gateway]
+      email_trusted: true              # only if this IdP verifies addresses users cannot edit
   policies:
-    - match: { issuer: <your-idp-issuer>, group: platform-admins }
+    - match: { issuer: https://idp.corp.example, group: platform-admins }
       scopes:
         backends: ["*"]
         tools: ["*"]
         rate_limit: 0                  # 0 = unlimited
-    - match: { issuer: <your-idp-issuer>, domain: <your-email-domain> }
+    - match: { issuer: https://idp.corp.example, domain: corp.example }
       scopes:
         backends: [github, jira]
         tools: ["*"]
@@ -231,11 +235,19 @@ key_server:
 and accepts `domain`, `email` and `group`; every field you set must match. A rule
 with no issuer, an unconfigured one, or a blank condition fails to load.
 
-- `email` and `domain` match only a **verified** address: the token must carry
-  `email_verified: true` (or `"true"`). Microsoft Entra ID omits it by default,
-  so use issuer-only or `group` rules there; Keycloak sends it only with the
-  client's `email verified` mapper on. The same applies to `allowed_domains`.
-- Both compare ASCII case-insensitively. `domain` is exact, not a suffix:
+- `email` and `domain` read an address only when its provider is trusted for
+  email. A `key_server.oidc` entry opts in with `email_trusted: true`, and the
+  token must then mark the address verified (`email_verified: true` or
+  `"true"`; the gateway's own signed assertion carries an `email_trusted` mark
+  instead). Set it only for a provider that verifies the addresses it signs and
+  does not let users edit them. Google needs no opt-in: its address counts when
+  verified and its `hd` claim names the address's domain (gmail.com and
+  googlemail.com need no `hd`). Microsoft Entra ID's `email` is user-editable, so
+  use issuer-only or `group` rules there. The same applies to `allowed_domains`.
+  An `email` or `domain` rule on a provider that is not trusted for email fails
+  to load, because it could never match.
+- The domain compares ASCII case-insensitively; the part before `@` compares
+  exactly. `domain` is exact, not a suffix:
   `corp.com` does not match `eu.corp.com`.
 - An issuer-only rule admits every account the issuer signs for your audience.
   That is right for a tenant-pinned issuer such as Entra's
@@ -569,8 +581,16 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
 
 ### Google OAuth web-client checklist
 
-1. Google Cloud Console -> APIs & Services -> Credentials -> **Create OAuth
-   client ID** -> Application type **Web application**.
+0. Create a **dedicated Google Cloud project** that holds only this
+   gateway's OAuth client. When a user disconnects, the gateway revokes their
+   Google token, and Google's revoke removes that user's grant for every client
+   in the same project. In a shared project, your other apps would lose access
+   to the user's Google data and need the user to authorize them again. The
+   gateway cannot see which project a client lives in, so it refuses to
+   start with more than one `personal_managed` descriptor whose `issuer` is
+   `https://accounts.google.com`: put every Google scope in one descriptor.
+1. In that project: Google Cloud Console -> APIs & Services -> Credentials ->
+   **Create OAuth client ID** -> Application type **Web application**.
 2. Authorized redirect URIs: exactly `<public_origin>/accounts/v1/callback`
    (for example `https://chat.example.com/accounts/v1/callback`) — no
    trailing slash, must byte-match the descriptor's `redirect_uri`.

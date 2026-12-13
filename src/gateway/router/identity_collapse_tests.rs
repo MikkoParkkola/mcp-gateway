@@ -119,6 +119,7 @@ async fn gateway(idp: &Idp) -> (Arc<AppState>, crate::gateway::router::tests::Fi
             // An allowlist, so a nameless token from another domain proves
             // the subject is judged before the domain (MIK-8286 review).
             allowed_domains: vec!["corp.invalid".to_owned()],
+            email_trusted: true,
         }],
         policies: vec![KeyServerPolicyConfig {
             match_criteria: PolicyMatchConfig {

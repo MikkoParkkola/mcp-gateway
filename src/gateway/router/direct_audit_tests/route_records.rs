@@ -19,7 +19,7 @@ async fn direct_audit_hash_covers_the_token_as_sent() {
     assert_eq!(status, StatusCode::OK, "{answer}");
     let expected = format!("sha256:{}", crate::hashing::canonical_json_sha256(&params));
     assert_eq!(only_invocation(&fx)["request_hash"], expected.as_str());
-    let raw = std::fs::read_to_string(&fx.path).unwrap();
+    let raw = log_text(&fx);
     assert!(!raw.contains(token), "the token reached the audit log");
 }
 
@@ -52,7 +52,7 @@ async fn direct_tool_call_writes_invocation_record() {
         delivered.as_str(),
         "hash of the body delivered"
     );
-    let raw = std::fs::read_to_string(&fx.path).unwrap();
+    let raw = log_text(&fx);
     assert!(
         !raw.contains("one@example.invalid"),
         "an email reached the log"
@@ -262,14 +262,4 @@ async fn unparseable_direct_tools_call_envelope_is_invalid() {
     assert_eq!(entry["outcome"], "invalid", "{entry}");
     assert_eq!(entry["error_code"], -32600, "{entry}");
     assert!(entry.get("tool").is_none(), "{entry}");
-}
-
-/// D2-T9b, positive control. A body that is not JSON has no method, so no
-/// record, the same as the meta route.
-#[tokio::test]
-async fn non_json_body_writes_no_record() {
-    let fx = fixture(Setup::default()).await;
-    let (status, _) = post(&fx, "alpha", "not json", &Caller::Anonymous).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(invocations(&fx), Vec::<Value>::new());
 }

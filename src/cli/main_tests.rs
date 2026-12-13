@@ -544,3 +544,26 @@ fn serve_config_path_existing_is_preserved() {
     let cli = make_cli_with_config(Some(path.clone()));
     assert_eq!(serve_config_path(&cli), Some(path));
 }
+
+/// Without the web UI there is no route to a gateway: each `cap remote`
+/// command exits 1 with the feature message instead of panicking.
+#[cfg(not(feature = "webui"))]
+#[tokio::test]
+async fn cap_remote_without_the_web_ui_is_refused_not_a_panic() {
+    use clap::Parser as _;
+    for argv in [
+        vec!["list"],
+        vec!["show", "w"],
+        vec!["create", "w", "--file", "-"],
+        vec!["update", "w", "--file", "-", "--if-match", "r"],
+        vec!["remove", "w", "--if-match", "r"],
+        vec!["validate", "w", "--file", "-"],
+    ] {
+        let mut full = vec!["mcp-gateway", "cap", "remote"];
+        full.extend_from_slice(&argv);
+        full.extend_from_slice(&["--gateway", "http://127.0.0.1:9"]);
+        let cli = Cli::try_parse_from(full).expect("parses");
+        let code = dispatch(cli, crate::retire::RetireCell::default()).await;
+        assert_eq!(code, std::process::ExitCode::from(1), "{argv:?}");
+    }
+}

@@ -103,6 +103,9 @@ mod responses;
 mod session_hold_direct;
 #[cfg(tp1)]
 mod session_routing;
+/// Pre-dispatch refusals reach an SSE-accepting client as plain JSON.
+#[cfg(tp1)]
+mod sse_refusal_unframed;
 
 use meta_state_fixtures::{
     test_router_app_state_minting_without_route_audit, test_router_app_state_with_meta,

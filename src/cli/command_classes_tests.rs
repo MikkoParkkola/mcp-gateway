@@ -6,8 +6,7 @@
 use super::*;
 use clap::{Arg, ArgAction, CommandFactory as _};
 
-/// The leaf commands at the base, as typed: 67 with the `runtime-substrate` feature, 66 without (A3: an empty
-/// tree cannot pass).
+/// The leaf commands as typed: 74 with the `runtime-substrate` feature, 73 without (A3: an empty tree cannot pass).
 const LEAVES: &[&str] = &[
     "accounts init-store",
     "accounts migrate-credentials",
@@ -16,6 +15,7 @@ const LEAVES: &[&str] = &[
     "audit lookup-email",
     "audit show",
     "audit verify",
+    "auth status",
     "backends revive",
     "backends update",
     "cap discover",
@@ -25,6 +25,12 @@ const LEAVES: &[&str] = &[
     "cap list",
     "cap pin",
     "cap registry-list",
+    "cap remote create",
+    "cap remote list",
+    "cap remote remove",
+    "cap remote show",
+    "cap remote update",
+    "cap remote validate",
     "cap search",
     "cap test",
     "cap validate",
@@ -47,6 +53,8 @@ const LEAVES: &[&str] = &[
     "kubernetes controller",
     "kubernetes plan",
     "list",
+    "login",
+    "logout",
     "provenance public-key",
     "provenance verify",
     "ranking eval",
@@ -83,6 +91,7 @@ const LEAVES: &[&str] = &[
 const WANT_JSON_CAPABLE: &[&str] = &[
     "api",
     "audit verify",
+    "auth status",
     "cap discover",
     "cap list",
     "cap registry-list",
@@ -119,12 +128,17 @@ const WANT_JSON_CAPABLE: &[&str] = &[
 ];
 
 /// The reviewed members of `JSON_DEFAULT` (design D7, inventory.md; `audit show` by MIK-9764.JSONF.3; the seven
-/// gateway administration leaves print the gateway's JSON body unchanged).
+/// gateway administration leaves and five of the `cap remote` leaves print the gateway's JSON body unchanged).
 const WANT_JSON_DEFAULT: &[&str] = &[
     "audit lookup-email",
     "audit show",
     "backends revive",
     "backends update",
+    "cap remote create",
+    "cap remote list",
+    "cap remote remove",
+    "cap remote update",
+    "cap remote validate",
     "config reload",
     "config show",
     "discovery adopt",
@@ -135,6 +149,9 @@ const WANT_JSON_DEFAULT: &[&str] = &[
     #[cfg(feature = "runtime-substrate")]
     "runtime compile",
 ];
+
+/// The reviewed members of `PASSTHROUGH`: show prints the capability's YAML as the gateway sent it.
+const WANT_PASSTHROUGH: &[&str] = &["cap remote show"];
 
 /// The reviewed members of `PENDING_JSON`: none, since every data command has a JSON form (MIK-9764.JSONF.2).
 const WANT_PENDING_JSON: &[&str] = &[];
@@ -149,6 +166,8 @@ const WANT_ACTION: &[&str] = &[
     "cap install",
     "cap pin",
     "init",
+    "login",
+    "logout",
     "remove",
     "serve",
     "setup export",
@@ -165,12 +184,19 @@ const WANT_ACTION: &[&str] = &[
 /// The reviewed members of `SCRIPT` (design D7, inventory.md).
 const WANT_SCRIPT: &[&str] = &["tool completions"];
 
-/// The commands on the shared error shape: the four older remote commands and the seven gateway-only ones.
+/// The commands on the shared error shape: the older remote commands and auth status, the gateway-only ones, `cap remote`.
 const WANT_REMOTE_ON_SHARED_ERRORS: &[&str] = &[
     "api",
     "audit lookup-email",
+    "auth status",
     "backends revive",
     "backends update",
+    "cap remote create",
+    "cap remote list",
+    "cap remote remove",
+    "cap remote show",
+    "cap remote update",
+    "cap remote validate",
     "config reload",
     "config show",
     "dashboard-link",
@@ -193,14 +219,14 @@ fn sorted(items: &[&str]) -> Vec<String> {
     out
 }
 
-/// T1, T3: the leaves are the literal 60; each list holds exactly its reviewed members; the checker accepts the
-/// real tree.
+/// T1, T3: the leaves are the literal 74; each list holds exactly its reviewed members; the checker accepts the real tree.
 #[test]
 fn command_classes_cover_the_real_tree() {
     assert_eq!(real_leaves(), sorted(LEAVES), "the tree's leaf commands");
-    let want: [(&str, &[&str], &[&str]); 6] = [
+    let want: [(&str, &[&str], &[&str]); 7] = [
         ("JSON_CAPABLE", JSON_CAPABLE, WANT_JSON_CAPABLE),
         ("JSON_DEFAULT", JSON_DEFAULT, WANT_JSON_DEFAULT),
+        ("PASSTHROUGH", PASSTHROUGH, WANT_PASSTHROUGH),
         ("PENDING_JSON", PENDING_JSON, WANT_PENDING_JSON),
         ("ACTION", ACTION, WANT_ACTION),
         ("SCRIPT", SCRIPT, WANT_SCRIPT),
@@ -468,6 +494,7 @@ fn cli_reference_matches_the_code() {
     let mut classes: Vec<Vec<String>> = [
         ("JSON_CAPABLE", WANT_JSON_CAPABLE),
         ("JSON_DEFAULT", WANT_JSON_DEFAULT),
+        ("PASSTHROUGH", WANT_PASSTHROUGH),
         ("PENDING_JSON", WANT_PENDING_JSON),
         ("ACTION", WANT_ACTION),
         ("SCRIPT", WANT_SCRIPT),
@@ -611,168 +638,5 @@ fn cli_reference_lists_every_json_form() {
 }
 
 // ── the safety family: which leaves confirm, preview, both or neither ───────
-
-/// The reviewed copies: `skills remove` confirms; the config writers that also ask (`remove`, `setup wizard`) confirm
-/// and preview; every other leaf with a dry-run flag previews (eight dry-run leaves in all); every other leaf is in
-/// NEITHER.
-const WANT_CONFIRMS: &[&str] = &["skills remove"];
-const WANT_PREVIEWS: &[&str] = &[
-    "add",
-    "cap discover",
-    "cap import-url",
-    "setup export",
-    "skills generate",
-    "upgrade",
-];
-const WANT_CONFIRMS_AND_PREVIEWS: &[&str] = &["remove", "setup wizard"];
-
-/// The dry-run leaves number eight: the six previews and the two that also confirm.
-#[test]
-fn eight_leaves_take_dry_run() {
-    assert_eq!(WANT_PREVIEWS.len() + WANT_CONFIRMS_AND_PREVIEWS.len(), 8);
-    let leaves = leaf_paths(&crate::cli::Cli::command());
-    let with_dry_run: Vec<&str> = leaves
-        .iter()
-        .filter(|(_, leaf)| leaf.get_arguments().any(|a| a.get_id() == "dry_run"))
-        .map(|(path, _)| path.as_str())
-        .collect();
-    let mut want: Vec<&str> = WANT_PREVIEWS
-        .iter()
-        .chain(WANT_CONFIRMS_AND_PREVIEWS)
-        .copied()
-        .collect();
-    want.sort_unstable();
-    assert_eq!(with_dry_run, want);
-}
-
-/// The mutant: the real tree with `dry_run` dropped from `add` fails the safety check, naming `add`.
-#[test]
-fn dropping_dry_run_from_add_fails_the_safety_check() {
-    let root = crate::cli::Cli::command().mut_subcommand("add", |add| {
-        let mut bare = clap::Command::new("add");
-        for arg in add.get_arguments().filter(|a| a.get_id() != "dry_run") {
-            bare = bare.arg(arg.clone());
-        }
-        bare
-    });
-    let defects = check(&root, &families(), FORMAT_RUN_PROVEN).expect_err("the mutant is caught");
-    assert!(
-        defects.contains(&"PREVIEWS: add has no dry_run argument".to_owned()),
-        "{defects:?}"
-    );
-}
-
-/// T4a: two families now; the safety lists hold exactly their reviewed members, NEITHER is every other leaf, and the
-/// checker accepts the real tree.
-#[test]
-fn safety_family_covers_the_real_tree() {
-    let found = families();
-    assert_eq!(
-        found.iter().map(|f| f.name).collect::<Vec<_>>(),
-        vec!["classes", "safety"],
-        "two families"
-    );
-    let safety = found
-        .iter()
-        .find(|f| f.name == "safety")
-        .expect("a safety family");
-    let lists: Vec<(&str, Vec<String>)> =
-        safety.lists.iter().map(|(n, m)| (*n, sorted(m))).collect();
-    let mut neither: Vec<&str> = LEAVES.to_vec();
-    neither.retain(|l| {
-        !WANT_CONFIRMS.contains(l)
-            && !WANT_PREVIEWS.contains(l)
-            && !WANT_CONFIRMS_AND_PREVIEWS.contains(l)
-    });
-    assert_eq!(
-        lists,
-        vec![
-            ("CONFIRMS", sorted(WANT_CONFIRMS)),
-            ("PREVIEWS", sorted(WANT_PREVIEWS)),
-            ("CONFIRMS_AND_PREVIEWS", sorted(WANT_CONFIRMS_AND_PREVIEWS)),
-            ("NEITHER", sorted(&neither)),
-        ]
-    );
-    assert_eq!(
-        check(&crate::cli::Cli::command(), &families(), FORMAT_RUN_PROVEN),
-        Ok(())
-    );
-}
-
-fn yes_flag() -> Arg {
-    Arg::new("yes").long("yes").action(ArgAction::SetTrue)
-}
-
-fn dry_run_flag() -> Arg {
-    Arg::new("dry_run")
-        .long("dry-run")
-        .action(ArgAction::SetTrue)
-}
-
-/// The safety family alone, with `a` in `list_of_a` and `b` in NEITHER.
-fn check_safety(root: &clap::Command, list_of_a: &str) -> Result<(), Vec<String>> {
-    let lists: Vec<(&str, Vec<&str>)> =
-        ["CONFIRMS", "PREVIEWS", "CONFIRMS_AND_PREVIEWS", "NEITHER"]
-            .into_iter()
-            .map(|name| {
-                let mut members = Vec::new();
-                if name == list_of_a {
-                    members.push("a");
-                }
-                if name == "NEITHER" {
-                    members.push("b");
-                }
-                (name, members)
-            })
-            .collect();
-    let borrowed: Vec<(&str, &[&str])> = lists.iter().map(|(n, m)| (*n, m.as_slice())).collect();
-    check(
-        root,
-        &[Family {
-            name: "safety",
-            lists: &borrowed,
-        }],
-        &[],
-    )
-}
-
-/// T4b: each safety defect, staged alone on a synthetic tree, is named; a clean tree passes.
-#[test]
-fn safety_checker_names_each_defect() {
-    assert_eq!(
-        check_safety(&tree(vec![]), "CONFIRMS"),
-        refused("CONFIRMS: a has no yes argument")
-    );
-    assert_eq!(
-        check_safety(&tree(vec![yes_flag()]), "NEITHER"),
-        refused("NEITHER: a has a yes argument")
-    );
-    assert_eq!(
-        check_safety(&tree(vec![]), "PREVIEWS"),
-        refused("PREVIEWS: a has no dry_run argument")
-    );
-    assert_eq!(
-        check_safety(&tree(vec![dry_run_flag()]), "NEITHER"),
-        refused("NEITHER: a has a dry_run argument")
-    );
-    assert_eq!(
-        check_safety(&tree(vec![yes_flag()]), "CONFIRMS_AND_PREVIEWS"),
-        refused("CONFIRMS_AND_PREVIEWS: a has no dry_run argument")
-    );
-    assert_eq!(
-        check_safety(&tree(vec![dry_run_flag()]), "CONFIRMS_AND_PREVIEWS"),
-        refused("CONFIRMS_AND_PREVIEWS: a has no yes argument")
-    );
-    assert_eq!(
-        check_safety(
-            &tree(vec![yes_flag(), dry_run_flag()]),
-            "CONFIRMS_AND_PREVIEWS"
-        ),
-        Ok(())
-    );
-    assert_eq!(check_safety(&tree(vec![yes_flag()]), "CONFIRMS"), Ok(()));
-    assert_eq!(
-        check_safety(&tree(vec![dry_run_flag()]), "PREVIEWS"),
-        Ok(())
-    );
-}
+#[path = "command_classes_safety_tests.rs"]
+mod safety;

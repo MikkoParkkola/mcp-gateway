@@ -44,6 +44,11 @@ pub(crate) mod email_hmac_store;
 #[cfg(tp5)]
 #[cfg(test)]
 mod email_subject_tests;
+/// The one email-trust rule and the address normalisers.
+pub(crate) mod email_trust;
+#[cfg(tp5)]
+#[cfg(test)]
+pub(crate) mod email_trust_tests;
 pub mod handler;
 #[cfg(tp5)]
 #[cfg(test)]
@@ -76,6 +81,10 @@ mod piilog_capture_tests;
 #[cfg(test)]
 mod piilog_docs_tests;
 pub mod policy;
+/// Scope resolution never grants beyond the policy or the request.
+#[cfg(tp5)]
+#[cfg(test)]
+mod scope_invariant_tests;
 pub mod store;
 
 use std::sync::Arc;

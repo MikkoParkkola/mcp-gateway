@@ -27,11 +27,18 @@ use std::process::Output;
 use clap::CommandFactory as _;
 
 /// The remote leaves, which report on the remote error shape instead.
-const REMOTE: [&str; 11] = [
+const REMOTE: [&str; 18] = [
     "api",
     "audit lookup-email",
+    "auth status",
     "backends revive",
     "backends update",
+    "cap remote create",
+    "cap remote list",
+    "cap remote remove",
+    "cap remote show",
+    "cap remote update",
+    "cap remote validate",
     "config reload",
     "config show",
     "dashboard-link",
@@ -511,15 +518,12 @@ fn the_table_covers_every_local_leaf() {
         .map(|(k, _)| *k)
         .collect();
     cannot_fail.sort_unstable();
-    assert_eq!(
-        cannot_fail,
-        [
-            "cap install",
-            "cap registry-list",
-            "cap search",
-            "provenance verify"
-        ]
-    );
+    let mut want = vec!["cap install", "cap registry-list", "cap search"];
+    // Without the web UI, logout is refused in the two-line shape instead.
+    #[cfg(feature = "webui")]
+    want.push("logout");
+    want.push("provenance verify");
+    assert_eq!(cannot_fail, want);
     let exempt: Vec<&str> = rows
         .iter()
         // An exemption counts only with its reason written down.

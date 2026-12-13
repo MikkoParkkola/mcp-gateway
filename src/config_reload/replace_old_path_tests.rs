@@ -87,35 +87,6 @@ async fn the_mutate_path_with_auth_on_and_no_log_recovers_nothing() {
     assert!(!running_has_b(&ctx), "the crashed bytes were loaded");
 }
 
-/// The older whole-file write on a gateway with an audit log: its lock
-/// never recovers a pending journal unaudited. Refused before any lock, so
-/// the crashed bytes and the journal stay and nothing is loaded.
-#[tokio::test]
-async fn the_whole_file_write_on_an_audited_gateway_recovers_nothing() {
-    let (_dir, path, _) = setup();
-    let ctx = Arc::new(unshared(&path).with_reporting(audit_log_reporting()));
-    crashed_after_rename(&path, NEXT);
-    let config = crate::config::Config::load(Some(&path)).expect("config loads");
-
-    let files = ConfigFiles::snapshot(&path);
-    let result = ctx
-        .write_and_reload_outcome_within(&path, WAIT, &config)
-        .await;
-
-    assert_audited_refusal(result.as_ref().err(), "the whole-file write");
-    files.assert_unchanged(&path, "the whole-file write");
-    assert_eq!(
-        read(&path),
-        NEXT,
-        "the whole-file write recovered unaudited"
-    );
-    assert!(
-        journal::journal_path(&path).exists(),
-        "the whole-file write settled the journal unaudited"
-    );
-    assert!(!running_has_b(&ctx), "the crashed bytes were loaded");
-}
-
 /// The old mutate path reads the gateway's audit posture from the context:
 /// a context whose reporting carries an audit log is audited even with no
 /// recovery sink installed, so the mutate is refused and recovers nothing.

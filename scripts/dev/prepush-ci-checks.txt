@@ -13,6 +13,9 @@ python3 scripts/ci/check-stop-grace.py	0	closed
 python3 scripts/ci/check-stop-grace.py --self-test	0	closed
 python3 scripts/ci/check-reads-token.py --self-test	0	closed
 python3 scripts/ci/check-pipefail-grep-q.py	0	closed
+python3 scripts/ci/check-inline-test-modules.py	2	closed
+python3 scripts/ci/check-inline-test-modules.py --base <BASE_TIP>	2	closed
+python3 scripts/ci/test_check_inline_test_modules.py	2	closed
 "$GATE_PY" scripts/ci/check-request-panics.py	9	closed
 "$GATE_PY" scripts/ci/check-request-panics.py --base <BASE_TIP> --compare merge-base	1	closed
 "$GATE_PY" scripts/ci/check-request-panics.py --self-test	18	closed
@@ -112,6 +115,7 @@ python3 scripts/release/check_macos_exclusions.py	4	closed
 python3 scripts/release/check_nfr_demo_1_recordings.py	1	closed
 python3 scripts/release/check_security_fragments.py changelog.d	1	closed
 python3 scripts/release/count-release-criteria.py --check	0	closed
+python3 scripts/release/test_advisory_lines.py	0	closed
 python3 scripts/release/test_build1_block.py	1	closed
 python3 scripts/release/test_build1_pass_check.py	0	closed
 python3 scripts/release/test_c6_killer_drift.py	2	closed

@@ -114,6 +114,10 @@ const WRAPPED: &[(&str, &str)] = &[
         "control_params_meta_without_traceparent_yields_no_otel_key",
     ),
     (
+        "preview_route_linux",
+        "r14_a_command_preview_hides_the_loaded_config_folder",
+    ),
+    (
         "preview_sandbox_inherited_fd",
         "an_inherited_descriptor_makes_the_preview_refuse",
     ),

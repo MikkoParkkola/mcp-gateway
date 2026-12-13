@@ -96,8 +96,8 @@ pub(super) fn log_sign_in_needed(name: &str) {
 
 /// Whether an error can mean "this backend is not ready yet".
 ///
-/// Deliberately enumerated rather than delegated to `chains::retry_step`: that
-/// predicate asks whether a chain step may be retried, this one whether a
+/// Deliberately enumerated rather than reusing a chain-step retry predicate: that
+/// kind of predicate asks whether a chain step may be retried, this one whether a
 /// backend is not up yet, and `BackendUnavailable` is what `start_entry`
 /// returns while a backend is mid-lifecycle. Since the slow phase runs indefinitely,
 /// anything not listed here must stop the loop: no amount of waiting turns an

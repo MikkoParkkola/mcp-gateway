@@ -22,7 +22,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::key_server::oidc::{VerifiedIdentity, email_domain};
+use crate::key_server::email_trust::{normalize_domain, normalize_email};
+use crate::key_server::oidc::VerifiedIdentity;
 use crate::{Error, Result};
 
 use super::ControlPlaneRole;
@@ -102,45 +103,43 @@ pub struct ControlPlaneRoleRule {
 }
 
 impl ControlPlaneRoleRule {
-    /// True when `identity` satisfies this rule: the issuer must match exactly
-    /// AND every present discriminator must match.
-    fn matches(&self, identity: &VerifiedIdentity) -> bool {
+    /// Judge `identity` against this rule: the issuer must match exactly AND
+    /// every present discriminator must match. `None` means the rule cannot
+    /// be judged: its issuer and group match, but it has an email or domain
+    /// discriminator and the identity has no trusted email. Resolution then
+    /// stops, so passing over the rule never grants the one behind it.
+    fn judge(&self, identity: &VerifiedIdentity) -> Option<bool> {
         if identity.issuer() != self.issuer {
-            return false;
+            return Some(false);
         }
         if let Some(group) = &self.group {
-            // Symmetric with email/domain: an empty rule group, or an empty
-            // identity group entry, must never match.
+            // An empty rule group, or an empty identity group entry, must
+            // never match.
             if group.is_empty()
                 || !identity
                     .groups()
                     .iter()
                     .any(|g| !g.is_empty() && g == group)
             {
-                return false;
+                return Some(false);
             }
         }
-        if let Some(email) = &self.email {
-            // An empty rule email (or a missing identity email) must never
-            // match: a token with no `email` claim resolves to "" and must not
-            // satisfy an email discriminator.
-            if email.is_empty()
-                || identity.email().is_empty()
-                || !identity.email().eq_ignore_ascii_case(email)
-            {
-                return false;
-            }
+        if self.email.is_none() && self.domain.is_none() {
+            return Some(true);
         }
-        if let Some(domain) = &self.domain {
-            // `email_domain` is `None` for a missing email or one without
-            // exactly one `@`, so neither can satisfy a domain rule.
-            if domain.is_empty()
-                || !email_domain(identity.email()).is_some_and(|d| d.eq_ignore_ascii_case(domain))
-            {
-                return false;
-            }
-        }
-        true
+        // Email and domain read only the address the verifier's email-trust
+        // rule accepted, through the one normaliser. An empty or malformed
+        // discriminator normalises to nothing and never matches.
+        let trusted = identity.trusted_email()?;
+        let email_ok = self
+            .email
+            .as_deref()
+            .is_none_or(|e| normalize_email(e).as_deref() == Some(trusted));
+        let domain_ok = self
+            .domain
+            .as_deref()
+            .is_none_or(|d| normalize_domain(d).as_deref() == identity.trusted_domain());
+        Some(email_ok && domain_ok)
     }
 }
 
@@ -226,13 +225,25 @@ impl ControlPlaneRoleMappingConfig {
     }
 
     /// Resolve the role for `identity` using first-match-wins. Returns `None`
-    /// when no rule matches (the caller applies the least-privilege fallback).
+    /// when no rule matches, or when a rule cannot be judged for lack of a
+    /// trusted email (the caller applies the least-privilege fallback).
     #[must_use]
     pub fn resolve_role(&self, identity: &VerifiedIdentity) -> Option<ControlPlaneRole> {
-        self.rules
-            .iter()
-            .find(|rule| rule.matches(identity))
-            .map(|rule| rule.role)
+        for (index, rule) in self.rules.iter().enumerate() {
+            match rule.judge(identity) {
+                Some(true) => return Some(rule.role),
+                Some(false) => {}
+                None => {
+                    tracing::info!(
+                        rule = index,
+                        issuer = %identity.issuer(),
+                        "Role rule needs a trusted email it cannot judge; no role"
+                    );
+                    return None;
+                }
+            }
+        }
+        None
     }
 
     /// Whether `identity` is a gateway admin: the first matching rule says
@@ -445,7 +456,7 @@ mod tests {
             role: ControlPlaneRole::Admin,
         };
         let no_email = identity("https://idp.corp", "", &[]);
-        assert!(!sneaky.matches(&no_email));
+        assert_ne!(sneaky.judge(&no_email), Some(true));
 
         // Group parity: an empty rule group never matches, and an identity group
         // entry that is empty cannot satisfy a group rule.
@@ -457,7 +468,7 @@ mod tests {
             role: ControlPlaneRole::Admin,
         };
         let empty_group_member = identity("https://idp.corp", "a@corp", &[""]);
-        assert!(!sneaky_group.matches(&empty_group_member));
+        assert_ne!(sneaky_group.judge(&empty_group_member), Some(true));
     }
 
     // Email + domain discriminators, still issuer-scoped.

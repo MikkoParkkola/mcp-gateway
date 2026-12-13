@@ -156,8 +156,14 @@ fn verified_identity_debug_names_personal_fields_only_by_presence() {
         vec!["ml-engineers".to_string()],
         "https://accounts.google.com".to_string(),
     );
+    // The trusted address shows only by presence too; the rest is unchanged.
+    let without_trust = |shown: String, presence: &str| {
+        let field = format!(", trusted_email: \"<{presence}>\"");
+        assert!(shown.contains(&field), "{shown}");
+        shown.replace(&field, "")
+    };
     assert_eq!(
-        format!("{full:?}"),
+        without_trust(format!("{full:?}"), "present"),
         "VerifiedIdentity { subject: \"12345\", email: \"<present>\", name: \"<present>\", \
          groups: \"<present>\", issuer: \"https://accounts.google.com\" }"
     );
@@ -169,7 +175,7 @@ fn verified_identity_debug_names_personal_fields_only_by_presence() {
         "https://accounts.google.com".to_string(),
     );
     assert_eq!(
-        format!("{bare:?}"),
+        without_trust(format!("{bare:?}"), "absent"),
         "VerifiedIdentity { subject: \"12345\", email: \"<absent>\", name: \"<absent>\", \
          groups: \"<absent>\", issuer: \"https://accounts.google.com\" }"
     );

@@ -11,12 +11,16 @@
 #
 # It checks HEAD out into a scratch worktree, plants one violation per
 # entry plus an alias, a function-pointer use and a test-scope boundary in a
-# new module, lints every target through scripts/ci/lib-parts.sh clippy (the
-# lib test target one part at a time, all features) and checks
-# the JSON diagnostics: every plant is reported as clippy::disallowed_methods
-# at its own file and line, the read inside the allowed test module is not,
-# and nothing outside the plant file is (the clean control, over every part's
-# test code). It fails closed: the lint must exit 0, every one of its builds
+# new module, lints it through scripts/ci/lib-parts.sh clippy-floor (all
+# features: part 0's every target, whose lib test target compiles the plant's
+# test module since no #[cfg(tpK)] gates it, then the production code) and
+# checks the JSON diagnostics: every plant is reported as
+# clippy::disallowed_methods at its own file and line, the read inside the
+# allowed test module is not, and nothing outside the plant file is. The
+# parts' own test code is not linted again here: CI's pedantic clippy lints
+# every part with -D warnings, and disallowed_methods is a warn-level lint no
+# crate-level allow lowers, so a raw clock read anywhere fails that step (the
+# clean control). It fails closed: the lint must exit 0, every one of its builds
 # must finish with success and none may be missing, and any error-level
 # diagnostic fails the check, so a broken build can never pass as "the lint
 # bites". Before any cargo run the checker is itself proven on synthetic
@@ -109,7 +113,7 @@ if failed:
     except OSError:
         pass
     sys.exit(1)
-print(f"check_clock_lint: ok: {len(want)} plants reported at their lines, the test-scope allow holds, no other raw clock read")
+print(f"check_clock_lint: ok: {len(want)} plants reported at their lines, the test-scope allow holds, no other raw clock read at part 0 or in the production code")
 PY
 
 # The checker's own proof, on synthetic diagnostics: a clean run passes, and
@@ -142,9 +146,11 @@ proof plant_as_error fail 0 1 "${hit/\"level\":\"warning\"/\"level\":\"error\"}"
 # The lint runs once per helper phase, each ending in its own build-finished: every one must succeed, and none may
 # be missing, so a failed or skipped part cannot hide behind a later phase's success.
 proof first_of_two_builds_failed fail 0 2 "$hit" "$bad_end" "$ok_end"
-proof one_build_fewer fail 0 3 "$hit" "$ok_end" "$ok_end"
-proof every_build_succeeded pass 0 3 "$hit" "$ok_end" "$ok_end" "$ok_end"
-echo "check_clock_lint: checker proven on 9 synthetic runs"
+proof one_build_fewer fail 0 2 "$hit" "$ok_end"
+proof every_build_succeeded pass 0 2 "$hit" "$ok_end" "$ok_end"
+# A build counted twice must not pass as the expected two.
+proof one_build_too_many fail 0 2 "$hit" "$ok_end" "$ok_end" "$ok_end"
+echo "check_clock_lint: checker proven on 10 synthetic runs"
 
 # A detached worktree, not a tar copy: `CARGO=spark-cargo` needs a git tree.
 git -C "$root" worktree add --quiet --detach "$scratch" HEAD
@@ -207,16 +213,14 @@ printf '\nmod clock_lint_plants;\n' >> "$scratch/src/lib.rs"
 # They are rustc arguments, not RUSTFLAGS, so CI's compiled dependencies stay
 # valid.
 out="$scratch/clippy.json"
-# One build per helper phase: parts 1..N, the other targets at part 0, the production code unset. N is the scratch
-# tree's, counted by its own helper as the lint's phases are.
-n="$(cd "$scratch" && ./scripts/ci/lib-parts.sh count)"
-builds=$((n + 2))
+# One build per helper phase: every target at part 0, the production code unset.
+builds=2
 rc=0
 (
   cd "$scratch"
   # The scratch tree's own helper; it runs ${CARGO:-cargo}, so CARGO=spark-cargo still reaches the lint.
   CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}" \
-    ./scripts/ci/lib-parts.sh clippy --all-features --message-format=json -- \
+    ./scripts/ci/lib-parts.sh clippy-floor --all-features --message-format=json -- \
     -D warnings -W clippy::disallowed_methods --cap-lints warn
 ) > "$out" 2> "$scratch/clippy.stderr" || rc=$?
 # The helper's per-phase peak lines (printed where GNU time exists) would go with the scratch tree: log them.

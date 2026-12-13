@@ -342,6 +342,7 @@ pub const ADDED_IN_2026_07_28: &[&str] = &[
     "events/list",
     "events/subscribe",
     "events/unsubscribe",
+    "events/poll",
 ];
 
 /// The client capability a method needs, if it needs one.

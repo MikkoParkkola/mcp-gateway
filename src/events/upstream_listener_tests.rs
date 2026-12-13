@@ -21,7 +21,7 @@ fn watched(uri: &str) -> Interest {
 }
 
 /// With a good snapshot the verdict is the snapshot's: a listed URI passes,
-/// one absent from a complete read is refused `-32012`, an incomplete read
+/// one absent from a complete read is refused `-32024`, an incomplete read
 /// proves nothing.
 #[tokio::test]
 async fn a_good_snapshot_decides_authorization() {
@@ -59,7 +59,7 @@ async fn a_good_snapshot_decides_authorization() {
         )
         .await
         .expect_err("absent");
-    assert_eq!(refused.code, -32012);
+    assert_eq!(refused.code, -32024);
     read(false);
     assert!(
         hub.authorize_uri(
@@ -251,7 +251,7 @@ async fn authorize_refuses_an_ineligible_backend() {
         ("backend.b.prompts_changed", &none),
     ] {
         let err = source.authorize("p", name, args).await.expect_err(name);
-        assert_eq!(err.code, -32012, "{name}");
+        assert_eq!(err.code, -32024, "{name}");
     }
     assert!(
         source
@@ -349,13 +349,13 @@ async fn verdict_after_a_reload_during_the_lookup(reload: Reload) -> Result<(), 
 #[tokio::test]
 async fn a_backend_made_ineligible_during_the_lookup_is_refused() {
     let verdict = verdict_after_a_reload_during_the_lookup(Reload::Ineligible).await;
-    assert_eq!(verdict.expect_err("refused").code, -32012);
+    assert_eq!(verdict.expect_err("refused").code, -32024);
 }
 
 #[tokio::test]
 async fn a_backend_removed_during_the_lookup_is_refused() {
     let verdict = verdict_after_a_reload_during_the_lookup(Reload::Removed).await;
-    assert_eq!(verdict.expect_err("refused").code, -32012);
+    assert_eq!(verdict.expect_err("refused").code, -32024);
 }
 
 /// The control: with no reload, the unreadable catalogue admits (offline rule).

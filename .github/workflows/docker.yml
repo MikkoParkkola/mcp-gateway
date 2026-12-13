@@ -705,6 +705,6 @@ jobs:
       # branch and PR path: build, Trivy, and the startup gate, so a break is
       # caught on the pull request that introduces it rather than at the tag.
       #
-      # publish-mcp-registry moved to ci.yml with it. It rewrites server.json to
-      # name :VERSION and the MCP Registry resolves that reference, so it has to
-      # run after the publisher that creates the tag.
+      # publish-mcp-registry is in release.yml. It rewrites server.json to name
+      # :VERSION and the MCP Registry resolves that reference, so it waits for
+      # the publisher that creates the tag.

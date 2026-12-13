@@ -142,9 +142,6 @@ CI_ONLY: dict[tuple[str, tuple[str, ...]], str] = {
         "which pre-push already runs on the change, and CI runs this suite on every PR"
     ),
     ('scripts/ci/changed-scope.sh', ('$MERGE_SHA', '$PR_NUMBER', '<HEAD>')): "ci-env: classifies this PR's changes from the event's merge SHA and PR number",
-    ('scripts/ci/changed-scope.sh', ('--range', '$BEFORE', '$MERGE_SHA')): (
-        "ci-env: classifies a release-line push from the event's before and after SHAs"
-    ),
     ('scripts/ci/check-cap-validate-pins.sh', ('target/debug/mcp-gateway',)): 'binary: runs a built target/debug/mcp-gateway',
     ('scripts/ci/check-recursion-margin.sh', ()): "cargo: builds and measures the gateway's stack use",
     ('scripts/ci/mingw-debs.sh', ('download', '$HOME/mingw-debs')): 'network: fetches or installs MinGW packages with apt-get',
@@ -186,7 +183,7 @@ RUST_TARGETS = frozenset({
     "capability_pin_policy", "cli_debug_assert", "cli_local_errors", "cli_surface_inventory", "client_matrix_claims", "completion_shells",
     "docs_yaml_examples_load", "e2e_quickstart_minimal_config", "init_admin_token_docs", "kubernetes_manifest_tests", "mik_5226_acs", "mik_6550_roadmap",
     "mik_6556_trust_cbom", "mik_6977_acs", "mik_7272_conformance", "mik_8783_cli_help",
-    "mik_8783_docs", "mik_8783_upgrade_retired_settings", "public_claims_validation",
+    "mik_8783_docs", "mik_8783_upgrade_retired_settings", "preview_sandbox_docs", "public_claims_validation",
     "registry_doc_counts", "shadow_scan_docs", "team_deployment_guide_claims",
     "upgrading_summary_rows", "webui_management_tests",
 })

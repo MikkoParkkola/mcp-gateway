@@ -37,7 +37,7 @@ pub(super) fn signed(request: &str, id: u64, nonce: &Value) -> String {
 
 /// [`signed`] with its `_meta` nonce taken out again: the era fields stay,
 /// so the call differs from a signed one only by the missing nonce.
-fn unsigned(request: &str, id: u64) -> Value {
+pub(super) fn unsigned(request: &str, id: u64) -> Value {
     let mut call: Value =
         serde_json::from_str(&signed(request, id, &Value::Null)).expect("the call parses");
     if let Some(meta) = call["params"]["_meta"].as_object_mut() {

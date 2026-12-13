@@ -13,7 +13,7 @@
 //! ```compile_fail
 //! use mcp_gateway::key_server::oidc::VerifiedIdentity;
 //! fn f(v: VerifiedIdentity) -> VerifiedIdentity {
-//!     VerifiedIdentity { subject: String::new(), email: String::new(), name: None, groups: Vec::new(), issuer: String::new() }
+//!     VerifiedIdentity { subject: String::new(), email: String::new(), name: None, groups: Vec::new(), issuer: String::new(), trusted_email: None }
 //! }
 //! ```
 //!
@@ -107,7 +107,7 @@
 //! ```compile_fail
 //! use mcp_gateway::key_server::oidc::{self as N};
 //! fn f(v: N::VerifiedIdentity) -> N::VerifiedIdentity {
-//!     N::VerifiedIdentity { subject: String::new(), email: String::new(), name: None, groups: Vec::new(), issuer: String::new() }
+//!     N::VerifiedIdentity { subject: String::new(), email: String::new(), name: None, groups: Vec::new(), issuer: String::new(), trusted_email: None }
 //! }
 //! ```
 //!
@@ -193,7 +193,7 @@
 //! ```compile_fail
 //! use mcp_gateway::key_server::oidc::VerifiedIdentity;
 //! fn f(v: VerifiedIdentity) -> VerifiedIdentity {
-//!     /* a /* nested */ comment */ VerifiedIdentity { subject: String::new(), email: String::new(), name: None, groups: Vec::new(), issuer: String::new() }
+//!     /* a /* nested */ comment */ VerifiedIdentity { subject: String::new(), email: String::new(), name: None, groups: Vec::new(), issuer: String::new(), trusted_email: None }
 //! }
 //! ```
 //!
@@ -209,7 +209,7 @@
 //! ```compile_fail
 //! use mcp_gateway::key_server::oidc::VerifiedIdentity;
 //! fn checked(v: VerifiedIdentity) -> VerifiedIdentity {
-//!     VerifiedIdentity { subject: String::new(), email: String::new(), name: None, groups: Vec::new(), issuer: String::new() }
+//!     VerifiedIdentity { subject: String::new(), email: String::new(), name: None, groups: Vec::new(), issuer: String::new(), trusted_email: None }
 //! }
 //! ```
 //!

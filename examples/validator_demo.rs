@@ -13,7 +13,26 @@
 
 use mcp_gateway::protocol::Tool;
 use mcp_gateway::validator::{AgentUxValidator, Severity};
-use serde_json::json;
+use serde_json::{Value, json};
+
+/// A tool as it appears on the wire: a name, an optional title, a description,
+/// an input schema and an optional output schema.
+fn tool(
+    name: &str,
+    title: Option<&str>,
+    description: &str,
+    input_schema: &Value,
+    output_schema: Option<&Value>,
+) -> Tool {
+    serde_json::from_value(json!({
+        "name": name,
+        "title": title,
+        "description": description,
+        "inputSchema": input_schema,
+        "outputSchema": output_schema,
+    }))
+    .expect("a valid tool definition")
+}
 
 #[allow(clippy::too_many_lines)]
 fn main() {
@@ -25,16 +44,13 @@ fn main() {
     let validator = AgentUxValidator::new();
 
     // Example 1: Good tool design
-    let good_tool = Tool {
-        name: "github_search_issues".to_string(),
-        title: Some("GitHub Issue Search".to_string()),
-        description: Some(
-            "Search and analyze GitHub issues using semantic search with filters. \
+    let good_tool = tool(
+        "github_search_issues",
+        Some("GitHub Issue Search"),
+        "Search and analyze GitHub issues using semantic search with filters. \
          Use this when you need to find relevant issues, bugs, or feature requests. \
-         Returns a curated list of issues with relevance scores and key metadata."
-                .to_string(),
-        ),
-        input_schema: json!({
+         Returns a curated list of issues with relevance scores and key metadata.",
+        &json!({
             "type": "object",
             "properties": {
                 "query": {
@@ -57,7 +73,7 @@ fn main() {
             },
             "required": ["query", "repository"]
         }),
-        output_schema: Some(json!({
+        Some(&json!({
             "type": "object",
             "properties": {
                 "issues": {
@@ -74,17 +90,14 @@ fn main() {
                 }
             }
         })),
-        annotations: None,
-        role: None,
-        projection: None,
-    };
+    );
 
     // Example 2: Bad tool design (CRUD operation)
-    let bad_tool = Tool {
-        name: "get_user".to_string(),
-        title: None,
-        description: Some("Calls the API endpoint to retrieve user data".to_string()),
-        input_schema: json!({
+    let bad_tool = tool(
+        "get_user",
+        None,
+        "Calls the API endpoint to retrieve user data",
+        &json!({
             "type": "object",
             "properties": {
                 "filter": {
@@ -95,28 +108,22 @@ fn main() {
                 }
             }
         }),
-        output_schema: None,
-        annotations: None,
-        role: None,
-        projection: None,
-    };
+        None,
+    );
 
     // Example 3: Short description
-    let short_desc_tool = Tool {
-        name: "search".to_string(),
-        title: None,
-        description: Some("Search".to_string()),
-        input_schema: json!({
+    let short_desc_tool = tool(
+        "search",
+        None,
+        "Search",
+        &json!({
             "type": "object",
             "properties": {
                 "q": {"type": "string"}
             }
         }),
-        output_schema: None,
-        annotations: None,
-        role: None,
-        projection: None,
-    };
+        None,
+    );
 
     // Validate all tools
     let tools = vec![good_tool, bad_tool, short_desc_tool];

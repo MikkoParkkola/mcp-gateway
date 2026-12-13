@@ -80,7 +80,7 @@ impl UpstreamListeners {
     /// May `uri` be watched on `backend`? A listener's good snapshot
     /// answers; with none (subscribe time) the catalogue is read, filling
     /// it, and a backend that cannot be read admits (design §7, offline
-    /// rule). `-32012` only on confirmed absence from a complete read.
+    /// rule). `-32024` only on confirmed absence from a complete read.
     /// `granted` is the subscription's incarnation when one exists (a
     /// delivery), `None` at subscribe: a snapshot does not revoke a grant
     /// made after its read began.

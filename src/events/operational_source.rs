@@ -204,7 +204,7 @@ impl EventSource for OperationalSource {
     /// Admins hold any of the four. An API-key holder holds the budget
     /// events for its own key's scope, named in the arguments. Read live at
     /// subscribe, at every fan-out and before every delivery, so a refusal
-    /// (`-32012`) ends the subscription; the scope travels with it, so a
+    /// (`-32024`) ends the subscription; the scope travels with it, so a
     /// demoted admin's every-scope subscription ends before a queued event
     /// of another key's budget is sent.
     async fn authorize(
@@ -215,7 +215,7 @@ impl EventSource for OperationalSource {
     ) -> Result<(), RpcError> {
         // One reading judges every key. A clock that cannot be read (before
         // 1970) is no verdict on the principal: an internal error, never the
-        // -32012 that ends the subscription (MIK-8202).
+        // -32024 that ends the subscription (MIK-8202).
         let Ok(now) = crate::clock::utc_now() else {
             return Err(RpcError::clock_unreadable());
         };

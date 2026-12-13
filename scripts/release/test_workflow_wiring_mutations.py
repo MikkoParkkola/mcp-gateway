@@ -21,13 +21,19 @@ A static read of shell inside YAML cannot bound that, and the meta-protection
 cannot exceed the review that guards it.
 """
 
+import contextlib
+import io
 import os
 import re
 import pathlib
+import queue
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = pathlib.Path(__file__).resolve()
 WORKFLOWS = HERE.parents[2] / ".github" / "workflows"
@@ -234,6 +240,61 @@ def _self_test():
         got = verdict(pathlib.Path(directory), "w.yml", "a\n", "b\n" + STALE)
         if got != (None, "") or probe.read_text(encoding="utf-8") != "a\n":
             out.append(f"V1: got {got[0]!r}, want None and the file unchanged")
+    return out + _parallel_rows()
+
+
+def _parallel_rows():
+    """P1-P4, the parallel runner on a stub corpus whose stub verdict is each case's `after`: every label is reported
+    once, in case order; a wrong expected verdict exits 1; a worker's exception reaches the caller with no hang; and
+    no two running cases ever hold the same copy, while some do run at once."""
+    out = []
+    lock = threading.Lock()
+    held, clashes, peak = set(), [], [0]
+
+    def stub(copy, _workflow, _before, after):
+        with lock:
+            clashes.extend([copy] * (copy in held))
+            held.add(copy)
+            peak[0] = max(peak[0], len(held))
+        # Later cases finish first, so a result reported against the wrong case shows as a mismatch.
+        time.sleep(0.004 * (20 - int(after[1:])) if after.startswith("v") else 0.02)
+        with lock:
+            held.discard(copy)
+        if after == "raise":
+            raise RuntimeError("stub worker failed")
+        return after, ""
+
+    cases = [(f"c{i}", "w.yml", "x", f"v{i}", f"v{i}") for i in range(16)]
+
+    def run(corpus):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = report(corpus, judged(corpus, stub, 4))
+        said = [line.split()[1].rstrip(":") for line in buf.getvalue().splitlines()
+                if line.startswith(("ok ", "FAIL ", "STALE "))]
+        return rc, said
+
+    rc, said = run(cases)
+    if (rc, said) != (0, [c[0] for c in cases]):
+        out.append(f"P1: got exit {rc} and labels {said}, want 0 and each label once in case order")
+    wrong = [*cases[:5], ("c-wrong", "w.yml", "x", "v5", "v6"), *cases[5:]]
+    if run(wrong)[0] != 1:
+        out.append("P2: a case whose expected verdict is wrong did not exit 1")
+    raised = []
+
+    def raising():
+        try:
+            judged([*cases, ("c-raise", "w.yml", "x", "raise", CAUGHT), *cases], stub, 4)
+        except RuntimeError as error:
+            raised.append(str(error))
+
+    worker = threading.Thread(target=raising, daemon=True)
+    worker.start()
+    worker.join(60)
+    if worker.is_alive() or raised != ["stub worker failed"]:
+        out.append(f"P3: a worker's exception gave {raised} (still running: {worker.is_alive()})")
+    if clashes or peak[0] < 2:
+        out.append(f"P4: copies held twice {clashes}, at most {peak[0]} cases at once (want 2 or more)")
     return out
 # docker.yml's smoke step and the push step it guards, verbatim. Held apart so
 # the reordering case can swap them whole: deleting the gate and moving it
@@ -274,80 +335,94 @@ CASES = [
     (
         "verify-step-deleted",
         "ci.yml",
-        '            cosign verify \\\n'
-        '              --certificate-identity "${IDENTITY}" \\\n'
-        "              --certificate-oidc-issuer "
+        '              cosign verify --timeout 2m \\\n'
+        '                --certificate-identity "${IDENTITY}" \\\n'
+        "                --certificate-oidc-issuer "
         "'https://token.actions.githubusercontent.com' \\\n"
-        '              "${IMAGE}@${d}" > /dev/null\n',
-        "",
+        '                "${IMAGE}@${d}" > /dev/null \\\n'
+        "                && cosign verify-attestation",
+        "              cosign verify-attestation",
         CAUGHT,
     ),
     (
         "verify-attestation-stdout-back-in-the-log",
         "ci.yml",
-        "              --certificate-oidc-issuer "
-        "'https://token.actions.githubusercontent.com' \\\n"
-        '              "${IMAGE}@${d}" > /dev/null\n'
-        "          done\n",
-        "              --certificate-oidc-issuer "
-        "'https://token.actions.githubusercontent.com' \\\n"
-        '              "${IMAGE}@${d}"\n'
-        "          done\n",
+        '                "${IMAGE}@${d}" > /dev/null \\\n'
+        "                && break\n",
+        '                "${IMAGE}@${d}" \\\n'
+        "                && break\n",
         CAUGHT,
     ),
     (
         "verify-step-timeout-deleted",
         "ci.yml",
-        "        timeout-minutes: 10\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
+        "        timeout-minutes: 15\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         "        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         CAUGHT,
     ),
     (
         "verify-attestation-stdout-repointed-to-stderr",
         "ci.yml",
-        '              "${IMAGE}@${d}" > /dev/null\n'
-        "          done\n",
-        '              "${IMAGE}@${d}" > /dev/null >&2\n'
-        "          done\n",
+        '                "${IMAGE}@${d}" > /dev/null \\\n'
+        "                && break\n",
+        '                "${IMAGE}@${d}" > /dev/null >&2 \\\n'
+        "                && break\n",
         CAUGHT,
     ),
     (
         "verify-attestation-both-streams-dropped-by-amp",
         "ci.yml",
-        '              "${IMAGE}@${d}" > /dev/null\n'
-        "          done\n",
-        '              "${IMAGE}@${d}" > /dev/null &> /dev/null\n'
-        "          done\n",
+        '                "${IMAGE}@${d}" > /dev/null \\\n'
+        "                && break\n",
+        '                "${IMAGE}@${d}" > /dev/null &> /dev/null \\\n'
+        "                && break\n",
         CAUGHT,
     ),
     (
         "verify-step-timeout-too-tight",
         "ci.yml",
-        "        timeout-minutes: 10\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
+        "        timeout-minutes: 15\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         "        timeout-minutes: 1\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         CAUGHT,
     ),
     (
         "verify-step-stderr-dropped-by-exec",
         "ci.yml",
-        "          set -euo pipefail\n          IMAGE=ghcr.io/mikkoparkkola/mcp-gateway\n          for d in \"${LIST}\" \"${AMD64}\" \"${ARM64}\" \"${LIST_FULL}\" \"${AMD64_FULL}\" \"${ARM64_FULL}\"; do\n            cosign verify \\\n",
-        "          set -euo pipefail\n          exec 2>/dev/null\n          IMAGE=ghcr.io/mikkoparkkola/mcp-gateway\n          for d in \"${LIST}\" \"${AMD64}\" \"${ARM64}\" \"${LIST_FULL}\" \"${AMD64_FULL}\" \"${ARM64_FULL}\"; do\n            cosign verify \\\n",
+        "          set -euo pipefail\n          IMAGE=ghcr.io/mikkoparkkola/mcp-gateway\n          for d in \"${LIST}\" \"${AMD64}\" \"${ARM64}\" \"${LIST_FULL}\" \"${AMD64_FULL}\" \"${ARM64_FULL}\"; do\n            for attempt in 1 2 3; do\n",
+        "          set -euo pipefail\n          exec 2>/dev/null\n          IMAGE=ghcr.io/mikkoparkkola/mcp-gateway\n          for d in \"${LIST}\" \"${AMD64}\" \"${ARM64}\" \"${LIST_FULL}\" \"${AMD64_FULL}\" \"${ARM64_FULL}\"; do\n            for attempt in 1 2 3; do\n",
         CAUGHT,
     ),
     (
         "verify-step-timeout-raised-to-hours",
         "ci.yml",
-        "        timeout-minutes: 10\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
+        "        timeout-minutes: 15\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         "        timeout-minutes: 360\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         CAUGHT,
     ),
     (
         "verify-attestation-stderr-dropped-too",
         "ci.yml",
-        '              "${IMAGE}@${d}" > /dev/null\n'
-        "          done\n",
-        '              "${IMAGE}@${d}" > /dev/null 2>&1\n'
-        "          done\n",
+        '                "${IMAGE}@${d}" > /dev/null \\\n'
+        "                && break\n",
+        '                "${IMAGE}@${d}" > /dev/null 2>&1 \\\n'
+        "                && break\n",
+        CAUGHT,
+    ),
+    # The bounded retry. A third failure that falls out of the loop passes
+    # the step with nothing verified; a dropped cosign timeout leaves only the
+    # step bound, which a wedged runner has been seen to ignore.
+    (
+        "verify-retry-falls-through-on-the-last-attempt",
+        "ci.yml",
+        '              if [ "${attempt}" -eq 3 ]; then exit 1; fi\n',
+        '              if [ "${attempt}" -eq 3 ]; then break; fi\n',
+        CAUGHT,
+    ),
+    (
+        "verify-loses-the-cosign-timeout",
+        "ci.yml",
+        "                && cosign verify-attestation --type spdxjson --timeout 2m \\\n",
+        "                && cosign verify-attestation --type spdxjson \\\n",
         CAUGHT,
     ),
     (
@@ -377,8 +452,8 @@ CASES = [
         # check passes for a signature this workflow did not produce.
         "identity-relaxed-to-a-regexp",
         "ci.yml",
-        '            cosign verify \\\n              --certificate-identity "${IDENTITY}"',
-        '            cosign verify \\\n              --certificate-identity-regexp ".*"',
+        '              cosign verify --timeout 2m \\\n                --certificate-identity "${IDENTITY}"',
+        '              cosign verify --timeout 2m \\\n                --certificate-identity-regexp ".*"',
         CAUGHT,
     ),
     (
@@ -733,8 +808,8 @@ CASES = [
     (
         "prerelease-condition-folded",
         "release.yml",
-        "    if: needs.resolve.outputs.publish == '1' &&",
-        "    if: >-\n      needs.resolve.outputs.publish == '1' &&\n     ",
+        "    if: needs.resolve.outputs.publish == '1' && needs.verify.outputs.is_prerelease != 'true'",
+        "    if: >-\n      needs.resolve.outputs.publish == '1' &&\n      needs.verify.outputs.is_prerelease != 'true'",
         TOLERATED,
     ),
     (
@@ -1168,7 +1243,7 @@ CASES = [
         # The unpinned fetch restored: the binary handed a publish token is
         # whatever the upstream repository shipped most recently.
         "mcp-publisher-back-on-releases-latest",
-        "ci.yml",
+        "release.yml",
         '"https://github.com/modelcontextprotocol/registry/releases/download/v1.8.1/${ASSET}"',
         '"https://github.com/modelcontextprotocol/registry/releases/latest/download/${ASSET}"',
         CAUGHT,
@@ -1177,7 +1252,7 @@ CASES = [
         # Pinned but unverified -- a release asset replaced in place still
         # reaches the token, so the pin alone is not the control.
         "mcp-publisher-pinned-but-not-verified",
-        "ci.yml",
+        "release.yml",
         "          printf '%s  %s\\n' \"${SHA256}\" \"${ASSET}\" | sha256sum --check --strict -",
         "          # checksum check removed",
         CAUGHT,
@@ -1187,10 +1262,152 @@ CASES = [
         # is about a checksum running at all, and pinning the exact flag set
         # would fail the next time the line is reasonably reworded.
         "mcp-publisher-checksum-without-strict",
-        "ci.yml",
+        "release.yml",
         "| sha256sum --check --strict -",
         "| sha256sum --check -",
         TOLERATED,
+    ),
+    (
+        # The listing published before its image exists: the registry then
+        # holds a reference it cannot resolve.
+        "registry-publish-before-the-image-wait",
+        "release.yml",
+        "      - name: Wait for CI to verify the release image\n",
+        "      - name: Publish early\n        run: ./mcp-publisher publish\n\n"
+        "      - name: Wait for CI to verify the release image\n",
+        CAUGHT,
+    ),
+    (
+        # A tag that exists is not a tag that verified: any ending of the
+        # manifest job would then let the listing through.
+        "registry-gate-accepts-a-failed-manifest-job",
+        "release.yml",
+        "              completed/success/*) break ;;\n",
+        "              completed/*) break ;;\n",
+        CAUGHT,
+    ),
+    (
+        # The mutable tag listed: it can be moved after the check above.
+        "registry-lists-the-tag-not-the-verified-digest",
+        "release.yml",
+        '          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}@${DIGEST}"\n',
+        '          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}"\n',
+        CAUGHT,
+    ),
+    (
+        "registry-lists-after-a-failed-verify",
+        "release.yml",
+        " && needs.verify.result == 'success' && ",
+        " && ",
+        CAUGHT,
+    ),
+    (
+        # A re-run of the manifest job cannot reuse the first attempt's name.
+        "verified-digest-artifact-loses-its-attempt",
+        "ci.yml",
+        "          name: verified-index-digests-${{ github.run_attempt }}\n",
+        "          name: verified-index-digests\n",
+        CAUGHT,
+    ),
+    (
+        "registry-gate-skips-the-signature-on-what-the-tag-serves",
+        "release.yml",
+        '          cosign verify --timeout 2m --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" \\\n',
+        '          true --timeout 2m --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" \\\n',
+        CAUGHT,
+    ),
+    (
+        "registry-readback-without-a-request-timeout",
+        "release.yml",
+        '          URL=\'https://registry.modelcontextprotocol.io/v0.1/servers/io.github.MikkoParkkola%2Fmcp-gateway/versions/latest\'\n',
+        '          URL=\'https://registry.modelcontextprotocol.io/v0.1/servers/io.github.MikkoParkkola%2Fmcp-gateway/versions/latest\'\n'
+        '          curl -fsS "${URL}" > /dev/null\n',
+        CAUGHT,
+    ),
+    (
+        # Any digest ci.yml signed at the tag would pass the signature check
+        # alone: the -full index or a platform child is signed too.
+        "registry-gate-skips-the-verified-digest-comparison",
+        "release.yml",
+        '          if [ "${DIGEST}" != "${VERIFIED}" ]; then\n',
+        '          if false; then\n',
+        CAUGHT,
+    ),
+    (
+        "verified-digest-record-names-the-full-index",
+        "ci.yml",
+        "          printf '%s\\n' \"${LIST}\" > verified-index-digests/default\n",
+        "          printf '%s\\n' \"${LIST_FULL}\" > verified-index-digests/default\n",
+        CAUGHT,
+    ),
+    (
+        "registry-skips-the-crates-and-npm-check",
+        "release.yml",
+        "      - name: Check crates.io and npm serve this release\n",
+        "      - name: Check nothing\n        if: false\n",
+        CAUGHT,
+    ),
+    (
+        "registry-login-unbounded",
+        "release.yml",
+        "        run: timeout 120 ./mcp-publisher login github-oidc\n",
+        "        run: ./mcp-publisher login github-oidc\n",
+        CAUGHT,
+    ),
+    (
+        "registry-job-budget-raised",
+        "release.yml",
+        "    timeout-minutes: 250\n",
+        "    timeout-minutes: 360\n",
+        CAUGHT,
+    ),
+    (
+        "registry-republishes-a-listed-release",
+        "release.yml",
+        "      - name: Publish to MCP Registry\n        if: steps.listed.outputs.listed != 'true'\n",
+        "      - name: Publish to MCP Registry\n",
+        CAUGHT,
+    ),
+    (
+        "docker-build-job-timeout-raised",
+        "ci.yml",
+        "    # so a stall fails in under an hour instead of at GitHub's 6-hour limit.\n"
+        "    timeout-minutes: 45\n",
+        "    # so a stall fails in under an hour instead of at GitHub's 6-hour limit.\n"
+        "    timeout-minutes: 90\n",
+        CAUGHT,
+    ),
+    (
+        "docker-manifest-job-timeout-raised",
+        "ci.yml",
+        "    # minutes and the tag copies; a stall fails here, not at the 6-hour limit.\n"
+        "    timeout-minutes: 60\n",
+        "    # minutes and the tag copies; a stall fails here, not at the 6-hour limit.\n"
+        "    timeout-minutes: 120\n",
+        CAUGHT,
+    ),
+    (
+        "verify-cosign-timeout-raised",
+        "ci.yml",
+        "                && cosign verify-attestation --type spdxjson --timeout 2m \\\n",
+        "                && cosign verify-attestation --type spdxjson --timeout 30m \\\n",
+        CAUGHT,
+    ),
+    (
+        "registry-listing-lists-a-candidate",
+        "release.yml",
+        "needs.verify.outputs.is_prerelease == 'false'",
+        "needs.verify.outputs.is_prerelease != 'false'",
+        CAUGHT,
+    ),
+    (
+        "docker-manifest-job-timeout-deleted",
+        "ci.yml",
+        "    needs: docker-build\n    # Six SBOMs, six signatures and attestations, a verify capped at 15\n"
+        "    # minutes and the tag copies; a stall fails here, not at the 6-hour limit.\n"
+        "    timeout-minutes: 60\n",
+        "    needs: docker-build\n",
+        CAUGHT,
     ),
     (
         # The second publisher back on the same name from the same commit.
@@ -1439,6 +1656,9 @@ IN_RELEASE_VERIFY = {
     "verify-step-stderr-dropped-by-exec",
     "verify-attestation-stderr-dropped-too",
     "identity-relaxed-to-a-regexp",
+    "verify-retry-falls-through-on-the-last-attempt",
+    "verify-loses-the-cosign-timeout",
+    "verify-cosign-timeout-raised",
 }
 
 
@@ -1454,7 +1674,7 @@ CASES = [_in_release_verify(case) for case in CASES]
 # The read-only rehearsal verify: each case breaks one rule the design names.
 REHEARSAL_IF = (
     "        if: github.event_name == 'workflow_dispatch' && (inputs.rehearse_manifest"
-    " == true || inputs.rehearse_manifest == 'true')\n        timeout-minutes: 10\n"
+    " == true || inputs.rehearse_manifest == 'true')\n        timeout-minutes: 15\n"
 )
 REHEARSAL_LIST = "          LIST: sha256:1471cafc9f2a88855fd8997da8316b8122335bef3d3886a3bbb64768aebc9638\n"
 REHEARSAL_IDENTITY = (
@@ -1463,7 +1683,12 @@ REHEARSAL_IDENTITY = (
 )
 _REHEARSAL = _wf_span("ci.yml", "docker-manifest", "Rehearse the release verify against a pinned signed release")
 _REHEARSAL_FOR = '          for d in "${LIST}" "${AMD64}" "${ARM64}" "${LIST_FULL}" "${AMD64_FULL}" "${ARM64_FULL}"; do\n'
-REHEARSAL_TAIL = '"${IMAGE}@${d}" > /dev/null\n          done\n\n      - name: Install syft (SBOM)\n'
+REHEARSAL_TAIL = (
+    '"${IMAGE}@${d}" > /dev/null \\\n                && break\n'
+    '              echo "::warning::verify of ${d} failed (attempt ${attempt} of 3)"\n'
+    '              if [ "${attempt}" -eq 3 ]; then exit 1; fi\n'
+    "              sleep 20\n            done\n          done\n\n      - name: Install syft (SBOM)\n"
+)
 INSTALLER_IF = (
     "        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
     " || (github.event_name == 'workflow_dispatch'"
@@ -1496,11 +1721,11 @@ CASES += [
     ("rehearsal-stdout-back-in-the-log-alone", "ci.yml", REHEARSAL_TAIL,
      REHEARSAL_TAIL.replace(" > /dev/null", ""), CAUGHT),
     ("rehearsal-timeout-drifts-from-the-release", "ci.yml", REHEARSAL_IF,
-     REHEARSAL_IF.replace("timeout-minutes: 10", "timeout-minutes: 12"), CAUGHT),
+     REHEARSAL_IF.replace("timeout-minutes: 15", "timeout-minutes: 12"), CAUGHT),
     ("rehearsal-step-also-runs-on-a-tag", "ci.yml", REHEARSAL_IF,
      REHEARSAL_IF.replace("== 'true')\n", "== 'true') || github.event_name == 'push'\n"), CAUGHT),
     ("rehearsal-step-runs-on-any-dispatch", "ci.yml", REHEARSAL_IF,
-     "        if: github.event_name == 'workflow_dispatch'\n        timeout-minutes: 10\n", CAUGHT),
+     "        if: github.event_name == 'workflow_dispatch'\n        timeout-minutes: 15\n", CAUGHT),
     ("installer-widened-past-a-rehearsal", "ci.yml", INSTALLER_IF,
      INSTALLER_IF.replace("'workflow_dispatch'", "'pull_request'"), CAUGHT),
     ("syft-installer-gains-the-rehearsal", "ci.yml", SYFT_IF,
@@ -1682,8 +1907,14 @@ CASES += [
     ("release-jobs-cancel-each-other", "release.yml",
      "      cancel-in-progress: false\n    permissions:\n      contents: write\n      # Keyless",
      "      cancel-in-progress: true\n    permissions:\n      contents: write\n      # Keyless", CAUGHT),
+    # Anchored on the line before it: publish-mcp-registry installs the same pin.
     ("release-verifier-downgraded", "release.yml",
-     "          cosign-release: v2.6.5\n", "          cosign-release: v2.5.2\n", CAUGHT),
+     "release/mcp-gateway-linux-x86_64\n\n      - name: Install cosign\n"
+     "        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3\n"
+     "        with:\n          cosign-release: v2.6.5\n",
+     "release/mcp-gateway-linux-x86_64\n\n      - name: Install cosign\n"
+     "        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3\n"
+     "        with:\n          cosign-release: v2.5.2\n", CAUGHT),
     ("fail-closed-test-dropped", "ci.yml",
      "      - name: Test that signing fails closed\n        run: python3 scripts/release/test_sign_release_assets.py\n",
      "", CAUGHT),
@@ -1975,8 +2206,8 @@ CASES += [
      '            scripts/release/publish_pinned_chart.sh "$image" "$repo"',
      '            true "$image" "$repo"', CAUGHT),
     ("chart-wrong-identity-check-dropped", "ci.yml",
-     '          if cosign verify --certificate-identity "$wrong"',
-     '          if false && cosign verify --certificate-identity "$wrong"', CAUGHT),
+     '          if cosign verify --timeout 2m --certificate-identity "$wrong"',
+     '          if false && cosign verify --timeout 2m --certificate-identity "$wrong"', CAUGHT),
     ("chart-wrong-identity-any-failure-passes", "ci.yml",
      "          grep -q 'none of the expected identities matched'",
      "          true || grep -q 'none of the expected identities matched'", CAUGHT),
@@ -2074,7 +2305,7 @@ def verdict(directory, workflow, before, after):
             # same way, so it is mutated by the same corpus. Classes that read
             # the working tree rather than the copy are left out: a mutation
             # cannot reach them, so they would report tolerated for every case.
-            [sys.executable, str(SUITE), "WorkflowWiring", "SupplyChain", "RehearsalVerify"],
+            [sys.executable, str(SUITE), "WorkflowWiring", "SupplyChain", "RehearsalVerify", "ReleaseBounds"],
             capture_output=True,
             text=True,
             env={**os.environ, "MCPGW_WORKFLOWS_DIR": str(directory)},
@@ -2095,7 +2326,68 @@ def verdict(directory, workflow, before, after):
     return CAUGHT, output
 
 
-def main():
+def workers():
+    """The CPUs this process may run on (the runner's vCPUs), or the CPU count where affinity is unknown (macOS)."""
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:
+        return os.cpu_count() or 1
+
+
+def judged(cases, judge, n):
+    """(verdict, output) per case, in case order, from `n` workers. Each case runs on a copy of the workflows that
+    no other running case holds: `judge` writes its mutation into that copy and restores it before the copy is
+    handed back. A worker's exception reaches the caller, and the cases not yet started are dropped."""
+    with tempfile.TemporaryDirectory() as directory:
+        free = queue.Queue()
+        for i in range(n):
+            copy = pathlib.Path(directory, f"w{i}")
+            shutil.copytree(WORKFLOWS, copy)
+            free.put(copy)
+
+        def one(case):
+            _label, workflow, before, after, _expected = case
+            copy = free.get()
+            try:
+                return judge(copy, workflow, before, after)
+            finally:
+                free.put(copy)
+
+        pool = ThreadPoolExecutor(n)
+        try:
+            return list(pool.map(one, cases))
+        finally:
+            pool.shutdown(cancel_futures=True)
+
+
+def report(cases, results):
+    """Print one line per case, in case order, then the verdict; 1 when any case is stale or disagrees."""
+    failures = []
+    for (label, workflow, _before, _after, expected), (got, output) in zip(cases, results, strict=True):
+        if got is None:
+            failures.append(f"{label}: its anchor is no longer in {workflow}")
+            print(f"STALE {label}")
+            continue
+        if got != expected:
+            failures.append(f"{label}: expected {expected}, got {got}")
+            # The suite's own output is the only diagnostic there is:
+            # which assertion fired, or which exception replaced one.
+            print(f"FAIL {label}: {got}")
+            print("\n".join(f"    | {line}" for line in output.splitlines()))
+            continue
+        print(f"ok   {label}: {got}")
+    print()
+    if failures:
+        print(f"{len(failures)} of {len(cases)} mutation cases disagree with the suite:")
+        for line in failures:
+            print(" -", line)
+        return 1
+    print(f"{len(cases)} mutation cases agree with the suite")
+    return 0
+
+
+def main(n=None):
+    """`n` workers (for a local serial run, 1); by default one per CPU this process may use."""
     # The cases' anchors come from the span helpers, so a wrong helper aims every case
     # at the wrong text: its rows run first and stop the run.
     helper_failures = _self_test()
@@ -2104,32 +2396,9 @@ def main():
             print("SELF-TEST FAIL", line)
         print(f"\n{len(helper_failures)} span helper rows fail; no mutation case was run")
         return 1
-    failures = []
-    with tempfile.TemporaryDirectory() as directory:
-        copy = pathlib.Path(directory)
-        shutil.copytree(WORKFLOWS, copy, dirs_exist_ok=True)
-        for label, workflow, before, after, expected in CASES:
-            got, output = verdict(copy, workflow, before, after)
-            if got is None:
-                failures.append(f"{label}: its anchor is no longer in {workflow}")
-                print(f"STALE {label}")
-                continue
-            if got != expected:
-                failures.append(f"{label}: expected {expected}, got {got}")
-                # The suite's own output is the only diagnostic there is:
-                # which assertion fired, or which exception replaced one.
-                print(f"FAIL {label}: {got}")
-                print("\n".join(f"    | {line}" for line in output.splitlines()))
-                continue
-            print(f"ok   {label}: {got}")
-    print()
-    if failures:
-        print(f"{len(failures)} of {len(CASES)} mutation cases disagree with the suite:")
-        for line in failures:
-            print(" -", line)
-        return 1
-    print(f"{len(CASES)} mutation cases agree with the suite")
-    return 0
+    n = n or workers()
+    print(f"{len(CASES)} mutation cases on {n} workers, each with its own copy of the workflows", flush=True)
+    return report(CASES, judged(CASES, verdict, n))
 
 
 if __name__ == "__main__":

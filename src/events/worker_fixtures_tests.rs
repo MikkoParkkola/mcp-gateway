@@ -238,7 +238,7 @@ pub(super) fn config_default() -> crate::config::EventsConfig {
     crate::config::EventsConfig::default()
 }
 
-/// A source whose verdict admits the first `admits` asks and refuses (-32012)
+/// A source whose verdict admits the first `admits` asks and refuses (-32024)
 /// every later one: a reload landing between two asks.
 pub(super) struct Flipping {
     pub(super) admits: usize,

@@ -639,7 +639,7 @@ async fn an_unannounced_reload_is_applied_by_the_deferred_pass() {
     assert_eq!(routes(&registry), ["alpha.push", "beta.push"]);
 }
 
-/// A refresh of beta after the first pass answers `-32011` and leaves
+/// A refresh of beta after the first pass answers `-32023` and leaves
 /// beta's stored row as it was.
 #[tokio::test]
 async fn a_refresh_inside_the_grace_period_answers_not_found_and_keeps_the_row() {
@@ -669,7 +669,7 @@ async fn a_refresh_inside_the_grace_period_answers_not_found_and_keeps_the_row()
         .subscribe(&caller, Some(&params))
         .await
         .expect_err("beta is not offered");
-    assert_eq!(refused.code, -32011);
+    assert_eq!(refused.code, -32023);
     assert_eq!(
         std::fs::read(&row).ok(),
         before,

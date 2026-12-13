@@ -9,7 +9,11 @@ use super::*;
 #[test]
 fn a_flag_name_means_one_thing_on_every_leaf() {
     let observed = leaf_flags(&built());
-    let problems = flag_problems(&observed, RULED, EXCEPTIONS, DEFAULTS);
+    let ruled = [RULED, cap_remote::RULED].concat();
+    let exceptions = [EXCEPTIONS, cap_remote::EXCEPTIONS].concat();
+    let mut defaults = DEFAULTS.to_vec();
+    defaults.extend(cap_remote::defaults());
+    let problems = flag_problems(&observed, &ruled, &exceptions, &defaults);
     let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
     for row in &observed {
         *counts.entry(row.0.as_str()).or_default() += 1;
@@ -19,8 +23,8 @@ fn a_flag_name_means_one_thing_on_every_leaf() {
         .filter(|(_, n)| **n > 1)
         .map(|(f, _)| *f)
         .collect();
-    let mut keys: std::collections::BTreeSet<&str> = RULED.iter().map(|r| r.long).collect();
-    keys.extend(EXCEPTIONS.iter().map(|e| e.long));
+    let mut keys: std::collections::BTreeSet<&str> = ruled.iter().map(|r| r.long).collect();
+    keys.extend(exceptions.iter().map(|e| e.long));
     let observed_dump: Vec<String> = observed
         .iter()
         .filter(|r| shared.contains(r.0.as_str()))

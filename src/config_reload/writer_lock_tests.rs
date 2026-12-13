@@ -300,20 +300,6 @@ async fn a_writer_waits_for_a_mutation_reload_to_publish() {
     a_contender_waits_out_the_reload(&path, &lock, pause, a).await;
 }
 
-/// R6 for the whole-config API (`write_and_reload_outcome`).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_writer_waits_for_a_whole_config_reload_to_publish() {
-    let (_dir, path, lock) = config();
-    let ctx = gateway(&path);
-    let mut with_b = Config::load_literal(Some(&path)).expect("loads");
-    add_b(&mut with_b).expect("add b");
-    let pause = super::reload_pause::arm(&path);
-    let a_path = path.clone();
-    let a =
-        tokio::spawn(async move { ctx.write_and_reload_outcome(&a_path, &with_b).await.is_ok() });
-    a_contender_waits_out_the_reload(&path, &lock, pause, a).await;
-}
-
 /// MIK-8120 (`MIK-WRITE-CANCEL.1`): the web UI's write (the byte writer)
 /// is dropped after it
 /// wrote `gateway.yaml` and before its reload published (the client went

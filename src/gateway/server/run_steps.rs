@@ -41,10 +41,12 @@ impl Gateway {
                     .with_account_strategies(account_strategies)
                     .with_stop_deadline(self.backends.stop_deadline()),
             );
-            let cap_backend = Arc::new(
-                CapabilityBackend::new(&self.config.capabilities.name, executor)
-                    .with_revision_key(meta_mcp.record_key().config_revision_key()),
-            );
+            let mut cap_backend = CapabilityBackend::new(&self.config.capabilities.name, executor)
+                .with_revision_key(meta_mcp.record_key().config_revision_key());
+            if let Some(path) = self.config_path.as_ref().or(self.watched_config.as_ref()) {
+                cap_backend = cap_backend.with_config_path(path.clone());
+            }
+            let cap_backend = Arc::new(cap_backend);
             #[cfg(test)]
             cap_backend.scan_panics_after_first_dir.store(
                 self.test_seams

@@ -50,11 +50,16 @@ pub(super) fn start(
     // counters.json's Restart marker for this start goes to disk now, so a
     // crash before its periodic save cannot hide this run (best effort).
     counters.save_now(now);
-    start_history(data_dir, now, counters.store.restores(), shutdown)
+    let (health, saver) = start_history(data_dir, now, counters.store.restores(), shutdown);
+    // Only the serving start feeds the request path: the install is process
+    // wide and first-wins, so a test calling `start_history` must not take it.
+    file::install(Arc::clone(&health.history));
+    (health, saver)
 }
 
-/// Everything `start` does after the counters' marker: restore, the first
-/// save, and the periodic save behind the health floor's gate.
+/// Everything `start` does after the counters' marker except the request-path
+/// install: restore, the first save, and the periodic save behind the health
+/// floor's gate.
 pub(super) fn start_history(
     data_dir: &Path,
     now: u64,
@@ -90,7 +95,6 @@ pub(super) fn start_history(
     if let Some(path) = &path {
         file::save(&history, path, now, file::Wait::Block);
     }
-    file::install(Arc::clone(&history));
     let gate = Arc::new(HealthGate::default());
     let saver = spawn_periodic_save(
         "health save",

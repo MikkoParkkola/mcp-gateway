@@ -4,6 +4,8 @@
 
 use super::*;
 
+#[path = "guidelines_naming_cap_remote.rs"]
+mod cap_remote;
 #[path = "guidelines_naming_rows.rs"]
 mod rows;
 
@@ -260,6 +262,8 @@ const EXCEPTIONS: &[Exception] = &[
 ];
 const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("--ca-cert", "dashboard-link", None),
+    ("--ca-cert", "auth status", None),
+    ("--ca-cert", "login", None),
     ("--ca-cert", "events dead-letters", None),
     ("--ca-cert", "api", None),
     ("--ca-cert", "audit lookup-email", None),
@@ -287,6 +291,8 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("--capabilities", "cap search", Some("capabilities")),
     ("--capabilities", "cap registry-list", Some("capabilities")),
     ("--client-cert", "dashboard-link", None),
+    ("--client-cert", "auth status", None),
+    ("--client-cert", "login", None),
     ("--client-cert", "events dead-letters", None),
     ("--client-cert", "api", None),
     ("--client-cert", "audit lookup-email", None),
@@ -302,6 +308,8 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("--client-cert", "config show", None),
     ("--client-cert", "config reload", None),
     ("--client-key", "dashboard-link", None),
+    ("--client-key", "auth status", None),
+    ("--client-key", "login", None),
     ("--client-key", "events dead-letters", None),
     ("--client-key", "api", None),
     ("--client-key", "audit lookup-email", None),
@@ -373,6 +381,8 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("--format", "doctor", Some("table")),
     ("--gateway", "stats", None),
     ("--gateway", "dashboard-link", None),
+    ("--gateway", "auth status", None),
+    ("--gateway", "login", None),
     ("--gateway", "events dead-letters", None),
     ("--gateway", "api", None),
     ("--gateway", "audit lookup-email", None),
@@ -398,6 +408,7 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("--json", "hash-key", Some("false")),
     ("--json", "stats", Some("false")),
     ("--json", "dashboard-link", Some("false")),
+    ("--json", "auth status", Some("false")),
     ("--json", "skills list", Some("false")),
     ("--json", "skills search", Some("false")),
     ("--json", "skills show", Some("false")),

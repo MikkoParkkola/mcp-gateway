@@ -5,7 +5,7 @@
 
 Two checks, one rule: Cargo.toml's version is the only version.
 
-The sites: every machine-read line that carries the version (Cargo.lock's own package, server.json's three
+The sites: every machine-read line that carries the version (Cargo.lock's own package, server.json's four
 fields, both charts' appVersion, the values image tag, the two helm-golden image lines, npm/package.json).
 Each must equal Cargo.toml's version; a site file that is gone, or does not hold all its version lines, fails too, so a
 renamed chart cannot drop out quietly. A chart's own `version:` is not a site.
@@ -81,7 +81,7 @@ SITES = {
 }
 # How many version lines each site file holds; one unless listed. A field the reader no longer finds
 # (renamed, moved) then fails instead of leaving the other fields to pass for it.
-SITE_LINES = {"server.json": 3}
+SITE_LINES = {"server.json": 4}
 
 
 def site_findings(root, version):

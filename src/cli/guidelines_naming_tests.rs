@@ -90,6 +90,7 @@ fn leaf_flags(root: &clap::Command) -> Vec<(String, String, Signature, String, O
 }
 
 /// The ruled meaning and signature of a flag name used on two or more leaves.
+#[derive(Clone, Copy)]
 struct Ruled {
     long: &'static str,
     meaning: &'static str,
@@ -97,6 +98,7 @@ struct Ruled {
 }
 
 /// A leaf whose use of a shared flag means something else, until the ticket that ends it.
+#[derive(Clone, Copy)]
 struct Exception {
     long: &'static str,
     leaf: &'static str,
