@@ -75,7 +75,8 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Lock, ParseError> {
     let mut entries = BTreeMap::new();
     for (root, files) in raw.roots {
         for (path, entry) in files {
-            let hex_ok = entry.sha256.len() == 64 && entry.sha256.bytes().all(|b| b.is_ascii_hexdigit());
+            let hex_ok =
+                entry.sha256.len() == 64 && entry.sha256.bytes().all(|b| b.is_ascii_hexdigit());
             if !hex_ok {
                 return Err(ParseError(format!("{path}: sha256 is not 64 hex digits")));
             }
@@ -83,7 +84,13 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Lock, ParseError> {
                 return Err(ParseError(format!("{path}: empty name")));
             }
             let sha256 = entry.sha256.to_ascii_lowercase();
-            entries.insert((root.clone(), path), Entry { sha256, name: entry.name });
+            entries.insert(
+                (root.clone(), path),
+                Entry {
+                    sha256,
+                    name: entry.name,
+                },
+            );
         }
     }
     Ok(Lock { entries })

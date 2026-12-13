@@ -9,7 +9,9 @@ use super::lock_state::{LockMode, LockState};
 const HEX: &str = "3f1c0a9be1d2c3b4a5968778695a4b3c2d1e0f9a8b7c6d5e4f30211203948576";
 
 fn lock_text(root: &str, path: &str, name: &str) -> String {
-    format!("version: 1\nroots:\n  \"{root}\":\n    \"{path}\": {{sha256: \"{HEX}\", name: {name}}}\n")
+    format!(
+        "version: 1\nroots:\n  \"{root}\":\n    \"{path}\": {{sha256: \"{HEX}\", name: {name}}}\n"
+    )
 }
 
 fn good() -> super::lock::Lock {
@@ -41,14 +43,21 @@ fn a_v1_lock_resolves_entries_by_root_and_relative_path() {
 /// other deviation from the v1 shape.
 #[test]
 fn a_lock_entry_without_a_name_is_unparseable() {
-    assert!(parse(lock_text("/caps", "a.yaml", "a").as_bytes()).is_ok(), "control");
-    let no_name = format!("version: 1\nroots:\n  \"/caps\":\n    \"a.yaml\": {{sha256: \"{HEX}\"}}\n");
+    assert!(
+        parse(lock_text("/caps", "a.yaml", "a").as_bytes()).is_ok(),
+        "control"
+    );
+    let no_name =
+        format!("version: 1\nroots:\n  \"/caps\":\n    \"a.yaml\": {{sha256: \"{HEX}\"}}\n");
     assert!(parse(no_name.as_bytes()).is_err(), "no name");
     // A valid sibling beside the nameless entry does not save the document.
     let mixed = format!(
         "version: 1\nroots:\n  \"/caps\":\n    \"b.yaml\": {{sha256: \"{HEX}\", name: b}}\n    \"a.yaml\": {{sha256: \"{HEX}\"}}\n"
     );
-    assert!(parse(mixed.as_bytes()).is_err(), "nameless entry beside a valid one");
+    assert!(
+        parse(mixed.as_bytes()).is_err(),
+        "nameless entry beside a valid one"
+    );
     // The pre-name shape: a bare digest string.
     let bare = format!("version: 1\nroots:\n  \"/caps\":\n    \"a.yaml\": \"{HEX}\"\n");
     assert!(parse(bare.as_bytes()).is_err(), "bare digest");

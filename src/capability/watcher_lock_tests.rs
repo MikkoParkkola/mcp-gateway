@@ -8,9 +8,9 @@ use tokio::sync::broadcast;
 
 use super::*;
 use crate::capability::lock_place::lock_path;
-use crate::capability::lock_place_tests::{config_dir, lock_text};
 #[cfg(unix)]
 use crate::capability::lock_place_tests::project;
+use crate::capability::lock_place_tests::{config_dir, lock_text};
 use crate::capability::lock_state::LockMode;
 use crate::capability::{CapabilityBackend, CapabilityExecutor};
 

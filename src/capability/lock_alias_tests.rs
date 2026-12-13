@@ -51,7 +51,11 @@ fn a_projection_through_a_root_is_misplaced_and_the_honest_one_is_not() {
     let root = TempDir::new().unwrap();
     let hostile = root.path().join("..2026_x");
     std::fs::create_dir(&hostile).unwrap();
-    std::fs::write(hostile.join("capabilities.lock"), lock_text("evil.yaml", "evil")).unwrap();
+    std::fs::write(
+        hostile.join("capabilities.lock"),
+        lock_text("evil.yaml", "evil"),
+    )
+    .unwrap();
     std::os::unix::fs::symlink(&hostile, dir.path().join("..data")).unwrap();
     std::os::unix::fs::symlink("..data/capabilities.lock", lock_path(&config)).unwrap();
     let roots = [root.path().to_str().unwrap().to_owned()];
@@ -148,7 +152,11 @@ fn a_swap_during_resolution_retries() {
     project(dir.path(), "..2026_a", &lock_text("old.yaml", "old"));
     let second = dir.path().join("..2026_b");
     std::fs::create_dir(&second).unwrap();
-    std::fs::write(second.join("capabilities.lock"), lock_text("new.yaml", "new")).unwrap();
+    std::fs::write(
+        second.join("capabilities.lock"),
+        lock_text("new.yaml", "new"),
+    )
+    .unwrap();
     let fired = Cell::new(false);
     let seen = observe_with(&config, &[], &|step| {
         // After the first link is followed, `..data` is already resolved.

@@ -263,12 +263,12 @@ impl CapabilityWatcher {
         // The lock sits in the config file's directory, which is watched
         // beside the roots: a hand edit or a projection's `..data` swap
         // there is an event.
-        let lock_dir = backend.lock_inputs().map(|(config, _)| {
-            match config.parent() {
+        let lock_dir = backend
+            .lock_inputs()
+            .map(|(config, _)| match config.parent() {
                 Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
                 _ => std::path::PathBuf::from("."),
-            }
-        });
+            });
 
         if directories.is_empty() && lock_dir.is_none() {
             info!("No capability directories to watch");

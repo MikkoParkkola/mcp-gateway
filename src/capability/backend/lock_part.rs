@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use super::super::lock_place::{Observed, Unreadable, observe};
-use super::{CapabilityBackend, super::lock_state::LockMode};
+use super::{super::lock_state::LockMode, CapabilityBackend};
 
 impl CapabilityBackend {
     /// The config file this gateway was started with: the lock sits beside it.
