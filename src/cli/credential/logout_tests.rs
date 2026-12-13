@@ -17,7 +17,7 @@ use super::{
     write_secret,
 };
 use crate::fs_lock::ExclusiveFileLock;
-use crate::secret_store::{StoreError, StoreKind};
+use crate::secret_store::{SecretStore as _, StoreError, StoreKind};
 
 fn out(root: &Path, keychain: Option<Backend<'_>>) -> Result<Logged, CredentialError> {
     logout(root, keychain, NAME, soon())
@@ -105,7 +105,8 @@ fn an_absent_entry_does_not_stop_the_profile_going() {
     assert_eq!(read_profile(root.path(), NAME), Ok(None), "L5 files");
 
     let vault = TestVault::working();
-    write_profile(root.path(), NAME, &planted(StoreKind::Keychain, "p.gone")).unwrap();
+    let entry = login_as(root.path(), chain(&vault), NAME, b"k").unwrap().entry;
+    vault.delete(&entry).unwrap();
     let got = out(root.path(), Some(chain(&vault)));
     assert_eq!(got, Ok(Logged::Removed), "L5 keychain");
     assert_eq!(read_profile(root.path(), NAME), Ok(None), "L5 keychain");
@@ -166,16 +167,36 @@ fn the_lock_is_held_between_the_two_deletes() {
     login_files(root.path(), b"k").unwrap();
     let (path, _pin) = files::lock_path(root.path(), NAME).unwrap();
     let free = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let seen = free.clone();
+    let ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (seen, reached) = (free.clone(), ran.clone());
     let _hook = at_step(move |step| {
         if step == Step::EntryDeleted {
             let got = ExclusiveFileLock::try_acquire(&path);
             seen.store(got.is_ok(), std::sync::atomic::Ordering::SeqCst);
+            reached.store(true, std::sync::atomic::Ordering::SeqCst);
         }
         false
     });
     assert_eq!(out(root.path(), None), Ok(Logged::Removed), "L8b");
+    assert!(ran.load(std::sync::atomic::Ordering::SeqCst), "L8b: hook");
     assert!(!free.load(std::sync::atomic::Ordering::SeqCst), "L8b: lock free");
+    let (again, _pin) = files::lock_path(root.path(), NAME).unwrap();
+    assert!(ExclusiveFileLock::try_acquire(&again).is_ok(), "L8b: released");
+}
+
+/// L13: a profile copied from another root, naming that root's keychain
+/// entry, is refused: the original's key is never deleted.
+#[test]
+fn a_copied_profile_never_deletes_another_roots_key() {
+    let (original, copy) = (private_tempdir().unwrap(), private_tempdir().unwrap());
+    let vault = TestVault::working();
+    let theirs = login_as(original.path(), chain(&vault), NAME, b"theirs").unwrap();
+    login_as(copy.path(), chain(&vault), NAME, b"mine").unwrap();
+    write_profile(copy.path(), NAME, &theirs).unwrap();
+    let got = out(copy.path(), Some(chain(&vault)));
+    assert!(got.is_err(), "L13: {got:?}");
+    assert!(vault.names().contains(&theirs.entry), "L13: their key");
+    assert!(read_profile(copy.path(), NAME).unwrap().is_some(), "L13");
 }
 
 /// L8: two logouts racing one profile: one removes it, the other finds none.

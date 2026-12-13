@@ -38,7 +38,7 @@ pub(crate) fn logout_lines(
         Err(error) => {
             let unavailable = matches!(
                 error,
-                CredentialError::Store(StoreError::Unavailable(_) | StoreError::Busy)
+                CredentialError::Store(StoreError::Unavailable(_))
             );
             Err(CliError::new(
                 if unavailable {
@@ -47,7 +47,7 @@ pub(crate) fn logout_lines(
                     CliExit::LocalFailure
                 },
                 format!("The saved login could not be removed: {}.", reason(&error)),
-                "Nothing was lost; run logout again.",
+                "Run logout again to finish removing the saved login.",
             ))
         }
     }

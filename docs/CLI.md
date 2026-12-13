@@ -132,8 +132,8 @@ verdict's.
 
 `logout` takes no arguments. It removes the saved login (profile `default`) from this machine: the stored key first,
 then the profile that names it. It sends nothing to any gateway, so the key stays valid there until an admin revokes
-it, and it says so. With `MCP_GATEWAY_TOKEN` set to a non-blank value it also says that only the stored profile was
-touched; a blank value does not stop it. With no saved login it says so and exits 0. If it stops between the two
+it, and it says so. When it removes a login and `MCP_GATEWAY_TOKEN` holds a non-blank value, it also says that only the
+stored profile was touched; a blank value does not stop it. With no saved login it says so and exits 0. If it stops between the two
 removals, run it again to finish.
 
 ## Request bodies

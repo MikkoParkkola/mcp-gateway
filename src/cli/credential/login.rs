@@ -515,6 +515,17 @@ pub(crate) fn sweep(
     Ok(outcomes)
 }
 
+/// `entry` is in this root's keychain namespace for profile `name`; a root
+/// copied from another refuses (its store id names the original), so a copied
+/// profile never reaches the original's entries.
+pub(super) fn owns_keychain_entry(
+    root: &Path,
+    name: &str,
+    entry: &str,
+) -> Result<bool, CredentialError> {
+    ours_on_keychain(root, name, entry)
+}
+
 /// `entry` is `<id>.<name>.<r>` for this root's store id and exactly 32
 /// lowercase hex characters of `<r>`, so profile `a` never claims an entry of
 /// profile `a.b`.

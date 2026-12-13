@@ -10,7 +10,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use super::login::{Step, intent_kind, reached, recover, take};
+use super::login::{Step, intent_kind, owns_keychain_entry, reached, recover, take};
 use super::{Backend, CredentialError, delete_secret, files, read_profile};
 use crate::secret_store::{StoreError, StoreKind};
 
@@ -19,7 +19,8 @@ use crate::secret_store::{StoreError, StoreKind};
 pub(crate) enum Logged {
     /// The profile was there and is gone, with its entry.
     Removed,
-    /// No such profile: nothing was changed.
+    /// No profile was there to remove (a leftover login may still have been
+    /// reconciled first).
     NoProfile,
 }
 
@@ -35,8 +36,16 @@ pub(crate) fn logout(
     deadline: Instant,
 ) -> Result<Logged, CredentialError> {
     files::check_name(name)?;
-    // Nothing stored: say so without making a lock folder.
-    if read_profile(root, name)?.is_none() && files::read_intent(root, name)?.is_none() {
+    // Nothing stored: say so without making a lock folder. The intent is read
+    // first, so a login that publishes its profile during this check still
+    // shows up here and takes the locked path.
+    if files::read_intent(root, name)?.is_none() && read_profile(root, name)?.is_none() {
+        // An earlier logout may have unlinked the profile and died before its
+        // folder sync; the sync is done here without unlinking anything.
+        match files::sync_profiles(root, name) {
+            Err(CredentialError::Missing) => {}
+            synced => synced?,
+        }
         return Ok(Logged::NoProfile);
     }
     let (lock_path, _pin) = files::lock_path(root, name)?;
@@ -64,6 +73,11 @@ pub(crate) fn logout(
         files::delete_profile(root, name)?;
         return Ok(Logged::NoProfile);
     };
+    if kind == StoreKind::Keychain && !owns_keychain_entry(root, name, &profile.entry)? {
+        return Err(CredentialError::Refused(
+            "the saved key is not in this root's keychain namespace",
+        ));
+    }
     delete_secret(backend, &profile.entry)?;
     reached(Step::EntryDeleted)?;
     files::delete_profile(root, name)?;
