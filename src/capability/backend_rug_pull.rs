@@ -4,8 +4,8 @@
 
 use tracing::warn;
 
-use super::lock::Lock;
-use super::verify::{Verdict, judge};
+use super::super::lock::Lock;
+use super::super::verify::{Verdict, judge};
 use super::{CapabilityBackend, RugPullReason, RugPullRecord, compute_capability_hash};
 
 impl CapabilityBackend {
