@@ -58,6 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **MCP clients can complete `server/discover`.** Discovery responses now carry
+  the required cache hints, with a zero TTL so clients do not cache them.
+
 - **OAuth discovery finds servers that publish path-aware metadata, such as
   Google's hosted Workspace MCP servers.** The gateway read protected-resource
   metadata only at the origin, got a 404 from servers that publish it at
