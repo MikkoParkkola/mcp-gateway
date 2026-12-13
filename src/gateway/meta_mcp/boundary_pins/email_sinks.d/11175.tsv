@@ -1,0 +1,17 @@
+src/config/features/key_server.rs	KeyServerConfig::validate_email_trust	read	2	operator-written email and domain rules in the config, checked at load and reload; not a verified identity's email
+src/control_plane/role_mapping.rs	ControlPlaneRoleRule::judge	read	4	compares the verifier's trusted address with a role rule's email or domain; no log or export
+src/identity_propagation/mod.rs	SignedAssertionStrategy::mint	read	2	the trusted address, and whether there is one, copied into the signed backend assertion; propagation only, never an audit or tracing record
+src/identity_propagation/token_exchange.rs	asserted_facts	macro	1	the trusted address joins the facts the exchange cache key hashes; never logged or written out
+src/identity_propagation/token_exchange.rs	asserted_facts	read	1	reads the trusted address only to hash it into the exchange cache key
+src/key_server/email_trust.rs	EmailClaims::trusted	read	1	the email-trust rule judging a verified token's email claim; no log or export
+src/key_server/oidc.rs	identity_from_claims	read	2	the verifier's claims step: keeps a verified or trusted address on the identity and judges the domain allowlist
+src/key_server/oidc/verified.rs	VerifiedIdentity::trusted_domain	read	1	the accessor deriving the trusted address's domain
+src/key_server/policy.rs	judge	read	4	compares the verifier's trusted address with a policy rule's email or domain; no log field
+src/config/features/key_server.rs	KeyServerConfig::validate_email_trust	body	a909c7e961cfd347d4ab0fad62f66877a23fe1c12cc85923e8deeec38329528b	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
+src/control_plane/role_mapping.rs	ControlPlaneRoleRule::judge	body	129a67b3fcf8a10743361e0de9583e65d9701a6598eec014c638e6eee77561b0	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
+src/identity_propagation/mod.rs	SignedAssertionStrategy::mint	body	6583ce809791734423c9371db5f2a0fed5e3ab4ce2ce2427159ba8d4d5e7488d	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
+src/identity_propagation/token_exchange.rs	asserted_facts	body	15a87833f4de2911faf36b9e89065027730ffb48518feb4502dc59fd13b9e581	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
+src/key_server/email_trust.rs	EmailClaims::trusted	body	b0b7d419b7aa19ec0ca6dbd4f15b49ae9ea28e2be150edecbdee1141e1bb7861	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
+src/key_server/oidc.rs	identity_from_claims	body	470396ebbb8100fb9ac1e7e97fe2b1106abb464861dda3175ebc7a8d859107f0	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
+src/key_server/oidc/verified.rs	VerifiedIdentity::trusted_domain	body	0f5dfd42ba1f891b66608d5bd7d6a74e6f893052979fd0d1ded6fb5cd00779d1	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
+src/key_server/policy.rs	judge	body	4734e4122f4ecb08b2845e06aabe824228e64e853e0aed4fa7e5bfe0c6ad3056	the reviewed body of the reader in the read row above; an edit to it is a reviewed change

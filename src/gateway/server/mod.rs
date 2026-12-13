@@ -25,6 +25,9 @@ mod control_plane_store;
 mod cost_estimate_restart_tests;
 #[cfg(tp4)]
 #[cfg(all(test, feature = "cost-governance"))]
+mod cost_legacy_carry_tests;
+#[cfg(tp4)]
+#[cfg(all(test, feature = "cost-governance"))]
 mod cost_restart_tests;
 #[cfg(tp4)]
 #[cfg(all(test, feature = "cost-governance"))]

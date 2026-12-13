@@ -589,15 +589,18 @@ IdP could satisfy a rule written for the first.
   the token as having no email. Microsoft Entra ID omits the claim by default, so Entra users lose
   email and domain matches: move them to issuer-only rules (the issuer pins the tenant) or group
   rules before upgrading, or they get 403 at token exchange. Okta and Auth0 send it when the
-  `email` scope is granted; Keycloak only with the client's `email verified` mapper on.
-- **Matching is ASCII case-insensitive and `domain` is exact.** `Alice@Corp.COM` matches
-  `alice@corp.com` and `corp.com`. `domain: corp.com` does not match `eu.corp.com`; give each
+  `email` scope is granted; Keycloak only with the client's `email verified` mapper on. The
+  provider must also be trusted for email: `email_trusted: true` on its `key_server.oidc` entry,
+  or Google through `hd` (see the email-trust item, GHSA-v6p4-fhpp-5mpc).
+- **Domains match ASCII case-insensitively and `domain` is exact.** `alice@Corp.COM` matches
+  `alice@corp.com` and `corp.com`; the part before `@` compares exactly, so `Alice@corp.com` does
+  not match `alice@corp.com`. `domain: corp.com` does not match `eu.corp.com`; give each
   subdomain its own rule. An address without exactly one `@` has no domain.
 - **`DELETE /auth/tokens` requires `issuer`** as well as `subject`, and returns 400 without it.
   The per-identity token cap also counts `(issuer, subject)`, so the same `sub` at two IdPs no
   longer shares a cap or a revocation. The token store is in memory, so the upgrade restart drops
   every issued key-server token; clients exchange again.
-- **Control-plane role mapping** gets the same verified-email and case-insensitive matching with
+- **Control-plane role mapping** gets the same verified-email and domain matching with
   no config change, except a `role: admin` rule whose only condition is `domain`, which item 51
   refuses.
 - **Identity propagation** stops carrying an unverified email: the gateway-signed assertion's
@@ -4926,7 +4929,7 @@ mounted. Derived items work out their value when unset. Removed items are refuse
 | `/ui/api/markers` | hidden | admin only; restarts, upgrades, reloads, pauses and switch-offs for the charts |  |
 | `/ui/api/metrics/series` | hidden | admin only; windowed call counters for the charts (ADR-017) |  |
 | `/ui/api/policies` | hidden | admin only; the Policies screen's read model: the tool policy (switches, the built-in denies and each entry, with each deny's coverage by the allow entries) and the finding rules (each as written, its editability, whether the firewall-on load refuses it, the earlier rules that shadow it per scan type, and where a scoped rule applies differently), the six scan types the screen offers (each with its side and preconditions, and whether it is produced), the guards (each with its running state, its rule-proof cases and its rule-decidable findings, and the cross-tenant read verdict), the credentials pair (the redaction switch and the pinned `warn` rule with the earlier rules that shadow it fully or partly), the relay settings (with what the action does and the gate's inferred classes) and the four tool limits with where each is edited; every setting carries the file's value and the enforced value, which differ until a restart for a restart-only field; `finding_rules`, `scan_types`, `guards`, `credentials` and `relay` are `null` in a build without the firewall and `finding_rules` is `[]` when it has no rule; `request_checks` serves the two request checks (input sanitizing and SSRF protection) as in force, in every build; each setting also carries `read_only`, true unless the settings save lists its path, and under the hardened posture SSRF protection carries `forced_by: security.posture` and reads as read-only, since the posture holds it on; the tool policy's `enabled`, `default_action` and `use_default_deny` are setting objects with their paths, and the relay section has no section-wide `read_only`; read-only; admin only means gateway admin credentials (an admin API key, an admin bearer or a dashboard session), not an OIDC control-plane Admin role |  |
-| `/ui/api/previews` | hidden | admin only; describe-then-confirm start-once preview of a server before it is added, nothing persisted; the describe answer's `preview` carries `sandbox_plan` (`{"status":"planned","network":{"run":"none"}}` for a command whose host check passed, null for a url), a plan and not an applied claim: only the confirmed 200's `preview.isolation` is applied (upgrading.d/5804.md) |  |
+| `/ui/api/previews` | hidden | admin only; describe-then-confirm start-once preview of a server before it is added, nothing persisted; command servers preview inside the sandbox; the describe answer's `preview` carries `sandbox_plan` (`{"status":"planned","network":{"run":"none"}}` for a command whose host check passed, null for a url), a plan and not an applied claim: only the confirmed 200's `preview.isolation` is applied (upgrading.d/5804.md) |  |
 | `/ui/api/refusals` | hidden | admin-only read of what the gateway refused to apply and how to fix it; documented as the bundled UI's private API, not an integration surface |  |
 | `/ui/api/settings` | hidden | admin only; writes gateway.yaml through the audited writer and reloads; a secret goes to the secret store; on write routes, 4xx means nothing was attempted and 5xx means the outcome is not confirmed |  |
 | `/ui/api/settings/diff` | hidden | admin only; reads gateway.yaml and returns the masked change, writes nothing |  |

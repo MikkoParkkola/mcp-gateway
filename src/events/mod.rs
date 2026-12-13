@@ -521,3 +521,6 @@ mod listener_scan_tests;
 #[cfg(test)]
 #[path = "sources_tests.rs"]
 mod sources_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+mod stored_identity_trust_tests;

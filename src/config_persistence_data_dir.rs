@@ -18,6 +18,15 @@ pub fn gateway_data_dir() -> PathBuf {
     ))
 }
 
+/// The directory 3.x kept its state in: `.mcp-gateway` under home (or the
+/// working directory without one), whatever the override says. The same as
+/// [`gateway_data_dir`] whenever the override is unset.
+#[must_use]
+#[cfg(feature = "cost-governance")]
+pub(crate) fn legacy_data_dir() -> PathBuf {
+    absolutize(resolve_gateway_data_dir(None, crate::home_dir::home_dir()))
+}
+
 /// The operator's data-dir override. `var_os`: a directory that is not UTF-8 is
 /// still the operator's; `var` would drop it for the default under home.
 #[cfg(not(test))]

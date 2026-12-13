@@ -19,8 +19,9 @@ mod linux;
 mod proxy;
 #[cfg(target_os = "linux")]
 use linux as os;
-/// The web UI route rows' cold npx start (test builds only; no release item).
-#[cfg(all(test, target_os = "linux"))]
+/// The web UI route rows' cold npx start (test builds with the web UI only;
+/// no release item).
+#[cfg(all(test, target_os = "linux", feature = "webui"))]
 pub(crate) use linux::route_seam_tests as cold_npx;
 
 /// Every other OS: no sandbox in this release, so every command preview is
@@ -129,8 +130,9 @@ impl Isolation {
 /// Why a command preview cannot run on this host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    /// Ubuntu 23.10 and later restrict unprivileged user namespaces through
-    /// `AppArmor` until a profile allows them for this binary.
+    /// Ubuntu 24.04 and later restrict unprivileged user namespaces through
+    /// `AppArmor` until a profile allows them for this binary (23.10 brought
+    /// the restriction in, off by default). Detected by its sysctl, not by version.
     AppArmorRestricted,
     /// `user.max_user_namespaces = 0` (STIG-hardened RHEL and the like).
     UserNamespacesDisabled,
