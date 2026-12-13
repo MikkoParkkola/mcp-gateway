@@ -103,7 +103,10 @@ fn observe_through(config: &Path, roots: &[String], hook: &dyn Fn(usize)) -> Obs
             continue;
         };
         let lock = dir.join(LOCK_NAME);
-        match read(&dir, &bounds, hook) {
+        // The reader's root is the directory as configured, not its real path:
+        // it counts a link target under either spelling as inside (on macOS
+        // `/var` is `/private/var`), and resolves the root afresh each attempt.
+        match read(parent, &bounds, hook) {
             Ok(located) => return judge(config, &dir, &roots, &located),
             Err(Why::OutsideRoot) => return Observed::Misplaced(Misplaced::OutsideDir),
             Err(Why::NotRegular) => return Observed::Unreadable(Unreadable::NotRegular),

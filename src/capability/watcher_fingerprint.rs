@@ -137,15 +137,28 @@ pub(super) fn relevant(lock_dir: Option<&Path>, roots: &[String], path: &Path) -
         .extension()
         .is_some_and(|ext| ext == "yaml" || ext == "yml");
     let neighbour = lock_dir.is_some_and(|dir| {
-        path.parent() == Some(dir) && !roots.iter().any(|root| Path::new(root) == dir)
+        path.parent().is_some_and(|parent| same_dir(parent, dir))
+            && !roots.iter().any(|root| same_dir(Path::new(root), dir))
     });
     yaml && !neighbour
+}
+
+/// Whether two paths name one directory. A file event arrives under the
+/// directory's real path (macOS reports `/private/var` for `/var`), while the
+/// watch was registered under the configured spelling, so the two are compared
+/// by what they resolve to when they differ.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    a == b
+        || matches!(
+            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (Ok(real_a), Ok(real_b)) if real_a == real_b
+        )
 }
 
 /// Whether `path` is the lock, or a projection's generation link (`..data`,
 /// its temporary, a `..2026_x` directory), directly in `dir`.
 pub(super) fn is_lock_path(dir: &Path, path: &Path) -> bool {
-    path.parent() == Some(dir)
+    path.parent().is_some_and(|parent| same_dir(parent, dir))
         && path
             .file_name()
             .and_then(|name| name.to_str())

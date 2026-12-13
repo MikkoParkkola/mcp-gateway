@@ -143,6 +143,26 @@ fn only_lock_and_capability_events_are_relevant() {
     assert!(fingerprint::relevant(Some(dir), &same, &at("a.yaml")));
 }
 
+/// The event filter, two spellings: the watch is registered under the
+/// configured directory, and the event names the same directory by its real
+/// path (macOS reports `/private/var` for `/var`).
+#[cfg(unix)]
+#[test]
+fn an_event_under_the_real_path_is_relevant() {
+    let real = TempDir::new().unwrap();
+    let holder = TempDir::new().unwrap();
+    let via = holder.path().join("via");
+    std::os::unix::fs::symlink(real.path(), &via).unwrap();
+    let roots: [String; 0] = [];
+    let lock = real.path().join("capabilities.lock");
+    assert!(fingerprint::relevant(Some(&via), &roots, &lock));
+    assert!(!fingerprint::relevant(
+        Some(&via),
+        &roots,
+        &real.path().join("gateway.yaml")
+    ));
+}
+
 /// N2: nothing changed, nothing moves.
 #[test]
 fn an_unchanged_lock_leaves_the_fingerprint_equal() {

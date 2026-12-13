@@ -181,6 +181,24 @@ fn a_config_named_like_the_lock_is_misplaced() {
     );
 }
 
+/// T39, two spellings: the config directory is configured through a link (as
+/// macOS spells `/private/var` as `/var`), and the lock links to the config by
+/// that configured spelling. It is still the config.
+#[cfg(unix)]
+#[test]
+fn a_lock_linked_to_the_config_by_its_configured_spelling_is_misplaced() {
+    let (dir, _config) = config_dir();
+    let holder = TempDir::new().unwrap();
+    let via = holder.path().join("via");
+    std::os::unix::fs::symlink(dir.path(), &via).unwrap();
+    let config = via.join("gateway.yaml");
+    std::os::unix::fs::symlink(&config, via.join("capabilities.lock")).unwrap();
+    assert_eq!(
+        observe(&config, &[]),
+        Observed::Misplaced(Misplaced::AliasesConfig)
+    );
+}
+
 /// T39b, Windows: with no file identity there, the name is the only alias
 /// guard. A config reached through a `.` step and in another case is still the
 /// lock.
