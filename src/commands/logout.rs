@@ -72,14 +72,20 @@ pub(crate) fn run_logout_command() -> ExitCode {
         Some(root) => logout_lines(&root, keychain, env_token_selected(env.as_deref())),
         None => Ok(vec![NO_STORED_PROFILE]),
     };
+    // An error text may name a path; the token is never printed, even there.
+    let secrets: Vec<&str> = env
+        .as_deref()
+        .filter(|token| env_token_selected(Some(token)))
+        .into_iter()
+        .collect();
     let outcome = match lines {
         Ok(lines) => {
             let stdout = lines.iter().map(|line| format!("{line}\n")).collect::<String>();
-            CliOutcome::success(stdout.into_bytes(), "", false, &[], StdoutRule::RefuseToken)
+            CliOutcome::success(stdout.into_bytes(), "", false, &secrets, StdoutRule::RefuseToken)
         }
-        Err(error) => error.outcome(false, &[]),
+        Err(error) => error.outcome(false, &secrets),
     };
-    emit(&outcome, false, &[])
+    emit(&outcome, false, &secrets)
 }
 
 #[cfg(tp2)]
