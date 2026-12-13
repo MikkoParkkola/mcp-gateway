@@ -116,7 +116,7 @@ pub(crate) fn credential_for(origin: &str) -> Result<Option<String>, CliError> {
 }
 
 /// Why the store failed, in words; never a key.
-fn reason(error: &CredentialError) -> String {
+pub(crate) fn reason(error: &CredentialError) -> String {
     match error {
         CredentialError::Missing => "its key is missing".to_owned(),
         CredentialError::Store(error) => error.reason(),
