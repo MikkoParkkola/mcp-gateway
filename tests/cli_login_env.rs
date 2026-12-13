@@ -63,22 +63,17 @@ fn login(base: &str, env: &str) -> (Option<i32>, String) {
         .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")
         .expect("home");
+    // The key is read from a redirected file, as a user would redirect it: `output()` then runs the binary to its
+    // end with no child handle to manage.
+    let key_file = home.path().join("key.txt");
+    std::fs::write(&key_file, format!("{KEY}\n")).expect("write key");
     let mut command = gateway_bin::command(home.path(), gateway_bin::Inherit::Nothing);
     command
         .envs(gateway_bin::checked_env([("MCP_GATEWAY_TOKEN", env)]))
         .env("MCP_GATEWAY_CONFIG_DIR", home.path())
         .args(["--log-level", "off", "login", "--with-token", "--url", base])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let mut child = command.spawn().expect("start mcp-gateway"); // spawn-check: wait_with_output below returns when the login exits
-    child
-        .stdin
-        .take()
-        .expect("stdin")
-        .write_all(format!("{KEY}\n").as_bytes())
-        .expect("write key");
-    let out = child.wait_with_output().expect("output");
+        .stdin(std::fs::File::open(&key_file).expect("open key"));
+    let out = command.output().expect("run mcp-gateway");
     (
         out.status.code(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
