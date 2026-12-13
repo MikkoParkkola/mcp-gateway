@@ -121,6 +121,10 @@ enum KeyCheck<'a> {
     ThisRequest { name: &'a str, principal: &'a str },
 }
 
+#[path = "services_held.rs"]
+mod held;
+use held::Held;
+
 /// Whether the secret fingerprinted `tag` still authenticates as key `k`:
 /// it is the key's current digest, or its previous one before the grace ends
 /// (ADR-022). A rotation that drops the old secret at once leaves no digest
@@ -356,7 +360,7 @@ impl Services {
             LiveBinding::StaticBearer => credentials
                 .bearer_principal
                 .as_deref()
-                .is_some_and(|live| sub.credential_principal.as_deref() == Some(live)),
+                .is_some_and(|live| credential_principal == Some(live)),
             LiveBinding::StaticBearerSha256 { bearer_sha256 } => {
                 use subtle::ConstantTimeEq as _;
                 credentials
