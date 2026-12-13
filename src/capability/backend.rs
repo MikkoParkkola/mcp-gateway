@@ -41,6 +41,7 @@ mod definition_access;
 mod handoff;
 mod indexed;
 mod initial_scan;
+mod lock_part;
 mod path_selector;
 mod revision_part;
 
@@ -107,6 +108,13 @@ pub struct CapabilityBackend {
     /// that is not the HTTP or stdio startup catalogue: the load still runs,
     /// and the source map then has a path and no digest.
     revision_key: Option<[u8; 32]>,
+    /// The config file the gateway started with; the lock sits beside it.
+    config_path: Option<std::path::PathBuf>,
+    /// The lock in force (last good) and what the disk holds now.
+    lock: RwLock<super::lock_state::LockState>,
+    /// One lock refresh at a time: a read taken earlier never lands over one
+    /// taken later.
+    lock_refresh: tokio::sync::Mutex<()>,
     /// The catalogue operation now recording unreadable paths. Not what a
     /// snapshot reads: that reads the set stored on the catalogue.
     recording: parking_lot::Mutex<OperationUnread>,
@@ -205,6 +213,9 @@ impl CapabilityBackend {
             multi_user: std::sync::atomic::AtomicBool::new(false),
             initial_scan,
             revision_key: None,
+            config_path: None,
+            lock: RwLock::new(super::lock_state::LockState::default()),
+            lock_refresh: tokio::sync::Mutex::new(()),
             recording: parking_lot::Mutex::new(unread),
             handoff,
             operation: tokio::sync::Mutex::new(()),

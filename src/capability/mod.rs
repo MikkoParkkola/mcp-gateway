@@ -61,6 +61,21 @@ mod linear_get_issue_tests;
 #[cfg(test)]
 mod linear_write_tests;
 mod loader;
+mod lock;
+#[cfg(tp1)]
+#[cfg(test)]
+mod lock_alias_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod lock_backend_tests;
+mod lock_place;
+#[cfg(tp1)]
+#[cfg(test)]
+mod lock_place_tests;
+mod lock_state;
+#[cfg(tp1)]
+#[cfg(test)]
+mod lock_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod maps_attribution_tests;
