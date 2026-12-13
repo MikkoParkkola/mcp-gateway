@@ -38,7 +38,10 @@ async fn a_stripped_and_edited_listed_file_is_refused() {
 
     // A fresh backend over the same files refuses it at startup too.
     let fresh = fx.backend();
-    fresh.load_from_directory_reporting(&fx.root(0)).await.unwrap();
+    fresh
+        .load_from_directory_reporting(&fx.root(0))
+        .await
+        .unwrap();
     assert!(names(&fresh).is_empty());
 }
 
@@ -165,7 +168,10 @@ async fn an_existing_lock_is_never_rewritten() {
     let lock_path = fx.cfg.path().join("capabilities.lock");
     let before = std::fs::read(&lock_path).unwrap();
     let backend = fx.backend();
-    backend.load_from_directory_reporting(&fx.root(0)).await.unwrap();
+    backend
+        .load_from_directory_reporting(&fx.root(0))
+        .await
+        .unwrap();
     fx.write(0, "a.yaml", &cap_yaml("foo", "edited"));
     backend.detect_rug_pulls().await;
     backend.reload().await.unwrap();
@@ -181,7 +187,11 @@ async fn an_anchor_on_the_pin_line_cannot_hide_an_edit() {
     let approved = format!("sha256: &d \"approved text\"\n{body}");
     fx.write(0, "a.yaml", &approved);
     fx.lock(&[(0, "a.yaml", &approved, "foo")]);
-    fx.write(0, "a.yaml", &format!("sha256: &d \"poisoned text\"\n{body}"));
+    fx.write(
+        0,
+        "a.yaml",
+        &format!("sha256: &d \"poisoned text\"\n{body}"),
+    );
     let backend = fx.backend();
     backend.reload().await.unwrap();
     assert!(names(&backend).is_empty());

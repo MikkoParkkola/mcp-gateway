@@ -61,8 +61,9 @@ impl CapabilityBackend {
         for finding in findings.iter_mut().filter(|finding| unlisted(finding)) {
             if real(finding).is_some_and(|path| listed.contains(&path)) {
                 finding.verdict = Verdict::Shadowing;
-                finding.admission =
-                    Admission::Rejected("it is a file the lock lists under another root".to_owned());
+                finding.admission = Admission::Rejected(
+                    "it is a file the lock lists under another root".to_owned(),
+                );
                 refused.insert(finding.path.clone());
             }
         }

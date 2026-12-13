@@ -3,11 +3,11 @@
 //! `judge` on bytes in hand: no file is read, so the digest and the parse can
 //! only be of one buffer. Rows J1 to J7.
 
+use super::Integrity;
 use super::lock::{Lock, parse};
 use super::parser::parses_on_this_thread;
 use super::verify::{Admission, Verdict, judge};
 use super::verify_fixture::{cap_yaml, with_pin};
-use super::Integrity;
 
 /// A lock listing `rel` under `/r` with the digest of `approved`.
 fn lock_of(rel: &str, approved: &[u8], name: &str) -> Lock {
@@ -25,7 +25,13 @@ fn a_listed_mismatch_never_reaches_the_parser() {
     let approved = cap_yaml("foo", "approved");
     let lock = lock_of("a.yaml", approved.as_bytes(), "foo");
     let before = parses_on_this_thread();
-    let judged = judge(&lock, "/r", "a.yaml", "/r/a.yaml", cap_yaml("foo", "edited").as_bytes());
+    let judged = judge(
+        &lock,
+        "/r",
+        "a.yaml",
+        "/r/a.yaml",
+        cap_yaml("foo", "edited").as_bytes(),
+    );
     assert_eq!(parses_on_this_thread(), before, "the parser was not called");
     assert!(judged.definition.is_none());
     let finding = judged.finding.expect("a finding");
@@ -53,7 +59,9 @@ fn listed_bytes_that_are_not_text_are_judged_by_digest() {
     let lock = lock_of("a.yaml", approved, "foo");
     let changed = judge(&lock, "/r", "a.yaml", "/r/a.yaml", b"\xff\xfd other bytes");
     assert_eq!(changed.finding.unwrap().verdict, Verdict::Mismatch);
-    let same = judge(&lock, "/r", "a.yaml", "/r/a.yaml", approved).finding.unwrap();
+    let same = judge(&lock, "/r", "a.yaml", "/r/a.yaml", approved)
+        .finding
+        .unwrap();
     assert_eq!(same.verdict, Verdict::Approved);
     assert!(matches!(same.admission, Admission::Rejected(_)));
 }
@@ -94,6 +102,12 @@ fn a_rejected_approval_does_not_reserve_its_parsed_name() {
     assert_eq!(finding.verdict, Verdict::Approved);
     assert!(matches!(finding.admission, Admission::Rejected(_)));
     assert!(approved.definition.is_none());
-    let other = judge(&lock, "/r", "c.yaml", "/r/c.yaml", cap_yaml("bad_name", "x").as_bytes());
+    let other = judge(
+        &lock,
+        "/r",
+        "c.yaml",
+        "/r/c.yaml",
+        cap_yaml("bad_name", "x").as_bytes(),
+    );
     assert_eq!(other.finding.unwrap().verdict, Verdict::Unapproved);
 }

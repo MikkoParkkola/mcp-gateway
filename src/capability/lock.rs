@@ -110,6 +110,9 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Lock, ParseError> {
             );
         }
     }
-    let names = entries.values().map(|entry: &Entry| entry.name.clone()).collect();
+    let names = entries
+        .values()
+        .map(|entry: &Entry| entry.name.clone())
+        .collect();
     Ok(Lock { entries, names })
 }

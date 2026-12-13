@@ -23,7 +23,10 @@ async fn no_lock_keeps_the_in_file_check_and_writes_nothing() {
     fx.write(
         0,
         "pinned.yaml",
-        &with_pin(&pinned, &crate::capability::compute_capability_hash(&pinned)),
+        &with_pin(
+            &pinned,
+            &crate::capability::compute_capability_hash(&pinned),
+        ),
     );
     fx.write(0, "plain.yaml", &cap_yaml("plain", "u"));
     fx.write(
@@ -33,7 +36,11 @@ async fn no_lock_keeps_the_in_file_check_and_writes_nothing() {
     );
     let backend = fx.backend();
     backend.reload().await.unwrap();
-    assert_eq!(names(&backend), ["pinned", "plain"], "a wrong pin is refused");
+    assert_eq!(
+        names(&backend),
+        ["pinned", "plain"],
+        "a wrong pin is refused"
+    );
     assert_eq!(
         served(&backend, "pinned").unwrap().providers.integrity(),
         Integrity::Verified
@@ -56,7 +63,10 @@ async fn the_startup_scan_records_a_change_made_while_down() {
     fx.lock(&[(0, "a.yaml", &approved, "foo")]);
     fx.write(0, "a.yaml", &cap_yaml("foo", "edited while down"));
     let backend = fx.backend();
-    backend.load_from_directory_reporting(&fx.root(0)).await.unwrap();
+    backend
+        .load_from_directory_reporting(&fx.root(0))
+        .await
+        .unwrap();
     backend.detect_rug_pulls().await;
     let records = backend.rug_pull_records();
     assert_eq!(records.len(), 1);
@@ -139,7 +149,11 @@ async fn an_empty_declared_name_falls_back_to_the_stem() {
     let backend = fx.backend();
     backend.reload().await.unwrap();
     let listed = backend.lock_findings();
-    let by_root = |root: String| listed.iter().find(|f| f.root == root && f.relative == "foo.yaml");
+    let by_root = |root: String| {
+        listed
+            .iter()
+            .find(|f| f.root == root && f.relative == "foo.yaml")
+    };
     assert_eq!(
         by_root(fx.root(0)).map(|f| f.verdict),
         Some(Verdict::Shadowing)

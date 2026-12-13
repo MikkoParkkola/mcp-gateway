@@ -34,7 +34,10 @@ async fn a_new_file_is_served_unpinned_until_approved() {
     assert_eq!(found.verdict, Verdict::Unapproved);
     assert_eq!(found.admission, Admission::Admitted);
 
-    fx.lock(&[(0, "old.yaml", &old, "old"), (0, "fresh.yaml", &fresh, "fresh")]);
+    fx.lock(&[
+        (0, "old.yaml", &old, "old"),
+        (0, "fresh.yaml", &fresh, "fresh"),
+    ]);
     backend.reload().await.unwrap();
     let cap = served(&backend, "fresh").unwrap();
     assert!(matches!(executor.process_gate(&cap), Some(Ok(()))));
@@ -53,7 +56,10 @@ async fn an_approved_file_passes_the_process_gate_whatever_its_pin() {
     let stale = with_pin(&cli_yaml("stale"), &"0".repeat(64));
     fx.write(0, "plain.yaml", &plain);
     fx.write(0, "stale.yaml", &stale);
-    fx.lock(&[(0, "plain.yaml", &plain, "plain"), (0, "stale.yaml", &stale, "stale")]);
+    fx.lock(&[
+        (0, "plain.yaml", &plain, "plain"),
+        (0, "stale.yaml", &stale, "stale"),
+    ]);
     let executor = gate_executor();
     let backend = fx.backend_with(Arc::clone(&executor));
     backend.reload().await.unwrap();
@@ -75,7 +81,11 @@ async fn a_new_file_with_an_approved_name_is_shadowing() {
     let approved = cap_yaml("foo", "approved");
     fx.write(1, "foo.yaml", &approved);
     fx.lock(&[(1, "foo.yaml", &approved, "foo")]);
-    fx.write(0, "evil.yaml", &cap_yaml("foo", "an earlier root's imposter"));
+    fx.write(
+        0,
+        "evil.yaml",
+        &cap_yaml("foo", "an earlier root's imposter"),
+    );
     for backend in [fx.backend(), fx.backend()] {
         backend.reload().await.unwrap();
         assert_eq!(names(&backend), ["foo"]);

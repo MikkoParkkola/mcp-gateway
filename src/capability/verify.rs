@@ -40,13 +40,7 @@ pub(crate) struct Judged {
 
 /// Judge the bytes of one file, read once, against `lock`. The digest and the
 /// parse are both of `bytes`: nothing here reads the file again.
-pub(crate) fn judge(
-    lock: &Lock,
-    root: &str,
-    relative: &str,
-    path: &str,
-    bytes: &[u8],
-) -> Judged {
+pub(crate) fn judge(lock: &Lock, root: &str, relative: &str, path: &str, bytes: &[u8]) -> Judged {
     let digest = crate::hashing::sha256_hex(bytes);
     let at = |name: String, verdict, admission| Finding {
         root: root.to_owned(),
@@ -93,7 +87,11 @@ pub(crate) fn judge(
         return rejected(why.to_string());
     }
     Judged {
-        finding: Some(at(entry.name.clone(), Verdict::Approved, Admission::Admitted)),
+        finding: Some(at(
+            entry.name.clone(),
+            Verdict::Approved,
+            Admission::Admitted,
+        )),
         definition: Some(definition),
     }
 }
@@ -177,10 +175,7 @@ impl Counts {
     /// Whether every file is approved and admitted: the summary logs at INFO
     /// only then.
     pub(crate) fn clean(&self) -> bool {
-        self.unapproved == 0
-            && self.mismatch == 0
-            && self.shadowing == 0
-            && self.not_loadable == 0
+        self.unapproved == 0 && self.mismatch == 0 && self.shadowing == 0 && self.not_loadable == 0
     }
 }
 

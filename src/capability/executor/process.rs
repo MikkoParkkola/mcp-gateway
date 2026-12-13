@@ -150,8 +150,7 @@ impl CapabilityExecutor {
     /// anything: `None` when it runs no local process.
     #[cfg(test)]
     pub(crate) fn process_gate(&self, capability: &CapabilityDefinition) -> Option<Result<()>> {
-        spawned_process(capability)
-            .map(|process| admit(&self.process_policy, capability, process))
+        spawned_process(capability).map(|process| admit(&self.process_policy, capability, process))
     }
 }
 
