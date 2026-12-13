@@ -1,0 +1,309 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The reader's bounds, with shrunk bounds so no row builds 10 000 files.
+
+use std::path::Path;
+
+use tempfile::TempDir;
+
+use super::{Bound, Bounds, walk};
+
+fn write(dir: &Path, rel: &str) {
+    let path = dir.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, "name: x\n").unwrap();
+}
+
+fn tight() -> Bounds {
+    Bounds {
+        depth: 2,
+        files: 3,
+        file_bytes: 64,
+        entries: 100,
+        dirs: 10,
+        hops: 4,
+        hops_per_path: 2,
+        staging_bytes: 1024,
+    }
+}
+
+/// MIK-11350.READ.3 (T35): the depth bound stops a branch and the rest loads.
+#[test]
+fn the_depth_bound_stops_a_branch() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "a/b/c/deep.yaml");
+    write(dir.path(), "top.yaml");
+
+    let walked = walk(dir.path(), &tight()).unwrap();
+
+    assert_eq!(walked.files.len(), 1, "only top.yaml");
+    assert_eq!(walked.coverage.bounds, [Bound::Depth]);
+    assert!(walked.coverage.not_examined_at_least >= 1);
+}
+
+/// A directory past the depth bound is never opened: one there that cannot
+/// be opened is a bound hit (a partial walk), never an unlisted directory
+/// that fails the root.
+#[cfg(unix)]
+#[test]
+fn a_locked_directory_past_the_depth_bound_is_a_bound_not_a_failure() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if rustix::process::geteuid().is_root() {
+        // Root opens a mode-000 directory; the row needs a refused open.
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "top.yaml");
+    let locked = dir.path().join("a/b/c");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let walked = walk(dir.path(), &tight());
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let walked = walked.unwrap();
+    assert_eq!(walked.coverage.unlisted, 0, "past the bound, never opened");
+    assert_eq!(walked.coverage.bounds, [Bound::Depth]);
+    assert_eq!(walked.files.len(), 1);
+}
+
+/// MIK-11350.READ.3 (T35, T45): the file bound stops the walk, and coverage
+/// is a lower bound.
+#[test]
+fn the_file_bound_stops_the_walk_with_a_lower_bound() {
+    let dir = TempDir::new().unwrap();
+    for n in 0..5 {
+        write(dir.path(), &format!("f{n}.yaml"));
+    }
+
+    let walked = walk(dir.path(), &tight()).unwrap();
+
+    assert_eq!(walked.files.len(), 3);
+    assert!(!walked.coverage.complete());
+    assert_eq!(walked.coverage.bounds, [Bound::Files]);
+    assert!(walked.coverage.not_examined_at_least >= 1);
+}
+
+/// MIK-11350.READ.3 (T45): directory entries are charged, files or not.
+#[test]
+fn every_listed_entry_is_charged() {
+    let dir = TempDir::new().unwrap();
+    for n in 0..5 {
+        std::fs::write(dir.path().join(format!("n{n}.txt")), "").unwrap();
+    }
+    let bounds = Bounds {
+        entries: 3,
+        ..tight()
+    };
+
+    let walked = walk(dir.path(), &bounds).unwrap();
+
+    assert_eq!(walked.coverage.bounds, [Bound::Entries]);
+    assert_eq!(
+        walked.coverage.not_examined_at_least, 1,
+        "a lower bound: the entry over the budget; the rest were never listed"
+    );
+}
+
+/// MIK-11350.READ.3 (T45): directories opened are charged.
+#[test]
+fn directories_opened_are_charged() {
+    let dir = TempDir::new().unwrap();
+    for n in 0..4 {
+        write(dir.path(), &format!("d{n}/x.yaml"));
+    }
+    let bounds = Bounds {
+        dirs: 2,
+        files: 100,
+        ..tight()
+    };
+
+    let walked = walk(dir.path(), &bounds).unwrap();
+
+    assert_eq!(walked.files.len(), 2);
+    assert_eq!(walked.coverage.bounds, [Bound::Dirs]);
+}
+
+/// MIK-11350.READ.5 (T44): content kept at once is capped.
+#[test]
+fn staging_memory_is_capped() {
+    let dir = TempDir::new().unwrap();
+    for n in 0..3 {
+        std::fs::write(dir.path().join(format!("f{n}.yaml")), "x".repeat(60)).unwrap();
+    }
+    let bounds = Bounds {
+        staging_bytes: 100,
+        ..tight()
+    };
+
+    let walked = walk(dir.path(), &bounds).unwrap();
+
+    let kept: usize = walked.files.iter().map(|f| f.bytes.len()).sum();
+    assert!(kept <= 100, "kept {kept}");
+    assert_eq!(walked.coverage.bounds, [Bound::Staging]);
+}
+
+/// MIK-11350.READ.3: a file over the size bound is unread, as a finding.
+#[test]
+fn a_file_over_the_size_bound_is_too_large() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("big.yaml"), "x".repeat(65)).unwrap();
+
+    let walked = walk(dir.path(), &tight()).unwrap();
+
+    assert!(walked.files.is_empty());
+    assert_eq!(walked.unread[0].why, super::Why::TooLarge);
+    assert!(!walked.unread[0].why.unjudged());
+}
+
+/// MIK-11350.READ.6 (T51): two in-root paths to one subtree are both walked
+/// and both charged; a real cycle stops.
+#[cfg(unix)]
+#[test]
+fn aliases_are_charged_and_a_cycle_stops() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "real/x.yaml");
+    std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("alias")).unwrap();
+    std::os::unix::fs::symlink("..", dir.path().join("real/up")).unwrap();
+    let bounds = Bounds {
+        depth: 16,
+        files: 100,
+        ..tight()
+    };
+
+    let walked = walk(dir.path(), &bounds).unwrap();
+
+    assert_eq!(walked.files.len(), 2, "alias/x.yaml and real/x.yaml");
+    assert!(walked.coverage.bounds.contains(&Bound::Cycle));
+}
+
+/// MIK-11350.READ.6 (T52): a chain of links longer than the per-path hop
+/// limit is not followed.
+#[cfg(unix)]
+#[test]
+fn a_link_chain_past_the_hop_limit_is_not_followed() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), ".store/x.yaml");
+    std::os::unix::fs::symlink(".store/x.yaml", dir.path().join("l1")).unwrap();
+    std::os::unix::fs::symlink("l1", dir.path().join("l2")).unwrap();
+    std::os::unix::fs::symlink("l2", dir.path().join("chain.yaml")).unwrap();
+
+    let walked = walk(dir.path(), &tight()).unwrap();
+
+    assert!(walked.files.is_empty());
+    // Not examined at the hop bound: not a confinement finding.
+    assert_eq!(walked.unread[0].why, super::Why::Bounded(Bound::Hops));
+    assert!(walked.unread[0].why.unjudged());
+    assert!(walked.coverage.bounds.contains(&Bound::Hops));
+}
+
+/// `..` after a link applies to the directory the link reached, as the kernel
+/// resolves it, not to the text before it.
+#[cfg(unix)]
+#[test]
+fn dot_dot_after_a_link_applies_to_where_the_link_went() {
+    let dir = TempDir::new().unwrap();
+    std::fs::create_dir_all(dir.path().join("deep/inner")).unwrap();
+    std::fs::write(dir.path().join("deep/x.yaml"), "name: deep\n").unwrap();
+    std::fs::write(dir.path().join("x.yaml"), "name: top\n").unwrap();
+    std::os::unix::fs::symlink("deep/inner", dir.path().join("sub")).unwrap();
+    std::os::unix::fs::symlink("sub/../x.yaml", dir.path().join("l.yaml")).unwrap();
+
+    let bytes = super::read_in(dir.path(), Path::new("l.yaml"), &tight()).unwrap();
+
+    assert_eq!(bytes, b"name: deep\n", "what the kernel itself would open");
+    let kernel = std::fs::read(dir.path().join("l.yaml")).unwrap();
+    assert_eq!(bytes, kernel);
+}
+
+/// A recorded file re-read is confined to its root: a link that now leads
+/// out of the root is not followed.
+#[cfg(unix)]
+#[test]
+fn a_confined_reread_does_not_follow_a_link_out() {
+    let dir = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    std::fs::write(outside.path().join("secret.yaml"), "name: secret\n").unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("secret.yaml"),
+        dir.path().join("x.yaml"),
+    )
+    .unwrap();
+
+    let read = super::read_in(dir.path(), Path::new("x.yaml"), &tight());
+
+    assert_eq!(read, Err(super::Why::OutsideRoot));
+}
+
+/// The root a recorded path came from, and the path below it.
+#[test]
+fn a_recorded_path_splits_at_its_configured_root() {
+    let roots = vec!["/caps".to_string(), "/caps-other/".to_string()];
+    assert_eq!(
+        super::split_root(&roots, "/caps/a/x.yaml"),
+        Some(("/caps", "a/x.yaml"))
+    );
+    assert_eq!(
+        super::split_root(&roots, "/caps-other/x.yaml"),
+        Some(("/caps-other/", "x.yaml"))
+    );
+    assert_eq!(super::split_root(&roots, "/elsewhere/x.yaml"), None);
+    // Nested roots: the innermost wins, whatever the configured order, so the
+    // re-read is never looser than the walk that found the file.
+    let nested = vec!["/caps".to_string(), "/caps/team".to_string()];
+    assert_eq!(
+        super::split_root(&nested, "/caps/team/x.yaml"),
+        Some(("/caps/team", "x.yaml"))
+    );
+    assert_eq!(
+        super::split_root(&nested, "/caps/other/x.yaml"),
+        Some(("/caps", "other/x.yaml"))
+    );
+}
+
+/// MIK-11350.READ.1 (T24, Windows): a junction inside a root is refused, even
+/// one pointing back inside it: Windows follows no reparse point.
+#[cfg(windows)]
+#[test]
+fn a_junction_inside_a_root_is_refused() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "real/x.yaml");
+    let made = std::process::Command::new("cmd")
+        .arg("/C")
+        .arg("mklink")
+        .arg("/J")
+        .arg(dir.path().join("alias"))
+        .arg(dir.path().join("real"))
+        .status()
+        .unwrap();
+    assert!(made.success(), "mklink /J");
+    let bounds = Bounds {
+        depth: 16,
+        files: 100,
+        ..tight()
+    };
+
+    let walked = walk(dir.path(), &bounds).unwrap();
+
+    assert_eq!(
+        walked.files.len(),
+        1,
+        "only real/x.yaml, never alias/x.yaml"
+    );
+}
+
+/// MIK-11350.READ.1 (T24): a relative link climbing out of the root is not
+/// read.
+#[cfg(unix)]
+#[test]
+fn a_relative_link_climbing_out_is_not_read() {
+    let parent = TempDir::new().unwrap();
+    write(parent.path(), "secret.yaml");
+    std::fs::create_dir(parent.path().join("root")).unwrap();
+    std::os::unix::fs::symlink("../secret.yaml", parent.path().join("root/x.yaml")).unwrap();
+
+    let walked = walk(&parent.path().join("root"), &tight()).unwrap();
+
+    assert!(walked.files.is_empty());
+    assert_eq!(walked.unread[0].why, super::Why::OutsideRoot);
+}
