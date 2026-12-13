@@ -69,7 +69,9 @@ impl Read for Endless {
 /// per case.
 #[tokio::test]
 async fn bad_keys_are_refused_with_exit_2_and_nothing_stored() {
-    let cases: [(&str, &[u8]); 11] = [
+    let long = vec![b'k'; 4097];
+    let cases: [(&str, &[u8]); 12] = [
+        ("4097 bytes", &long),
         ("empty", b""),
         ("only a newline", b"\n"),
         ("spaces only", b"     \n"),
@@ -102,8 +104,9 @@ async fn an_endless_input_is_refused_at_the_bound() {
     let gw = super::probe_tests::gateway(200, r#"{"auth":{"enabled":true,"signed_in":true}}"#).await;
     let root = private_dir();
     let args = parsed(&["--with-token", "--url", &gw.base]).unwrap();
-    // 4097 bytes are served in all; the next read would panic.
-    let mut stdin = Endless { served: 0, limit: 4097 };
+    // 4099 bytes are served in all (a 4096-byte key, a CRLF, and the byte that
+    // shows the overflow); the next read would panic.
+    let mut stdin = Endless { served: 0, limit: 4099 };
     let out = run_login_with(args, &mut stdin, false, root.path(), None).await;
     assert_eq!(out.exit(), CliExit::Usage);
     assert!(gw.requests().is_empty(), "a request was sent");

@@ -9,8 +9,8 @@ use super::login::{PreviousKey, Step, login, select_backend};
 use super::login_tests::{NAME, ORIGIN, chain, kill_at, listed, login_as, soon, stopped};
 use super::logout::{Logged, logout};
 use super::test_vault::{TestVault, private_tempdir};
-use super::{Backend, CredentialError, read_profile};
-use crate::secret_store::{SecretStore as _, StoreError};
+use super::{Backend, CredentialError, Profile, read_profile, read_secret, write_profile, write_secret};
+use crate::secret_store::{SecretStore as _, StoreError, StoreKind};
 
 const OTHER: &str = "https://other.test";
 
@@ -126,6 +126,27 @@ fn a_timed_out_write_leaves_the_previous_key_alone() {
     assert_eq!((profile.origin.as_str(), profile.entry), (ORIGIN, old.clone()));
     assert!(vault.names().contains(&old), "R7: the previous key is gone");
     assert!(!vault.log().contains(&format!("delete {old}")), "R7: {:?}", vault.log());
+}
+
+/// R12: a profile restored from elsewhere may name an entry that is not this
+/// profile's own (another name, or not `<name>.<32 hex>`): the relogin leaves it
+/// alone, on files as on the keychain, and the new key still goes live.
+#[test]
+fn a_previous_entry_outside_the_profile_key_space_is_left_alone() {
+    for foreign in ["other.row", "p.not-hex", "p.0123456789abcdef0123456789abcdeg"] {
+        let root = private_tempdir().unwrap();
+        let files = Backend::Files { root: root.path() };
+        write_secret(files, foreign, b"theirs").unwrap();
+        let named = Profile { origin: ORIGIN.to_owned(), entry: foreign.to_owned(), backend: StoreKind::Files };
+        write_profile(root.path(), NAME, &named).unwrap();
+        let got = login(root.path(), files, NAME, OTHER, b"key-b", soon());
+        let (profile, previous) = got.unwrap();
+        assert_eq!(previous, PreviousKey::None, "R12 {foreign}");
+        let theirs = read_secret(files, foreign).map(|k| k.expose_bytes().to_vec());
+        assert_eq!(theirs, Ok(b"theirs".to_vec()), "R12 {foreign}: the foreign entry was deleted");
+        assert_eq!(profile.origin, OTHER, "R12 {foreign}: the new login is live");
+        assert!(listed(root.path(), "intents").is_empty(), "R12 {foreign}: intent");
+    }
 }
 
 /// R11: a first login stopped on files leaves an intent and no profile; the

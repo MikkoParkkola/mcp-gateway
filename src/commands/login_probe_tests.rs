@@ -126,12 +126,14 @@ async fn an_accepted_key_is_probed_once_and_stored() {
 async fn the_key_is_stored_and_probed_byte_for_byte() {
     let inner = "a key with inner spaces";
     let full = "k".repeat(4096);
-    let cases: [(&str, String, String); 5] = [
+    let cases: [(&str, String, String); 7] = [
         ("lf", format!("{CANARY}\n"), CANARY.to_owned()),
         ("crlf", format!("{CANARY}\r\n"), CANARY.to_owned()),
         ("no line end", CANARY.to_owned(), CANARY.to_owned()),
         ("inner spaces kept", format!("{inner}\n"), inner.to_owned()),
-        ("4096 whole", full.clone(), full),
+        ("4096 whole", full.clone(), full.clone()),
+        ("4096 and LF", format!("{full}\n"), full.clone()),
+        ("4096 and CRLF", format!("{full}\r\n"), full),
     ];
     for (case, input, key) in cases {
         let gw = gateway(200, SIGNED_IN).await;

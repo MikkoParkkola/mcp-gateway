@@ -267,8 +267,10 @@ enum Retired {
 }
 
 /// Deletes the entry `intent` records as the profile's previous one. Called
-/// only once the profile names the intent's entry. A keychain entry outside
-/// this root's namespace for `name` is never deleted.
+/// only once the profile names the intent's entry. An entry outside this root's
+/// namespace for `name` (`<name>.` and 32 hex characters on files; the root's
+/// store id first on the keychain) is never deleted: a profile restored from
+/// elsewhere may name an entry another profile still uses.
 fn retire_previous(
     root: &Path,
     backend: Backend<'_>,
@@ -278,20 +280,22 @@ fn retire_previous(
     let Some(previous) = intent.previous.as_deref().filter(|p| *p != intent.entry) else {
         return Ok(Retired::Skipped);
     };
-    if let Backend::Keychain { .. } = backend {
-        match ours_on_keychain(root, name, previous) {
-            Ok(true) => {}
-            Ok(false) => {
-                tracing::warn!(
-                    entry = previous,
-                    "the previous key is not in this root's keychain namespace; it is left alone"
-                );
-                return Ok(Retired::Skipped);
-            }
-            // The login has already succeeded, so an ownership check that cannot
-            // decide is a delete that did not happen: kept for the next run.
-            Err(error) => return Ok(Retired::DeleteFailed(error)),
+    let owned = match backend {
+        Backend::Keychain { .. } => ours_on_keychain(root, name, previous),
+        Backend::Files { .. } => Ok(in_namespace(&format!("{name}."), previous)),
+    };
+    match owned {
+        Ok(true) => {}
+        Ok(false) => {
+            tracing::warn!(
+                entry = previous,
+                "the previous key is not in this profile's key space; it is left alone"
+            );
+            return Ok(Retired::Skipped);
         }
+        // The login has already succeeded, so an ownership check that cannot
+        // decide is a delete that did not happen: kept for the next run.
+        Err(error) => return Ok(Retired::DeleteFailed(error)),
     }
     if let Err(error) = delete_secret(backend, previous) {
         return Ok(Retired::DeleteFailed(error));

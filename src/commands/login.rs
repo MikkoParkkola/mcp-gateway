@@ -39,6 +39,10 @@ fn usage(what: &str, how: &str) -> CliError {
     CliError::new(CliExit::Usage, what, how)
 }
 
+fn too_long() -> CliError {
+    usage("The key is longer than 4096 bytes.", "Check that the right file or pipe is connected.")
+}
+
 /// The key on `stdin`: at most [`MAX_KEY`] bytes, one trailing line end
 /// removed and nothing else, refused when blank or holding a control character.
 /// Nothing is read from a terminal, and no more than one byte past the bound.
@@ -46,18 +50,24 @@ fn read_key(stdin: &mut dyn Read, is_terminal: bool) -> Result<WipedBytes, CliEr
     if is_terminal {
         return Err(usage(TERMINAL_REFUSAL, "Then run login again."));
     }
-    // At most one byte past the bound is read, and every buffer is wiped when it is left.
-    let raw = match WipedBytes::read(stdin, None, Some(MAX_KEY as u64)) {
+    // At most MAX_KEY bytes of key and a CRLF are read, and one byte past that to
+    // see an overflow; every buffer is wiped when it is left.
+    let raw = match WipedBytes::read(stdin, None, Some(MAX_KEY as u64 + 2)) {
         Ok(raw) => raw,
-        Err(ReadFault::OverLimit(_)) => {
-            return Err(usage("The key is longer than 4096 bytes.", "Check that the right file or pipe is connected."));
-        }
+        Err(ReadFault::OverLimit(_)) => return Err(too_long()),
         Err(ReadFault::Io(_)) => {
-            return Err(usage("The key could not be read from standard input.", "Check the file or pipe, then retry."));
+            return Err(CliError::new(
+                CliExit::LocalFailure,
+                "The key could not be read from standard input.",
+                "Check the file or pipe, then retry.",
+            ));
         }
     };
     let bytes = raw.expose_bytes();
     let bytes = bytes.strip_suffix(b"\n").map_or(bytes, |rest| rest.strip_suffix(b"\r").unwrap_or(rest));
+    if bytes.len() > MAX_KEY {
+        return Err(too_long());
+    }
     let Ok(key) = std::str::from_utf8(bytes) else {
         return Err(usage(
             "The key is not valid UTF-8 text.",
@@ -102,7 +112,7 @@ async fn attempt(
     is_terminal: bool,
     root: &Path,
     keychain: Option<Backend<'_>>,
-) -> Result<CliOutcome, CliError> {
+) -> Result<(CliOutcome, WipedBytes), CliError> {
     if !args.with_token {
         return Err(usage(
             "login needs --with-token.",
@@ -124,9 +134,10 @@ async fn attempt(
     let key = read_key(stdin, is_terminal)?;
     let key_text = std::str::from_utf8(key.expose_bytes()).unwrap_or_default();
     // From here the key is in scope, so every refusal is printed redacted against it.
-    Ok(save(&origin, &tls, key_text, root, keychain)
+    let outcome = save(&origin, &tls, key_text, root, keychain)
         .await
-        .unwrap_or_else(|error| error.outcome(false, &[key_text])))
+        .unwrap_or_else(|error| error.outcome(false, &[key_text]));
+    Ok((outcome, key))
 }
 
 /// The probe and the save of `key_text` for `origin`; an error is the refusal to print.
@@ -161,6 +172,21 @@ async fn save(
     Ok(accepted_outcome(origin, key_text, previous))
 }
 
+/// The login with its input and where profiles live, as an outcome to print,
+/// and the key it read (kept so the final print is gated on it too).
+async fn run_keeping_key(
+    args: LoginArgs,
+    stdin: &mut dyn Read,
+    is_terminal: bool,
+    root: &Path,
+    keychain: Option<Backend<'_>>,
+) -> (CliOutcome, Option<WipedBytes>) {
+    match attempt(args, stdin, is_terminal, root, keychain).await {
+        Ok((outcome, key)) => (outcome, Some(key)),
+        Err(error) => (error.outcome(false, &[]), None),
+    }
+}
+
 /// The login with its input and where profiles live, as an outcome to print.
 pub(crate) async fn run_login_with(
     args: LoginArgs,
@@ -169,10 +195,7 @@ pub(crate) async fn run_login_with(
     root: &Path,
     keychain: Option<Backend<'_>>,
 ) -> CliOutcome {
-    match attempt(args, stdin, is_terminal, root, keychain).await {
-        Ok(outcome) => outcome,
-        Err(error) => error.outcome(false, &[]),
-    }
+    run_keeping_key(args, stdin, is_terminal, root, keychain).await.0
 }
 
 /// `mcp-gateway login`.
@@ -185,16 +208,24 @@ pub(crate) async fn run_login_command(args: LoginArgs) -> ExitCode {
     });
     let mut stdin = std::io::stdin();
     let is_terminal = std::io::IsTerminal::is_terminal(&stdin);
-    let outcome = match profile_root() {
-        Some(root) => run_login_with(args, &mut stdin, is_terminal, &root, keychain).await,
-        None => CliError::new(
-            CliExit::LocalFailure,
-            "No home folder was found to save the login in.",
-            "Set HOME, then retry.",
-        )
-        .outcome(false, &[]),
+    let (outcome, key) = match profile_root() {
+        Some(root) => run_keeping_key(args, &mut stdin, is_terminal, &root, keychain).await,
+        None => (
+            CliError::new(
+                CliExit::LocalFailure,
+                "No home folder was found to save the login in.",
+                "Set HOME, then retry.",
+            )
+            .outcome(false, &[]),
+            None,
+        ),
     };
-    emit(&outcome, false, &[])
+    // The key stays alive through the print, so a write failure's own report is redacted against it.
+    let secret = key
+        .as_ref()
+        .and_then(|key| std::str::from_utf8(key.expose_bytes()).ok())
+        .unwrap_or_default();
+    emit(&outcome, false, &[secret])
 }
 
 #[cfg(tp2)]
