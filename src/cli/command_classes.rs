@@ -51,6 +51,7 @@ pub(crate) const JSON_CAPABLE: &[&str] = &[
 pub(crate) const JSON_DEFAULT: &[&str] = &[
     "audit lookup-email",
     "audit show",
+    "backends preview",
     "backends revive",
     "backends update",
     "cap remote create",
@@ -126,7 +127,7 @@ pub(crate) const FORMAT_RUN_PROVEN: &[&str] = &["cap discover"];
 /// The safety family: which leaves ask before they change something (`yes`), which can show the change without
 /// making it (`dry_run`), which do both, and which do neither. A leaf in a confirming list must have a `yes`
 /// argument and no other leaf may; a leaf in a previewing list must have a `dry_run` argument and no other leaf may.
-pub(crate) const CONFIRMS: &[&str] = &["skills remove"];
+pub(crate) const CONFIRMS: &[&str] = &["backends preview", "skills remove"];
 
 /// Leaves with a `dry_run` argument and no question.
 pub(crate) const PREVIEWS: &[&str] = &[

@@ -6,7 +6,7 @@
 use super::*;
 use clap::{Arg, ArgAction, CommandFactory as _};
 
-/// The leaf commands as typed: 74 with the `runtime-substrate` feature, 73 without (A3: an empty tree cannot pass).
+/// The leaf commands as typed: 75 with the `runtime-substrate` feature, 74 without (A3: an empty tree cannot pass).
 const LEAVES: &[&str] = &[
     "accounts init-store",
     "accounts migrate-credentials",
@@ -16,6 +16,7 @@ const LEAVES: &[&str] = &[
     "audit show",
     "audit verify",
     "auth status",
+    "backends preview",
     "backends revive",
     "backends update",
     "cap discover",
@@ -130,6 +131,7 @@ const WANT_JSON_CAPABLE: &[&str] = &[
 const WANT_JSON_DEFAULT: &[&str] = &[
     "audit lookup-email",
     "audit show",
+    "backends preview",
     "backends revive",
     "backends update",
     "cap remote create",
@@ -635,10 +637,8 @@ fn cli_reference_lists_every_json_form() {
 
 // ── the safety family: which leaves confirm, preview, both or neither ───────
 
-/// The reviewed copies: `skills remove` confirms; the config writers that also ask (`remove`, `setup wizard`) confirm
-/// and preview; every other leaf with a dry-run flag previews (eight dry-run leaves in all); every other leaf is in
-/// NEITHER.
-const WANT_CONFIRMS: &[&str] = &["skills remove"];
+/// `skills remove`, `backends preview` confirm; `remove`, `setup wizard` do both; six more preview; the rest: NEITHER.
+const WANT_CONFIRMS: &[&str] = &["backends preview", "skills remove"];
 const WANT_PREVIEWS: &[&str] = &[
     "add",
     "cap discover",

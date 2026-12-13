@@ -186,15 +186,32 @@ async fn r21d_an_inline_spec_sends_the_spec_and_no_digest() {
         || answer(StatusCode::OK, &done),
     )
     .await;
-    assert_eq!(sent_, [sent(IMPORT_PATH, json!({"spec": "openapi: 3.0.0\n"}))]);
+    assert_eq!(
+        sent_,
+        [sent(IMPORT_PATH, json!({"spec": "openapi: 3.0.0\n"}))]
+    );
     assert_eq!(outcome.exit(), CliExit::Ok);
     assert!(
-        sent_[0].body.as_ref().expect("body").get("selected_tools").is_none(),
+        sent_[0]
+            .body
+            .as_ref()
+            .expect("body")
+            .get("selected_tools")
+            .is_none(),
         "no --select: the key is absent, which the gateway reads as every tool"
     );
 
     let (sent_, _) = drive(
-        &["cap", "import", "--file", file, "--select", "a,b", "--gateway", GW],
+        &[
+            "cap",
+            "import",
+            "--file",
+            file,
+            "--select",
+            "a,b",
+            "--gateway",
+            GW,
+        ],
         b"",
         || answer(StatusCode::OK, &done),
     )
@@ -235,7 +252,10 @@ async fn r21f_a_blank_digest_goes_as_given_and_the_gateways_422_is_shown() {
         || answer(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": needed})),
     )
     .await;
-    assert_eq!(sent_, [sent(IMPORT_PATH, json!({"url": URL, "digest": " "}))]);
+    assert_eq!(
+        sent_,
+        [sent(IMPORT_PATH, json!({"url": URL, "digest": " "}))]
+    );
     assert_eq!(outcome.exit(), CliExit::Gateway);
     assert!(outcome.stderr().contains(needed), "{}", outcome.stderr());
 }
@@ -244,8 +264,26 @@ async fn r21f_a_blank_digest_goes_as_given_and_the_gateways_422_is_shown() {
 fn r21g_digest_is_a_usage_error_outside_a_remote_import_by_url() {
     for argv in [
         vec!["cap", "import", "./spec.yaml", "--digest", D, "--local"],
-        vec!["cap", "import", "--file", "a.yaml", "--digest", D, "--gateway", GW],
-        vec!["cap", "import", URL, "--preview", "--digest", D, "--gateway", GW],
+        vec![
+            "cap",
+            "import",
+            "--file",
+            "a.yaml",
+            "--digest",
+            D,
+            "--gateway",
+            GW,
+        ],
+        vec![
+            "cap",
+            "import",
+            URL,
+            "--preview",
+            "--digest",
+            D,
+            "--gateway",
+            GW,
+        ],
     ] {
         let message = refused(&argv);
         assert!(message.contains("--digest"), "{argv:?}: {message}");
@@ -271,7 +309,17 @@ fn local_import_is_unchanged_and_remote_only_flags_are_refused_locally() {
 #[test]
 fn remote_import_takes_no_prefix_and_no_auth_key() {
     for flag in ["--prefix", "--auth-key"] {
-        let message = refused(&["cap", "import", URL, "--digest", D, flag, "x", "--gateway", GW]);
+        let message = refused(&[
+            "cap",
+            "import",
+            URL,
+            "--digest",
+            D,
+            flag,
+            "x",
+            "--gateway",
+            GW,
+        ]);
         assert!(message.contains(flag), "{message}");
     }
 }
@@ -359,7 +407,14 @@ fn described() -> Value {
 
 const PREVIEWS: &str = "/ui/api/previews";
 const ARGV: [&str; 8] = [
-    "backends", "preview", "tavily", "--url", "https://mcp.example.test/", "--yes", "--gateway", GW,
+    "backends",
+    "preview",
+    "tavily",
+    "--url",
+    "https://mcp.example.test/",
+    "--yes",
+    "--gateway",
+    GW,
 ];
 
 #[tokio::test]

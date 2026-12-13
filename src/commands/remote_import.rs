@@ -66,8 +66,7 @@ pub(crate) fn import_route(cmd: &CapCommand) -> Route<'_> {
     if prefix.is_some() || auth_key.is_some() {
         return Route::Refused(
             "cap import",
-            "with a gateway destination, cap import takes no --prefix and no --auth-key"
-                .to_owned(),
+            "with a gateway destination, cap import takes no --prefix and no --auth-key".to_owned(),
         );
     }
     if digest.is_some() && (*preview || file.is_some()) {
@@ -82,7 +81,11 @@ pub(crate) fn import_route(cmd: &CapCommand) -> Route<'_> {
         put(&mut body, "url", Some(Value::from(spec.to_string_lossy())));
     }
     if *preview {
-        let mut call = call(ApiMethod::Post, routes::UI_IMPORT_PREVIEW.to_owned(), Some(body));
+        let mut call = call(
+            ApiMethod::Post,
+            routes::UI_IMPORT_PREVIEW.to_owned(),
+            Some(body),
+        );
         call.spec_file.clone_from(file);
         return Route::Remote(Box::new(call), remote);
     }
@@ -126,7 +129,9 @@ pub(crate) fn with_spec(
 /// Whether a 200 import answer holds errors: its status and body stay as sent,
 /// and the command exits nonzero.
 pub(crate) fn has_errors(body: &Value) -> bool {
-    body["errors"].as_array().is_some_and(|errors| !errors.is_empty())
+    body["errors"]
+        .as_array()
+        .is_some_and(|errors| !errors.is_empty())
 }
 
 /// `backends preview`: the describe request, whose answer says what a run
@@ -146,7 +151,11 @@ pub(crate) fn preview_route(cmd: &BackendsCommand) -> Route<'_> {
     let mut body = json!({ "name": name });
     put(&mut body, "command", command.clone().map(Value::from));
     put(&mut body, "url", url.clone().map(Value::from));
-    put(&mut body, "description", description.clone().map(Value::from));
+    put(
+        &mut body,
+        "description",
+        description.clone().map(Value::from),
+    );
     let mut call = call(ApiMethod::Post, routes::UI_PREVIEWS.to_owned(), Some(body));
     call.after = After::Describe;
     call.ask = (!yes).then(|| "Run this preview?".to_owned());
@@ -255,7 +264,9 @@ where
     }
     let mut confirmed = body;
     put(&mut confirmed, "confirm", Some(Value::from(confirm)));
-    step(call, base, tls, &lookup, &confirmed, &mut send).await.0
+    step(call, base, tls, &lookup, &confirmed, &mut send)
+        .await
+        .0
 }
 
 /// [`run_preview_with`] on the production send. The question is asked between
@@ -272,7 +283,11 @@ pub(crate) async fn run_preview(
         call,
         base,
         tls,
-        |name| (name == super::dashboard_link::TOKEN_ENV).then(|| token.map(str::to_owned)).flatten(),
+        |name| {
+            (name == super::dashboard_link::TOKEN_ENV)
+                .then(|| token.map(str::to_owned))
+                .flatten()
+        },
         |question| {
             let stopped = call
                 .ask

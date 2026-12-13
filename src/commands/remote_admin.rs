@@ -115,7 +115,9 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
         Command::Backends(backends) => backends_route(backends),
         Command::Registry(_) | Command::Discovery(_) | Command::Config(_) => read_route(command),
         Command::Cap(CapCommand::Remote(cap)) => cap_route(cap),
-        Command::Cap(import @ CapCommand::Import { .. }) => super::remote_import::import_route(import),
+        Command::Cap(import @ CapCommand::Import { .. }) => {
+            super::remote_import::import_route(import)
+        }
         _ => Route::Local,
     }
 }
