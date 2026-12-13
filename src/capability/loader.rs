@@ -24,9 +24,9 @@ pub(crate) struct LoadedCapability {
 
 /// A file in a readable directory that could not be read or parsed.
 pub(crate) struct FileFailure {
-    /// [`source_path`] of the file that failed, or of a directory under the
-    /// root whose listing failed. The error itself is logged where the read
-    /// fails; callers need only which path.
+    /// [`source_path`] of the file that failed. The error itself is logged
+    /// where the read fails; callers need only which file. A directory under
+    /// the root that cannot be listed is not a row here: it fails the root.
     pub(crate) path: String,
 }
 

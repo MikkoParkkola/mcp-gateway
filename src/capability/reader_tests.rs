@@ -41,6 +41,32 @@ fn the_depth_bound_stops_a_branch() {
     assert!(walked.coverage.not_examined_at_least >= 1);
 }
 
+/// A directory past the depth bound is never opened: one there that cannot
+/// be opened is a bound hit (a partial walk), never an unlisted directory
+/// that fails the root.
+#[cfg(unix)]
+#[test]
+fn a_locked_directory_past_the_depth_bound_is_a_bound_not_a_failure() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if rustix::process::geteuid().is_root() {
+        // Root opens a mode-000 directory; the row needs a refused open.
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "top.yaml");
+    let locked = dir.path().join("a/b/c");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let walked = walk(dir.path(), &tight());
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let walked = walked.unwrap();
+    assert_eq!(walked.coverage.unlisted, 0, "past the bound, never opened");
+    assert_eq!(walked.coverage.bounds, [Bound::Depth]);
+    assert_eq!(walked.files.len(), 1);
+}
+
 /// MIK-11350.READ.3 (T35, T45): the file bound stops the walk, and coverage
 /// is a lower bound.
 #[test]

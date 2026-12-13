@@ -210,6 +210,13 @@ impl Ctx<'_> {
         };
         match FileType::from_raw_mode(stat.st_mode) {
             FileType::Directory => {
+                // Depth first: a directory past the depth bound is never
+                // opened, so one there that cannot be opened is a bound hit,
+                // not an unlisted directory that fails the root.
+                if depth + 1 > self.bounds.depth {
+                    self.skipped(Bound::Depth, 1);
+                    return Ok(());
+                }
                 let fd = match self.open_dir(dir, os) {
                     Ok(fd) => fd,
                     Err(why) => {
