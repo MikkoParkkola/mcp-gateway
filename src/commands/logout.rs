@@ -77,10 +77,7 @@ pub(crate) fn run_logout_command() -> ExitCode {
         .collect();
     let outcome = match lines {
         Ok(lines) => {
-            let stdout = lines
-                .iter()
-                .map(|line| format!("{line}\n"))
-                .collect::<String>();
+            let stdout = format!("{}\n", lines.join("\n"));
             CliOutcome::success(
                 stdout.into_bytes(),
                 "",
