@@ -109,7 +109,7 @@ fn bash_and_zsh_carry_the_closed_lists() {
         .filter(|c| !c.is_hide_set())
         .map(|c| c.get_name().to_owned())
         .collect();
-    assert_eq!(top.len(), 31, "the visible top-level commands: {top:?}");
+    assert_eq!(top.len(), 32, "the visible top-level commands: {top:?}");
     for member in ["serve", "tls", "tool", "identity", "help"] {
         assert!(top.contains(member), "{member} visible at the top");
     }

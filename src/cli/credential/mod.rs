@@ -11,6 +11,8 @@
 
 mod files;
 mod login;
+#[cfg(feature = "webui")]
+pub(crate) use login::{PreviousKey, login, select_backend};
 mod logout;
 #[cfg(feature = "webui")]
 pub(crate) use logout::{Logged, logout};
@@ -330,6 +332,18 @@ mod login_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod login_proof_tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
+mod login_overlap_tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
+mod login_replace_fail_tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
+mod login_replace_tests;
 
 #[cfg(tp1)]
 #[cfg(test)]

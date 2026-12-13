@@ -50,6 +50,7 @@ const CLASSED: &[(&str, &str, Carries)] = &[
     ("events dead-letters", "client_key", Carries::FilePath),
     ("get", "client_key", Carries::FilePath),
     ("list", "client_key", Carries::FilePath),
+    ("login", "client_key", Carries::FilePath),
     ("registry search", "client_key", Carries::FilePath),
     ("remove", "client_key", Carries::FilePath),
     ("tls issue-client", "ca_key", Carries::FilePath),

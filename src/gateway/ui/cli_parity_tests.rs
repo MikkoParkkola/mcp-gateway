@@ -310,6 +310,7 @@ const CLI_COMMANDS: &[CliCommand] = &[
         "list",
         NoLocalWrite("reads local files and refuses a gateway; --available reads the gateway's"),
     ),
+    cmd("login", LocalOnly(HOST_STORE)),
     cmd("logout", LocalOnly(HOST_STORE)),
     cmd("provenance public-key", NoLocalWrite("prints a public key")),
     cmd("provenance verify", NoLocalWrite("verifies a signature")),

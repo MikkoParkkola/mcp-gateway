@@ -10,8 +10,9 @@
 //! a late call from an earlier login can only touch that login's own entry.
 //! Every login and recovery of a profile holds that profile's lock from before
 //! its intent is written until after it is cleared. The order: intent, key,
-//! `created` mark, profile (activation), scratch removed, intent cleared. The
-//! previous key stays: retiring it is not this protocol's job.
+//! `created` mark, profile (activation), previous key deleted, scratch removed,
+//! intent cleared. A previous key whose delete fails is left, the intent kept:
+//! the login has succeeded, and the next login or logout deletes it.
 //!
 //! A keychain create that is not proven (it timed out, or the process died
 //! before its `created` mark) may still land: its entry, recorded before the
@@ -40,6 +41,8 @@ pub(crate) enum Step {
     SecretWritten,
     Marked,
     Activated,
+    /// The previous entry is deleted, after activation.
+    PreviousDeleted,
     ScratchRemoved,
     Cleared,
     RecoveryDeletedEntry,
@@ -87,9 +90,9 @@ const POLL: Duration = Duration::from_millis(25);
 pub(crate) const MAX_PROFILE_NAME: usize = 200 - 32 - 1 - 32 - 1;
 
 /// A login in flight, as its intent file holds it: the new profile, the
-/// entry the profile named before it (kept, never deleted), and whether the
-/// key's create returned Ok (`created`), the only proof a keychain rollback
-/// deletes on.
+/// entry the profile named before it (deleted once the new profile is live),
+/// and whether the key's create returned Ok (`created`), the only proof a
+/// keychain rollback deletes on.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Intent {
@@ -127,6 +130,18 @@ fn is_hex32(part: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// What a login did with the key the profile named before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PreviousKey {
+    /// The profile named no key before this login.
+    None,
+    /// The previous key's entry is deleted.
+    Removed,
+    /// The previous key's entry could not be deleted; the intent is kept and
+    /// the next login or logout deletes it.
+    Left,
+}
+
 /// Saves `secret` under a fresh entry of profile `name` at `origin` and makes
 /// that profile the live one, all or nothing across a crash; returns the
 /// profile. Waits for the profile's lock until `deadline`, then fails `Busy`
@@ -139,7 +154,7 @@ pub(crate) fn login(
     origin: &str,
     secret: &[u8],
     deadline: Instant,
-) -> Result<Profile, CredentialError> {
+) -> Result<(Profile, PreviousKey), CredentialError> {
     same_root(root, backend)?;
     if name.len() > MAX_PROFILE_NAME {
         return Err(CredentialError::NameTooLong {
@@ -224,9 +239,99 @@ pub(crate) fn login(
     };
     write_profile(root, name, &profile)?;
     reached(Step::Activated)?;
+    // The profile now names the new key, so the previous one may go: deleted
+    // before this point, a stop would leave a profile without its key.
+    let previous = match retire_previous(root, backend, name, &intent)? {
+        Retired::DeleteFailed(error) => {
+            // The login has succeeded: the profile names a working key. The
+            // intent stays, so the next login or logout deletes the old key.
+            tracing::warn!(
+                ?error,
+                "the previous key could not be deleted; kept for the next login or logout"
+            );
+            return Ok((profile, PreviousKey::Left));
+        }
+        Retired::Removed => PreviousKey::Removed,
+        Retired::Skipped => PreviousKey::None,
+    };
     finish(root, backend, name, &intent)?;
     reached(Step::Cleared)?;
-    Ok(profile)
+    Ok((profile, previous))
+}
+
+/// What deleting the previous entry came to.
+enum Retired {
+    /// No previous entry, or one that is not this root's to delete.
+    Skipped,
+    /// Deleted, or already absent.
+    Removed,
+    /// The store refused or did not answer; nothing is known to be deleted.
+    DeleteFailed(CredentialError),
+}
+
+/// Deletes the entry `intent` records as the profile's previous one. Called
+/// only once the profile names the intent's entry. An entry outside this root's
+/// namespace for `name` (`<name>.` and 32 hex characters on files; the root's
+/// store id first on the keychain) is never deleted: a profile restored from
+/// elsewhere may name an entry another profile still uses.
+fn retire_previous(
+    root: &Path,
+    backend: Backend<'_>,
+    name: &str,
+    intent: &Intent,
+) -> Result<Retired, CredentialError> {
+    let Some(previous) = intent.previous.as_deref().filter(|p| *p != intent.entry) else {
+        return Ok(Retired::Skipped);
+    };
+    let owned = match backend {
+        Backend::Keychain { .. } => ours_on_keychain(root, name, previous),
+        Backend::Files { .. } => Ok(in_namespace(&format!("{name}."), previous)),
+    };
+    match owned {
+        Ok(true) => {}
+        Ok(false) => {
+            // The value is not logged: a restored profile's field is not ours to echo.
+            tracing::warn!("the previous key is not in this profile's key space; it is left alone");
+            return Ok(Retired::Skipped);
+        }
+        // The login has already succeeded, so an ownership check that cannot
+        // decide is a delete that did not happen: kept for the next run.
+        Err(error) => return Ok(Retired::DeleteFailed(error)),
+    }
+    if let Err(error) = delete_secret(backend, previous) {
+        return Ok(Retired::DeleteFailed(error));
+    }
+    reached(Step::PreviousDeleted)?;
+    Ok(Retired::Removed)
+}
+
+/// The store a login of profile `name` saves to: the one a live profile or a
+/// leftover intent already names (so a stopped first login is finished in the
+/// store it started in), else the keychain when it answers, else files. A
+/// keychain choice with no `keychain` is unavailable, never a reason to fall
+/// back to files.
+pub(crate) fn select_backend<'a>(
+    root: &'a Path,
+    name: &str,
+    keychain: Option<Backend<'a>>,
+) -> Result<Backend<'a>, CredentialError> {
+    let pinned = match read_profile(root, name)? {
+        Some(profile) => Some(profile.backend),
+        None => intent_kind(root, name)?,
+    };
+    let os = match keychain {
+        Some(Backend::Keychain { store, .. }) => Some(store),
+        _ => None,
+    };
+    let resolved = super::resolve_backend(crate::config::SecretStoreChoice::Auto, pinned, os)
+        .map_err(CredentialError::Store)?;
+    match (resolved.kind, keychain) {
+        (StoreKind::Keychain, Some(chain)) => Ok(chain),
+        (StoreKind::Keychain, None) => Err(CredentialError::Store(StoreError::Unavailable(
+            "no keychain is available to save the key in".to_owned(),
+        ))),
+        (StoreKind::Files, _) => Ok(Backend::Files { root }),
+    }
 }
 
 /// The lock at `path`, waited for until `deadline`, then `Busy`.
@@ -288,6 +393,11 @@ pub(crate) fn recover(
     }
     if read_profile(root, name)?.is_some_and(|live| live.entry == intent.entry) {
         files::sync_profiles(root, name)?;
+        // Activated: the previous key goes now, as the login would have done.
+        // A delete that fails keeps the intent, so the next run tries again.
+        if let Retired::DeleteFailed(error) = retire_previous(root, backend, name, &intent)? {
+            return Err(error);
+        }
         finish(root, backend, name, &intent)
     } else {
         undo(root, backend, name, &intent)
