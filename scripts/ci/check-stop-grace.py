@@ -52,7 +52,8 @@ CLI_SRC = "src/cli/command.rs"
 # in neither set needs it too: a longer grace never cuts a stop short.
 ONE_SHOT_COMMANDS = frozenset({
     "accounts", "add", "api", "audit", "auth", "backends", "cap", "config", "dashboard-link", "discovery",
-    "doctor", "events", "get", "hash-key", "identity", "import", "init", "list", "provenance", "ranking", "registry",
+    "doctor", "events", "get", "hash-key", "identity", "import", "init", "list", "logout", "provenance", "ranking",
+    "registry",
     "remove", "runtime", "setup", "skills", "stats", "tls", "tool", "trust", "upgrade", "validate",
 })
 LONG_RUNNING_COMMANDS = frozenset({"serve", "kubernetes"})
