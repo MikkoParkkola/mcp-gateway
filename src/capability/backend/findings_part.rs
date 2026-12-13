@@ -1,0 +1,100 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The verdicts a load leaves: kept per root, settled once admission has run,
+//! and summarised in the log.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use tracing::{info, warn};
+
+use super::super::verify::{Admission, Counts, Finding, Verdict};
+use super::CapabilityBackend;
+
+impl CapabilityBackend {
+    /// An unlisted file that is, once links are resolved, a file the lock
+    /// lists under another root (a root reached through a link, or nested
+    /// roots) is refused as shadowing, so editing a listed file's name cannot
+    /// route it around the hold. `others` are findings of roots loaded
+    /// earlier. The paths refused, so the caller can drop them.
+    pub(crate) fn refuse_aliases(others: &[Finding], findings: &mut [Finding]) -> HashSet<String> {
+        let mut refused = HashSet::new();
+        let unlisted = |finding: &Finding| {
+            finding.verdict == Verdict::Unapproved && finding.admission == Admission::Admitted
+        };
+        if !findings.iter().any(unlisted) {
+            return refused;
+        }
+        let real = |finding: &Finding| std::fs::canonicalize(&finding.path).ok();
+        let listed: HashSet<PathBuf> = others
+            .iter()
+            .chain(findings.iter())
+            .filter(|finding| matches!(finding.verdict, Verdict::Approved | Verdict::Mismatch))
+            .filter_map(real)
+            .collect();
+        for finding in findings.iter_mut().filter(|finding| unlisted(finding)) {
+            if real(finding).is_some_and(|path| listed.contains(&path)) {
+                finding.verdict = Verdict::Shadowing;
+                finding.admission =
+                    Admission::Rejected("it is a file the lock lists under another root".to_owned());
+                refused.insert(finding.path.clone());
+            }
+        }
+        refused
+    }
+    /// After admission: a file the verdict let through but the account or
+    /// pacing gates did not admit is rejected too, so every count is of the
+    /// final outcome.
+    pub(crate) fn settle_findings(findings: &mut [Finding], admitted: &HashSet<&str>) {
+        for finding in findings {
+            if finding.admission == Admission::Admitted && !admitted.contains(finding.path.as_str())
+            {
+                finding.admission = Admission::Rejected(
+                    "refused by the account or pacing checks after approval".to_owned(),
+                );
+            }
+        }
+    }
+
+    /// Keep `findings` as the result of loading `root`; with no root, as the
+    /// result of loading every root.
+    pub(crate) fn store_findings(&self, root: Option<&str>, findings: Vec<Finding>) {
+        let mut kept = self.findings.lock();
+        match root {
+            Some(root) => kept.retain(|finding| finding.root != root),
+            None => kept.clear(),
+        }
+        kept.extend(findings);
+    }
+
+    /// One line for the load: INFO when every file is approved and admitted,
+    /// WARN otherwise, plus a line for each file that was refused or held.
+    /// Called with no guard held.
+    pub(crate) fn log_summary(&self, findings: &[Finding]) {
+        let counts = Counts::of(findings);
+        for finding in findings {
+            if let Admission::Rejected(why) = &finding.admission {
+                warn!(
+                    backend = %self.name,
+                    path = %finding.path,
+                    capability = %finding.name,
+                    verdict = ?finding.verdict,
+                    "capability file refused: {why}"
+                );
+            }
+        }
+        if counts.clean() {
+            info!(backend = %self.name, approved = counts.approved, "capabilities: all files approved");
+        } else {
+            warn!(
+                backend = %self.name,
+                approved = counts.approved,
+                unapproved = counts.unapproved,
+                mismatch = counts.mismatch,
+                shadowing = counts.shadowing,
+                not_loadable = counts.not_loadable,
+                "capabilities: files held or unapproved"
+            );
+        }
+    }
+}

@@ -38,6 +38,7 @@ use crate::config_reload::revision::{CapabilityPart, PartDigest, part_digest};
 use crate::protocol::{Content, Tool, ToolsCallResult};
 
 mod definition_access;
+mod findings_part;
 mod handoff;
 mod indexed;
 mod initial_scan;

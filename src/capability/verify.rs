@@ -4,6 +4,12 @@
 //! force. Approval (the bytes against the lock) and admission (whether the
 //! approved or unapproved file can be served) are two separate results.
 
+use std::path::Path;
+
+use super::lock::Lock;
+use super::parser::{PinCheck, parse_text};
+use super::{CapabilityDefinition, IssueLog, refuse_unloadable};
+
 /// What the lock says about one file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Verdict {
@@ -35,16 +41,104 @@ pub(crate) struct Judged {
 /// Judge the bytes of one file, read once, against `lock`. The digest and the
 /// parse are both of `bytes`: nothing here reads the file again.
 pub(crate) fn judge(
-    _lock: &super::lock::Lock,
-    _root: &str,
-    _relative: &str,
-    _path: &str,
-    _bytes: &[u8],
+    lock: &Lock,
+    root: &str,
+    relative: &str,
+    path: &str,
+    bytes: &[u8],
 ) -> Judged {
-    Judged {
-        finding: None,
-        definition: None,
+    let digest = crate::hashing::sha256_hex(bytes);
+    let at = |name: String, verdict, admission| Finding {
+        root: root.to_owned(),
+        relative: relative.to_owned(),
+        path: path.to_owned(),
+        name,
+        verdict,
+        admission,
+    };
+    let Some(entry) = lock.get(root, relative) else {
+        return judge_unlisted(lock, path, bytes, at);
+    };
+    // Decided by the digest alone, before any parse: changed bytes never
+    // reach the parser.
+    if entry.sha256 != digest {
+        let admission = Admission::Rejected("changed since approval".to_owned());
+        return Judged {
+            finding: Some(at(entry.name.clone(), Verdict::Mismatch, admission)),
+            definition: None,
+        };
     }
+    let rejected = |why: String| Judged {
+        finding: Some(at(
+            entry.name.clone(),
+            Verdict::Approved,
+            Admission::Rejected(why),
+        )),
+        definition: None,
+    };
+    let mut definition = match parse_bytes(bytes, path) {
+        Ok(definition) => definition,
+        Err(why) => return rejected(why),
+    };
+    if definition.name != entry.name {
+        return rejected(format!(
+            "its name `{}` differs from the lock's `{}`",
+            definition.name, entry.name
+        ));
+    }
+    // Approval first, then the structural checks: a refusal there is an
+    // admission result and must not see an approved file as unpinned.
+    super::parser::set_verified(&mut definition);
+    if let Err(why) = refuse_unloadable(&definition, Path::new(path), IssueLog::EachIssue) {
+        return rejected(why.to_string());
+    }
+    Judged {
+        finding: Some(at(entry.name.clone(), Verdict::Approved, Admission::Admitted)),
+        definition: Some(definition),
+    }
+}
+
+/// An unlisted file: parsed (its name decides), then shadowing or unapproved.
+/// One that does not parse is a plain load failure, not a finding.
+fn judge_unlisted(
+    lock: &Lock,
+    path: &str,
+    bytes: &[u8],
+    at: impl Fn(String, Verdict, Admission) -> Finding,
+) -> Judged {
+    let Ok(definition) = parse_bytes(bytes, path) else {
+        return Judged {
+            finding: None,
+            definition: None,
+        };
+    };
+    let name = definition.name.clone();
+    if lock.has_name(&name) {
+        let admission = Admission::Rejected(format!("shadows the approved capability `{name}`"));
+        return Judged {
+            finding: Some(at(name, Verdict::Shadowing, admission)),
+            definition: None,
+        };
+    }
+    if let Err(why) = refuse_unloadable(&definition, Path::new(path), IssueLog::EachIssue) {
+        let admission = Admission::Rejected(why.to_string());
+        return Judged {
+            finding: Some(at(name, Verdict::Unapproved, admission)),
+            definition: None,
+        };
+    }
+    // Logged by the loader, once per load: a re-check by the To-do surface
+    // would otherwise repeat it on every poll.
+    Judged {
+        finding: Some(at(name, Verdict::Unapproved, Admission::Admitted)),
+        definition: Some(definition),
+    }
+}
+
+/// The definition `bytes` parse to, the in-file pin inert, or why not.
+fn parse_bytes(bytes: &[u8], path: &str) -> Result<CapabilityDefinition, String> {
+    let text = std::str::from_utf8(bytes).map_err(|e| format!("not UTF-8: {e}"))?;
+    parse_text(text, Path::new(path), PinCheck::Ignored).map_err(|e| e.to_string())
 }
 
 /// The startup summary: each file counted once by its final outcome.
@@ -64,14 +158,29 @@ pub(crate) struct Counts {
 
 impl Counts {
     /// Count `findings`.
-    pub(crate) fn of(_findings: &[Finding]) -> Self {
-        Self::default()
+    pub(crate) fn of(findings: &[Finding]) -> Self {
+        let mut counts = Self::default();
+        for finding in findings {
+            match (finding.verdict, &finding.admission) {
+                (Verdict::Approved, Admission::Admitted) => counts.approved += 1,
+                (Verdict::Unapproved, Admission::Admitted) => counts.unapproved += 1,
+                (Verdict::Mismatch, _) => counts.mismatch += 1,
+                (Verdict::Shadowing, _) => counts.shadowing += 1,
+                (Verdict::Approved | Verdict::Unapproved, Admission::Rejected(_)) => {
+                    counts.not_loadable += 1;
+                }
+            }
+        }
+        counts
     }
 
     /// Whether every file is approved and admitted: the summary logs at INFO
     /// only then.
     pub(crate) fn clean(&self) -> bool {
-        false
+        self.unapproved == 0
+            && self.mismatch == 0
+            && self.shadowing == 0
+            && self.not_loadable == 0
     }
 }
 

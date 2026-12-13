@@ -20,6 +20,8 @@ pub(crate) struct Entry {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Lock {
     entries: BTreeMap<(String, String), Entry>,
+    /// Every name some entry holds: the names the lock reserves.
+    names: std::collections::HashSet<String>,
 }
 
 /// Why bytes are not a lock.
@@ -27,15 +29,14 @@ pub(crate) struct Lock {
 pub(crate) struct ParseError(pub(crate) String);
 
 impl Lock {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the verifier reads entries; it is the next change"
-        )
-    )]
     pub(crate) fn get(&self, root: &str, relative: &str) -> Option<&Entry> {
         self.entries.get(&(root.to_owned(), relative.to_owned()))
+    }
+
+    /// Whether some entry holds `name`: it is reserved, whatever file now
+    /// carries it, and whether or not that entry's file still exists.
+    pub(crate) fn has_name(&self, name: &str) -> bool {
+        self.names.contains(name)
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -109,5 +110,6 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Lock, ParseError> {
             );
         }
     }
-    Ok(Lock { entries })
+    let names = entries.values().map(|entry: &Entry| entry.name.clone()).collect();
+    Ok(Lock { entries, names })
 }

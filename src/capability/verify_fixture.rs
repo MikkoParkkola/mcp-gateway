@@ -89,13 +89,6 @@ impl Fx {
         std::fs::write(self.cfg.path().join("capabilities.lock"), text).unwrap();
     }
 
-    /// Write raw bytes, not necessarily text.
-    pub(super) fn write_bytes(&self, i: usize, rel: &str, bytes: &[u8]) {
-        let path = self.roots[i].path().join(rel);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, bytes).unwrap();
-    }
-
     /// Root `i` with a trailing separator, as an operator may write it.
     pub(super) fn root_slash(&self, i: usize) -> String {
         format!("{}/", self.root(i))

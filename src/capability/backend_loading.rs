@@ -54,7 +54,14 @@ impl CapabilityBackend {
     /// [`DirectoryLoad::rejected`] so the caller decides.
     pub async fn load_from_directory_reporting(&self, path: &str) -> Result<DirectoryLoad> {
         self.refresh_lock().await;
-        let loaded = CapabilityLoader::load_directory_with_paths(path).await?;
+        let lock = self.lock_in_force();
+        let mut loaded = CapabilityLoader::load_directory_judged(path, lock.as_deref()).await?;
+        let mut findings = std::mem::take(&mut loaded.findings);
+        let mut served = std::collections::HashSet::new();
+        if lock.is_some() {
+            let refused = Self::refuse_aliases(&self.lock_findings(), &mut findings);
+            loaded.files.retain(|file| !refused.contains(&file.path));
+        }
         let mut report = DirectoryLoad {
             admitted: loaded.files.len(),
             rejected: Vec::new(),
@@ -100,6 +107,7 @@ impl CapabilityBackend {
             }
             // Digest outside the catalogue lock. The bytes are not stored.
             let source = self.source_of(&file.path, &file.bytes);
+            let at = file.path.clone();
             if let Err(error) = self.admit_from(file.path, file.definition, Some(source)) {
                 warn!(
                     backend = %self.name,
@@ -110,6 +118,8 @@ impl CapabilityBackend {
                 report.admitted -= 1;
                 self.note_refused(&capability);
                 report.rejected.push(format!("{capability}: {error}"));
+            } else {
+                served.insert(at);
             }
             tokio::task::yield_now().await;
         }
@@ -117,6 +127,12 @@ impl CapabilityBackend {
         // on a host this one paces: the end state must not depend on order.
         self.unload_unpaced_protocols();
 
+        if lock.is_some() {
+            let served: std::collections::HashSet<&str> = served.iter().map(String::as_str).collect();
+            Self::settle_findings(&mut findings, &served);
+            self.store_findings(Some(path), findings.clone());
+            self.log_summary(&findings);
+        }
         info!(backend = %self.name, count = report.admitted, path = path, "Loaded capabilities");
         Ok(report)
     }
@@ -152,10 +168,14 @@ impl CapabilityBackend {
         // and that file is simply not served. Coverage hears both.
         let mut partial = false;
 
+        let lock = self.lock_in_force();
+        let mut findings = Vec::new();
+
         for dir in &dirs {
-            match CapabilityLoader::load_directory_with_paths(dir).await {
+            match CapabilityLoader::load_directory_judged(dir, lock.as_deref()).await {
                 Ok(loaded) => {
                     total += loaded.files.len();
+                    findings.extend(loaded.findings);
                     for failure in &loaded.failures {
                         self.note_unreadable(&failure.path);
                     }
@@ -176,12 +196,24 @@ impl CapabilityBackend {
         }
 
         // The same admission gate the initial load applies.
+        if lock.is_some() {
+            let refused = Self::refuse_aliases(&[], &mut findings);
+            let before = loaded_files.len();
+            loaded_files.retain(|file| !refused.contains(&file.path));
+            total -= before - loaded_files.len();
+        }
         let Admission {
             admitted,
             trusted,
             refused,
             refused_logs,
         } = self.admit_reloaded(loaded_files, &mut total);
+        if lock.is_some() {
+            let served: std::collections::HashSet<&str> =
+                trusted.iter().map(|(path, _)| path.as_str()).collect();
+            Self::settle_findings(&mut findings, &served);
+            self.store_findings(None, findings.clone());
+        }
 
         // Atomic swap: rebuild index and tool cache in one write lock, then
         // bump the shared policy epoch while that lock is still held.
@@ -243,6 +275,9 @@ impl CapabilityBackend {
         self.catalogue_changed();
         self.note_admitted(trusted, !partial);
         drop(operation);
+        if lock.is_some() {
+            self.log_summary(&findings);
+        }
 
         self.warn_shadowed(&shadowed);
         if dirs.is_empty() {
