@@ -775,6 +775,17 @@ impl CapabilityWatcher {
     }
 }
 
+/// The stale-check fingerprint of `backend`: the watched capability trees
+/// and the lock's observed state.
+fn full_fingerprint(backend: &CapabilityBackend, walk: WalkFn) -> Option<Fingerprint> {
+    walk(&backend.watched_directories())
+}
+
+#[cfg(tp1)]
+#[cfg(test)]
+#[path = "watcher_lock_tests.rs"]
+mod lock_tests;
+
 #[cfg(tp1)]
 #[cfg(test)]
 #[path = "watcher_tests.rs"]

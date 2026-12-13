@@ -1,0 +1,156 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! Misplaced locks and the projection-swap retry. Rows T31, T31b, T39, T39b,
+//! T49 (unix: links).
+
+use std::cell::Cell;
+
+use tempfile::TempDir;
+
+use super::lock_place::{Misplaced, Observed, Unreadable, lock_path, observe, observe_with};
+use super::lock_place_tests::{config_dir, lock_text, present_paths, project, swap_data};
+
+/// T31 (LOCK.4): the config directory is inside a capability root, so the
+/// lock's path runs through it and is never enforced.
+#[test]
+fn a_lock_inside_a_capability_root_is_misplaced() {
+    let (dir, config) = config_dir();
+    std::fs::write(lock_path(&config), lock_text("a.yaml", "a")).unwrap();
+    let root = dir.path().to_str().unwrap().to_owned();
+    assert_eq!(
+        observe(&config, &[root]),
+        Observed::Misplaced(Misplaced::ThroughRoot)
+    );
+}
+
+/// T31: a sibling root leaves the lock alone; an ancestor root, written with
+/// a trailing separator, catches it.
+#[test]
+fn a_root_beside_the_config_dir_does_not_misplace_it() {
+    let (dir, config) = config_dir();
+    std::fs::write(lock_path(&config), lock_text("a.yaml", "a")).unwrap();
+    let sibling = dir.path().join("caps");
+    std::fs::create_dir(&sibling).unwrap();
+    let roots = [sibling.to_str().unwrap().to_owned()];
+    assert_eq!(present_paths(&observe(&config, &roots)), ["a.yaml"]);
+    let parent = format!("{}/", dir.path().parent().unwrap().display());
+    assert_eq!(
+        observe(&config, &[parent]),
+        Observed::Misplaced(Misplaced::ThroughRoot)
+    );
+}
+
+/// T31: `..data` aimed at a directory under a root is refused, while an
+/// honest projection is read under the very same root list.
+#[cfg(unix)]
+#[test]
+fn a_projection_through_a_root_is_misplaced_and_the_honest_one_is_not() {
+    let (dir, config) = config_dir();
+    let root = TempDir::new().unwrap();
+    let hostile = root.path().join("..2026_x");
+    std::fs::create_dir(&hostile).unwrap();
+    std::fs::write(hostile.join("capabilities.lock"), lock_text("evil.yaml", "evil")).unwrap();
+    std::os::unix::fs::symlink(&hostile, dir.path().join("..data")).unwrap();
+    std::os::unix::fs::symlink("..data/capabilities.lock", lock_path(&config)).unwrap();
+    let roots = [root.path().to_str().unwrap().to_owned()];
+    assert!(matches!(
+        observe(&config, &roots),
+        Observed::Misplaced(Misplaced::ThroughRoot | Misplaced::OutsideDir)
+    ));
+    let (other, other_config) = config_dir();
+    project(other.path(), "..2026_a", &lock_text("a.yaml", "a"));
+    assert_eq!(present_paths(&observe(&other_config, &roots)), ["a.yaml"]);
+}
+
+/// T31b: a root given as a link is compared by what it resolves to.
+#[cfg(unix)]
+#[test]
+fn a_root_given_as_a_link_is_compared_canonically() {
+    let (dir, config) = config_dir();
+    std::fs::write(lock_path(&config), lock_text("a.yaml", "a")).unwrap();
+    let holder = TempDir::new().unwrap();
+    let via = holder.path().join("root-link");
+    std::os::unix::fs::symlink(dir.path(), &via).unwrap();
+    assert_eq!(
+        observe(&config, &[via.to_str().unwrap().to_owned()]),
+        Observed::Misplaced(Misplaced::ThroughRoot)
+    );
+}
+
+/// T39 (LOCK.4): the lock is a link to the active config.
+#[cfg(unix)]
+#[test]
+fn a_lock_linked_to_the_config_is_misplaced_and_the_config_is_untouched() {
+    let (_dir, config) = config_dir();
+    let before = std::fs::read(&config).unwrap();
+    std::os::unix::fs::symlink(&config, lock_path(&config)).unwrap();
+    assert_eq!(
+        observe(&config, &[]),
+        Observed::Misplaced(Misplaced::AliasesConfig)
+    );
+    assert_eq!(std::fs::read(&config).unwrap(), before);
+}
+
+/// T39: a hard link of the config is the same file by (dev, ino).
+#[test]
+fn a_lock_hard_linked_to_the_config_is_misplaced() {
+    let (_dir, config) = config_dir();
+    let before = std::fs::read(&config).unwrap();
+    std::fs::hard_link(&config, lock_path(&config)).unwrap();
+    assert_eq!(
+        observe(&config, &[]),
+        Observed::Misplaced(Misplaced::AliasesConfig)
+    );
+    assert_eq!(std::fs::read(&config).unwrap(), before);
+}
+
+/// T39b: a config file that is itself named like the lock is that lock.
+#[test]
+fn a_config_named_like_the_lock_is_misplaced() {
+    let dir = TempDir::new().unwrap();
+    let config = dir.path().join("capabilities.lock");
+    std::fs::write(&config, lock_text("a.yaml", "a")).unwrap();
+    assert_eq!(
+        observe(&config, &[]),
+        Observed::Misplaced(Misplaced::AliasesConfig)
+    );
+}
+
+/// T49 (LOCK.2): `..data` moves after the walk resolved it and the old
+/// generation is gone. The walk starts over and reads the new lock; the swap
+/// alone never makes the lock Missing.
+#[cfg(unix)]
+#[test]
+fn a_swap_during_resolution_retries() {
+    let (dir, config) = config_dir();
+    project(dir.path(), "..2026_a", &lock_text("old.yaml", "old"));
+    let second = dir.path().join("..2026_b");
+    std::fs::create_dir(&second).unwrap();
+    std::fs::write(second.join("capabilities.lock"), lock_text("new.yaml", "new")).unwrap();
+    let fired = Cell::new(false);
+    let seen = observe_with(&config, &[], &|_step| {
+        if !fired.replace(true) {
+            swap_data(dir.path(), "..2026_b");
+            std::fs::remove_dir_all(dir.path().join("..2026_a")).unwrap();
+        }
+    });
+    assert_eq!(present_paths(&seen), ["new.yaml"]);
+}
+
+/// T49: a path that keeps moving through every retry is Unreadable, never
+/// Missing.
+#[cfg(unix)]
+#[test]
+fn a_swap_that_never_settles_is_not_missing() {
+    let (dir, config) = config_dir();
+    project(dir.path(), "..g0", &lock_text("a.yaml", "a"));
+    let n = Cell::new(0_u32);
+    let seen = observe_with(&config, &[], &|_step| {
+        let next = n.get() + 1;
+        n.set(next);
+        let name = format!("..g{next}");
+        std::fs::create_dir_all(dir.path().join(&name)).unwrap();
+        swap_data(dir.path(), &name);
+    });
+    assert_eq!(seen, Observed::Unreadable(Unreadable::Swapping));
+}
