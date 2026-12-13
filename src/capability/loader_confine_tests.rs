@@ -6,7 +6,6 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use tempfile::TempDir;
 
@@ -104,7 +103,7 @@ async fn a_fifo_does_not_block_the_load() {
     fifo(&pipe);
 
     let load = CapabilityLoader::load_directory_with_paths(root(&dir));
-    let outcome = tokio::time::timeout(Duration::from_secs(5), load).await;
+    let outcome = tokio::time::timeout(crate::test_wait::HANG_BOUND, load).await;
     release(&pipe);
 
     let loaded = outcome.expect("the load ends").unwrap();
@@ -119,7 +118,7 @@ async fn a_single_file_read_of_a_fifo_does_not_block() {
     fifo(&pipe);
 
     let read = crate::capability::parse_capability_file(&pipe);
-    let outcome = tokio::time::timeout(Duration::from_secs(5), read).await;
+    let outcome = tokio::time::timeout(crate::test_wait::HANG_BOUND, read).await;
     release(&pipe);
 
     assert!(
@@ -140,7 +139,7 @@ async fn the_rug_pull_scan_does_not_block_on_a_fifo() {
     fifo(&pipe);
 
     let scan = backend.detect_rug_pulls();
-    let outcome = tokio::time::timeout(Duration::from_secs(5), scan).await;
+    let outcome = tokio::time::timeout(crate::test_wait::HANG_BOUND, scan).await;
     release(&pipe);
 
     assert!(outcome.expect("the scan ends").is_empty());
