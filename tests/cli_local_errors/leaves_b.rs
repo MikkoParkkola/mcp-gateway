@@ -3,9 +3,7 @@
 //! The rows of the leaves the second half of the work converts. Each forces one local failure with
 //! only its named input broken, or runs a leaf that has no local failure to force.
 
-use super::{
-    Case, Expect, Pin, config_at, config_case, fail_case, missing_input, strings, text, write,
-};
+use super::{Case, Expect, Pin, config_at, config_case, missing_input, strings, text, write};
 
 /// With the web UI, `logout` in a throwaway home has no stored login and exits 0.
 #[cfg(feature = "webui")]
@@ -19,6 +17,7 @@ fn logout_row() -> Expect {
 /// Without it, `logout` is refused in the two-line shape.
 #[cfg(not(feature = "webui"))]
 fn logout_row() -> Expect {
+    use super::fail_case;
     Expect::TwoLines(|_| {
         fail_case(
             strings(&["logout"]),
