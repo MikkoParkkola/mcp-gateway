@@ -163,7 +163,7 @@ impl ResolvedAuthConfig {
                 && let Some(quota) = NonZeroU32::new(key.rate_limit)
             {
                 let limiter = RateLimiter::direct(Quota::per_minute(quota));
-                rate_limiters.insert(key.name.clone(), Arc::new(limiter));
+                rate_limiters.insert(principal_of(&key.key), Arc::new(limiter));
             }
         }
 
@@ -237,8 +237,8 @@ impl ResolvedAuthConfig {
 
     /// Check rate limit for a client. Returns true if allowed, false if rate limited.
     #[must_use]
-    pub fn check_rate_limit(&self, client_name: &str) -> bool {
-        if let Some(limiter) = self.rate_limiters.get(client_name) {
+    pub fn check_rate_limit(&self, client: &AuthenticatedClient) -> bool {
+        if let Some(limiter) = self.rate_limiters.get(&client.state_key()) {
             limiter.check().is_ok()
         } else {
             // No rate limiter = unlimited
@@ -261,7 +261,7 @@ impl ResolvedAuthConfig {
         };
         let limiter = self
             .rate_limiters
-            .entry(client.name.clone())
+            .entry(client.state_key())
             .or_insert_with(|| Arc::new(RateLimiter::direct(Quota::per_minute(quota))))
             .clone();
         limiter.check().is_ok()
@@ -269,7 +269,7 @@ impl ResolvedAuthConfig {
 
     /// Check whether this authenticated client's dispatch circuit allows a request.
     #[must_use]
-    pub fn check_client_circuit_breaker(&self, client_name: &str) -> bool {
+    pub fn check_client_circuit_breaker(&self, client: &AuthenticatedClient) -> bool {
         let Some(config) = self.client_circuit_breaker.as_ref() else {
             return true;
         };
@@ -277,50 +277,53 @@ impl ResolvedAuthConfig {
             return true;
         }
 
-        self.client_circuit_breaker_for(client_name, config)
+        self.client_circuit_breaker_for(client, config)
             .can_proceed()
     }
 
     /// Record a successful dispatch for this authenticated client.
-    pub fn record_client_success(&self, client_name: &str) {
-        if let Some(breaker) = self.active_client_circuit_breaker(client_name) {
+    pub fn record_client_success(&self, client: &AuthenticatedClient) {
+        if let Some(breaker) = self.active_client_circuit_breaker(client) {
             breaker.record_success();
         }
     }
 
     /// Record a failed dispatch for this authenticated client.
-    pub fn record_client_failure(&self, client_name: &str) {
-        if let Some(breaker) = self.active_client_circuit_breaker(client_name) {
+    pub fn record_client_failure(&self, client: &AuthenticatedClient) {
+        if let Some(breaker) = self.active_client_circuit_breaker(client) {
             breaker.record_failure("client_dispatch_failure", std::time::Duration::ZERO);
         }
     }
 
     /// Return the current circuit state for tests and observability adapters.
     #[must_use]
-    pub fn client_circuit_state(&self, client_name: &str) -> Option<CircuitState> {
+    pub fn client_circuit_state(&self, client: &AuthenticatedClient) -> Option<CircuitState> {
         self.client_circuit_breakers
-            .get(client_name)
+            .get(&client.state_key())
             .map(|breaker| breaker.state())
     }
 
-    fn active_client_circuit_breaker(&self, client_name: &str) -> Option<Arc<CircuitBreaker>> {
+    fn active_client_circuit_breaker(
+        &self,
+        client: &AuthenticatedClient,
+    ) -> Option<Arc<CircuitBreaker>> {
         let config = self.client_circuit_breaker.as_ref()?;
         if !config.enabled {
             return None;
         }
-        Some(self.client_circuit_breaker_for(client_name, config))
+        Some(self.client_circuit_breaker_for(client, config))
     }
 
     fn client_circuit_breaker_for(
         &self,
-        client_name: &str,
+        client: &AuthenticatedClient,
         config: &CircuitBreakerConfig,
     ) -> Arc<CircuitBreaker> {
         self.client_circuit_breakers
-            .entry(client_name.to_string())
+            .entry(client.state_key())
             .or_insert_with(|| {
                 Arc::new(CircuitBreaker::new(
-                    &format!("client:{client_name}"),
+                    &format!("client:{}", client.name),
                     config,
                 ))
             })
@@ -361,6 +364,19 @@ pub struct AuthenticatedClient {
 }
 
 impl AuthenticatedClient {
+    /// Key for per-client rate-limit and circuit-breaker state.
+    ///
+    /// The credential digest, so keys sharing (or lacking) a display name keep
+    /// separate buckets. An identity with no credential falls back to a
+    /// `label:`-prefixed name, which cannot equal a digest.
+    fn state_key(&self) -> String {
+        if self.principal.is_empty() {
+            format!("label:{}", self.name)
+        } else {
+            self.principal.clone()
+        }
+    }
+
     /// Check if this client can access a backend
     #[must_use]
     pub fn can_access_backend(&self, backend: &str) -> bool {
@@ -960,7 +976,7 @@ fn client_preflight(
             client.name
         )));
     }
-    if !auth_config.check_client_circuit_breaker(&client.name) {
+    if !auth_config.check_client_circuit_breaker(client) {
         warn!(client = %client.name, path = %path, "Client circuit breaker open");
         return Some(circuit_open_response(format!(
             "Client '{}' circuit breaker is open. Try again later.",
@@ -988,6 +1004,10 @@ fn looks_like_jwt(token: &str) -> bool {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         })
 }
+
+#[cfg(test)]
+#[path = "auth_client_state_tests.rs"]
+mod client_state_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1235,7 +1255,7 @@ mod tests {
         let rate_limiters = DashMap::new();
         // Create a rate limiter with 2 requests per minute for testing
         let limiter = RateLimiter::direct(Quota::per_minute(NonZeroU32::new(2).unwrap()));
-        rate_limiters.insert("limited_client".to_string(), Arc::new(limiter));
+        rate_limiters.insert("label:limited_client".to_string(), Arc::new(limiter));
 
         let config = ResolvedAuthConfig {
             enabled: true,
@@ -1248,12 +1268,22 @@ mod tests {
         };
 
         // First two requests should succeed
-        assert!(config.check_rate_limit("limited_client"));
-        assert!(config.check_rate_limit("limited_client"));
+        let named = |name: &str| AuthenticatedClient {
+            principal: String::new(),
+            name: name.to_string(),
+            rate_limit: 0,
+            backends: vec![],
+            allowed_tools: None,
+            denied_tools: None,
+            admin: false,
+            authenticated: false,
+        };
+        assert!(config.check_rate_limit(&named("limited_client")));
+        assert!(config.check_rate_limit(&named("limited_client")));
         // Third request should be rate limited
-        assert!(!config.check_rate_limit("limited_client"));
+        assert!(!config.check_rate_limit(&named("limited_client")));
         // Unknown client (no limiter) should always succeed
-        assert!(config.check_rate_limit("unknown_client"));
+        assert!(config.check_rate_limit(&named("unknown_client")));
     }
 
     #[test]

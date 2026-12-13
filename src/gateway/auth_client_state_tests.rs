@@ -1,0 +1,122 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! Per-client rate limits and circuit breakers are keyed by the credential,
+//! not by the operator-chosen display name.
+
+use std::time::Duration;
+
+use super::*;
+use crate::config::{ApiKeyConfig, AuthConfig, CircuitBreakerConfig};
+
+fn key(secret: &str, name: &str, rate_limit: u32) -> ApiKeyConfig {
+    ApiKeyConfig {
+        key: secret.to_string(),
+        name: name.to_string(),
+        rate_limit,
+        backends: vec![],
+        allowed_tools: None,
+        denied_tools: None,
+        admin: false,
+    }
+}
+
+fn resolved(keys: Vec<ApiKeyConfig>) -> ResolvedAuthConfig {
+    ResolvedAuthConfig::from_config(&AuthConfig {
+        enabled: true,
+        bearer_token: Some("the-bearer".to_string()),
+        api_keys: keys,
+        public_paths: vec![],
+        client_circuit_breaker: Some(CircuitBreakerConfig {
+            enabled: true,
+            failure_threshold: 1,
+            success_threshold: 1,
+            reset_timeout: Duration::from_secs(60),
+        }),
+        single_user: false,
+    })
+}
+
+fn client(cfg: &ResolvedAuthConfig, secret: &str) -> AuthenticatedClient {
+    cfg.validate_token(secret).expect("secret validates")
+}
+
+fn assert_isolated(keys: Vec<ApiKeyConfig>) {
+    let cfg = resolved(keys);
+    let a = client(&cfg, "secret-a");
+    let b = client(&cfg, "secret-b");
+
+    // Rate limit: exhausting A leaves B untouched.
+    assert!(cfg.check_authenticated_client_rate_limit(&a));
+    assert!(!cfg.check_authenticated_client_rate_limit(&a));
+    assert!(cfg.check_authenticated_client_rate_limit(&b));
+
+    // Breaker: opening A's leaves B closed.
+    cfg.record_client_failure(&a);
+    assert!(!cfg.check_client_circuit_breaker(&a));
+    assert!(cfg.check_client_circuit_breaker(&b));
+    assert_eq!(cfg.client_circuit_state(&a), Some(CircuitState::Open));
+    assert_eq!(cfg.client_circuit_state(&b), Some(CircuitState::Closed));
+}
+
+#[test]
+fn same_name_keys_have_separate_state() {
+    assert_isolated(vec![
+        key("secret-a", "shared", 1),
+        key("secret-b", "shared", 1),
+    ]);
+}
+
+#[test]
+fn same_name_keys_have_separate_state_in_reverse_order() {
+    assert_isolated(vec![
+        key("secret-b", "shared", 1),
+        key("secret-a", "shared", 1),
+    ]);
+}
+
+#[test]
+fn unnamed_keys_have_separate_state() {
+    assert_isolated(vec![key("secret-a", "", 1), key("secret-b", "", 1)]);
+}
+
+#[test]
+fn one_key_presented_twice_shares_its_bucket() {
+    let cfg = resolved(vec![key("secret-a", "solo", 1)]);
+    let first = client(&cfg, "secret-a");
+    let second = client(&cfg, "secret-a");
+
+    assert!(cfg.check_authenticated_client_rate_limit(&first));
+    assert!(!cfg.check_authenticated_client_rate_limit(&second));
+
+    cfg.record_client_failure(&first);
+    assert!(!cfg.check_client_circuit_breaker(&second));
+}
+
+#[test]
+fn key_named_like_a_reserved_word_does_not_touch_the_bearer() {
+    let cfg = resolved(vec![key("secret-a", "bearer", 1)]);
+    let a = client(&cfg, "secret-a");
+    let bearer = client(&cfg, "the-bearer");
+
+    cfg.record_client_failure(&a);
+    assert!(!cfg.check_client_circuit_breaker(&a));
+    assert!(cfg.check_client_circuit_breaker(&bearer));
+    assert_eq!(
+        cfg.client_circuit_state(&bearer),
+        Some(CircuitState::Closed)
+    );
+}
+
+#[test]
+fn identity_without_a_credential_falls_back_to_a_label_key() {
+    let cfg = resolved(vec![]);
+    let mut anon = client(&cfg, "the-bearer");
+    anon.principal = String::new();
+    anon.name = "bearer".to_string();
+
+    cfg.record_client_failure(&anon);
+    assert_eq!(cfg.client_circuit_state(&anon), Some(CircuitState::Open));
+    // A real credential named "bearer" is a different bucket from the label.
+    let real = client(&cfg, "the-bearer");
+    assert!(cfg.check_client_circuit_breaker(&real));
+}

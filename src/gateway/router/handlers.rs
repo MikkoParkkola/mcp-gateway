@@ -846,9 +846,9 @@ pub(super) async fn meta_mcp_handler(
 
     if let Some(ref client) = client {
         if response.error.is_some() {
-            state.auth_config.record_client_failure(&client.name);
+            state.auth_config.record_client_failure(client);
         } else {
-            state.auth_config.record_client_success(&client.name);
+            state.auth_config.record_client_success(client);
         }
     }
 

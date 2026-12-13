@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Per-client rate limits and circuit breakers are keyed by the credential,
+  not the display name.** API keys that shared a name, or had none, shared one
+  rate-limit bucket and one breaker, so one noisy key could lock out the
+  others. Each key now has its own state; an identity without a credential
+  keeps a separate name-labelled bucket.
+
 ## [3.5.4] - 2026-12-12
 
 ### Security
