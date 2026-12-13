@@ -193,6 +193,45 @@ pub(crate) fn read_one(path: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
     sys::read_one(path, bounds)
 }
 
+/// One file read by [`read_located`]: its bytes, which file it was, and every
+/// directory and link the resolution passed through.
+#[derive(Debug)]
+pub(crate) struct Located {
+    pub(crate) bytes: Vec<u8>,
+    /// (`st_dev`, `st_ino`) of the file read. `None` where the platform gives
+    /// none (Windows).
+    pub(crate) id: Option<(u64, u64)>,
+    /// Root-relative paths, after links, of each directory entered, each link
+    /// crossed and the file itself, in the order met.
+    pub(crate) trail: Vec<PathBuf>,
+}
+
+/// Read `relative` under `root` as [`read_in`] does, reporting where the read
+/// went. The lock's placement is judged from this, so the lock is read by the
+/// same confined walk as every capability file.
+pub(crate) fn read_located(
+    root: &Path,
+    relative: &Path,
+    bounds: &Bounds,
+) -> Result<Located, Why> {
+    #[cfg(test)]
+    return sys::read_located(root, relative, bounds, None);
+    #[cfg(not(test))]
+    sys::read_located(root, relative, bounds)
+}
+
+/// [`read_located`] calling `hook` with the number of components resolved so
+/// far, before each next one: a row moves the files under a walk with it.
+#[cfg(test)]
+pub(crate) fn read_located_hooked(
+    root: &Path,
+    relative: &Path,
+    bounds: &Bounds,
+    hook: &dyn Fn(usize),
+) -> Result<Located, Why> {
+    sys::read_located(root, relative, bounds, Some(hook))
+}
+
 /// Read `relative` under `root` with the walk's confinement: each step is
 /// resolved from the root, and a link out of it is not followed. For a file
 /// re-read after a walk found it (a recorded pin mismatch).

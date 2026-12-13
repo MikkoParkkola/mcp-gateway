@@ -32,7 +32,15 @@ impl Default for LockState {
 }
 
 impl LockState {
+    /// Record what the disk holds. A good lock replaces the one in force; any
+    /// other observation leaves it standing (sticky), so a transient bad read
+    /// never widens admission.
     pub(crate) fn refresh(&mut self, observed: Observed) {
+        if let Observed::Present(lock) = &observed
+            && self.effective.as_deref() != Some(lock)
+        {
+            self.effective = Some(Arc::new(lock.clone()));
+        }
         self.observed = observed;
     }
 

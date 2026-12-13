@@ -14,7 +14,7 @@ use std::path::{Component, Path, PathBuf};
 
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 
-use super::{Bound, Bounds, ReadFile, Unread, Walk, Why, capability_name};
+use super::{Bound, Bounds, Located, ReadFile, Unread, Walk, Why, capability_name};
 
 #[path = "reader_unix_open.rs"]
 mod open;
@@ -31,6 +31,46 @@ pub(super) fn read_one(path: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
 }
 
 #[cfg(any(feature = "webui", test))]
+impl Ctx<'_> {
+    /// Note one place a resolution went: the directory `real` (root-relative,
+    /// after links), plus `name` when it is a link or the file itself.
+    fn mark(&mut self, real: &[Vec<u8>], name: &[u8]) {
+        let mut path = PathBuf::new();
+        for part in real {
+            path.push(OsStr::from_bytes(part));
+        }
+        if !name.is_empty() {
+            path.push(OsStr::from_bytes(name));
+        }
+        self.trail.push(path);
+    }
+}
+
+/// [`read_in`], also reporting where the read went and which file it was.
+pub(super) fn read_located(
+    root: &Path,
+    relative: &Path,
+    bounds: &Bounds,
+    #[cfg(test)] hook: Option<&dyn Fn(usize)>,
+) -> Result<Located, Why> {
+    let mut ctx = Ctx::open(root, bounds).map_err(failed)?;
+    #[cfg(test)]
+    {
+        ctx.hook = hook;
+    }
+    let parts = ctx.join(&[], relative.as_os_str().as_bytes())?;
+    let (Resolved::File(fd), _) = ctx.resolve(parts, 0)? else {
+        return Err(Why::NotRegular);
+    };
+    let id = id_of(&fd);
+    let bytes = read_held(fd, bounds.file_bytes)?;
+    Ok(Located {
+        bytes,
+        id,
+        trail: ctx.trail,
+    })
+}
+
 pub(super) fn read_in(root: &Path, relative: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
     let mut ctx = Ctx::open(root, bounds).map_err(failed)?;
     let parts = ctx.join(&[], relative.as_os_str().as_bytes())?;
@@ -74,6 +114,12 @@ struct Ctx<'a> {
     dirs: usize,
     hops: usize,
     staged: u64,
+    /// Every directory entered and link crossed by [`Self::resolve`], as
+    /// root-relative paths after links: where a read really went.
+    trail: Vec<PathBuf>,
+    /// Called after each resolution step with its number, from 1.
+    #[cfg(test)]
+    hook: Option<&'a dyn Fn(usize)>,
 }
 
 /// (`st_dev`, `st_ino`): which directory a handle is.
@@ -116,6 +162,9 @@ impl<'a> Ctx<'a> {
             dirs: 0,
             hops: 0,
             staged: 0,
+            trail: Vec::new(),
+            #[cfg(test)]
+            hook: None,
         })
     }
 
@@ -416,7 +465,16 @@ impl Ctx<'_> {
         let mut queue: VecDeque<Part> = parts.into();
         let mut stack = vec![rustix::io::dup(&self.root).map_err(failed)?];
         let mut real: Vec<Vec<u8>> = Vec::new();
+        let mut done = 0_usize;
         while let Some(part) = queue.pop_front() {
+            // After `done` components, before the next one.
+            #[cfg(test)]
+            if done > 0
+                && let Some(hook) = self.hook
+            {
+                hook(done);
+            }
+            done += 1;
             let name = match part {
                 Part::Up => {
                     real.pop().ok_or(Why::OutsideRoot)?;
@@ -432,6 +490,7 @@ impl Ctx<'_> {
             match FileType::from_raw_mode(stat.st_mode) {
                 FileType::Symlink => {
                     let target = rustix::fs::readlinkat(cur, os, Vec::new()).map_err(failed)?;
+                    self.mark(&real, &name);
                     hops = self.hop(hops)?;
                     let again = self.join(&real, target.as_bytes())?;
                     let rest: Vec<Part> = queue.drain(..).collect();
@@ -443,9 +502,11 @@ impl Ctx<'_> {
                     let fd = self.open_dir(cur, os)?;
                     stack.push(fd);
                     real.push(name);
+                    self.mark(&real, &[]);
                 }
                 FileType::RegularFile if last => {
                     let fd = open_regular(cur, os, Last::NoFollow)?;
+                    self.mark(&real, &name);
                     return Ok((Resolved::File(fd), hops));
                 }
                 _ if last => return Ok((Resolved::Other, hops)),

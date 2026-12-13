@@ -5,7 +5,8 @@
 
 use std::path::PathBuf;
 
-use super::{CapabilityBackend, super::lock_place::Observed, super::lock_state::LockMode};
+use super::super::lock_place::{Observed, Unreadable, observe};
+use super::{CapabilityBackend, super::lock_state::LockMode};
 
 impl CapabilityBackend {
     /// The config file this gateway was started with: the lock sits beside it.
@@ -25,6 +26,40 @@ impl CapabilityBackend {
         self.lock.read().observed().clone()
     }
 
-    /// Re-read the lock from disk into the lock state.
-    pub(crate) async fn refresh_lock(&self) {}
+    /// Re-read the lock from disk into the lock state. Never writes it.
+    pub(crate) async fn refresh_lock(&self) {
+        let Some((config, roots)) = self.lock_inputs() else {
+            return;
+        };
+        let observed = tokio::task::spawn_blocking(move || observe(&config, &roots))
+            .await
+            .unwrap_or(Observed::Unreadable(Unreadable::Io(
+                std::io::ErrorKind::Other,
+            )));
+        let changed = self.lock.read().observed() != &observed;
+        if changed {
+            match &observed {
+                Observed::Present(lock) => {
+                    tracing::info!(backend = %self.name, entries = lock.len(), "capability lock in force");
+                }
+                Observed::Missing => {
+                    tracing::warn!(backend = %self.name, "no capability lock beside the config file");
+                }
+                Observed::Unreadable(why) => {
+                    tracing::error!(backend = %self.name, why = ?why, "capability lock unreadable");
+                }
+                Observed::Misplaced(why) => {
+                    tracing::error!(backend = %self.name, why = ?why, "capability lock misplaced; ignored");
+                }
+            }
+        }
+        self.lock.write().refresh(observed);
+    }
+
+    /// What reading the lock needs: the config path and the capability roots
+    /// as configured. `None` when the backend was given no config path.
+    pub(crate) fn lock_inputs(&self) -> Option<(PathBuf, Vec<String>)> {
+        let config = self.config_path.clone()?;
+        Some((config, self.directories.read().clone()))
+    }
 }
