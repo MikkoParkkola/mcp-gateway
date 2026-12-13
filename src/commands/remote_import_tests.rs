@@ -480,3 +480,33 @@ async fn a_lost_confirm_reply_is_uncertain_and_never_resent() {
     assert_eq!(sent_.len(), 2);
     assert_eq!(outcome.exit(), CliExit::UncertainOutcome);
 }
+
+#[tokio::test]
+async fn a_describe_missing_its_preview_or_its_token_stops_before_any_question() {
+    let shown = json!({"transport": "http", "url": "https://mcp.example.test/"});
+    for partial in [json!({"preview": shown}), json!({"confirm": TOKEN})] {
+        let (sent_, outcome, asked) = preview(
+            &ARGV,
+            vec![answer(StatusCode::ACCEPTED, &partial)],
+            Answer::Proceed,
+        )
+        .await;
+        assert_eq!(sent_.len(), 1, "{partial}");
+        assert_eq!(outcome.exit(), CliExit::Gateway, "{partial}");
+        assert_eq!(asked, None, "{partial}");
+    }
+}
+
+#[test]
+fn a_remote_import_refuses_what_it_would_silently_drop() {
+    let cases: [(&[&str], &str); 2] = [
+        (&["--preview", "--select", "a"], "--select"),
+        (&["--digest", D, "-o", "elsewhere"], "--output"),
+    ];
+    for (extra, flag) in cases {
+        let mut argv = vec!["cap", "import", URL, "--gateway", GW];
+        argv.extend(extra);
+        let message = refused(&argv);
+        assert!(message.contains(flag), "{argv:?}: {message}");
+    }
+}
