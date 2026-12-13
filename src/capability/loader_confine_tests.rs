@@ -221,26 +221,3 @@ async fn a_directory_link_inside_the_root_is_walked() {
 
     assert_eq!(loaded.files.len(), 2, "both paths are read");
 }
-
-/// MIK-11350.READ.7 (T54): a file the pass could not read keeps the entry
-/// already installed from it.
-#[tokio::test]
-async fn an_unread_file_keeps_its_installed_entry() {
-    use std::os::unix::fs::PermissionsExt as _;
-    if rustix::process::geteuid().is_root() {
-        // Root reads a mode-000 file; the row needs a refused read.
-        return;
-    }
-    let dir = TempDir::new().unwrap();
-    write(dir.path(), "kept.yaml", "kept");
-    let backend = CapabilityBackend::new("caps", Arc::new(CapabilityExecutor::new()));
-    backend.load_from_directory(root(&dir)).await.unwrap();
-    assert!(backend.has_capability("kept"));
-
-    let file = dir.path().join("kept.yaml");
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
-    backend.reload().await.unwrap();
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
-
-    assert!(backend.has_capability("kept"), "not read is not deleted");
-}

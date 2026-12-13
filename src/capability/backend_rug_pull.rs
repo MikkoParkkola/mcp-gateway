@@ -87,12 +87,18 @@ impl CapabilityBackend {
     pub(crate) fn current_mismatches(&self) -> Mismatches {
         let mut mismatches = Mismatches::default();
         for record in self.rug_pull_records() {
-            // The capability reader: never blocks on a FIFO, bounded.
-            let read = super::super::reader::read_one(
-                std::path::Path::new(&record.file),
-                &super::super::reader::Bounds::DEFAULT,
-            )
-            .map(String::from_utf8);
+            // Re-read under the configured root it was found in, with the
+            // walk's confinement: a recorded path that now leads out of its
+            // root is never followed. A record under no configured root is
+            // not judged.
+            let roots = self.directories.read().clone();
+            let reader = super::super::reader::Bounds::DEFAULT;
+            let read = super::super::reader::split_root(&roots, &record.file)
+                .ok_or(super::super::reader::Why::OutsideRoot)
+                .and_then(|(root, rest)| {
+                    super::super::reader::read_in(Path::new(root), Path::new(rest), &reader)
+                })
+                .map(String::from_utf8);
             let content = match read {
                 Ok(Ok(content)) => content,
                 // Gone: nothing is left to decide about.
@@ -247,6 +253,14 @@ async fn detect_rug_pulls_in_dir(root: &str, dir: &Path, out: &mut Vec<RugPullRe
     let Ok(Ok(walk)) = walked else {
         return;
     };
+    if !walk.coverage.complete() {
+        warn!(
+            path = %dir.display(),
+            bounds = ?walk.coverage.bounds,
+            not_examined_at_least = walk.coverage.not_examined_at_least,
+            "Rug-pull scan stopped at a bound; this directory was not fully checked",
+        );
+    }
     for read in walk.files {
         let path = read.path;
         let Ok(content) = String::from_utf8(read.bytes) else {

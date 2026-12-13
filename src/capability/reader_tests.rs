@@ -73,7 +73,10 @@ fn every_listed_entry_is_charged() {
     let walked = walk(dir.path(), &bounds).unwrap();
 
     assert_eq!(walked.coverage.bounds, [Bound::Entries]);
-    assert_eq!(walked.coverage.not_examined_at_least, 2, "entries 4 and 5");
+    assert_eq!(
+        walked.coverage.not_examined_at_least, 1,
+        "a lower bound: the entry over the budget; the rest were never listed"
+    );
 }
 
 /// MIK-11350.READ.3 (T45): directories opened are charged.
@@ -124,7 +127,7 @@ fn a_file_over_the_size_bound_is_too_large() {
 
     assert!(walked.files.is_empty());
     assert_eq!(walked.unread[0].why, super::Why::TooLarge);
-    assert!(!walked.unread[0].why.keeps_installed());
+    assert!(!walked.unread[0].why.unjudged());
 }
 
 /// MIK-11350.READ.6 (T51): two in-root paths to one subtree are both walked
@@ -162,7 +165,63 @@ fn a_link_chain_past_the_hop_limit_is_not_followed() {
     let walked = walk(dir.path(), &tight()).unwrap();
 
     assert!(walked.files.is_empty());
-    assert_eq!(walked.unread[0].why, super::Why::OutsideRoot);
+    // Not examined at the hop bound: not a confinement finding.
+    assert_eq!(walked.unread[0].why, super::Why::Bounded(Bound::Hops));
+    assert!(walked.unread[0].why.unjudged());
+    assert!(walked.coverage.bounds.contains(&Bound::Hops));
+}
+
+/// `..` after a link applies to the directory the link reached, as the kernel
+/// resolves it, not to the text before it.
+#[cfg(unix)]
+#[test]
+fn dot_dot_after_a_link_applies_to_where_the_link_went() {
+    let dir = TempDir::new().unwrap();
+    std::fs::create_dir_all(dir.path().join("deep/inner")).unwrap();
+    std::fs::write(dir.path().join("deep/x.yaml"), "name: deep\n").unwrap();
+    std::fs::write(dir.path().join("x.yaml"), "name: top\n").unwrap();
+    std::os::unix::fs::symlink("deep/inner", dir.path().join("sub")).unwrap();
+    std::os::unix::fs::symlink("sub/../x.yaml", dir.path().join("l.yaml")).unwrap();
+
+    let bytes = super::read_in(dir.path(), Path::new("l.yaml"), &tight()).unwrap();
+
+    assert_eq!(bytes, b"name: deep\n", "what the kernel itself would open");
+    let kernel = std::fs::read(dir.path().join("l.yaml")).unwrap();
+    assert_eq!(bytes, kernel);
+}
+
+/// A recorded file re-read is confined to its root: a link that now leads
+/// out of the root is not followed.
+#[cfg(unix)]
+#[test]
+fn a_confined_reread_does_not_follow_a_link_out() {
+    let dir = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    std::fs::write(outside.path().join("secret.yaml"), "name: secret\n").unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("secret.yaml"),
+        dir.path().join("x.yaml"),
+    )
+    .unwrap();
+
+    let read = super::read_in(dir.path(), Path::new("x.yaml"), &tight());
+
+    assert_eq!(read, Err(super::Why::OutsideRoot));
+}
+
+/// The root a recorded path came from, and the path below it.
+#[test]
+fn a_recorded_path_splits_at_its_configured_root() {
+    let roots = vec!["/caps".to_string(), "/caps-other/".to_string()];
+    assert_eq!(
+        super::split_root(&roots, "/caps/a/x.yaml"),
+        Some(("/caps", "a/x.yaml"))
+    );
+    assert_eq!(
+        super::split_root(&roots, "/caps-other/x.yaml"),
+        Some(("/caps-other/", "x.yaml"))
+    );
+    assert_eq!(super::split_root(&roots, "/elsewhere/x.yaml"), None);
 }
 
 /// MIK-11350.READ.1 (T24, Windows): a junction inside a root is refused, even

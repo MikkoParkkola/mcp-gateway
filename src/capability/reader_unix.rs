@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Unix walk: every step is an `openat` relative to a directory held inside
-//! the root, with `O_NOFOLLOW`; a link is read with `readlinkat`, resolved to a
-//! root-relative path and walked again from the root, so no path the kernel
-//! resolves can leave the root.
+//! the root, with `O_NOFOLLOW`; a link is read with `readlinkat` and its target
+//! resolved again from the root, one component at a time in filesystem order
+//! (`..` applies to the directory actually reached, after any link), so no
+//! path the kernel resolves can leave the root.
 
+use std::collections::VecDeque;
 use std::ffi::OsStr;
-use std::fs::File;
-use std::io::Read as _;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path, PathBuf};
@@ -16,56 +16,44 @@ use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 
 use super::{Bound, Bounds, ReadFile, Unread, Walk, Why, capability_name};
 
+#[path = "reader_unix_open.rs"]
+mod open;
+use open::{LOST, Last, failed, open_regular, read_held, size_of};
+
 const DIR: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
-const FILE: OFlags = OFlags::RDONLY
-    .union(OFlags::NOFOLLOW)
-    .union(OFlags::NONBLOCK)
-    .union(OFlags::CLOEXEC);
-
-/// A failed step whose error was not kept.
-const LOST: Why = Why::Failed(std::io::ErrorKind::Other);
-
-/// A failed step, by its error's kind.
-fn failed(error: impl Into<std::io::Error>) -> Why {
-    Why::Failed(error.into().kind())
-}
 
 pub(super) fn read_one(path: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
-    // No root to confine to: the final name may be a link, as a configured
-    // file may be. The open still never blocks.
-    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let fd = rustix::fs::open(path, flags, Mode::empty()).map_err(failed)?;
-    read_held(fd, bounds)
+    let fd = open_regular(rustix::fs::CWD, path.as_os_str(), Last::Follow)?;
+    read_held(fd, bounds.file_bytes)
 }
 
-/// Read a held handle whole: a regular file within the size bound.
-fn read_held(fd: OwnedFd, bounds: &Bounds) -> Result<Vec<u8>, Why> {
-    let stat = rustix::fs::fstat(&fd).map_err(failed)?;
-    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
-        return Err(Why::NotRegular);
+pub(super) fn read_in(root: &Path, relative: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
+    let mut ctx = Ctx::open(root, bounds).map_err(failed)?;
+    let parts = ctx.join(&[], relative.as_os_str().as_bytes())?;
+    match ctx.resolve(parts, 0)? {
+        (Resolved::File(fd), _) => read_held(fd, bounds.file_bytes),
+        _ => Err(Why::NotRegular),
     }
-    let size = u64::try_from(stat.st_size).unwrap_or(u64::MAX);
-    if size > bounds.file_bytes {
-        return Err(Why::TooLarge);
-    }
-    let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
-    // One byte past the bound: a file that grew since the fstat is caught.
-    File::from(fd)
-        .take(bounds.file_bytes + 1)
-        .read_to_end(&mut bytes)
-        .map_err(failed)?;
-    if bytes.len() as u64 > bounds.file_bytes {
-        return Err(Why::TooLarge);
-    }
-    Ok(bytes)
+}
+
+/// One step of a root-relative path, kept in order: `..` is applied to the
+/// directory reached, never folded into the text before links are resolved.
+#[derive(Clone)]
+enum Part {
+    Name(Vec<u8>),
+    Up,
 }
 
 /// What a root-relative path resolved to.
 enum Resolved {
-    Dir { fd: OwnedFd, real: Vec<Vec<u8>> },
+    /// A directory, with its root-relative path after links.
+    Dir {
+        fd: OwnedFd,
+        real: Vec<Vec<u8>>,
+    },
     File(OwnedFd),
     Other,
 }
@@ -95,36 +83,41 @@ fn id_of(fd: impl AsFd) -> Option<(u64, u64)> {
 }
 
 pub(super) fn walk(root: &Path, bounds: &Bounds) -> std::io::Result<Walk> {
-    // The root is the operator's own path and may be a link (a macOS temp
-    // dir sits behind /var -> /private/var): it alone is opened following.
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-    let held = rustix::fs::open(root, flags, Mode::empty())?;
-    let id = id_of(&held).ok_or_else(|| std::io::Error::other("cannot stat the root"))?;
-    let first = rustix::io::dup(&held)?;
-    let mut root_paths = vec![root.to_path_buf()];
-    if let Ok(canonical) = std::fs::canonicalize(root)
-        && canonical != root
-    {
-        root_paths.push(canonical);
-    }
-    let mut ctx = Ctx {
-        bounds,
-        root: held,
-        root_paths,
-        out: Walk::default(),
-        files: 0,
-        entries: 0,
-        dirs: 0,
-        hops: 0,
-        staged: 0,
-    };
+    let mut ctx = Ctx::open(root, bounds)?;
+    let id = id_of(&ctx.root).ok_or_else(|| std::io::Error::other("cannot stat the root"))?;
+    let first = rustix::io::dup(&ctx.root)?;
     let mut ancestry = vec![id];
     // A stop is already recorded in the coverage.
-    let _ = ctx.visit(&first, root, &[], 0, &mut ancestry);
+    let _ = ctx.visit(&first, root, &[], 0, 0, &mut ancestry);
     Ok(ctx.out)
 }
 
-impl Ctx<'_> {
+impl<'a> Ctx<'a> {
+    /// Hold `root`. The root is the operator's own path and may be a link (a
+    /// macOS temp dir sits behind /var -> /private/var): it alone is opened
+    /// following links.
+    fn open(root: &Path, bounds: &'a Bounds) -> std::io::Result<Self> {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let held = rustix::fs::open(root, flags, Mode::empty())?;
+        let mut root_paths = vec![root.to_path_buf()];
+        if let Ok(canonical) = std::fs::canonicalize(root)
+            && canonical != root
+        {
+            root_paths.push(canonical);
+        }
+        Ok(Self {
+            bounds,
+            root: held,
+            root_paths,
+            out: Walk::default(),
+            files: 0,
+            entries: 0,
+            dirs: 0,
+            hops: 0,
+            staged: 0,
+        })
+    }
+
     fn unread(&mut self, path: PathBuf, why: Why) {
         self.out.unread.push(Unread { path, why });
     }
@@ -133,15 +126,19 @@ impl Ctx<'_> {
         self.out.coverage.hit(bound);
         self.out.coverage.not_examined_at_least += count;
     }
+}
 
+impl Ctx<'_> {
     /// Walk one held directory. `real` is its root-relative path after links,
-    /// which relative link targets under it resolve against.
+    /// which relative link targets under it resolve against; `path_hops` is
+    /// how many links the lexical path to it already crossed.
     fn visit(
         &mut self,
         dir: &OwnedFd,
         lexical: &Path,
         real: &[Vec<u8>],
         depth: usize,
+        path_hops: usize,
         ancestry: &mut Vec<(u64, u64)>,
     ) -> Result<(), Stop> {
         let Ok(listing) = rustix::fs::Dir::read_from(dir) else {
@@ -149,6 +146,7 @@ impl Ctx<'_> {
             return Ok(());
         };
         let mut names = Vec::new();
+        let mut over = false;
         for entry in listing {
             let Ok(entry) = entry else {
                 // A listing that fails part-way: what it held is not judged.
@@ -156,26 +154,35 @@ impl Ctx<'_> {
                 break;
             };
             let name = entry.file_name().to_bytes();
-            if name != b"." && name != b".." {
-                names.push(name.to_vec());
+            if name == b"." || name == b".." {
+                continue;
             }
-        }
-        names.sort();
-        for (at, name) in names.iter().enumerate() {
+            // Charged as listed: a wide directory is never buffered past the
+            // entry budget.
             self.entries += 1;
             if self.entries > self.bounds.entries {
-                self.skipped(Bound::Entries, names.len() - at);
-                return Err(Stop);
+                over = true;
+                break;
             }
+            names.push(name.to_vec());
+        }
+        names.sort();
+        for name in &names {
             if name.first() == Some(&b'.') {
                 continue;
             }
-            self.entry(dir, lexical, real, name, depth, ancestry)?;
+            self.entry(dir, lexical, real, name, depth, path_hops, ancestry)?;
+        }
+        if over {
+            // At least the entry over the budget; the rest were never listed.
+            self.skipped(Bound::Entries, 1);
+            return Err(Stop);
         }
         Ok(())
     }
 
     /// One listed entry of a held directory.
+    #[allow(clippy::too_many_arguments)]
     fn entry(
         &mut self,
         dir: &OwnedFd,
@@ -183,61 +190,64 @@ impl Ctx<'_> {
         real: &[Vec<u8>],
         name: &[u8],
         depth: usize,
+        path_hops: usize,
         ancestry: &mut Vec<(u64, u64)>,
     ) -> Result<(), Stop> {
         let os = OsStr::from_bytes(name);
         let path = lexical.join(os);
         let wanted = capability_name(&os.to_string_lossy());
-        let Ok(stat) = rustix::fs::statat(dir, os, AtFlags::SYMLINK_NOFOLLOW) else {
-            if wanted {
-                self.unread(path, LOST);
+        let stat = match rustix::fs::statat(dir, os, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) => stat,
+            Err(e) => {
+                if wanted {
+                    self.unread(path, failed(e));
+                }
+                return Ok(());
             }
-            return Ok(());
         };
         match FileType::from_raw_mode(stat.st_mode) {
             FileType::Directory => {
-                let Ok(fd) = rustix::fs::openat(dir, os, DIR, Mode::empty()) else {
-                    self.unread(path, LOST);
-                    return Ok(());
+                let fd = match self.open_dir(dir, os) {
+                    Ok(fd) => fd,
+                    Err(why) => {
+                        self.unread(path, why);
+                        return Ok(());
+                    }
                 };
                 let mut below = real.to_vec();
                 below.push(name.to_vec());
-                self.enter(&fd, &path, &below, depth, ancestry)
+                self.enter(&fd, &path, &below, depth, path_hops, ancestry)
             }
             FileType::Symlink => {
-                let Ok(target) = rustix::fs::readlinkat(dir, os, Vec::new()) else {
-                    if wanted {
-                        self.unread(path, LOST);
+                let followed = rustix::fs::readlinkat(dir, os, Vec::new())
+                    .map_err(failed)
+                    .and_then(|target| self.follow(real, target.as_bytes(), path_hops));
+                match followed {
+                    Ok((Resolved::Dir { fd, real: below }, hops)) => {
+                        self.enter(&fd, &path, &below, depth, hops, ancestry)
                     }
-                    return Ok(());
-                };
-                match self.follow(real, target.as_bytes()) {
-                    Ok(Resolved::Dir { fd, real: below }) => {
-                        self.enter(&fd, &path, &below, depth, ancestry)
-                    }
-                    Ok(Resolved::File(fd)) if wanted => self.read_file(fd, path),
-                    Ok(Resolved::Other) if wanted => {
+                    Ok((Resolved::File(fd), _)) if wanted => self.read_file(fd, path),
+                    Ok((Resolved::Other, _)) if wanted => {
                         self.unread(path, Why::NotRegular);
                         Ok(())
                     }
-                    Err(why) if wanted => {
+                    // A link not followed is reported when it is a capability
+                    // name, or when nothing was judged (it may be a directory
+                    // alias whose subtree was not read).
+                    Err(why) if wanted || why.unjudged() => {
                         self.unread(path, why);
                         Ok(())
                     }
                     _ => Ok(()),
                 }
             }
-            FileType::RegularFile if wanted => {
-                // NOFOLLOW: a link swapped in since the stat is refused, never
-                // followed out of the root.
-                match rustix::fs::openat(dir, os, FILE, Mode::empty()).map_err(failed) {
-                    Ok(fd) => self.read_file(fd, path),
-                    Err(why) => {
-                        self.unread(path, why);
-                        Ok(())
-                    }
+            FileType::RegularFile if wanted => match open_regular(dir, os, Last::NoFollow) {
+                Ok(fd) => self.read_file(fd, path),
+                Err(why) => {
+                    self.unread(path, why);
+                    Ok(())
                 }
-            }
+            },
             FileType::RegularFile => Ok(()),
             _ => {
                 if wanted {
@@ -248,6 +258,17 @@ impl Ctx<'_> {
         }
     }
 
+    /// Open a subdirectory of a held directory, charged to the directory
+    /// budget before the open is issued.
+    fn open_dir(&mut self, dir: impl AsFd, name: &OsStr) -> Result<OwnedFd, Why> {
+        self.dirs += 1;
+        if self.dirs > self.bounds.dirs {
+            self.skipped(Bound::Dirs, 1);
+            return Err(Why::Bounded(Bound::Dirs));
+        }
+        rustix::fs::openat(dir, name, DIR, Mode::empty()).map_err(failed)
+    }
+
     /// Descend into a held directory one level below `depth`.
     fn enter(
         &mut self,
@@ -255,16 +276,12 @@ impl Ctx<'_> {
         path: &Path,
         real: &[Vec<u8>],
         depth: usize,
+        path_hops: usize,
         ancestry: &mut Vec<(u64, u64)>,
     ) -> Result<(), Stop> {
         if depth + 1 > self.bounds.depth {
             self.skipped(Bound::Depth, 1);
             return Ok(());
-        }
-        self.dirs += 1;
-        if self.dirs > self.bounds.dirs {
-            self.skipped(Bound::Dirs, 1);
-            return Err(Stop);
         }
         let Some(id) = id_of(fd) else {
             self.unread(path.to_path_buf(), LOST);
@@ -278,27 +295,39 @@ impl Ctx<'_> {
             return Ok(());
         }
         ancestry.push(id);
-        let walked = self.visit(fd, path, real, depth + 1, ancestry);
+        let walked = self.visit(fd, path, real, depth + 1, path_hops, ancestry);
         ancestry.pop();
         walked
     }
 
-    /// Read one capability file from its held handle, within the file count
-    /// and the staging bound.
+    /// Read one capability file from its held handle, within the file count,
+    /// the size bound and what is left of the staging bound: no read ever
+    /// allocates past the walk's staging cap.
     fn read_file(&mut self, fd: OwnedFd, path: PathBuf) -> Result<(), Stop> {
         if self.files >= self.bounds.files {
             self.skipped(Bound::Files, 1);
             return Err(Stop);
         }
         self.files += 1;
-        match read_held(fd, self.bounds) {
+        let size = match size_of(&fd) {
+            Ok(size) if size > self.bounds.file_bytes => Err(Why::TooLarge),
+            other => other,
+        };
+        let size = match size {
+            Ok(size) => size,
+            Err(why) => {
+                self.unread(path, why);
+                return Ok(());
+            }
+        };
+        let left = self.bounds.staging_bytes.saturating_sub(self.staged);
+        if size > left {
+            self.skipped(Bound::Staging, 1);
+            return Err(Stop);
+        }
+        match read_held(fd, self.bounds.file_bytes.min(left)) {
             Ok(bytes) => {
-                let size = bytes.len() as u64;
-                if self.staged + size > self.bounds.staging_bytes {
-                    self.skipped(Bound::Staging, 1);
-                    return Err(Stop);
-                }
-                self.staged += size;
+                self.staged += bytes.len() as u64;
                 self.out.files.push(ReadFile { path, bytes });
                 Ok(())
             }
@@ -308,25 +337,41 @@ impl Ctx<'_> {
             }
         }
     }
+}
 
-    /// Follow a link found in the directory at root-relative `base`.
-    fn follow(&mut self, base: &[Vec<u8>], target: &[u8]) -> Result<Resolved, Why> {
-        // The link itself is the path's first hop.
+impl Ctx<'_> {
+    /// Charge one link crossed on a path that already crossed `path_hops`:
+    /// the new count, or `Bounded` when the root's or the path's hop budget
+    /// is spent.
+    fn hop(&mut self, path_hops: usize) -> Result<usize, Why> {
         self.hops += 1;
-        if self.hops > self.bounds.hops {
-            self.out.coverage.hit(Bound::Hops);
-            return Err(Why::OutsideRoot);
+        let hops = path_hops + 1;
+        if self.hops > self.bounds.hops || hops > self.bounds.hops_per_path {
+            self.skipped(Bound::Hops, 1);
+            return Err(Why::Bounded(Bound::Hops));
         }
-        let parts = self.join(base, target)?;
-        self.resolve(parts)
+        Ok(hops)
     }
 
-    /// `target` read in the directory at root-relative `base`, as normalized
-    /// root-relative parts; `OutsideRoot` when it climbs above the root or
-    /// names an absolute path outside it.
-    fn join(&self, base: &[Vec<u8>], target: &[u8]) -> Result<Vec<Vec<u8>>, Why> {
+    /// Follow a link found in the directory at root-relative `base`, on a
+    /// lexical path that already crossed `path_hops` links.
+    fn follow(
+        &mut self,
+        base: &[Vec<u8>],
+        target: &[u8],
+        path_hops: usize,
+    ) -> Result<(Resolved, usize), Why> {
+        let hops = self.hop(path_hops)?;
+        let parts = self.join(base, target)?;
+        self.resolve(parts, hops)
+    }
+
+    /// `target`, read in the directory at root-relative `base`, as root-relative
+    /// parts in order, `..` kept. `OutsideRoot` for an absolute target outside
+    /// the root.
+    fn join(&self, base: &[Vec<u8>], target: &[u8]) -> Result<Vec<Part>, Why> {
         let target = Path::new(OsStr::from_bytes(target));
-        let (mut parts, rest) = if target.is_absolute() {
+        let (mut parts, rest): (Vec<Part>, &Path) = if target.is_absolute() {
             let rest = self
                 .root_paths
                 .iter()
@@ -334,14 +379,12 @@ impl Ctx<'_> {
                 .ok_or(Why::OutsideRoot)?;
             (Vec::new(), rest)
         } else {
-            (base.to_vec(), target)
+            (base.iter().cloned().map(Part::Name).collect(), target)
         };
         for part in rest.components() {
             match part {
-                Component::Normal(name) => parts.push(name.as_bytes().to_vec()),
-                Component::ParentDir => {
-                    parts.pop().ok_or(Why::OutsideRoot)?;
-                }
+                Component::Normal(name) => parts.push(Part::Name(name.as_bytes().to_vec())),
+                Component::ParentDir => parts.push(Part::Up),
                 Component::CurDir => {}
                 Component::RootDir | Component::Prefix(_) => return Err(Why::OutsideRoot),
             }
@@ -349,47 +392,52 @@ impl Ctx<'_> {
         Ok(parts)
     }
 
-    /// Open root-relative `parts` one step at a time from the root, following
-    /// each link met by resolving it again from the root.
-    fn resolve(&mut self, mut parts: Vec<Vec<u8>>) -> Result<Resolved, Why> {
-        let mut left = self.bounds.hops_per_path.saturating_sub(1);
-        let mut cur = rustix::io::dup(&self.root).map_err(failed)?;
+    /// Open root-relative `parts` one step at a time from the root. A link met
+    /// is resolved from the directory it sits in, its target spliced in front
+    /// of the remaining parts, and the walk restarts at the root; `..` pops
+    /// the directory actually reached, and popping the root is `OutsideRoot`.
+    fn resolve(&mut self, parts: Vec<Part>, hops: usize) -> Result<(Resolved, usize), Why> {
+        let mut hops = hops;
+        let mut queue: VecDeque<Part> = parts.into();
+        let mut stack = vec![rustix::io::dup(&self.root).map_err(failed)?];
         let mut real: Vec<Vec<u8>> = Vec::new();
-        let mut at = 0;
-        while at < parts.len() {
-            let os = OsStr::from_bytes(&parts[at]);
-            let last = at + 1 == parts.len();
-            let stat = rustix::fs::statat(&cur, os, AtFlags::SYMLINK_NOFOLLOW).map_err(failed)?;
-            match FileType::from_raw_mode(stat.st_mode) {
-                FileType::Symlink => {
-                    self.hops += 1;
-                    if left == 0 || self.hops > self.bounds.hops {
-                        self.out.coverage.hit(Bound::Hops);
-                        return Err(Why::OutsideRoot);
-                    }
-                    left -= 1;
-                    let target = rustix::fs::readlinkat(&cur, os, Vec::new()).map_err(failed)?;
-                    let mut again = self.join(&real, target.as_bytes())?;
-                    again.extend(parts.drain(at + 1..));
-                    parts = again;
-                    cur = rustix::io::dup(&self.root).map_err(failed)?;
-                    real.clear();
-                    at = 0;
+        while let Some(part) = queue.pop_front() {
+            let name = match part {
+                Part::Up => {
+                    real.pop().ok_or(Why::OutsideRoot)?;
+                    stack.pop();
                     continue;
                 }
+                Part::Name(name) => name,
+            };
+            let last = queue.is_empty();
+            let os = OsStr::from_bytes(&name);
+            let cur = stack.last().ok_or(LOST)?;
+            let stat = rustix::fs::statat(cur, os, AtFlags::SYMLINK_NOFOLLOW).map_err(failed)?;
+            match FileType::from_raw_mode(stat.st_mode) {
+                FileType::Symlink => {
+                    let target = rustix::fs::readlinkat(cur, os, Vec::new()).map_err(failed)?;
+                    hops = self.hop(hops)?;
+                    let again = self.join(&real, target.as_bytes())?;
+                    let rest: Vec<Part> = queue.drain(..).collect();
+                    queue = again.into_iter().chain(rest).collect();
+                    stack.truncate(1);
+                    real.clear();
+                }
                 FileType::Directory => {
-                    cur = rustix::fs::openat(&cur, os, DIR, Mode::empty()).map_err(failed)?;
-                    real.push(parts[at].clone());
+                    let fd = self.open_dir(cur, os)?;
+                    stack.push(fd);
+                    real.push(name);
                 }
                 FileType::RegularFile if last => {
-                    let fd = rustix::fs::openat(&cur, os, FILE, Mode::empty()).map_err(failed)?;
-                    return Ok(Resolved::File(fd));
+                    let fd = open_regular(cur, os, Last::NoFollow)?;
+                    return Ok((Resolved::File(fd), hops));
                 }
-                _ if last => return Ok(Resolved::Other),
+                _ if last => return Ok((Resolved::Other, hops)),
                 _ => return Err(LOST),
             }
-            at += 1;
         }
-        Ok(Resolved::Dir { fd: cur, real })
+        let fd = stack.pop().ok_or(LOST)?;
+        Ok((Resolved::Dir { fd, real }, hops))
     }
 }

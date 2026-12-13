@@ -66,7 +66,6 @@ impl OperationUnread {
 /// The file one served capability was loaded from, and the digest of the
 /// bytes the parse accepted. The bytes themselves are not kept. `digest` is
 /// absent when this backend was built without a revision key.
-#[derive(Clone)]
 pub(super) struct ServedSource {
     /// Configured directory as written, joined with the walk's relative path.
     pub(super) path: String,

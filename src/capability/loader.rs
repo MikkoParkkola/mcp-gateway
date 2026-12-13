@@ -28,11 +28,6 @@ pub(crate) struct FileFailure {
     /// root whose listing failed. The error itself is logged where the read
     /// fails; callers need only which path.
     pub(crate) path: String,
-    /// The read failed without judging the file (an I/O error), so whatever
-    /// was installed from this path, or from below it, stays installed. A file
-    /// that was read and refused (outside the root, not a regular file, too
-    /// large, did not parse) is judged, and loses its entry.
-    pub(crate) kept: bool,
 }
 
 /// What one directory read produced.
@@ -45,7 +40,7 @@ pub(crate) struct DirectoryFiles {
     /// Files that did not. The directory itself was readable.
     pub(crate) failures: Vec<FileFailure>,
     /// The walk stopped at a bound: entries under this root were not
-    /// examined, so what was installed from this root stays unless re-read.
+    /// examined, so the catalogue built from it is partial.
     pub(crate) partial: bool,
 }
 
@@ -147,7 +142,6 @@ impl CapabilityLoader {
             );
             failures.push(FileFailure {
                 path: source_path(root, &unread.path),
-                kept: unread.why.keeps_installed(),
             });
         }
         for read in walk.files {
@@ -167,7 +161,6 @@ impl CapabilityLoader {
                     warn!(error = %e, path = %read.path.display(), "Failed to load capability");
                     failures.push(FileFailure {
                         path: source_path(root, &read.path),
-                        kept: false,
                     });
                 }
             }

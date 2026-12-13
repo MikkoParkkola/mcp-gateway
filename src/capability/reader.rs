@@ -80,22 +80,25 @@ pub(crate) struct Unread {
 /// Why a path was not read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Why {
-    /// A link that resolves outside the root, or through too many links.
+    /// A link that resolves outside the root.
     OutsideRoot,
     /// Not a regular file (a FIFO, a socket, a device, a directory).
     NotRegular,
     /// Over [`Bounds::file_bytes`].
     TooLarge,
+    /// Not examined: resolving it would pass a bound (link hops, directories
+    /// opened). Not a judgement on the file.
+    Bounded(Bound),
     /// The open or the read failed, of this kind. Not a judgement on the
-    /// file: whatever was installed from it stays.
+    /// file.
     Failed(std::io::ErrorKind),
 }
 
 impl Why {
-    /// Whether this says nothing about the file, so an entry installed from
-    /// it is kept: only a failed read. Every other reason is a finding.
-    pub(crate) const fn keeps_installed(self) -> bool {
-        matches!(self, Self::Failed(_))
+    /// Whether this says nothing about the file: a failed read, or a path
+    /// left unexamined at a bound. Every other reason is a finding.
+    pub(crate) const fn unjudged(self) -> bool {
+        matches!(self, Self::Failed(_) | Self::Bounded(_))
     }
 }
 
@@ -165,11 +168,29 @@ pub(crate) fn walk(root: &Path, bounds: &Bounds) -> std::io::Result<Walk> {
 }
 
 /// Read one capability file at `path` given on its own, with no root to
-/// confine it to (a single-file parse, a recorded file re-read): the open never
-/// blocks, the handle must be a regular file, and the size is bounded. Walks
-/// that know their root use [`walk`], which also confines.
+/// confine it to (a single-file parse): the open never blocks, the handle must
+/// be a regular file, and the size is bounded. Walks that know their root use
+/// [`walk`] or [`read_in`], which also confine.
 pub(crate) fn read_one(path: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
     sys::read_one(path, bounds)
+}
+
+/// Read `relative` under `root` with the walk's confinement: each step is
+/// resolved from the root, and a link out of it is not followed. For a file
+/// re-read after a walk found it (a recorded pin mismatch).
+pub(crate) fn read_in(root: &Path, relative: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
+    sys::read_in(root, relative, bounds)
+}
+
+/// `file`, a path the walk produced under one of `roots` (each as configured),
+/// as that root and the path below it. `None` when no root contains it.
+pub(crate) fn split_root<'a>(roots: &'a [String], file: &'a str) -> Option<(&'a str, &'a str)> {
+    roots.iter().find_map(|root| {
+        let trimmed = root.trim_end_matches(std::path::is_separator);
+        let rest = file.strip_prefix(trimmed)?;
+        let rest = rest.strip_prefix(std::path::is_separator)?;
+        Some((root.as_str(), rest))
+    })
 }
 
 #[cfg(tp1)]
