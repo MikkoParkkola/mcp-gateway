@@ -140,12 +140,16 @@ pub(crate) struct Coverage {
     /// At least this many listed entries were not examined: a lower bound,
     /// because what lies below an unopened directory was never counted.
     pub(crate) not_examined_at_least: usize,
+    /// Directories under the root that could not be opened or listed (an I/O
+    /// error, not a bound). The loader fails the root on any, as it did before
+    /// the reader: what lies below them is unknown.
+    pub(crate) unlisted: usize,
 }
 
 impl Coverage {
     /// Whether every entry under the root was examined.
     pub(crate) fn complete(&self) -> bool {
-        self.bounds.is_empty()
+        self.bounds.is_empty() && self.unlisted == 0
     }
 
     pub(crate) fn hit(&mut self, bound: Bound) {

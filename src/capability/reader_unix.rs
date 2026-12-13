@@ -143,6 +143,7 @@ impl Ctx<'_> {
         ancestry: &mut Vec<(u64, u64)>,
     ) -> Result<(), Stop> {
         let Ok(listing) = rustix::fs::Dir::read_from(dir) else {
+            self.out.coverage.unlisted += 1;
             self.unread(lexical.to_path_buf(), LOST);
             return Ok(());
         };
@@ -151,6 +152,7 @@ impl Ctx<'_> {
         for entry in listing {
             let Ok(entry) = entry else {
                 // A listing that fails part-way: what it held is not judged.
+                self.out.coverage.unlisted += 1;
                 self.unread(lexical.to_path_buf(), LOST);
                 break;
             };
@@ -211,6 +213,11 @@ impl Ctx<'_> {
                 let fd = match self.open_dir(dir, os) {
                     Ok(fd) => fd,
                     Err(why) => {
+                        // A directory that cannot be opened (not a bound): what
+                        // lies below it is unknown.
+                        if matches!(why, Why::Failed(_)) {
+                            self.out.coverage.unlisted += 1;
+                        }
                         self.unread(path, why);
                         return Ok(());
                     }

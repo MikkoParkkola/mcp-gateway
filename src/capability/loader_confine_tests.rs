@@ -221,3 +221,24 @@ async fn a_directory_link_inside_the_root_is_walked() {
 
     assert_eq!(loaded.files.len(), 2, "both paths are read");
 }
+
+/// A subdirectory that cannot be listed fails the root, as before the
+/// reader: what lies below it is unknown, so the load must not look complete.
+#[tokio::test]
+async fn an_unlistable_subdirectory_fails_the_root() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if rustix::process::geteuid().is_root() {
+        // Root lists a mode-000 directory; the row needs a refused listing.
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "ok.yaml", "ok");
+    let locked = dir.path().join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let loaded = CapabilityLoader::load_directory_with_paths(root(&dir)).await;
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert!(loaded.is_err(), "the root failed to load");
+}

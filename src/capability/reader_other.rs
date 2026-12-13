@@ -145,6 +145,7 @@ impl Ctx<'_> {
         let (mut listed, over) = match list_dir(dir, left) {
             Ok(listed) => listed,
             Err(e) => {
+                self.out.coverage.unlisted += 1;
                 self.unread(lexical.to_path_buf(), failed(&e));
                 return Ok(());
             }
@@ -189,6 +190,11 @@ impl Ctx<'_> {
         let child = match self.open_dir(dir, name) {
             Ok(child) => child,
             Err(why) => {
+                // A directory that cannot be opened (not a bound): what lies
+                // below it is unknown.
+                if matches!(why, Why::Failed(_)) {
+                    self.out.coverage.unlisted += 1;
+                }
                 self.unread(path, why);
                 return Ok(());
             }

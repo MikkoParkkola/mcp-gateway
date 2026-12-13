@@ -132,6 +132,17 @@ impl CapabilityLoader {
         .map_err(|e| Error::Config(format!("Capability directory walk stopped: {e}")))?
         .map_err(|e| Error::Config(format!("Failed to read directory {}: {e}", path.display())))?;
 
+        // A directory under the root that could not be opened or listed fails
+        // the root, as it did before the reader: what lies below it is
+        // unknown, so the catalogue must not look complete.
+        if walk.coverage.unlisted > 0 {
+            return Err(Error::Config(format!(
+                "Failed to read directory {}: {} subdirectory listing(s) failed",
+                path.display(),
+                walk.coverage.unlisted
+            )));
+        }
+
         let mut files = Vec::new();
         let mut failures = Vec::new();
         for unread in walk.unread {
