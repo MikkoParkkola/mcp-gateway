@@ -47,7 +47,8 @@ fn too_long() -> CliError {
 
 /// The key on `stdin`: at most [`MAX_KEY`] bytes, one trailing line end
 /// removed and nothing else, refused when blank or holding a control character.
-/// Nothing is read from a terminal, and no more than one byte past the bound.
+/// Nothing is read from a terminal. At most [`MAX_KEY`] plus two bytes (room
+/// for a CRLF) plus one overflow byte are read, never more.
 fn read_key(stdin: &mut dyn Read, is_terminal: bool) -> Result<WipedBytes, CliError> {
     if is_terminal {
         return Err(usage(TERMINAL_REFUSAL, "Then run login again."));
