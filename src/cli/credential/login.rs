@@ -45,6 +45,8 @@ pub(crate) enum Step {
     RecoveryDeletedEntry,
     SweepRecorded,
     SweepDeleted,
+    EntryDeleted,
+    ProfileDeleted,
 }
 
 /// What one sweep did with one record.
