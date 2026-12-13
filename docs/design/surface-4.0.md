@@ -993,7 +993,7 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway cap import --digest` | KEEP | gateway only: the digest `--preview` printed, sent unchanged; an import by URL needs it | - | src/cli/subcommands.rs:107 |
 | `mcp-gateway cap import --file` | KEEP | gateway only: sends this spec file (`-` reads standard input) instead of a URL | - | src/cli/subcommands.rs:111 |
 | `mcp-gateway cap import --select` | KEEP | gateway only: imports only the named tools | - | src/cli/subcommands.rs:115 |
-| `mcp-gateway cap import --local` | KEEP | imports into the local directory even when MCP_GATEWAY_URL is set (hidden) | - | src/cli/subcommands.rs:123 |
+| `mcp-gateway cap import --local` | INTERNAL | imports into the local directory even when MCP_GATEWAY_URL is set (hidden) | - | src/cli/subcommands.rs:123 |
 | `mcp-gateway cap import --gateway` | KEEP | the running gateway to send the request to (env MCP_GATEWAY_URL; no `--url` alias) | - | src/cli/remote_admin.rs:22 |
 | `mcp-gateway cap import --client-cert` | KEEP | the shared TLS identity for an mTLS gateway (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
 | `mcp-gateway cap import --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
