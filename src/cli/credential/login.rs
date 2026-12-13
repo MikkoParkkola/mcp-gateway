@@ -245,7 +245,10 @@ pub(crate) fn login(
         Retired::DeleteFailed(error) => {
             // The login has succeeded: the profile names a working key. The
             // intent stays, so the next login or logout deletes the old key.
-            tracing::warn!(?error, "the previous key could not be deleted; kept for the next login or logout");
+            tracing::warn!(
+                ?error,
+                "the previous key could not be deleted; kept for the next login or logout"
+            );
             return Ok((profile, PreviousKey::Left));
         }
         Retired::Removed => PreviousKey::Removed,

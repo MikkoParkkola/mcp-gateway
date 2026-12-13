@@ -22,8 +22,7 @@ use crate::secret_store::StoreError;
 use crate::wiped_bytes::{ReadFault, WipedBytes};
 
 /// Said when standard input is a terminal.
-pub(crate) const TERMINAL_REFUSAL: &str =
-    "Standard input is a terminal. Redirect the key from a file, or pipe it from a password manager.";
+pub(crate) const TERMINAL_REFUSAL: &str = "Standard input is a terminal. Redirect the key from a file, or pipe it from a password manager.";
 
 /// Said when the previous key could not be removed after a re-login.
 pub(crate) const PREVIOUS_KEY_WARNING: &str =
@@ -40,7 +39,10 @@ fn usage(what: &str, how: &str) -> CliError {
 }
 
 fn too_long() -> CliError {
-    usage("The key is longer than 4096 bytes.", "Check that the right file or pipe is connected.")
+    usage(
+        "The key is longer than 4096 bytes.",
+        "Check that the right file or pipe is connected.",
+    )
 }
 
 /// The key on `stdin`: at most [`MAX_KEY`] bytes, one trailing line end
@@ -64,7 +66,9 @@ fn read_key(stdin: &mut dyn Read, is_terminal: bool) -> Result<WipedBytes, CliEr
         }
     };
     let bytes = raw.expose_bytes();
-    let bytes = bytes.strip_suffix(b"\n").map_or(bytes, |rest| rest.strip_suffix(b"\r").unwrap_or(rest));
+    let bytes = bytes
+        .strip_suffix(b"\n")
+        .map_or(bytes, |rest| rest.strip_suffix(b"\r").unwrap_or(rest));
     if bytes.len() > MAX_KEY {
         return Err(too_long());
     }
@@ -89,15 +93,29 @@ fn read_key(stdin: &mut dyn Read, is_terminal: bool) -> Result<WipedBytes, CliEr
 /// could not be deleted.
 pub(crate) fn accepted_outcome(origin: &str, key: &str, previous: PreviousKey) -> CliOutcome {
     let stdout = format!("Saved login {PROFILE} for {origin}: key {}.\n", mask(key));
-    let note = if previous == PreviousKey::Left { PREVIOUS_KEY_WARNING } else { "" };
-    CliOutcome::success(stdout.into_bytes(), note, false, &[key], StdoutRule::RefuseToken)
+    let note = if previous == PreviousKey::Left {
+        PREVIOUS_KEY_WARNING
+    } else {
+        ""
+    };
+    CliOutcome::success(
+        stdout.into_bytes(),
+        note,
+        false,
+        &[key],
+        StdoutRule::RefuseToken,
+    )
 }
 
 /// A store failure as the error to print: an unavailable keychain is an
 /// uncertain outcome (nothing changed, try again), anything else a local failure.
 fn store_failure(error: &CredentialError) -> CliError {
     let unavailable = matches!(error, CredentialError::Store(StoreError::Unavailable(_)));
-    let kind = if unavailable { CliExit::UncertainOutcome } else { CliExit::LocalFailure };
+    let kind = if unavailable {
+        CliExit::UncertainOutcome
+    } else {
+        CliExit::LocalFailure
+    };
     CliError::new(
         kind,
         format!("The login could not be saved: {}.", reason(error)),
@@ -167,8 +185,15 @@ async fn save(
     }
     let backend = select_backend(root, PROFILE, keychain).map_err(|error| store_failure(&error))?;
     let deadline = Instant::now() + LOCK_WAIT;
-    let (_, previous) = login(root, backend, PROFILE, origin, key_text.as_bytes(), deadline)
-        .map_err(|error| store_failure(&error))?;
+    let (_, previous) = login(
+        root,
+        backend,
+        PROFILE,
+        origin,
+        key_text.as_bytes(),
+        deadline,
+    )
+    .map_err(|error| store_failure(&error))?;
     Ok(accepted_outcome(origin, key_text, previous))
 }
 
@@ -197,7 +222,9 @@ pub(crate) async fn run_login_with(
     root: &Path,
     keychain: Option<Backend<'_>>,
 ) -> CliOutcome {
-    run_keeping_key(args, stdin, is_terminal, root, keychain).await.0
+    run_keeping_key(args, stdin, is_terminal, root, keychain)
+        .await
+        .0
 }
 
 /// `mcp-gateway login`.

@@ -34,7 +34,10 @@ fn no_left_key_no_warning() {
         let (exit, text) = printed(previous);
         assert_eq!(exit, CliExit::Ok, "{previous:?}: {text}");
         assert!(!text.contains(PREVIOUS_KEY_WARNING), "{previous:?}: {text}");
-        assert!(text.contains("****0f65"), "{previous:?}: the accepted line is missing: {text}");
+        assert!(
+            text.contains("****0f65"),
+            "{previous:?}: the accepted line is missing: {text}"
+        );
     }
 }
 

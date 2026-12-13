@@ -615,6 +615,8 @@ pub(crate) enum Command {
     Logout,
 
     /// Save a key you already have, once the gateway accepts it
-    #[command(after_help = "Examples:\n  mcp-gateway login --with-token --url https://gw.example.com < key.txt\n")]
+    #[command(
+        after_help = "Examples:\n  mcp-gateway login --with-token --url https://gw.example.com < key.txt\n"
+    )]
     Login(super::login::LoginArgs),
 }

@@ -214,7 +214,13 @@ pub(super) async fn probe_key(
             Verdict::Rejected => Probed::Rejected(judged.reason),
             Verdict::Unchecked => Probed::Unchecked(judged.reason),
         }),
-        Err(error) => Err(transport(error, Request::Read, key, &Remedies::read(origin), tls)),
+        Err(error) => Err(transport(
+            error,
+            Request::Read,
+            key,
+            &Remedies::read(origin),
+            tls,
+        )),
     }
 }
 

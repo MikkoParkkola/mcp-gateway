@@ -11,7 +11,7 @@ use clap::Parser as _;
 use mcp_gateway::cli::{Cli, Command};
 
 use super::run_login_with;
-use crate::cli::credential::{read_profile, read_secret, Backend};
+use crate::cli::credential::{Backend, read_profile, read_secret};
 use crate::commands::cli_exit::saved_login::{PROFILE, fixture::private_dir};
 use crate::commands::cli_exit::{CliExit, CliOutcome};
 
@@ -93,7 +93,11 @@ fn seed(root: &std::path::Path) {
 fn seed_untouched(root: &std::path::Path, case: &str) {
     let profile = read_profile(root, PROFILE).unwrap().unwrap();
     assert_eq!(profile.origin, OLD_ORIGIN, "{case}: origin");
-    assert_eq!(stored_key(root).as_deref(), Some(&b"old-key"[..]), "{case}: key");
+    assert_eq!(
+        stored_key(root).as_deref(),
+        Some(&b"old-key"[..]),
+        "{case}: key"
+    );
     assert_eq!(entries(root), 1, "{case}: key files");
     let intents = std::fs::read_dir(root.join("intents")).map_or(0, Iterator::count);
     assert_eq!(intents, 0, "{case}: an intent is left");
@@ -164,7 +168,11 @@ async fn a_rejected_key_stores_nothing() {
         let seeded = private_dir();
         seed(seeded.path());
         let out = login(&gw.base, CANARY.as_bytes(), seeded.path()).await;
-        assert_eq!(out.exit(), CliExit::AuthRefused, "{case}: over a saved login");
+        assert_eq!(
+            out.exit(),
+            CliExit::AuthRefused,
+            "{case}: over a saved login"
+        );
         seed_untouched(seeded.path(), &case);
     }
 }
@@ -174,7 +182,11 @@ async fn a_rejected_key_stores_nothing() {
 async fn silent() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { while let Ok((socket, _)) = listener.accept().await { drop(socket) } });
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            drop(socket)
+        }
+    });
     base
 }
 
@@ -205,7 +217,11 @@ async fn an_unchecked_probe_stores_nothing_and_exits_8() {
         let seeded = private_dir();
         seed(seeded.path());
         let out = login(&gw.base, CANARY.as_bytes(), seeded.path()).await;
-        assert_eq!(out.exit(), CliExit::UncertainOutcome, "{case}: over a saved login");
+        assert_eq!(
+            out.exit(),
+            CliExit::UncertainOutcome,
+            "{case}: over a saved login"
+        );
         seed_untouched(seeded.path(), case);
     }
     let base = silent().await;
@@ -249,7 +265,10 @@ async fn the_key_is_in_no_output() {
         // something. The accepted line shows the mask, the others a reason.
         assert!(!shown.trim().is_empty(), "{status}: nothing printed");
         if status == 200 {
-            assert!(shown.contains("****0f65"), "{status}: no masked key in {shown:?}");
+            assert!(
+                shown.contains("****0f65"),
+                "{status}: no masked key in {shown:?}"
+            );
         }
         assert!(!shown.contains(CANARY), "{status}: key in output");
         // Every file the login left outside the key store (profile, intent,
@@ -257,8 +276,15 @@ async fn the_key_is_in_no_output() {
         // the key is in none.
         let files = beside_the_keys(root.path());
         let origin_seen = files.iter().any(|text| text.contains(&gw.base));
-        assert_eq!(origin_seen, status == 200, "{status}: profile file in {files:?}");
-        assert!(files.iter().all(|text| !text.contains(CANARY)), "{status}: key in a file");
+        assert_eq!(
+            origin_seen,
+            status == 200,
+            "{status}: profile file in {files:?}"
+        );
+        assert!(
+            files.iter().all(|text| !text.contains(CANARY)),
+            "{status}: key in a file"
+        );
     }
     let gw = gateway(200, SIGNED_IN).await;
     let root = private_dir();

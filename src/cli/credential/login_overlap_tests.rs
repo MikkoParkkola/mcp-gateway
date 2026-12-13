@@ -23,10 +23,21 @@ fn whole(root: &std::path::Path, case: &str) -> Option<Vec<u8>> {
     let files = Backend::Files { root };
     let held = listed(root, "credentials");
     let profile = read_profile(root, NAME).unwrap();
-    assert_eq!(held.len(), usize::from(profile.is_some()), "{case}: entries {held:?}");
-    assert!(listed(root, "intents").is_empty(), "{case}: an intent is left");
+    assert_eq!(
+        held.len(),
+        usize::from(profile.is_some()),
+        "{case}: entries {held:?}"
+    );
+    assert!(
+        listed(root, "intents").is_empty(),
+        "{case}: an intent is left"
+    );
     let profile = profile?;
-    assert_eq!(held, vec![profile.entry.clone()], "{case}: the entry is not the profile's");
+    assert_eq!(
+        held,
+        vec![profile.entry.clone()],
+        "{case}: the entry is not the profile's"
+    );
     let key = read_secret(files, &profile.entry).unwrap();
     Some(key.expose_bytes().to_vec())
 }
@@ -38,7 +49,10 @@ fn two_overlapping_logins_leave_one_whole_key() {
         let case = format!("two logins, round {round}");
         let root = private_tempdir().unwrap();
         let files = Backend::Files { root: root.path() };
-        assert!(login_as(root.path(), files, NAME, b"key-a").is_ok(), "{case}: setup");
+        assert!(
+            login_as(root.path(), files, NAME, b"key-a").is_ok(),
+            "{case}: setup"
+        );
         let barrier = Barrier::new(2);
         let said = case.as_str();
         std::thread::scope(|scope| {
@@ -52,7 +66,10 @@ fn two_overlapping_logins_leave_one_whole_key() {
             }
         });
         let key = whole(root.path(), &case);
-        assert!(matches!(key.as_deref(), Some(b"key-b" | b"key-c")), "{case}: {key:?}");
+        assert!(
+            matches!(key.as_deref(), Some(b"key-b" | b"key-c")),
+            "{case}: {key:?}"
+        );
     }
 }
 
@@ -63,14 +80,24 @@ fn a_login_beside_a_logout_leaves_a_whole_store() {
         let case = format!("login and logout, round {round}");
         let root = private_tempdir().unwrap();
         let files = Backend::Files { root: root.path() };
-        assert!(login_as(root.path(), files, NAME, b"key-a").is_ok(), "{case}: setup");
+        assert!(
+            login_as(root.path(), files, NAME, b"key-a").is_ok(),
+            "{case}: setup"
+        );
         let barrier = Barrier::new(2);
         let said = case.as_str();
         std::thread::scope(|scope| {
             let (barrier, root) = (&barrier, root.path());
             scope.spawn(move || {
                 barrier.wait();
-                let got = login(root, Backend::Files { root }, NAME, ORIGIN, b"key-b", soon());
+                let got = login(
+                    root,
+                    Backend::Files { root },
+                    NAME,
+                    ORIGIN,
+                    b"key-b",
+                    soon(),
+                );
                 assert!(got.is_ok(), "{said}: login {got:?}");
             });
             scope.spawn(move || {
@@ -82,6 +109,9 @@ fn a_login_beside_a_logout_leaves_a_whole_store() {
             });
         });
         let key = whole(root.path(), &case);
-        assert!(matches!(key.as_deref(), None | Some(b"key-b")), "{case}: {key:?}");
+        assert!(
+            matches!(key.as_deref(), None | Some(b"key-b")),
+            "{case}: {key:?}"
+        );
     }
 }

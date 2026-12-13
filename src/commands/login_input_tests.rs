@@ -85,7 +85,8 @@ async fn bad_keys_are_refused_with_exit_2_and_nothing_stored() {
         ("not UTF-8", b"abc\xff\xfe\n"),
     ];
     for (case, input) in cases {
-        let gw = super::probe_tests::gateway(200, r#"{"auth":{"enabled":true,"signed_in":true}}"#).await;
+        let gw =
+            super::probe_tests::gateway(200, r#"{"auth":{"enabled":true,"signed_in":true}}"#).await;
         let root = private_dir();
         let args = parsed(&["--with-token", "--url", &gw.base]).unwrap();
         let mut stdin = std::io::Cursor::new(input.to_vec());
@@ -101,12 +102,16 @@ async fn bad_keys_are_refused_with_exit_2_and_nothing_stored() {
 /// is read, even when the input never ends.
 #[tokio::test]
 async fn an_endless_input_is_refused_at_the_bound() {
-    let gw = super::probe_tests::gateway(200, r#"{"auth":{"enabled":true,"signed_in":true}}"#).await;
+    let gw =
+        super::probe_tests::gateway(200, r#"{"auth":{"enabled":true,"signed_in":true}}"#).await;
     let root = private_dir();
     let args = parsed(&["--with-token", "--url", &gw.base]).unwrap();
     // 4099 bytes are served in all (a 4096-byte key, a CRLF, and the byte that
     // shows the overflow); the next read would panic.
-    let mut stdin = Endless { served: 0, limit: 4099 };
+    let mut stdin = Endless {
+        served: 0,
+        limit: 4099,
+    };
     let out = run_login_with(args, &mut stdin, false, root.path(), None).await;
     assert_eq!(out.exit(), CliExit::Usage);
     assert!(gw.requests().is_empty(), "a request was sent");
@@ -117,7 +122,8 @@ async fn an_endless_input_is_refused_at_the_bound() {
 /// sending anything.
 #[tokio::test]
 async fn login_without_with_token_refuses_before_reading() {
-    let gw = super::probe_tests::gateway(200, r#"{"auth":{"enabled":true,"signed_in":true}}"#).await;
+    let gw =
+        super::probe_tests::gateway(200, r#"{"auth":{"enabled":true,"signed_in":true}}"#).await;
     let root = private_dir();
     let args = parsed(&["--url", &gw.base]).unwrap();
     let out = run_login_with(args, &mut NeverRead, false, root.path(), None).await;
@@ -143,7 +149,8 @@ fn a_key_as_an_argument_is_a_parse_error() {
 /// any request is sent.
 #[tokio::test]
 async fn a_terminal_is_refused_before_reading() {
-    let gw = super::probe_tests::gateway(200, r#"{"auth":{"enabled":true,"signed_in":true}}"#).await;
+    let gw =
+        super::probe_tests::gateway(200, r#"{"auth":{"enabled":true,"signed_in":true}}"#).await;
     let root = private_dir();
     let args = parsed(&["--with-token", "--url", &gw.base]).unwrap();
     let out = run_login_with(args, &mut NeverRead, true, root.path(), None).await;

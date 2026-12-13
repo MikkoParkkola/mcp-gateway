@@ -37,7 +37,11 @@ fn gateway() -> (String, Arc<Mutex<Vec<String>>>) {
             let head = String::from_utf8_lossy(&head).into_owned();
             let auth = head
                 .lines()
-                .find_map(|l| l.to_ascii_lowercase().starts_with("authorization:").then(|| l[14..].trim().to_owned()))
+                .find_map(|l| {
+                    l.to_ascii_lowercase()
+                        .starts_with("authorization:")
+                        .then(|| l[14..].trim().to_owned())
+                })
                 .unwrap_or_default();
             log.lock().expect("lock").push(auth);
             let reply = format!(
@@ -68,9 +72,17 @@ fn login(base: &str, env: &str) -> (Option<i32>, String) {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     let mut child = command.spawn().expect("start mcp-gateway"); // spawn-check: wait_with_output below returns when the login exits
-    child.stdin.take().expect("stdin").write_all(format!("{KEY}\n").as_bytes()).expect("write key");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(format!("{KEY}\n").as_bytes())
+        .expect("write key");
     let out = child.wait_with_output().expect("output");
-    (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
 }
 
 #[test]
@@ -80,6 +92,10 @@ fn the_environment_token_never_decides_the_login() {
         let (code, stderr) = login(&base, env);
         assert_eq!(code, Some(0), "env {env:?}: {stderr}");
         let want = vec![format!("Bearer {KEY}")];
-        assert_eq!(*seen.lock().expect("lock"), want, "env {env:?}: the one probe");
+        assert_eq!(
+            *seen.lock().expect("lock"),
+            want,
+            "env {env:?}: the one probe"
+        );
     }
 }

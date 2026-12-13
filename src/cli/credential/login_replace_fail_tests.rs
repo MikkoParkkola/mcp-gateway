@@ -9,7 +9,9 @@ use super::login::{PreviousKey, Step, login, select_backend};
 use super::login_tests::{NAME, ORIGIN, chain, kill_at, listed, login_as, soon, stopped};
 use super::logout::{Logged, logout};
 use super::test_vault::{TestVault, private_tempdir};
-use super::{Backend, CredentialError, Profile, read_profile, read_secret, write_profile, write_secret};
+use super::{
+    Backend, CredentialError, Profile, read_profile, read_secret, write_profile, write_secret,
+};
 use crate::secret_store::{SecretStore as _, StoreError, StoreKind};
 
 const OTHER: &str = "https://other.test";
@@ -40,21 +42,37 @@ fn a_failed_delete_is_kept_and_finished_by_the_next_login_or_logout() {
         let root = private_tempdir().unwrap();
         let vault = TestVault::working();
         let (old, new) = left_behind(root.path(), &vault);
-        assert_eq!(vault.names(), sorted(vec![old.clone(), new.clone()]), "{row}: both entries");
+        assert_eq!(
+            vault.names(),
+            sorted(vec![old.clone(), new.clone()]),
+            "{row}: both entries"
+        );
         let profile = read_profile(root.path(), NAME).unwrap().unwrap();
         assert_eq!(profile.entry, new, "{row}: the profile names the new key");
-        assert_eq!(listed(root.path(), "intents"), vec!["p.json"], "{row}: intent kept");
+        assert_eq!(
+            listed(root.path(), "intents"),
+            vec!["p.json"],
+            "{row}: intent kept"
+        );
         vault.allow_deletes();
         if next_is_logout {
             let got = logout(root.path(), Some(chain(&vault)), NAME, soon());
             assert_eq!(got, Ok(Logged::Removed), "{row}");
             assert!(vault.names().is_empty(), "{row}: {:?}", vault.names());
-            assert_eq!(read_profile(root.path(), NAME), Ok(None), "{row}: the profile is gone");
+            assert_eq!(
+                read_profile(root.path(), NAME),
+                Ok(None),
+                "{row}: the profile is gone"
+            );
         } else {
             let got = login(root.path(), chain(&vault), NAME, OTHER, b"key-c", soon());
             let (third, previous) = got.unwrap();
             assert_eq!(previous, PreviousKey::Removed, "{row}");
-            assert_eq!(vault.names(), vec![third.entry.clone()], "{row}: only the newest key");
+            assert_eq!(
+                vault.names(),
+                vec![third.entry.clone()],
+                "{row}: only the newest key"
+            );
             let live = read_profile(root.path(), NAME).unwrap().unwrap();
             assert_eq!(live.entry, third.entry, "{row}: the profile names it");
         }
@@ -67,12 +85,18 @@ fn a_failed_delete_is_kept_and_finished_by_the_next_login_or_logout() {
 fn a_previous_entry_already_absent_counts_as_deleted() {
     let root = private_tempdir().unwrap();
     let vault = TestVault::working();
-    let old = login_as(root.path(), chain(&vault), NAME, b"key-a").unwrap().entry;
+    let old = login_as(root.path(), chain(&vault), NAME, b"key-a")
+        .unwrap()
+        .entry;
     vault.delete(&old).unwrap();
     let got = login(root.path(), chain(&vault), NAME, OTHER, b"key-b", soon());
     let (profile, previous) = got.unwrap();
     assert_eq!(previous, PreviousKey::Removed);
-    assert_eq!(vault.names(), vec![profile.entry.clone()], "R4: the new key only");
+    assert_eq!(
+        vault.names(),
+        vec![profile.entry.clone()],
+        "R4: the new key only"
+    );
     assert!(listed(root.path(), "intents").is_empty(), "R4: intent");
 }
 
@@ -98,7 +122,12 @@ fn an_unavailable_keychain_keeps_the_intent_and_deletes_nothing() {
     left_behind(root.path(), &vault);
     let state = || {
         let intent = std::fs::read(root.path().join("intents/p.json")).ok();
-        (read_profile(root.path(), NAME).unwrap(), vault.names(), listed(root.path(), "intents"), intent)
+        (
+            read_profile(root.path(), NAME).unwrap(),
+            vault.names(),
+            listed(root.path(), "intents"),
+            intent,
+        )
     };
     let before = state();
     let got = logout(root.path(), None, NAME, soon());
@@ -107,7 +136,10 @@ fn an_unavailable_keychain_keeps_the_intent_and_deletes_nothing() {
     assert_eq!(state(), before, "R6: the unavailable run changed something");
     assert_eq!(before.2, vec!["p.json"], "R6: the intent is kept");
     vault.allow_deletes();
-    assert_eq!(logout(root.path(), Some(chain(&vault)), NAME, soon()), Ok(Logged::Removed));
+    assert_eq!(
+        logout(root.path(), Some(chain(&vault)), NAME, soon()),
+        Ok(Logged::Removed)
+    );
     assert!(vault.names().is_empty(), "R6: {:?}", vault.names());
 }
 
@@ -117,15 +149,33 @@ fn an_unavailable_keychain_keeps_the_intent_and_deletes_nothing() {
 fn a_timed_out_write_leaves_the_previous_key_alone() {
     let root = private_tempdir().unwrap();
     let vault = TestVault::working();
-    let old = login_as(root.path(), chain(&vault), NAME, b"key-a").unwrap().entry;
+    let old = login_as(root.path(), chain(&vault), NAME, b"key-a")
+        .unwrap()
+        .entry;
     vault.fail_creates_timed_out();
     let got = login(root.path(), chain(&vault), NAME, OTHER, b"key-b", soon());
-    assert_eq!(got.map(|_| ()), Err(CredentialError::Store(StoreError::TimedOut)), "R7");
-    assert_eq!(vault.names().len(), 2, "R7: the timed-out create landed: {:?}", vault.names());
+    assert_eq!(
+        got.map(|_| ()),
+        Err(CredentialError::Store(StoreError::TimedOut)),
+        "R7"
+    );
+    assert_eq!(
+        vault.names().len(),
+        2,
+        "R7: the timed-out create landed: {:?}",
+        vault.names()
+    );
     let profile = read_profile(root.path(), NAME).unwrap().unwrap();
-    assert_eq!((profile.origin.as_str(), profile.entry), (ORIGIN, old.clone()));
+    assert_eq!(
+        (profile.origin.as_str(), profile.entry),
+        (ORIGIN, old.clone())
+    );
     assert!(vault.names().contains(&old), "R7: the previous key is gone");
-    assert!(!vault.log().contains(&format!("delete {old}")), "R7: {:?}", vault.log());
+    assert!(
+        !vault.log().contains(&format!("delete {old}")),
+        "R7: {:?}",
+        vault.log()
+    );
 }
 
 /// R12: a profile restored from elsewhere may name an entry that is not this
@@ -133,19 +183,37 @@ fn a_timed_out_write_leaves_the_previous_key_alone() {
 /// alone, on files as on the keychain, and the new key still goes live.
 #[test]
 fn a_previous_entry_outside_the_profile_key_space_is_left_alone() {
-    for foreign in ["other.row", "p.not-hex", "p.0123456789abcdef0123456789abcdeg"] {
+    for foreign in [
+        "other.row",
+        "p.not-hex",
+        "p.0123456789abcdef0123456789abcdeg",
+    ] {
         let root = private_tempdir().unwrap();
         let files = Backend::Files { root: root.path() };
         write_secret(files, foreign, b"theirs").unwrap();
-        let named = Profile { origin: ORIGIN.to_owned(), entry: foreign.to_owned(), backend: StoreKind::Files };
+        let named = Profile {
+            origin: ORIGIN.to_owned(),
+            entry: foreign.to_owned(),
+            backend: StoreKind::Files,
+        };
         write_profile(root.path(), NAME, &named).unwrap();
         let got = login(root.path(), files, NAME, OTHER, b"key-b", soon());
         let (profile, previous) = got.unwrap();
         assert_eq!(previous, PreviousKey::None, "R12 {foreign}");
         let theirs = read_secret(files, foreign).map(|k| k.expose_bytes().to_vec());
-        assert_eq!(theirs, Ok(b"theirs".to_vec()), "R12 {foreign}: the foreign entry was deleted");
-        assert_eq!(profile.origin, OTHER, "R12 {foreign}: the new login is live");
-        assert!(listed(root.path(), "intents").is_empty(), "R12 {foreign}: intent");
+        assert_eq!(
+            theirs,
+            Ok(b"theirs".to_vec()),
+            "R12 {foreign}: the foreign entry was deleted"
+        );
+        assert_eq!(
+            profile.origin, OTHER,
+            "R12 {foreign}: the new login is live"
+        );
+        assert!(
+            listed(root.path(), "intents").is_empty(),
+            "R12 {foreign}: intent"
+        );
     }
 }
 
@@ -163,12 +231,22 @@ fn a_stopped_files_login_pins_the_next_selection_to_files() {
         let got = login(root.path(), files, NAME, ORIGIN, b"key-a", soon());
         assert_eq!(got.map(|_| ()), stopped(Step::Marked), "R11: the stop");
     }
-    assert_eq!(read_profile(root.path(), NAME), Ok(None), "R11: no profile yet");
+    assert_eq!(
+        read_profile(root.path(), NAME),
+        Ok(None),
+        "R11: no profile yet"
+    );
     let got = select_backend(root.path(), NAME, Some(chain(&vault)));
-    assert!(matches!(got, Ok(Backend::Files { .. })), "R11: a pending files intent");
+    assert!(
+        matches!(got, Ok(Backend::Files { .. })),
+        "R11: a pending files intent"
+    );
     let fresh = private_tempdir().unwrap();
     let got = select_backend(fresh.path(), NAME, Some(chain(&vault)));
-    assert!(matches!(got, Ok(Backend::Keychain { .. })), "R11: nothing pending");
+    assert!(
+        matches!(got, Ok(Backend::Keychain { .. })),
+        "R11: nothing pending"
+    );
 }
 
 /// R9: a login stopped after its key write, then a logout: the logout
@@ -184,7 +262,10 @@ fn a_logout_reconciles_a_stopped_login_first() {
         assert_eq!(got.map(|_| ()), stopped(Step::Marked), "R9: the stop");
     }
     assert_eq!(vault.names().len(), 2, "R9: both entries before the logout");
-    assert_eq!(logout(root.path(), Some(chain(&vault)), NAME, soon()), Ok(Logged::Removed));
+    assert_eq!(
+        logout(root.path(), Some(chain(&vault)), NAME, soon()),
+        Ok(Logged::Removed)
+    );
     assert!(vault.names().is_empty(), "R9: {:?}", vault.names());
     assert_eq!(read_profile(root.path(), NAME), Ok(None), "R9: profile");
     assert!(listed(root.path(), "intents").is_empty(), "R9: intent");
