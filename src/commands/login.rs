@@ -124,20 +124,19 @@ async fn attempt(
     let key = read_key(stdin, is_terminal)?;
     let key_text = std::str::from_utf8(key.expose_bytes()).unwrap_or_default();
     // From here the key is in scope, so every refusal is printed redacted against it.
-    Ok(save(&origin, &tls, &key, root, keychain)
+    Ok(save(&origin, &tls, key_text, root, keychain)
         .await
         .unwrap_or_else(|error| error.outcome(false, &[key_text])))
 }
 
-/// The probe and the save of `key` for `origin`; an error is the refusal to print.
+/// The probe and the save of `key_text` for `origin`; an error is the refusal to print.
 async fn save(
     origin: &str,
     tls: &super::dashboard_link::LinkTls,
-    key: &WipedBytes,
+    key_text: &str,
     root: &Path,
     keychain: Option<Backend<'_>>,
 ) -> Result<CliOutcome, CliError> {
-    let key_text = std::str::from_utf8(key.expose_bytes()).unwrap_or_default();
     match probe_key(origin, tls, key_text).await? {
         Probed::Accepted => {}
         Probed::Rejected(why) => {
@@ -157,7 +156,7 @@ async fn save(
     }
     let backend = select_backend(root, PROFILE, keychain).map_err(|error| store_failure(&error))?;
     let deadline = Instant::now() + LOCK_WAIT;
-    let (_, previous) = login(root, backend, PROFILE, origin, key.expose_bytes(), deadline)
+    let (_, previous) = login(root, backend, PROFILE, origin, key_text.as_bytes(), deadline)
         .map_err(|error| store_failure(&error))?;
     Ok(accepted_outcome(origin, key_text, previous))
 }
