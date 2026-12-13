@@ -291,9 +291,7 @@ fn retire_previous(
         Ok(true) => {}
         Ok(false) => {
             // The value is not logged: a restored profile's field is not ours to echo.
-            tracing::warn!(
-                "the previous key is not in this profile's key space; it is left alone"
-            );
+            tracing::warn!("the previous key is not in this profile's key space; it is left alone");
             return Ok(Retired::Skipped);
         }
         // The login has already succeeded, so an ownership check that cannot
