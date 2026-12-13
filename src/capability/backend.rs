@@ -191,10 +191,13 @@ pub struct RugPullRecord {
     #[serde(skip)]
     pub(crate) reason: RugPullReason,
     /// The root exactly as configured, and the path below it: the lock's keys.
-    /// Empty for a record made without a lock.
+    /// Empty for a record made without a lock. Read only by the web UI's
+    /// reconcile, so a build without it never reads them.
     #[serde(skip)]
+    #[cfg_attr(not(feature = "webui"), expect(dead_code))]
     pub(crate) root: String,
     #[serde(skip)]
+    #[cfg_attr(not(feature = "webui"), expect(dead_code))]
     pub(crate) relative: String,
 }
 
