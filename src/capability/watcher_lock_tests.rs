@@ -8,7 +8,9 @@ use tokio::sync::broadcast;
 
 use super::*;
 use crate::capability::lock_place::lock_path;
-use crate::capability::lock_place_tests::{config_dir, lock_text, project, swap_data};
+use crate::capability::lock_place_tests::{config_dir, lock_text};
+#[cfg(unix)]
+use crate::capability::lock_place_tests::project;
 use crate::capability::lock_state::LockMode;
 use crate::capability::{CapabilityBackend, CapabilityExecutor};
 
@@ -51,9 +53,52 @@ fn a_lock_change_alone_moves_the_fingerprint() {
     assert_ne!(missing, present, "missing to present");
     std::fs::write(lock_path(&config), lock_text("b.yaml", "b")).unwrap();
     assert_ne!(present, full_fingerprint(&backend, walk).unwrap(), "edited");
+    // Only the digest changes: same length, same names.
+    let flipped = lock_text("b.yaml", "b").replace("3f1c", "4f1c");
+    std::fs::write(lock_path(&config), &flipped).unwrap();
+    let digest_only = full_fingerprint(&backend, walk).unwrap();
+    std::fs::write(lock_path(&config), flipped.replace("4f1c", "5f1c")).unwrap();
+    assert_ne!(
+        digest_only,
+        full_fingerprint(&backend, walk).unwrap(),
+        "a digest-only edit"
+    );
     std::fs::write(lock_path(&config), "version: 1\nroots: [").unwrap();
     let corrupt = full_fingerprint(&backend, walk).unwrap();
     assert_ne!(present, corrupt, "corrupt");
+}
+
+/// N1 through the production loop: with every file event silenced, a lock-only
+/// edit is still found by the 60 s stale check (here 150 ms) and reloaded.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_stale_check_reloads_a_lock_only_edit() {
+    let (_dir, config) = config_dir();
+    let root = TempDir::new().unwrap();
+    let backend = backend_for(&config, &root);
+    std::fs::write(lock_path(&config), lock_text("a.yaml", "a")).unwrap();
+    backend.reload().await.unwrap();
+    let (_event_tx, event_rx) = tokio::sync::mpsc::channel(1);
+    let (_tx, shutdown_rx) = broadcast::channel(1);
+    let tuning = ReloadTuning {
+        stale_check: Some(Duration::from_millis(150)),
+        debounce: Duration::from_millis(50),
+        ..ReloadTuning::default()
+    };
+    CapabilityWatcher::spawn_reload_task_tuned(
+        Arc::clone(&backend),
+        event_rx,
+        shutdown_rx,
+        None,
+        tuning,
+    );
+    // timing: the arming walk and the first stale ticks run before the edit.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    std::fs::write(lock_path(&config), lock_text("b.yaml", "b")).unwrap();
+    assert!(
+        eventually(|| listed(&backend) == ["b.yaml"]).await,
+        "the stale check applied the edit: {:?}",
+        listed(&backend)
+    );
 }
 
 /// N2: nothing changed, nothing moves.
@@ -101,11 +146,14 @@ async fn a_data_swap_reloads() {
     backend.reload().await.unwrap();
     assert_eq!(listed(&backend), ["a.yaml"]);
     let (tx, rx) = broadcast::channel(1);
-    let _watcher = CapabilityWatcher::start(Arc::clone(&backend), rx, None).unwrap();
+    // Staged before the watcher exists: only the rename below can announce it.
     let next = dir.path().join("..2026_b");
     std::fs::create_dir(&next).unwrap();
     std::fs::write(next.join("capabilities.lock"), lock_text("b.yaml", "b")).unwrap();
-    swap_data(dir.path(), "..2026_b");
+    let tmp = dir.path().join("..data_tmp");
+    std::os::unix::fs::symlink("..2026_b", &tmp).unwrap();
+    let _watcher = CapabilityWatcher::start(Arc::clone(&backend), rx, None).unwrap();
+    std::fs::rename(&tmp, dir.path().join("..data")).unwrap();
     assert!(
         eventually(|| listed(&backend) == ["b.yaml"]).await,
         "the swapped generation is in force: {:?}",

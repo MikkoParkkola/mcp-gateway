@@ -8,7 +8,9 @@ use std::cell::Cell;
 use tempfile::TempDir;
 
 use super::lock_place::{Misplaced, Observed, Unreadable, lock_path, observe, observe_with};
-use super::lock_place_tests::{config_dir, lock_text, present_paths, project, swap_data};
+use super::lock_place_tests::{config_dir, lock_text, present_paths};
+#[cfg(unix)]
+use super::lock_place_tests::{project, swap_data};
 
 /// T31 (LOCK.4): the config directory is inside a capability root, so the
 /// lock's path runs through it and is never enforced.
@@ -60,6 +62,26 @@ fn a_projection_through_a_root_is_misplaced_and_the_honest_one_is_not() {
     let (other, other_config) = config_dir();
     project(other.path(), "..2026_a", &lock_text("a.yaml", "a"));
     assert_eq!(present_paths(&observe(&other_config, &roots)), ["a.yaml"]);
+}
+
+/// T31: a chain that starts and ends in the config directory but hops through
+/// a link inside a root still passes through the root.
+#[cfg(unix)]
+#[test]
+fn a_link_chain_through_a_root_is_misplaced_though_it_ends_outside_it() {
+    let (dir, config) = config_dir();
+    let root = dir.path().join("caps");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(dir.path().join("real.lock"), lock_text("a.yaml", "a")).unwrap();
+    std::os::unix::fs::symlink("../real.lock", root.join("hop")).unwrap();
+    std::os::unix::fs::symlink("caps/hop", lock_path(&config)).unwrap();
+    let roots = [root.to_str().unwrap().to_owned()];
+    assert_eq!(
+        observe(&config, &roots),
+        Observed::Misplaced(Misplaced::ThroughRoot)
+    );
+    // Control: with no root registered, the same chain is read.
+    assert_eq!(present_paths(&observe(&config, &[])), ["a.yaml"]);
 }
 
 /// T31b: a root given as a link is compared by what it resolves to.
@@ -116,9 +138,9 @@ fn a_config_named_like_the_lock_is_misplaced() {
     );
 }
 
-/// T49 (LOCK.2): `..data` moves after the walk resolved it and the old
-/// generation is gone. The walk starts over and reads the new lock; the swap
-/// alone never makes the lock Missing.
+/// T49 (LOCK.2): `..data` moves once the walk has resolved a step or two of
+/// the old generation, which is then removed. The walk starts over and reads
+/// the new, valid lock; the swap alone never makes the lock Missing.
 #[cfg(unix)]
 #[test]
 fn a_swap_during_resolution_retries() {
@@ -128,29 +150,38 @@ fn a_swap_during_resolution_retries() {
     std::fs::create_dir(&second).unwrap();
     std::fs::write(second.join("capabilities.lock"), lock_text("new.yaml", "new")).unwrap();
     let fired = Cell::new(false);
-    let seen = observe_with(&config, &[], &|_step| {
-        if !fired.replace(true) {
+    let seen = observe_with(&config, &[], &|step| {
+        // After the first link is followed, `..data` is already resolved.
+        if step >= 2 && !fired.replace(true) {
             swap_data(dir.path(), "..2026_b");
             std::fs::remove_dir_all(dir.path().join("..2026_a")).unwrap();
         }
     });
+    assert!(fired.get(), "the seam fired mid-walk");
     assert_eq!(present_paths(&seen), ["new.yaml"]);
 }
 
-/// T49: a path that keeps moving through every retry is Unreadable, never
-/// Missing.
+/// T49: a path that keeps moving through every retry, each generation a
+/// valid lock, is Unreadable, never Missing.
 #[cfg(unix)]
 #[test]
 fn a_swap_that_never_settles_is_not_missing() {
     let (dir, config) = config_dir();
     project(dir.path(), "..g0", &lock_text("a.yaml", "a"));
     let n = Cell::new(0_u32);
-    let seen = observe_with(&config, &[], &|_step| {
+    let seen = observe_with(&config, &[], &|step| {
+        if step < 2 {
+            return;
+        }
         let next = n.get() + 1;
         n.set(next);
         let name = format!("..g{next}");
-        std::fs::create_dir_all(dir.path().join(&name)).unwrap();
+        let gen_dir = dir.path().join(&name);
+        std::fs::create_dir_all(&gen_dir).unwrap();
+        std::fs::write(gen_dir.join("capabilities.lock"), lock_text("a.yaml", "a")).unwrap();
         swap_data(dir.path(), &name);
+        // The generation the walk was in is retired.
+        let _ = std::fs::remove_dir_all(dir.path().join(format!("..g{}", next - 1)));
     });
     assert_eq!(seen, Observed::Unreadable(Unreadable::Swapping));
 }

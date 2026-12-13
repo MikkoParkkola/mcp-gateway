@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-use super::lock::MAX_LOCK_BYTES;
 use super::lock_place::{Misplaced, Observed, Unreadable, lock_path, observe};
 
 pub(super) const HEX: &str = "3f1c0a9be1d2c3b4a5968778695a4b3c2d1e0f9a8b7c6d5e4f30211203948576";
@@ -95,6 +94,23 @@ fn a_link_out_of_the_config_dir_is_misplaced() {
     drop(dir);
 }
 
+/// T29 (LOCK.3), filesystem-root shape: a config directly under `/` puts the
+/// lock at `/capabilities.lock`; that is a derived path like any other, and
+/// reading it never panics or reports it misplaced. (A real root-owned file
+/// cannot be built in a unit test; the read-only directory row below covers
+/// the unwritable half.)
+#[test]
+fn a_config_at_the_filesystem_root_derives_a_lock_at_the_root() {
+    assert_eq!(
+        lock_path(Path::new("/gateway.yaml")),
+        Path::new("/capabilities.lock")
+    );
+    assert!(matches!(
+        observe(Path::new("/gateway.yaml"), &[]),
+        Observed::Missing | Observed::Present(_)
+    ));
+}
+
 /// T29 (LOCK.3): a read-only lock in a directory the gateway cannot write is
 /// enforced, and reading it changes nothing.
 #[cfg(unix)]
@@ -118,7 +134,8 @@ fn a_read_only_lock_in_a_read_only_dir_is_read() {
 fn an_oversized_lock_is_unreadable() {
     let (_dir, config) = config_dir();
     let mut text = lock_text("a.yaml", "a");
-    let pad = usize::try_from(MAX_LOCK_BYTES).unwrap() - text.len() - 1;
+    // The limit as specified (4 MiB), not read back from the implementation.
+    let pad = 4_194_304 - text.len() - 1;
     text.push_str(&"#".repeat(pad));
     text.push('\n');
     std::fs::write(lock_path(&config), &text).unwrap();

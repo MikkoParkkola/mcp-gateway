@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Lock format v1 and the sticky lock state. Rows P1, P2, P3, C0, T21, T25b.
 
-use super::lock::{MAX_LOCK_BYTES, parse};
+use super::lock::parse;
 use super::lock_place::{Misplaced, Observed, Unreadable};
 use super::lock_state::{LockMode, LockState};
 
@@ -28,6 +28,13 @@ fn a_v1_lock_resolves_entries_by_root_and_relative_path() {
     assert!(lock.get("/caps", "weather/other.yaml").is_none());
     assert!(lock.get("/other", "weather/forecast.yaml").is_none());
     assert_eq!(lock.len(), 1);
+    // Two roots may share a relative path; a root's spelling is its key.
+    let two = format!(
+        "version: 1\nroots:\n  \"/caps\":\n    \"a.yaml\": {{sha256: \"{HEX}\", name: one}}\n  \"/caps/\":\n    \"a.yaml\": {{sha256: \"{HEX}\", name: two}}\n"
+    );
+    let two = parse(two.as_bytes()).expect("two roots parse");
+    assert_eq!(two.get("/caps", "a.yaml").unwrap().name, "one");
+    assert_eq!(two.get("/caps/", "a.yaml").unwrap().name, "two");
 }
 
 /// P2: an entry with no `name` makes the whole lock unparseable, as does any
@@ -37,6 +44,11 @@ fn a_lock_entry_without_a_name_is_unparseable() {
     assert!(parse(lock_text("/caps", "a.yaml", "a").as_bytes()).is_ok(), "control");
     let no_name = format!("version: 1\nroots:\n  \"/caps\":\n    \"a.yaml\": {{sha256: \"{HEX}\"}}\n");
     assert!(parse(no_name.as_bytes()).is_err(), "no name");
+    // A valid sibling beside the nameless entry does not save the document.
+    let mixed = format!(
+        "version: 1\nroots:\n  \"/caps\":\n    \"b.yaml\": {{sha256: \"{HEX}\", name: b}}\n    \"a.yaml\": {{sha256: \"{HEX}\"}}\n"
+    );
+    assert!(parse(mixed.as_bytes()).is_err(), "nameless entry beside a valid one");
     // The pre-name shape: a bare digest string.
     let bare = format!("version: 1\nroots:\n  \"/caps\":\n    \"a.yaml\": \"{HEX}\"\n");
     assert!(parse(bare.as_bytes()).is_err(), "bare digest");
@@ -56,10 +68,11 @@ fn a_lock_entry_without_a_name_is_unparseable() {
 #[test]
 fn a_lock_over_four_mib_does_not_parse() {
     let mut text = lock_text("/caps", "a.yaml", "a");
-    let pad = usize::try_from(MAX_LOCK_BYTES).unwrap() - text.len();
+    // The limit as specified (4 MiB), not read back from the implementation.
+    let pad = 4_194_304 - text.len();
     text.push_str(&"#".repeat(pad - 1));
     text.push('\n');
-    assert_eq!(text.len() as u64, MAX_LOCK_BYTES);
+    assert_eq!(text.len(), 4_194_304);
     assert!(parse(text.as_bytes()).is_ok(), "exactly the limit parses");
     text.push('#');
     assert!(parse(text.as_bytes()).is_err(), "one byte over does not");
