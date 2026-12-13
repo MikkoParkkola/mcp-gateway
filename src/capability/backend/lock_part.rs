@@ -28,6 +28,12 @@ impl CapabilityBackend {
         self.lock.read().mode()
     }
 
+    /// Each file's verdict and admission from the last load of its root, in
+    /// load order. Empty while no lock is in force.
+    pub(crate) fn lock_findings(&self) -> Vec<super::super::verify::Finding> {
+        self.findings.lock().clone()
+    }
+
     /// What the disk held at the last refresh.
     #[cfg(test)]
     pub(crate) fn lock_observed(&self) -> Observed {

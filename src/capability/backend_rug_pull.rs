@@ -292,6 +292,9 @@ async fn detect_rug_pulls_in_dir(root: &str, dir: &Path, out: &mut Vec<RugPullRe
                 expected,
                 actual,
                 loaded_as: None,
+                reason: super::RugPullReason::PinMismatch,
+                root: String::new(),
+                relative: String::new(),
             });
         }
     }

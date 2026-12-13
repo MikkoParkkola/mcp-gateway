@@ -108,10 +108,24 @@ mod schema_validator;
 #[cfg(all(test, feature = "firewall"))]
 mod tenant_read_tests;
 pub mod validator;
+mod verify;
+#[cfg(tp1)]
+#[cfg(test)]
+mod verify_edit_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod verify_fixture;
+#[cfg(tp1)]
+#[cfg(test)]
+mod verify_misc_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod verify_new_tests;
 mod watcher;
 
 pub(crate) use attribution::apply_attribution;
 pub use backend::{CapabilityBackend, CapabilityBackendStatus, DirectoryLoad, RugPullRecord};
+pub(crate) use backend::RugPullReason;
 pub use definition::ProtocolConfig;
 pub use definition::*;
 #[cfg(feature = "discovery")]
