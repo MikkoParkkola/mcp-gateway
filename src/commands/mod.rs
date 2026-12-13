@@ -698,12 +698,12 @@ mod remote_admin_tests;
 mod remote_cap_tests;
 #[cfg(tp2)]
 #[cfg(all(test, feature = "webui"))]
-#[path = "remote_import_tests.rs"]
-mod remote_import_tests;
-#[cfg(tp2)]
-#[cfg(all(test, feature = "webui"))]
 #[path = "remote_exit_tests.rs"]
 mod remote_exit_tests;
+#[cfg(tp2)]
+#[cfg(all(test, feature = "webui"))]
+#[path = "remote_import_tests.rs"]
+mod remote_import_tests;
 #[cfg(tp2)]
 #[cfg(test)]
 mod tls_ca_key_tests;
