@@ -37,10 +37,15 @@ async fn a_three_level_nested_gateway_chain_leaves_no_leaf_after_a_hurry() {
 #[ignore = "a stress loop for a rare start stall, not a CI row"]
 #[tokio::test]
 async fn stress_the_three_level_chain_start() {
-    let rounds: usize = std::env::var("STRESS_ROUNDS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(50);
+    // Unset means 50; a value that is not a positive number fails the row, so
+    // a typo cannot pass with no round run.
+    let rounds: usize = std::env::var("STRESS_ROUNDS").map_or(50, |value| {
+        value
+            .parse()
+            .ok()
+            .filter(|rounds| *rounds > 0)
+            .expect("STRESS_ROUNDS must be a positive number")
+    });
     let leaves = [
         "leaf_a", "leaf_b", "leaf_c", "leaf_d", "leaf_e", "leaf_f", "leaf_g", "leaf_h",
     ];
@@ -116,7 +121,7 @@ async fn three_level_round(leaves: &[&str]) {
         assert!(
             Instant::now() < ready_by,
             "holds never started\n{}\n{}",
-            start_state(root, &leaves),
+            start_state(root, pid, &leaves),
             logs(root)
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -238,7 +243,7 @@ async fn two_level_hurried_stop(during: During) {
         assert!(
             Instant::now() < ready_by,
             "holds never started\n{}\n{}",
-            start_state(root, &leaves),
+            start_state(root, pid, &leaves),
             logs(root)
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
