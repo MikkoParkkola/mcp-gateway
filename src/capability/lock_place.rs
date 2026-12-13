@@ -40,11 +40,12 @@ pub(crate) enum Observed {
 }
 
 /// The lock beside `config`.
+#[cfg(test)]
 pub(crate) fn lock_path(config: &Path) -> PathBuf {
     config
         .parent()
         .unwrap_or_else(|| Path::new("."))
-        .join("capabilities.lock")
+        .join(LOCK_NAME)
 }
 
 /// Resolution attempts before a path that keeps moving is given up on.

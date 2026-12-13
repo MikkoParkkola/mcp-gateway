@@ -17,11 +17,16 @@ impl CapabilityBackend {
     }
 
     /// What loads judge files against right now.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the verifier reads the mode; it is the next change")
+    )]
     pub(crate) fn lock_mode(&self) -> LockMode {
         self.lock.read().mode()
     }
 
     /// What the disk held at the last refresh.
+    #[cfg(test)]
     pub(crate) fn lock_observed(&self) -> Observed {
         self.lock.read().observed().clone()
     }
@@ -54,6 +59,16 @@ impl CapabilityBackend {
             }
         }
         self.lock.write().refresh(observed);
+    }
+
+    /// The directory holding the config file, and so the lock. `None` when
+    /// the backend was given no config path.
+    pub(crate) fn lock_dir(&self) -> Option<PathBuf> {
+        let config = self.config_path.as_deref()?;
+        match config.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => Some(parent.to_path_buf()),
+            _ => Some(PathBuf::from(".")),
+        }
     }
 
     /// What reading the lock needs: the config path and the capability roots

@@ -465,16 +465,19 @@ impl Ctx<'_> {
         let mut queue: VecDeque<Part> = parts.into();
         let mut stack = vec![rustix::io::dup(&self.root).map_err(failed)?];
         let mut real: Vec<Vec<u8>> = Vec::new();
+        #[cfg(test)]
         let mut done = 0_usize;
         while let Some(part) = queue.pop_front() {
             // After `done` components, before the next one.
             #[cfg(test)]
-            if done > 0
-                && let Some(hook) = self.hook
             {
-                hook(done);
+                if done > 0
+                    && let Some(hook) = self.hook
+                {
+                    hook(done);
+                }
+                done += 1;
             }
-            done += 1;
             let name = match part {
                 Part::Up => {
                     real.pop().ok_or(Why::OutsideRoot)?;

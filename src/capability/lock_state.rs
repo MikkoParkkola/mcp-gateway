@@ -9,6 +9,10 @@ use super::lock_place::Observed;
 
 /// What a load judges files against.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the verifier reads the mode; it is the next change")
+)]
 pub(crate) enum LockMode {
     Enforced(Arc<Lock>),
     /// No lock has been read in this process.
@@ -44,6 +48,10 @@ impl LockState {
         self.observed = observed;
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the verifier reads the mode; it is the next change")
+    )]
     pub(crate) fn mode(&self) -> LockMode {
         self.effective
             .clone()

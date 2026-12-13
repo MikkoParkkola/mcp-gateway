@@ -107,3 +107,30 @@ pub(super) fn fingerprint(dirs: &[String]) -> Option<Fingerprint> {
     found.sort();
     Some(found)
 }
+
+/// The stale-check fingerprint: the watched capability trees, then the lock's
+/// observed state as one more element. The lock is read whole, so an edit
+/// that changes only a digest moves it, which file length and mtime would
+/// not show.
+pub(super) fn with_lock(
+    dirs: &[String],
+    lock: Option<(PathBuf, Vec<String>)>,
+    walk: fn(&[String]) -> Option<Fingerprint>,
+) -> Option<Fingerprint> {
+    let mut found = walk(dirs)?;
+    if let Some((config, roots)) = lock {
+        let seen = super::super::lock_place::observe(&config, &roots);
+        found.push((usize::MAX, format!("lock:{seen:?}"), 0, 0));
+    }
+    Some(found)
+}
+
+/// Whether `path` is the lock, or a projection's generation link (`..data`,
+/// its temporary, a `..2026_x` directory), directly in `dir`.
+pub(super) fn is_lock_path(dir: &Path, path: &Path) -> bool {
+    path.parent() == Some(dir)
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name == "capabilities.lock" || name.starts_with(".."))
+}

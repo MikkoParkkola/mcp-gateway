@@ -21,6 +21,11 @@ fn backend_for(config: &Path, root: &TempDir) -> Arc<CapabilityBackend> {
     Arc::new(backend)
 }
 
+/// The stale-check fingerprint of `backend`: its directories and its lock.
+fn full_fingerprint(backend: &CapabilityBackend, walk: WalkFn) -> Option<Fingerprint> {
+    fingerprint::with_lock(&backend.watched_directories(), backend.lock_inputs(), walk)
+}
+
 fn listed(backend: &CapabilityBackend) -> Vec<String> {
     match backend.lock_mode() {
         LockMode::Enforced(lock) => lock.paths(),
@@ -70,8 +75,12 @@ fn a_lock_change_alone_moves_the_fingerprint() {
 
 /// N1 through the production loop: with every file event silenced, a lock-only
 /// edit is still found by the 60 s stale check (here 150 ms) and reloaded.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "current_thread")]
 async fn the_stale_check_reloads_a_lock_only_edit() {
+    let (_guard, mut counts) = crate::test_log_capture::live_counts_at(&[(
+        tracing::Level::INFO,
+        "Capability stale check armed",
+    )]);
     let (_dir, config) = config_dir();
     let root = TempDir::new().unwrap();
     let backend = backend_for(&config, &root);
@@ -91,8 +100,11 @@ async fn the_stale_check_reloads_a_lock_only_edit() {
         None,
         tuning,
     );
-    // timing: the arming walk and the first stale ticks run before the edit.
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    // The edit waits for the baseline, so the stale check is what finds it.
+    tokio::time::timeout(crate::test_wait::HANG_BOUND, counts.wait_for(|v| v[0] >= 1))
+        .await
+        .expect("the stale check arms within the hang bound")
+        .expect("the log counter is alive");
     std::fs::write(lock_path(&config), lock_text("b.yaml", "b")).unwrap();
     assert!(
         eventually(|| listed(&backend) == ["b.yaml"]).await,

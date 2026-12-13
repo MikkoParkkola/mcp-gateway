@@ -27,6 +27,10 @@ pub(crate) struct Lock {
 pub(crate) struct ParseError(pub(crate) String);
 
 impl Lock {
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the verifier reads entries; it is the next change")
+    )]
     pub(crate) fn get(&self, root: &str, relative: &str) -> Option<&Entry> {
         self.entries.get(&(root.to_owned(), relative.to_owned()))
     }
@@ -36,6 +40,7 @@ impl Lock {
     }
 
     /// The relative path of every entry, in key order.
+    #[cfg(test)]
     pub(crate) fn paths(&self) -> Vec<String> {
         self.entries.keys().map(|(_, path)| path.clone()).collect()
     }
