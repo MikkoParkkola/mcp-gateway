@@ -36,10 +36,16 @@ impl CapabilityBackend {
 
     /// Re-read the lock from disk into the lock state. Never writes it.
     pub(crate) async fn refresh_lock(&self) {
-        let Some((config, roots)) = self.lock_inputs() else {
-            return;
-        };
-        // Held from the read to the write: a later read always lands last.
+        // Logged only after the refresh guard is released.
+        if let Some(observed) = self.read_lock_once().await {
+            self.log_lock(&observed);
+        }
+    }
+
+    /// The read and the state write, one refresh at a time: a later read
+    /// always lands last. The observation, when it differs from the last.
+    async fn read_lock_once(&self) -> Option<Observed> {
+        let (config, roots) = self.lock_inputs()?;
         let _one_at_a_time = self.lock_refresh.lock().await;
         let observed = tokio::task::spawn_blocking(move || observe(&config, &roots))
             .await
@@ -47,23 +53,25 @@ impl CapabilityBackend {
                 std::io::ErrorKind::Other,
             )));
         let changed = self.lock.read().observed() != &observed;
-        if changed {
-            match &observed {
-                Observed::Present(lock) => {
-                    tracing::info!(backend = %self.name, entries = lock.len(), "capability lock loaded");
-                }
-                Observed::Missing => {
-                    tracing::warn!(backend = %self.name, "no capability lock beside the config file");
-                }
-                Observed::Unreadable(why) => {
-                    tracing::error!(backend = %self.name, why = ?why, "capability lock unreadable");
-                }
-                Observed::Misplaced(why) => {
-                    tracing::error!(backend = %self.name, why = ?why, "capability lock misplaced; ignored");
-                }
+        self.lock.write().refresh(observed.clone());
+        changed.then_some(observed)
+    }
+
+    fn log_lock(&self, observed: &Observed) {
+        match observed {
+            Observed::Present(lock) => {
+                tracing::info!(backend = %self.name, entries = lock.len(), "capability lock loaded");
+            }
+            Observed::Missing => {
+                tracing::warn!(backend = %self.name, "no capability lock beside the config file");
+            }
+            Observed::Unreadable(why) => {
+                tracing::error!(backend = %self.name, why = ?why, "capability lock unreadable");
+            }
+            Observed::Misplaced(why) => {
+                tracing::error!(backend = %self.name, why = ?why, "capability lock misplaced; ignored");
             }
         }
-        self.lock.write().refresh(observed);
     }
 
     /// The directory holding the config file, and so the lock. `None` when
