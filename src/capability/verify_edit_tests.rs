@@ -131,6 +131,45 @@ async fn any_byte_change_is_a_mismatch() {
     assert_eq!(names(&backend), ["foo"]);
 }
 
+/// V12: reconciling the records never forgets a mismatch just because the
+/// edited file declares no pin; it clears only once the approved bytes are
+/// back (or the file is gone).
+#[cfg(feature = "webui")]
+#[tokio::test]
+async fn a_mismatch_record_survives_reconciliation_until_restored() {
+    let fx = Fx::new(1);
+    let approved = cap_yaml("foo", "approved");
+    fx.write(0, "a.yaml", &approved);
+    fx.lock(&[(0, "a.yaml", &approved, "foo")]);
+    let backend = fx.backend();
+    backend.reload().await.unwrap();
+    fx.write(0, "a.yaml", &cap_yaml("foo", "edited, declares no pin"));
+    backend.detect_rug_pulls().await;
+    assert_eq!(backend.current_mismatches().changes.len(), 1, "kept");
+    assert_eq!(backend.rug_pull_records().len(), 1);
+    fx.write(0, "a.yaml", &approved);
+    assert!(backend.current_mismatches().changes.is_empty());
+    assert!(backend.rug_pull_records().is_empty(), "cleared on restore");
+}
+
+/// The lock is the operator's: startup, reload and the scan leave an
+/// existing lock's bytes exactly as they were.
+#[tokio::test]
+async fn an_existing_lock_is_never_rewritten() {
+    let fx = Fx::new(1);
+    let approved = cap_yaml("foo", "approved");
+    fx.write(0, "a.yaml", &approved);
+    fx.lock(&[(0, "a.yaml", &approved, "foo")]);
+    let lock_path = fx.cfg.path().join("capabilities.lock");
+    let before = std::fs::read(&lock_path).unwrap();
+    let backend = fx.backend();
+    backend.load_from_directory_reporting(&fx.root(0)).await.unwrap();
+    fx.write(0, "a.yaml", &cap_yaml("foo", "edited"));
+    backend.detect_rug_pulls().await;
+    backend.reload().await.unwrap();
+    assert_eq!(std::fs::read(&lock_path).unwrap(), before);
+}
+
 /// V4: an anchor on the pin line feeds `description`; changing the anchor's
 /// text changes the served description, and is a mismatch.
 #[tokio::test]

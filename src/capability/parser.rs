@@ -13,8 +13,23 @@ use tracing::debug;
 ///
 /// Returns an error if the YAML content cannot be parsed into a capability definition.
 pub fn parse_capability(content: &str) -> Result<CapabilityDefinition> {
+    #[cfg(test)]
+    PARSES.with(|count| count.set(count.get() + 1));
     crate::yaml::from_str(content)
         .map_err(|e| Error::Config(format!("Failed to parse capability YAML: {e}")))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many capability texts this thread has parsed: a row proves the
+    /// parser was never reached for a listed file whose digest differs.
+    static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Capability texts this thread has parsed so far.
+#[cfg(test)]
+pub(crate) fn parses_on_this_thread() -> usize {
+    PARSES.with(std::cell::Cell::get)
 }
 
 /// Parse a capability definition from a file.

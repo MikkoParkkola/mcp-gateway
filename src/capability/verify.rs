@@ -25,6 +25,28 @@ pub(crate) enum Admission {
     Rejected(String),
 }
 
+/// What judging one file's bytes against the lock produced: the finding, and
+/// the definition when it may be served.
+pub(crate) struct Judged {
+    pub(crate) finding: Option<Finding>,
+    pub(crate) definition: Option<super::CapabilityDefinition>,
+}
+
+/// Judge the bytes of one file, read once, against `lock`. The digest and the
+/// parse are both of `bytes`: nothing here reads the file again.
+pub(crate) fn judge(
+    _lock: &super::lock::Lock,
+    _root: &str,
+    _relative: &str,
+    _path: &str,
+    _bytes: &[u8],
+) -> Judged {
+    Judged {
+        finding: None,
+        definition: None,
+    }
+}
+
 /// The startup summary: each file counted once by its final outcome.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counts {

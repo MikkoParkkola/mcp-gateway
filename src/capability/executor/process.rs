@@ -145,6 +145,16 @@ fn with_schema_defaults(params: &Value, input_schema: &Value) -> Value {
     merged
 }
 
+impl CapabilityExecutor {
+    /// Ask the production process gate about `capability`, without running
+    /// anything: `None` when it runs no local process.
+    #[cfg(test)]
+    pub(crate) fn process_gate(&self, capability: &CapabilityDefinition) -> Option<Result<()>> {
+        spawned_process(capability)
+            .map(|process| admit(&self.process_policy, capability, process))
+    }
+}
+
 #[cfg(tp4)]
 #[cfg(test)]
 #[path = "process_tests.rs"]

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tempfile::TempDir;
 
 use super::verify::Finding;
-use super::{CapabilityBackend, CapabilityDefinition, CapabilityExecutor, Integrity};
+use super::{CapabilityBackend, CapabilityDefinition, CapabilityExecutor};
 
 pub(super) struct Fx {
     pub(super) cfg: TempDir,
@@ -61,25 +61,77 @@ impl Fx {
     /// Write the lock listing each `(root index, relative path, approved text,
     /// name)`, with the digest `sha256sum` gives the approved text.
     pub(super) fn lock(&self, entries: &[(usize, &str, &str, &str)]) {
+        let entries: Vec<(String, &str, &[u8], &str)> = entries
+            .iter()
+            .map(|(i, rel, text, name)| (self.root(*i), *rel, text.as_bytes(), *name))
+            .collect();
+        self.lock_as(&entries);
+    }
+
+    /// The lock for entries given by root string as configured and approved
+    /// bytes, each root written once with all its paths.
+    pub(super) fn lock_as(&self, entries: &[(String, &str, &[u8], &str)]) {
+        let mut by_root: Vec<(String, String)> = Vec::new();
+        for (root, rel, approved, name) in entries {
+            let line = format!(
+                "    \"{rel}\": {{sha256: \"{}\", name: {name}}}\n",
+                crate::hashing::sha256_hex(approved)
+            );
+            match by_root.iter_mut().find(|(seen, _)| seen == root) {
+                Some((_, lines)) => lines.push_str(&line),
+                None => by_root.push((root.clone(), line)),
+            }
+        }
         let mut text = String::from("version: 1\nroots:\n");
-        for (i, rel, approved, name) in entries {
-            text.push_str(&format!(
-                "  \"{}\":\n    \"{rel}\": {{sha256: \"{}\", name: {name}}}\n",
-                self.root(*i),
-                digest(approved)
-            ));
+        for (root, lines) in by_root {
+            text.push_str(&format!("  \"{root}\":\n{lines}"));
         }
         std::fs::write(self.cfg.path().join("capabilities.lock"), text).unwrap();
     }
 
+    /// Write raw bytes, not necessarily text.
+    pub(super) fn write_bytes(&self, i: usize, rel: &str, bytes: &[u8]) {
+        let path = self.roots[i].path().join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    /// Root `i` with a trailing separator, as an operator may write it.
+    pub(super) fn root_slash(&self, i: usize) -> String {
+        format!("{}/", self.root(i))
+    }
+
     /// A backend over every root, with the config path, not yet loaded.
     pub(super) fn backend(&self) -> CapabilityBackend {
-        let backend = CapabilityBackend::new("caps", Arc::new(CapabilityExecutor::new()))
-            .with_config_path(self.config.clone());
+        self.backend_with(Arc::new(CapabilityExecutor::new()))
+    }
+
+    /// [`Self::backend`] with the given executor.
+    pub(super) fn backend_with(&self, executor: Arc<CapabilityExecutor>) -> CapabilityBackend {
+        let backend =
+            CapabilityBackend::new("caps", executor).with_config_path(self.config.clone());
         let roots: Vec<String> = (0..self.roots.len()).map(|i| self.root(i)).collect();
         backend.register_directories(&roots);
         backend
     }
+}
+
+/// An executor whose process policy allows `python3`, so the production
+/// process gate can be asked about a `cli` capability.
+pub(super) fn gate_executor() -> Arc<CapabilityExecutor> {
+    let mut executor = CapabilityExecutor::new();
+    executor.process_policy.commands = vec![crate::config::ProcessCommand {
+        command: "python3".to_owned(),
+        args_prefix: Vec::new(),
+    }];
+    Arc::new(executor)
+}
+
+/// A capability that runs a local process, so the process gate applies.
+pub(super) fn cli_yaml(name: &str) -> String {
+    format!(
+        "name: {name}\ndescription: runs a process\nproviders:\n  primary:\n    service: cli\n    config:\n      command: python3\n      args: ['-c', 'pass']\n"
+    )
 }
 
 /// The served tool names, sorted.
@@ -94,14 +146,6 @@ pub(super) fn served(backend: &CapabilityBackend, name: &str) -> Option<Capabili
         .list_capabilities()
         .into_iter()
         .find(|cap| cap.name == name)
-}
-
-/// What the process gate asks of a definition (executor/process.rs): verified,
-/// and still the definition its pin was checked on.
-pub(super) fn process_gate_open(cap: &CapabilityDefinition) -> bool {
-    cap.providers.integrity() == Integrity::Verified
-        && cap.providers.pinned.is_some()
-        && cap.fingerprint() == cap.providers.pinned
 }
 
 pub(super) fn finding(backend: &CapabilityBackend, rel: &str) -> Option<Finding> {
