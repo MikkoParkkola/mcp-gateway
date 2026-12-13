@@ -1,0 +1,246 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! How an `events/stream` ends: one close, entered once, whose frames go out
+//! as one item; a reader that cannot take it is dropped at the write deadline.
+
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::StreamItem;
+use super::stream_test_support::{
+    ACTIVE, EVENT, Fixture, HEARTBEAT, NAME, RESULT, Reader, TERMINATED, caller, code, fixture,
+    method, methods,
+};
+
+/// The write deadline at the five-second floor: three intervals.
+const WRITE_DEADLINE: Duration = Duration::from_secs(15);
+
+/// Alice with a credential that ends `secs` from now.
+async fn open_expiring(f: &Fixture, secs: i64) -> Reader {
+    let mut who = caller("alice");
+    who.credential.expires_at = Some(super::stream_test_support::in_seconds(secs));
+    let params = json!({ "name": NAME, "heartbeatMs": 5000 });
+    Reader::of(f.open_as(who, params).await.expect("opened"))
+}
+
+fn is_result(frame: &Value) {
+    assert_eq!(method(frame), RESULT);
+    assert_eq!(frame["id"], 7, "the request's own id");
+    assert_eq!(frame["result"]["resultType"], "complete");
+    assert_eq!(
+        frame["result"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+        7
+    );
+}
+
+// 2.1: the close is one item: terminated and the result arrive together.
+#[tokio::test(start_paused = true)]
+async fn terminal_item_is_atomic() {
+    let f = fixture();
+    let mut reader = f.open().await;
+    assert_eq!(method(&reader.first), ACTIVE, "control: the stream opened");
+    let _revoked = super::stream_test_support::revoke();
+    let close = reader.terminal().await;
+    assert_eq!(methods(&close), [TERMINATED, RESULT]);
+    assert_eq!(code(&close[0]), -32024);
+    assert!(reader.item().await.is_none(), "nothing after the close");
+}
+
+// 2.2: whatever ended it, terminated is followed by the result frame.
+#[tokio::test(start_paused = true)]
+async fn terminated_is_followed_by_the_result_frame() {
+    for cause in ["revoked", "removed", "schema"] {
+        let f = fixture();
+        let mut reader = f.open().await;
+        let _revoked = (cause == "revoked").then(super::stream_test_support::revoke);
+        match cause {
+            "removed" => f.probe.offered.store(false, Ordering::SeqCst),
+            "schema" => *f.probe.input_schema.lock() = json!({"type": "object", "x": 1}),
+            _ => {}
+        }
+        let close = reader.terminal().await;
+        assert_eq!(methods(&close), [TERMINATED, RESULT], "{cause}");
+        let want = match cause {
+            "revoked" => -32024,
+            "removed" => -32023,
+            _ => -32026,
+        };
+        assert_eq!(code(&close[0]), want, "{cause}");
+        is_result(&close[1]);
+    }
+}
+
+// 2.3: a credential that ends while its reader reads gets Forbidden, then
+// the result.
+#[tokio::test(start_paused = true)]
+async fn expiry_with_a_reading_client_writes_forbidden_then_result() {
+    let f = fixture();
+    let mut reader = open_expiring(&f, 12).await;
+    let (before, close) = reader.until_terminal().await;
+    assert_eq!(methods(&before), [HEARTBEAT, HEARTBEAT], "5 s and 10 s");
+    assert_eq!(methods(&close), [TERMINATED, RESULT]);
+    assert_eq!(code(&close[0]), -32024);
+}
+
+// 2.4: the hourly recycle of a live credential is graceful: the result alone.
+#[tokio::test(start_paused = true)]
+async fn max_age_with_a_live_credential_writes_result_only() {
+    let f = fixture();
+    let opened = tokio::time::Instant::now();
+    let mut reader = f.open().await;
+    let (before, close) = reader.until_terminal().await;
+    assert!(before.iter().all(|frame| method(frame) == HEARTBEAT));
+    assert_eq!(methods(&close), [RESULT]);
+    is_result(&close[0]);
+    assert_eq!(opened.elapsed(), Duration::from_secs(3600));
+}
+
+// 2.5: a stop closes as the recycle does.
+#[tokio::test(start_paused = true)]
+async fn stop_uses_the_close_function() {
+    let f = fixture();
+    let mut reader = f.open().await;
+    f.stop.send_replace(true);
+    let close = reader.terminal().await;
+    assert_eq!(methods(&close), [RESULT]);
+    is_result(&close[0]);
+}
+
+// 2.6: a credential that ends at the recycle instant is Forbidden, not
+// a graceful end.
+#[tokio::test(start_paused = true)]
+async fn expiry_beats_max_age() {
+    let f = fixture();
+    let mut reader = open_expiring(&f, 3600).await;
+    let (_, close) = reader.until_terminal().await;
+    assert_eq!(methods(&close), [TERMINATED, RESULT]);
+    assert_eq!(code(&close[0]), -32024);
+}
+
+// 2.7: a reader that takes nothing through the whole write deadline is
+// dropped with nothing written.
+#[tokio::test(start_paused = true)]
+async fn deadline_with_a_full_channel_writes_nothing() {
+    let f = fixture();
+    let mut reader = f.open().await;
+    f.put("e1").await;
+    f.put("e2").await;
+    // The reader takes nothing: e1 fills the channel, e2 waits for room.
+    tokio::time::sleep(WRITE_DEADLINE + Duration::from_secs(1)).await;
+    assert_eq!(f.hub.stream_tasks(), 0, "the task gave up");
+    assert_eq!(method(&reader.frame().await), EVENT, "what was queued");
+    assert!(reader.item().await.is_none(), "an abort: no close item");
+    let waited = f.hub.stream_aborts_pending();
+    assert!(waited.iter().all(|w| *w >= WRITE_DEADLINE), "{waited:?}");
+    assert_eq!(waited.len(), 1);
+}
+
+// 2.8: the close waits for room; a reader that takes one item inside the
+// deadline still gets it.
+#[tokio::test(start_paused = true)]
+async fn close_reserve_waits_for_capacity() {
+    let f = fixture();
+    let mut reader = f.open().await;
+    f.put("e1").await;
+    tokio::task::yield_now().await;
+    f.stop.send_replace(true);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(f.hub.stream_tasks(), 1, "control: still waiting for room");
+    assert_eq!(method(&reader.frame().await), EVENT);
+    assert!(matches!(reader.item().await, Some(StreamItem::Terminal(_))));
+}
+
+// 2.9: a stop that fires while the close waits for room does not start a
+// second close: one item, carrying the first reason.
+#[tokio::test(start_paused = true)]
+async fn stop_during_close_does_not_reenter() {
+    let f = fixture();
+    let mut reader = open_expiring(&f, 5).await;
+    f.put("e1").await;
+    f.put("e2").await;
+    // At 5 s the credential ends while e2 still waits for room.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    f.stop.send_replace(true);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(method(&reader.frame().await), EVENT);
+    let close = reader.terminal().await;
+    assert_eq!(methods(&close), [TERMINATED, RESULT]);
+    assert_eq!(code(&close[0]), -32024);
+    assert!(reader.item().await.is_none(), "exactly one close item");
+}
+
+// 2.10: a frame refused at its last check gives its slot back before the
+// close takes one, so a one-slot channel still carries the close.
+#[tokio::test(start_paused = true)]
+async fn close_after_a_denied_frame_holds_one_slot_only() {
+    let f = fixture();
+    let mut reader = f.open().await;
+    let (reached, release) = f.hub.streams.after_record.arm();
+    f.put("e1").await;
+    crate::test_pause::within("the frame is recorded", reached.notified()).await;
+    let _revoked = super::stream_test_support::revoke();
+    release.notify_one();
+    let close = reader.terminal().await;
+    assert_eq!(methods(&close), [TERMINATED, RESULT], "and no event frame");
+}
+
+// 2.11: a withheld terminated notice does not take the result with it.
+#[tokio::test(start_paused = true)]
+async fn blocked_terminated_still_gets_the_result_frame() {
+    let f = fixture();
+    let mut reader = f.open().await;
+    f.gate.block(TERMINATED);
+    let _revoked = super::stream_test_support::revoke();
+    let close = reader.terminal().await;
+    assert_eq!(methods(&close), [RESULT]);
+}
+
+// 2.12: a heartbeat the judge withholds closes the stream: a reader must
+// not sit on a stream that can no longer prove it is alive.
+#[tokio::test(start_paused = true)]
+async fn blocked_heartbeat_closes() {
+    let f = fixture();
+    let mut reader = f.open().await;
+    f.gate.block(HEARTBEAT);
+    let close = reader.terminal().await;
+    assert_eq!(methods(&close), [RESULT]);
+    // Control: without the block the same tick is a heartbeat.
+    let g = fixture();
+    let mut control = g.open().await;
+    assert_eq!(method(&control.frame().await), HEARTBEAT);
+}
+
+// 1.5: with no event traffic at all, a reader that takes nothing is cut by
+// the heartbeat's own reservation.
+#[tokio::test(start_paused = true)]
+async fn idle_heartbeat_with_a_full_channel_hits_the_deadline() {
+    let f = fixture();
+    let _reader = f.open().await;
+    // 5 s: the first heartbeat fills the channel. 10 s: the second waits.
+    // 20 s: three intervals after the last frame that went out.
+    tokio::time::sleep(Duration::from_secs(19)).await;
+    assert_eq!(f.hub.stream_tasks(), 1, "control: not before the deadline");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(f.hub.stream_tasks(), 0);
+    assert_eq!(f.hub.stream_aborts_pending().len(), 1);
+}
+
+// 1.7: a reader that goes away ends an idle task at once, not at a tick.
+#[tokio::test(start_paused = true)]
+async fn abort_while_idle_ends_the_task() {
+    let f = fixture();
+    let free = f.hub.stream_slots_free();
+    let reader = f.open().await;
+    assert_eq!(f.hub.stream_tasks(), 1, "control: the stream runs");
+    let before = tokio::time::Instant::now();
+    drop(reader);
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(f.hub.stream_tasks(), 0);
+    assert_eq!(f.hub.stream_slots_free(), free);
+    assert_eq!(f.hub.tap_readers(NAME), 0);
+    assert_eq!(before.elapsed(), Duration::ZERO, "no tick was needed");
+}

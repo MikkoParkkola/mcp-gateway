@@ -1,0 +1,185 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The life of one `events/stream` task: drain what is owed, wait, drain
+//! again; a heartbeat whenever an interval passes with nothing written.
+
+use tokio::sync::mpsc::OwnedPermit;
+use tokio::time::Instant;
+
+use super::stream::Item;
+use super::stream_limits::{Exit, Reason, race};
+use super::stream_send::Sent;
+use super::stream_task::{Check, StreamReader};
+use super::tap::TapRead;
+
+/// Occurrences one read asks for; the tap also bounds a page by bytes.
+const PAGE: usize = 64;
+
+/// What woke an idle stream.
+enum Woke {
+    Head,
+    Beat,
+}
+
+impl StreamReader {
+    /// Run until the reader goes away or the stream closes.
+    pub(super) async fn run(mut self) {
+        // A resume cursor can already be owed retained occurrences: drain
+        // before the first wait.
+        let mut drain = true;
+        loop {
+            let step = if drain {
+                self.drain().await.map(|()| false)
+            } else {
+                self.idle().await
+            };
+            match step {
+                Ok(next) => drain = next,
+                Err(Exit::Gone | Exit::Abort) => return,
+                Err(Exit::Close(reason)) => return self.close(reason).await,
+            }
+        }
+    }
+
+    /// Wait for an insert or the next heartbeat; whether to drain next.
+    async fn idle(&mut self) -> Result<bool, Exit> {
+        #[cfg(test)]
+        self.hub.streams.before_idle.pause().await;
+        let due = self.beat_due();
+        let wait = async {
+            tokio::select! {
+                biased;
+                changed = self.head.changed() => changed.map(|()| Woke::Head),
+                () = tokio::time::sleep_until(due) => Ok(Woke::Beat),
+            }
+        };
+        match race(&self.limits, &self.tx, &mut self.stop, false, wait).await? {
+            Ok(Woke::Head) => Ok(true),
+            // A heartbeat that found occurrences owed drains next.
+            Ok(Woke::Beat) => self.beat(None).await,
+            // The type's ring was withdrawn: a reload removed the type.
+            Err(_) => Err(Exit::Close(Reason::Removed)),
+        }
+    }
+
+    /// One heartbeat, or the gap confirmation in its place. `held` is room
+    /// already reserved. Mid-page (`held` given) the place is the cursor the
+    /// last event frame carried; idle, it is sealed afresh, so its bytes
+    /// never tell a quiet interval from activity hidden from this reader.
+    /// Answers whether occurrences are owed, which an idle stream then drains.
+    async fn beat(&mut self, held: Option<OwnedPermit<Item>>) -> Result<bool, Exit> {
+        let mid_page = held.is_some();
+        let mut owed = false;
+        let permit = match held {
+            Some(permit) => permit,
+            None => self.reserve().await?,
+        };
+        if !mid_page {
+            match self.recheck().await {
+                Check::Pass => {}
+                Check::Skip => {
+                    self.defer();
+                    return Ok(false);
+                }
+                Check::Close(reason) => return Err(Exit::Close(reason)),
+            }
+            let read = self.read(0).await;
+            let TapRead::Page(page) = read else {
+                return Err(Exit::Close(Reason::Revoked));
+            };
+            owed = page.more;
+            if page.truncated {
+                self.gap = true;
+                self.position = page.start;
+            } else {
+                self.position = page.cursor;
+            }
+        }
+        let frame = if self.gap {
+            self.frames.active(&self.position, true)
+        } else {
+            self.frames.heartbeat(&self.position)
+        };
+        match self.send(permit, frame, None).await? {
+            Sent::Written => self.gap = false,
+            // A reader must not sit on a stream that cannot tell it that it
+            // is alive, or that it missed something.
+            Sent::Withheld => return Err(Exit::Close(Reason::Blocked)),
+            Sent::Undated => self.defer(),
+        }
+        Ok(owed)
+    }
+
+    async fn read(&self, max: usize) -> TapRead {
+        self.hub
+            .read_after(
+                &self.caller,
+                &self.name,
+                &self.arguments,
+                Some(&self.position),
+                max,
+            )
+            .await
+    }
+
+    /// Read and write pages until none is left. Room is found before each
+    /// read and each frame, so nothing is rendered or checked ahead of a
+    /// reader that is not taking it.
+    async fn drain(&mut self) -> Result<(), Exit> {
+        loop {
+            let mut held = Some(self.reserve().await?);
+            if Instant::now() >= self.beat_due() {
+                // Between pages a due tick is serviced first, in full: the
+                // check, and a place sealed afresh.
+                drop(held.take());
+                self.beat(None).await?;
+                held = Some(self.reserve().await?);
+            }
+            match self.recheck().await {
+                Check::Pass => {}
+                Check::Skip => {
+                    self.defer();
+                    return Ok(());
+                }
+                Check::Close(reason) => return Err(Exit::Close(reason)),
+            }
+            let TapRead::Page(page) = self.read(PAGE).await else {
+                return Err(Exit::Close(Reason::Revoked));
+            };
+            if page.truncated {
+                self.gap = true;
+                self.position = page.start;
+            }
+            for item in page.occurrences {
+                let mut permit = match held.take() {
+                    Some(permit) => permit,
+                    None => self.reserve().await?,
+                };
+                // Judged once there is room: a tick that fell due while the
+                // reader was slow goes out first, as does a gap owed.
+                if self.gap || Instant::now() >= self.beat_due() {
+                    self.beat(Some(permit)).await?;
+                    // A gap that could not be told yet: nothing past it goes.
+                    if self.gap {
+                        return Ok(());
+                    }
+                    permit = self.reserve().await?;
+                }
+                let Some(frame) = self.frames.event(&item.body, &item.cursor) else {
+                    self.position = item.cursor;
+                    continue;
+                };
+                // Withheld: left out, and the place still moves past it.
+                if self.send(permit, frame, item.attribution).await? == Sent::Undated {
+                    return Ok(());
+                }
+                self.position = item.cursor;
+            }
+            drop(held);
+            self.position = page.cursor;
+            if !page.more {
+                return Ok(());
+            }
+        }
+    }
+}
