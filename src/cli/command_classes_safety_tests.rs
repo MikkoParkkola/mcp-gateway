@@ -4,7 +4,7 @@
 //! `command_classes_tests.rs`, which reached the file-size limit.
 
 use super::*;
-use clap::{Arg, ArgAction, CommandFactory as _};
+use clap::{Arg, ArgAction};
 
 /// The reviewed copies: `skills remove` confirms; the config writers that also ask (`remove`, `setup wizard`) confirm
 /// and preview; every other leaf with a dry-run flag previews (eight dry-run leaves in all); every other leaf is in
