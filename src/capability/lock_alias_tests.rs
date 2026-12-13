@@ -88,6 +88,36 @@ fn a_link_chain_through_a_root_is_misplaced_though_it_ends_outside_it() {
     assert_eq!(present_paths(&observe(&config, &[])), ["a.yaml"]);
 }
 
+/// T31: a config reached through a link that sits inside a root is misplaced
+/// even though its directory resolves outside the root.
+#[cfg(unix)]
+#[test]
+fn a_config_path_through_a_link_in_a_root_is_misplaced() {
+    let (dir, _config) = config_dir();
+    std::fs::write(dir.path().join("capabilities.lock"), lock_text("a.yaml", "a")).unwrap();
+    let root = TempDir::new().unwrap();
+    std::os::unix::fs::symlink(dir.path(), root.path().join("cfg")).unwrap();
+    let via = root.path().join("cfg").join("gateway.yaml");
+    let roots = [root.path().to_str().unwrap().to_owned()];
+    assert_eq!(
+        observe(&via, &roots),
+        Observed::Misplaced(Misplaced::ThroughRoot)
+    );
+    assert_eq!(present_paths(&observe(&via, &[])), ["a.yaml"]);
+}
+
+/// T31, T50: an oversized lock inside a root is misplaced, not merely unreadable.
+#[test]
+fn an_oversized_lock_inside_a_root_is_misplaced() {
+    let (dir, config) = config_dir();
+    std::fs::write(lock_path(&config), vec![b'#'; 4_194_305]).unwrap();
+    let roots = [dir.path().to_str().unwrap().to_owned()];
+    assert_eq!(
+        observe(&config, &roots),
+        Observed::Misplaced(Misplaced::ThroughRoot)
+    );
+}
+
 /// T31b: a root given as a link is compared by what it resolves to.
 #[cfg(unix)]
 #[test]
@@ -117,7 +147,9 @@ fn a_lock_linked_to_the_config_is_misplaced_and_the_config_is_untouched() {
     assert_eq!(std::fs::read(&config).unwrap(), before);
 }
 
-/// T39: a hard link of the config is the same file by (dev, ino).
+/// T39: a hard link of the config is the same file by (dev, ino). Windows has
+/// no file identity here, so only the name guards it there.
+#[cfg(unix)]
 #[test]
 fn a_lock_hard_linked_to_the_config_is_misplaced() {
     let (_dir, config) = config_dir();

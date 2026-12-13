@@ -125,6 +125,23 @@ pub(super) fn with_lock(
     Some(found)
 }
 
+/// Whether a file event at `path` is worth a reload: the lock or a
+/// projection's generation link in the lock's directory, or a YAML file. A
+/// YAML file beside the lock is the config's neighbour, not a capability,
+/// unless that directory is itself a root.
+pub(super) fn relevant(lock_dir: Option<&Path>, roots: &[String], path: &Path) -> bool {
+    if lock_dir.is_some_and(|dir| is_lock_path(dir, path)) {
+        return true;
+    }
+    let yaml = path
+        .extension()
+        .is_some_and(|ext| ext == "yaml" || ext == "yml");
+    let neighbour = lock_dir.is_some_and(|dir| {
+        path.parent() == Some(dir) && !roots.iter().any(|root| Path::new(root) == dir)
+    });
+    yaml && !neighbour
+}
+
 /// Whether `path` is the lock, or a projection's generation link (`..data`,
 /// its temporary, a `..2026_x` directory), directly in `dir`.
 pub(super) fn is_lock_path(dir: &Path, path: &Path) -> bool {

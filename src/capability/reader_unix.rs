@@ -30,7 +30,6 @@ pub(super) fn read_one(path: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
     read_held(fd, bounds.file_bytes)
 }
 
-#[cfg(any(feature = "webui", test))]
 impl Ctx<'_> {
     /// Note one place a resolution went: the directory `real` (root-relative,
     /// after links), plus `name` when it is a link or the file itself.
@@ -71,13 +70,13 @@ pub(super) fn read_located(
     })
 }
 
+#[cfg(any(feature = "webui", test))]
 pub(super) fn read_in(root: &Path, relative: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
-    let mut ctx = Ctx::open(root, bounds).map_err(failed)?;
-    let parts = ctx.join(&[], relative.as_os_str().as_bytes())?;
-    match ctx.resolve(parts, 0)? {
-        (Resolved::File(fd), _) => read_held(fd, bounds.file_bytes),
-        _ => Err(Why::NotRegular),
-    }
+    #[cfg(test)]
+    let located = read_located(root, relative, bounds, None);
+    #[cfg(not(test))]
+    let located = read_located(root, relative, bounds);
+    located.map(|located| located.bytes)
 }
 
 /// One step of a root-relative path, kept in order: `..` is applied to the

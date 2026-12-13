@@ -296,6 +296,7 @@ impl CapabilityWatcher {
         // would warn the same thing.
         let reload_task_gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let lock_dir_owned = lock_dir.map(Path::to_path_buf);
+        let roots_owned = directories.to_vec();
         let mut watcher = RecommendedWatcher::new(
             move |result: std::result::Result<Event, notify::Error>| {
                 match result {
@@ -306,11 +307,7 @@ impl CapabilityWatcher {
                             event.kind,
                             EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
                         ) && event.paths.iter().any(|p| {
-                            p.extension()
-                                .is_some_and(|ext| ext == "yaml" || ext == "yml")
-                                || lock_dir_owned
-                                    .as_deref()
-                                    .is_some_and(|dir| fingerprint::is_lock_path(dir, p))
+                            fingerprint::relevant(lock_dir_owned.as_deref(), &roots_owned, p)
                         });
 
                         if is_relevant {

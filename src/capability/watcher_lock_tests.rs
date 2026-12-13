@@ -113,6 +113,26 @@ async fn the_stale_check_reloads_a_lock_only_edit() {
     );
 }
 
+/// The event filter: the lock and its projection links reload, a YAML file
+/// beside the lock (the config itself) does not, a YAML file in a root does.
+#[test]
+fn only_lock_and_capability_events_are_relevant() {
+    let dir = Path::new("/etc/mcp-gateway");
+    let roots = ["/etc/mcp-gateway/caps".to_owned()];
+    let at = |name: &str| dir.join(name);
+    assert!(fingerprint::relevant(Some(dir), &roots, &at("capabilities.lock")));
+    assert!(fingerprint::relevant(Some(dir), &roots, &at("..data")));
+    assert!(!fingerprint::relevant(Some(dir), &roots, &at("gateway.yaml")));
+    assert!(fingerprint::relevant(
+        Some(dir),
+        &roots,
+        &at("caps").join("a.yaml")
+    ));
+    // A config directory that is itself a root keeps its YAML events.
+    let same = ["/etc/mcp-gateway".to_owned()];
+    assert!(fingerprint::relevant(Some(dir), &same, &at("a.yaml")));
+}
+
 /// N2: nothing changed, nothing moves.
 #[test]
 fn an_unchanged_lock_leaves_the_fingerprint_equal() {

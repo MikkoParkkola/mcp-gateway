@@ -45,7 +45,7 @@ impl CapabilityBackend {
         if changed {
             match &observed {
                 Observed::Present(lock) => {
-                    tracing::info!(backend = %self.name, entries = lock.len(), "capability lock in force");
+                    tracing::info!(backend = %self.name, entries = lock.len(), "capability lock loaded");
                 }
                 Observed::Missing => {
                     tracing::warn!(backend = %self.name, "no capability lock beside the config file");

@@ -87,6 +87,16 @@ fn a_lock_over_four_mib_does_not_parse() {
     assert!(parse(text.as_bytes()).is_err(), "one byte over does not");
 }
 
+/// P2: a key must name a file below its root.
+#[test]
+fn a_key_outside_its_root_makes_the_lock_unparseable() {
+    for key in ["", "/etc/x.yaml", "../x.yaml", "a/../../x.yaml"] {
+        let text = lock_text("/caps", key, "a");
+        assert!(parse(text.as_bytes()).is_err(), "key {key:?}");
+    }
+    assert!(parse(lock_text("/caps", "a/./b.yaml", "a").as_bytes()).is_ok());
+}
+
 /// C0 (LOCK.1): degraded-open only until a lock has been read in this
 /// process.
 #[test]

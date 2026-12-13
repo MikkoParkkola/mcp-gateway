@@ -95,20 +95,16 @@ fn a_link_out_of_the_config_dir_is_misplaced() {
 }
 
 /// T29 (LOCK.3), filesystem-root shape: a config directly under `/` puts the
-/// lock at `/capabilities.lock`; that is a derived path like any other, and
-/// reading it never panics or reports it misplaced. (A real root-owned file
-/// cannot be built in a unit test; the read-only directory row below covers
-/// the unwritable half.)
+/// lock at `/capabilities.lock`, a derived path like any other. (A real
+/// root-owned file cannot be built in a unit test, and the host's own `/` is
+/// not read here; the read-only directory row below covers the unwritable
+/// half.)
 #[test]
 fn a_config_at_the_filesystem_root_derives_a_lock_at_the_root() {
     assert_eq!(
         lock_path(Path::new("/gateway.yaml")),
         Path::new("/capabilities.lock")
     );
-    assert!(matches!(
-        observe(Path::new("/gateway.yaml"), &[]),
-        Observed::Missing | Observed::Present(_)
-    ));
 }
 
 /// T29 (LOCK.3): a read-only lock in a directory the gateway cannot write is

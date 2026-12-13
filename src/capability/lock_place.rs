@@ -72,15 +72,24 @@ pub(crate) fn observe_with(
 }
 
 fn observe_through(config: &Path, roots: &[String], hook: &dyn Fn(usize)) -> Observed {
-    let dir = match config.parent() {
+    let parent = match config.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
-    let Ok(dir) = std::fs::canonicalize(dir) else {
+    let Ok(first) = std::fs::canonicalize(parent) else {
         return Observed::Missing;
     };
-    let lock = dir.join(LOCK_NAME);
-    if same_path(config, &lock) {
+    let roots: Vec<PathBuf> = roots
+        .iter()
+        .filter(|root| !root.is_empty())
+        .map(|root| std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root)))
+        .collect();
+    // Placement of the directory itself, before any read: an unreadable lock
+    // inside a root is misplaced, not merely unreadable.
+    if dir_in_root(parent, &first, &roots) {
+        return Observed::Misplaced(Misplaced::ThroughRoot);
+    }
+    if same_path(config, &first.join(LOCK_NAME)) {
         return Observed::Misplaced(Misplaced::AliasesConfig);
     }
     let bounds = Bounds {
@@ -88,8 +97,14 @@ fn observe_through(config: &Path, roots: &[String], hook: &dyn Fn(usize)) -> Obs
         ..Bounds::DEFAULT
     };
     for _ in 0..ATTEMPTS {
+        // Resolved again on each attempt: the configured parent may itself run
+        // through a projection that has just moved.
+        let Ok(dir) = std::fs::canonicalize(parent) else {
+            continue;
+        };
+        let lock = dir.join(LOCK_NAME);
         match read(&dir, &bounds, hook) {
-            Ok(located) => return judge(config, &dir, roots, &located),
+            Ok(located) => return judge(config, &dir, &roots, &located),
             Err(Why::OutsideRoot) => return Observed::Misplaced(Misplaced::OutsideDir),
             Err(Why::NotRegular) => return Observed::Unreadable(Unreadable::NotRegular),
             Err(Why::TooLarge) => return Observed::Unreadable(Unreadable::TooLarge),
@@ -109,14 +124,34 @@ fn observe_through(config: &Path, roots: &[String], hook: &dyn Fn(usize)) -> Obs
     Observed::Unreadable(Unreadable::Swapping)
 }
 
-fn judge(config: &Path, dir: &Path, roots: &[String], located: &Located) -> Observed {
-    let roots: Vec<PathBuf> = roots
-        .iter()
-        .filter(|root| !root.is_empty())
-        .map(|root| std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root)))
-        .collect();
-    let inside = |path: &Path| roots.iter().any(|root| path.starts_with(root));
-    if inside(dir) || located.trail.iter().any(|step| inside(&dir.join(step))) {
+fn inside(roots: &[PathBuf], path: &Path) -> bool {
+    roots.iter().any(|root| path.starts_with(root))
+}
+
+/// Whether the config's directory, or any directory or link on the way to it
+/// as configured, sits inside a capability root.
+fn dir_in_root(parent: &Path, resolved: &Path, roots: &[PathBuf]) -> bool {
+    if inside(roots, resolved) {
+        return true;
+    }
+    let Ok(absolute) = std::path::absolute(parent) else {
+        return false;
+    };
+    let mut walked = PathBuf::new();
+    for part in absolute.components() {
+        walked.push(part);
+        let (Some(up), Some(name)) = (walked.parent(), walked.file_name()) else {
+            continue;
+        };
+        if std::fs::canonicalize(up).is_ok_and(|real| inside(roots, &real.join(name))) {
+            return true;
+        }
+    }
+    false
+}
+
+fn judge(config: &Path, dir: &Path, roots: &[PathBuf], located: &Located) -> Observed {
+    if inside(roots, dir) || located.trail.iter().any(|step| inside(roots, &dir.join(step))) {
         return Observed::Misplaced(Misplaced::ThroughRoot);
     }
     if located.id.is_some() && located.id == identity(config) {

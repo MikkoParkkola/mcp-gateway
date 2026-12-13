@@ -80,6 +80,14 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Lock, ParseError> {
     let mut entries = BTreeMap::new();
     for (root, files) in raw.roots {
         for (path, entry) in files {
+            // A key names a file below its root: no empty, absolute or `..` form.
+            let below_root = !path.is_empty()
+                && std::path::Path::new(&path)
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)));
+            if !below_root {
+                return Err(ParseError(format!("{path}: not a path below its root")));
+            }
             let hex_ok =
                 entry.sha256.len() == 64 && entry.sha256.bytes().all(|b| b.is_ascii_hexdigit());
             if !hex_ok {
