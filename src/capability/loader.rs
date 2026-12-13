@@ -25,7 +25,8 @@ pub(crate) struct LoadedCapability {
 /// A file in a readable directory that could not be read or parsed.
 pub(crate) struct FileFailure {
     /// [`source_path`] of the file that failed. The error itself is logged
-    /// where the read fails; callers need only which file.
+    /// where the read fails; callers need only which file. A directory under
+    /// the root that cannot be listed is not a row here: it fails the root.
     pub(crate) path: String,
 }
 
@@ -38,6 +39,9 @@ pub(crate) struct DirectoryFiles {
     pub(crate) files: Vec<LoadedCapability>,
     /// Files that did not. The directory itself was readable.
     pub(crate) failures: Vec<FileFailure>,
+    /// The walk stopped at a bound: entries under this root were not
+    /// examined, so the catalogue built from it is partial.
+    pub(crate) partial: bool,
 }
 
 /// The path a served file is known by: `root` exactly as configured, joined
@@ -118,9 +122,69 @@ impl CapabilityLoader {
             )));
         }
 
+        // Every read goes through the one confined, bounded reader, off the
+        // async workers: it never leaves the root and never blocks on a FIFO.
+        let owned = path.to_path_buf();
+        let walk = tokio::task::spawn_blocking(move || {
+            super::reader::walk(&owned, &super::reader::Bounds::DEFAULT)
+        })
+        .await
+        .map_err(|e| Error::Config(format!("Capability directory walk stopped: {e}")))?
+        .map_err(|e| Error::Config(format!("Failed to read directory {}: {e}", path.display())))?;
+
+        // A directory under the root that could not be opened or listed fails
+        // the root, as it did before the reader: what lies below it is
+        // unknown, so the catalogue must not look complete.
+        if walk.coverage.unlisted > 0 {
+            return Err(Error::Config(format!(
+                "Failed to read directory {}: {} subdirectory listing(s) failed",
+                path.display(),
+                walk.coverage.unlisted
+            )));
+        }
+
         let mut files = Vec::new();
         let mut failures = Vec::new();
-        Self::load_directory_recursive(root, path, &mut files, &mut failures).await?;
+        for unread in walk.unread {
+            warn!(
+                path = %unread.path.display(),
+                reason = ?unread.why,
+                "Capability file not read",
+            );
+            failures.push(FileFailure {
+                path: source_path(root, &unread.path),
+            });
+        }
+        for read in walk.files {
+            // Large catalogues load in the background at startup; yield
+            // between parses so the gateway listener remains responsive.
+            tokio::task::yield_now().await;
+            match Self::parse_read(read.bytes, &read.path) {
+                Ok((bytes, definition)) => {
+                    debug!(name = %definition.name, path = %read.path.display(), "Loaded capability");
+                    files.push(LoadedCapability {
+                        path: source_path(root, &read.path),
+                        bytes,
+                        definition,
+                    });
+                }
+                Err(e) => {
+                    warn!(error = %e, path = %read.path.display(), "Failed to load capability");
+                    failures.push(FileFailure {
+                        path: source_path(root, &read.path),
+                    });
+                }
+            }
+        }
+        let partial = !walk.coverage.complete();
+        if partial {
+            warn!(
+                path = %path.display(),
+                bounds = ?walk.coverage.bounds,
+                not_examined_at_least = walk.coverage.not_examined_at_least,
+                "Capability directory walk stopped at a bound; review coverage is incomplete",
+            );
+        }
 
         let unpinned = count_unpinned(files.iter().map(|file| &file.definition));
         info!(
@@ -131,86 +195,19 @@ impl CapabilityLoader {
             files.len(),
         );
 
-        Ok(DirectoryFiles { files, failures })
+        Ok(DirectoryFiles {
+            files,
+            failures,
+            partial,
+        })
     }
 
-    /// Recursively load capabilities from a directory.
-    ///
-    /// `root` stays the configured directory string. Subdirectories are not a
-    /// new root: the path joined for each file is relative to `root`.
-    async fn load_directory_recursive(
-        root: &str,
-        dir: &Path,
-        files: &mut Vec<LoadedCapability>,
-        failures: &mut Vec<FileFailure>,
-    ) -> Result<()> {
-        let mut entries = tokio::fs::read_dir(dir).await.map_err(|e| {
-            Error::Config(format!("Failed to read directory {}: {e}", dir.display()))
-        })?;
-
-        while let Some(entry) = entries
-            .next_entry()
-            .await
-            .map_err(|e| Error::Config(format!("Failed to read directory entry: {e}")))?
-        {
-            // Large capability directories load in the background at startup;
-            // yield between entries so the gateway listener remains responsive.
-            tokio::task::yield_now().await;
-
-            let path = entry.path();
-
-            // Skip hidden files/directories
-            if path
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
-            {
-                continue;
-            }
-
-            if path.is_dir() {
-                // Recurse into subdirectories
-                Box::pin(Self::load_directory_recursive(root, &path, files, failures)).await?;
-            } else if path
-                .extension()
-                .is_some_and(|ext| ext == "yaml" || ext == "yml")
-            {
-                // Load YAML files. A file error does not fail the directory:
-                // the caller hears it in `failures` and the file is not served.
-                match Self::load_capability_file(&path).await {
-                    Ok((bytes, definition)) => {
-                        debug!(name = %definition.name, path = %path.display(), "Loaded capability");
-                        files.push(LoadedCapability {
-                            path: source_path(root, &path),
-                            bytes,
-                            definition,
-                        });
-                    }
-                    Err(e) => {
-                        warn!(error = %e, path = %path.display(), "Failed to load capability");
-                        failures.push(FileFailure {
-                            path: source_path(root, &path),
-                        });
-                    }
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    /// Load and validate a single capability file.
-    ///
-    /// One read. The returned bytes are the buffer the parse accepted.
+    /// Parse and validate one capability file's bytes, read once by the
+    /// reader. The returned bytes are the buffer the parse accepted.
     /// Structural errors cause the capability to be skipped (this function
     /// returns `Err`); structural warnings are logged but the capability is
     /// still loaded.
-    async fn load_capability_file(path: &Path) -> Result<(Vec<u8>, CapabilityDefinition)> {
-        let bytes = tokio::fs::read(path).await.map_err(|e| {
-            Error::Config(format!(
-                "Failed to read capability file {}: {e}",
-                path.display()
-            ))
-        })?;
+    fn parse_read(bytes: Vec<u8>, path: &Path) -> Result<(Vec<u8>, CapabilityDefinition)> {
         // Invalid UTF-8 is a per-file failure, as a read error was.
         let text = std::str::from_utf8(&bytes).map_err(|e| {
             Error::Config(format!(
@@ -337,6 +334,11 @@ fn lacks_pin(capability: &CapabilityDefinition) -> bool {
 fn count_unpinned<'a>(capabilities: impl IntoIterator<Item = &'a CapabilityDefinition>) -> usize {
     capabilities.into_iter().filter(|c| lacks_pin(c)).count()
 }
+
+#[cfg(tp1)]
+#[cfg(all(test, unix))]
+#[path = "loader_confine_tests.rs"]
+mod confine_tests;
 
 #[cfg(tp1)]
 #[cfg(test)]

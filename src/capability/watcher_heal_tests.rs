@@ -61,16 +61,18 @@ async fn an_incomplete_reload_is_retried_after_its_directory_returns() {
 }
 
 /// MIK-8651.HEAL.1: a symlinked capability heals when its target is edited.
-/// Red now: the walk skips symlinks, so the edit never differs.
+/// The link and its target stay inside the root: a link out of the root is
+/// never read (MIK-11350.READ.1), as the next row shows.
 #[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
 async fn a_symlinked_capability_heals() {
     let (_guard, mut counts) =
         crate::test_log_capture::live_counts_at(&[(Level::INFO, "Capability stale check armed")]);
     let dir = tempfile::tempdir().expect("a tempdir for caps");
-    let real = tempfile::tempdir().expect("a tempdir for the target");
-    std::fs::write(real.path().join("x.yaml"), cap_yaml("a", "v1")).expect("write v1");
-    std::os::unix::fs::symlink(real.path().join("x.yaml"), dir.path().join("link.yaml"))
+    let store = dir.path().join(".store");
+    std::fs::create_dir(&store).expect("an in-root hidden store");
+    std::fs::write(store.join("x.yaml"), cap_yaml("a", "v1")).expect("write v1");
+    std::os::unix::fs::symlink(store.join("x.yaml"), dir.path().join("link.yaml"))
         .expect("link the capability");
     let backend = backend_over(dir.path()).await;
     let (event_tx, event_rx) = mpsc::channel(100);
@@ -92,13 +94,33 @@ async fn a_symlinked_capability_heals() {
         .await
         .expect("the armed baseline within the hang bound")
         .expect("the log counter is alive");
-    std::fs::write(real.path().join("x.yaml"), cap_yaml("a", "v2-much-longer")).expect("write v2");
+    std::fs::write(store.join("x.yaml"), cap_yaml("a", "v2-much-longer")).expect("write v2");
     assert!(
         eventually(crate::test_wait::HANG_BOUND, || {
             description_of(&backend, "a").as_deref() == Some("v2-much-longer")
         })
         .await,
         "the symlinked edit heals"
+    );
+}
+
+/// MIK-11350.READ.1: a capability linked from outside its root is not loaded,
+/// so there is nothing for an edit of its target to heal.
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn a_capability_linked_from_outside_the_root_is_not_loaded() {
+    let dir = tempfile::tempdir().expect("a tempdir for caps");
+    let real = tempfile::tempdir().expect("a tempdir outside the root");
+    std::fs::write(real.path().join("x.yaml"), cap_yaml("a", "v1")).expect("write v1");
+    std::os::unix::fs::symlink(real.path().join("x.yaml"), dir.path().join("link.yaml"))
+        .expect("link the capability");
+
+    let backend = backend_over(dir.path()).await;
+
+    assert_eq!(
+        description_of(&backend, "a"),
+        None,
+        "never read, never served"
     );
 }
 

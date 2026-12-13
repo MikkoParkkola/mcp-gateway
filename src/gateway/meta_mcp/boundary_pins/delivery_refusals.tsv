@@ -39,7 +39,6 @@ src/capability/executor/jsonrpc.rs	execute	record_refusal	1	recorded	the JSON-RP
 src/capability/executor/jsonrpc.rs	execute	refuse_loopback_name	1	recorded	a JSON-RPC endpoint naming loopback: the call site raises refused while vouched
 src/capability/executor/mcp.rs	execute_mcp	refuse_egress	1	recorded	an MCP capability naming a network destination: the call site raises refused while vouched
 src/capability/executor/mod.rs	execute_provider_with_context	record_refusal	2	recorded	the REST URL's cleartext and destination checks: each refusal raises refused while vouched through record_refusal, a malformed URL records no refusal (the record reads delivered)
-src/capability/loader.rs	load_capability_file	refuse_unloadable	1	no-record	capability load
 src/capability/openapi/convert.rs	fetch_error_message	ssrf_refusal	1	no-record	OpenAPI import (admin UI), not a call
 src/commands/config_write.rs	rewrite_url_aliases_in	refuse_unreadable	2	no-record	a CLI config rewrite
 src/config/env_provider.rs	data	refuse_backend_url	1	no-record	config load
