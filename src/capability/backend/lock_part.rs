@@ -36,6 +36,8 @@ impl CapabilityBackend {
         let Some((config, roots)) = self.lock_inputs() else {
             return;
         };
+        // Held from the read to the write: a later read always lands last.
+        let _one_at_a_time = self.lock_refresh.lock().await;
         let observed = tokio::task::spawn_blocking(move || observe(&config, &roots))
             .await
             .unwrap_or(Observed::Unreadable(Unreadable::Io(

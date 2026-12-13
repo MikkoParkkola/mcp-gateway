@@ -112,6 +112,9 @@ pub struct CapabilityBackend {
     config_path: Option<std::path::PathBuf>,
     /// The lock in force (last good) and what the disk holds now.
     lock: RwLock<super::lock_state::LockState>,
+    /// One lock refresh at a time: a read taken earlier never lands over one
+    /// taken later.
+    lock_refresh: tokio::sync::Mutex<()>,
     /// The catalogue operation now recording unreadable paths. Not what a
     /// snapshot reads: that reads the set stored on the catalogue.
     recording: parking_lot::Mutex<OperationUnread>,
@@ -212,6 +215,7 @@ impl CapabilityBackend {
             revision_key: None,
             config_path: None,
             lock: RwLock::new(super::lock_state::LockState::default()),
+            lock_refresh: tokio::sync::Mutex::new(()),
             recording: parking_lot::Mutex::new(unread),
             handoff,
             operation: tokio::sync::Mutex::new(()),
