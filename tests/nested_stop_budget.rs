@@ -343,11 +343,17 @@ impl Drop for KillGroup {
                 .status();
         };
         kill(self.pid);
-        // Every pid file the chain wrote: the two launchers, and each leaf and
-        // its grandchild (a stress row has more leaves than the others).
-        let mut names = vec!["middle.pid".to_owned(), "inner.pid".to_owned()];
+        // The pid files the chain wrote: the two launchers (which exec into the
+        // gateway) and each leaf. A grandchild's file is left out: its leaf's
+        // group kill reaches it. A recorded pid is signalled only while it
+        // still runs what its file names (a recycled pid does not), so a stale
+        // file cannot reach another process.
+        let mut files = vec![
+            ("middle.pid".to_owned(), "--stdio"),
+            ("inner.pid".to_owned(), "--stdio"),
+        ];
         if let Ok(entries) = std::fs::read_dir(&self.root) {
-            names.extend(
+            files.extend(
                 entries
                     .filter_map(std::result::Result::ok)
                     .map(|entry| entry.file_name().to_string_lossy().into_owned())
@@ -355,18 +361,29 @@ impl Drop for KillGroup {
                         name.starts_with("leaf-")
                             && name.ends_with(".pid")
                             && !name.ends_with(".grandchild.pid")
-                    }),
+                    })
+                    .map(|name| (name, "leaf.py")),
             );
         }
-        for name in names {
+        for (name, runs) in files {
             if let Ok(text) = std::fs::read_to_string(self.root.join(name))
                 && let Ok(pid) = text.trim().parse()
+                && command_of(pid).is_some_and(|command| command.contains(runs))
             {
                 kill(pid);
                 drop(pids::KillPid(pid));
             }
         }
     }
+}
+/// The command line of `pid` as `ps` shows it in full, while it is running.
+fn command_of(pid: u32) -> Option<String> {
+    let out = std::process::Command::new("ps")
+        .args(["-ww", "-o", "command=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let command = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (out.status.success() && !command.is_empty()).then_some(command)
 }
 fn read_pid(root: &Path, file: &str) -> u32 {
     let text = std::fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));

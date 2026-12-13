@@ -37,15 +37,16 @@ async fn a_three_level_nested_gateway_chain_leaves_no_leaf_after_a_hurry() {
 #[ignore = "a stress loop for a rare start stall, not a CI row"]
 #[tokio::test]
 async fn stress_the_three_level_chain_start() {
-    // Unset means 50; a value that is not a positive number fails the row, so
-    // a typo cannot pass with no round run.
-    let rounds: usize = std::env::var("STRESS_ROUNDS").map_or(50, |value| {
-        value
-            .parse()
+    // Unset means 50; any other value must be a positive number (also one that
+    // is not valid text), so a typo cannot pass with no round run.
+    let rounds: usize = match std::env::var("STRESS_ROUNDS") {
+        Err(std::env::VarError::NotPresent) => 50,
+        other => other
             .ok()
+            .and_then(|value| value.parse().ok())
             .filter(|rounds| *rounds > 0)
-            .expect("STRESS_ROUNDS must be a positive number")
-    });
+            .expect("STRESS_ROUNDS must be a positive number"),
+    };
     let leaves = [
         "leaf_a", "leaf_b", "leaf_c", "leaf_d", "leaf_e", "leaf_f", "leaf_g", "leaf_h",
     ];
