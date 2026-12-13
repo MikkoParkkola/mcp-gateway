@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Rows for MIK-9680.CLIUX.18 and .19 (test plan T1-T4): every leaf command is classed, the classes match the
-//! leaves' real arguments, the checker names each defect, and the CLI reference matches the lists.
+//! Rows for MIK-9680.CLIUX.18 and .19 (test plan T1-T4): every leaf command is classed, the classes match the leaves' real arguments, the checker names each defect, and the CLI reference matches the lists.
 
 use super::*;
 use clap::{Arg, ArgAction, CommandFactory as _};
@@ -187,6 +186,7 @@ const WANT_REMOTE_ON_SHARED_ERRORS: &[&str] = &[
     "api",
     "audit lookup-email",
     "auth status",
+    "backends preview",
     "backends revive",
     "backends update",
     "cap remote create",

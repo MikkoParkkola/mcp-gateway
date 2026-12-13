@@ -104,6 +104,7 @@ pub(crate) const REMOTE_ON_SHARED_ERRORS: &[&str] = &[
     "api",
     "audit lookup-email",
     "auth status",
+    "backends preview",
     "backends revive",
     "backends update",
     "cap remote create",
