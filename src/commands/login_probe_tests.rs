@@ -184,7 +184,7 @@ async fn silent() -> String {
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
-            drop(socket)
+            drop(socket);
         }
     });
     base
