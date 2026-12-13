@@ -157,6 +157,12 @@ impl CapabilityBackend {
                     for failure in &loaded.failures {
                         self.note_unreadable(&failure.path);
                     }
+                    // A walk stopped at a bound leaves the catalogue partial,
+                    // as a directory that could not be read does.
+                    if loaded.partial {
+                        partial = true;
+                        self.note_unreadable(dir);
+                    }
                     loaded_files.extend(loaded.files);
                 }
                 Err(e) => {

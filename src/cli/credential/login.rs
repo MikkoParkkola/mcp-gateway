@@ -45,6 +45,8 @@ pub(crate) enum Step {
     RecoveryDeletedEntry,
     SweepRecorded,
     SweepDeleted,
+    EntryDeleted,
+    ProfileDeleted,
 }
 
 /// What one sweep did with one record.
@@ -228,7 +230,7 @@ pub(crate) fn login(
 }
 
 /// The lock at `path`, waited for until `deadline`, then `Busy`.
-fn take(path: &Path, deadline: Instant) -> Result<ExclusiveFileLock, CredentialError> {
+pub(super) fn take(path: &Path, deadline: Instant) -> Result<ExclusiveFileLock, CredentialError> {
     ExclusiveFileLock::acquire_until(path, POLL, deadline).map_err(|e| {
         if e.kind() == std::io::ErrorKind::TimedOut {
             CredentialError::Store(StoreError::Busy)
@@ -289,6 +291,20 @@ pub(crate) fn recover(
         finish(root, backend, name, &intent)
     } else {
         undo(root, backend, name, &intent)
+    }
+}
+
+/// The store a leftover login intent for `name` names; `None` with no intent.
+pub(super) fn intent_kind(root: &Path, name: &str) -> Result<Option<StoreKind>, CredentialError> {
+    let Some(bytes) = files::read_intent(root, name)? else {
+        return Ok(None);
+    };
+    let intent: Intent = serde_json::from_slice(&bytes)
+        .map_err(|_| CredentialError::Refused("not a login intent"))?;
+    match intent.backend.as_str() {
+        "keychain" => Ok(Some(StoreKind::Keychain)),
+        "files" => Ok(Some(StoreKind::Files)),
+        _ => Err(CredentialError::Refused("not a login intent")),
     }
 }
 
@@ -499,6 +515,17 @@ pub(crate) fn sweep(
     Ok(outcomes)
 }
 
+/// `entry` is in this root's keychain namespace for profile `name`; a root
+/// copied from another refuses (its store id names the original), so a copied
+/// profile never reaches the original's entries.
+pub(super) fn owns_keychain_entry(
+    root: &Path,
+    name: &str,
+    entry: &str,
+) -> Result<bool, CredentialError> {
+    ours_on_keychain(root, name, entry)
+}
+
 /// `entry` is `<id>.<name>.<r>` for this root's store id and exactly 32
 /// lowercase hex characters of `<r>`, so profile `a` never claims an entry of
 /// profile `a.b`.
@@ -618,7 +645,7 @@ fn kind(backend: Backend<'_>) -> StoreKind {
         reason = "the test hook returns its stop through it"
     )
 )]
-fn reached(step: Step) -> Result<(), CredentialError> {
+pub(super) fn reached(step: Step) -> Result<(), CredentialError> {
     #[cfg(test)]
     if super::AT_STEP_FOR_TEST.with_borrow(|hook| hook.as_ref().is_some_and(|stop| stop(step))) {
         return Err(CredentialError::Failed(format!("stopped at {step:?}")));

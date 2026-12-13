@@ -71,10 +71,11 @@ pub(super) const COST_SAVE_STEP: &str = "final cost save (costs.json)";
 /// `costs.json` is per-state-directory: replicas that share `data_dir` share
 /// one file and the last save wins; replicas with their own directory each keep one.
 #[cfg(feature = "cost-governance")]
-pub(super) fn boot_cost_governance(
+pub(super) fn boot_cost_governance_from(
     cfg: &CostGovernanceConfig,
     data_dir: &Path,
-) -> (Option<Arc<CostRegistry>>, Option<Arc<BudgetEnforcer>>) {
+    legacy_dir: Option<&Path>,
+) -> Governance {
     use crate::cost_accounting::persistence;
 
     if !cfg.is_enabled() {
@@ -82,12 +83,17 @@ pub(super) fn boot_cost_governance(
     }
     let registry = Arc::new(CostRegistry::new(cfg));
     let enforcer = Arc::new(BudgetEnforcer::new(cfg.clone(), Arc::clone(&registry)));
-    load_if_exists(
-        &data_dir.join("costs.json"),
-        |path| persistence::load(path).map(|persisted| enforcer.restore(&persisted)),
-        "Failed to load persisted cost data",
-        "Loaded persisted cost data",
-    );
+    if let Some(chosen) = costs_source(&enforcer, data_dir, legacy_dir) {
+        enforcer.restore(&chosen);
+        info!("Loaded persisted cost data");
+    } else {
+        load_if_exists(
+            &data_dir.join("costs.json"),
+            |path| persistence::load(path).map(|persisted| enforcer.restore(&persisted)),
+            "Failed to load persisted cost data",
+            "Loaded persisted cost data",
+        );
+    }
     let restored = enforcer.snapshot();
     info!(
         global_daily_usd = restored.global_daily_usd,
@@ -96,6 +102,90 @@ pub(super) fn boot_cost_governance(
         "Cost governance enabled"
     );
     (Some(registry), Some(enforcer))
+}
+
+/// The pair `boot_cost_governance_from` builds.
+#[cfg(feature = "cost-governance")]
+type Governance = (Option<Arc<CostRegistry>>, Option<Arc<BudgetEnforcer>>);
+
+/// The snapshot to restore when a 3.x directory takes part, decoded once so
+/// the boot restores exactly what was judged; `None` leaves the own file to
+/// the usual load. A 3.x file counting today wins over an own file that is
+/// missing, unreadable or from a closed day. 3.x kept its state under home
+/// whatever the override said, so an upgrade that moved the state directory
+/// would otherwise start today at zero. The 3.x file is only read, never
+/// moved or written. Logs name paths only.
+#[cfg(feature = "cost-governance")]
+fn costs_source(
+    enforcer: &BudgetEnforcer,
+    data_dir: &Path,
+    legacy_dir: Option<&Path>,
+) -> Option<crate::cost_accounting::persistence::PersistedCosts> {
+    use crate::cost_accounting::persistence;
+
+    // The same directory (no override, or a symlink to it) is one source.
+    let legacy = legacy_dir
+        .filter(|dir| !same_dir(dir, data_dir))?
+        .join("costs.json");
+    if !legacy.exists() {
+        return None;
+    }
+    let old = match persistence::load(&legacy) {
+        // Every 4.0 save writes `tool_owned` and no 3.x release does, so a
+        // file another 4.0 gateway keeps in the default directory is never
+        // taken for this one's.
+        Ok(old) if old.tool_owned.is_none() && enforcer.is_open_day(&old) => old,
+        Ok(_) => return None,
+        Err(e) => {
+            warn!(error = %e, path = %legacy.display(), "Failed to read the 3.x cost data; not restoring it");
+            return None;
+        }
+    };
+    let own = data_dir.join("costs.json");
+    let mine = if own.exists() {
+        persistence::load(&own)
+            .inspect_err(
+                |e| warn!(error = %e, path = %own.display(), "Failed to load persisted cost data"),
+            )
+            .ok()
+    } else {
+        None
+    };
+    match mine {
+        Some(mine) if enforcer.is_open_day(&mine) => {
+            // A later 3.x save means 3.x ran after this gateway last saved,
+            // so the two spends diverged. An earlier one is the file a past
+            // start already carried over, and the own file holds it.
+            if old.saved_at > mine.saved_at {
+                warn!(
+                    own = %own.display(),
+                    legacy = %legacy.display(),
+                    "Both state directories hold cost data for today; keeping this gateway's own. Reconcile the other by hand"
+                );
+            }
+            Some(mine)
+        }
+        _ => {
+            info!(path = %legacy.display(), "Restoring today's spend from the 3.x state directory");
+            Some(old)
+        }
+    }
+}
+
+/// Whether two directory paths reach the same directory.
+#[cfg(feature = "cost-governance")]
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// Booting without a 3.x directory: rows that boot from a tempdir must never
+/// read the test process's shared home.
+#[cfg(all(test, feature = "cost-governance"))]
+pub(super) fn boot_cost_governance(governance: &CostGovernanceConfig, dir: &Path) -> Governance {
+    boot_cost_governance_from(governance, dir, None)
 }
 
 /// How often a running gateway saves today's spend to `costs.json`. A hard

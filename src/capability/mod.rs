@@ -83,6 +83,7 @@ mod pacing_tests;
 mod parser;
 mod pin_file;
 mod read_only_call;
+mod reader;
 #[cfg(tp1)]
 #[cfg(test)]
 mod schema_shape_load_tests;
