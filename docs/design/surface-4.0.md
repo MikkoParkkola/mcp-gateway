@@ -953,6 +953,18 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway backends update --client-cert` | KEEP | the shared TLS identity for an mTLS gateway (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
 | `mcp-gateway backends update --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
 | `mcp-gateway backends update --ca-cert` | KEEP | the CA the gateway's certificate must chain to (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
+| `mcp-gateway backends preview` | KEEP | starts a server once on a running gateway to list its tools, before adding it (POST /ui/api/backends/preview) | - | src/cli/remote_admin.rs:84 |
+| `mcp-gateway backends preview <NAME>` | KEEP | the backend to preview | - | src/cli/remote_admin.rs:86 |
+| `mcp-gateway backends preview --command` | KEEP | the stdio command to start, run only inside the gateway's preview sandbox | - | src/cli/remote_admin.rs:89 |
+| `mcp-gateway backends preview --url` | KEEP | the HTTP URL of the server | - | src/cli/remote_admin.rs:92 |
+| `mcp-gateway backends preview --description` | KEEP | the backend's description | - | src/cli/remote_admin.rs:95 |
+| `mcp-gateway backends preview --yes` | KEEP | confirms the preview without asking, after the gateway has described it | - | src/cli/remote_admin.rs:98 |
+| `mcp-gateway backends preview --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/remote_admin.rs:84 |
+| `mcp-gateway backends preview -h` | KEEP | short alias of `--help` | - | src/cli/remote_admin.rs:84 |
+| `mcp-gateway backends preview --gateway` | KEEP | the running gateway to send the request to (env MCP_GATEWAY_URL; no `--url` alias) | - | src/cli/remote_admin.rs:22 |
+| `mcp-gateway backends preview --client-cert` | KEEP | the shared TLS identity for an mTLS gateway (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
+| `mcp-gateway backends preview --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
+| `mcp-gateway backends preview --ca-cert` | KEEP | the CA the gateway's certificate must chain to (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
 | `mcp-gateway cap` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:63 |
 | `mcp-gateway cap --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:63 |
 | `mcp-gateway cap -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:63 |
@@ -977,6 +989,15 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway cap import --prefix` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:81 |
 | `mcp-gateway cap import -p` | KEEP | short alias of `--prefix` | - | src/cli/subcommands.rs:81 |
 | `mcp-gateway cap import <SPEC>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:81 |
+| `mcp-gateway cap import --preview` | KEEP | gateway only: lists the tools and prints the digest, writing nothing | - | src/cli/subcommands.rs:103 |
+| `mcp-gateway cap import --digest` | KEEP | gateway only: the digest `--preview` printed, sent unchanged; an import by URL needs it | - | src/cli/subcommands.rs:107 |
+| `mcp-gateway cap import --file` | KEEP | gateway only: sends this spec file (`-` reads standard input) instead of a URL | - | src/cli/subcommands.rs:111 |
+| `mcp-gateway cap import --select` | KEEP | gateway only: imports only the named tools | - | src/cli/subcommands.rs:115 |
+| `mcp-gateway cap import --local` | KEEP | imports into the local directory even when MCP_GATEWAY_URL is set (hidden) | - | src/cli/subcommands.rs:123 |
+| `mcp-gateway cap import --gateway` | KEEP | the running gateway to send the request to (env MCP_GATEWAY_URL; no `--url` alias) | - | src/cli/remote_admin.rs:22 |
+| `mcp-gateway cap import --client-cert` | KEEP | the shared TLS identity for an mTLS gateway (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
+| `mcp-gateway cap import --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
+| `mcp-gateway cap import --ca-cert` | KEEP | the CA the gateway's certificate must chain to (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
 | `mcp-gateway cap import-url` | KEEP | user-facing command or flag for setup, operation or capability authoring (feature discovery) | - | src/cli/subcommands.rs:248 |
 | `mcp-gateway cap import-url --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:248 |
 | `mcp-gateway cap import-url -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:248 |

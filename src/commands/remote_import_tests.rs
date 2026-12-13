@@ -88,6 +88,10 @@ fn refused(argv: &[&str]) -> String {
     }
 }
 
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "stands in for the transport call, which returns a Result"
+)]
 fn answer(status: StatusCode, body: &Value) -> Result<AdminResponse, AdminCallError> {
     Ok(AdminResponse {
         status,
