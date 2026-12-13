@@ -524,6 +524,7 @@ fn the_table_covers_every_local_leaf() {
             "cap install",
             "cap registry-list",
             "cap search",
+            "logout",
             "provenance verify"
         ]
     );

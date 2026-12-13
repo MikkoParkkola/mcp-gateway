@@ -132,6 +132,13 @@ pub(super) fn rows() -> Vec<(&'static str, Expect)> {
             ),
         ),
         (
+            "logout",
+            Expect::CannotFail(
+                |_| strings(&["logout"]),
+                "it reads no input; in a throwaway home there is no stored login, so it says so and exits 0",
+            ),
+        ),
+        (
             "cap search",
             Expect::CannotFail(
                 |p| strings(&["cap", "search", "x", "-C", &text(p)]),
