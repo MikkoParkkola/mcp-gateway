@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use super::Integrity;
 use super::verify::{Admission, Verdict};
-use super::verify_fixture::{
+use super::verify_fixture_tests::{
     Fx, cap_yaml, cli_yaml, finding, gate_executor, names, served, with_pin,
 };
 

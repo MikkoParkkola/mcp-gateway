@@ -11,7 +11,7 @@ use tracing::Level;
 use super::Integrity;
 use super::RugPullReason;
 use super::verify::{Admission, Counts, Finding, Verdict};
-use super::verify_fixture::{Fx, cap_yaml, finding, names, served, with_pin};
+use super::verify_fixture_tests::{Fx, cap_yaml, finding, names, served, with_pin};
 use super::{CapabilityBackend, CapabilityExecutor};
 
 /// V8 (T5): with no lock, 3.x behaviour: a matching in-file pin is verified,

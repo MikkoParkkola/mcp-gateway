@@ -114,7 +114,7 @@ mod verify;
 mod verify_edit_tests;
 #[cfg(tp1)]
 #[cfg(test)]
-mod verify_fixture;
+mod verify_fixture_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod verify_judge_tests;

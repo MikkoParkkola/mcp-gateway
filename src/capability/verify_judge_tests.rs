@@ -7,7 +7,7 @@ use super::Integrity;
 use super::lock::{Lock, parse};
 use super::parser::parses_on_this_thread;
 use super::verify::{Admission, Verdict, judge};
-use super::verify_fixture::{cap_yaml, with_pin};
+use super::verify_fixture_tests::{cap_yaml, with_pin};
 
 /// A lock listing `rel` under `/r` with the digest of `approved`.
 fn lock_of(rel: &str, approved: &[u8], name: &str) -> Lock {

@@ -4,7 +4,7 @@
 
 use super::RugPullReason;
 use super::verify::{Admission, Verdict};
-use super::verify_fixture::{Fx, cap_yaml, digest, finding, names, with_pin};
+use super::verify_fixture_tests::{Fx, cap_yaml, digest, finding, names, with_pin};
 
 fn pin_of(text: &str) -> String {
     crate::capability::compute_capability_hash(text)
