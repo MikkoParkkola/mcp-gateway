@@ -58,6 +58,10 @@ async fn stress_the_three_level_chain_start() {
 
 /// One three-level chain: start it with a held call per leaf, stop it by EOF and
 /// a second signal, and see that no process of it is left.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one chain's start, stop and checks, with the stall report at the wait"
+)]
 async fn three_level_round(leaves: &[&str]) {
     let temp = tempfile::tempdir().expect("temp root");
     let root = temp.path();
@@ -122,12 +126,12 @@ async fn three_level_round(leaves: &[&str]) {
         assert!(
             Instant::now() < ready_by,
             "holds never started\n{}\n{}",
-            start_state(root, pid, &leaves),
+            start_state(root, pid, leaves),
             logs(root)
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let tree = live_chain(root, pid, &leaves);
+    let tree = live_chain(root, pid, leaves);
     // EOF installs the hurry listener before logging this message. The busy
     // calls keep teardown pending until the subsequent SIGTERM cuts it short.
     drop(stdin);

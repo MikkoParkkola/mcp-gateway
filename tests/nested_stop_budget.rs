@@ -233,15 +233,15 @@ fn start_state(root: &Path, outer: u32, leaves: &[&str]) -> String {
                 .filter_map(|line| {
                     let mut fields = line.split_whitespace();
                     let pid = fields.next()?.parse().ok()?;
-                    let ppid = fields.next()?.parse().ok()?;
-                    Some((pid, ppid, line))
+                    let parent = fields.next()?.parse().ok()?;
+                    Some((pid, parent, line))
                 })
                 .collect();
             // The outer and everything below it by parent, to a fixed point.
             let mut chain = vec![outer];
             while let Some(&(pid, _, _)) = rows
                 .iter()
-                .find(|(pid, ppid, _)| chain.contains(ppid) && !chain.contains(pid))
+                .find(|(pid, parent, _)| chain.contains(parent) && !chain.contains(pid))
             {
                 chain.push(pid);
             }
@@ -383,7 +383,7 @@ impl Drop for KillGroup {
                     .map(|entry| entry.file_name().to_string_lossy().into_owned())
                     .filter(|name| {
                         name.starts_with("leaf-")
-                            && name.ends_with(".pid")
+                            && Path::new(name).extension().is_some_and(|ext| ext == "pid")
                             && !name.ends_with(".grandchild.pid")
                     })
                     .map(|name| (name, "leaf.py")),
