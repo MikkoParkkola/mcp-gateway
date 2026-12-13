@@ -32,6 +32,7 @@ impl CapabilityBackend {
 
     /// Each file's verdict and admission from the last load of its root, in
     /// load order. Empty while no lock is in force.
+    #[cfg(test)]
     pub(crate) fn lock_findings(&self) -> Vec<super::super::verify::Finding> {
         self.findings.lock().clone()
     }

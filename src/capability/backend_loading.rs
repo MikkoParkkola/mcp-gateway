@@ -58,9 +58,7 @@ impl CapabilityBackend {
         let mut loaded = CapabilityLoader::load_directory_judged(path, lock.as_deref()).await?;
         let mut findings = std::mem::take(&mut loaded.findings);
         let mut served = std::collections::HashSet::new();
-        if let Some(lock) = lock.as_deref() {
-            Self::drop_alias_routes(lock, &mut findings, &mut loaded.files);
-        }
+        Self::drop_alias_routes(lock.as_deref(), &mut findings, &mut loaded.files);
         let mut report = DirectoryLoad {
             admitted: loaded.files.len(),
             rejected: Vec::new(),
@@ -196,9 +194,7 @@ impl CapabilityBackend {
 
         // The same admission gate the initial load applies. With no lock there
         // are no findings, and the two steps around it do nothing.
-        if let Some(lock) = lock.as_deref() {
-            total -= Self::drop_alias_routes(lock, &mut findings, &mut loaded_files);
-        }
+        total -= Self::drop_alias_routes(lock.as_deref(), &mut findings, &mut loaded_files);
         let Admission {
             admitted,
             trusted,

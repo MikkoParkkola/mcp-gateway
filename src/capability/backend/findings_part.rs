@@ -15,12 +15,15 @@ use super::CapabilityBackend;
 
 impl CapabilityBackend {
     /// Refuse the alias routes among `findings` and drop their files from
-    /// `files`; how many files were dropped.
+    /// `files`; how many files were dropped. None with no lock in force.
     pub(crate) fn drop_alias_routes(
-        lock: &Lock,
+        lock: Option<&Lock>,
         findings: &mut [Finding],
         files: &mut Vec<LoadedCapability>,
     ) -> usize {
+        let Some(lock) = lock else {
+            return 0;
+        };
         let refused = Self::refuse_aliases(lock, findings);
         let before = files.len();
         files.retain(|file| !refused.contains(&file.path));
