@@ -130,9 +130,11 @@ verdict's.
 
 ## Saving a key you already have: login
 
-`login --with-token --url <origin>` reads one key from standard input (a file redirect or a pipe from a password
+`login --with-token --gateway <url>` reads one key from standard input (a file redirect or a pipe from a password
 manager; never an argument, and a terminal is refused before anything is read), asks the gateway once whether it
-accepts that key, and saves it as the login (profile `default`) only when it does. The key is at most 4096 bytes; one
+accepts that key, and saves it as the login (profile `default`) only when it does. The gateway is `--gateway` or
+`MCP_GATEWAY_URL` (the old `--url` spelling works too) and never the address in `--config`: a guessed address must not
+receive a key, so with neither set `login` refuses (exit 2) and sends nothing. The key is at most 4096 bytes; one
 trailing line end is dropped and nothing else is trimmed, and a key that is empty, starts or ends with a space, or holds
 a control character is refused (exit 2): it is the same check the saved login is read back with, so a key `login`
 accepts is a key every remote command sends. A key the gateway rejects exits 3; a gateway that cannot say (no answer,

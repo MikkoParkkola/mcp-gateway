@@ -134,20 +134,27 @@ async fn attempt(
     if !args.with_token {
         return Err(usage(
             "login needs --with-token.",
-            "Run: mcp-gateway login --with-token --url <origin> < key.txt",
+            "Run: mcp-gateway login --with-token --gateway <url> < key.txt",
         ));
     }
-    // The gateway is named by --url alone: no configuration is read, so a
-    // guessed address never receives a key. It is judged before the key is
-    // read, so a wrong --url can be fixed without asking the pipe for the key again.
+    // The gateway is named by --gateway or MCP_GATEWAY_URL alone: the config's
+    // address is never used, so a guessed address never receives a key. It is
+    // judged before the key is read, so a wrong value can be fixed without
+    // asking the pipe for the key again.
+    let Some(url) = args.gateway.url else {
+        return Err(usage(
+            "login needs the gateway: --gateway <url> or MCP_GATEWAY_URL.",
+            "Name the gateway the key is for, then retry.",
+        ));
+    };
     let (base, tls) = dashboard_link_base(
-        Some(args.url),
+        Some(url),
         args.tls,
         || Err("login reads no configuration".to_owned()),
         None,
         None,
     )
-    .map_err(|message| usage(&message, "Check the --url value, then retry."))?;
+    .map_err(|message| usage(&message, "Check the --gateway value, then retry."))?;
     let origin = origin_only(&base)?.origin().ascii_serialization();
     let key = read_key(stdin, is_terminal)?;
     let key_text = std::str::from_utf8(key.expose_bytes()).unwrap_or_default();

@@ -54,8 +54,10 @@ fn gateway() -> (String, Arc<Mutex<Vec<String>>>) {
     (base, seen)
 }
 
-/// The login through the binary with `env` as `MCP_GATEWAY_TOKEN`, the key on standard input; exit status and stderr.
-fn login(base: &str, env: &str) -> (Option<i32>, String) {
+/// The login through the binary with `env` as `MCP_GATEWAY_TOKEN`, the key on standard input, and `extra` as the
+/// arguments after `login --with-token`; exit status and stderr. `config` is written as the config file and passed
+/// as `--config` when given.
+fn run_login(extra: &[&str], env: &str, config: Option<&str>) -> (Option<i32>, String) {
     // The key store refuses a home under a folder others can write and that is not sticky, which a build host's
     // temporary folder can be; `/tmp` is sticky, and the home itself is owner-only.
     use std::os::unix::fs::PermissionsExt as _;
@@ -71,7 +73,15 @@ fn login(base: &str, env: &str) -> (Option<i32>, String) {
     command
         .envs(gateway_bin::checked_env([("MCP_GATEWAY_TOKEN", env)]))
         .env("MCP_GATEWAY_CONFIG_DIR", home.path())
-        .args(["--log-level", "off", "login", "--with-token", "--url", base])
+        .args(["--log-level", "off"]);
+    if let Some(text) = config {
+        let path = home.path().join("gateway.yaml");
+        std::fs::write(&path, text).expect("write config");
+        command.arg("--config").arg(&path);
+    }
+    command
+        .args(["login", "--with-token"])
+        .args(extra)
         .stdin(std::fs::File::open(&key_file).expect("open key"));
     let out = command.output().expect("run mcp-gateway");
     (
@@ -84,7 +94,7 @@ fn login(base: &str, env: &str) -> (Option<i32>, String) {
 fn the_environment_token_never_decides_the_login() {
     for env in ["env-key-not-the-stdin-key", "", "   "] {
         let (base, seen) = gateway();
-        let (code, stderr) = login(&base, env);
+        let (code, stderr) = run_login(&["--url", &base], env, None);
         assert_eq!(code, Some(0), "env {env:?}: {stderr}");
         let want = vec![format!("Bearer {KEY}")];
         assert_eq!(
@@ -93,4 +103,23 @@ fn the_environment_token_never_decides_the_login() {
             "env {env:?}: the one probe"
         );
     }
+}
+
+/// With neither `--gateway` nor `MCP_GATEWAY_URL`, login refuses (2) and sends nothing, even when the config names
+/// an address that a gateway answers at: a guessed address never receives a key.
+#[test]
+fn login_never_uses_the_configs_address() {
+    let (base, seen) = gateway();
+    let port = base.rsplit(':').next().expect("port");
+    let config = format!("server:\n  host: 127.0.0.1\n  port: {port}\n");
+    let (code, stderr) = run_login(&[], "", Some(&config));
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(
+        seen.lock().expect("lock").is_empty(),
+        "a request reached the config's address"
+    );
+    // Both sides: the same config and a named gateway log in.
+    let (code, stderr) = run_login(&["--gateway", &base], "", Some(&config));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(seen.lock().expect("lock").len(), 1, "the named gateway");
 }
