@@ -7,7 +7,7 @@ use super::*;
 // ── M1: the man page renderer (CLIUX.20) ──────────────────────────────────────
 
 /// The 30 visible top-level commands, written here (the row also checks the tree agrees).
-const TOP_LEVEL: [&str; 30] = [
+const TOP_LEVEL: [&str; 32] = [
     "accounts",
     "add",
     "api",
@@ -27,6 +27,8 @@ const TOP_LEVEL: [&str; 30] = [
     "import",
     "init",
     "list",
+    "login",
+    "logout",
     "provenance",
     "registry",
     "remove",

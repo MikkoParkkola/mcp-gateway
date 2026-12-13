@@ -11,6 +11,11 @@
 
 mod files;
 mod login;
+#[cfg(feature = "webui")]
+pub(crate) use login::{PreviousKey, login, select_backend};
+mod logout;
+#[cfg(feature = "webui")]
+pub(crate) use logout::{Logged, logout};
 
 use std::path::Path;
 
@@ -330,7 +335,23 @@ mod login_proof_tests;
 
 #[cfg(tp1)]
 #[cfg(test)]
+mod login_overlap_tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
+mod login_replace_fail_tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
+mod login_replace_tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
 mod login_sweep_tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
+mod logout_tests;
 
 // Test-only: a login or a recovery calls this at each step it reaches; when
 // the hook answers true the call returns there, as if the process had died.

@@ -96,6 +96,18 @@ pub(super) fn clear_intent(root: &Path, name: &str) -> Result<(), CredentialErro
     )
 }
 
+/// Removes the profile `name`, durably; one already absent is done, and its
+/// folder is synced all the same, as an intent's is.
+pub(super) fn delete_profile(root: &Path, name: &str) -> Result<(), CredentialError> {
+    one_name(name)?;
+    remove_synced(
+        root,
+        PROFILES,
+        &format!("{name}.json"),
+        ("remove the profile", "sync the profile directory"),
+    )
+}
+
 /// Syncs the profiles folder, so a profile replaced there (even by a call that
 /// died before its own sync) survives a power cut.
 pub(super) fn sync_profiles(root: &Path, name: &str) -> Result<(), CredentialError> {

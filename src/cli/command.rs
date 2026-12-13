@@ -609,4 +609,14 @@ pub(crate) enum Command {
     /// Check the key this CLI sends against a running gateway
     #[command(subcommand, after_help = "Examples:\n  mcp-gateway auth status\n")]
     Auth(auth::AuthCommand),
+
+    /// Remove the saved login from this machine; the key stays valid on the gateway
+    #[command(after_help = "Examples:\n  mcp-gateway logout\n")]
+    Logout,
+
+    /// Save a key you already have, once the gateway accepts it
+    #[command(
+        after_help = "Examples:\n  mcp-gateway login --with-token --gateway https://gw.example.com\n"
+    )]
+    Login(super::login::LoginArgs),
 }
