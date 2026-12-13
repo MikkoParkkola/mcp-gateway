@@ -32,6 +32,25 @@ not written into the file: events stay on while the variable is set and are off
 once it is gone. A `store_dir` or `sources` the file holds is written as it is,
 and so is one the write itself sets to another value.
 
+## Push: `events/stream`
+
+`events/list` shows `push` in `delivery` for the types that also offer `poll`.
+A client holds one `events/stream` POST open per subscription and reads an SSE
+stream: a `notifications/events/active` frame first, then one
+`notifications/events/event` per occurrence with its cursor, and a heartbeat
+whenever the granted `heartbeatMs` (5 to 60 seconds, 30 by default) passes
+quietly. A client that reconnects with its last cursor resumes after it; a gap
+is told with `truncated: true`. The request carries `Mcp-Name`, the same as
+`params.name`.
+
+Access is re-checked before every page, heartbeat and frame. A caller who loses
+access, a type that leaves the catalogue, a schema change, an hour of age and a
+gateway stop each end the stream with `notifications/events/terminated`, and
+the client reconnects. At most 256 streams are open at once, and one principal
+holds as many as `events.max_subscriptions_per_principal` allows it
+subscriptions; over either limit the request is refused with `-32025`.
+`maxAgeMs` is accepted but a cursor sent with it restarts from now.
+
 The sources below are opt-in; each is off until its `events.sources.*` switch is on.
 
 ## Scheduled wake-ups: `schedule.tick`

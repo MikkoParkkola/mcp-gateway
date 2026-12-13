@@ -1,0 +1,1 @@
+src/events/stream_open.rs	open_stream	refusal	1	no-record	an events/stream refused at open (the full check found the type gone, changed, or the caller no longer admitted): answered as a JSON-RPC error by the stream handler, where no call delivery is recorded
