@@ -128,6 +128,17 @@ the key's text appears in the verdict, stdout is withheld, stderr says `auth sta
 contained the key.` (or nothing, when that sentence holds the key too), and the exit is still the verdict's. When the reader closes stdout early, the exit is still the
 verdict's.
 
+## Saving a key you already have: login
+
+`login --with-token --url <origin>` reads one key from standard input (a file redirect or a pipe from a password
+manager; never an argument, and a terminal is refused before anything is read), asks the gateway once whether it
+accepts that key, and saves it as the login (profile `default`) only when it does. The key is at most 4096 bytes; one
+trailing line end is dropped and nothing else is trimmed, and a blank key or one with a control character is refused
+(exit 2). A key the gateway rejects exits 3; a gateway that cannot say (no answer, authentication off, another status)
+exits 8; in both cases nothing is saved. `MCP_GATEWAY_TOKEN` neither replaces the key nor blocks the login. A login over
+an existing one deletes the previous key once the new one is live, so one key remains; if that delete fails, the login
+still succeeds, says so, and the next login or logout removes it.
+
 ## Removing the saved login: logout
 
 `logout` takes no arguments. It removes the saved login (profile `default`) from this machine: the stored key first,
@@ -212,6 +223,7 @@ Every command is in one class:
 | `kubernetes controller` | `JSON_CAPABLE` |
 | `kubernetes plan` | `JSON_CAPABLE` |
 | `list` | `JSON_CAPABLE` |
+| `login` | `ACTION` |
 | `logout` | `ACTION` |
 | `provenance public-key` | `JSON_DEFAULT` |
 | `provenance verify` | `JSON_CAPABLE` |

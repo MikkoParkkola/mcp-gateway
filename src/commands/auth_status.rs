@@ -177,13 +177,45 @@ fn document(source: Source, gateway: &str, key: &str, judged: &Judged, json: boo
 
 /// The key as shown: its last 4 characters when it has at least 16, so a user can tell keys apart, else nothing of
 /// it.
-fn mask(key: &str) -> String {
+pub(super) fn mask(key: &str) -> String {
     let count = key.chars().count();
     if count < 16 {
         return MASK.to_owned();
     }
     let tail: String = key.chars().skip(count - 4).collect();
     format!("{MASK}{tail}")
+}
+
+/// What probing `key` at a gateway found, for `login`: the same judgement `auth status` makes, with the reason.
+pub(super) enum Probed {
+    Accepted,
+    Rejected(String),
+    Unchecked(String),
+}
+
+/// One GET of the status route at `origin` with exactly `key`, judged as `auth status` judges it. A settings,
+/// target or local failure is returned for the shared error.
+pub(super) async fn probe_key(
+    origin: &str,
+    tls: &super::dashboard_link::LinkTls,
+    key: &str,
+) -> Result<Probed, CliError> {
+    let endpoint = reqwest::Url::parse(&format!("{origin}{ROUTE}")).map_err(|_| {
+        CliError::new(
+            CliExit::Usage,
+            "Gateway URL could not be parsed.",
+            "Check the gateway settings, then retry.",
+        )
+    })?;
+    let answer = admin_call_url(reqwest::Method::GET, endpoint, key, tls, None, None).await;
+    match judge(answer) {
+        Ok(judged) => Ok(match judged.verdict {
+            Verdict::Accepted => Probed::Accepted,
+            Verdict::Rejected => Probed::Rejected(judged.reason),
+            Verdict::Unchecked => Probed::Unchecked(judged.reason),
+        }),
+        Err(error) => Err(transport(error, Request::Read, key, &Remedies::read(origin), tls)),
+    }
 }
 
 /// `mcp-gateway auth status`.

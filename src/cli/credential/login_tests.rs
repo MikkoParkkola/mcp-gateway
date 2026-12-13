@@ -253,13 +253,16 @@ fn a_login_killed_at_any_step_is_recovered_whole_on_the_keychain() {
             let log = vault.log();
             let deletes = log.iter().filter(|c| c.starts_with("delete")).count();
             // The unproven create is kept; a marked one is rolled back; an
-            // activated re-login's previous key is deleted (by the login, or
-            // by this recovery).
+            // activated re-login's previous key is deleted by the login, or by
+            // this recovery. A stop right after the login's own delete leaves
+            // the intent, so the recovery repeats that delete: an entry already
+            // absent counts as deleted, so the repeat is harmless.
             let want = usize::from(step == Step::Marked)
-                + usize::from(
-                    relogin
-                        && matches!(step, Step::Activated | Step::PreviousDeleted | Step::Cleared),
-                );
+                + match (relogin, step) {
+                    (true, Step::Activated | Step::Cleared) => 1,
+                    (true, Step::PreviousDeleted) => 2,
+                    _ => 0,
+                };
             assert_eq!(deletes, want, "{row}: {log:?}");
         }
     }

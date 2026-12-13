@@ -10,8 +10,9 @@
 //! a late call from an earlier login can only touch that login's own entry.
 //! Every login and recovery of a profile holds that profile's lock from before
 //! its intent is written until after it is cleared. The order: intent, key,
-//! `created` mark, profile (activation), scratch removed, intent cleared. The
-//! previous key stays: retiring it is not this protocol's job.
+//! `created` mark, profile (activation), previous key deleted, scratch removed,
+//! intent cleared. A previous key whose delete fails is left, the intent kept:
+//! the login has succeeded, and the next login or logout deletes it.
 //!
 //! A keychain create that is not proven (it timed out, or the process died
 //! before its `created` mark) may still land: its entry, recorded before the
@@ -89,9 +90,9 @@ const POLL: Duration = Duration::from_millis(25);
 pub(crate) const MAX_PROFILE_NAME: usize = 200 - 32 - 1 - 32 - 1;
 
 /// A login in flight, as its intent file holds it: the new profile, the
-/// entry the profile named before it (kept, never deleted), and whether the
-/// key's create returned Ok (`created`), the only proof a keychain rollback
-/// deletes on.
+/// entry the profile named before it (deleted once the new profile is live),
+/// and whether the key's create returned Ok (`created`), the only proof a
+/// keychain rollback deletes on.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Intent {
@@ -238,10 +239,55 @@ pub(crate) fn login(
     };
     write_profile(root, name, &profile)?;
     reached(Step::Activated)?;
+    // The profile now names the new key, so the previous one may go: deleted
+    // before this point, a stop would leave a profile without its key.
+    let previous = match retire_previous(root, backend, name, &intent)? {
+        Retired::DeleteFailed(error) => {
+            // The login has succeeded: the profile names a working key. The
+            // intent stays, so the next login or logout deletes the old key.
+            tracing::warn!(?error, "the previous key could not be deleted; kept for the next login or logout");
+            return Ok((profile, PreviousKey::Left));
+        }
+        Retired::Removed => PreviousKey::Removed,
+        Retired::Skipped => PreviousKey::None,
+    };
     finish(root, backend, name, &intent)?;
     reached(Step::Cleared)?;
-    // RED STUB: the previous key is still kept; the rows say it must go.
-    Ok((profile, PreviousKey::None))
+    Ok((profile, previous))
+}
+
+/// What deleting the previous entry came to.
+enum Retired {
+    /// No previous entry, or one that is not this root's to delete.
+    Skipped,
+    /// Deleted, or already absent.
+    Removed,
+    /// The store refused or did not answer; nothing is known to be deleted.
+    DeleteFailed(CredentialError),
+}
+
+/// Deletes the entry `intent` records as the profile's previous one. Called
+/// only once the profile names the intent's entry. A keychain entry outside
+/// this root's namespace for `name` is never deleted.
+fn retire_previous(
+    root: &Path,
+    backend: Backend<'_>,
+    name: &str,
+    intent: &Intent,
+) -> Result<Retired, CredentialError> {
+    let Some(previous) = intent.previous.as_deref().filter(|p| *p != intent.entry) else {
+        return Ok(Retired::Skipped);
+    };
+    if let Backend::Keychain { .. } = backend {
+        if !ours_on_keychain(root, name, previous)? {
+            return Ok(Retired::Skipped);
+        }
+    }
+    if let Err(error) = delete_secret(backend, previous) {
+        return Ok(Retired::DeleteFailed(error));
+    }
+    reached(Step::PreviousDeleted)?;
+    Ok(Retired::Removed)
 }
 
 /// The lock at `path`, waited for until `deadline`, then `Busy`.
@@ -303,6 +349,11 @@ pub(crate) fn recover(
     }
     if read_profile(root, name)?.is_some_and(|live| live.entry == intent.entry) {
         files::sync_profiles(root, name)?;
+        // Activated: the previous key goes now, as the login would have done.
+        // A delete that fails keeps the intent, so the next run tries again.
+        if let Retired::DeleteFailed(error) = retire_previous(root, backend, name, &intent)? {
+            return Err(error);
+        }
         finish(root, backend, name, &intent)
     } else {
         undo(root, backend, name, &intent)
