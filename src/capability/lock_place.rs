@@ -62,7 +62,7 @@ pub(crate) fn observe(config: &Path, roots: &[String]) -> Observed {
 
 /// [`observe`] with a seam called between resolution steps, with the number
 /// done, so a test can swap a projection mid-walk.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn observe_with(
     config: &Path,
     roots: &[String],

@@ -3,11 +3,14 @@
 //! Misplaced locks and the projection-swap retry. Rows T31, T31b, T39, T39b,
 //! T49 (unix: links).
 
+#[cfg(unix)]
 use std::cell::Cell;
 
 use tempfile::TempDir;
 
-use super::lock_place::{Misplaced, Observed, Unreadable, lock_path, observe, observe_with};
+use super::lock_place::{Misplaced, Observed, lock_path, observe};
+#[cfg(unix)]
+use super::lock_place::{Unreadable, observe_with};
 use super::lock_place_tests::{config_dir, lock_text, present_paths};
 #[cfg(unix)]
 use super::lock_place_tests::{project, swap_data};
