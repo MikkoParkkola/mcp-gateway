@@ -188,6 +188,8 @@ async fn run_keeping_key(
 }
 
 /// The login with its input and where profiles live, as an outcome to print.
+/// Rows only: the command enters through `run_keeping_key`.
+#[cfg(test)]
 pub(crate) async fn run_login_with(
     args: LoginArgs,
     stdin: &mut dyn Read,
