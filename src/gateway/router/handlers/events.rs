@@ -12,6 +12,10 @@ use crate::gateway::auth::live::CredentialFacts;
 use crate::protocol::{JsonRpcResponse, RequestId};
 use crate::security::audit::CredentialKind;
 
+/// `events/stream`: the one method here that answers with a stream.
+#[path = "events_stream.rs"]
+pub(super) mod stream;
+
 /// The events principal: the task owner key (`route_task_owner`), the one
 /// stable caller identity both eras share, so a task-settled event can be
 /// matched to its owner (I4). `None` when authentication is off or the

@@ -61,7 +61,7 @@ async fn serve_refuses_a_credential_events_cannot_keep() {
         panic!("intake refused the request");
     };
     let scope = InvokeScope::allow_all(CallerStanding::Standard);
-    let answer = serve(&state, &hub, &admitted, admitted.id.clone(), scope, None).await;
+    let answer = serve(&state, &admitted, admitted.id.clone(), scope, None).await;
     assert!(answer.result.is_none(), "nothing was listed");
     assert_eq!(
         answer.id.as_ref(),
