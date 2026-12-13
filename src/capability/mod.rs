@@ -61,7 +61,6 @@ mod linear_get_issue_tests;
 #[cfg(test)]
 mod linear_write_tests;
 mod loader;
-mod reader;
 #[cfg(tp1)]
 #[cfg(test)]
 mod maps_attribution_tests;
@@ -84,6 +83,7 @@ mod pacing_tests;
 mod parser;
 mod pin_file;
 mod read_only_call;
+mod reader;
 #[cfg(tp1)]
 #[cfg(test)]
 mod schema_shape_load_tests;
