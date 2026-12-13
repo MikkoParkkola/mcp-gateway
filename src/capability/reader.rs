@@ -209,14 +209,12 @@ pub(crate) struct Located {
 /// Read `relative` under `root` as [`read_in`] does, reporting where the read
 /// went. The lock's placement is judged from this, so the lock is read by the
 /// same confined walk as every capability file.
+#[cfg(not(test))]
 pub(crate) fn read_located(
     root: &Path,
     relative: &Path,
     bounds: &Bounds,
 ) -> Result<Located, Why> {
-    #[cfg(test)]
-    return sys::read_located(root, relative, bounds, None);
-    #[cfg(not(test))]
     sys::read_located(root, relative, bounds)
 }
 
