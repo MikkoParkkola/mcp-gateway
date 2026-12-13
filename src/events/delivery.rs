@@ -50,7 +50,7 @@ pub(crate) fn tap_delivery(descriptor: &EventDescriptor) -> Result<(), NoTap> {
 /// The `delivery` modes `events/list` advertises for `descriptor`.
 pub(crate) fn delivery_modes(descriptor: &EventDescriptor) -> Value {
     if tap_delivery(descriptor).is_ok() {
-        json!(["webhook", "poll"])
+        json!(["webhook", "poll", "push"])
     } else {
         json!(["webhook"])
     }
