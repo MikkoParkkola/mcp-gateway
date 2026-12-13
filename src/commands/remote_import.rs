@@ -33,6 +33,7 @@ pub(crate) const IMPORT_ERRORS_NOTE: &str =
 pub(crate) fn import_route(cmd: &CapCommand) -> Route<'_> {
     let CapCommand::Import {
         spec,
+        output,
         prefix,
         auth_key,
         preview,
@@ -73,6 +74,19 @@ pub(crate) fn import_route(cmd: &CapCommand) -> Route<'_> {
         return Route::Refused(
             "cap import",
             "--digest goes only with a remote import by URL, not with --preview or --file"
+                .to_owned(),
+        );
+    }
+    if *preview && select.is_some() {
+        return Route::Refused(
+            "cap import",
+            "--select applies to the import, not to --preview".to_owned(),
+        );
+    }
+    if output.as_path() != std::path::Path::new("capabilities") {
+        return Route::Refused(
+            "cap import",
+            "with a gateway destination, cap import writes nothing here and takes no --output"
                 .to_owned(),
         );
     }
@@ -239,8 +253,16 @@ where
     let Some((true, described)) = answered else {
         return first;
     };
-    let Some(confirm) = described["confirm"].as_str() else {
-        return first;
+    let (Some(confirm), false) = (
+        described["confirm"].as_str(),
+        described["preview"].is_null(),
+    ) else {
+        return CliError::new(
+            CliExit::Gateway,
+            "the gateway's answer to the preview names no confirmation or no description of the run",
+            "Nothing was run; this command will not ask about a preview it cannot show.",
+        )
+        .outcome(call.json, &[]);
     };
     let question = format!("{}\nRun this preview?", described["preview"]);
     match ask(&question) {

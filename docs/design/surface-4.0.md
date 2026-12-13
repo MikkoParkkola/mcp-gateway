@@ -953,7 +953,7 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway backends update --client-cert` | KEEP | the shared TLS identity for an mTLS gateway (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
 | `mcp-gateway backends update --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
 | `mcp-gateway backends update --ca-cert` | KEEP | the CA the gateway's certificate must chain to (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
-| `mcp-gateway backends preview` | KEEP | starts a server once on a running gateway to list its tools, before adding it (POST /ui/api/backends/preview) | - | src/cli/remote_admin.rs:84 |
+| `mcp-gateway backends preview` | KEEP | starts a server once on a running gateway to list its tools, before adding it (POST /ui/api/previews, describe then confirm) | - | src/cli/remote_admin.rs:84 |
 | `mcp-gateway backends preview <NAME>` | KEEP | the backend to preview | - | src/cli/remote_admin.rs:86 |
 | `mcp-gateway backends preview --command` | KEEP | the stdio command to start, run only inside the gateway's preview sandbox | - | src/cli/remote_admin.rs:89 |
 | `mcp-gateway backends preview --url` | KEEP | the HTTP URL of the server | - | src/cli/remote_admin.rs:92 |

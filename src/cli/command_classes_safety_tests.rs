@@ -6,7 +6,8 @@
 use super::*;
 use clap::{Arg, ArgAction};
 
-/// The reviewed copies: `skills remove` confirms; the config writers that also ask (`remove`, `setup wizard`) confirm
+/// The reviewed copies: `skills remove` and `backends preview` confirm; the config writers that also ask (`remove`,
+/// `setup wizard`) confirm
 /// and preview; every other leaf with a dry-run flag previews (eight dry-run leaves in all); every other leaf is in
 /// NEITHER.
 const WANT_CONFIRMS: &[&str] = &["backends preview", "skills remove"];
