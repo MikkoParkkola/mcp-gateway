@@ -1313,11 +1313,11 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway list --client-key` | KEEP | the shared TLS flags ride with `--gateway` (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
 | `mcp-gateway list --ca-cert` | KEEP | the shared TLS flags ride with `--gateway` (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
 | `mcp-gateway list --local` | INTERNAL | keeps the listing local when MCP_GATEWAY_URL is exported: the local config file, or with `--available` the built-in server library | `#[arg(hide = true)]`: accepted, not in help or docs | src/cli/command.rs:402 |
-| `mcp-gateway login` | KEEP | saves a key the user already has, once the gateway accepts it | - | src/cli/command.rs:619 |
-| `mcp-gateway login --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:619 |
-| `mcp-gateway login -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:619 |
-| `mcp-gateway login --url` | KEEP | the gateway the key is for, as an origin | - | src/cli/login.rs:10 |
-| `mcp-gateway login --with-token` | KEEP | read the key from standard input; required in 4.0.0 so a later browser login can become the default without changing this call | - | src/cli/login.rs:15 |
+| `mcp-gateway login` | KEEP | saves a key the user already has, once the gateway accepts it | - | src/cli/command.rs:621 |
+| `mcp-gateway login --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:621 |
+| `mcp-gateway login -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:621 |
+| `mcp-gateway login --url` | KEEP | the gateway the key is for, as an origin | - | src/cli/login.rs:12 |
+| `mcp-gateway login --with-token` | KEEP | read the key from standard input; required in 4.0.0 so a later browser login can become the default without changing this call | - | src/cli/login.rs:17 |
 | `mcp-gateway login --ca-cert` | KEEP | the CA the probe trusts (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
 | `mcp-gateway login --client-cert` | KEEP | the client certificate the probe presents (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
 | `mcp-gateway login --client-key` | KEEP | the key of `--client-cert` (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
