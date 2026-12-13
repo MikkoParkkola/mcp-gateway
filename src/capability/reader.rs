@@ -229,7 +229,7 @@ pub(crate) fn read_located_hooked(
 /// Read `relative` under `root` with the walk's confinement: each step is
 /// resolved from the root, and a link out of it is not followed. For a file
 /// re-read after a walk found it (a recorded pin mismatch).
-#[cfg(any(feature = "webui", test))]
+#[cfg(any(feature = "webui", all(test, unix)))]
 pub(crate) fn read_in(root: &Path, relative: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
     sys::read_in(root, relative, bounds)
 }

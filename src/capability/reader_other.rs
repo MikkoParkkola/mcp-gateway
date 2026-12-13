@@ -29,7 +29,7 @@ pub(super) fn read_one(path: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
     read_held(file, bounds.file_bytes)
 }
 
-#[cfg(any(feature = "webui", test))]
+#[cfg(any(feature = "webui", all(test, unix)))]
 pub(super) fn read_in(root: &Path, relative: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
     #[cfg(test)]
     return read_located(root, relative, bounds, None).map(|located| located.bytes);
