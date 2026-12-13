@@ -59,8 +59,7 @@ impl CapabilityBackend {
         let mut findings = std::mem::take(&mut loaded.findings);
         let mut served = std::collections::HashSet::new();
         if lock.is_some() {
-            let refused = Self::refuse_aliases(&self.lock_findings(), &mut findings);
-            loaded.files.retain(|file| !refused.contains(&file.path));
+            Self::drop_alias_routes(&self.lock_findings(), &mut findings, &mut loaded.files);
         }
         let mut report = DirectoryLoad {
             admitted: loaded.files.len(),
@@ -128,9 +127,9 @@ impl CapabilityBackend {
         self.unload_unpaced_protocols();
 
         if lock.is_some() {
-            let served: std::collections::HashSet<&str> = served.iter().map(String::as_str).collect();
-            Self::settle_findings(&mut findings, &served);
-            self.store_findings(Some(path), findings.clone());
+            let served: std::collections::HashSet<&str> =
+                served.iter().map(String::as_str).collect();
+            self.settle_and_store(Some(path), &mut findings, &served);
             self.log_summary(&findings);
         }
         info!(backend = %self.name, count = report.admitted, path = path, "Loaded capabilities");
@@ -197,10 +196,7 @@ impl CapabilityBackend {
 
         // The same admission gate the initial load applies.
         if lock.is_some() {
-            let refused = Self::refuse_aliases(&[], &mut findings);
-            let before = loaded_files.len();
-            loaded_files.retain(|file| !refused.contains(&file.path));
-            total -= before - loaded_files.len();
+            total -= Self::drop_alias_routes(&[], &mut findings, &mut loaded_files);
         }
         let Admission {
             admitted,
@@ -211,8 +207,7 @@ impl CapabilityBackend {
         if lock.is_some() {
             let served: std::collections::HashSet<&str> =
                 trusted.iter().map(|(path, _)| path.as_str()).collect();
-            Self::settle_findings(&mut findings, &served);
-            self.store_findings(None, findings.clone());
+            self.settle_and_store(None, &mut findings, &served);
         }
 
         // Atomic swap: rebuild index and tool cache in one write lock, then

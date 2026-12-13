@@ -3,6 +3,7 @@
 //! Shared fixtures for the verifier rows: a config directory, capability
 //! roots, a lock written beside the config, and a backend wired to them.
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -84,7 +85,8 @@ impl Fx {
         }
         let mut text = String::from("version: 1\nroots:\n");
         for (root, lines) in by_root {
-            text.push_str(&format!("  \"{root}\":\n{lines}"));
+            let _ = writeln!(text, "  \"{root}\":");
+            text.push_str(&lines);
         }
         std::fs::write(self.cfg.path().join("capabilities.lock"), text).unwrap();
     }

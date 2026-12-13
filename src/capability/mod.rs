@@ -128,6 +128,7 @@ mod watcher;
 
 pub(crate) use attribution::apply_attribution;
 pub use backend::{CapabilityBackend, CapabilityBackendStatus, DirectoryLoad, RugPullRecord};
+#[cfg(test)]
 pub(crate) use backend::RugPullReason;
 pub use definition::ProtocolConfig;
 pub use definition::*;

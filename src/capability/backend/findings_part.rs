@@ -8,16 +8,42 @@ use std::path::PathBuf;
 
 use tracing::{info, warn};
 
+use super::super::loader::LoadedCapability;
 use super::super::verify::{Admission, Counts, Finding, Verdict};
 use super::CapabilityBackend;
 
 impl CapabilityBackend {
+    /// Refuse the alias routes among `findings` and drop their files from
+    /// `files`; how many files were dropped.
+    pub(crate) fn drop_alias_routes(
+        others: &[Finding],
+        findings: &mut [Finding],
+        files: &mut Vec<LoadedCapability>,
+    ) -> usize {
+        let refused = Self::refuse_aliases(others, findings);
+        let before = files.len();
+        files.retain(|file| !refused.contains(&file.path));
+        before - files.len()
+    }
+
+    /// After admission: settle `findings` against the paths actually served,
+    /// then keep them as the result of loading `root` (every root when none).
+    pub(crate) fn settle_and_store(
+        &self,
+        root: Option<&str>,
+        findings: &mut [Finding],
+        served: &HashSet<&str>,
+    ) {
+        Self::settle_findings(findings, served);
+        self.store_findings(root, findings.to_vec());
+    }
+
     /// An unlisted file that is, once links are resolved, a file the lock
     /// lists under another root (a root reached through a link, or nested
     /// roots) is refused as shadowing, so editing a listed file's name cannot
     /// route it around the hold. `others` are findings of roots loaded
     /// earlier. The paths refused, so the caller can drop them.
-    pub(crate) fn refuse_aliases(others: &[Finding], findings: &mut [Finding]) -> HashSet<String> {
+    fn refuse_aliases(others: &[Finding], findings: &mut [Finding]) -> HashSet<String> {
         let mut refused = HashSet::new();
         let unlisted = |finding: &Finding| {
             finding.verdict == Verdict::Unapproved && finding.admission == Admission::Admitted

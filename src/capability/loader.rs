@@ -49,6 +49,45 @@ pub(crate) struct DirectoryFiles {
     pub(crate) findings: Vec<Finding>,
 }
 
+/// Judge one file the walk read against `lock`: its finding is kept, its
+/// definition (when it may be served) joins `files`, and a file that does not
+/// parse at all is a plain failure.
+fn judge_read(
+    lock: &Lock,
+    root: &str,
+    read: super::reader::ReadFile,
+    files: &mut Vec<LoadedCapability>,
+    failures: &mut Vec<FileFailure>,
+    findings: &mut Vec<Finding>,
+) {
+    let source = source_path(root, &read.path);
+    let relative = relative_of(root, &read.path);
+    let judged = super::verify::judge(lock, root, &relative, &source, &read.bytes);
+    if let Some(found) = &judged.finding {
+        if found.verdict == Verdict::Unapproved && found.admission == Admission::Admitted {
+            warn!(path = %source, capability = %found.name, "capability file is not approved");
+        }
+        findings.push(found.clone());
+    }
+    match judged.definition {
+        Some(definition) => {
+            debug!(name = %definition.name, path = %read.path.display(), "Loaded capability");
+            files.push(LoadedCapability {
+                path: source,
+                bytes: read.bytes,
+                definition,
+            });
+        }
+        // Judged and refused: nothing to serve, and not a read failure; the
+        // finding says why.
+        None if judged.finding.is_some() => {}
+        None => {
+            warn!(path = %read.path.display(), "Failed to load capability: it does not parse");
+            failures.push(FileFailure { path: source });
+        }
+    }
+}
+
 /// `file`'s path below the configured `root`, with `/` separators: the lock's
 /// second key. A file the prefix does not contain keeps its full display.
 pub(crate) fn relative_of(root: &str, file: &Path) -> String {
@@ -189,33 +228,7 @@ impl CapabilityLoader {
             // between parses so the gateway listener remains responsive.
             tokio::task::yield_now().await;
             if let Some(lock) = lock {
-                let source = source_path(root, &read.path);
-                let relative = relative_of(root, &read.path);
-                let judged = super::verify::judge(lock, root, &relative, &source, &read.bytes);
-                findings.extend(judged.finding.clone());
-                if let Some(found) = &judged.finding
-                    && found.verdict == Verdict::Unapproved
-                    && found.admission == Admission::Admitted
-                {
-                    warn!(path = %source, capability = %found.name, "capability file is not approved");
-                }
-                match judged.definition {
-                    Some(definition) => {
-                        debug!(name = %definition.name, path = %read.path.display(), "Loaded capability");
-                        files.push(LoadedCapability {
-                            path: source,
-                            bytes: read.bytes,
-                            definition,
-                        });
-                    }
-                    // Judged and refused: nothing to serve, and not a read
-                    // failure either; the finding says why.
-                    None if judged.finding.is_some() => {}
-                    None => {
-                        warn!(path = %read.path.display(), "Failed to load capability: it does not parse");
-                        failures.push(FileFailure { path: source });
-                    }
-                }
+                judge_read(lock, root, read, &mut files, &mut failures, &mut findings);
                 continue;
             }
             match Self::parse_read(read.bytes, &read.path) {
