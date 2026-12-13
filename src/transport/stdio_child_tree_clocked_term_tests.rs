@@ -30,8 +30,9 @@ async fn a_backend_saves_on_its_sigterm_before_the_kill_on_a_chosen_clock() {
         assert_eq!(tree.group_signals_sent, 0, "and no kill with it");
     })
     .await;
+    // The shell creates term.mark before its text lands, so wait for the text.
     poll_until("the backend's save on SIGTERM", || {
-        w.path().join("term.mark").exists()
+        std::fs::read_to_string(w.path().join("term.mark")).is_ok_and(|s| s == "termed\n")
     })
     .await;
     with_tree(&t, |tree| {

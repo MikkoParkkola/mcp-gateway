@@ -37,7 +37,7 @@ async fn a_shutdown_write_after_stdin_closes_lands_before_close_returns() {
 /// [`clocked::a_backend_saves_on_its_sigterm_before_the_kill_on_a_chosen_clock`]'s claim.
 #[tokio::test]
 async fn a_backend_that_ignores_eof_gets_sigterm_before_sigkill() {
-    let (w, t) = started(
+    let (w, t) = started_unhurried(
         "trap 'exit 0' TERM\necho ready > ready.mark\nwhile :; do sleep 0.05; done",
         None,
     )
