@@ -26,7 +26,7 @@ pub(super) fn login_as(
     name: &str,
     secret: &[u8],
 ) -> Result<Profile, CredentialError> {
-    login(root, backend, name, ORIGIN, secret, soon())
+    login(root, backend, name, ORIGIN, secret, soon()).map(|(profile, _)| profile)
 }
 
 /// A login of [`NAME`] on the files store under `root`.
@@ -119,20 +119,24 @@ pub(super) fn settled(root: &Path, row: &str, expect: Option<&[u8]>, keys: usize
     );
 }
 
-const FILES_STEPS: [Step; 8] = [
+const FILES_STEPS: [Step; 9] = [
     Step::Locked,
     Step::Intended,
     Step::ScratchWritten,
     Step::SecretWritten,
     Step::Marked,
     Step::Activated,
+    Step::PreviousDeleted,
     Step::ScratchRemoved,
     Step::Cleared,
 ];
 
 /// The step reached activation: recovery keeps the new profile.
 fn activated(step: Step) -> bool {
-    matches!(step, Step::Activated | Step::ScratchRemoved | Step::Cleared)
+    matches!(
+        step,
+        Step::Activated | Step::PreviousDeleted | Step::ScratchRemoved | Step::Cleared
+    )
 }
 
 /// A root with nothing (first login) or with one login of `b"old"`.
@@ -165,8 +169,10 @@ fn a_login_killed_at_any_step_is_recovered_whole_on_files() {
                 let want_left = !matches!(step, Step::Locked | Step::Cleared);
                 assert_eq!(!left.is_empty(), want_left, "{row}: intent after the kill");
                 let before = usize::from(relogin);
+                // A re-login deletes the previous key after activation, so an
+                // activated login leaves one key, and so does the next login.
                 let (expect, keys) = if activated(step) {
-                    (Some(&b"new"[..]), before + 1)
+                    (Some(&b"new"[..]), 1)
                 } else {
                     (relogin.then_some(&b"old"[..]), before)
                 };
@@ -175,7 +181,7 @@ fn a_login_killed_at_any_step_is_recovered_whole_on_files() {
                     settled(root.path(), &row, expect, keys);
                 }
                 assert!(login_files(root.path(), b"next").is_ok(), "{row}: next");
-                settled(root.path(), &row, Some(b"next"), keys + 1);
+                settled(root.path(), &row, Some(b"next"), 1);
             }
         }
     }
@@ -228,7 +234,7 @@ fn a_login_killed_at_any_step_is_recovered_whole_on_the_keychain() {
             }
             let before = usize::from(relogin);
             let (expect, keys) = match step {
-                Step::Activated | Step::Cleared => (Some(&b"new"[..]), before + 1),
+                Step::Activated | Step::Cleared => (Some(&b"new"[..]), 1),
                 Step::SecretWritten => (relogin.then_some(&b"old"[..]), before + 1),
                 _ => (relogin.then_some(&b"old"[..]), before),
             };
@@ -237,7 +243,12 @@ fn a_login_killed_at_any_step_is_recovered_whole_on_the_keychain() {
             settled_chain(root.path(), &vault, &row, expect, keys);
             let log = vault.log();
             let deletes = log.iter().filter(|c| c.starts_with("delete")).count();
-            assert_eq!(deletes, usize::from(step == Step::Marked), "{row}: {log:?}");
+            // The unproven create is kept; a marked one is rolled back; an
+            // activated re-login's previous key is deleted (by the login, or
+            // by this recovery).
+            let want = usize::from(step == Step::Marked)
+                + usize::from(relogin && matches!(step, Step::Activated | Step::Cleared));
+            assert_eq!(deletes, want, "{row}: {log:?}");
         }
     }
 }

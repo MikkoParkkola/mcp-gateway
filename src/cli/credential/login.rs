@@ -40,6 +40,8 @@ pub(crate) enum Step {
     SecretWritten,
     Marked,
     Activated,
+    /// The previous entry is deleted, after activation.
+    PreviousDeleted,
     ScratchRemoved,
     Cleared,
     RecoveryDeletedEntry,
@@ -127,6 +129,18 @@ fn is_hex32(part: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// What a login did with the key the profile named before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PreviousKey {
+    /// The profile named no key before this login.
+    None,
+    /// The previous key's entry is deleted.
+    Removed,
+    /// The previous key's entry could not be deleted; the intent is kept and
+    /// the next login or logout deletes it.
+    Left,
+}
+
 /// Saves `secret` under a fresh entry of profile `name` at `origin` and makes
 /// that profile the live one, all or nothing across a crash; returns the
 /// profile. Waits for the profile's lock until `deadline`, then fails `Busy`
@@ -139,7 +153,7 @@ pub(crate) fn login(
     origin: &str,
     secret: &[u8],
     deadline: Instant,
-) -> Result<Profile, CredentialError> {
+) -> Result<(Profile, PreviousKey), CredentialError> {
     same_root(root, backend)?;
     if name.len() > MAX_PROFILE_NAME {
         return Err(CredentialError::NameTooLong {
@@ -226,7 +240,8 @@ pub(crate) fn login(
     reached(Step::Activated)?;
     finish(root, backend, name, &intent)?;
     reached(Step::Cleared)?;
-    Ok(profile)
+    // RED STUB: the previous key is still kept; the rows say it must go.
+    Ok((profile, PreviousKey::None))
 }
 
 /// The lock at `path`, waited for until `deadline`, then `Busy`.

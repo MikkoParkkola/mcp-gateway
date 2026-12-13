@@ -49,6 +49,7 @@ mod command_classes;
 pub mod completion;
 pub(crate) mod credential;
 pub mod dashboard_link;
+pub mod login;
 pub(crate) mod entry;
 pub mod events;
 #[cfg(tp1)]
