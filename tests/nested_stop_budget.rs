@@ -175,16 +175,34 @@ fn logs(root: &Path) -> String {
 /// call marker and its pid file exist (the leaf writes the pid file as it
 /// starts), then every process of the chain as `ps` sees it (pid, parent, group,
 /// state, age), so a leaf's absence, its stopped or sleeping state and its
-/// age show in the failure itself.
+/// age show in the failure itself. Each file's time is an offset from the oldest.
 fn start_state(root: &Path, outer: u32, leaves: &[&str]) -> String {
-    let age = |path: &Path| {
+    use std::fmt::Write as _;
+    // Each file's time is read as an offset from the oldest of them: the
+    // wall clock is not read here, and the spread (a leaf that started late)
+    // is what tells a late start from one that hung.
+    let modified = |path: &Path| {
         std::fs::metadata(path)
             .and_then(|meta| meta.modified())
             .ok()
-            .and_then(|at| at.elapsed().ok())
+    };
+    let files: Vec<_> = leaves
+        .iter()
+        .flat_map(|name| {
+            [
+                root.join(format!("called-{name}")),
+                root.join(format!("leaf-{name}.pid")),
+            ]
+        })
+        .collect();
+    let oldest = files.iter().filter_map(|path| modified(path)).min();
+    let at = |path: &Path| {
+        modified(path)
+            .zip(oldest)
+            .and_then(|(at, oldest)| at.duration_since(oldest).ok())
             .map_or_else(
-                || "?".to_owned(),
-                |age| format!("{:.1}s ago", age.as_secs_f64()),
+                || "none".to_owned(),
+                |d| format!("+{:.1}s", d.as_secs_f64()),
             )
     };
     let mut report = String::new();
@@ -193,12 +211,13 @@ fn start_state(root: &Path, outer: u32, leaves: &[&str]) -> String {
         let pid_file = root.join(format!("leaf-{name}.pid"));
         let pid = std::fs::read_to_string(&pid_file)
             .map_or_else(|_| "absent".to_owned(), |text| text.trim().to_owned());
-        report.push_str(&format!(
-            "{name}: call marker {} ({}), pid file {pid} ({})\n",
+        let _ = writeln!(
+            report,
+            "{name}: call marker {} ({}), pid file {pid} ({})",
             marker.exists(),
-            age(&marker),
-            age(&pid_file)
-        ));
+            at(&marker),
+            at(&pid_file)
+        );
     }
     report.push_str("--- this chain's processes (pid ppid pgid stat etime command) ---\n");
     // Wide output (`-ww`): the command column is otherwise cut to the terminal's width.
@@ -233,12 +252,17 @@ fn start_state(root: &Path, outer: u32, leaves: &[&str]) -> String {
                 }
             }
         }
-        Ok(out) => report.push_str(&format!(
-            "ps failed ({}): {}\n",
-            out.status,
-            String::from_utf8_lossy(&out.stderr)
-        )),
-        Err(error) => report.push_str(&format!("ps could not run: {error}\n")),
+        Ok(out) => {
+            let _ = writeln!(
+                report,
+                "ps failed ({}): {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        Err(error) => {
+            let _ = writeln!(report, "ps could not run: {error}");
+        }
     }
     report
 }
