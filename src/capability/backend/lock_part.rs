@@ -19,7 +19,10 @@ impl CapabilityBackend {
     /// What loads judge files against right now.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "the verifier reads the mode; it is the next change")
+        expect(
+            dead_code,
+            reason = "the verifier reads the mode; it is the next change"
+        )
     )]
     pub(crate) fn lock_mode(&self) -> LockMode {
         self.lock.read().mode()

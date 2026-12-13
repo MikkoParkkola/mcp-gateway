@@ -11,7 +11,10 @@ use super::lock_place::Observed;
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the verifier reads the mode; it is the next change")
+    expect(
+        dead_code,
+        reason = "the verifier reads the mode; it is the next change"
+    )
 )]
 pub(crate) enum LockMode {
     Enforced(Arc<Lock>),
@@ -50,7 +53,10 @@ impl LockState {
 
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "the verifier reads the mode; it is the next change")
+        expect(
+            dead_code,
+            reason = "the verifier reads the mode; it is the next change"
+        )
     )]
     pub(crate) fn mode(&self) -> LockMode {
         self.effective

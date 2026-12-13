@@ -94,7 +94,11 @@ fn a_link_chain_through_a_root_is_misplaced_though_it_ends_outside_it() {
 #[test]
 fn a_config_path_through_a_link_in_a_root_is_misplaced() {
     let (dir, _config) = config_dir();
-    std::fs::write(dir.path().join("capabilities.lock"), lock_text("a.yaml", "a")).unwrap();
+    std::fs::write(
+        dir.path().join("capabilities.lock"),
+        lock_text("a.yaml", "a"),
+    )
+    .unwrap();
     let root = TempDir::new().unwrap();
     std::os::unix::fs::symlink(dir.path(), root.path().join("cfg")).unwrap();
     let via = root.path().join("cfg").join("gateway.yaml");

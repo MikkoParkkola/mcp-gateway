@@ -151,7 +151,12 @@ fn dir_in_root(parent: &Path, resolved: &Path, roots: &[PathBuf]) -> bool {
 }
 
 fn judge(config: &Path, dir: &Path, roots: &[PathBuf], located: &Located) -> Observed {
-    if inside(roots, dir) || located.trail.iter().any(|step| inside(roots, &dir.join(step))) {
+    if inside(roots, dir)
+        || located
+            .trail
+            .iter()
+            .any(|step| inside(roots, &dir.join(step)))
+    {
         return Observed::Misplaced(Misplaced::ThroughRoot);
     }
     if located.id.is_some() && located.id == identity(config) {

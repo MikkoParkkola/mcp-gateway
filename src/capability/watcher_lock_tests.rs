@@ -122,9 +122,17 @@ fn only_lock_and_capability_events_are_relevant() {
     let dir = Path::new("/etc/mcp-gateway");
     let roots = ["/etc/mcp-gateway/caps".to_owned()];
     let at = |name: &str| dir.join(name);
-    assert!(fingerprint::relevant(Some(dir), &roots, &at("capabilities.lock")));
+    assert!(fingerprint::relevant(
+        Some(dir),
+        &roots,
+        &at("capabilities.lock")
+    ));
     assert!(fingerprint::relevant(Some(dir), &roots, &at("..data")));
-    assert!(!fingerprint::relevant(Some(dir), &roots, &at("gateway.yaml")));
+    assert!(!fingerprint::relevant(
+        Some(dir),
+        &roots,
+        &at("gateway.yaml")
+    ));
     assert!(fingerprint::relevant(
         Some(dir),
         &roots,
