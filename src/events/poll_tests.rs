@@ -406,7 +406,7 @@ async fn events_list_advertises_poll_where_served() {
             .and_then(|events| events.iter().find(|e| e["name"] == name))
             .map(|e| e["delivery"].clone())
     };
-    assert_eq!(delivery(HOOK), Some(json!(["webhook", "poll"])));
+    assert_eq!(delivery(HOOK), Some(json!(["webhook", "poll", "push"])));
     assert_eq!(delivery(MINE), Some(json!(["webhook"])));
     assert_eq!(delivery(UPSTREAM), Some(json!(["webhook"])));
 }
