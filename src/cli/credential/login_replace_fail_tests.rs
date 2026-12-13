@@ -5,11 +5,11 @@
 //! keychain, or follows a stopped login; recovery deletes only what the intent
 //! records and never calls an absent entry a failure.
 
-use super::login::{PreviousKey, Step, login};
+use super::login::{PreviousKey, Step, login, select_backend};
 use super::login_tests::{NAME, ORIGIN, chain, kill_at, listed, login_as, soon, stopped};
 use super::logout::{Logged, logout};
 use super::test_vault::{TestVault, private_tempdir};
-use super::{CredentialError, read_profile};
+use super::{Backend, CredentialError, read_profile};
 use crate::secret_store::{SecretStore as _, StoreError};
 
 const OTHER: &str = "https://other.test";
@@ -126,6 +126,28 @@ fn a_timed_out_write_leaves_the_previous_key_alone() {
     assert_eq!((profile.origin.as_str(), profile.entry), (ORIGIN, old.clone()));
     assert!(vault.names().contains(&old), "R7: the previous key is gone");
     assert!(!vault.log().contains(&format!("delete {old}")), "R7: {:?}", vault.log());
+}
+
+/// R11: a first login stopped on files leaves an intent and no profile; the
+/// next login must keep to files even when a keychain now answers, or the
+/// leftover intent (which names files) would block it for good. With nothing
+/// pending, the same working keychain is chosen (A1: both sides).
+#[test]
+fn a_stopped_files_login_pins_the_next_selection_to_files() {
+    let root = private_tempdir().unwrap();
+    let vault = TestVault::working();
+    let files = Backend::Files { root: root.path() };
+    {
+        let _kill = kill_at(Step::Marked);
+        let got = login(root.path(), files, NAME, ORIGIN, b"key-a", soon());
+        assert_eq!(got.map(|_| ()), stopped(Step::Marked), "R11: the stop");
+    }
+    assert_eq!(read_profile(root.path(), NAME), Ok(None), "R11: no profile yet");
+    let got = select_backend(root.path(), NAME, Some(chain(&vault)));
+    assert!(matches!(got, Ok(Backend::Files { .. })), "R11: a pending files intent");
+    let fresh = private_tempdir().unwrap();
+    let got = select_backend(fresh.path(), NAME, Some(chain(&vault)));
+    assert!(matches!(got, Ok(Backend::Keychain { .. })), "R11: nothing pending");
 }
 
 /// R9: a login stopped after its key write, then a logout: the logout

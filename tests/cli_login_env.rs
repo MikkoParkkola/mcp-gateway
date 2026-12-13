@@ -24,9 +24,17 @@ fn gateway() -> (String, Arc<Mutex<Vec<String>>>) {
     let log = seen.clone();
     std::thread::spawn(move || {
         while let Ok((mut socket, _)) = listener.accept() {
+            let mut head = Vec::new();
             let mut buf = [0_u8; 4096];
-            let n = socket.read(&mut buf).unwrap_or(0);
-            let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+            // Read to the blank line that ends the headers: one read may hold only part of them.
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = socket.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                head.extend_from_slice(&buf[..n]);
+            }
+            let head = String::from_utf8_lossy(&head).into_owned();
             let auth = head
                 .lines()
                 .find_map(|l| l.to_ascii_lowercase().starts_with("authorization:").then(|| l[14..].trim().to_owned()))

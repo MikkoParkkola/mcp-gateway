@@ -14,12 +14,11 @@ use std::time::{Duration, Instant};
 use mcp_gateway::cli::login::LoginArgs;
 
 use super::auth_status::{Probed, mask, probe_key};
-use super::cli_exit::saved_login::{PROFILE, profile_root, reason};
+use super::cli_exit::saved_login::{PROFILE, profile_root, reason, stored_key_ok};
 use super::cli_exit::{CliError, CliExit, CliOutcome, StdoutRule, emit};
 use super::dashboard_link::{dashboard_link_base, origin_only};
-use crate::cli::credential::{Backend, CredentialError, PreviousKey, login, read_profile, resolve_backend};
-use crate::config::SecretStoreChoice;
-use crate::secret_store::{StoreError, StoreKind};
+use crate::cli::credential::{Backend, CredentialError, PreviousKey, login, select_backend};
+use crate::secret_store::StoreError;
 use crate::wiped_bytes::{ReadFault, WipedBytes};
 
 /// Said when standard input is a terminal.
@@ -59,38 +58,20 @@ fn read_key(stdin: &mut dyn Read, is_terminal: bool) -> Result<WipedBytes, CliEr
     };
     let bytes = raw.expose_bytes();
     let bytes = bytes.strip_suffix(b"\n").map_or(bytes, |rest| rest.strip_suffix(b"\r").unwrap_or(rest));
-    let key = match std::str::from_utf8(bytes) {
-        Ok(key) if !key.trim().is_empty() && !key.chars().any(char::is_control) => key,
-        _ => {
-            return Err(usage(
-                "The key is empty, or holds a line break or another control character.",
-                "Supply one key and nothing else on standard input.",
-            ));
-        }
+    let Ok(key) = std::str::from_utf8(bytes) else {
+        return Err(usage(
+            "The key is not valid UTF-8 text.",
+            "Supply the key as text, one key and nothing else on standard input.",
+        ));
     };
-    Ok(WipedBytes::new(key.as_bytes().to_vec()))
-}
-
-/// The store a login saves to: the one a saved profile already names, else the
-/// keychain when it answers, else files. A keychain profile with no keychain is
-/// unavailable, never a reason to fall back to files.
-fn choose_backend<'a>(
-    root: &'a Path,
-    keychain: Option<Backend<'a>>,
-) -> Result<Backend<'a>, CredentialError> {
-    let pinned = read_profile(root, PROFILE)?.map(|profile| profile.backend);
-    let os = match keychain {
-        Some(Backend::Keychain { store, .. }) => Some(store),
-        _ => None,
-    };
-    let resolved = resolve_backend(SecretStoreChoice::Auto, pinned, os).map_err(CredentialError::Store)?;
-    match (resolved.kind, keychain) {
-        (StoreKind::Keychain, Some(chain)) => Ok(chain),
-        (StoreKind::Keychain, None) => Err(CredentialError::Store(StoreError::Unavailable(
-            "no keychain is available to save the key in".to_owned(),
-        ))),
-        (StoreKind::Files, _) => Ok(Backend::Files { root }),
+    // The saved-login reader's own check: a key it would refuse is never saved.
+    if !stored_key_ok(key) {
+        return Err(usage(
+            "The key is empty, starts or ends with a space, or holds a control character.",
+            "Supply one key and nothing else on standard input.",
+        ));
     }
+    Ok(WipedBytes::new(key.as_bytes().to_vec()))
 }
 
 /// What an accepted login prints and exits with: the profile, the gateway and
@@ -128,10 +109,9 @@ async fn attempt(
             "Run: mcp-gateway login --with-token --url <origin> < key.txt",
         ));
     }
-    let key = read_key(stdin, is_terminal)?;
-    let key_text = std::str::from_utf8(key.expose_bytes()).unwrap_or_default();
     // The gateway is named by --url alone: no configuration is read, so a
-    // guessed address never receives a key.
+    // guessed address never receives a key. It is judged before the key is
+    // read, so a wrong --url can be fixed without asking the pipe for the key again.
     let (base, tls) = dashboard_link_base(
         Some(args.url),
         args.tls,
@@ -141,7 +121,24 @@ async fn attempt(
     )
     .map_err(|message| usage(&message, "Check the --url value, then retry."))?;
     let origin = origin_only(&base)?.origin().ascii_serialization();
-    match probe_key(&origin, &tls, key_text).await? {
+    let key = read_key(stdin, is_terminal)?;
+    let key_text = std::str::from_utf8(key.expose_bytes()).unwrap_or_default();
+    // From here the key is in scope, so every refusal is printed redacted against it.
+    Ok(save(&origin, &tls, &key, root, keychain)
+        .await
+        .unwrap_or_else(|error| error.outcome(false, &[key_text])))
+}
+
+/// The probe and the save of `key` for `origin`; an error is the refusal to print.
+async fn save(
+    origin: &str,
+    tls: &super::dashboard_link::LinkTls,
+    key: &WipedBytes,
+    root: &Path,
+    keychain: Option<Backend<'_>>,
+) -> Result<CliOutcome, CliError> {
+    let key_text = std::str::from_utf8(key.expose_bytes()).unwrap_or_default();
+    match probe_key(origin, tls, key_text).await? {
         Probed::Accepted => {}
         Probed::Rejected(why) => {
             return Err(CliError::new(
@@ -158,11 +155,11 @@ async fn attempt(
             ));
         }
     }
-    let backend = choose_backend(root, keychain).map_err(|error| store_failure(&error))?;
+    let backend = select_backend(root, PROFILE, keychain).map_err(|error| store_failure(&error))?;
     let deadline = Instant::now() + LOCK_WAIT;
-    let (_, previous) = login(root, backend, PROFILE, &origin, key.expose_bytes(), deadline)
+    let (_, previous) = login(root, backend, PROFILE, origin, key.expose_bytes(), deadline)
         .map_err(|error| store_failure(&error))?;
-    Ok(accepted_outcome(&origin, key_text, previous))
+    Ok(accepted_outcome(origin, key_text, previous))
 }
 
 /// The login with its input and where profiles live, as an outcome to print.

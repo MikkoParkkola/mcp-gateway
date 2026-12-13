@@ -49,7 +49,6 @@ mod command_classes;
 pub mod completion;
 pub(crate) mod credential;
 pub mod dashboard_link;
-pub mod login;
 pub(crate) mod entry;
 pub mod events;
 #[cfg(tp1)]
@@ -299,3 +298,4 @@ pub enum RuntimeCommand {
 // `auth`'s arguments, crate-private: the CLI is a product, not a library surface. Declared last so the surface
 // inventory's line citations above stay put.
 pub(crate) mod auth;
+pub(crate) mod login;

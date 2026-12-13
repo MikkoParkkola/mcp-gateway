@@ -279,8 +279,18 @@ fn retire_previous(
         return Ok(Retired::Skipped);
     };
     if let Backend::Keychain { .. } = backend {
-        if !ours_on_keychain(root, name, previous)? {
-            return Ok(Retired::Skipped);
+        match ours_on_keychain(root, name, previous) {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::warn!(
+                    entry = previous,
+                    "the previous key is not in this root's keychain namespace; it is left alone"
+                );
+                return Ok(Retired::Skipped);
+            }
+            // The login has already succeeded, so an ownership check that cannot
+            // decide is a delete that did not happen: kept for the next run.
+            Err(error) => return Ok(Retired::DeleteFailed(error)),
         }
     }
     if let Err(error) = delete_secret(backend, previous) {
@@ -288,6 +298,35 @@ fn retire_previous(
     }
     reached(Step::PreviousDeleted)?;
     Ok(Retired::Removed)
+}
+
+/// The store a login of profile `name` saves to: the one a live profile or a
+/// leftover intent already names (so a stopped first login is finished in the
+/// store it started in), else the keychain when it answers, else files. A
+/// keychain choice with no `keychain` is unavailable, never a reason to fall
+/// back to files.
+pub(crate) fn select_backend<'a>(
+    root: &'a Path,
+    name: &str,
+    keychain: Option<Backend<'a>>,
+) -> Result<Backend<'a>, CredentialError> {
+    let pinned = match read_profile(root, name)? {
+        Some(profile) => Some(profile.backend),
+        None => intent_kind(root, name)?,
+    };
+    let os = match keychain {
+        Some(Backend::Keychain { store, .. }) => Some(store),
+        _ => None,
+    };
+    let resolved = super::resolve_backend(crate::config::SecretStoreChoice::Auto, pinned, os)
+        .map_err(CredentialError::Store)?;
+    match (resolved.kind, keychain) {
+        (StoreKind::Keychain, Some(chain)) => Ok(chain),
+        (StoreKind::Keychain, None) => Err(CredentialError::Store(StoreError::Unavailable(
+            "no keychain is available to save the key in".to_owned(),
+        ))),
+        (StoreKind::Files, _) => Ok(Backend::Files { root }),
+    }
 }
 
 /// The lock at `path`, waited for until `deadline`, then `Busy`.

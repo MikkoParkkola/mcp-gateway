@@ -121,15 +121,16 @@ async fn an_accepted_key_is_probed_once_and_stored() {
 }
 
 /// L3 and L4: the key is the input byte for byte, less one trailing line end.
+/// (A key with a space at either end is refused instead: the input rows.)
 #[tokio::test]
 async fn the_key_is_stored_and_probed_byte_for_byte() {
-    let spaced = "  a key with spaces  ";
+    let inner = "a key with inner spaces";
     let full = "k".repeat(4096);
     let cases: [(&str, String, String); 5] = [
         ("lf", format!("{CANARY}\n"), CANARY.to_owned()),
         ("crlf", format!("{CANARY}\r\n"), CANARY.to_owned()),
         ("no line end", CANARY.to_owned(), CANARY.to_owned()),
-        ("spaces kept", format!("{spaced}\n"), spaced.to_owned()),
+        ("inner spaces kept", format!("{inner}\n"), inner.to_owned()),
         ("4096 whole", full.clone(), full),
     ];
     for (case, input, key) in cases {
@@ -137,10 +138,7 @@ async fn the_key_is_stored_and_probed_byte_for_byte() {
         let root = private_dir();
         let out = login(&gw.base, input.as_bytes(), root.path()).await;
         assert_eq!(out.exit(), CliExit::Ok, "{case}: {}", out.stderr());
-        // HTTP strips trailing spaces from a header value, so the probe is
-        // compared to the key less trailing spaces; the stored key, which no
-        // header touches, is compared byte for byte (a trim shows there).
-        let want = vec![(format!("Bearer {}", key.trim_end()), "/ui/api/status".to_owned())];
+        let want = vec![(format!("Bearer {key}"), "/ui/api/status".to_owned())];
         assert_eq!(gw.requests(), want, "{case}: the one probe");
         assert_eq!(stored_key(root.path()), Some(key.into_bytes()), "{case}");
     }

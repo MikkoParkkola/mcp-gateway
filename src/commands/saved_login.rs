@@ -61,6 +61,14 @@ pub(crate) fn env_token() -> Result<Option<String>, CliError> {
     env_token_from(|name| std::env::var_os(name))
 }
 
+/// Whether `key` can be a saved login's key: not empty, no space or tab at
+/// either end, no control character. The one rule the reader below and the
+/// login's own input check share, so a key the login accepts is a key every
+/// remote command will send.
+pub(crate) fn stored_key_ok(key: &str) -> bool {
+    !key.is_empty() && key.trim() == key && !key.chars().any(char::is_control)
+}
+
 /// The saved login's key for a request to `origin` (as
 /// `url::Origin::ascii_serialization` writes it), when `MCP_GATEWAY_TOKEN` is
 /// unset: `None` when there is no saved login to use; a refusal, before any
@@ -97,11 +105,7 @@ pub(crate) fn credential_for(origin: &str) -> Result<Option<String>, CliError> {
             // Never trimmed: a key compares byte for byte. One with whitespace at
             // either end is refused instead, since the wire may strip it and an
             // echo of the stripped bearer would slip past redaction.
-            Ok(key)
-                if !key.is_empty() && key.trim() == key && !key.chars().any(char::is_control) =>
-            {
-                Ok(Some(key.to_owned()))
-            }
+            Ok(key) if stored_key_ok(key) => Ok(Some(key.to_owned())),
             _ => refused(
                 CliExit::LocalFailure,
                 "The saved login's key is empty, starts or ends with a space, or is not printable text."

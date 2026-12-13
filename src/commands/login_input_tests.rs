@@ -69,14 +69,18 @@ impl Read for Endless {
 /// per case.
 #[tokio::test]
 async fn bad_keys_are_refused_with_exit_2_and_nothing_stored() {
-    let cases: [(&str, &[u8]); 7] = [
+    let cases: [(&str, &[u8]); 11] = [
         ("empty", b""),
         ("only a newline", b"\n"),
         ("spaces only", b"     \n"),
+        ("a leading space", b" abc\n"),
+        ("a trailing space", b"abc \n"),
+        ("a leading tab", b"\tabc\n"),
         ("an inner line break", b"abc\ndef\n"),
         ("a control character", b"abc\x07def\n"),
         ("two trailing LF", b"abc\n\n"),
         ("two trailing CRLF", b"abc\r\n\r\n"),
+        ("not UTF-8", b"abc\xff\xfe\n"),
     ];
     for (case, input) in cases {
         let gw = super::probe_tests::gateway(200, r#"{"auth":{"enabled":true,"signed_in":true}}"#).await;

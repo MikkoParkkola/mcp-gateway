@@ -12,7 +12,7 @@
 mod files;
 mod login;
 #[cfg(feature = "webui")]
-pub(crate) use login::{PreviousKey, login};
+pub(crate) use login::{PreviousKey, login, select_backend};
 mod logout;
 #[cfg(feature = "webui")]
 pub(crate) use logout::{Logged, logout};

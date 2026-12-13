@@ -56,11 +56,13 @@ fn a_relogin_leaves_exactly_the_new_entry_on_the_keychain() {
     assert_eq!(vault.names(), vec![profile.entry.clone()], "R1: the vault's items");
     let deletes: Vec<String> = vault.log().into_iter().filter(|c| c.starts_with("delete")).collect();
     assert_eq!(deletes, vec![format!("delete {old}")], "R1: deletes");
-    // The hook runs at every exists and delete call; each saw the new entry
-    // live, never the old one, so the delete came after activation.
+    // The hook runs at every exists and delete call; each saw exactly the new
+    // entry live, so the delete came after activation and not after a profile
+    // went missing or pointed elsewhere.
     let live = named_at_delete.lock().unwrap().clone();
     assert!(!live.is_empty(), "R1: the hook never ran");
-    assert!(live.iter().all(|e| e.as_deref() != Some(old.as_str())), "R1: a call saw {live:?}");
+    let want = Some(profile.entry.clone());
+    assert!(live.iter().all(|e| *e == want), "R1: a call saw {live:?}, want {want:?}");
 }
 
 /// R10: a first login has no previous key: nothing is deleted, one entry exists.
