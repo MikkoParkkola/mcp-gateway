@@ -44,7 +44,13 @@ fn gateway() -> (String, Arc<Mutex<Vec<String>>>) {
 
 /// The login through the binary with `env` as `MCP_GATEWAY_TOKEN`, the key on standard input; exit status and stderr.
 fn login(base: &str, env: &str) -> (Option<i32>, String) {
-    let home = tempfile::tempdir().expect("home");
+    // The key store refuses a home under a folder others can write and that is not sticky, which a build host's
+    // temporary folder can be; `/tmp` is sticky, and the home itself is owner-only.
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .expect("home");
     let mut command = gateway_bin::command(home.path(), gateway_bin::Inherit::Nothing);
     command
         .envs(gateway_bin::checked_env([("MCP_GATEWAY_TOKEN", env)]))
