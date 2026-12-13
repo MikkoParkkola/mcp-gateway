@@ -150,12 +150,17 @@ fn start(relogin: bool) -> tempfile::TempDir {
 
 /// K1..K8 on files, first login and re-login: killed at each step, then
 /// recovered (explicitly, or by the next login alone), the store is whole and
-/// names what the step reached; a re-login keeps the previous key.
+/// names what the step reached; a re-login removes the previous key once the
+/// new profile is live. A first login has no previous key to delete, so it
+/// never reaches the `PreviousDeleted` step.
 #[test]
 fn a_login_killed_at_any_step_is_recovered_whole_on_files() {
     for relogin in [false, true] {
         for explicit in [true, false] {
             for step in FILES_STEPS {
+                if step == Step::PreviousDeleted && !relogin {
+                    continue;
+                }
                 let row = format!("{step:?} relogin {relogin} explicit {explicit}");
                 let root = start(relogin);
                 let files = Backend::Files { root: root.path() };
@@ -217,10 +222,14 @@ fn a_login_killed_at_any_step_is_recovered_whole_on_the_keychain() {
         Step::SecretWritten,
         Step::Marked,
         Step::Activated,
+        Step::PreviousDeleted,
         Step::Cleared,
     ];
     for relogin in [false, true] {
         for step in steps {
+            if step == Step::PreviousDeleted && !relogin {
+                continue;
+            }
             let row = format!("{step:?} relogin {relogin}");
             let root = private_tempdir().unwrap();
             let vault = TestVault::working();
@@ -234,7 +243,7 @@ fn a_login_killed_at_any_step_is_recovered_whole_on_the_keychain() {
             }
             let before = usize::from(relogin);
             let (expect, keys) = match step {
-                Step::Activated | Step::Cleared => (Some(&b"new"[..]), 1),
+                Step::Activated | Step::PreviousDeleted | Step::Cleared => (Some(&b"new"[..]), 1),
                 Step::SecretWritten => (relogin.then_some(&b"old"[..]), before + 1),
                 _ => (relogin.then_some(&b"old"[..]), before),
             };
@@ -247,7 +256,10 @@ fn a_login_killed_at_any_step_is_recovered_whole_on_the_keychain() {
             // activated re-login's previous key is deleted (by the login, or
             // by this recovery).
             let want = usize::from(step == Step::Marked)
-                + usize::from(relogin && matches!(step, Step::Activated | Step::Cleared));
+                + usize::from(
+                    relogin
+                        && matches!(step, Step::Activated | Step::PreviousDeleted | Step::Cleared),
+                );
             assert_eq!(deletes, want, "{row}: {log:?}");
         }
     }
@@ -448,7 +460,8 @@ mod two_processes {
             login_files(root.path(), b"parent").is_ok(),
             "R1: after release"
         );
-        settled(root.path(), "R1", Some(b"parent"), 2);
+        // The parent's login replaces the child's key: one key remains.
+        settled(root.path(), "R1", Some(b"parent"), 1);
     }
 
     /// R2: a login whose process is killed inside the lock leaves it to the

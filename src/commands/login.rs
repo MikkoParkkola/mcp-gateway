@@ -11,7 +11,7 @@ use std::path::Path;
 use mcp_gateway::cli::login::LoginArgs;
 
 use super::cli_exit::{CliError, CliExit, CliOutcome};
-use crate::cli::credential::Backend;
+use crate::cli::credential::{Backend, PreviousKey};
 
 /// Said when standard input is a terminal.
 pub(crate) const TERMINAL_REFUSAL: &str =
@@ -36,6 +36,16 @@ pub(crate) async fn run_login_with(
 pub(crate) async fn run_login_command(_args: LoginArgs) -> std::process::ExitCode {
     std::process::ExitCode::from(CliExit::LocalFailure.code())
 }
+
+/// What an accepted login prints and exits with.
+pub(crate) fn accepted_outcome(_origin: &str, _key: &str, _previous: PreviousKey) -> CliOutcome {
+    CliError::new(CliExit::LocalFailure, "login is not built yet.", "").outcome(false, &[])
+}
+
+#[cfg(tp2)]
+#[cfg(test)]
+#[path = "login_warning_tests.rs"]
+mod warning_tests;
 
 #[cfg(tp2)]
 #[cfg(test)]

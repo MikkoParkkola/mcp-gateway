@@ -37,16 +37,30 @@ fn a_relogin_leaves_exactly_the_new_entry_on_files() {
 }
 
 /// R1 on the keychain: the vault holds only the new item, and the one delete it
-/// saw was of the old entry.
+/// saw was of the old entry, made while the live profile already named the new
+/// entry (a delete before activation would strand the key after a crash).
 #[test]
 fn a_relogin_leaves_exactly_the_new_entry_on_the_keychain() {
     let root = private_tempdir().unwrap();
     let vault = TestVault::working();
-    let (old, new) = relogin(root.path(), chain(&vault));
-    assert_ne!(old, new, "R1: the entry name is reused");
-    assert_eq!(vault.names(), vec![new], "R1: the vault's items");
+    let old = login_as(root.path(), chain(&vault), NAME, b"key-a").unwrap().entry;
+    let named_at_delete = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (seen, path) = (named_at_delete.clone(), root.path().to_path_buf());
+    vault.on_call(Box::new(move || {
+        let live = read_profile(&path, NAME).unwrap().map(|p| p.entry);
+        seen.lock().unwrap().push(live);
+    }));
+    let (profile, previous) = login(root.path(), chain(&vault), NAME, OTHER, b"key-b", soon()).unwrap();
+    assert_eq!(previous, PreviousKey::Removed);
+    assert_ne!(old, profile.entry, "R1: the entry name is reused");
+    assert_eq!(vault.names(), vec![profile.entry.clone()], "R1: the vault's items");
     let deletes: Vec<String> = vault.log().into_iter().filter(|c| c.starts_with("delete")).collect();
     assert_eq!(deletes, vec![format!("delete {old}")], "R1: deletes");
+    // The hook runs at every exists and delete call; each saw the new entry
+    // live, never the old one, so the delete came after activation.
+    let live = named_at_delete.lock().unwrap().clone();
+    assert!(!live.is_empty(), "R1: the hook never ran");
+    assert!(live.iter().all(|e| e.as_deref() != Some(old.as_str())), "R1: a call saw {live:?}");
 }
 
 /// R10: a first login has no previous key: nothing is deleted, one entry exists.

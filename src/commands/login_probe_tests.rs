@@ -20,18 +20,18 @@ const CANARY: &str = "canary-key-3b9d71e4a2c80f65";
 
 /// A loopback gateway: answers `/ui/api/status` with `status` and `body`, and
 /// records each request's raw `authorization` header and path.
-struct Gw {
-    base: String,
+pub(super) struct Gw {
+    pub(super) base: String,
     seen: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 impl Gw {
-    fn requests(&self) -> Vec<(String, String)> {
+    pub(super) fn requests(&self) -> Vec<(String, String)> {
         self.seen.lock().unwrap().clone()
     }
 }
 
-async fn gateway(status: u16, body: &'static str) -> Gw {
+pub(super) async fn gateway(status: u16, body: &'static str) -> Gw {
     let seen: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
     let log = seen.clone();
     let app = axum::Router::new().fallback(
@@ -79,6 +79,26 @@ fn entries(root: &std::path::Path) -> usize {
     std::fs::read_dir(root.join("credentials")).map_or(0, Iterator::count)
 }
 
+/// The origin planted by [`seed`].
+const OLD_ORIGIN: &str = "https://old.test";
+
+/// A saved login of `old-key` at `OLD_ORIGIN`, so a refused login has
+/// something to damage.
+fn seed(root: &std::path::Path) {
+    crate::commands::cli_exit::saved_login::fixture::files_profile(root, OLD_ORIGIN, b"old-key");
+}
+
+/// The saved login is exactly as [`seed`] left it: its profile, its one key,
+/// no intent (A3: it names what must be there, not only what must not).
+fn seed_untouched(root: &std::path::Path, case: &str) {
+    let profile = read_profile(root, PROFILE).unwrap().unwrap();
+    assert_eq!(profile.origin, OLD_ORIGIN, "{case}: origin");
+    assert_eq!(stored_key(root).as_deref(), Some(&b"old-key"[..]), "{case}: key");
+    assert_eq!(entries(root), 1, "{case}: key files");
+    let intents = std::fs::read_dir(root.join("intents")).map_or(0, Iterator::count);
+    assert_eq!(intents, 0, "{case}: an intent is left");
+}
+
 /// L1 and L11: an accepted key is probed once, with that key, and stored whole
 /// under the profile for the gateway's origin.
 #[tokio::test]
@@ -117,55 +137,107 @@ async fn the_key_is_stored_and_probed_byte_for_byte() {
         let root = private_dir();
         let out = login(&gw.base, input.as_bytes(), root.path()).await;
         assert_eq!(out.exit(), CliExit::Ok, "{case}: {}", out.stderr());
-        let sent = gw.requests().first().map(|r| r.0.clone());
-        assert_eq!(sent, Some(format!("Bearer {key}")), "{case}: probed");
+        // HTTP strips trailing spaces from a header value, so the probe is
+        // compared to the key less trailing spaces; the stored key, which no
+        // header touches, is compared byte for byte (a trim shows there).
+        let want = vec![(format!("Bearer {}", key.trim_end()), "/ui/api/status".to_owned())];
+        assert_eq!(gw.requests(), want, "{case}: the one probe");
         assert_eq!(stored_key(root.path()), Some(key.into_bytes()), "{case}");
     }
 }
 
-/// L7: a rejected key (401, 403) stores nothing and exits 3.
+/// L7: a rejected key (401, 403) stores nothing, exits 3, probes once with the
+/// key, and leaves a saved login as it was. The body is one a 200 would be
+/// accepted on, so the status alone decides.
 #[tokio::test]
 async fn a_rejected_key_stores_nothing() {
     for status in [401, 403] {
-        let gw = gateway(status, r#"{"message":"no"}"#).await;
+        let case = format!("{status}");
+        let gw = gateway(status, SIGNED_IN).await;
         let root = private_dir();
         let out = login(&gw.base, CANARY.as_bytes(), root.path()).await;
-        assert_eq!(out.exit(), CliExit::AuthRefused, "{status}");
-        assert_eq!(gw.requests().len(), 1, "{status}: one probe");
-        assert_eq!(stored_key(root.path()), None, "{status}: profile");
-        assert_eq!(entries(root.path()), 0, "{status}: key files");
-        assert!(!root.path().join("intents").exists() || std::fs::read_dir(root.path().join("intents")).unwrap().count() == 0);
+        assert_eq!(out.exit(), CliExit::AuthRefused, "{case}");
+        let want = vec![(format!("Bearer {CANARY}"), "/ui/api/status".to_owned())];
+        assert_eq!(gw.requests(), want, "{case}: the one probe");
+        assert_eq!(stored_key(root.path()), None, "{case}: profile");
+        assert_eq!(entries(root.path()), 0, "{case}: key files");
+        let seeded = private_dir();
+        seed(seeded.path());
+        let out = login(&gw.base, CANARY.as_bytes(), seeded.path()).await;
+        assert_eq!(out.exit(), CliExit::AuthRefused, "{case}: over a saved login");
+        seed_untouched(seeded.path(), &case);
     }
 }
 
-/// L8: an answer that did not sign the key in stores nothing and exits 8.
+/// A loopback listener that takes each connection and closes it without an
+/// answer: "no answer", on a port nothing else owns.
+async fn silent() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { while let Ok((socket, _)) = listener.accept().await { drop(socket) } });
+    base
+}
+
+/// L8: an answer that did not sign the key in stores nothing and exits 8. Each
+/// non-200 case carries the body a signed-in 200 has, and each 200 breaks one
+/// fact, so the status or the one fact decides; every case is probed exactly
+/// once, and leaves a saved login as it was.
 #[tokio::test]
 async fn an_unchecked_probe_stores_nothing_and_exits_8() {
-    let off = r#"{"auth":{"enabled":false,"signed_in":false}}"#;
+    let off_signed = r#"{"auth":{"enabled":false,"signed_in":true}}"#;
     let unsigned = r#"{"auth":{"enabled":true,"signed_in":false}}"#;
-    let cases: [(&str, u16, &'static str); 4] = [
-        ("auth off", 200, off),
+    let cases: [(&str, u16, &'static str); 5] = [
+        ("auth off, signed_in true", 200, off_signed),
         ("not signed in", 200, unsigned),
         ("no auth facts", 200, "{}"),
-        ("server error", 500, "{}"),
+        ("server error", 500, SIGNED_IN),
+        ("not found", 404, SIGNED_IN),
     ];
+    let want = vec![(format!("Bearer {CANARY}"), "/ui/api/status".to_owned())];
     for (case, status, body) in cases {
         let gw = gateway(status, body).await;
         let root = private_dir();
         let out = login(&gw.base, CANARY.as_bytes(), root.path()).await;
         assert_eq!(out.exit(), CliExit::UncertainOutcome, "{case}");
+        assert_eq!(gw.requests(), want, "{case}: the one probe");
         assert_eq!(stored_key(root.path()), None, "{case}: profile");
         assert_eq!(entries(root.path()), 0, "{case}: key files");
+        let seeded = private_dir();
+        seed(seeded.path());
+        let out = login(&gw.base, CANARY.as_bytes(), seeded.path()).await;
+        assert_eq!(out.exit(), CliExit::UncertainOutcome, "{case}: over a saved login");
+        seed_untouched(seeded.path(), case);
     }
-    // No answer at all: a closed port.
-    let root = private_dir();
-    let out = login("http://127.0.0.1:9", CANARY.as_bytes(), root.path()).await;
+    let base = silent().await;
+    let seeded = private_dir();
+    seed(seeded.path());
+    let out = login(&base, CANARY.as_bytes(), seeded.path()).await;
     assert_eq!(out.exit(), CliExit::UncertainOutcome, "no answer");
-    assert_eq!(entries(root.path()), 0, "no answer: key files");
+    seed_untouched(seeded.path(), "no answer");
+}
+
+/// The text of every file under `root` except the key store's own folder.
+/// Any read error fails the row (nothing is skipped as "absent").
+fn beside_the_keys(root: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                if path.file_name() != Some(std::ffi::OsStr::new("credentials")) {
+                    pending.push(path);
+                }
+            } else {
+                found.push(String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned());
+            }
+        }
+    }
+    found
 }
 
 /// L9 (W1b): the canary is in no printed byte, accepted, rejected or unchecked,
-/// nor in the stored profile's file; a short key shows nothing of itself.
+/// nor in any file beside the key store; a short key shows nothing of itself.
 #[tokio::test]
 async fn the_key_is_in_no_output() {
     for (status, body) in [(200, SIGNED_IN), (401, "{}"), (500, "{}")] {
@@ -180,15 +252,13 @@ async fn the_key_is_in_no_output() {
             assert!(shown.contains("****0f65"), "{status}: no masked key in {shown:?}");
         }
         assert!(!shown.contains(CANARY), "{status}: key in output");
-        let file = std::fs::read(root.path().join("profiles/default.json"));
-        // The profile file exists exactly when the key was accepted, so its
-        // check below is not true of an empty result.
-        assert_eq!(file.is_ok(), status == 200, "{status}: profile file");
-        if let Ok(bytes) = file {
-            let text = String::from_utf8_lossy(&bytes).into_owned();
-            assert!(text.contains(&gw.base), "{status}: profile file {text:?}");
-            assert!(!text.contains(CANARY), "{status}: key in the profile file");
-        }
+        // Every file the login left outside the key store (profile, intent,
+        // lock): the origin is in one exactly when the key was accepted, and
+        // the key is in none.
+        let files = beside_the_keys(root.path());
+        let origin_seen = files.iter().any(|text| text.contains(&gw.base));
+        assert_eq!(origin_seen, status == 200, "{status}: profile file in {files:?}");
+        assert!(files.iter().all(|text| !text.contains(CANARY)), "{status}: key in a file");
     }
     let gw = gateway(200, SIGNED_IN).await;
     let root = private_dir();
@@ -200,14 +270,6 @@ async fn the_key_is_in_no_output() {
     assert!(!shown.contains("t-k8"), "a tail of a short key in output");
 }
 
-/// L10 (W9): the login never consults `MCP_GATEWAY_TOKEN`. A row cannot set a
-/// process variable safely, so this is a source scan of the login file: it
-/// names no selector, no token reader and no environment read. Row L1 proves
-/// the other half: the one probe carries the standard-input key.
-#[test]
-fn the_login_never_reads_the_environment_token() {
-    let text = include_str!("login.rs");
-    for banned in ["TOKEN_ENV", "env_token", "read_token", "std::env", "credential_for"] {
-        assert!(!text.contains(banned), "login.rs names {banned}");
-    }
-}
+// L10 (W9, the environment token never decides the login) is
+// `tests/cli_login_env.rs`: a unit row cannot set a process variable, so the
+// built binary runs with `MCP_GATEWAY_TOKEN` set to another key and then blank.

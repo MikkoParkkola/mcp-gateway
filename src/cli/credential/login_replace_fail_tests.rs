@@ -24,9 +24,15 @@ fn left_behind(root: &std::path::Path, vault: &TestVault) -> (String, String) {
     (old, profile.entry)
 }
 
+/// The vault's item names, sorted, to compare whole sets (A3, A4).
+fn sorted(mut names: Vec<String>) -> Vec<String> {
+    names.sort();
+    names
+}
+
 /// R3: a failed delete after activation still logs in: both entries exist, the
 /// profile names the new one, the intent is kept; the next login deletes the
-/// old one and clears it; so does a logout.
+/// old one and clears it; so does a logout, which leaves no profile.
 #[test]
 fn a_failed_delete_is_kept_and_finished_by_the_next_login_or_logout() {
     for next_is_logout in [false, true] {
@@ -34,7 +40,7 @@ fn a_failed_delete_is_kept_and_finished_by_the_next_login_or_logout() {
         let root = private_tempdir().unwrap();
         let vault = TestVault::working();
         let (old, new) = left_behind(root.path(), &vault);
-        assert_eq!(vault.names().len(), 2, "{row}: both entries");
+        assert_eq!(vault.names(), sorted(vec![old.clone(), new.clone()]), "{row}: both entries");
         let profile = read_profile(root.path(), NAME).unwrap().unwrap();
         assert_eq!(profile.entry, new, "{row}: the profile names the new key");
         assert_eq!(listed(root.path(), "intents"), vec!["p.json"], "{row}: intent kept");
@@ -43,11 +49,14 @@ fn a_failed_delete_is_kept_and_finished_by_the_next_login_or_logout() {
             let got = logout(root.path(), Some(chain(&vault)), NAME, soon());
             assert_eq!(got, Ok(Logged::Removed), "{row}");
             assert!(vault.names().is_empty(), "{row}: {:?}", vault.names());
+            assert_eq!(read_profile(root.path(), NAME), Ok(None), "{row}: the profile is gone");
         } else {
             let got = login(root.path(), chain(&vault), NAME, OTHER, b"key-c", soon());
-            assert!(got.is_ok(), "{row}: {got:?}");
-            assert!(!vault.names().contains(&old), "{row}: the old key is left");
-            assert_eq!(vault.names().len(), 1, "{row}: {:?}", vault.names());
+            let (third, previous) = got.unwrap();
+            assert_eq!(previous, PreviousKey::Removed, "{row}");
+            assert_eq!(vault.names(), vec![third.entry.clone()], "{row}: only the newest key");
+            let live = read_profile(root.path(), NAME).unwrap().unwrap();
+            assert_eq!(live.entry, third.entry, "{row}: the profile names it");
         }
         assert!(listed(root.path(), "intents").is_empty(), "{row}: intent");
     }
@@ -61,7 +70,9 @@ fn a_previous_entry_already_absent_counts_as_deleted() {
     let old = login_as(root.path(), chain(&vault), NAME, b"key-a").unwrap().entry;
     vault.delete(&old).unwrap();
     let got = login(root.path(), chain(&vault), NAME, OTHER, b"key-b", soon());
-    assert_eq!(got.map(|(_, previous)| previous).ok(), Some(PreviousKey::Removed));
+    let (profile, previous) = got.unwrap();
+    assert_eq!(previous, PreviousKey::Removed);
+    assert_eq!(vault.names(), vec![profile.entry.clone()], "R4: the new key only");
     assert!(listed(root.path(), "intents").is_empty(), "R4: intent");
 }
 
@@ -72,31 +83,36 @@ fn only_the_recorded_previous_entry_is_deleted() {
     let vault = TestVault::working();
     assert!(login_as(root.path(), chain(&vault), NAME, b"key-a").is_ok());
     vault.plant("bystander", b"not ours");
-    let got = login(root.path(), chain(&vault), NAME, OTHER, b"key-b", soon());
-    assert!(got.is_ok(), "{got:?}");
-    let names = vault.names();
-    assert!(names.contains(&"bystander".to_owned()), "R5: {names:?}");
-    assert_eq!(names.len(), 2, "R5: the bystander and the new key: {names:?}");
+    let (profile, _) = login(root.path(), chain(&vault), NAME, OTHER, b"key-b", soon()).unwrap();
+    let want = sorted(vec!["bystander".to_owned(), profile.entry]);
+    assert_eq!(vault.names(), want, "R5: the bystander and the new key");
 }
 
-/// R6: with the keychain unavailable the run changes nothing and keeps the
-/// intent; with it back, the cleanup finishes.
+/// R6: with the keychain unavailable the run changes nothing (profile, items
+/// and intent compared whole before and after) and keeps the intent; with the
+/// keychain back, the cleanup finishes.
 #[test]
 fn an_unavailable_keychain_keeps_the_intent_and_deletes_nothing() {
     let root = private_tempdir().unwrap();
     let vault = TestVault::working();
-    let (old, _) = left_behind(root.path(), &vault);
+    left_behind(root.path(), &vault);
+    let state = || {
+        let intent = std::fs::read(root.path().join("intents/p.json")).ok();
+        (read_profile(root.path(), NAME).unwrap(), vault.names(), listed(root.path(), "intents"), intent)
+    };
+    let before = state();
     let got = logout(root.path(), None, NAME, soon());
     let unavailable = matches!(got, Err(CredentialError::Store(StoreError::Unavailable(_))));
     assert!(unavailable, "R6: {got:?}");
-    assert!(vault.names().contains(&old), "R6: the old key was deleted");
-    assert_eq!(listed(root.path(), "intents"), vec!["p.json"], "R6: intent");
+    assert_eq!(state(), before, "R6: the unavailable run changed something");
+    assert_eq!(before.2, vec!["p.json"], "R6: the intent is kept");
     vault.allow_deletes();
     assert_eq!(logout(root.path(), Some(chain(&vault)), NAME, soon()), Ok(Logged::Removed));
     assert!(vault.names().is_empty(), "R6: {:?}", vault.names());
 }
 
-/// R7: a create that timed out never reaches the previous key: no delete of it.
+/// R7: a create that timed out never reaches the previous key: no delete of it,
+/// and the fault was reached (the vault holds the entry the create landed).
 #[test]
 fn a_timed_out_write_leaves_the_previous_key_alone() {
     let root = private_tempdir().unwrap();
@@ -104,9 +120,11 @@ fn a_timed_out_write_leaves_the_previous_key_alone() {
     let old = login_as(root.path(), chain(&vault), NAME, b"key-a").unwrap().entry;
     vault.fail_creates_timed_out();
     let got = login(root.path(), chain(&vault), NAME, OTHER, b"key-b", soon());
-    assert!(got.is_err(), "R7: {got:?}");
+    assert_eq!(got.map(|_| ()), Err(CredentialError::Store(StoreError::TimedOut)), "R7");
+    assert_eq!(vault.names().len(), 2, "R7: the timed-out create landed: {:?}", vault.names());
     let profile = read_profile(root.path(), NAME).unwrap().unwrap();
     assert_eq!((profile.origin.as_str(), profile.entry), (ORIGIN, old.clone()));
+    assert!(vault.names().contains(&old), "R7: the previous key is gone");
     assert!(!vault.log().contains(&format!("delete {old}")), "R7: {:?}", vault.log());
 }
 
@@ -119,7 +137,8 @@ fn a_logout_reconciles_a_stopped_login_first() {
     assert!(login_as(root.path(), chain(&vault), NAME, b"key-a").is_ok());
     {
         let _kill = kill_at(Step::Marked);
-        assert!(login(root.path(), chain(&vault), NAME, OTHER, b"key-b", soon()).is_err());
+        let got = login(root.path(), chain(&vault), NAME, OTHER, b"key-b", soon());
+        assert_eq!(got.map(|_| ()), stopped(Step::Marked), "R9: the stop");
     }
     assert_eq!(vault.names().len(), 2, "R9: both entries before the logout");
     assert_eq!(logout(root.path(), Some(chain(&vault)), NAME, soon()), Ok(Logged::Removed));
