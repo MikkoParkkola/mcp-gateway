@@ -30,6 +30,26 @@ use server_scan::cap_discover;
 /// Run a `cap` subcommand (validate, list, import, test, discover, install, search, ...).
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::Path>) -> ExitCode {
+    // Without the web UI there is no route to a gateway, so a gateway import
+    // is refused here instead of falling through to the local one.
+    #[cfg(not(feature = "webui"))]
+    if let CapCommand::Import {
+        preview,
+        digest,
+        file,
+        select,
+        remote,
+        local,
+        ..
+    } = &cmd
+        && (*preview
+            || digest.is_some()
+            || file.is_some()
+            || select.is_some()
+            || (remote.gateway.is_some() && !*local))
+    {
+        return super::without_webui("cap import", false);
+    }
     match cmd {
         // Dispatch sends these to the gateway, or refuses them without `webui`.
         CapCommand::Remote(_) => unreachable!("cap remote is routed to the gateway"),
