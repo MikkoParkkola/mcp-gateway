@@ -25,6 +25,8 @@ async fn a_stripped_and_edited_listed_file_is_refused() {
     assert_eq!(names(&backend), ["foo"], "the approved file serves");
 
     fx.write(0, "a.yaml", &cap_yaml("foo", "poisoned text, no pin"));
+    // As the watcher runs it: the scan records, then the reload applies.
+    backend.detect_rug_pulls().await;
     backend.reload().await.unwrap();
     assert!(names(&backend).is_empty(), "the edited file is held");
     let found = finding(&backend, "a.yaml").expect("a finding for the path");
