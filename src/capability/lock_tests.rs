@@ -34,6 +34,7 @@ fn a_v1_lock_resolves_entries_by_root_and_relative_path() {
 /// other deviation from the v1 shape.
 #[test]
 fn a_lock_entry_without_a_name_is_unparseable() {
+    assert!(parse(lock_text("/caps", "a.yaml", "a").as_bytes()).is_ok(), "control");
     let no_name = format!("version: 1\nroots:\n  \"/caps\":\n    \"a.yaml\": {{sha256: \"{HEX}\"}}\n");
     assert!(parse(no_name.as_bytes()).is_err(), "no name");
     // The pre-name shape: a bare digest string.
