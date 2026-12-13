@@ -263,3 +263,29 @@ async fn an_alias_root_cannot_route_around_a_listing() {
     backend.reload().await.unwrap();
     assert!(names(&backend).is_empty());
 }
+
+/// V20b: the same through the startup path, one root at a time, the alias
+/// root first: nothing yet loaded names the listed file, so the verdict must
+/// come from the lock, not from the roots that happened to load earlier.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_alias_root_loaded_first_cannot_route_around_a_listing() {
+    let fx = Fx::new(1);
+    let approved = cap_yaml("foo", "approved");
+    fx.write(0, "a.yaml", &approved);
+    fx.lock(&[(0, "a.yaml", &approved, "foo")]);
+    fx.write(0, "a.yaml", &cap_yaml("other", "edited, new name"));
+    let holder = tempfile::TempDir::new().unwrap();
+    let alias = holder.path().join("alias");
+    std::os::unix::fs::symlink(fx.roots[0].path(), &alias).unwrap();
+    let backend = fx.backend();
+    backend
+        .load_from_directory_reporting(alias.to_str().unwrap())
+        .await
+        .unwrap();
+    backend
+        .load_from_directory_reporting(&fx.root(0))
+        .await
+        .unwrap();
+    assert!(names(&backend).is_empty());
+}

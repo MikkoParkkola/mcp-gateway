@@ -43,6 +43,13 @@ impl Lock {
         self.entries.len()
     }
 
+    /// Every entry as `(root, relative path)`, in key order.
+    pub(crate) fn listed(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.entries
+            .keys()
+            .map(|(root, path)| (root.as_str(), path.as_str()))
+    }
+
     /// The relative path of every entry, in key order.
     #[cfg(test)]
     pub(crate) fn paths(&self) -> Vec<String> {
@@ -92,6 +99,18 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Lock, ParseError> {
             if !below_root {
                 return Err(ParseError(format!("{path}: not a path below its root")));
             }
+            // Stored the way the loader looks a file up (`loader::relative_of`):
+            // `/` separators and no `.` or empty step, or the entry never
+            // matches the file it lists.
+            let path = path
+                .replace('\\', "/")
+                .split('/')
+                .filter(|step| !step.is_empty() && *step != ".")
+                .collect::<Vec<_>>()
+                .join("/");
+            if path.is_empty() || path.split('/').any(|step| step == "..") {
+                return Err(ParseError(format!("{path}: not a path below its root")));
+            }
             let hex_ok =
                 entry.sha256.len() == 64 && entry.sha256.bytes().all(|b| b.is_ascii_hexdigit());
             if !hex_ok {
@@ -101,13 +120,16 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Lock, ParseError> {
                 return Err(ParseError(format!("{path}: empty name")));
             }
             let sha256 = entry.sha256.to_ascii_lowercase();
-            entries.insert(
-                (root.clone(), path),
-                Entry {
-                    sha256,
-                    name: entry.name,
-                },
-            );
+            let entry = Entry {
+                sha256,
+                name: entry.name,
+            };
+            if entries
+                .insert((root.clone(), path.clone()), entry)
+                .is_some()
+            {
+                return Err(ParseError(format!("{path}: listed twice")));
+            }
         }
     }
     let names = entries

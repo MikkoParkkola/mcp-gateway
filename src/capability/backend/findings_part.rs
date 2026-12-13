@@ -4,11 +4,12 @@
 //! and summarised in the log.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tracing::{info, warn};
 
 use super::super::loader::LoadedCapability;
+use super::super::lock::Lock;
 use super::super::verify::{Admission, Counts, Finding, Verdict};
 use super::CapabilityBackend;
 
@@ -16,11 +17,11 @@ impl CapabilityBackend {
     /// Refuse the alias routes among `findings` and drop their files from
     /// `files`; how many files were dropped.
     pub(crate) fn drop_alias_routes(
-        others: &[Finding],
+        lock: &Lock,
         findings: &mut [Finding],
         files: &mut Vec<LoadedCapability>,
     ) -> usize {
-        let refused = Self::refuse_aliases(others, findings);
+        let refused = Self::refuse_aliases(lock, findings);
         let before = files.len();
         files.retain(|file| !refused.contains(&file.path));
         before - files.len()
@@ -41,9 +42,10 @@ impl CapabilityBackend {
     /// An unlisted file that is, once links are resolved, a file the lock
     /// lists under another root (a root reached through a link, or nested
     /// roots) is refused as shadowing, so editing a listed file's name cannot
-    /// route it around the hold. `others` are findings of roots loaded
-    /// earlier. The paths refused, so the caller can drop them.
-    fn refuse_aliases(others: &[Finding], findings: &mut [Finding]) -> HashSet<String> {
+    /// route it around the hold. Judged against the lock's own entries, so the
+    /// order the roots load in decides nothing. The paths refused, so the
+    /// caller can drop them.
+    fn refuse_aliases(lock: &Lock, findings: &mut [Finding]) -> HashSet<String> {
         let mut refused = HashSet::new();
         let unlisted = |finding: &Finding| {
             finding.verdict == Verdict::Unapproved && finding.admission == Admission::Admitted
@@ -51,15 +53,14 @@ impl CapabilityBackend {
         if !findings.iter().any(unlisted) {
             return refused;
         }
-        let real = |finding: &Finding| std::fs::canonicalize(&finding.path).ok();
-        let listed: HashSet<PathBuf> = others
-            .iter()
-            .chain(findings.iter())
-            .filter(|finding| matches!(finding.verdict, Verdict::Approved | Verdict::Mismatch))
-            .filter_map(real)
+        let listed: HashSet<PathBuf> = lock
+            .listed()
+            .filter_map(|(root, relative)| {
+                std::fs::canonicalize(Path::new(root).join(relative)).ok()
+            })
             .collect();
         for finding in findings.iter_mut().filter(|finding| unlisted(finding)) {
-            if real(finding).is_some_and(|path| listed.contains(&path)) {
+            if std::fs::canonicalize(&finding.path).is_ok_and(|path| listed.contains(&path)) {
                 finding.verdict = Verdict::Shadowing;
                 finding.admission = Admission::Rejected(
                     "it is a file the lock lists under another root".to_owned(),
