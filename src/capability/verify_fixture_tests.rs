@@ -75,7 +75,8 @@ impl Fx {
         let mut by_root: Vec<(String, String)> = Vec::new();
         for (root, rel, approved, name) in entries {
             let line = format!(
-                "    \"{rel}\": {{sha256: \"{}\", name: {name}}}\n",
+                "    {}: {{sha256: \"{}\", name: {name}}}\n",
+                crate::yaml::double_quoted(rel),
                 crate::hashing::sha256_hex(approved)
             );
             match by_root.iter_mut().find(|(seen, _)| seen == root) {
@@ -85,7 +86,7 @@ impl Fx {
         }
         let mut text = String::from("version: 1\nroots:\n");
         for (root, lines) in by_root {
-            let _ = writeln!(text, "  \"{root}\":");
+            let _ = writeln!(text, "  {}:", crate::yaml::double_quoted(&root));
             text.push_str(&lines);
         }
         std::fs::write(self.cfg.path().join("capabilities.lock"), text).unwrap();

@@ -121,8 +121,8 @@ async fn a_listed_file_edited_while_down_is_recorded_before_readiness() {
     std::fs::write(&config, "server:\n  port: 1\n").expect("VOID: the config");
     let approved = "name: listed_tool\ndescription: As approved\nproviders:\n  primary:\n    service: rest\n    config:\n      base_url: https://example.com\n      path: /v1\n";
     let lock = format!(
-        "version: 1\nroots:\n  '{}':\n    \"listed.yaml\": {{sha256: \"{}\", name: listed_tool}}\n",
-        root.path().display(),
+        "version: 1\nroots:\n  {}:\n    \"listed.yaml\": {{sha256: \"{}\", name: listed_tool}}\n",
+        crate::yaml::double_quoted(&root.path().display().to_string()),
         crate::hashing::sha256_hex(approved.as_bytes())
     );
     std::fs::write(config_dir.path().join("capabilities.lock"), lock).expect("VOID: the lock");
