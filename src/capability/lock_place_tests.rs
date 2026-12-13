@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-use super::lock_place::{Observed, Unreadable, lock_path, observe};
 #[cfg(unix)]
 use super::lock_place::Misplaced;
+use super::lock_place::{Observed, Unreadable, lock_path, observe};
 
 pub(super) const HEX: &str = "3f1c0a9be1d2c3b4a5968778695a4b3c2d1e0f9a8b7c6d5e4f30211203948576";
 
