@@ -222,6 +222,17 @@ fn a_recorded_path_splits_at_its_configured_root() {
         Some(("/caps-other/", "x.yaml"))
     );
     assert_eq!(super::split_root(&roots, "/elsewhere/x.yaml"), None);
+    // Nested roots: the innermost wins, whatever the configured order, so the
+    // re-read is never looser than the walk that found the file.
+    let nested = vec!["/caps".to_string(), "/caps/team".to_string()];
+    assert_eq!(
+        super::split_root(&nested, "/caps/team/x.yaml"),
+        Some(("/caps/team", "x.yaml"))
+    );
+    assert_eq!(
+        super::split_root(&nested, "/caps/other/x.yaml"),
+        Some(("/caps", "other/x.yaml"))
+    );
 }
 
 /// MIK-11350.READ.1 (T24, Windows): a junction inside a root is refused, even

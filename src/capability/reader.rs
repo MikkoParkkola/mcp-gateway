@@ -183,14 +183,21 @@ pub(crate) fn read_in(root: &Path, relative: &Path, bounds: &Bounds) -> Result<V
 }
 
 /// `file`, a path the walk produced under one of `roots` (each as configured),
-/// as that root and the path below it. `None` when no root contains it.
+/// as the MOST SPECIFIC root that contains it and the path below that root.
+/// With nested roots the innermost one wins, so a re-read is never confined
+/// more loosely than the walk that produced the record (it can only be
+/// stricter, which fails closed). `None` when no root contains it.
 pub(crate) fn split_root<'a>(roots: &'a [String], file: &'a str) -> Option<(&'a str, &'a str)> {
-    roots.iter().find_map(|root| {
-        let trimmed = root.trim_end_matches(std::path::is_separator);
-        let rest = file.strip_prefix(trimmed)?;
-        let rest = rest.strip_prefix(std::path::is_separator)?;
-        Some((root.as_str(), rest))
-    })
+    roots
+        .iter()
+        .filter_map(|root| {
+            let trimmed = root.trim_end_matches(std::path::is_separator);
+            let rest = file.strip_prefix(trimmed)?;
+            let rest = rest.strip_prefix(std::path::is_separator)?;
+            Some((trimmed.len(), root.as_str(), rest))
+        })
+        .max_by_key(|(len, _, _)| *len)
+        .map(|(_, root, rest)| (root, rest))
 }
 
 #[cfg(tp1)]
