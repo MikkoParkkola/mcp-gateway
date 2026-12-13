@@ -194,21 +194,18 @@ impl CapabilityBackend {
             }
         }
 
-        // The same admission gate the initial load applies.
-        if lock.is_some() {
-            total -= Self::drop_alias_routes(&[], &mut findings, &mut loaded_files);
-        }
+        // The same admission gate the initial load applies. With no lock there
+        // are no findings, and the two steps around it do nothing.
+        total -= Self::drop_alias_routes(&[], &mut findings, &mut loaded_files);
         let Admission {
             admitted,
             trusted,
             refused,
             refused_logs,
         } = self.admit_reloaded(loaded_files, &mut total);
-        if lock.is_some() {
-            let served: std::collections::HashSet<&str> =
-                trusted.iter().map(|(path, _)| path.as_str()).collect();
-            self.settle_and_store(None, &mut findings, &served);
-        }
+        let served: std::collections::HashSet<&str> =
+            trusted.iter().map(|(path, _)| path.as_str()).collect();
+        self.settle_and_store(None, &mut findings, &served);
 
         // Atomic swap: rebuild index and tool cache in one write lock, then
         // bump the shared policy epoch while that lock is still held.
@@ -270,9 +267,7 @@ impl CapabilityBackend {
         self.catalogue_changed();
         self.note_admitted(trusted, !partial);
         drop(operation);
-        if lock.is_some() {
-            self.log_summary(&findings);
-        }
+        self.log_summary(&findings);
 
         self.warn_shadowed(&shadowed);
         if dirs.is_empty() {

@@ -95,8 +95,11 @@ impl CapabilityBackend {
 
     /// One line for the load: INFO when every file is approved and admitted,
     /// WARN otherwise, plus a line for each file that was refused or held.
-    /// Called with no guard held.
+    /// Called with no guard held. Nothing is logged for no findings (no lock).
     pub(crate) fn log_summary(&self, findings: &[Finding]) {
+        if findings.is_empty() {
+            return;
+        }
         let counts = Counts::of(findings);
         for finding in findings {
             if let Admission::Rejected(why) = &finding.admission {
