@@ -18,7 +18,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 use crate::win_acl::{Relative, list_dir, open_in};
 
-use super::{Bound, Bounds, ReadFile, Unread, Walk, Why, capability_name};
+use super::{Bound, Bounds, Located, ReadFile, Unread, Walk, Why, capability_name};
 
 fn failed(error: &std::io::Error) -> Why {
     Why::Failed(error.kind())
@@ -29,8 +29,22 @@ pub(super) fn read_one(path: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
     read_held(file, bounds.file_bytes)
 }
 
-#[cfg(any(feature = "webui", test))]
+#[cfg(any(feature = "webui", all(test, unix)))]
 pub(super) fn read_in(root: &Path, relative: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
+    #[cfg(test)]
+    return read_located(root, relative, bounds, None).map(|located| located.bytes);
+    #[cfg(not(test))]
+    read_located(root, relative, bounds).map(|located| located.bytes)
+}
+
+/// No link is followed here, so the trail is the path asked for and there is
+/// no file id; the step hook is never called.
+pub(super) fn read_located(
+    root: &Path,
+    relative: &Path,
+    bounds: &Bounds,
+    #[cfg(test)] _hook: Option<&dyn Fn(usize)>,
+) -> Result<Located, Why> {
     let mut ctx = Ctx::new(bounds);
     let mut dir = open_root(root).map_err(|e| failed(&e))?;
     let parts: Vec<_> = relative.components().collect();
@@ -53,7 +67,12 @@ pub(super) fn read_in(root: &Path, relative: &Path, bounds: &Bounds) -> Result<V
         .to_str()
         .ok_or(Why::Failed(std::io::ErrorKind::InvalidData))?;
     let file = open_in(&dir, name, Relative::ReadFile).map_err(|e| failed(&e))?;
-    read_held(file, bounds.file_bytes)
+    let bytes = read_held(file, bounds.file_bytes)?;
+    Ok(Located {
+        bytes,
+        id: None,
+        trail: vec![relative.to_path_buf()],
+    })
 }
 
 /// Hold `root`. The root is the operator's own path: it alone is opened

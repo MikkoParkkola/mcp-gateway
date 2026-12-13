@@ -63,10 +63,12 @@ impl Gateway {
                     .with_account_strategies(account_strategies)
                     .with_stop_deadline(self.backends.stop_deadline()),
             );
-            let cap_backend = Arc::new(
-                CapabilityBackend::new(&self.config.capabilities.name, executor)
-                    .with_revision_key(meta_mcp.record_key().config_revision_key()),
-            );
+            let mut cap_backend = CapabilityBackend::new(&self.config.capabilities.name, executor)
+                .with_revision_key(meta_mcp.record_key().config_revision_key());
+            if let Some(path) = self.config_path.as_ref().or(self.watched_config.as_ref()) {
+                cap_backend = cap_backend.with_config_path(path.clone());
+            }
+            let cap_backend = Arc::new(cap_backend);
             // Live config already exists. Attach before the first load so the
             // scan's publish delivers into it instead of parking.
             cap_backend.attach_revision(Arc::clone(live_config));

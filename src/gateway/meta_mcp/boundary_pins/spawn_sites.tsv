@@ -7,6 +7,7 @@ src/backend/package_cache.rs	discard_tombstone	spawn-blocking	1	no-refusal-insid
 src/backend/package_cache.rs	retire_cache_dir	spawn-blocking	1	no-refusal-inside	renames a package cache dir to a tombstone on the blocking pool; Retired outcome returned to the awaiting caller
 src/backend/package_cache.rs	sweep_tombstones_once	spawn-blocking	1	no-refusal-inside	once-per-root sweep deleting leftover package cache tombstones
 src/backend/restart.rs	close_after_last_owner	spawn	1	no-refusal-inside	polls until the old transport's last owner drops, then closes it
+src/capability/backend/lock_part.rs	read_lock_once	spawn-blocking	1	no-refusal-inside	reads the capability lock beside the config file on the blocking pool; an unreadable or misplaced lock is an observed state, never an error to a caller
 src/capability/backend_listing.rs	spawn_listing_watch	spawn	1	outside-calls	background watch that re-lists capabilities when a listing expiry passes
 src/capability/backend_rug_pull.rs	detect_rug_pulls_in_dir	spawn-blocking	1	no-refusal-inside	confined, bounded walk of one capability directory for the rug-pull scan; the walk refuses nothing a caller sees, it only skips files
 src/capability/executor/cli_run.rs	run	spawn	1	no-refusal-inside	writes the CLI tool's stdin bytes to the child and closes it

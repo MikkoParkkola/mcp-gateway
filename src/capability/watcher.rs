@@ -174,8 +174,9 @@ impl LoopState {
     /// Start the one fingerprint walk on the blocking pool.
     fn start_walk(&mut self, backend: &CapabilityBackend) {
         let dirs = backend.watched_directories();
+        let lock = backend.lock_inputs();
         let walk = self.walk.unwrap_or(fingerprint::fingerprint);
-        let handle = tokio::task::spawn_blocking(move || walk(&dirs));
+        let handle = tokio::task::spawn_blocking(move || fingerprint::with_lock(&dirs, lock, walk));
         self.fingerprint_walk = Some((handle, Instant::now()));
         self.fingerprint_state.stalled_warned = false;
     }
@@ -259,8 +260,10 @@ impl CapabilityWatcher {
         }
         let directories = backend.watched_directories();
         debug!(directories = ?directories, "Starting capability watcher");
+        // The lock's directory is watched beside the roots.
+        let lock_dir = backend.lock_dir();
 
-        if directories.is_empty() {
+        if directories.is_empty() && lock_dir.is_none() {
             info!("No capability directories to watch");
             return Ok(Self {
                 _watcher: Mutex::new(None),
@@ -271,7 +274,7 @@ impl CapabilityWatcher {
         let (event_tx, event_rx) = mpsc::channel(100);
 
         // Create watcher
-        let watcher = Self::create_watcher(event_tx, &directories)?;
+        let watcher = Self::create_watcher(event_tx, &directories, lock_dir.as_deref())?;
         debug!("File watcher created successfully");
 
         // Spawn debounced reload task
@@ -287,21 +290,24 @@ impl CapabilityWatcher {
     fn create_watcher(
         event_tx: mpsc::Sender<()>,
         directories: &[String],
+        lock_dir: Option<&Path>,
     ) -> Result<RecommendedWatcher> {
         // Warns once when the reload task is gone: after that every event
         // would warn the same thing.
         let reload_task_gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let lock_dir_owned = lock_dir.map(Path::to_path_buf);
+        let roots_owned = directories.to_vec();
         let mut watcher = RecommendedWatcher::new(
             move |result: std::result::Result<Event, notify::Error>| {
                 match result {
                     Ok(event) => {
-                        // Only react to relevant events on YAML files
+                        // Only react to relevant events on YAML files, or on
+                        // the lock and a projection's generation links.
                         let is_relevant = matches!(
                             event.kind,
                             EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
                         ) && event.paths.iter().any(|p| {
-                            p.extension()
-                                .is_some_and(|ext| ext == "yaml" || ext == "yml")
+                            fingerprint::relevant(lock_dir_owned.as_deref(), &roots_owned, p)
                         });
 
                         if is_relevant {
@@ -329,6 +335,11 @@ impl CapabilityWatcher {
         .map_err(|e| crate::Error::ConfigWatcher(format!("Failed to create file watcher: {e}")))?;
 
         // Watch all directories
+        if let Some(dir) = lock_dir
+            && let Err(e) = watcher.watch(dir, RecursiveMode::NonRecursive)
+        {
+            warn!(directory = %dir.display(), error = %e, "Failed to watch the capability lock's directory");
+        }
         for dir in directories {
             let path = Path::new(dir);
             if path.exists() {
@@ -774,6 +785,11 @@ impl CapabilityWatcher {
         (handle, inflight)
     }
 }
+
+#[cfg(tp1)]
+#[cfg(test)]
+#[path = "watcher_lock_tests.rs"]
+mod lock_tests;
 
 #[cfg(tp1)]
 #[cfg(test)]

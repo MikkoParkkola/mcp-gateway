@@ -1,0 +1,93 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The capability lock as the backend holds it: the config path it derives
+//! from, and the lock state a reload refreshes.
+
+use std::path::PathBuf;
+
+use super::super::lock_place::{Observed, Unreadable, observe};
+use super::{super::lock_state::LockMode, CapabilityBackend};
+
+impl CapabilityBackend {
+    /// The config file this gateway was started with: the lock sits beside it.
+    #[must_use]
+    pub(crate) fn with_config_path(mut self, path: PathBuf) -> Self {
+        self.config_path = Some(path);
+        self
+    }
+
+    /// What loads judge files against right now.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the verifier reads the mode; it is the next change"
+        )
+    )]
+    pub(crate) fn lock_mode(&self) -> LockMode {
+        self.lock.read().mode()
+    }
+
+    /// What the disk held at the last refresh.
+    #[cfg(test)]
+    pub(crate) fn lock_observed(&self) -> Observed {
+        self.lock.read().observed().clone()
+    }
+
+    /// Re-read the lock from disk into the lock state. Never writes it.
+    pub(crate) async fn refresh_lock(&self) {
+        // Logged only after the refresh guard is released.
+        if let Some(observed) = self.read_lock_once().await {
+            self.log_lock(&observed);
+        }
+    }
+
+    /// The read and the state write, one refresh at a time: a later read
+    /// always lands last. The observation, when it differs from the last.
+    async fn read_lock_once(&self) -> Option<Observed> {
+        let (config, roots) = self.lock_inputs()?;
+        let _one_at_a_time = self.lock_refresh.lock().await;
+        let observed = tokio::task::spawn_blocking(move || observe(&config, &roots))
+            .await
+            .unwrap_or(Observed::Unreadable(Unreadable::Io(
+                std::io::ErrorKind::Other,
+            )));
+        let changed = self.lock.read().observed() != &observed;
+        self.lock.write().refresh(observed.clone());
+        changed.then_some(observed)
+    }
+
+    fn log_lock(&self, observed: &Observed) {
+        match observed {
+            Observed::Present(lock) => {
+                tracing::info!(backend = %self.name, entries = lock.len(), "capability lock loaded");
+            }
+            Observed::Missing => {
+                tracing::warn!(backend = %self.name, "no capability lock beside the config file");
+            }
+            Observed::Unreadable(why) => {
+                tracing::error!(backend = %self.name, why = ?why, "capability lock unreadable");
+            }
+            Observed::Misplaced(why) => {
+                tracing::error!(backend = %self.name, why = ?why, "capability lock misplaced; ignored");
+            }
+        }
+    }
+
+    /// The directory holding the config file, and so the lock. `None` when
+    /// the backend was given no config path.
+    pub(crate) fn lock_dir(&self) -> Option<PathBuf> {
+        let config = self.config_path.as_deref()?;
+        match config.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => Some(parent.to_path_buf()),
+            _ => Some(PathBuf::from(".")),
+        }
+    }
+
+    /// What reading the lock needs: the config path and the capability roots
+    /// as configured. `None` when the backend was given no config path.
+    pub(crate) fn lock_inputs(&self) -> Option<(PathBuf, Vec<String>)> {
+        let config = self.config_path.clone()?;
+        Some((config, self.directories.read().clone()))
+    }
+}
