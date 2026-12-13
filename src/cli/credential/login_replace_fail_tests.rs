@@ -6,7 +6,7 @@
 //! records and never calls an absent entry a failure.
 
 use super::login::{PreviousKey, Step, login};
-use super::login_tests::{NAME, ORIGIN, chain, kill_at, listed, login_as, soon};
+use super::login_tests::{NAME, ORIGIN, chain, kill_at, listed, login_as, soon, stopped};
 use super::logout::{Logged, logout};
 use super::test_vault::{TestVault, private_tempdir};
 use super::{CredentialError, read_profile};
