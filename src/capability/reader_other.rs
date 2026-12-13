@@ -29,7 +29,7 @@ pub(super) fn read_one(path: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
     read_held(file, bounds.file_bytes)
 }
 
-#[cfg_attr(not(feature = "webui"), allow(dead_code))]
+#[cfg(any(feature = "webui", test))]
 pub(super) fn read_in(root: &Path, relative: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
     let mut ctx = Ctx::new(bounds);
     let mut dir = open_root(root).map_err(|e| failed(&e))?;

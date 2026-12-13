@@ -30,7 +30,7 @@ pub(super) fn read_one(path: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
     read_held(fd, bounds.file_bytes)
 }
 
-#[cfg_attr(not(feature = "webui"), allow(dead_code))]
+#[cfg(any(feature = "webui", test))]
 pub(super) fn read_in(root: &Path, relative: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
     let mut ctx = Ctx::open(root, bounds).map_err(failed)?;
     let parts = ctx.join(&[], relative.as_os_str().as_bytes())?;

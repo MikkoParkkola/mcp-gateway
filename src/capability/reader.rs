@@ -178,7 +178,7 @@ pub(crate) fn read_one(path: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
 /// Read `relative` under `root` with the walk's confinement: each step is
 /// resolved from the root, and a link out of it is not followed. For a file
 /// re-read after a walk found it (a recorded pin mismatch).
-#[cfg_attr(not(feature = "webui"), allow(dead_code))]
+#[cfg(any(feature = "webui", test))]
 pub(crate) fn read_in(root: &Path, relative: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
     sys::read_in(root, relative, bounds)
 }
@@ -188,7 +188,7 @@ pub(crate) fn read_in(root: &Path, relative: &Path, bounds: &Bounds) -> Result<V
 /// With nested roots the innermost one wins, so a re-read is never confined
 /// more loosely than the walk that produced the record (it can only be
 /// stricter, which fails closed). `None` when no root contains it.
-#[cfg_attr(not(feature = "webui"), allow(dead_code))]
+#[cfg(any(feature = "webui", test))]
 pub(crate) fn split_root<'a>(roots: &'a [String], file: &'a str) -> Option<(&'a str, &'a str)> {
     roots
         .iter()
