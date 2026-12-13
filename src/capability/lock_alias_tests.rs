@@ -142,6 +142,22 @@ fn a_config_named_like_the_lock_is_misplaced() {
     );
 }
 
+/// T39b, Windows: with no file identity there, the name is the only alias
+/// guard. A config reached through a `.` step and in another case is still the
+/// lock.
+#[cfg(windows)]
+#[test]
+fn a_config_reached_by_another_spelling_is_the_lock() {
+    let dir = TempDir::new().unwrap();
+    let real = dir.path().join("capabilities.lock");
+    std::fs::write(&real, lock_text("a.yaml", "a")).unwrap();
+    let spelled = dir.path().join(".").join("CAPABILITIES.LOCK");
+    assert_eq!(
+        observe(&spelled, &[]),
+        Observed::Misplaced(Misplaced::AliasesConfig)
+    );
+}
+
 /// T49 (LOCK.2): `..data` moves once the walk has resolved a step or two of
 /// the old generation, which is then removed. The walk starts over and reads
 /// the new, valid lock; the swap alone never makes the lock Missing.

@@ -46,7 +46,7 @@ fn a_plain_lock_beside_the_config_is_present() {
     assert_eq!(present_paths(&observe(&config, &[])), ["a.yaml"]);
 }
 
-/// T22 (LOCK.2): a ConfigMap projection (the lock links to `..data/...`, which
+/// T22 (LOCK.2): a `ConfigMap` projection (the lock links to `..data/...`, which
 /// links to a `..2026_a` generation) is enforced.
 #[cfg(unix)]
 #[test]
