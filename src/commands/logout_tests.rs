@@ -3,7 +3,9 @@
 //! `logout` rows: no request, the named sentences, no key in the output, and
 //! no flags.
 
-use super::{KEY_STILL_ON_GATEWAY, NO_STORED_PROFILE, ONLY_STORED_PROFILE, logout_lines};
+use super::{
+    KEY_STILL_ON_GATEWAY, NO_STORED_PROFILE, ONLY_STORED_PROFILE, env_token_selected, logout_lines,
+};
 use crate::cli::{Cli, Command};
 use crate::commands::cli_exit::saved_login::fixture::{files_profile, private_dir};
 
@@ -51,6 +53,15 @@ fn logout_notes_an_environment_token() {
         assert_eq!(count, noted, "C3 env {env}: {lines:?}");
         assert!(lines.contains(&KEY_STILL_ON_GATEWAY), "C3 env {env}");
     }
+}
+
+/// C3b: a set, non-blank token is selected; unset or blank is not.
+#[test]
+fn only_a_non_blank_token_counts_as_selected() {
+    assert!(env_token_selected(Some("k")), "C3b: set");
+    assert!(!env_token_selected(Some("")), "C3b: empty");
+    assert!(!env_token_selected(Some("  \t")), "C3b: blank");
+    assert!(!env_token_selected(None), "C3b: unset");
 }
 
 /// C4: the stored key is in no printed line.

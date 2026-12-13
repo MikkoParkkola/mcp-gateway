@@ -8,11 +8,14 @@ use std::time::{Duration, Instant};
 
 use super::login::Step;
 use super::login_tests::{
-    NAME, ORIGIN, chain, kill_at, listed, login_as, login_files, settled, soon, stopped,
+    NAME, ORIGIN, at_step, chain, kill_at, listed, login_as, login_files, settled, soon, stopped,
 };
 use super::logout::{Logged, logout};
 use super::test_vault::{TestVault, private_tempdir};
-use super::{Backend, CredentialError, Profile, files, read_profile, write_profile};
+use super::{
+    Backend, CredentialError, Profile, files, read_profile, read_secret, write_profile,
+    write_secret,
+};
 use crate::fs_lock::ExclusiveFileLock;
 use crate::secret_store::{StoreError, StoreKind};
 
@@ -136,6 +139,43 @@ fn logout_without_a_profile_changes_nothing() {
     for sub in ["credentials", "profiles", "intents"] {
         assert!(listed(root.path(), sub).is_empty(), "L7: {sub}");
     }
+    assert!(listed(root.path(), "locks").is_empty(), "L7: no lock made");
+}
+
+/// L6, keychain: a first keychain login stopped after its mark, then a
+/// logout: the proven entry and the intent both go.
+#[test]
+fn logout_reconciles_a_leftover_keychain_login() {
+    let root = private_tempdir().unwrap();
+    let vault = TestVault::working();
+    {
+        let _kill = kill_at(Step::Marked);
+        assert!(login_as(root.path(), chain(&vault), NAME, b"k").is_err());
+    }
+    assert_eq!(vault.names().len(), 1, "L6 keychain: setup");
+    let got = out(root.path(), Some(chain(&vault)));
+    assert_eq!(got, Ok(Logged::NoProfile), "L6 keychain");
+    assert!(vault.names().is_empty(), "L6 keychain: entry");
+    assert!(listed(root.path(), "intents").is_empty(), "L6 keychain: intent");
+}
+
+/// L8b: the profile's lock is still held between the two deletes.
+#[test]
+fn the_lock_is_held_between_the_two_deletes() {
+    let root = private_tempdir().unwrap();
+    login_files(root.path(), b"k").unwrap();
+    let (path, _pin) = files::lock_path(root.path(), NAME).unwrap();
+    let free = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = free.clone();
+    let _hook = at_step(move |step| {
+        if step == Step::EntryDeleted {
+            let got = ExclusiveFileLock::try_acquire(&path);
+            seen.store(got.is_ok(), std::sync::atomic::Ordering::SeqCst);
+        }
+        false
+    });
+    assert_eq!(out(root.path(), None), Ok(Logged::Removed), "L8b");
+    assert!(!free.load(std::sync::atomic::Ordering::SeqCst), "L8b: lock free");
 }
 
 /// L8: two logouts racing one profile: one removes it, the other finds none.
@@ -217,13 +257,17 @@ fn an_intent_for_another_store_stops_the_logout() {
     }
     let planted = Profile {
         origin: ORIGIN.to_owned(),
-        entry: "p.x".to_owned(),
+        entry: "p.real".to_owned(),
         backend: StoreKind::Files,
     };
+    let files = Backend::Files { root: root.path() };
+    write_secret(files, "p.real", b"live").unwrap();
     write_profile(root.path(), NAME, &planted).unwrap();
     let got = out(root.path(), Some(chain(&vault)));
     let refused = CredentialError::Refused("the login intent names another store");
     assert_eq!(got, Err(refused), "L12");
     assert!(read_profile(root.path(), NAME).unwrap().is_some(), "L12");
     assert_eq!(vault.names().len(), 1, "L12: key kept");
+    let live = read_secret(files, "p.real").unwrap();
+    assert_eq!(live.expose_bytes(), b"live", "L12: the live key");
 }

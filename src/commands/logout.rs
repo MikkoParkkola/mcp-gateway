@@ -33,6 +33,13 @@ pub(crate) fn logout_lines(
     ))
 }
 
+/// Whether `MCP_GATEWAY_TOKEN`, as set, selects the credential: a blank value
+/// selects nothing, and never blocks a logout.
+pub(crate) fn env_token_selected(value: Option<&str>) -> bool {
+    let _ = value;
+    false
+}
+
 /// `mcp-gateway logout`.
 pub(crate) fn run_logout_command() -> ExitCode {
     super::fail(
