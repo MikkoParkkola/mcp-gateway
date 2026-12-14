@@ -18,9 +18,17 @@ dir=${APT_SOURCES_DIR:-/etc/apt/sources.list.d}
 removed=0
 for f in "$dir"/*; do
   [ -f "$f" ] || continue
-  if grep -qF 'packages.microsoft.com' "$f"; then
+  # grep: 0 a match, 1 none, 2 a read error; the error must not read as "no match" and leave the source in place.
+  # Read as root, like the removal: a source file may be root-only.
+  rc=0
+  ${APT_SUDO-sudo} grep -qF -- 'packages.microsoft.com' "$f" || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    echo "apt: cannot read $f" >&2
+    exit 1
+  fi
+  if [ "$rc" -eq 0 ]; then
     echo "apt: removing $f (it names packages.microsoft.com)"
-    ${APT_SUDO-sudo} rm -f "$f"
+    ${APT_SUDO-sudo} rm -f -- "$f"
     removed=$((removed + 1))
   fi
 done
