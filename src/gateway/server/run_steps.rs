@@ -299,7 +299,7 @@ impl Gateway {
                     Arc::new(email_key),
                     ReservedClients::from_accounts(self.config.accounts.as_ref()),
                 )
-                    .with_issuance_log(Arc::clone(audit_log)),
+                .with_issuance_log(Arc::clone(audit_log)),
             );
 
             spawn_reaper(

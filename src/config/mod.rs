@@ -8,13 +8,13 @@
 
 pub(crate) mod account_bindings;
 mod account_refs;
-mod client_separation;
 mod applied_inputs;
 pub(crate) mod backend_add;
 mod backend_config;
 mod backend_debug;
 mod backend_ownership;
 mod backend_transport;
+mod client_separation;
 mod config_file;
 pub(crate) mod configured_secrets;
 mod env_overlay;
