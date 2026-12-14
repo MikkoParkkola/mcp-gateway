@@ -325,12 +325,14 @@ impl World {
             crate::config::KeyServerConfig::default(),
             crate::key_server::email_hash::EmailHashKey::for_test(),
         ));
-        Self::start_on(
+        // Boxed: the fixture's future is just under clippy's large-future limit,
+        // and every row that awaits `start_with` carries it by value.
+        Box::pin(Self::start_on(
             key_server,
             None,
             configure,
             super::audience_access::McpAccess::Authenticated,
-        )
+        ))
         .await
     }
 
