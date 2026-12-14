@@ -140,14 +140,17 @@ fn test_rate_limiting() {
     let resolved = ResolvedAuthConfig::from_config(&auth_config);
 
     // First requests should succeed (within limit)
-    assert!(resolved.check_rate_limit("Rate Limited"));
-    assert!(resolved.check_rate_limit("Rate Limited"));
+    let limited = resolved.validate_token("rate-limited-key").unwrap();
+    assert!(resolved.check_rate_limit(&limited));
+    assert!(resolved.check_rate_limit(&limited));
 
     // Third request should be rate limited
-    assert!(!resolved.check_rate_limit("Rate Limited"));
+    assert!(!resolved.check_rate_limit(&limited));
 
-    // Unknown client should not be rate limited
-    assert!(resolved.check_rate_limit("Unknown Client"));
+    // A client with no limiter should not be rate limited
+    let mut unknown = limited.clone();
+    unknown.principal = "unknown".to_string();
+    assert!(resolved.check_rate_limit(&unknown));
 }
 
 #[test]
@@ -336,20 +339,19 @@ fn test_client_circuit_breaker_is_per_client() {
 
     let resolved = ResolvedAuthConfig::from_config(&auth_config);
 
-    assert!(resolved.check_client_circuit_breaker("client-a"));
-    resolved.record_client_failure("client-a");
+    let a = resolved.validate_token("client-a-key").unwrap();
+    let b = resolved.validate_token("client-b-key").unwrap();
+    assert!(resolved.check_client_circuit_breaker(&a));
+    resolved.record_client_failure(&a);
     assert_eq!(
-        resolved.client_circuit_state("client-a"),
+        resolved.client_circuit_state(&a),
         Some(CircuitState::Closed)
     );
-    resolved.record_client_failure("client-a");
+    resolved.record_client_failure(&a);
 
-    assert_eq!(
-        resolved.client_circuit_state("client-a"),
-        Some(CircuitState::Open)
-    );
-    assert!(!resolved.check_client_circuit_breaker("client-a"));
-    assert!(resolved.check_client_circuit_breaker("client-b"));
+    assert_eq!(resolved.client_circuit_state(&a), Some(CircuitState::Open));
+    assert!(!resolved.check_client_circuit_breaker(&a));
+    assert!(resolved.check_client_circuit_breaker(&b));
 }
 
 #[test]
@@ -378,22 +380,23 @@ fn test_client_circuit_breaker_recovers_after_successful_probe() {
 
     let resolved = ResolvedAuthConfig::from_config(&auth_config);
 
-    resolved.record_client_failure("recovering-client");
+    let client = resolved.validate_token("client-key").unwrap();
+    resolved.record_client_failure(&client);
     assert_eq!(
-        resolved.client_circuit_state("recovering-client"),
+        resolved.client_circuit_state(&client),
         Some(CircuitState::Open)
     );
     std::thread::sleep(Duration::from_millis(2));
-    assert!(resolved.check_client_circuit_breaker("recovering-client"));
+    assert!(resolved.check_client_circuit_breaker(&client));
     assert_eq!(
-        resolved.client_circuit_state("recovering-client"),
+        resolved.client_circuit_state(&client),
         Some(CircuitState::HalfOpen)
     );
 
-    resolved.record_client_success("recovering-client");
+    resolved.record_client_success(&client);
 
     assert_eq!(
-        resolved.client_circuit_state("recovering-client"),
+        resolved.client_circuit_state(&client),
         Some(CircuitState::Closed)
     );
 }
