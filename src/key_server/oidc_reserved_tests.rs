@@ -5,9 +5,9 @@
 
 use serde_json::{Value, json};
 
-use super::oidc_test_harness::{AUD, Harness, ISS_A, config_yaml};
 use super::{OidcError, OidcVerifier};
 use crate::config::KeyServerOidcConfig;
+use crate::key_server::oidc_test_harness::{AUD, Harness, ISS_A, config_yaml};
 use crate::key_server::TokenAgeCap;
 use crate::personal_accounts::reserved_clients::ReservedClients;
 
@@ -33,7 +33,11 @@ async fn run_aged(
 }
 
 fn refused(result: &Result<(), OidcError>) -> bool {
-    matches!(result, Err(OidcError::InvalidAudience))
+    matches!(
+        result,
+        Err(OidcError::JwtError(e))
+            if matches!(e.kind(), jsonwebtoken::errors::ErrorKind::InvalidAudience)
+    )
 }
 
 /// The streaming Access site re-verifies a held assertion with `ExpOnly`.
