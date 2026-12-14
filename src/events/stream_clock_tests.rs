@@ -39,6 +39,22 @@ async fn clock_unreadable_skips_the_tap_read_and_keeps_the_stream() {
     assert_eq!(method(&reader.frame().await), EVENT);
 }
 
+// A clock that stays unreadable longer than the write deadline (three
+// heartbeat intervals) is no fault of a reader that is taking everything:
+// its stream stays open, and the heartbeat resumes when the clock reads.
+#[tokio::test(start_paused = true)]
+async fn clock_unreadable_past_the_write_deadline_keeps_a_reading_client() {
+    let mut config = keyed_config(&["k1"]);
+    config.auth.api_keys[0].expires_at = Some(super::stream_test_support::in_seconds(86_400));
+    let f = fixture_with(&crate::config::EventsConfig::default(), services(config));
+    let mut reader = f.open_for(key_caller("k1")).await;
+    let unreadable = crate::clock::test_clock::before_epoch();
+    tokio::time::sleep(Duration::from_secs(40)).await;
+    assert_eq!(f.hub.stream_tasks(), 1, "a healthy reader is not aborted");
+    drop(unreadable);
+    assert_eq!(method(&reader.frame().await), HEARTBEAT);
+}
+
 // 3.29: an unreadable clock at open is an internal error, never Forbidden.
 #[tokio::test(start_paused = true)]
 async fn clock_unreadable_at_open_is_an_internal_error_not_forbidden() {

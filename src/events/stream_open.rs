@@ -53,9 +53,9 @@ fn parse(params: Option<&Value>) -> Result<Params, RpcError> {
         Some(Value::String(cursor)) => Some(cursor.clone()),
         Some(_) => return Err(RpcError::invalid("cursor")),
     };
-    // Type-checked here, with the other fields; what it asks is the shared
-    // rule's to say, once the type is known.
-    millis(params, "maxAgeMs")?;
+    // Type-checked here, with the other fields, by the rule poll shares, so
+    // a malformed `maxAgeMs` is refused before anything else is looked at.
+    super::delivery::max_age(params)?;
     Ok(Params {
         name,
         arguments,
@@ -263,6 +263,10 @@ impl EventsHub {
             let TapRead::Page(page) = read else {
                 return Err(RpcError::forbidden());
             };
+            // A place lost while scanning is a gap, whatever is left to see.
+            if page.truncated {
+                return Ok(true);
+            }
             for item in page.occurrences {
                 let Some(frame) = task.frames.event(&item.body, &item.cursor) else {
                     continue;
@@ -286,6 +290,11 @@ impl EventsHub {
         let judged = judged.ok_or_else(RpcError::forbidden)?;
         #[cfg(test)]
         self.streams.after_record.pause().await;
+        // The credential's own end holds the opening frame as it holds every
+        // later one.
+        if let Some(reason) = task.limits.due(Instant::now()) {
+            return Err(refusal(reason));
+        }
         match task.admitted().await {
             AccessVerdict::Admits => {}
             AccessVerdict::Undated => return Err(RpcError::clock_unreadable()),

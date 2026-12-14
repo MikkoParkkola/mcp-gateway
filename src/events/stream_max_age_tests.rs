@@ -112,6 +112,53 @@ async fn max_age_null_is_invalid() {
     assert_eq!(refusal, super::types::RpcError::invalid("maxAgeMs"));
 }
 
+// A malformed `maxAgeMs` is refused as invalid params before anything else
+// about the request is looked at: an unknown type does not answer first.
+#[tokio::test(start_paused = true)]
+async fn max_age_null_is_invalid_before_the_type_is_looked_up() {
+    let f = fixture();
+    let params = json!({ "name": "webhook.nothing", "maxAgeMs": null });
+    let refusal = f
+        .open_as(caller("alice"), params)
+        .await
+        .err()
+        .expect("refused");
+    assert_eq!(refusal, super::types::RpcError::invalid("maxAgeMs"));
+}
+
+// The restart's scan for an owed occurrence reads again after the place was
+// found. When the ring evicts past the cursor in between, what was lost is
+// told as a gap even though nothing the reader may see is left.
+#[tokio::test(start_paused = true)]
+async fn max_age_scan_that_loses_its_place_is_truncated() {
+    let f = fixture();
+    let mine = json!({ "arguments": {"only": "mine"} });
+    let cursor = open(&f, mine.clone()).await.first["params"]["cursor"].clone();
+    f.put("mine").await;
+    let hub = std::sync::Arc::clone(&f.hub);
+    f.hub.tap_before_snapshot(Box::new(move || {
+        // Armed by the placing read, fired before the scan's read.
+        let flooder = std::sync::Arc::clone(&hub);
+        hub.tap_before_snapshot(Box::new(move || {
+            let services = std::sync::Arc::clone(flooder.runtime.services.get().expect("services"));
+            futures::executor::block_on(async {
+                for i in 0..130 {
+                    let other = super::stream_test_support::occurrence(&format!("x{i}"), json!({}));
+                    flooder.fan_out(&services, &other).await;
+                }
+            });
+        }));
+    }));
+    let mut params = mine;
+    params["cursor"] = cursor;
+    params["maxAgeMs"] = json!(300_000);
+    let reader = open(&f, params).await;
+    assert_eq!(
+        reader.first["params"]["truncated"], true,
+        "the scan lost its place"
+    );
+}
+
 // 3.28: a backlog this reader could not see anyway is not a gap.
 #[tokio::test(start_paused = true)]
 async fn max_age_with_hidden_only_backlog_is_not_truncated() {

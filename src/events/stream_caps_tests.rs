@@ -60,6 +60,27 @@ async fn revocation_during_the_first_active_record_is_a_json_refusal() {
     assert_eq!(f.hub.stream_slots_free(), super::stream::MAX_STREAMS);
 }
 
+// A credential that ends while the first frame is being recorded is refused
+// too: the opening confirmation is held to the credential's own end as every
+// later frame is.
+#[tokio::test(start_paused = true)]
+async fn expiry_during_the_first_active_record_is_a_json_refusal() {
+    let f = Arc::new(fixture());
+    let (reached, release) = f.hub.streams.after_record.arm();
+    let opening = Arc::clone(&f);
+    let open = tokio::spawn(async move {
+        let mut who = caller("alice");
+        who.credential.expires_at = Some(super::stream_test_support::in_seconds(3));
+        code_of(&opening, who).await
+    });
+    crate::test_pause::within("the first frame is recorded", reached.notified()).await;
+    tokio::time::advance(std::time::Duration::from_secs(5)).await;
+    release.notify_one();
+    let refusal = crate::test_pause::within("the open answers", open).await;
+    assert_eq!(refusal.expect("joined"), Some(-32024));
+    assert_eq!(f.hub.stream_tasks(), 0, "no stream was left behind");
+}
+
 // 3.18: one principal's streams are capped; another principal's are not
 // affected, and a closed stream gives its place back.
 #[tokio::test(start_paused = true)]

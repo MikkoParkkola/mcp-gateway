@@ -86,9 +86,14 @@ impl StreamReader {
         self.limits.next_beat().max(self.retry)
     }
 
-    /// Nothing could be dated now: try again an interval from now.
+    /// Nothing could be dated now: try again an interval from now. Every
+    /// caller holds room already (the reader is taking what it is sent), so
+    /// the write deadline restarts too: a long unreadable clock must not make
+    /// a healthy reader look stalled.
     pub(super) fn defer(&mut self) {
-        self.retry = tokio::time::Instant::now() + self.limits.interval;
+        let now = tokio::time::Instant::now();
+        self.retry = now + self.limits.interval;
+        self.limits.last_send = now;
     }
 
     /// The check before every page and every heartbeat: the type is still
