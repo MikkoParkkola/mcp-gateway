@@ -42,7 +42,7 @@ impl KeychainRead for Untouched {
 /// The remedy for a saved key the gateway rejected, at `base`.
 fn login_line(base: &str) -> String {
     format!(
-        "The saved key may be revoked or expired. Run `mcp-gateway login --gateway {base}`, then retry."
+        "The saved key may be revoked or expired. Run `mcp-gateway login --gateway '{base}'`, then retry."
     )
 }
 
@@ -101,6 +101,13 @@ fn saved_for(origin: &str) -> (impl Sized, Installed) {
     files_profile(dir.path(), origin, LOGIN_KEY.as_bytes());
     let installed = Installed::new(dir.path().to_path_buf(), Arc::new(Untouched));
     (dir, installed)
+}
+
+/// A shell reads `[` in an IPv6 origin as a glob, so the command names it quoted.
+#[test]
+fn the_login_hint_quotes_an_ipv6_origin() {
+    let hint = super::token_remedy("http://[::1]:8080", super::CredentialSource::Saved);
+    assert!(hint.contains("--gateway 'http://[::1]:8080'`"), "{hint}");
 }
 
 #[tokio::test]

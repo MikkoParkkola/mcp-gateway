@@ -539,8 +539,9 @@ pub(crate) fn token_remedy(origin: &str, source: CredentialSource) -> String {
         CredentialSource::Env => {
             format!("Set MCP_GATEWAY_TOKEN to a valid token for {origin}, then retry.")
         }
+        // The origin is quoted: an IPv6 one holds `[`, which a shell reads as a glob.
         CredentialSource::Saved => format!(
-            "The saved key may be revoked or expired. Run `mcp-gateway login --gateway {origin}`, then retry."
+            "The saved key may be revoked or expired. Run `mcp-gateway login --gateway '{origin}'`, then retry."
         ),
     }
 }
