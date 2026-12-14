@@ -37,6 +37,10 @@ pub(crate) enum After {
     /// A `PASSTHROUGH` leaf (`cap remote show`): stdout is the gateway's body
     /// as sent, so a non-JSON body gets no note.
     Passthrough,
+    /// `cap import`: a 200 with errors inside exits nonzero, body unchanged.
+    Import,
+    /// `backends preview`: describe, ask, then confirm (two requests).
+    Describe,
 }
 
 /// The one request a command sends.
@@ -54,6 +58,8 @@ pub(crate) struct Call {
     pub(crate) env: Option<EnvInputs>,
     /// `cap remote`'s YAML input, read just before the send.
     pub(crate) yaml: Option<Yaml>,
+    /// `cap import --file`: the spec text, read just before the send.
+    pub(crate) spec_file: Option<String>,
     /// The revision a conditional write is sent against, as given: never
     /// fetched here, so a stale one is the gateway's refusal to show.
     pub(crate) if_match: Option<String>,
@@ -103,9 +109,15 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
     match command {
         Command::Add { .. } => add_route(command),
         Command::Remove { .. } | Command::List { .. } | Command::Get { .. } => local_route(command),
+        Command::Backends(preview @ BackendsCommand::Preview { .. }) => {
+            super::remote_import::preview_route(preview)
+        }
         Command::Backends(backends) => backends_route(backends),
         Command::Registry(_) | Command::Discovery(_) | Command::Config(_) => read_route(command),
         Command::Cap(CapCommand::Remote(cap)) => cap_route(cap),
+        Command::Cap(import @ CapCommand::Import { .. }) => {
+            super::remote_import::import_route(import)
+        }
         _ => Route::Local,
     }
 }
@@ -186,7 +198,7 @@ fn plain_word(arg: &str) -> bool {
 }
 
 /// Whether a command with a local form goes to the gateway.
-fn remote_of(remote: &RemoteArgs, local: bool) -> bool {
+pub(super) fn remote_of(remote: &RemoteArgs, local: bool) -> bool {
     !local && remote.gateway.is_some()
 }
 
@@ -371,6 +383,7 @@ fn backends_route(cmd: &BackendsCommand) -> Route<'_> {
             }
             (call(ApiMethod::Patch, path, Some(body)), remote)
         }
+        BackendsCommand::Preview { .. } => return Route::Local,
         BackendsCommand::Revive { name, remote } => {
             let Some(path) = named(routes::UI_BACKEND_REVIVE, name) else {
                 return Route::Refused("backends revive", unnamed(name));
@@ -435,7 +448,7 @@ fn read_route(cmd: &Command) -> Route<'_> {
 const LOCAL_READ_ONLY: &str = "{} reads the local config file and takes no gateway destination; \
      send `mcp-gateway api GET /ui/api/backends` to read the gateway's backends";
 
-fn call(method: ApiMethod, path: String, body: Option<Value>) -> Call {
+pub(super) fn call(method: ApiMethod, path: String, body: Option<Value>) -> Call {
     Call {
         method,
         path,
@@ -445,13 +458,14 @@ fn call(method: ApiMethod, path: String, body: Option<Value>) -> Call {
         ask: None,
         env: None,
         yaml: None,
+        spec_file: None,
         if_match: None,
     }
 }
 
 /// Set `key` on the JSON object `body` when `value` is given; an absent flag
 /// leaves the field out, so the route keeps what is there.
-fn put(body: &mut Value, key: &str, value: Option<Value>) {
+pub(super) fn put(body: &mut Value, key: &str, value: Option<Value>) {
     if let (Some(value), Some(object)) = (value, body.as_object_mut()) {
         object.insert(key.to_owned(), value);
     }
@@ -524,10 +538,14 @@ where
     // The YAML is read before api runs: an unreadable file sends nothing. Its
     // bytes then reach api as its `--data -`, so api's own body rules apply
     // (raw on the YAML routes, JSON elsewhere).
-    let (data, piped) = match &call.yaml {
-        None => (body.as_ref().map(Value::to_string), None),
-        Some(yaml) => match yaml_bytes(yaml, stdin) {
+    let (data, piped) = match (&call.yaml, &call.spec_file) {
+        (None, None) => (body.as_ref().map(Value::to_string), None),
+        (Some(yaml), _) => match yaml_bytes(yaml, stdin) {
             Ok(bytes) => (Some("-".to_owned()), Some(bytes)),
+            Err(error) => return error.outcome(call.json, &[]),
+        },
+        (None, Some(file)) => match super::remote_import::with_spec(body.clone(), file, stdin) {
+            Ok(full) => (Some(full.to_string()), None),
             Err(error) => return error.outcome(call.json, &[]),
         },
     };
@@ -544,7 +562,7 @@ where
     let seen = std::sync::Mutex::new(None);
     let seen_ref = &seen;
     // Only the revive check reads the body; api renders it either way.
-    let keep_body = call.after == After::Revive;
+    let keep_body = matches!(call.after, After::Revive | After::Import);
     let outcome = run_api_redacting(
         &args,
         base,
@@ -625,8 +643,13 @@ fn checked(outcome: CliOutcome, after: After, body: Option<&Value>) -> CliOutcom
         {
             outcome.amend_success(NOT_REVIVED_NOTE, CliExit::Gateway)
         }
+        After::Import if body.is_some_and(super::remote_import::has_errors) => {
+            outcome.amend_success(super::remote_import::IMPORT_ERRORS_NOTE, CliExit::Gateway)
+        }
         After::Snapshot => outcome.amend_success(SNAPSHOT_NOTE, CliExit::Ok),
-        After::Plain | After::Revive | After::Passthrough => outcome,
+        After::Plain | After::Revive | After::Passthrough | After::Import | After::Describe => {
+            outcome
+        }
     }
 }
 
@@ -715,6 +738,7 @@ pub(crate) async fn run(
     };
     let redaction = token.clone().unwrap_or_default();
     if let Some(question) = &call.ask
+        && call.after != After::Describe
         && let Some(stop) = super::confirm::confirm(question, super::confirm::Consent::Ask)
     {
         return stop;
@@ -726,6 +750,12 @@ pub(crate) async fn run(
         port_override,
         host_override,
     ) {
+        Ok((base, tls)) if call.after == After::Describe => {
+            match super::remote_import::run_preview(&call, &base, &tls, token.as_deref()).await {
+                Ok(outcome) => outcome,
+                Err(stop) => return stop,
+            }
+        }
         Ok((base, tls)) => {
             run_with(
                 &call,

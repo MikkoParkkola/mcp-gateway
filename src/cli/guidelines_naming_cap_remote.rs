@@ -35,15 +35,57 @@ pub(super) const EXCEPTIONS: &[Exception] = &[
     yaml_file("cap remote create"),
     yaml_file("cap remote update"),
     yaml_file("cap remote validate"),
+    Exception {
+        long: "--command",
+        leaf: "backends preview",
+        meaning: "Stdio command to start (run only inside the gateway's preview sandbox)",
+        ticket: "ruled 2026-12-13: preview starts the command once in the gateway's sandbox, so the text says where it runs",
+    },
+    Exception {
+        long: "--description",
+        leaf: "backends preview",
+        meaning: "Description of the backend",
+        ticket: "ruled 2026-12-13: preview sends the description as given; there is no registry default to name",
+    },
+    Exception {
+        long: "--url",
+        leaf: "backends preview",
+        meaning: "HTTP URL of the server",
+        ticket: "ruled 2026-12-13: preview names no transport; the gateway picks it",
+    },
+    Exception {
+        long: "--yes",
+        leaf: "backends preview",
+        meaning: "Run the preview without asking, after the gateway describes it",
+        ticket: "ruled 2026-12-13: skips the consent question for the shown digest, removes nothing",
+    },
+    Exception {
+        long: "--file",
+        leaf: "cap import",
+        meaning: "Gateway only: send this spec file (`-` reads standard input) instead of a URL",
+        ticket: "ruled 2026-12-13: a spec sent to the gateway, not a grant file",
+    },
 ];
+
+/// The other gateway leaves of this slice: the same four destination flags, none with a default.
+const GATEWAY_LEAVES: [&str; 2] = ["backends preview", "cap import"];
 
 /// Each leaf's literal defaults: none of its flags has one.
 pub(super) fn defaults() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
     let mut rows = Vec::new();
-    for leaf in LEAVES {
+    for leaf in LEAVES.into_iter().chain(GATEWAY_LEAVES) {
         for flag in ["--gateway", "--ca-cert", "--client-cert", "--client-key"] {
             rows.push((flag, leaf, None));
         }
+    }
+    for (flag, leaf, default) in [
+        ("--command", "backends preview", None),
+        ("--description", "backends preview", None),
+        ("--url", "backends preview", None),
+        ("--yes", "backends preview", Some("false")),
+        ("--file", "cap import", None),
+    ] {
+        rows.push((flag, leaf, default));
     }
     for leaf in [
         "cap remote create",
