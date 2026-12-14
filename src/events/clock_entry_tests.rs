@@ -49,7 +49,7 @@ const DECISION_POINTS: &[(&str, &str, usize)] = &[
     ("schedule_source.rs", "authorize", 1),
     ("schedule_source.rs", "install_schedule_source", 2),
     ("schedule_source.rs", "on_first_subscriber", 1),
-    ("services.rs", "admission", 1),
+    ("services.rs", "admission_held", 1),
     ("services.rs", "admits", 1),
     ("services.rs", "admits_this_request", 1),
     ("services.rs", "audit_evictions", 1),
