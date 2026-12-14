@@ -42,8 +42,12 @@ fn base_config() -> Config {
 async fn started_key_server(dir: &tempfile::TempDir) -> Harness {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("local_addr");
+    let policy = format!(
+        "policies:\n  - match: {{ issuer: \"{ISS_A}\" }}\n    \
+         scopes: {{ backends: [\"*\"], tools: [\"*\"], rate_limit: 0 }}\n"
+    );
     let yaml =
-        config_yaml("[]", "").replace("JWKS", &format!("http://{addr}/.well-known/jwks.json"));
+        config_yaml("[]", &policy).replace("JWKS", &format!("http://{addr}/.well-known/jwks.json"));
     let mut config = base_config();
     config.key_server = load(&yaml).expect("the key server config loads");
     let gateway = Gateway::new(config).await.expect("the config is valid");
@@ -69,7 +73,10 @@ async fn token_exchange_refuses_a_consent_client_token_with_401_invalid_token() 
     let dir = tempfile::tempdir().unwrap();
     let h = started_key_server(&dir).await;
     let (status, body) = h.exchange(&h.mint(ISS_A, "sub-1", &json!({}))).await;
-    assert_eq!(status, 200, "a token for the gateway alone exchanges: {body}");
+    assert_eq!(
+        status, 200,
+        "a token for the gateway alone exchanges: {body}"
+    );
     let token = h.mint(ISS_A, "sub-1", &json!({"aud": [AUD, CONSENT]}));
     let (status, body) = h.exchange(&token).await;
     assert_eq!(status, 401, "{body}");

@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 use super::{OidcError, OidcVerifier};
 use crate::config::KeyServerOidcConfig;
-use crate::key_server::oidc_test_harness::{AUD, Harness, ISS_A, config_yaml};
 use crate::key_server::TokenAgeCap;
+use crate::key_server::oidc_test_harness::{AUD, Harness, ISS_A, config_yaml};
 use crate::personal_accounts::reserved_clients::ReservedClients;
 
 const CONSENT: &str = "consent-client.apps.example";
