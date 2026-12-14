@@ -17,7 +17,6 @@ use super::stream::{HEARTBEAT_CEILING_MS, HEARTBEAT_DEFAULT_MS, Opened, StreamGa
 use super::stream_frames::Frames;
 use super::stream_limits::{Limits, MAX_AGE, Reason};
 use super::stream_task::{Check, Schemas, StreamReader};
-use super::tap::TapRead;
 use super::types::RpcError;
 
 /// The request's params, type-checked.
@@ -218,7 +217,9 @@ impl EventsHub {
     /// Set where `task` starts reading; whether the reader's place was lost.
     /// From now without a cursor. With one, from it, or from the oldest
     /// occurrence retained when the ring evicted past it. A cursor sent with
-    /// `maxAgeMs` restarts from now: the rule poll shares.
+    /// `maxAgeMs` restarts from now: the rule poll shares. One ring snapshot
+    /// places the reader and judges what a restart skips, so the gap flag and
+    /// the cursor describe the same moment, and a busy ring cannot be chased.
     async fn first_position(
         &self,
         task: &mut StreamReader,
@@ -226,47 +227,36 @@ impl EventsHub {
         params: Option<&Value>,
     ) -> Result<bool, RpcError> {
         use super::delivery::{MaxAge, max_age, restart_at_head};
-        let (caller, name, arguments) = (&task.caller, &task.name, &task.arguments);
-        // `max = 0` renders nothing: it only places the reader.
-        let read = self.read_after(caller, name, arguments, cursor, 0).await;
-        let TapRead::Page(mut page) = read else {
-            return Err(RpcError::forbidden());
-        };
         let restart = match params {
             Some(params) => max_age(params)? == MaxAge::RestartAtHead,
             None => false,
         };
+        let (caller, name, arguments) = (&task.caller, &task.name, &task.arguments);
+        let Ok(mut reader) = self.tap_reader(caller, name, cursor) else {
+            return Err(RpcError::forbidden());
+        };
+        // `max = 0` renders nothing: it only places the reader.
+        let mut page = reader.page(self, arguments, 0).await;
         if restart {
-            let owed = !page.truncated && self.owes(task, cursor).await?;
+            let owed = !page.truncated && self.owes(task, &mut reader).await?;
             page = restart_at_head(page, owed);
         }
         task.position = page.start;
         Ok(page.truncated)
     }
 
-    /// Whether an occurrence `task`'s reader may receive lies after `cursor`:
-    /// its own verdict, judged frame by frame as delivery would judge it,
-    /// with nothing recorded. The tap's `more` is not this: it counts what
-    /// the tenant read verdict would withhold.
-    async fn owes(&self, task: &StreamReader, cursor: Option<&str>) -> Result<bool, RpcError> {
-        let mut after = cursor.map(str::to_owned);
+    /// Whether an occurrence `task`'s reader may receive lies after the
+    /// place `reader` was put at: its own verdict, judged frame by frame as
+    /// delivery would judge it, with nothing recorded, over the pages of that
+    /// one snapshot. The tap's `more` is not this: it counts what the tenant
+    /// read verdict would withhold.
+    async fn owes(
+        &self,
+        task: &StreamReader,
+        reader: &mut super::tap::TapReader,
+    ) -> Result<bool, RpcError> {
         loop {
-            let read = self
-                .read_after(
-                    &task.caller,
-                    &task.name,
-                    &task.arguments,
-                    after.as_deref(),
-                    64,
-                )
-                .await;
-            let TapRead::Page(page) = read else {
-                return Err(RpcError::forbidden());
-            };
-            // A place lost while scanning is a gap, whatever is left to see.
-            if page.truncated {
-                return Ok(true);
-            }
+            let page = reader.page(self, &task.arguments, 64).await;
             for item in page.occurrences {
                 let Some(frame) = task.frames.event(&item.body, &item.cursor) else {
                     continue;
@@ -278,7 +268,6 @@ impl EventsHub {
             if !page.more {
                 return Ok(false);
             }
-            after = Some(page.cursor);
         }
     }
 

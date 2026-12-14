@@ -126,36 +126,31 @@ async fn max_age_null_is_invalid_before_the_type_is_looked_up() {
     assert_eq!(refusal, super::types::RpcError::invalid("maxAgeMs"));
 }
 
-// The restart's scan for an owed occurrence reads again after the place was
-// found. When the ring evicts past the cursor in between, what was lost is
-// told as a gap even though nothing the reader may see is left.
+// A maxAgeMs restart places the reader and judges what it skipped on one
+// ring snapshot, however many pages the scan reads: a busy ring cannot be
+// chased, and the gap flag and the cursor come from the same moment.
 #[tokio::test(start_paused = true)]
-async fn max_age_scan_that_loses_its_place_is_truncated() {
+async fn max_age_restart_takes_one_snapshot() {
     let f = fixture();
     let mine = json!({ "arguments": {"only": "mine"} });
     let cursor = open(&f, mine.clone()).await.first["params"]["cursor"].clone();
-    f.put("mine").await;
-    let hub = std::sync::Arc::clone(&f.hub);
-    f.hub.tap_before_snapshot(Box::new(move || {
-        // Armed by the placing read, fired before the scan's read.
-        let flooder = std::sync::Arc::clone(&hub);
-        hub.tap_before_snapshot(Box::new(move || {
-            let services = std::sync::Arc::clone(flooder.runtime.services.get().expect("services"));
-            futures::executor::block_on(async {
-                for i in 0..130 {
-                    let other = super::stream_test_support::occurrence(&format!("x{i}"), json!({}));
-                    flooder.fan_out(&services, &other).await;
-                }
-            });
-        }));
-    }));
+    // More than one scan page of occurrences this reader cannot see.
+    for i in 0..100 {
+        f.put(&format!("x{i}")).await;
+    }
+    let before = f.hub.tap_snapshots();
     let mut params = mine;
     params["cursor"] = cursor;
     params["maxAgeMs"] = json!(300_000);
     let reader = open(&f, params).await;
     assert_eq!(
-        reader.first["params"]["truncated"], true,
-        "the scan lost its place"
+        f.hub.tap_snapshots() - before,
+        1,
+        "placement and scan share one snapshot"
+    );
+    assert_eq!(
+        reader.first["params"]["truncated"], false,
+        "nothing it may see was skipped"
     );
 }
 
