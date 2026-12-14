@@ -204,7 +204,7 @@ async fn max_age_restart_on_an_undated_snapshot_is_refused() {
     assert!(
         refusal
             .as_ref()
-            .is_some_and(|refusal| refusal.is_clock_unreadable()),
+            .is_some_and(super::types::RpcError::is_clock_unreadable),
         "retryable, got {refusal:?}"
     );
 }
