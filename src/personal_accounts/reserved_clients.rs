@@ -38,11 +38,12 @@ impl ReservedClients {
     /// No reserved client: for tests only. The key server and Cloudflare Access
     /// verifiers take a `ReservedClients`, so a caller must pass a list
     /// explicitly; the type does not prove the list came from configuration
-    /// (`default()` and `from_accounts(None)` are empty), and the public
-    /// `MetaMcp::with_caller_identity` passes an empty one for tests and
-    /// embedders. The wiring rows prove the boot path passes
-    /// [`Self::from_accounts`]'s result at every production site, including
-    /// the agent registry (list set by a builder).
+    /// (`default()` and `from_accounts(None)` are empty). The wiring rows prove
+    /// the boot path passes [`Self::from_accounts`]'s result at the three
+    /// gateway paths: the key server's token exchange, the Cloudflare Access
+    /// verifier and the agent registry (list set by a builder). Separately, the
+    /// public `MetaMcp::with_caller_identity` passes an empty list, for tests
+    /// and embedders.
     #[cfg(test)]
     pub(crate) fn none() -> Self {
         Self::default()
