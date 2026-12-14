@@ -154,7 +154,7 @@ fn a_lock_linked_to_the_config_is_misplaced_and_the_config_is_untouched() {
     if let Err(error) = std::os::windows::fs::symlink_file(&config, lock_path(&config)) {
         // ERROR_PRIVILEGE_NOT_HELD: the runner may not create symlinks.
         assert_eq!(error.raw_os_error(), Some(1314), "{error}");
-        eprintln!("SKIPPED: no symlink privilege on this runner: {error}");
+        crate::test_wait::skip_or_fail("a runner that may create symlinks");
         return;
     }
     let seen = observe(&config, &[]);

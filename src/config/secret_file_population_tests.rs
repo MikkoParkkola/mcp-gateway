@@ -28,6 +28,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "Windows capability reader: opens a configured capability directory to list it; public definitions",
     ),
     (
+        "src/capability/lock_place.rs",
+        "Windows: opens the config file only to read its file identity, never its content; the lock itself is read through the confined reader",
+    ),
+    (
         "src/capability/openapi/convert.rs",
         "OpenAPI spec input; public",
     ),
