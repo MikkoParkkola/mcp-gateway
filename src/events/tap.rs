@@ -695,9 +695,11 @@ pub(super) struct TapReader {
 }
 
 impl TapReader {
-    /// Whether the clock could be read when the snapshot was taken. Without
-    /// it a page dates nothing and answers "more" without moving, so a loop
-    /// over pages must not start.
+    /// Whether the clock could be read when the snapshot was taken. A page
+    /// of an undated snapshot dates nothing: for a read with a cursor it is
+    /// empty, says "more" and does not move, so a loop over such pages never
+    /// ends and must not start. (A reader opened at the head returns an
+    /// empty page and no "more" either way.)
     pub(super) fn dated(&self) -> bool {
         self.now.is_some()
     }

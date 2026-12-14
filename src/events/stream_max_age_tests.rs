@@ -192,12 +192,20 @@ async fn max_age_restart_on_an_undated_snapshot_is_refused() {
             .err();
         let _ = done.send(refusal);
     });
-    let refusal = outcome
-        .recv_timeout(std::time::Duration::from_secs(10))
-        .expect("the open returned instead of scanning for ever");
+    let refusal = match outcome.recv_timeout(std::time::Duration::from_secs(10)) {
+        Ok(refusal) => refusal,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            panic!("the open returned instead of scanning for ever: timeout")
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            panic!("the open thread panicked before it answered")
+        }
+    };
     assert!(
-        refusal.is_some_and(|refusal| refusal.is_clock_unreadable()),
-        "retryable"
+        refusal
+            .as_ref()
+            .is_some_and(|refusal| refusal.is_clock_unreadable()),
+        "retryable, got {refusal:?}"
     );
 }
 
