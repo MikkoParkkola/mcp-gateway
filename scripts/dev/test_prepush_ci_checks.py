@@ -33,6 +33,7 @@ CI_ONLY_CLASSES = ("cargo", "binary", "artifact", "release", "ci-env", "network"
 # CI-only (a pwsh step, a base bound to a URL or to push-only event data) are
 # classified by the walker and are not listed here.
 CI_ONLY: dict[tuple[str, tuple[str, ...]], str] = {
+    ("scripts/ci/apt-drop-microsoft.sh", ()): "ci-env: deletes the hosted runner image's Microsoft apt source files with sudo",
     ("scripts/ci/check-codeql-ignore.py", ()): "cargo: runs cargo metadata/build; Spark only",
     ("scripts/ci/check-reads-token.py", ()): "cargo: builds the library with the read-token probe; Spark only",
     ("scripts/ci/check_docker_hub_pulls.py", ()): "network: queries Docker Hub",

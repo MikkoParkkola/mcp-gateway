@@ -203,6 +203,7 @@ jobs:
       - name: The affected-tests map builder and workflow
         run: |
           python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user --quiet 'pyyaml==6.0.2'
+          bash scripts/ci/apt-drop-microsoft.sh
           command -v strace >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends strace; }
           python3 scripts/ci/test_affected_map.py
           python3 scripts/ci/test_affected_map_plan.py
@@ -234,6 +235,10 @@ jobs:
         run: scripts/ci/trusted-runner/job-started.sh --self-test
       - name: Validate the mutant batch classifier
         run: python3 scripts/ci/mutants/run_mutants.py --self-test
+      - name: Every apt update step drops the Microsoft source first
+        run: |
+          python3 scripts/ci/check_apt_update_sites.py --self-test
+          python3 scripts/ci/check_apt_update_sites.py
       - name: Every library-test job adds swap first
         run: |
           python3 scripts/ci/check_swap_jobs.py --self-test
@@ -411,6 +416,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "RUN_DIR=$RUNNER_TEMP/nfr-upgrade-1" >> "$GITHUB_ENV"
+          bash scripts/ci/apt-drop-microsoft.sh
           sudo apt-get update -qq
           sudo apt-get install -y -qq ripgrep python3-yaml lsof
           rg --version
@@ -1591,6 +1597,7 @@ jobs:
       - name: Install fish (completion rows)
         if: matrix.shard == 'int-a'
         run: |
+          bash scripts/ci/apt-drop-microsoft.sh
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fish
           fish --version
@@ -2097,6 +2104,7 @@ jobs:
         id: lib_parts
       - name: Install gnome-keyring, secret-tool and gdbus
         run: |
+          bash scripts/ci/apt-drop-microsoft.sh
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-tools libglib2.0-bin dbus
       - name: Read a stored entry, then refuse it locked
@@ -2281,7 +2289,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install system packages
         if: matrix.packages != ''
-        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }}
+        run: |
+          bash scripts/ci/apt-drop-microsoft.sh
+          sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }}
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: 1.99.1
