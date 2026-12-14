@@ -564,6 +564,7 @@ impl OidcVerifier {
             .await?;
 
         let (claims, verified_leeway) = signed_unexpired_claims(token, &header, &decoding_key)?;
+        identity::refuse_reserved(&self.reserved, &claims.aud, claims.azp.as_ref())?;
         let verified_exp = claims.exp;
         identity_from_claims(provider, claims)
             .map(|identity| (identity, verified_exp, verified_leeway))

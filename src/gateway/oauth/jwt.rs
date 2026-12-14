@@ -218,6 +218,15 @@ pub(crate) fn validate_agent_token_at(
             jsonwebtoken::errors::Error::from(jsonwebtoken::errors::ErrorKind::InvalidAudience),
         ));
     };
+    // A token issued to a consent client is not an agent's.
+    if registry.reserved.named_by(
+        claims.aud.as_ref().unwrap_or(&serde_json::Value::Null),
+        claims.azp.as_ref(),
+    ) {
+        return Err(JwtError::JwtVerification(
+            jsonwebtoken::errors::Error::from(jsonwebtoken::errors::ErrorKind::InvalidAudience),
+        ));
+    }
     check_audience_claim(claims.aud.as_ref(), expected_aud)?;
 
     // 7. Collect scopes from the agent definition (the source of truth for what
