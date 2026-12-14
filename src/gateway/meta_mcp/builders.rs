@@ -11,6 +11,7 @@ use super::{
 };
 #[cfg(feature = "cost-governance")]
 use super::{BudgetEnforcer, CostRegistry};
+use crate::personal_accounts::reserved_clients::ReservedClients;
 
 // ============================================================================
 // Builder methods
@@ -122,14 +123,26 @@ impl MetaMcp {
     /// Set which caller identity headers are honoured (`security.caller_identity`).
     #[must_use]
     pub fn with_caller_identity(
+        self,
+        config: crate::security::caller_identity::CallerIdentityConfig,
+    ) -> Self {
+        self.with_caller_identity_reserving(config, ReservedClients::default())
+    }
+
+    /// As [`Self::with_caller_identity`], refusing assertions that name a
+    /// reserved consent client. The boot path uses this one.
+    #[must_use]
+    pub(crate) fn with_caller_identity_reserving(
         mut self,
         config: crate::security::caller_identity::CallerIdentityConfig,
+        reserved: ReservedClients,
     ) -> Self {
         self.access_verifier = (config.mode
             == crate::security::caller_identity::CallerIdentityMode::CloudflareAccess)
             .then(|| {
                 Arc::new(crate::key_server::OidcVerifier::cloudflare_access(
                     &config.cloudflare_access,
+                    reserved,
                 ))
             });
         if config.mode == crate::security::caller_identity::CallerIdentityMode::TrustedProxy {

@@ -87,3 +87,21 @@ impl ReservedClients {
             .any(|claim| self.key_of(claim).is_some())
     }
 }
+
+/// An `accounts` block with one descriptor, `gmail`, whose consent client is
+/// `client_id`: for wiring tests that need a config naming a reserved client.
+#[cfg(test)]
+pub(crate) fn accounts_with_client_id(client_id: &str) -> AccountsConfig {
+    serde_json::from_value(serde_json::json!({
+        "deployment": "single_process",
+        "instance_id": "reserved-test",
+        "store_dir": "/nonexistent/store",
+        "authority_dir": "/nonexistent/authority",
+        "current_key_id": "k",
+        "keys": { "k": "env:RESERVED_TEST_KEY" },
+        "descriptors": { "gmail": {
+            "mode": "shared", "provider": "google", "client_id": client_id
+        } }
+    }))
+    .expect("an accounts block")
+}

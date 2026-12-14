@@ -8,6 +8,7 @@
 
 pub(crate) mod account_bindings;
 mod account_refs;
+mod client_separation;
 mod applied_inputs;
 pub(crate) mod backend_add;
 mod backend_config;
@@ -890,6 +891,10 @@ mod account_secret_order_tests;
 #[path = "account_consumer_config_tests.rs"]
 mod account_consumer_config_tests;
 
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "client_separation_tests.rs"]
+mod client_separation_tests;
 #[cfg(tp3)]
 #[cfg(test)]
 #[path = "descriptor_config_tests.rs"]

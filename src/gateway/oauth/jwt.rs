@@ -67,6 +67,9 @@ pub struct AgentClaims {
     /// Granted scopes (space-separated in the JWT `scope` claim).
     #[serde(default)]
     pub scope: String,
+    /// Authorized party, raw; read only to refuse a reserved consent client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    azp: Option<serde_json::Value>,
 }
 
 /// Error variants for agent JWT validation.

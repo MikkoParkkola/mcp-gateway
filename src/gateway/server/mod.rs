@@ -42,6 +42,9 @@ mod health_wiring;
 #[cfg(tp4)]
 #[cfg(test)]
 mod key_server_start_tests;
+#[cfg(tp4)]
+#[cfg(test)]
+mod reserved_wiring_tests;
 /// The startup notice that the read verdict runs with the firewall off.
 #[cfg(tp4)]
 #[cfg(all(test, feature = "firewall"))]

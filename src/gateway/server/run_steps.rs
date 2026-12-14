@@ -18,6 +18,7 @@ use crate::gateway::oauth::GatewayKeyPair;
 use crate::gateway::streaming::NotificationMultiplexer;
 use crate::gateway::webhooks::WebhookRegistry;
 use crate::key_server::{KeyServer, store::spawn_reaper};
+use crate::personal_accounts::reserved_clients::ReservedClients;
 
 impl Gateway {
     #[allow(clippy::too_many_lines)]
@@ -293,7 +294,11 @@ impl Gateway {
 
             let cleanup_interval = std::time::Duration::from_secs(ks_config.cleanup_interval_secs);
             let ks = Arc::new(
-                KeyServer::new(ks_config, Arc::new(email_key))
+                KeyServer::with_reserved_clients(
+                    ks_config,
+                    Arc::new(email_key),
+                    ReservedClients::from_accounts(self.config.accounts.as_ref()),
+                )
                     .with_issuance_log(Arc::clone(audit_log)),
             );
 
