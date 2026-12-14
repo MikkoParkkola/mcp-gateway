@@ -50,6 +50,7 @@ use tracing::{debug, warn};
 
 use crate::config::{KeyServerOidcConfig, KeyServerProviderConfig};
 use crate::key_server::TokenAgeCap;
+use crate::personal_accounts::reserved_clients::ReservedClients;
 
 /// Error variants for OIDC verification failures.
 #[derive(Debug, thiserror::Error)]
@@ -361,25 +362,43 @@ pub use jwks_cache::JwksCache;
 pub struct OidcVerifier {
     providers: Vec<KeyServerProviderConfig>,
     jwks_cache: Arc<JwksCache>,
+    /// Consent clients: a token naming one is not a caller's identity.
+    reserved: ReservedClients,
 }
 
 impl OidcVerifier {
-    /// Create from a list of provider configurations.
+    /// Create from provider configurations and the reserved consent clients
+    /// (required, so a production verifier cannot be built without them).
     #[must_use]
-    pub fn new(providers: Vec<KeyServerProviderConfig>) -> Self {
+    pub(crate) fn new(providers: Vec<KeyServerProviderConfig>, reserved: ReservedClients) -> Self {
         Self {
             providers,
             jwks_cache: Arc::new(JwksCache::new()),
+            reserved,
         }
     }
 
     /// A verifier for Cloudflare Access assertions: one provider whose issuer
     /// is `https://<team_domain>` and whose keys are the team's certs.
     #[must_use]
-    pub fn cloudflare_access(
+    pub(crate) fn cloudflare_access(
         config: &crate::security::caller_identity::CloudflareAccessConfig,
+        reserved: ReservedClients,
     ) -> Self {
-        Self::new(vec![cloudflare_access_provider(config)])
+        Self::new(vec![cloudflare_access_provider(config)], reserved)
+    }
+
+    /// Test-only: refuse tokens naming `reserved`.
+    #[cfg(test)]
+    pub(crate) fn with_reserved(mut self, reserved: ReservedClients) -> Self {
+        self.reserved = reserved;
+        self
+    }
+
+    /// The consent clients this verifier refuses, for wiring rows.
+    #[cfg(test)]
+    pub(crate) fn reserved(&self) -> &ReservedClients {
+        &self.reserved
     }
 
     /// Test-only constructor injecting a custom HTTP client into the JWKS
@@ -392,6 +411,7 @@ impl OidcVerifier {
         Self {
             providers,
             jwks_cache: Arc::new(JwksCache::with_http_client(http)),
+            reserved: ReservedClients::none(),
         }
     }
 
@@ -417,6 +437,7 @@ impl OidcVerifier {
         Self {
             providers,
             jwks_cache: Arc::new(cache),
+            reserved: ReservedClients::none(),
         }
     }
 
@@ -543,6 +564,7 @@ impl OidcVerifier {
             .await?;
 
         let (claims, verified_leeway) = signed_unexpired_claims(token, &header, &decoding_key)?;
+        identity::refuse_reserved(&self.reserved, &claims.aud, claims.azp.as_ref())?;
         let verified_exp = claims.exp;
         identity_from_claims(provider, claims)
             .map(|identity| (identity, verified_exp, verified_leeway))
@@ -778,6 +800,11 @@ fn validate_discovery_document(
 #[path = "oidc_nonce.rs"]
 mod nonce;
 pub(crate) use nonce::verify_consent_token;
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "oidc_reserved_tests.rs"]
+mod reserved_tests;
+
 #[cfg(tp5)]
 #[cfg(test)]
 #[path = "oidc_nonce_tests.rs"]

@@ -243,7 +243,12 @@ impl Gateway {
         .with_exposed_meta_tools(&self.config.meta_mcp.exposed_meta_tools)
         .with_expose_stats_tool(self.config.meta_mcp.expose_stats_tool)
         .with_prompts_resources_fetch_timeout(self.config.meta_mcp.prompts_resources_fetch_timeout)
-        .with_caller_identity(self.config.security.caller_identity.clone());
+        .with_caller_identity_reserving(
+            self.config.security.caller_identity.clone(),
+            crate::personal_accounts::reserved_clients::ReservedClients::from_accounts(
+                self.config.accounts.as_ref(),
+            ),
+        );
 
         #[cfg(feature = "cost-governance")]
         if let (Some(registry), Some(enforcer)) = (cost_registry_opt, budget_enforcer_opt) {

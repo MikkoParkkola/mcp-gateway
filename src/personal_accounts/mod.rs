@@ -20,6 +20,7 @@ mod journey_start_tests;
 mod offline_migration;
 mod provider;
 pub(crate) mod refusal;
+pub(crate) mod reserved_clients;
 mod revoke;
 #[cfg(tp5)]
 #[cfg(test)]

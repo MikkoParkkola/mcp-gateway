@@ -175,6 +175,8 @@ impl Config {
             &gateway_credentials,
         )
         .map_err(|error| Error::ConfigValidation(error.to_string()))?;
+        // Consent clients never double as gateway audiences.
+        self.validate_client_separation()?;
         // Consumer side of the same contract: every `backends[*].account`
         // reference resolves to a declared descriptor key, and a managed
         // consumer carries no second answer to "how is this backend
