@@ -14,6 +14,7 @@ mod backend_config;
 mod backend_debug;
 mod backend_ownership;
 mod backend_transport;
+mod client_separation;
 mod config_file;
 pub(crate) mod configured_secrets;
 mod env_overlay;
@@ -890,6 +891,10 @@ mod account_secret_order_tests;
 #[path = "account_consumer_config_tests.rs"]
 mod account_consumer_config_tests;
 
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "client_separation_tests.rs"]
+mod client_separation_tests;
 #[cfg(tp3)]
 #[cfg(test)]
 #[path = "descriptor_config_tests.rs"]

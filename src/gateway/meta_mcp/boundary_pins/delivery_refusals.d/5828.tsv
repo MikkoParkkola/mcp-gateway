@@ -1,0 +1,2 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/key_server/oidc.rs	verify_inner	refuse_reserved	1	no-record	authentication before a call exists: a token naming a consent client is refused as the identity check fails (token exchange answers 401 invalid_token); the refusal is never a delivered call answer

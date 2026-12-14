@@ -93,6 +93,7 @@ use tracing::debug;
 
 use crate::config::{KeyServerConfig, KeyServerOidcConfig};
 use crate::gateway::auth::{AuthenticatedClient, QuotaPrincipal};
+use crate::personal_accounts::reserved_clients::ReservedClients;
 use oidc::VerifiedIdentity;
 use policy::RequestedScopes;
 
@@ -146,12 +147,24 @@ pub struct KeyServer {
 }
 
 impl KeyServer {
-    /// Create a new key server from configuration and the installation key
-    /// its audit records hash emails with.
+    /// As [`Self::with_reserved_clients`] with no reserved client.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn new(config: KeyServerConfig, email_key: Arc<email_hash::EmailHashKey>) -> Self {
+        Self::with_reserved_clients(config, email_key, ReservedClients::none())
+    }
+
+    /// Create a new key server from configuration, the installation key its
+    /// audit records hash emails with, and the consent clients its verifier
+    /// refuses (required: an unwired production key server does not compile).
+    #[must_use]
+    pub(crate) fn with_reserved_clients(
+        config: KeyServerConfig,
+        email_key: Arc<email_hash::EmailHashKey>,
+        reserved: ReservedClients,
+    ) -> Self {
         let store = Arc::new(InMemoryTokenStore::for_config(&config));
-        let oidc = Arc::new(OidcVerifier::new(config.oidc.clone()));
+        let oidc = Arc::new(OidcVerifier::new(config.oidc.clone(), reserved));
         let policy = Arc::new(PolicyEngine::new(config.policies.clone()));
 
         Self {

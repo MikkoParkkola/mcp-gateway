@@ -69,10 +69,17 @@ fn fixture(root: &Path, enabled: bool, descriptors: Option<&Value>) -> Fixture {
     }
 }
 
+/// The fixture's config text with `rest` (more top-level YAML) appended,
+/// parsed but not validated: for rows that call one validation step.
+pub(super) fn parsed_with(root: &Path, enabled: bool, descriptors: &Value, rest: &str) -> Config {
+    let text = fs::read_to_string(fixture(root, enabled, Some(descriptors)).config).unwrap();
+    crate::yaml::from_str(&format!("{text}{rest}")).expect("config parses")
+}
+
 /// Google REST personal account. `send_resource_parameter` is explicitly false:
 /// Google's REST APIs take no RFC 8707 resource parameter, and false must
 /// survive as a present value, never collapse into "absent".
-fn google_descriptor(client_id: &str, scope: &str) -> Value {
+pub(super) fn google_descriptor(client_id: &str, scope: &str) -> Value {
     json!({
         "mode": "personal_managed",
         "provider": "google",

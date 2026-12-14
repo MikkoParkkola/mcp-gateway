@@ -46,6 +46,9 @@ mod key_server_start_tests;
 #[cfg(tp4)]
 #[cfg(all(test, feature = "firewall"))]
 mod read_verdict_notice_tests;
+#[cfg(tp4)]
+#[cfg(test)]
+mod reserved_wiring_tests;
 #[cfg(test)]
 pub(crate) use events_wiring::listener_mint_for_test;
 mod first_list_wait;
