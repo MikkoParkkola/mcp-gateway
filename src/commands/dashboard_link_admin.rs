@@ -7,9 +7,9 @@
 use std::path::Path;
 
 use super::super::cli_exit::{
-    CliError, CliExit, PROTOCOL_MESSAGE, PROTOCOL_REMEDY, Request, UNCERTAIN_MESSAGE,
-    UNCERTAIN_REMEDY, UNSAFE_BODY_MESSAGE, UNSAFE_BODY_REMEDY, status_kind, token_remedy,
-    transport_failure,
+    CliError, CliExit, CredentialSource, PROTOCOL_MESSAGE, PROTOCOL_REMEDY, Request,
+    UNCERTAIN_MESSAGE, UNCERTAIN_REMEDY, UNSAFE_BODY_MESSAGE, UNSAFE_BODY_REMEDY, status_kind,
+    token_remedy, transport_failure,
 };
 use super::{LinkTls, check_target};
 
@@ -21,6 +21,8 @@ pub(crate) const UNSUPPORTED_REMEDY: &str =
 pub(crate) struct Remedies {
     /// The origin the token sentences name: scheme, host and port only (see [`origin_of`]).
     pub(crate) origin: String,
+    /// Where the credential sent came from: a 401 names the fix that matches it.
+    pub(crate) source: CredentialSource,
     /// The remedy for a 404.
     pub(crate) not_found: String,
     /// The remedy for an answer lost to a read.
@@ -41,13 +43,19 @@ pub(crate) fn origin_of(base: &str) -> String {
 }
 
 impl Remedies {
-    /// A read's remedies for the gateway at `base`.
+    /// A read's remedies for the gateway at `base`, for a credential from the environment.
     pub(crate) fn read(base: &str) -> Self {
         Self {
             origin: origin_of(base),
+            source: CredentialSource::Env,
             not_found: UNSUPPORTED_REMEDY.to_string(),
             lost_read: "Repeat the read request.",
         }
+    }
+
+    /// These remedies for a credential that came from `source`.
+    pub(crate) fn sent(self, source: CredentialSource) -> Self {
+        Self { source, ..self }
     }
 }
 
@@ -56,11 +64,17 @@ impl Remedies {
 /// # Errors
 ///
 /// The failure on the shared table; an answer with no link is a protocol error (6).
-pub(crate) async fn fetch_link(base: &str, token: &str, tls: &LinkTls) -> Result<String, CliError> {
+pub(crate) async fn fetch_link(
+    base: &str,
+    token: &str,
+    source: CredentialSource,
+    tls: &LinkTls,
+) -> Result<String, CliError> {
     let remedies = Remedies {
         lost_read: "Repeat the request; each run mints a new one-time link.",
         ..Remedies::read(base)
-    };
+    }
+    .sent(source);
     let body = admin_call(
         reqwest::Method::POST,
         base,
@@ -217,7 +231,7 @@ pub(crate) fn refusal(
         CliExit::AuthRefused if response.status == reqwest::StatusCode::FORBIDDEN => {
             format!("Use a token permitted to perform this operation for {origin}, then retry.")
         }
-        CliExit::AuthRefused => token_remedy(origin),
+        CliExit::AuthRefused => token_remedy(origin, remedies.source),
         CliExit::NotFound => remedies.not_found.clone(),
         CliExit::UncertainOutcome => UNCERTAIN_REMEDY.to_string(),
         _ => "Resolve the gateway error, then retry.".to_string(),

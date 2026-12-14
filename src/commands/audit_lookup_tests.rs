@@ -133,6 +133,9 @@ use super::{LookupAnswer, lookup};
 use crate::commands::dashboard_link::LinkTls;
 
 const TOKEN: &str = "tok-secret";
+/// The token as an environment credential, the way `lookup` takes it.
+const SENT: (&str, crate::commands::cli_exit::CredentialSource) =
+    (TOKEN, crate::commands::cli_exit::CredentialSource::Env);
 
 /// A gateway stand-in answering the lookup route with `status` and `body`
 /// for the credential `TOKEN`; it records the request body it received.
@@ -178,7 +181,7 @@ const GOOD: &str = r#"{"rows":[{"timestamp":"2026-11-12T10:00:00+00:00","token_j
 
 async fn ask(base: &str) -> Result<LookupAnswer, String> {
     let args = parse(&["--email-stdin"]).expect("parses");
-    lookup(base, &LinkTls::default(), TOKEN, &by_email(), &args)
+    lookup(base, &LinkTls::default(), SENT, &by_email(), &args)
         .await
         .map_err(|error| printed(error, &by_email()))
 }
@@ -234,7 +237,7 @@ async fn a_refusal_is_an_error_without_the_email_or_the_token() {
 async fn a_next_page_request_sends_the_token_in_the_body_and_hides_it_in_errors() {
     let args = parse(&["--cursor-stdin", "--limit", "7"]).expect("parses");
     let (base, seen) = stand_in(200, GOOD).await;
-    lookup(&base, &LinkTls::default(), TOKEN, &by_cursor(), &args)
+    lookup(&base, &LinkTls::default(), SENT, &by_cursor(), &args)
         .await
         .map_err(|error| printed(error, &by_cursor()))
         .expect("a good answer");
@@ -252,7 +255,7 @@ async fn a_next_page_request_sends_the_token_in_the_body_and_hides_it_in_errors(
         let echo: &'static str =
             Box::leak(format!(r#"{{"error":"bad {PAGE} with {TOKEN}"}}"#).into_boxed_str());
         let (base, _) = stand_in(status, echo).await;
-        let message = lookup(&base, &LinkTls::default(), TOKEN, &by_cursor(), &args)
+        let message = lookup(&base, &LinkTls::default(), SENT, &by_cursor(), &args)
             .await
             .map_err(|error| printed(error, &by_cursor()))
             .expect_err("a refusal");
@@ -615,7 +618,7 @@ async fn a_bad_window_is_refused_before_a_request_is_sent() {
         let mut argv = vec!["--email-stdin"];
         argv.extend(flags);
         let parsed = parse(&argv).expect("parses");
-        let message = lookup(&base, &LinkTls::default(), TOKEN, &by_email(), &parsed)
+        let message = lookup(&base, &LinkTls::default(), SENT, &by_email(), &parsed)
             .await
             .map_err(|error| printed(error, &by_email()))
             .expect_err("a bad window");

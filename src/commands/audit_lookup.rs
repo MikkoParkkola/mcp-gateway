@@ -17,8 +17,8 @@ use mcp_gateway::cli::audit_lookup::LookupEmailArgs;
 use serde::{Deserialize, Serialize};
 
 use super::cli_exit::{
-    CliError, CliExit, CliOutcome, PROTOCOL_MESSAGE, PROTOCOL_REMEDY, Request, StdoutRule,
-    UNSAFE_BODY_MESSAGE, UNSAFE_BODY_REMEDY, emit,
+    CliError, CliExit, CliOutcome, CredentialSource, PROTOCOL_MESSAGE, PROTOCOL_REMEDY, Request,
+    StdoutRule, UNSAFE_BODY_MESSAGE, UNSAFE_BODY_REMEDY, emit,
 };
 use super::dashboard_link::{LinkTls, Remedies, refusal, transport};
 
@@ -218,7 +218,7 @@ pub(crate) fn render(answer: &LookupAnswer) -> Result<String, String> {
 pub(crate) async fn lookup(
     base: &str,
     tls: &LinkTls,
-    token: &str,
+    (token, source): (&str, CredentialSource),
     input: &LookupInput,
     args: &LookupEmailArgs,
 ) -> Result<LookupAnswer, CliError> {
@@ -239,7 +239,7 @@ pub(crate) async fn lookup(
         )
     })?;
     let body = super::dashboard_link::AdminBody::Json(request_body(input, args));
-    let remedies = Remedies::read(base);
+    let remedies = Remedies::read(base).sent(source);
     let response = super::dashboard_link::admin_call_url(
         reqwest::Method::POST,
         endpoint,
@@ -331,7 +331,7 @@ pub(crate) async fn lookup_run(
 ) -> (CliOutcome, Vec<String>) {
     let token = super::dashboard_link::read_token(token);
     let mut secrets: Vec<String> = token.iter().cloned().collect();
-    let (base, tls, token) = match super::dashboard_link::resolved(
+    let (base, tls, token, source) = match super::dashboard_link::resolved(
         args.gateway.url.clone(),
         args.tls.clone(),
         load,
@@ -366,7 +366,7 @@ pub(crate) async fn lookup_run(
     let (LookupInput::Email(secret) | LookupInput::Cursor(secret)) = &asked;
     secrets.push(secret.clone());
     let both = [token.as_str(), secret.as_str()];
-    let out = match lookup(&base, &tls, &token, &asked, &args).await {
+    let out = match lookup(&base, &tls, (&token, source), &asked, &args).await {
         Ok(mut answer) => {
             if redact_answer(&mut answer, &token) {
                 match render(&answer) {

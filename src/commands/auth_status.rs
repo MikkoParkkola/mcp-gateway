@@ -300,7 +300,7 @@ async fn status_run(
         Source::Env
     };
     let set = token.as_deref().unwrap_or_default().to_owned();
-    let (base, tls, token) = match resolved(
+    let (base, tls, token, _) = match resolved(
         args.gateway.url,
         args.tls,
         load,

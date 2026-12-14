@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use super::super::dashboard_link::TOKEN_ENV;
-use super::{CliError, CliExit, token_remedy};
+use super::{CliError, CliExit, CredentialSource, token_remedy};
 use crate::cli::credential::{CredentialError, Saved, saved_secret};
 
 /// The one profile a command reads; a login writes the same name.
@@ -90,7 +90,14 @@ pub(crate) fn credential_for(origin: &str) -> Result<Option<String>, CliError> {
     let Some(root) = root else {
         return Ok(None);
     };
-    let refused = |kind, message: String| Err(CliError::new(kind, message, token_remedy(origin)));
+    // No credential was sent, so the environment variable is the way to supply one.
+    let refused = |kind, message: String| {
+        Err(CliError::new(
+            kind,
+            message,
+            token_remedy(origin, CredentialSource::Env),
+        ))
+    };
     match saved_secret(&root, PROFILE, &aimed, keychain.get()) {
         Ok(Saved::None) => Ok(None),
         Ok(Saved::NotAnOrigin) => refused(

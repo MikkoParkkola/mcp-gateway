@@ -24,6 +24,7 @@ use super::super::dashboard_link::{
     AdminCallError, AdminClientOptions, AdminFailureKind, AdminResponse, AdminStream, LinkTls,
     admin_stream_url, read_token, redact_body,
 };
+use super::CredentialSource;
 use super::{CliError, CliExit, CliOutcome, api_url, method, render_response, resolve_token};
 use crate::gateway::routes;
 
@@ -423,7 +424,7 @@ async fn buffered(
     until: Instant,
     token: &str,
     json: bool,
-    origin: &str,
+    credential: (&str, CredentialSource),
     path: &str,
 ) -> CliOutcome {
     let AdminStream {
@@ -479,7 +480,14 @@ async fn buffered(
         body: bytes,
     };
     let target = (path, &reqwest::Method::GET);
-    render_response(&response, token, json, origin, target, super::Request::Read)
+    render_response(
+        &response,
+        token,
+        json,
+        credential,
+        target,
+        super::Request::Read,
+    )
 }
 
 /// Writes and flushes one printed piece: `Ok(true)` to go on, `Ok(false)`
@@ -583,8 +591,8 @@ where
         return error.outcome(args.json, &[redaction.as_str()]);
     }
     let (mode, origin) = (mode_of(&url), url.origin().ascii_serialization());
-    let token = match resolve_token(credential, &origin) {
-        Ok(token) => token,
+    let (token, source) = match resolve_token(credential, &origin) {
+        Ok(resolved) => resolved,
         Err(error) => return error.outcome(args.json, &[""]),
     };
     let started = Instant::now();
@@ -610,7 +618,15 @@ where
     };
     if !streamable(mode, &answer) {
         let until = started + deadlines.fallback_total;
-        return buffered(answer, until, &token, args.json, &origin, &args.path).await;
+        return buffered(
+            answer,
+            until,
+            &token,
+            args.json,
+            (&origin, source),
+            &args.path,
+        )
+        .await;
     }
     let total = if mode == Mode::Stream {
         deadlines.stream_total
