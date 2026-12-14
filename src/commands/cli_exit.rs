@@ -496,20 +496,20 @@ pub(crate) fn known_not_run(status: reqwest::StatusCode, body: &Value) -> bool {
 pub(crate) fn resolve_token(
     credential: Result<String, TokenError>,
     origin: &str,
-) -> Result<String, CliError> {
+) -> Result<(String, CredentialSource), CliError> {
     match credential {
         Ok(token) if token.chars().any(char::is_control) => Err(CliError::new(
             CliExit::Usage,
             "MCP_GATEWAY_TOKEN holds a control character.",
             "Unset or replace MCP_GATEWAY_TOKEN, then retry.",
         )),
-        Ok(token) => Ok(token),
+        Ok(token) => Ok((token, CredentialSource::Env)),
         Err(TokenError::Missing) => match saved_login::credential_for(origin) {
-            Ok(Some(saved)) => Ok(saved),
+            Ok(Some(saved)) => Ok((saved, CredentialSource::Saved)),
             Ok(None) => Err(CliError::new(
                 CliExit::AuthRefused,
                 "No gateway credential is available.",
-                token_remedy(origin),
+                token_remedy(origin, CredentialSource::Env),
             )),
             Err(refused) => Err(refused),
         },
@@ -521,10 +521,28 @@ pub(crate) fn resolve_token(
     }
 }
 
-/// The remedy for a missing or refused token (design D4).
+/// Where the credential a remote command sent came from, so a refusal names the fix that matches it.
 #[cfg(feature = "webui")]
-pub(crate) fn token_remedy(origin: &str) -> String {
-    format!("Set MCP_GATEWAY_TOKEN to a valid token for {origin}, then retry.")
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CredentialSource {
+    /// `MCP_GATEWAY_TOKEN`.
+    Env,
+    /// The saved login (`mcp-gateway login`).
+    Saved,
+}
+
+/// The remedy for a missing or refused token (design D4): the environment variable for a token that came from it
+/// (or none at all), the login command for a saved key the gateway rejected.
+#[cfg(feature = "webui")]
+pub(crate) fn token_remedy(origin: &str, source: CredentialSource) -> String {
+    match source {
+        CredentialSource::Env => {
+            format!("Set MCP_GATEWAY_TOKEN to a valid token for {origin}, then retry.")
+        }
+        CredentialSource::Saved => format!(
+            "The saved key may be revoked or expired. Run `mcp-gateway login --gateway {origin}`, then retry."
+        ),
+    }
 }
 
 /// What a reader closing stdout early means for the exit.
@@ -698,3 +716,8 @@ pub(crate) mod saved_login;
 #[cfg(all(test, feature = "webui"))]
 #[path = "saved_login_tests.rs"]
 mod saved_login_tests;
+
+#[cfg(tp2)]
+#[cfg(all(test, feature = "webui"))]
+#[path = "saved_login_rejected_tests.rs"]
+mod saved_login_rejected_tests;

@@ -15,9 +15,14 @@ use mcp_gateway::cli::dashboard_link::DashboardLinkTls;
 
 /// `fetch_link`, its error as it prints for a run holding `token`.
 async fn fetch_link(base: &str, token: &str, tls: &LinkTls) -> Result<String, String> {
-    super::dashboard_link::fetch_link(base, token, tls)
-        .await
-        .map_err(|error| error.outcome(false, &[token]).stderr().to_string())
+    super::dashboard_link::fetch_link(
+        base,
+        token,
+        crate::commands::cli_exit::CredentialSource::Env,
+        tls,
+    )
+    .await
+    .map_err(|error| error.outcome(false, &[token]).stderr().to_string())
 }
 
 const LINK: &str = "https://127.0.0.1:1/dashboard?bootstrap=abc";
@@ -186,7 +191,14 @@ async fn a_server_certificate_from_another_ca_fails_verification() {
     let s = stand_in(true).await;
     let tls = with(Some(s.path("other-ca.crt")), Some(s.identity("client")));
     // A real handshake (design delta 5): the walk must reach the rustls error under two io::Errors.
-    let error = match super::dashboard_link::fetch_link(&s.base, "tok", &tls).await {
+    let error = match super::dashboard_link::fetch_link(
+        &s.base,
+        "tok",
+        crate::commands::cli_exit::CredentialSource::Env,
+        &tls,
+    )
+    .await
+    {
         Ok(link) => {
             panic!("the server does not chain to the given CA, yet a link came back: {link}")
         }
