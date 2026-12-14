@@ -6,7 +6,7 @@
 use super::*;
 use clap::{Arg, ArgAction, CommandFactory as _};
 
-/// The leaf commands as typed: 74 with the `runtime-substrate` feature, 73 without (A3: an empty tree cannot pass).
+/// The leaf commands as typed: 75 with the `runtime-substrate` feature, 74 without (A3: an empty tree cannot pass).
 const LEAVES: &[&str] = &[
     "accounts init-store",
     "accounts migrate-credentials",
@@ -16,6 +16,7 @@ const LEAVES: &[&str] = &[
     "audit show",
     "audit verify",
     "auth status",
+    "backends preview",
     "backends revive",
     "backends update",
     "cap discover",
@@ -132,6 +133,7 @@ const WANT_JSON_CAPABLE: &[&str] = &[
 const WANT_JSON_DEFAULT: &[&str] = &[
     "audit lookup-email",
     "audit show",
+    "backends preview",
     "backends revive",
     "backends update",
     "cap remote create",
@@ -189,6 +191,7 @@ const WANT_REMOTE_ON_SHARED_ERRORS: &[&str] = &[
     "api",
     "audit lookup-email",
     "auth status",
+    "backends preview",
     "backends revive",
     "backends update",
     "cap remote create",
