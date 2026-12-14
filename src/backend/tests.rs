@@ -187,14 +187,8 @@ fn oauth_requires_per_user_isolation_reflects_config() {
     };
     let oauth = |enabled: bool, shared: bool| crate::config::OAuthConfig {
         enabled,
-        scopes: vec![],
-        client_id: None,
-        client_secret: None,
-        callback_host: None,
-        callback_port: None,
-        callback_path: None,
-        token_refresh_buffer_secs: 300,
         shared_account: shared,
+        ..Default::default()
     };
     // Enabled, gateway-held, not blessed shared → guard MUST fire.
     assert!(
@@ -221,17 +215,7 @@ fn oauth_requires_per_user_isolation_reflects_config() {
 // the last chokepoint. Contradiction holds for BOTH implemented strategies.
 #[test]
 fn create_oauth_client_refuses_identity_propagation_backends() {
-    let oauth_enabled = crate::config::OAuthConfig {
-        enabled: true,
-        scopes: vec![],
-        client_id: None,
-        client_secret: None,
-        callback_host: None,
-        callback_port: None,
-        callback_path: None,
-        token_refresh_buffer_secs: 300,
-        shared_account: false,
-    };
+    let oauth_enabled = crate::config::OAuthConfig::default();
     let idp = |strategy: crate::identity_propagation::PropagationStrategyKind| {
         crate::identity_propagation::IdentityPropagationConfig {
             strategy,

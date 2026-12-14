@@ -22,22 +22,26 @@
 //! - `iat` is checked: tokens issued more than `max_token_age` ago are rejected
 //!   to prevent OIDC token replay (default 5 minutes).
 //!
-//! # PQC Migration Note (issue #116)
+//! # Signing algorithms and the post-quantum transition (issue #116)
 //!
-//! RS256 / RS384 / RS512 algorithms are accepted here because external OIDC
-//! providers (Google, GitHub, Azure AD) issue RSA-signed ID tokens and we cannot
-//! control their signing algorithm.  RSA is broken by Shor's algorithm on a CRQC.
+//! RS256 / RS384 / RS512, ES256 and ES384 are accepted because external OIDC
+//! providers (Google, GitHub, Azure AD) choose the signing algorithm, not us.
+//! None of them is post-quantum: Shor's algorithm on a CRQC breaks RSA and
+//! elliptic-curve signatures alike, so key size only buys classical margin.
 //!
-//! This module will migrate to ECDSA (ES256/ES384) and EDDSA (Ed25519) when those
-//! algorithms are widely supported by `IdP` JWKS endpoints.  ES256 is already
-//! supported in this codebase — operators running their own `IdP` (Keycloak, Dex,
-//! Authentik) should configure it to issue ES256 tokens as the PQC-transition
-//! interim step.  ES256 is not broken by Grover's algorithm at 256-bit key sizes.
+//! Until providers issue post-quantum signatures, operators running their own
+//! `IdP` should configure it to sign with **ES384** (ECDSA P-384), or RS256
+//! with a key of 3072 bits or more, where its signer supports that. (Dex's
+//! built-in signer does neither; it needs an external signer such as its Vault
+//! signer.) Do not choose ES256 (P-256). ES256 tokens are still accepted,
+//! because refusing them would break logins at providers that issue them, but
+//! each issuer that sends a verified one gets a deprecation warning naming
+//! ES384, once per verifier lifetime.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use dashmap::DashMap;
+use dashmap::{DashMap, DashSet};
 use jsonwebtoken::{
     Algorithm, DecodingKey, Header, TokenData, Validation,
     jwk::{AlgorithmParameters, JwkSet},
@@ -321,6 +325,10 @@ impl Default for JwksCache {
 
 /// OIDC token verifier — holds provider configs and the JWKS cache.
 pub struct OidcVerifier {
+    /// Issuers already warned about ES256. Bounded by the
+    /// configured providers: only a matched issuer with a valid signature is
+    /// ever inserted.
+    es256_warned: DashSet<String>,
     providers: Vec<KeyServerProviderConfig>,
     jwks_cache: Arc<JwksCache>,
 }
@@ -332,6 +340,7 @@ impl OidcVerifier {
         Self {
             providers,
             jwks_cache: Arc::new(JwksCache::new()),
+            es256_warned: DashSet::new(),
         }
     }
 
@@ -345,6 +354,7 @@ impl OidcVerifier {
         Self {
             providers,
             jwks_cache: Arc::new(JwksCache::with_http_client(http)),
+            es256_warned: DashSet::new(),
         }
     }
 
@@ -425,6 +435,16 @@ impl OidcVerifier {
         let token_data: TokenData<IdTokenClaims> =
             jsonwebtoken::decode(token, &decoding_key, &validation)?;
         let claims = token_data.claims;
+
+        // Signature verified, so this issuer really signs with P-256. Warn once
+        // per issuer rather than per login.
+        if header.alg == Algorithm::ES256 && self.es256_warned.insert(provider.issuer.clone()) {
+            warn!(
+                issuer = %provider.issuer,
+                "OIDC issuer signs ID tokens with ES256 (P-256), which is deprecated; \
+                 if you run this IdP, sign with ES384, or RS256 with a key of 3072 bits or more"
+            );
+        }
 
         // Manual audience check. For an enabled key server, `audiences` is
         // guaranteed non-empty by `KeyServerConfig::validate` (MIK-6784, GW.4),
@@ -769,3 +789,7 @@ mod tests {
         assert_ne!(a.stable_actor_id(), b.stable_actor_id());
     }
 }
+
+#[cfg(test)]
+#[path = "oidc_es256_tests.rs"]
+mod es256_tests;

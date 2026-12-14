@@ -166,15 +166,44 @@ backends:
     headers:
       Authorization: "Bearer ${MY_SAAS_TOKEN}"
 
-  my_google:
-    http_url: "https://mcp.googleapis.com/mcp"
+  google_drive:
+    http_url: "https://drivemcp.googleapis.com/mcp/v1"
     streamable_http: true
     oauth:
       enabled: true
+      issuer: "https://accounts.google.com"
       scopes:
         - "https://www.googleapis.com/auth/drive.readonly"
-      client_id: "env:GOOGLE_CLIENT_ID"
+        - "offline_access"
+      client_id: "env:GOOGLE_MCP_CLIENT_ID"
+      client_secret: "env:GOOGLE_MCP_CLIENT_SECRET"
 ```
+
+### Google Workspace
+
+Google hosts one MCP server per Workspace product at
+`https://<product>mcp.googleapis.com/mcp/v1` (Gmail, Drive, Docs, Sheets,
+Slides, Calendar, Chat, Tasks; People is `https://people.googleapis.com/mcp/v1`).
+Google's terms require AI agents to reach Workspace through these servers.
+Each one is an ordinary backend like `google_drive` above. Four details matter:
+
+- Google has no dynamic client registration. Create an OAuth client in the
+  Google Cloud console, tick "Use this client for an AI-powered agent", and
+  set `client_id` and `client_secret`. Without the agent flag every call fails
+  with a generic `invalid token`.
+- Enable both the MCP service (for example `drivemcp.googleapis.com`) and the
+  product API (`drive.googleapis.com`) in the project.
+- Keep `issuer: "https://accounts.google.com"`. Google's resource metadata
+  spells its issuer with a trailing slash and its own metadata without one;
+  the pin tells the gateway which spelling to hold the metadata to.
+- List the scopes you need instead of leaving `scopes` empty: the servers
+  advertise full-access scopes, and an empty list requests all of them.
+  `offline_access` asks for a refresh token.
+
+Each server is its own backend and its own browser consent. On a gateway that
+serves more than one person, these gateway-held logins are refused by the
+per-user isolation guard unless the backend sets `shared_account: true` for a
+genuinely shared mailbox or calendar.
 
 Credentials require TLS. An enabled backend whose `http_url` or `a2a_url` is
 `http://` against a host off this machine is refused at config load when its

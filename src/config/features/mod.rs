@@ -13,6 +13,7 @@ mod error_budget;
 mod failsafe;
 mod idempotency;
 mod key_server;
+mod oauth;
 mod playbooks;
 mod runtime;
 mod security;
@@ -33,6 +34,7 @@ pub use key_server::{
     KeyServerConfig, KeyServerOidcConfig, KeyServerPolicyConfig, KeyServerProviderConfig,
     PolicyMatchConfig, PolicyScopesConfig,
 };
+pub use oauth::OAuthConfig;
 pub use playbooks::PlaybooksConfig;
 pub use runtime::{RuntimeAvailabilityConfig, RuntimeConfig, RuntimeProfileConfig};
 pub use security::{

@@ -12,3 +12,7 @@
 # Keep this empty. The right fix for a fixable base-image CVE is to bump the
 # base image (FROM debian:bookworm-slim -> newer) or the offending package, not
 # ignore it.
+#
+# This file covers the default image only. The -full image scans read
+# .github/trivyignore-full.yaml instead (trivy-action cannot combine a YAML ignore file
+# with a plain one), so an entry that must apply to both goes in both files.

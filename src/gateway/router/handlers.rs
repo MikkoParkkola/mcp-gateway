@@ -2008,8 +2008,7 @@ async fn meta_mcp_dispatch(
 /// The methods whose results carry `ttlMs` and `cacheScope`.
 ///
 /// Five, from the `CacheableResult` interface. `server/discover` supports
-/// caching too, but is not in this list — its document is built elsewhere and
-/// the fields are added there when its own scope is decided.
+/// caching too, but its shared discovery document sets its own hints.
 const CACHEABLE_METHODS: &[&str] = &[
     "tools/list",
     "prompts/list",
@@ -2228,7 +2227,7 @@ mod cacheable_field_tests {
     #[tokio::test]
     async fn a_non_cacheable_method_gets_neither_field() {
         let response = JsonRpcResponse::success(RequestId::Number(1), serde_json::json!({}));
-        let built = build_modern_response(response, StatusCode::OK, "server/discover");
+        let built = build_modern_response(response, StatusCode::OK, "tools/call");
         let bytes = axum::body::to_bytes(built.into_body(), usize::MAX)
             .await
             .expect("the builder produces a complete in-memory body");
