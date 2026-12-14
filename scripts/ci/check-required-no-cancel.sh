@@ -23,7 +23,7 @@ import sys
 import yaml
 
 with open(sys.argv[1], encoding="utf-8") as f:
-    doc = yaml.safe_load(f)
+    doc = yaml.load(f, Loader=yaml.BaseLoader)  # strings only: job ids `yes` and `on` stay distinct keys
 if not isinstance(doc, dict):
     sys.exit(f"{sys.argv[1]}: not a workflow mapping")
 if "concurrency" in doc:
@@ -47,10 +47,15 @@ if [ "${1:-}" = "--self-test" ]; then
   printf 'on: pull_request_target\n"concurrency": g\njobs: {}\n' >"$tmp/quoted-key.yml"
   printf 'on: pull_request_target\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          concurrency: is only text here\n          cancel-in-progress: nor is this\n' >"$tmp/clean.yml"
   printf 'on: [\n' >"$tmp/broken.yml"
-  for f in top no-cancel-key job inline-job quoted-key; do
-    if [ -z "$(offending "$tmp/$f.yml")" ]; then echo "self-test: $f.yml was not caught" >&2; exit 1; fi
+  # A YAML 1.1 loader reads the job ids yes and on as the same boolean key and keeps only the last.
+  printf 'on: pull_request_target\njobs:\n  yes:\n    concurrency: g\n    runs-on: ubuntu-latest\n  on:\n    runs-on: ubuntu-latest\n' >"$tmp/bool-ids.yml"
+  # Each standalone assignment fails the self-test (set -e) when the parser rejects a valid fixture.
+  for f in top no-cancel-key job inline-job quoted-key bool-ids; do
+    out="$(offending "$tmp/$f.yml")"
+    if [ -z "$out" ]; then echo "self-test: $f.yml was not caught" >&2; exit 1; fi
   done
-  if [ -n "$(offending "$tmp/clean.yml")" ]; then echo "self-test: clean.yml was flagged" >&2; exit 1; fi
+  out="$(offending "$tmp/clean.yml")"
+  if [ -n "$out" ]; then echo "self-test: clean.yml was flagged" >&2; exit 1; fi
   if offending "$tmp/broken.yml" >/dev/null 2>&1; then echo "self-test: an unparsable file passed" >&2; exit 1; fi
   if offending "$tmp/missing.yml" >/dev/null 2>&1; then echo "self-test: a missing file passed" >&2; exit 1; fi
   echo "self-test: top-level, job-level, inline, quoted-key and no-cancel-in-progress groups are caught; script text passes; unreadable files fail"
