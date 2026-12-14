@@ -65,6 +65,7 @@ const CASES: &[(&str, &[&str])] = &[
         "ALLOWED src/mtls/identity/cert.rs parse CertIdentity {",
         &[
             "doc:LIT-CI",
+            "doc:DER-CI",
             PRIVATE_FIELDS,
             NO_CHILDREN,
             SOURCES_PIN,
@@ -361,7 +362,7 @@ fn pairs(evidence: &str) -> Vec<Pair> {
 #[test]
 fn each_compile_fail_has_a_one_line_twin() {
     let found = pairs(&source(EVIDENCE));
-    assert_eq!(found.len(), 13, "premise: the 13 pairs are read");
+    assert_eq!(found.len(), 14, "premise: the 14 pairs are read");
     for pair in found {
         let id = &pair.id;
         assert_eq!(

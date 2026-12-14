@@ -44,6 +44,7 @@ impl Fake {
 }
 
 impl SecretStore for Fake {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         StoreKind::Keychain
     }

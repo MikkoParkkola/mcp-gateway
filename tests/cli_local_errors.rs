@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! A local command that fails says so in two stderr lines, `error: <what happened>` and then what to do, exits 1
 //! (2 for a wrong invocation), and keeps stdout to what it printed before failing. The table holds one entry per
-//! leaf of the real command tree except the four remote leaves, so a command added without an entry fails here.
+//! leaf of the real command tree except the remote leaves, so a command added without an entry fails here.
 //! Every leaf is checked through the built binary at `--log-level off`: a forced failure in the two-line shape, or,
 //! for a leaf with no local failure to force, a plain run that exits 0; `serve` keeps its own fatal-line contract.
 
@@ -14,8 +14,12 @@ mod guards;
 mod leaves_b;
 #[path = "common/provenance_fixture.rs"]
 mod provenance_fixture;
+#[path = "common/pty.rs"]
+mod pty;
 #[path = "cli_local_errors/scenarios.rs"]
 mod scenarios;
+#[path = "common/stream.rs"]
+mod stream;
 
 use std::path::Path;
 use std::process::Output;
@@ -23,11 +27,25 @@ use std::process::Output;
 use clap::CommandFactory as _;
 
 /// The remote leaves, which report on the remote error shape instead.
-const REMOTE: [&str; 4] = [
+const REMOTE: [&str; 18] = [
     "api",
     "audit lookup-email",
+    "auth status",
+    "backends revive",
+    "backends update",
+    "cap remote create",
+    "cap remote list",
+    "cap remote remove",
+    "cap remote show",
+    "cap remote update",
+    "cap remote validate",
+    "config reload",
+    "config show",
     "dashboard-link",
+    "discovery adopt",
+    "discovery list",
     "events dead-letters",
+    "registry search",
 ];
 
 /// What one stderr line must hold.
@@ -357,7 +375,7 @@ fn table() -> Vec<(&'static str, Expect)> {
                 text(&p.join("caps")),
             ],
             exit: 1,
-            stdout: "Discovering API spec from not-a-url ...\n".to_owned(),
+            stdout: "Discovering API spec from <invalid-url> ...\n".to_owned(),
             first: Pin::Starts("error: "),
             second: Pin::NonEmpty,
         }),
@@ -500,15 +518,12 @@ fn the_table_covers_every_local_leaf() {
         .map(|(k, _)| *k)
         .collect();
     cannot_fail.sort_unstable();
-    assert_eq!(
-        cannot_fail,
-        [
-            "cap install",
-            "cap registry-list",
-            "cap search",
-            "provenance verify"
-        ]
-    );
+    let mut want = vec!["cap install", "cap registry-list", "cap search"];
+    // Without the web UI, logout is refused in the two-line shape instead.
+    #[cfg(feature = "webui")]
+    want.push("logout");
+    want.push("provenance verify");
+    assert_eq!(cannot_fail, want);
     let exempt: Vec<&str> = rows
         .iter()
         // An exemption counts only with its reason written down.

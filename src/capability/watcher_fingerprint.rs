@@ -107,3 +107,60 @@ pub(super) fn fingerprint(dirs: &[String]) -> Option<Fingerprint> {
     found.sort();
     Some(found)
 }
+
+/// The stale-check fingerprint: the watched capability trees, then the lock's
+/// observed state as one more element. The lock is read whole, so an edit
+/// that changes only a digest moves it, which file length and mtime would
+/// not show.
+pub(super) fn with_lock(
+    dirs: &[String],
+    lock: Option<(PathBuf, Vec<String>)>,
+    walk: fn(&[String]) -> Option<Fingerprint>,
+) -> Option<Fingerprint> {
+    let mut found = walk(dirs)?;
+    if let Some((config, roots)) = lock {
+        let seen = super::super::lock_place::observe(&config, &roots);
+        found.push((usize::MAX, format!("lock:{seen:?}"), 0, 0));
+    }
+    Some(found)
+}
+
+/// Whether a file event at `path` is worth a reload: the lock or a
+/// projection's generation link in the lock's directory, or a YAML file. A
+/// YAML file beside the lock is the config's neighbour, not a capability,
+/// unless that directory is itself a root.
+pub(super) fn relevant(lock_dir: Option<&Path>, roots: &[String], path: &Path) -> bool {
+    if lock_dir.is_some_and(|dir| is_lock_path(dir, path)) {
+        return true;
+    }
+    let yaml = path
+        .extension()
+        .is_some_and(|ext| ext == "yaml" || ext == "yml");
+    let neighbour = lock_dir.is_some_and(|dir| {
+        path.parent().is_some_and(|parent| same_dir(parent, dir))
+            && !roots.iter().any(|root| same_dir(Path::new(root), dir))
+    });
+    yaml && !neighbour
+}
+
+/// Whether two paths name one directory. A file event arrives under the
+/// directory's real path (macOS reports `/private/var` for `/var`), while the
+/// watch was registered under the configured spelling, so the two are compared
+/// by what they resolve to when they differ.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    a == b
+        || matches!(
+            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (Ok(real_a), Ok(real_b)) if real_a == real_b
+        )
+}
+
+/// Whether `path` is the lock, or a projection's generation link (`..data`,
+/// its temporary, a `..2026_x` directory), directly in `dir`.
+pub(super) fn is_lock_path(dir: &Path, path: &Path) -> bool {
+    path.parent().is_some_and(|parent| same_dir(parent, dir))
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name == "capabilities.lock" || name.starts_with(".."))
+}

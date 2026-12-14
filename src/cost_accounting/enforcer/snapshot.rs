@@ -180,10 +180,10 @@ impl BudgetEnforcer {
     /// earlier day. A clock it cannot read keeps the saved spend counting
     /// instead: discarding it would restart the budgets at zero.
     fn restore_day(&self, persisted: &super::super::persistence::PersistedCosts) -> Option<u64> {
-        let now = crate::clock::unix_secs();
         let saved = persisted.saved_at;
-        let same_day = match persisted.day_basis.as_deref() {
-            Some("local") => now.map(|now| self.day_key(now) == self.day_key(saved)),
+        let same_day = self.same_day(persisted);
+        match persisted.day_basis.as_deref() {
+            Some("local") => {}
             // A basis this build does not recognise counts as a pre-upgrade
             // UTC day: discarding it would restart the budgets at zero.
             basis => {
@@ -194,14 +194,12 @@ impl BudgetEnforcer {
                         "Persisted cost data names a day basis this gateway does not recognise; restoring it as a UTC day"
                     );
                 }
-                let same = now.map(|now| now / 86_400 == saved / 86_400);
-                if same != Ok(false) {
+                if same_day != Ok(false) {
                     self.legacy_utc_day
                         .store(saved / 86_400 + 1, std::sync::atomic::Ordering::Relaxed);
                 }
-                same
             }
-        };
+        }
         if same_day == Ok(false) {
             tracing::info!(
                 // The pre-split module path, kept as the log target.
@@ -212,6 +210,29 @@ impl BudgetEnforcer {
             return None;
         }
         Some(self.day_key(saved))
+    }
+
+    /// Whether `persisted` would count today, without touching any state: the
+    /// boot path asks this of two candidate files before restoring one.
+    pub(crate) fn is_open_day(
+        &self,
+        persisted: &super::super::persistence::PersistedCosts,
+    ) -> bool {
+        self.same_day(persisted) != Ok(false)
+    }
+
+    /// Whether `persisted` was saved on today's day, on its own day basis
+    /// (local when it says so, else UTC). Err when the clock is unreadable.
+    fn same_day(
+        &self,
+        persisted: &super::super::persistence::PersistedCosts,
+    ) -> Result<bool, crate::clock::ClockBeforeEpoch> {
+        let now = crate::clock::unix_secs()?;
+        let saved = persisted.saved_at;
+        Ok(match persisted.day_basis.as_deref() {
+            Some("local") => self.day_key(now) == self.day_key(saved),
+            _ => now / 86_400 == saved / 86_400,
+        })
     }
 
     /// The per-tool day rows.

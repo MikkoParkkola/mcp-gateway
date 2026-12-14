@@ -1,0 +1,280 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! Windows walk: each directory is held by handle and listed through it, and
+//! each entry is opened relative to that handle (`NtCreateFile` with
+//! `RootDirectory`, `FILE_OPEN_REPARSE_POINT`), so no path is resolved again.
+//! No reparse point (a symlink or a junction) inside a root is followed:
+//! one is refused by its attributes, at the listing and again on the open
+//! handle. Unix follows links that stay inside the root; Windows follows none.
+
+use std::fs::File;
+use std::io::Read as _;
+use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::path::{Path, PathBuf};
+
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+};
+
+use crate::win_acl::{Relative, list_dir, open_in};
+
+use super::{Bound, Bounds, Located, ReadFile, Unread, Walk, Why, capability_name};
+
+fn failed(error: &std::io::Error) -> Why {
+    Why::Failed(error.kind())
+}
+
+pub(super) fn read_one(path: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
+    let file = crate::private_fs::open_file_read(path).map_err(|e| failed(&e))?;
+    read_held(file, bounds.file_bytes)
+}
+
+#[cfg(any(feature = "webui", all(test, unix)))]
+pub(super) fn read_in(root: &Path, relative: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
+    #[cfg(test)]
+    return read_located(root, relative, bounds, None).map(|located| located.bytes);
+    #[cfg(not(test))]
+    read_located(root, relative, bounds).map(|located| located.bytes)
+}
+
+/// No link is followed here, so the trail is the path asked for and there is
+/// no file id; the step hook is never called.
+pub(super) fn read_located(
+    root: &Path,
+    relative: &Path,
+    bounds: &Bounds,
+    #[cfg(test)] _hook: Option<&dyn Fn(usize)>,
+) -> Result<Located, Why> {
+    let mut ctx = Ctx::new(bounds);
+    let mut dir = open_root(root).map_err(|e| failed(&e))?;
+    let parts: Vec<_> = relative.components().collect();
+    let Some((last, dirs)) = parts.split_last() else {
+        return Err(Why::NotRegular);
+    };
+    for part in dirs {
+        let std::path::Component::Normal(name) = part else {
+            return Err(Why::OutsideRoot);
+        };
+        let name = name
+            .to_str()
+            .ok_or(Why::Failed(std::io::ErrorKind::InvalidData))?;
+        dir = ctx.open_dir(&dir, name)?;
+    }
+    let std::path::Component::Normal(name) = last else {
+        return Err(Why::OutsideRoot);
+    };
+    let name = name
+        .to_str()
+        .ok_or(Why::Failed(std::io::ErrorKind::InvalidData))?;
+    let file = open_in(&dir, name, Relative::ReadFile).map_err(|e| failed(&e))?;
+    let bytes = read_held(file, bounds.file_bytes)?;
+    Ok(Located {
+        bytes,
+        id: None,
+        trail: vec![relative.to_path_buf()],
+    })
+}
+
+/// Hold `root`. The root is the operator's own path: it alone is opened
+/// following links.
+fn open_root(root: &Path) -> std::io::Result<File> {
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(root)?;
+    if !held.metadata()?.is_dir() {
+        return Err(std::io::Error::other("not a directory"));
+    }
+    Ok(held)
+}
+
+/// The size of an open handle if it is a regular file, not a reparse point.
+fn size_of(file: &File) -> Result<u64, Why> {
+    let meta = file.metadata().map_err(|e| failed(&e))?;
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(Why::OutsideRoot);
+    }
+    if !meta.is_file() {
+        return Err(Why::NotRegular);
+    }
+    Ok(meta.len())
+}
+
+/// Read an open handle whole: a regular file, not a reparse point, at most
+/// `limit` bytes.
+fn read_held(file: File, limit: u64) -> Result<Vec<u8>, Why> {
+    if size_of(&file)? > limit {
+        return Err(Why::TooLarge);
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| failed(&e))?;
+    if bytes.len() as u64 > limit {
+        return Err(Why::TooLarge);
+    }
+    Ok(bytes)
+}
+
+struct Stop;
+
+struct Ctx<'a> {
+    bounds: &'a Bounds,
+    out: Walk,
+    files: usize,
+    entries: usize,
+    dirs: usize,
+    staged: u64,
+}
+
+pub(super) fn walk(root: &Path, bounds: &Bounds) -> std::io::Result<Walk> {
+    let held = open_root(root)?;
+    let mut ctx = Ctx::new(bounds);
+    let _ = ctx.visit(&held, root, 0);
+    Ok(ctx.out)
+}
+
+impl<'a> Ctx<'a> {
+    fn new(bounds: &'a Bounds) -> Self {
+        Self {
+            bounds,
+            out: Walk::default(),
+            files: 0,
+            entries: 0,
+            dirs: 0,
+            staged: 0,
+        }
+    }
+}
+
+impl Ctx<'_> {
+    fn skipped(&mut self, bound: Bound, count: usize) {
+        self.out.coverage.hit(bound);
+        self.out.coverage.not_examined_at_least += count;
+    }
+
+    fn unread(&mut self, path: PathBuf, why: Why) {
+        self.out.unread.push(Unread { path, why });
+    }
+
+    fn visit(&mut self, dir: &File, lexical: &Path, depth: usize) -> Result<(), Stop> {
+        // Listed only up to what is left of the entry budget, so a wide
+        // directory is never buffered past it.
+        let left = self.bounds.entries.saturating_sub(self.entries);
+        let (mut listed, over) = match list_dir(dir, left) {
+            Ok(listed) => listed,
+            Err(e) => {
+                self.out.coverage.unlisted += 1;
+                self.unread(lexical.to_path_buf(), failed(&e));
+                return Ok(());
+            }
+        };
+        self.entries += listed.len();
+        listed.sort_by(|a, b| a.name.cmp(&b.name));
+        for entry in listed {
+            let path = lexical.join(&entry.name);
+            // Not valid UTF-16 (an unpaired surrogate): no capability file is
+            // named so, but a directory could be; reported, never dropped.
+            let Some(name) = entry.name.to_str() else {
+                self.unread(path, Why::Failed(std::io::ErrorKind::InvalidData));
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            let wanted = capability_name(name);
+            if entry.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                if wanted {
+                    self.unread(path, Why::OutsideRoot);
+                }
+            } else if entry.attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                self.enter(dir, name, path, depth)?;
+            } else if wanted {
+                self.read_file(dir, name, path)?;
+            }
+        }
+        if over {
+            // At least the entry over the budget; the rest were never listed.
+            self.skipped(Bound::Entries, 1);
+            return Err(Stop);
+        }
+        Ok(())
+    }
+
+    fn enter(&mut self, dir: &File, name: &str, path: PathBuf, depth: usize) -> Result<(), Stop> {
+        if depth + 1 > self.bounds.depth {
+            self.skipped(Bound::Depth, 1);
+            return Ok(());
+        }
+        let child = match self.open_dir(dir, name) {
+            Ok(child) => child,
+            Err(why) => {
+                // A directory that cannot be opened (not a bound): what lies
+                // below it is unknown.
+                if matches!(why, Why::Failed(_)) {
+                    self.out.coverage.unlisted += 1;
+                }
+                self.unread(path, why);
+                return Ok(());
+            }
+        };
+        self.visit(&child, &path, depth + 1)
+    }
+
+    /// Open a subdirectory, charged to the directory budget before the open,
+    /// and judged again on the handle: a junction swapped in after the
+    /// listing is refused, never walked.
+    fn open_dir(&mut self, dir: &File, name: &str) -> Result<File, Why> {
+        self.dirs += 1;
+        if self.dirs > self.bounds.dirs {
+            self.skipped(Bound::Dirs, 1);
+            return Err(Why::Bounded(Bound::Dirs));
+        }
+        let child = open_in(dir, name, Relative::ListDir).map_err(|e| failed(&e))?;
+        let meta = child.metadata().map_err(|e| failed(&e))?;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(Why::OutsideRoot);
+        }
+        Ok(child)
+    }
+
+    fn read_file(&mut self, dir: &File, name: &str, path: PathBuf) -> Result<(), Stop> {
+        if self.files >= self.bounds.files {
+            self.skipped(Bound::Files, 1);
+            return Err(Stop);
+        }
+        self.files += 1;
+        let file = match open_in(dir, name, Relative::ReadFile) {
+            Ok(file) => file,
+            Err(e) => {
+                self.unread(path, failed(&e));
+                return Ok(());
+            }
+        };
+        let size = match size_of(&file) {
+            Ok(size) if size > self.bounds.file_bytes => Err(Why::TooLarge),
+            other => other,
+        };
+        let size = match size {
+            Ok(size) => size,
+            Err(why) => {
+                self.unread(path, why);
+                return Ok(());
+            }
+        };
+        // Judged before the read: no read allocates past the staging cap.
+        let left = self.bounds.staging_bytes.saturating_sub(self.staged);
+        if size > left {
+            self.skipped(Bound::Staging, 1);
+            return Err(Stop);
+        }
+        match read_held(file, self.bounds.file_bytes.min(left)) {
+            Ok(bytes) => {
+                self.staged += bytes.len() as u64;
+                self.out.files.push(ReadFile { path, bytes });
+            }
+            Err(why) => self.unread(path, why),
+        }
+        Ok(())
+    }
+}

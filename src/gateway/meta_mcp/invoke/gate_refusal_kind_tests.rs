@@ -149,6 +149,7 @@ fn only_an_authorization_refusal_is_recorded_at_dispatch() {
 /// A caller with no signing, nonce or task: the backstop's settle is a no-op.
 fn caller() -> crate::gateway::meta_mcp::MetaMcpCallerContext<'static> {
     crate::gateway::meta_mcp::MetaMcpCallerContext {
+        previous_secret: false,
         signing: None,
         execution: None,
         credential_principal: None,
@@ -238,20 +239,11 @@ async fn an_ambiguous_backend_is_not_recorded_as_a_refusal() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unavailable_audit_log_classes_and_counts_nothing() {
     let dir = crate::test_dir_keep::kept_tempdir();
-    let path = dir.path().join("audit.jsonl");
-    let log = crate::security::TransparencyLogger::open(std::sync::Arc::new(
-        crate::security::transparency_log::TransparencyLogConfig {
-            enabled: true,
-            path: path.to_string_lossy().into_owned(),
-            key_id: "r5-unavailable".to_owned(),
-            ..Default::default()
-        },
-    ))
-    .expect("the log opens");
-    let mut meta = crate::gateway::meta_mcp::MetaMcp::new(std::sync::Arc::new(
-        crate::backend::BackendRegistry::new(),
-    ));
-    meta.enable_transparency_log(std::sync::Arc::new(log));
+    let (meta, _, path) = super::super::audit_owner::fixture::logged_meta_for_test(
+        dir.path(),
+        "r5-unavailable",
+        crate::security::audit::AuditFailurePolicy::BestEffort,
+    );
     let store = std::sync::Arc::new(crate::counters::CounterStore::new(
         crate::clock::unix_secs().expect("a readable clock"),
     ));
@@ -264,6 +256,7 @@ async fn an_unavailable_audit_log_classes_and_counts_nothing() {
         "trace-r5",
         Err(Error::AuditUnavailable),
         super::super::audit::DispatchNotes::default(),
+        None,
     ));
     assert!(matches!(result, Err(Error::AuditUnavailable)), "{result:?}");
     // No file is no record; any other read error must not pass as one.

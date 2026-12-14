@@ -6,12 +6,36 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// The mode a replaced file gets.
+/// The access a replaced file gets. The owner rules differ by platform; see
+/// [`write_atomic`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileMode {
-    /// Owner-only (0600 / owner-only DACL), whatever the target had.
+    /// Unix: mode 0600 whatever the target had. That is the mode bits only:
+    /// Linux and Android also drop an access list the new file got from its
+    /// folder, but macOS does not strip one, so on macOS an inherited ACL can
+    /// still let other users in. Windows: the new file is owned by the account
+    /// the gateway runs as (its token user) and carries a protected DACL with
+    /// one entry, for that account. A volume that keeps no access lists (FAT,
+    /// exFAT) cannot hold either, so a `Private` save there is refused: the
+    /// target is not replaced, and the empty scratch the create made is
+    /// deleted, or, when that deletion fails, the failure is appended to the
+    /// error and the empty scratch stays. Which existing Windows targets may
+    /// be replaced: see [`write_atomic`].
     Private,
-    /// Never wider than the existing target; see `inherit_mode`.
+    /// On unix the mode bits are kept or narrowed, never widened; see
+    /// `inherit_mode`. Access can still be wider than the mode bits show: on
+    /// macOS an ACL entry inherited from the folder is not stripped. With no
+    /// regular file to inherit from, the new file gets the platform's normal
+    /// creation defaults (on unix the umask, or the folder's default ACL). On
+    /// unix the group
+    /// is kept when the process may take it; the full mode is kept only when
+    /// the group matched and both files are proven to carry no POSIX access
+    /// ACL (only Linux and Android can prove it), otherwise the mode is cut
+    /// to the owner's bits. On Windows, on a volume that keeps access lists,
+    /// the owner and access list of the target as the writer inspected it are
+    /// kept or the save is refused (the rename does not check it again; see
+    /// [`write_atomic`]); on a volume without access list support the file is
+    /// created with the defaults.
     Inherit,
 }
 
@@ -25,8 +49,76 @@ pub enum Symlink {
 }
 
 /// Replace `path` with `bytes` atomically. A failure before the rename leaves the
-/// old file untouched and removes the scratch. NO directory fsync: a failure after
+/// old file untouched, and the writer then tries to remove its scratch; see
+/// below for when that removal can fail. NO directory fsync: a failure after
 /// the rename would report a committed write as failed (MIK-8664 AC PR7.8).
+///
+/// Owner rules. On unix, for a regular file the writer finds at the path when
+/// the save begins (its snapshot), the new file belongs to that snapshot's
+/// owner. A process that may hand a file over
+/// (root) does so, so a gateway running as root no longer turns a user's file
+/// into a root-owned one. Any other process saving a file someone else owns
+/// is refused with `foreign-owner`.
+///
+/// On Windows, on a volume that keeps access lists, a `Private` save replaces
+/// an existing target only when its owner is one of two accounts: the account
+/// the gateway runs as (its token user), or the default owner its token gives
+/// new files (the Administrators group for an elevated gateway). Any other
+/// owner, or none, is refused with `foreign-owner` before any scratch exists.
+/// Before that test, a target that cannot be opened to read its owner, a
+/// volume that cannot be asked whether it keeps access lists, an owner that
+/// cannot be read, and a token whose user or default owner cannot be read
+/// are each refused with `descriptor-unreadable`; that also comes before the
+/// no-ACL refusal below.
+/// The new file is then owned by the gateway's own account (see
+/// [`FileMode::Private`]), so an Administrators-owned target becomes owned by
+/// that account. On a volume without access lists the owner is not checked,
+/// and the private create itself refuses (see [`FileMode::Private`]).
+///
+/// A Windows `Inherit` save over an existing target, on a volume that keeps
+/// access lists, keeps the target's owner and access list or is refused; on a
+/// volume without access list support it creates the file with the default
+/// settings (see [`FileMode::Inherit`]). On Windows both modes judge the entry
+/// the writer inspected before creating its scratch; the rename does not
+/// check it again, so an entry swapped in after that is replaced unchecked.
+/// A symlink replaced in place
+/// (`Symlink::Replace`), or no file at all, has no owner to keep.
+///
+/// On unix the writer tries to remove its scratch file on every failure. The
+/// four refusals below leave the target untouched; if removing the scratch
+/// itself fails, that error is returned instead and the scratch can stay.
+/// Off unix the writer also tries, and in most paths a removal that fails is
+/// not reported: the original error is returned and the scratch can stay.
+/// Two Windows paths do report it: an `Inherit` scratch created with the
+/// target's protected list that then fails its check returns the removal
+/// error instead, and the no-ACL private-create refusal appends it to its
+/// message.
+/// Each refusal is an
+/// `io::ErrorKind::PermissionDenied` error whose message starts with its
+/// code:
+/// - `foreign-owner`: the target's owner fails the owner rules above. Run the
+///   gateway as that owner or give it the file.
+/// - `target-changed`: the check just before the rename found that the
+///   target no longer matched the writer's snapshot, or that the new copy no
+///   longer had the owner, group and mode it was given (on Linux and Android
+///   also its labels and stripped ACL), or that the scratch's name no longer
+///   names the open scratch, usually because another process
+///   replaced or changed one of them. Save again. A
+///   change made after that check and before the rename is not caught.
+/// - `label-not-kept` (Linux, Android): the target's `SELinux` or SMACK label
+///   could not be read, could not be set on the new file, or did not read
+///   back. Allow the gateway to read and set it or drop the label.
+/// - `acl-not-kept` (macOS): the first open of the target was denied, so its
+///   access control list cannot be checked. Make sure the gateway can open
+///   the file: read access on it and execute (traverse) permission on each
+///   folder above it, then save again. The mode is still
+///   cut to owner bits, as `Inherit` says, because macOS cannot show an ACL
+///   is absent.
+///
+/// Other failures come back as ordinary I/O errors without a code, for
+/// example the operating system's error when a root `chown` is refused.
+/// Windows has its own codes for an access list that cannot be kept
+/// (`acl-mismatch`, `security-label` and others); see the Windows module.
 pub fn write_atomic(
     path: &Path,
     bytes: &[u8],
@@ -38,8 +130,8 @@ pub fn write_atomic(
 
 /// [`write_atomic`] with `check` run once the scratch's bytes are written and
 /// synced, before the rename (on unix also before the scratch's access is
-/// settled; elsewhere after the scratch is closed): an `Err` removes it and
-/// leaves `path` untouched. Config history's save checks there that its
+/// settled; elsewhere after the scratch is closed): an `Err` leaves `path`
+/// untouched, and the writer tries to remove the scratch as above. Config history's save checks there that its
 /// record is still the store's newest (design D-2), so a save past its
 /// deadline never renames over newer history.
 pub(crate) fn write_atomic_checked(
@@ -120,8 +212,9 @@ fn write_at(
             None
         }
     };
-    // Windows: a private copy is owned by the gateway's account, so a
-    // `Private` save keeps the target's owner or refuses (WRITER.5).
+    // Windows: `Private` replaces only a target whose owner passes
+    // `windows::private_owner_allows`, before any scratch; the scratch itself
+    // follows the private creation policy of `create_new_private` (WRITER.5).
     #[cfg(windows)]
     if mode == FileMode::Private && target_meta.is_some() {
         windows::private_owner_allows(target)?;
@@ -424,7 +517,7 @@ mod label_tests;
 #[path = "config_persistence_winacl_tests.rs"]
 mod winacl_tests;
 
-// WRITER.5: a Windows `Private` save keeps the owner or refuses.
+// WRITER.5: a Windows `Private` save checks the target's owner or refuses.
 #[cfg(tp3)]
 #[cfg(all(test, windows))]
 #[path = "config_persistence_winpriv_tests.rs"]

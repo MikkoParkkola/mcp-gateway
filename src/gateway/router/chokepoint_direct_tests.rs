@@ -436,7 +436,7 @@ async fn f2d_giveback_a_refused_direct_send_keeps_no_spend() {
     for backend in BACKENDS {
         let (refused, spends, fresh, sent) = crate::test_day::same_utc_day_async(|| async move {
             let mut cfg = CostGovernanceConfig {
-                enabled: true,
+                enabled: Some(true),
                 ..Default::default()
             };
             cfg.tool_costs.insert("read".to_string(), 1.0);

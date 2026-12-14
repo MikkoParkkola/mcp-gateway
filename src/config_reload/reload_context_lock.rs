@@ -304,7 +304,7 @@ impl ReloadContext {
 /// which is a real fault in the file.
 fn line_of_refused_file(path: &std::path::Path) -> Option<u32> {
     let text = crate::config::Config::guarded_text(path).ok()?;
-    let error = crate::yaml::from_str::<crate::config::Config>(&text).err()?;
+    let error = crate::yaml::from_str::<crate::config::Config>(text.expose_str()).err()?;
     u32::try_from(error.location()?.line()).ok()
 }
 

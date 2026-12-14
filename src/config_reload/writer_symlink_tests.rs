@@ -8,7 +8,6 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::*;
 use crate::config::Config;
 use crate::config_persistence::CommentLoss;
 use crate::fs_lock::ExclusiveFileLock;
@@ -117,12 +116,13 @@ where
 }
 
 #[test]
-fn edit_config_refuses_when_the_link_moves() {
+fn plan_then_apply_refuses_when_the_link_moves() {
     cli_race(|at| {
-        crate::config_persistence::edit_config(&at, CommentLoss::Rewrite, |c| {
+        crate::config_persistence::plan_config(&at, CommentLoss::Rewrite, |c| {
             add_b(c);
-            Ok(())
+            Ok(crate::cli_support::SecretPlan::none())
         })
+        .and_then(crate::config_persistence::ConfigPlan::apply)
         .map(drop)
     });
 }
@@ -140,16 +140,6 @@ fn edit_config_text_refuses_when_the_link_moves() {
     });
 }
 
-#[test]
-#[allow(deprecated)] // the deprecated whole-config writer still locks
-fn write_config_refuses_when_the_link_moves() {
-    cli_race(|at| {
-        let mut config = Config::load(Some(&at)).expect("config loads");
-        add_b(&mut config);
-        crate::config_persistence::write_config(&at, &config)
-    });
-}
-
 #[tokio::test]
 async fn a_no_gateway_mutation_refuses_when_the_link_moves() {
     async_race(|at| async move {
@@ -160,47 +150,6 @@ async fn a_no_gateway_mutation_refuses_when_the_link_moves() {
         .await
         .err()
         .map(|e| e.to_string())
-    })
-    .await;
-}
-
-#[tokio::test]
-#[allow(deprecated)] // the deprecated whole-config writer still locks
-async fn a_no_gateway_whole_config_write_refuses_when_the_link_moves() {
-    async_race(|at| {
-        let mut config = Config::load(Some(&at)).expect("config loads");
-        add_b(&mut config);
-        async move {
-            super::write::write_config_and_reload_outcome(&at, &config, None)
-                .await
-                .err()
-                .map(|e| e.to_string())
-        }
-    })
-    .await;
-}
-
-/// The live gateway's whole-config writer refuses the same race.
-#[tokio::test]
-async fn a_live_whole_config_write_refuses_when_the_link_moves() {
-    async_race(|at| {
-        let running = Config::load(Some(&at)).expect("config loads");
-        let mut config = running.clone();
-        add_b(&mut config);
-        let ctx = ReloadContext::new(
-            at.clone(),
-            std::sync::Arc::new(LiveConfig::new(running)),
-            std::sync::Arc::new(crate::backend::BackendRegistry::new()),
-            crate::config::FailsafeConfig::default(),
-            Duration::from_secs(60),
-        )
-        .expect("context");
-        async move {
-            ctx.write_and_reload_outcome_within(&at, BOUND, &config)
-                .await
-                .err()
-                .map(|e| e.to_string())
-        }
     })
     .await;
 }
@@ -235,17 +184,18 @@ async fn a_config_broken_before_the_lock_is_refused_under_it() {
     assert!(l.lock.exists(), "the lock file stays: the GH462 exception");
 }
 
-/// Run a CLI `edit_config` that waits on the held lock, apply `meanwhile`,
+/// Run a CLI plan-then-apply that waits on the held lock, apply `meanwhile`,
 /// release, and return its refusal.
 fn cli_refusal(meanwhile: impl FnOnce(&Linked)) -> (Linked, String) {
     let (l, held) = linked();
     let waiting = crate::config_persistence::when_waiting_for_lock(&l.link);
     let at = l.link.clone();
     let writer = std::thread::spawn(move || {
-        crate::config_persistence::edit_config(&at, CommentLoss::Rewrite, |c| {
+        crate::config_persistence::plan_config(&at, CommentLoss::Rewrite, |c| {
             add_b(c);
-            Ok(())
+            Ok(crate::cli_support::SecretPlan::none())
         })
+        .and_then(crate::config_persistence::ConfigPlan::apply)
     });
     waiting
         .recv_timeout(BOUND)
@@ -282,20 +232,20 @@ fn a_link_removed_while_waiting_writes_nothing() {
     assert_eq!(real, START, "the locked config is untouched");
 }
 
-/// The whole-config writer, which does not read the config first, still
-/// refuses a target deleted while it waited: no config is recreated from
-/// its caller's copy (GH462).
+/// A no-gateway mutation refuses a target deleted while it waited: the load
+/// under the lock fails, and no config is recreated (GH462).
 #[tokio::test]
-#[allow(deprecated)] // the deprecated whole-config writer still locks
-async fn a_whole_config_write_does_not_recreate_a_deleted_target() {
+async fn a_no_gateway_mutation_does_not_recreate_a_deleted_target() {
     let (l, held) = linked();
-    let config = Config::load(Some(&l.link)).expect("config loads");
     let before = crate::fs_lock::lock_attempts(&l.lock);
     let at = l.link.clone();
     let writer = tokio::spawn(async move {
-        super::write::write_config_and_reload_outcome(&at, &config, None)
-            .await
-            .is_err()
+        super::write::mutate_config_and_reload(&at, None, |c| {
+            add_b(c);
+            Ok::<(), String>(())
+        })
+        .await
+        .is_err()
     });
     writer_waits(&l.lock, before).await;
     std::fs::remove_file(&l.real).expect("delete target");
@@ -313,11 +263,12 @@ fn a_config_deleted_during_the_edit_is_not_recreated() {
     let path = dir.path().join("gateway.yaml");
     write_owner_only(&path, START).expect("write config");
     let at = path.clone();
-    let refused = crate::config_persistence::edit_config(&path, CommentLoss::Rewrite, move |c| {
+    let refused = crate::config_persistence::plan_config(&path, CommentLoss::Rewrite, move |c| {
         std::fs::remove_file(&at).expect("delete");
         add_b(c);
-        Ok(())
+        Ok(crate::cli_support::SecretPlan::none())
     })
+    .and_then(crate::config_persistence::ConfigPlan::apply)
     .expect_err("a deleted config refuses");
     assert!(refused.contains("deleted during the write"), "{refused}");
     assert!(!path.exists(), "the deleted config stays deleted");

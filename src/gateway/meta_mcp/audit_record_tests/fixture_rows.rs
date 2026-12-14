@@ -357,6 +357,7 @@ async fn p4_admission_routing_profile() {
         .expect("an outcome for a refusal");
     let decision = serde_json::to_value(notes.decided(
         &meta,
+        None,
         outcome,
         crate::security::audit::CredentialKind::None,
     ))
@@ -405,6 +406,7 @@ async fn t4_policy_allowed_tools() {
         .expect("an outcome for a refusal");
     let decision = serde_json::to_value(notes.decided(
         &meta,
+        None,
         outcome,
         crate::security::audit::CredentialKind::None,
     ))
@@ -453,6 +455,7 @@ async fn t5_policy_allowed_tools_from_the_memo() {
         .expect("an outcome for a refusal");
     let decision = serde_json::to_value(notes.decided(
         &meta,
+        None,
         outcome,
         crate::security::audit::CredentialKind::None,
     ))

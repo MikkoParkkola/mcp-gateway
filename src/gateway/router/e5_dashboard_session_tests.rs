@@ -658,6 +658,24 @@ async fn expired_cookie_on_public_path_passes() {
     )
     .await;
     assert!(is_admin_view(&with_bearer), "{}", with_bearer.body);
+
+    // R8: beside a bad bearer, the header decides alone: refused, and the dead
+    // cookie is still cleared on that refusal.
+    let beside_garbage = issue(&state);
+    age(&state, &beside_garbage, IDLE + MIN);
+    let refused = send(
+        &state,
+        request(
+            "GET",
+            STATUS,
+            Some(&beside_garbage),
+            Some("not-a-token"),
+            false,
+        ),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED, "{}", refused.body);
+    assert!(refused.clears_cookie(), "{}", refused.set_cookie());
 }
 
 /// E5-T17: limits come from the live config, so a reload applies to sessions

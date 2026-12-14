@@ -43,7 +43,7 @@ fn start(
     let mut evaluated = Config::load_evaluated(Some(&path)).expect("config loads");
     let env = Arc::new(evaluated.live_env());
     if let Some(bytes) = grants_bytes {
-        env.set_startup_grants(Some(bytes));
+        env.set_startup_grants(Some(bytes.into()));
     }
     let raw = env.take_startup_inputs().expect("startup inputs");
     let (live, store) = hold_at(

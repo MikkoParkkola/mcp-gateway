@@ -260,6 +260,7 @@ fn refusal_who() -> crate::security::audit::AuditWho {
         account: String::new(),
         authority: None,
         subject: None,
+        previous_secret: false,
     }
 }
 

@@ -425,7 +425,10 @@ async fn a_cleartext_off_host_refresh_is_refused_before_sending() {
     }
     hold(&late, &token("a1", Some("r1"), true));
 
-    let error = late.refresh_token().await.expect_err("refused");
+    let error = late
+        .refresh_token(crate::oauth::login_gate::FlightWait::Queue)
+        .await
+        .expect_err("refused");
     assert!(error.to_string().contains("SSRF blocked"), "{error}");
     assert_eq!(server.requests(), 0);
     assert_eq!(
@@ -449,7 +452,12 @@ async fn a_stored_rotation_that_kept_the_access_token_is_adopted() {
     late.storage.save(&key, RESOURCE, &rotated).unwrap();
     *late.current_token.write() = Some(live);
 
-    assert_eq!(late.refresh_token().await.unwrap(), "a1");
+    assert_eq!(
+        late.refresh_token(crate::oauth::login_gate::FlightWait::Queue)
+            .await
+            .unwrap(),
+        "a1"
+    );
     assert_eq!(
         server.requests(),
         0,
@@ -739,6 +747,8 @@ mod lease_bound_flight;
 mod lease_bound_renewal;
 #[path = "refresh_flight_sharing_tests.rs"]
 mod sharing;
+#[path = "refresh_flight_start_tests.rs"]
+mod start_refresh;
 
 #[cfg(feature = "webui")]
 #[path = "refresh_flight_issuer_switch_tests.rs"]
@@ -758,7 +768,7 @@ async fn an_oversized_expires_in_is_refused() {
     let client = client(dir.path(), &server);
     hold(&client, &token("a1", Some("r1"), true));
     let refused = client
-        .refresh_token()
+        .refresh_token(crate::oauth::login_gate::FlightWait::Queue)
         .await
         .expect_err("an oversized expires_in is refused");
     assert!(

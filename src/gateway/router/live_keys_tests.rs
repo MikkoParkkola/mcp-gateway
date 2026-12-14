@@ -12,7 +12,6 @@ use tower::ServiceExt;
 use super::create_router;
 use super::tests::test_router_app_state_with_auth;
 use crate::config::{ApiKeyConfig, AuthConfig};
-use crate::config_reload::ReloadContext;
 
 const KEPT: &str = "live-keys-kept-secret";
 const ADDED: &str = "live-keys-added-secret";
@@ -65,18 +64,6 @@ fn file_text(keys: &[ApiKeyConfig]) -> String {
     text
 }
 
-/// A reload context over `state`'s live config, reading `path`.
-fn reloader(state: &Arc<super::AppState>, path: &std::path::Path) -> ReloadContext {
-    ReloadContext::new(
-        path.to_path_buf(),
-        Arc::clone(&state.live_config),
-        Arc::clone(&state.backends),
-        crate::config::FailsafeConfig::default(),
-        std::time::Duration::from_secs(60),
-    )
-    .expect("the registry pairs with the config")
-}
-
 /// Reload `keys` from a file into `state`.
 async fn reload_keys(state: &Arc<super::AppState>, dir: &std::path::Path, keys: &[ApiKeyConfig]) {
     reload_text(state, dir, file_text(keys)).await;
@@ -86,7 +73,7 @@ async fn reload_keys(state: &Arc<super::AppState>, dir: &std::path::Path, keys: 
 pub(super) async fn reload_text(state: &Arc<super::AppState>, dir: &std::path::Path, text: String) {
     let path = dir.join("gateway.yaml");
     crate::gateway::test_helpers::write_owner_only(&path, text).expect("write");
-    reloader(state, &path)
+    crate::test_reload::reloader(state, &path)
         .reload_outcome()
         .await
         .expect("the key edit applies");
@@ -98,7 +85,7 @@ fn ping() -> serde_json::Value {
 }
 
 /// `body` with `secret` on `path`, through `router`.
-async fn send(
+pub(super) async fn send(
     router: &axum::Router,
     path: &str,
     secret: &str,

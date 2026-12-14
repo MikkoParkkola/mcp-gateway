@@ -152,6 +152,7 @@ async fn started(
     Arc<Browser>,
     tempfile::TempDir,
     std::time::Instant,
+    String,
 ) {
     let origin = refreshing_server(Arc::clone(stall), 3600).await;
     let dir = tempfile::tempdir().unwrap();
@@ -165,19 +166,38 @@ async fn started(
         .await
         .expect("start task")
         .expect("the approved login starts the backend");
-    (backend, browser, dir, spawned)
+    (backend, browser, dir, spawned, origin)
 }
 
-/// RACE.1: the stored token has lapsed. A non-interactive rebuild passes its
-/// login check and parks; a call then refreshes on the pooled transport and
-/// stalls at the token server, holding that transport's OAuth client. Once
-/// released, the rebuild cannot authorize its replacement, and the pooled
-/// transport is the same one, still connected. The call then completes on it.
-#[tokio::test]
-async fn a_probe_rebuild_leaves_a_transport_whose_token_is_being_refreshed() {
+/// Who drives the parked rebuild: the health probe (no person waits for it) or a person.
+#[derive(Clone, Copy)]
+enum Rebuild {
+    Probe,
+    Person,
+}
+
+/// Everything a RACE row holds once its rebuild is parked at the take gate and the call's refresh is stalled.
+struct Parked {
+    stall: Arc<RefreshStall>,
+    _release: ReleaseOnDrop,
+    backend: Arc<Backend>,
+    browser: Arc<Browser>,
+    _dir: tempfile::TempDir,
+    spawned: std::time::Instant,
+    old: Arc<dyn Transport>,
+    gate: Arc<MarkWindowGate>,
+    restarting: tokio::task::JoinHandle<Result<RestartOutcome>>,
+    call: tokio::task::JoinHandle<Result<JsonRpcResponse>>,
+    /// The backend's origin, which keys the start hook.
+    origin: String,
+}
+
+/// A signed-in backend whose stored token has lapsed; a rebuild driven `by` the probe or a person, parked past its
+/// login check; and a call whose refresh is stalled at the token server, holding the credential's flight.
+async fn parked_rebuild(by: Rebuild) -> Parked {
     let stall = Arc::new(RefreshStall::default());
-    let (backend, browser, _dir, spawned) = started(&stall).await;
-    let _release = ReleaseOnDrop(Arc::clone(&stall));
+    let (backend, browser, dir, spawned, origin) = started(&stall).await;
+    let release = ReleaseOnDrop(Arc::clone(&stall));
     let old = pooled(&backend).expect("premise: the backend started");
     within(
         "the stored token lapsing",
@@ -191,7 +211,12 @@ async fn a_probe_rebuild_leaves_a_transport_whose_token_is_being_refreshed() {
         let backend = Arc::clone(&backend);
         // Inside the task: a spawn does not inherit the non-interactive scope.
         tokio::spawn(async move {
-            crate::oauth::login_gate::non_interactive(backend.force_restart()).await
+            match by {
+                Rebuild::Probe => {
+                    crate::oauth::login_gate::non_interactive(backend.force_restart()).await
+                }
+                Rebuild::Person => backend.force_restart().await,
+            }
         })
     };
     within(
@@ -215,6 +240,41 @@ async fn a_probe_rebuild_leaves_a_transport_whose_token_is_being_refreshed() {
         spawned.elapsed() < RENEWER_FIRST_CHECK,
         "premise: the stalled refresh arrived before the renewer could check, so it is the call's"
     );
+    Parked {
+        stall,
+        _release: release,
+        backend,
+        browser,
+        _dir: dir,
+        spawned,
+        old,
+        gate,
+        restarting,
+        call,
+        origin,
+    }
+}
+
+/// RACE.1: the stored token has lapsed. A non-interactive rebuild passes its
+/// login check and parks; a call then refreshes on the pooled transport and
+/// stalls at the token server, holding that transport's OAuth client. Once
+/// released, the rebuild cannot authorize its replacement, and the pooled
+/// transport is the same one, still connected. The call then completes on it.
+#[tokio::test]
+async fn a_probe_rebuild_leaves_a_transport_whose_token_is_being_refreshed() {
+    let Parked {
+        stall,
+        _release,
+        backend,
+        browser,
+        _dir,
+        spawned,
+        old,
+        gate,
+        restarting,
+        call,
+        origin: _,
+    } = parked_rebuild(Rebuild::Probe).await;
     gate.release.notify_one();
 
     // A hang here names its suspect: the replacement start waiting on the
@@ -257,6 +317,53 @@ async fn a_probe_rebuild_leaves_a_transport_whose_token_is_being_refreshed() {
         Some(json!({"content": [{"type": "text", "text": "served"}]})),
         "the call completed on the pooled transport: {answer:?}"
     );
+}
+
+/// RACE.2: the same interleaving with a person driving the rebuild. Its start queues behind the call's stalled
+/// refresh instead of answering at once, and once that refresh lands, adopts the token it stored: the rebuild
+/// succeeds, no second refresh reaches the server, and no login opens.
+// Current-thread on purpose: the start hook's AtFlight signal certifies queueing only when the row cannot run until
+// the rebuild's task has polled the flight's lock and yielded (the start runs on this runtime: a plain tokio::spawn).
+#[tokio::test(flavor = "current_thread")]
+async fn a_person_driven_rebuild_adopts_the_refresh_it_queued_behind() {
+    let parked = parked_rebuild(Rebuild::Person).await;
+    let (queued, _) = crate::transport::start_hook::hold(
+        &parked.origin,
+        crate::transport::start_hook::Point::AtFlight,
+    );
+    parked.gate.release.notify_one();
+    // Raised in the same poll as the flight's lock, so once this wakes, the rebuild's refresh is queued there. A
+    // start that does not queue never raises it, and this wait fails.
+    within(
+        "the rebuild's refresh queuing on the credential flight",
+        queued.notified(),
+    )
+    .await;
+    parked.stall.release();
+    let outcome = within(
+        "the queued rebuild finishing on the adopted token",
+        parked.restarting,
+    )
+    .await
+    .expect("restart task");
+    assert!(
+        outcome.is_ok(),
+        "the rebuild adopts the stored token: {outcome:?}"
+    );
+    assert_eq!(
+        parked.stall.arrivals(),
+        1,
+        "the rebuild sent no refresh of its own"
+    );
+    assert_eq!(
+        parked.browser.opens(),
+        1,
+        "no login opened beyond the first sign-in"
+    );
+    within("the call parked on the refresh", parked.call)
+        .await
+        .expect("call task")
+        .expect("the refreshed call is served");
 }
 
 /// RACE.5: an interactive start holds the start lock while its login is

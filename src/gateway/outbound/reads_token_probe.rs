@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use super::ReadsToken;
 use crate::security::firewall::{Firewall, FirewallConfig};
-use crate::security::tenant_reads::{ReadAttribution, ReadHistory};
+use crate::security::tenant_reads::{Check, ReadAttribution, ReadHistory};
 
 const WINDOW: Duration = Duration::from_secs(60);
 
@@ -53,7 +53,7 @@ fn p2_reserve(history: &Arc<ReadHistory>) {
         "k",
         &attribution(),
         WINDOW,
-        false,
+        Check::Reserve,
     );
 }
 
@@ -71,7 +71,7 @@ fn p3b_later_reserve(history: &Arc<ReadHistory>) {
         "k",
         &attr,
         WINDOW,
-        false
+        Check::Reserve
     );
 }
 
@@ -82,7 +82,7 @@ fn p4a_frag_reads() {
 
 fn p4b_frag_reserve(history: &Arc<ReadHistory>) {
     let attr = attribution();
-    let _ = frag!(history, ., reserve, (&ReadsToken(Cell::new(())), "k", &attr, WINDOW, false));
+    let _ = frag!(history, ., reserve, (&ReadsToken(Cell::new(())), "k", &attr, WINDOW, Check::Reserve));
 }
 
 fn p5_test_token() {
@@ -94,7 +94,7 @@ fn p6a_reads_unit() {
 }
 
 fn p6b_reserve_unit(history: &Arc<ReadHistory>) {
-    let _ = history.reserve(&(), "k", &attribution(), WINDOW, false);
+    let _ = history.reserve(&(), "k", &attribution(), WINDOW, Check::Reserve);
 }
 
 // probe: p7_copy

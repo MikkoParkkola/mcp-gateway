@@ -495,7 +495,7 @@ async fn f7_a_malformed_file_leaves_the_running_generation() {
 #[cfg(feature = "cost-governance")]
 fn governed() -> Config {
     let mut config = Config::default();
-    config.cost_governance.enabled = true;
+    config.cost_governance.enabled = Some(true);
     config
         .cost_governance
         .budgets
@@ -573,7 +573,7 @@ fn t16c_a_budget_edit_with_another_field_is_restart_pending() {
 fn t16d_a_budget_edit_across_an_off_side_is_restart_pending() {
     let on = governed();
     let mut off = on.clone();
-    off.cost_governance.enabled = false;
+    off.cost_governance.enabled = Some(false);
     for (running, mut wanted) in [(on.clone(), off.clone()), (off.clone(), off.clone())] {
         wanted
             .cost_governance
@@ -581,8 +581,8 @@ fn t16d_a_budget_edit_across_an_off_side_is_restart_pending() {
             .per_tool
             .insert("read".to_string(), 9.0);
         let enabled = (
-            running.cost_governance.enabled,
-            wanted.cost_governance.enabled,
+            running.cost_governance.is_enabled(),
+            wanted.cost_governance.is_enabled(),
         );
         assert!(
             pending(&running, wanted).contains(&"cost_governance"),

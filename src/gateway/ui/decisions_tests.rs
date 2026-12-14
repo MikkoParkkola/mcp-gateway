@@ -116,6 +116,7 @@ async fn state_with_store(
 
 fn client(admin: bool) -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         name: "decisions-route".to_owned(),
         rate_limit: 0,
         backends: vec!["*".to_owned()],

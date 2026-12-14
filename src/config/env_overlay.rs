@@ -79,18 +79,24 @@ impl HomeResolver for SystemHome {
 /// process environment, without touching the process environment.
 #[derive(Clone, Default)]
 pub struct EnvOverlay {
-    /// Assignments made by this overlay's own env files.
-    vars: HashMap<String, String>,
+    /// Assignments made by this overlay's own env files, each value an owner
+    /// zeroed when the overlay drops.
+    vars: HashMap<String, crate::wiped_bytes::WipedText>,
     /// Keys this overlay's files assign. Distinct from `vars`' key set only in
     /// intent, but the intent is what the restart notice is decided from.
     owned: BTreeSet<String>,
-    /// The exact bytes each file was parsed from, in application order.
+    /// Each file the overlay parsed, in application order: a keyed digest of
+    /// its bytes, and the bytes themselves only until the load that built the
+    /// overlay is done with them ([`Self::drop_source_texts`]).
     ///
-    /// Kept so the substitution scan and the parser cannot disagree. Reopening
-    /// a path re-reads whatever is there at that moment, and a reload is
-    /// triggered by a poll of exactly these paths, so a rewrite between the
-    /// two reads is the expected interleaving rather than an exotic one.
-    sources: Vec<(PathBuf, String)>,
+    /// The in-load readers (the substitution scan, the revision's copy) read
+    /// these bytes, never the paths again: a reload is
+    /// triggered by a poll of exactly these paths, so a rewrite between two
+    /// reads is the expected interleaving rather than an exotic one.
+    sources: Vec<EnvSource>,
+    /// Where each key was first assigned, in application order: the env file
+    /// and the 1-based line dotenvy began it on, recorded as it was parsed.
+    assigned_at: BTreeMap<String, (PathBuf, usize)>,
     /// Listed env files that did not exist. Still legal; named in any
     /// unresolved-reference error so the operator sees why a variable is unset.
     absent: Vec<PathBuf>,
@@ -113,6 +119,66 @@ pub(crate) type SecretRefsRead = (BTreeSet<String>, SecretFileDigests);
 pub(crate) fn digest(value: &str) -> [u8; 32] {
     use sha2::Digest as _;
     sha2::Sha256::digest(value.as_bytes()).into()
+}
+
+/// One env file as the overlay holds it.
+#[derive(Clone)]
+struct EnvSource {
+    path: PathBuf,
+    /// [`keyed_digest`] of the bytes parsed: all the reload poll needs.
+    digest: [u8; 32],
+    /// The bytes parsed, until the building load drops them.
+    text: Option<crate::wiped_bytes::WipedText>,
+}
+
+impl EnvSource {
+    /// The bytes' owner, for an in-load reader. Debug and test builds panic
+    /// when they are gone, so a reader moved past the drop fails loudly.
+    fn owner(&self) -> Option<&crate::wiped_bytes::WipedText> {
+        assert!(
+            self.text.is_some() || !cfg!(debug_assertions),
+            "an env file's text was read after the load dropped it"
+        );
+        self.text.as_ref()
+    }
+
+    /// [`Self::owner`]'s text, borrowed. A written call, as row W6 counts.
+    fn text(&self) -> &str {
+        match self.owner() {
+            Some(text) => text.expose_str(),
+            None => "",
+        }
+    }
+}
+
+/// HMAC-SHA-256 of `bytes` under a key drawn at random once per process and
+/// held only in its memory, never written out. An env file is often short
+/// and guessable: a digest that leaves the process (a dump excerpt, a copied
+/// record) cannot be checked offline against candidate contents without the
+/// key. Someone who can read the whole process memory has the key as well,
+/// so this does not defend against that reader.
+fn keyed_digest(bytes: &[u8]) -> [u8; 32] {
+    static KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+    let key = KEY.get_or_init(|| {
+        use rand::RngExt as _;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "HMAC key: per-process key for env-file change digests"
+        )]
+        let key: [u8; 32] = rand::rng().random();
+        key
+    });
+    keyed_digest_with(key, bytes)
+}
+
+/// [`keyed_digest`] under `key`.
+fn keyed_digest_with(key: &[u8; 32], bytes: &[u8]) -> [u8; 32] {
+    use hmac::{KeyInit as _, Mac as _};
+    // invariant: HMAC accepts any key length, so this cannot panic.
+    let mut mac =
+        crate::hashing::HmacSha256::new_from_slice(key).expect("HMAC accepts any key length");
+    mac.update(bytes);
+    mac.finalize().into_bytes().into()
 }
 
 impl std::fmt::Debug for EnvOverlay {
@@ -207,7 +273,9 @@ fn line_number_of(text: &str, buffer: &str) -> Option<usize> {
 /// Scanned by logical line, not physical line. `dotenvy` joins the physical
 /// lines inside an unbalanced quote into one value, so a substitution on a
 /// continuation line is expanded like any other — and a `#` beginning such a
-/// line is part of the value rather than a comment.
+/// line is part of the value rather than a comment. The lines are cut where
+/// `dotenvy`'s own reader cuts them (`load::logical_lines`), not where this
+/// scan would guess.
 pub(crate) fn substitution_naming_defined_key(
     text: &str,
     defined: &BTreeSet<String>,
@@ -219,133 +287,41 @@ pub(crate) fn substitution_naming_defined_key(
     // key all the files own refused `A=1` followed by `B=${A}` -- a
     // configuration that resolves exactly as written.
     let mut unresolved_here = defined.clone();
-    let mut pending: Option<(Option<String>, String)> = None;
-    for line in text.lines() {
-        let (key, value) = if let Some((key, mut open)) = pending.take() {
-            open.push('\n');
-            open.push_str(line);
-            (key, open)
-        } else {
-            let line = line.trim_start();
-            if line.starts_with('#') {
-                continue;
-            }
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-            // `dotenvy` reads the key, skips whitespace, then looks for the
-            // `=` (`parse.rs:48-58`), so ANY whitespace separates the optional
-            // `export` prefix from the key it qualifies. Matching only the
-            // literal `"export "` recorded a tab-separated assignment under the
-            // key `export\tKEY`, so the `KEY` it defines still looked
-            // undefined and a later `${KEY}` in the same file was refused.
-            // `export` is also a legal key on its own, which is why the prefix
-            // only counts when whitespace follows it.
-            let key = key.trim();
-            let key = key
-                .strip_prefix("export")
-                .filter(|rest| rest.starts_with(char::is_whitespace))
-                .unwrap_or(key)
-                .trim()
-                .to_string();
-            (Some(key), value.trim_start().to_string())
-        };
-        // Rescanning the whole value on each continuation keeps the quote
-        // state in one place; env-file values are short enough for that to
-        // cost nothing.
-        let (found, unbalanced) = first_expanded_substitution(&value, &unresolved_here);
-        if found.is_some() {
-            return found;
-        }
-        if unbalanced {
-            pending = Some((key, value));
+    for line in load::logical_lines(text) {
+        let line = line.trim_start();
+        if line.starts_with('#') {
             continue;
         }
-        if let Some(key) = key {
-            unresolved_here.remove(&key);
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        // `dotenvy` reads the key, skips whitespace, then looks for the
+        // `=` (`parse.rs:48-58`), so ANY whitespace separates the optional
+        // `export` prefix from the key it qualifies. Matching only the
+        // literal `"export "` recorded a tab-separated assignment under the
+        // key `export\tKEY`, so the `KEY` it defines still looked
+        // undefined and a later `${KEY}` in the same file was refused.
+        // `export` is also a legal key on its own, which is why the prefix
+        // only counts when whitespace follows it.
+        let key = key.trim();
+        let key = key
+            .strip_prefix("export")
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+            .unwrap_or(key)
+            .trim()
+            .to_string();
+        // `dotenvy`'s assignment parser skips whitespace after `=` and reads a
+        // value that then begins with `#` as empty (0.15.7 `parse.rs`,
+        // `parse_line`), so nothing in it expands.
+        let value = value.trim_start();
+        if !value.starts_with('#')
+            && let Some(found) = load::first_expanded_substitution(value, &unresolved_here)
+        {
+            return Some(found);
         }
+        unresolved_here.remove(&key);
     }
     None
-}
-
-/// The first `${K}` or `$K` in `value` that the parser would expand and that
-/// names a key in `defined`, and whether `value` ends inside an open quote.
-///
-/// The second half is what tells the caller the value continues onto the next
-/// physical line.
-///
-/// One walk, because quoting decides three things at once: a single-quoted
-/// region is inert, a double-quoted region is not, and a trailing comment only
-/// begins outside both. Judging a value inert because it *starts* with a quote
-/// misses `K='literal'$OTHER`, which the parser expands — measured against
-/// `dotenvy` rather than assumed.
-fn first_expanded_substitution(value: &str, defined: &BTreeSet<String>) -> (Option<String>, bool) {
-    let chars: Vec<char> = value.chars().collect();
-    let mut i = 0;
-    let mut single = false;
-    let mut double = false;
-    while i < chars.len() {
-        let c = chars[i];
-        if single {
-            if c == '\'' {
-                single = false;
-            }
-            i += 1;
-            continue;
-        }
-        match c {
-            '\\' => {
-                i += 2;
-                continue;
-            }
-            '\'' => {
-                single = true;
-                i += 1;
-                continue;
-            }
-            '"' => {
-                double = !double;
-                i += 1;
-                continue;
-            }
-            ' ' | '\t' if !double && chars.get(i + 1) == Some(&'#') => return (None, false),
-            '$' => {}
-            _ => {
-                i += 1;
-                continue;
-            }
-        }
-        let mut j = i + 1;
-        // A braced name runs to the closing brace, whatever it contains:
-        // `dotenvy` accepts a `.` in a key and expands `${BASE.URL}` as the
-        // whole dotted name. Stopping at the first non-word character would
-        // look for `BASE` and find nothing.
-        let braced = chars.get(j) == Some(&'{');
-        if braced {
-            j += 1;
-        }
-        let start = j;
-        // An unbraced name is alphanumeric only. `dotenvy` ends it at the
-        // first other character, so `$A_B` expands `A` and leaves `_B`
-        // literal. Accepting `_` here would both miss that expansion and
-        // refuse a reload over `$A_B` when `A_B` is the key that happens to be
-        // defined — measured against `dotenvy`, not assumed.
-        while chars.get(j).is_some_and(|c| {
-            if braced {
-                *c != '}'
-            } else {
-                c.is_alphanumeric()
-            }
-        }) {
-            j += 1;
-        }
-        let name: String = chars[start..j].iter().collect();
-        if !name.is_empty() && defined.contains(&name) {
-            return (Some(name), single || double);
-        }
-        i = j.max(i + 1);
-    }
-    (None, single || double)
 }
 
 impl EnvOverlay {
@@ -370,14 +346,19 @@ impl EnvOverlay {
     pub fn resolve(&self, name: &str) -> Option<String> {
         self.vars
             .get(name)
-            .cloned()
+            .map(|value| value.expose_str().to_owned())
             .or_else(|| std::env::var(name).ok())
     }
 
     /// Every value this overlay's own env files assign: a scan for a name that
     /// a `${VAR}` could carry into the config must see each one as parsed.
     pub(crate) fn assigned_values(&self) -> impl Iterator<Item = &str> {
-        self.vars.values().map(String::as_str)
+        // The borrow is a written call inside a named fn, as row W6 counts;
+        // the method itself is never passed as a value.
+        fn value_text(value: &crate::wiped_bytes::WipedText) -> &str {
+            value.expose_str()
+        }
+        self.vars.values().map(value_text)
     }
 
     /// The reader `keychain:` references resolve through.
@@ -448,24 +429,29 @@ impl EnvOverlay {
     /// restart notice and no reserved-name refusal sees them.
     #[must_use]
     pub(crate) fn with_pending(mut self, pending: BTreeMap<String, String>) -> Self {
-        self.vars.extend(pending);
+        self.vars.extend(
+            pending
+                .into_iter()
+                .map(|(name, value)| (name, crate::wiped_bytes::WipedText::from(value))),
+        );
         self
     }
 
     /// Whether `path` on disk now differs from what this overlay loaded from
     /// it (#1286).
     ///
-    /// Read through the loader's own read, whole: content is compared, never
-    /// size or mtime. Missing matches only a path this overlay found missing;
-    /// a lookup error (a link loop, a denied directory), an unreadable or
-    /// refused file, or a path this overlay neither loaded nor found missing
-    /// (a failed load) always differs.
+    /// Read through the loader's own read, whole, and compared by keyed
+    /// digest, never by size or mtime: the overlay keeps no file bytes once
+    /// its load is done. Missing matches only a path this overlay found
+    /// missing; a lookup error (a link loop, a denied directory), an
+    /// unreadable or refused file, or a path this overlay neither loaded nor
+    /// found missing (a failed load) always differs.
     ///
     /// A path listed more than once is unchanged only when every recorded
     /// load of it agrees with the disk: one stale load still differs.
     pub(crate) fn differs_on_disk(&self, path: &Path) -> bool {
         let was_absent = self.absent.iter().any(|p| p == path);
-        let mut loaded = self.sources.iter().filter(|(p, _)| p == path);
+        let mut loaded = self.sources.iter().filter(|source| source.path == path);
         // The same absence test `apply_file` makes, so the two agree.
         match path.try_exists() {
             Ok(false) => return !was_absent || loaded.next().is_some(),
@@ -474,10 +460,40 @@ impl EnvOverlay {
         }
         match super::secret_file::read_secret_file(path, super::secret_file::SecretFile::EnvFile) {
             Ok(text) => {
+                let now = keyed_digest(text.expose_str().as_bytes());
                 let mut loaded = loaded.peekable();
-                was_absent || loaded.peek().is_none() || loaded.any(|(_, t)| *t != text)
+                was_absent || loaded.peek().is_none() || loaded.any(|source| source.digest != now)
             }
             Err(_) => true,
+        }
+    }
+
+    /// Test-only: whether any env file's text is still held here (row W9).
+    #[cfg(test)]
+    pub(crate) fn holds_source_text(&self) -> bool {
+        self.sources.iter().any(|source| source.text.is_some())
+    }
+
+    /// Drops every env file's bytes, zeroing them: called by the load that
+    /// built this overlay once its last in-load reader has run. What stays is
+    /// each file's keyed digest and the parsed values.
+    pub(crate) fn drop_source_texts(&mut self) {
+        for source in &mut self.sources {
+            source.text = None;
+        }
+    }
+
+    /// Refuses, before the in-load readers run, an overlay whose env text is
+    /// already gone: a reader would otherwise see an empty file and pass its
+    /// check (fail open) in a release build, where the accessor cannot panic.
+    pub(crate) fn require_source_texts(&self) -> Result<()> {
+        match self.sources.iter().find(|source| source.text.is_none()) {
+            None => Ok(()),
+            Some(source) => Err(Error::Config(format!(
+                "Refusing to load config: env file {} was released before the load read it; \
+                 this is a gateway bug, so the load stops rather than skip its checks",
+                source.path.display()
+            ))),
         }
     }
 
@@ -487,12 +503,12 @@ impl EnvOverlay {
     pub fn effective_vars(&self) -> BTreeMap<String, String> {
         self.vars
             .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
+            .map(|(k, v)| (k.clone(), v.expose_str().to_owned()))
             .collect()
     }
 
-    /// Each env file of `order` with the bytes the parser consumed; `None`
-    /// for one that was skipped as absent.
+    /// Each env file of `order` with the bytes the parser consumed, as a
+    /// second zeroing owner; `None` for one that was skipped as absent.
     pub(super) fn env_file_inputs(
         &self,
         order: &[PathBuf],
@@ -503,8 +519,9 @@ impl EnvOverlay {
                 let parsed = self
                     .sources
                     .iter()
-                    .find(|(source, _)| source == path)
-                    .map(|(_, text)| text.as_bytes().to_vec());
+                    .find(|source| &source.path == path)
+                    .and_then(|source| source.owner().cloned())
+                    .map(crate::wiped_bytes::WipedText::into_bytes);
                 (path.to_string_lossy().into_owned(), parsed)
             })
             .collect()

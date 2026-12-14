@@ -139,7 +139,7 @@ fn the_ui_cost_snapshot_on_a_dark_clock_is_undated() {
     use super::enforcer::BudgetEnforcer;
     use super::registry::CostRegistry;
     let cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..CostGovernanceConfig::default()
     };
     let enforcer = BudgetEnforcer::new(cfg.clone(), std::sync::Arc::new(CostRegistry::new(&cfg)));

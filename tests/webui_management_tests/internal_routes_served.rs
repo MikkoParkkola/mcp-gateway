@@ -201,6 +201,16 @@ const SERVED_BY: &[(&str, Method, &[Citation])] = &[
         Method::POST,
         &[(SETTINGS_ROUTES, "s1_budget_diff")],
     ),
+    // The table's gateway has no reload context, so the Costs settings read
+    // answers 503; this row reads a real file as the admin and pins the served read.
+    (
+        "/ui/api/costs/settings",
+        Method::GET,
+        &[(
+            "src/gateway/ui/costs_settings_route_tests.rs",
+            "r1_the_read_lists_every_key_with_its_written_limit",
+        )],
+    ),
     // The table's gateway has no config file and so no history (409); these
     // rows run on a gateway that keeps one and pin the served read and the
     // served restore.

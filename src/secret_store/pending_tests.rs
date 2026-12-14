@@ -162,9 +162,7 @@ fn a_held_vault_lock_refuses_at_the_deadline_before_any_store_call() {
         started.elapsed()
     );
     match refused {
-        SaveError::Refused(StoreError::Failed(why)) => {
-            assert!(why.contains("held the vault lock"), "{why}");
-        }
+        SaveError::Refused(StoreError::Busy) => {}
         other => panic!("{other:?}"),
     }
     assert!(
@@ -238,12 +236,10 @@ fn a_two_phase_save_and_a_secret_only_save_both_complete_under_contention() {
     // Reload, then the config sidecar, then the vault: the global order.
     let reload = std::sync::Mutex::new(());
     let reload_held = reload.lock().unwrap();
-    let sidecar = crate::config_persistence::lock::lock_config_blocking(
-        &config,
-        Instant::now() + LOCK_WAIT,
-        |_| {},
-    )
-    .expect("config lock");
+    // One attempt: the test's own fresh config is locked by nothing else yet.
+    let sidecar =
+        crate::config_persistence::lock::lock_config_blocking(&config, Instant::now(), |_| {})
+            .expect("config lock");
     // Parked between its phases: phase one returned, the vault lock is held.
     let parked = create_secrets(vault.clone(), store.clone(), &two(), soon()).expect("phase one");
     let attempt = crate::fs_lock::ExclusiveFileLock::try_acquire(vault.lock_path());
@@ -256,13 +252,12 @@ fn a_two_phase_save_and_a_secret_only_save_both_complete_under_contention() {
     // A second save whose deadline has passed meets the held lock once and
     // is refused, having written nothing.
     let refused = create_secrets(vault.clone(), store.clone(), &two(), Instant::now());
-    let Err(SaveError::Refused(StoreError::Failed(why))) = refused.as_ref().map(|_| ()) else {
+    let Err(SaveError::Refused(StoreError::Busy)) = refused.as_ref().map(|_| ()) else {
         panic!(
             "a second save ran while the first held the vault: {:?}",
             refused.as_ref().err()
         );
     };
-    assert!(why.contains("held the vault lock"), "{why}");
     assert_eq!(store.names().len(), 2, "the refused save created entries");
     parked.keep();
     drop((sidecar, reload_held));

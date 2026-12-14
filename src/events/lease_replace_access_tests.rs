@@ -135,7 +135,7 @@ async fn lease_t2_another_principals_call_leaves_a_held_lease_untouched() {
         )
         .await
         .expect_err("not q's row");
-    assert_eq!(refused.code, -32012);
+    assert_eq!(refused.code, -32024);
     assert_eq!(
         f.hub.leases.held_generation(&key),
         Some(before),

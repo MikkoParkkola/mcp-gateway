@@ -7,7 +7,7 @@ use super::delete_tests::Fault;
 #[cfg(unix)]
 use super::delete_tests::{fault_entry, hold_vault};
 use super::listing;
-use super::seam::{BEFORE_RECHECK, GUARD_KEYCHAIN, STOP_AFTER_STORE_DELETE};
+use super::seam::{BEFORE_RECHECK, STOP_AFTER_STORE_DELETE};
 #[cfg(unix)]
 use super::tests::{index_bytes, saved, scoped_removal, secret_path, soon, sources};
 use super::tests::{quiet, rig, save_field};
@@ -33,7 +33,6 @@ impl SeamGuard {
     fn reset() {
         BEFORE_RECHECK.with(|slot| *slot.borrow_mut() = None);
         STOP_AFTER_STORE_DELETE.with(|cell| cell.set(false));
-        GUARD_KEYCHAIN.with(|cell| cell.set(None));
     }
 }
 
@@ -102,28 +101,6 @@ fn delete_refuses_on_unnaming_edit() {
     refused_after_config_edit("delete_refuses_on_unnaming_edit", |_| "# edited".to_owned());
 }
 
-/// With the keychain guard on (macOS and Windows; a seam here), a keychain delete is
-/// refused before the vault lock: a lock held elsewhere does not turn it into Busy,
-/// and the entry and the index stay as they were.
-#[cfg(unix)]
-#[test]
-fn guarded_keychain_delete_is_refused_before_the_vault_lock() {
-    const ROW: &str = "guarded_keychain_delete_is_refused_before_the_vault_lock";
-    let _guard = seams();
-    let (dir, vault, store, name, index, sources) = fault_entry();
-    let hold = hold_vault(vault.lock_path().to_path_buf());
-    GUARD_KEYCHAIN.with(|cell| cell.set(Some(true)));
-    let got = delete_unused(&vault, &store, &name, &sources, soon());
-    hold.release();
-    assert_eq!(
-        got,
-        Err(DeleteRefused::KeychainUnavailable),
-        "{ROW}: {got:?}"
-    );
-    assert_eq!(index_bytes(dir.path()), index, "{ROW}: index changed");
-    assert_eq!(store.exists(&name), Ok(true), "{ROW}: entry gone");
-}
-
 #[cfg(unix)]
 #[test]
 fn delete_crash_between_delete_and_line() {
@@ -136,7 +113,7 @@ fn delete_crash_between_delete_and_line() {
     STOP_AFTER_STORE_DELETE.with(|cell| cell.set(true));
     let got = delete_unused(&vault, &store, &name, &sources, soon());
     assert!(
-        matches!(got, Err(DeleteRefused::Failed(_))),
+        matches!(got, Err(DeleteRefused::Unconfirmed(_))),
         "{ROW}: {got:?}"
     );
     assert_eq!(
@@ -150,10 +127,23 @@ fn delete_crash_between_delete_and_line() {
             .is_ok_and(|rows| rows.iter().any(|entry| entry.name == name)),
         "{ROW}: name is not live: {live:?}"
     );
-    assert_eq!(
-        index_bytes(dir.path()),
-        index,
-        "{ROW}: a line was written before the stop"
+    // The write-ahead mark goes in before the store call (L1), so the stop
+    // leaves exactly that one line and nothing else.
+    let after = index_bytes(dir.path());
+    let added = after
+        .strip_prefix(index.as_slice())
+        .map(String::from_utf8_lossy);
+    let mark: Option<serde_json::Value> = added
+        .as_deref()
+        .and_then(|text| text.strip_suffix('\n'))
+        .filter(|line| !line.contains('\n'))
+        .and_then(|line| serde_json::from_str(line).ok());
+    assert!(
+        mark.as_ref()
+            .is_some_and(|mark| mark["name"] == name.as_str()
+                && mark["store"] == "files"
+                && mark["op"] == "deleting"),
+        "{ROW}: the stop should leave only this entry's deleting mark: {added:?}"
     );
     STOP_AFTER_STORE_DELETE.with(|cell| cell.set(false));
     let again = delete_unused(&vault, &store, &name, &sources, soon());
@@ -254,10 +244,9 @@ fn vault_lock_released_after_refusals() {
         let (_dir, vault, store, name, _index, sources) = fault_entry();
         store.set_exists(StoreError::TimedOut);
         let got = delete_unused(&vault, &store, &name, &sources, soon());
-        assert_eq!(
-            got,
-            Err(DeleteRefused::TimedOut),
-            "{ROW}: timed out {got:?}"
+        assert!(
+            matches!(got, Err(DeleteRefused::NotAttempted(_))),
+            "{ROW}: timed out before the store call {got:?}"
         );
         hold_vault(vault.lock_path().to_path_buf()).release();
     }
@@ -266,7 +255,7 @@ fn vault_lock_released_after_refusals() {
         store.set_delete(StoreError::Failed("injected delete failure".to_owned()));
         let got = delete_unused(&vault, &store, &name, &sources, soon());
         assert!(
-            matches!(got, Err(DeleteRefused::Failed(_))),
+            matches!(got, Err(DeleteRefused::Unconfirmed(_))),
             "{ROW}: failed {got:?}"
         );
         hold_vault(vault.lock_path().to_path_buf()).release();

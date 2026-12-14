@@ -119,6 +119,10 @@ pub(crate) struct Decision {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub token_unavailable: bool,
     pub v: u8,
+    /// The revision of the configuration generation the request was pinned
+    /// to, whatever was published while it ran. It names that generation,
+    /// not every input of the outcome: grants and capabilities are read live
+    /// at their gates, and a replay runs no new decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_revision: Option<String>,
     /// Whether `config_revision` covers capability files. Absent on a record
@@ -427,7 +431,11 @@ impl Noted {
         noted
     }
 
-    /// The decision object for this call under the published config `live`.
+    /// The decision object for this call under `pin`, the stamp of the
+    /// generation the request was pinned to: its revision, running revision
+    /// and pending fields come from that one stamp, whatever was published
+    /// since. A record with no pin (no request behind it) reads `live`'s
+    /// generation published now.
     ///
     /// A refused call that noted no check records `unrecorded`, never an
     /// allow; in a debug build that is a failure, so a refusal site that forgot to
@@ -436,7 +444,10 @@ impl Noted {
         &self,
         decided: Decided,
         refused: Refused,
-        live: Option<&crate::config_reload::LiveConfig>,
+        (pin, live): (
+            Option<&crate::config_reload::Stamp>,
+            Option<&crate::config_reload::LiveConfig>,
+        ),
         credential_kind: crate::security::audit::CredentialKind,
     ) -> Decision {
         let (token, token_unavailable) = token_on_decision(credential_kind, scoped_token());
@@ -474,7 +485,15 @@ impl Noted {
                 ((DecisionKind::Unrecorded, None), None)
             }
         };
-        let now = live.map(crate::config_reload::LiveConfig::applied_now);
+        #[cfg(test)]
+        if let Some(live) = live {
+            live.decision_pause();
+        }
+        // The request's pin, else (no request behind the record) the
+        // generation published now.
+        let now = pin
+            .cloned()
+            .or_else(|| live.map(crate::config_reload::LiveConfig::applied_now));
         let config_revision = now.as_ref().and_then(|snapshot| {
             snapshot
                 .published

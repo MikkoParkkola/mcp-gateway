@@ -254,7 +254,7 @@ mod capabilities {
     use crate::backend::BackendRegistry;
     use crate::gateway::test_helpers::{CallerStanding, InvokeScope, MetaMcp};
     use crate::protocol::RequestId;
-    use crate::protocol::extensions::ExtensionSet;
+    use crate::protocol::extensions::{EventsOffer, ExtensionSet};
     use crate::protocol::meta::{Era, classify_and_observe};
     use serde_json::{Value, json};
 
@@ -368,9 +368,12 @@ mod capabilities {
         // could hand-roll the same key today and drift the moment the
         // declaration gains a second extension, with both existing cases green.
         // Equality, not containment -- a superset is exactly the drift.
+        // No events service here, so Events is not offered.
+        let declared = ExtensionSet::gateway_declares(EventsOffer::NotOffered).to_extensions();
+        let declared = serde_json::to_value(declared).unwrap();
         assert_eq!(
             document.pointer("/capabilities/extensions"),
-            Some(&serde_json::to_value(ExtensionSet::gateway_declares().to_extensions()).unwrap()),
+            Some(&declared),
             "the served `extensions` object IS what the declaration produces, \
              not merely an object containing the tasks key: {document}"
         );

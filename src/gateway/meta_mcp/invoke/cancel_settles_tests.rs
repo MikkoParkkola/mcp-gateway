@@ -188,6 +188,7 @@ async fn call(meta: &MetaMcp, client: &Client) -> crate::Result<Value> {
     )
     .declared_capabilities();
     let context = MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         signing: None,
         execution: None,

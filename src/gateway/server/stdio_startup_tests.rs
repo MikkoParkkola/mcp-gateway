@@ -54,7 +54,7 @@ async fn stdio_startup_serves_the_configured_playbooks() {
     )
     .expect("VOID: write the playbook");
     let mut config = Config::default();
-    config.playbooks.enabled = true;
+    config.playbooks.enabled = Some(true);
     config.playbooks.directories = vec![
         dir.path().join("absent").display().to_string(),
         dir.path().display().to_string(),

@@ -69,6 +69,12 @@ pub(super) struct OwuiSessionBridge {
     client: reqwest::Client,
 }
 
+/// Proof that the session endpoint answered for a browser's cookie. Its
+/// field is private, so only this module can make one.
+pub(crate) struct SessionConfirmed {
+    _sealed: (),
+}
+
 impl OwuiSessionBridge {
     /// No redirect is followed (reqwest follows by default), no proxy sees
     /// the bearer, and the whole exchange is bounded in time.
@@ -82,15 +88,17 @@ impl OwuiSessionBridge {
     }
 
     /// The `(authority, subject)` the browser's session proves, namespaced
-    /// as the tool-call adapter namespaces `installation_id`'s users.
-    pub(super) async fn principal(
+    /// as the tool-call adapter namespaces `installation_id`'s users, with
+    /// the proof that the session endpoint answered for it.
+    async fn principal(
         &self,
         session: &Session,
         headers: &HeaderMap,
-    ) -> Option<(String, String)> {
+    ) -> Option<(String, String, SessionConfirmed)> {
         let token = sole_cookie(headers, &session.cookie_name)?;
         let id = self.session_user(&session.user_endpoint, token).await?;
-        Some(session_principal(&session.installation_id, &id))
+        let (issuer, subject) = session_principal(&session.installation_id, &id);
+        Some((issuer, subject, SessionConfirmed { _sealed: () }))
     }
 
     /// [`Self::principal`] as the identity the account key is derived from,
@@ -100,9 +108,16 @@ impl OwuiSessionBridge {
         session: &Session,
         headers: &HeaderMap,
     ) -> Option<VerifiedIdentity> {
-        let (issuer, subject) = self.principal(session, headers).await?;
+        let (issuer, subject, confirmed) = self.principal(session, headers).await?;
         // A principal that names nobody is no principal (MIK-8286).
-        VerifiedIdentity::checked(issuer, subject, String::new(), None, Vec::new())
+        VerifiedIdentity::checked(
+            crate::key_server::oidc::Provenance::BrowserSession(confirmed),
+            issuer,
+            subject,
+            String::new(),
+            None,
+            Vec::new(),
+        )
     }
 
     async fn session_user(&self, endpoint: &str, token: &str) -> Option<String> {

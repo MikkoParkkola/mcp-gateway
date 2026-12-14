@@ -299,13 +299,26 @@ impl Drop for WarmerGuard {
     }
 }
 
+/// A warm start on any path (the warmer, stdio mode, a reload) is background work: nobody waits on it, so a start
+/// inside it may refresh a lapsed grant but never begins an OAuth login.
+async fn warm_start_until_cached(
+    backends: &Arc<BackendRegistry>,
+    name: &str,
+    policy: &WarmStartPolicy,
+    mode: WarmStartMode,
+    instance: &Weak<Backend>,
+) {
+    let warm = warm_until_cached(backends, name, policy, mode, instance);
+    crate::oauth::login_gate::non_interactive(warm).await;
+}
+
 /// Retry until this backend's tools are cached, or until retrying is pointless.
 ///
 /// The exit condition is **cache presence**, not process liveness, because that
 /// is what discovery reads: `backend_tools_for_discovery` returns a backend's
 /// tools only if the cache is non-empty, and a plain semantic query fills an
 /// empty one only in the background, after it has answered.
-async fn warm_start_until_cached(
+async fn warm_until_cached(
     backends: &Arc<BackendRegistry>,
     name: &str,
     policy: &WarmStartPolicy,
@@ -335,7 +348,11 @@ async fn warm_start_until_cached(
         if let Some(backend) = backends.get(name)
             && let Err(e) = backend.ensure_started().await
         {
-            warn!(backend = %name, error = %e, "Warm-start failed");
+            if e.is_authorization_wait() {
+                retry::log_sign_in_needed(name);
+            } else {
+                warn!(backend = %name, error = %e, "Warm-start failed");
+            }
         }
         return;
     }

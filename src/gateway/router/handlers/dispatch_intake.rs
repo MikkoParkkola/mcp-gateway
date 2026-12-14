@@ -73,6 +73,8 @@ pub(super) struct Intake<'r> {
     pub(super) era: crate::protocol::meta::Era,
     pub(super) is_modern: bool,
     pub(super) declared_capabilities: crate::protocol::meta::Declared,
+    /// The extensions this request declared, parsed once by the classifier.
+    pub(super) declared_extensions: crate::protocol::extensions::ExtensionSet,
     pub(super) protocol_revision_owned: Option<String>,
     pub(super) header_profile: Option<String>,
     pub(super) owner: String,
@@ -152,6 +154,32 @@ pub(super) fn mcp_cancel_key(
     let owner = crate::gateway::router::identity::caller_key(caller.0, caller.1, caller.2);
     let session = (!session_id.is_empty()).then_some(session_id);
     crate::gateway::router::inflight_calls::CallKey::new("/mcp", Some(&owner), session, id)
+}
+
+/// The answer to a notification the intake has validated: 202 and no body.
+fn notification_answer(
+    state: &AppState,
+    method: &str,
+    request: &Value,
+    caller: (
+        Option<&crate::identity_grants::GrantSubject>,
+        Option<&CertIdentity>,
+        Option<&AuthenticatedClient>,
+    ),
+    session_id: &str,
+) -> axum::response::Response {
+    // A cancel aborts this caller's own in-flight call under that id, if
+    // one is running; never forwarded.
+    if method == "notifications/cancelled" {
+        let aborted = request
+            .get("params")
+            .and_then(|params| params.get("requestId"))
+            .and_then(|id| mcp_cancel_key(caller, session_id, id))
+            .is_some_and(|key| state.meta_mcp.inflight_calls().cancel(&key));
+        debug!(target: DISPATCH_INTAKE_TARGET, aborted, "Client cancel never forwarded");
+    }
+    debug!(target: DISPATCH_INTAKE_TARGET, notification = %method, "Handling notification");
+    build_accepted_response(session_id)
 }
 
 #[cfg(tp5)]

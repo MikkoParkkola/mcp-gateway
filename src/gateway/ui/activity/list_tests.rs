@@ -96,6 +96,7 @@ fn query(pairs: &[(&str, &str)]) -> ListQuery {
 
 fn client(admin: bool, authenticated: bool) -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         name: "c".into(),
         rate_limit: 0,
         backends: vec!["*".into()],

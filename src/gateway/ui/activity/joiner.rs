@@ -11,7 +11,7 @@
 //! set, so completed traces do not use up the bounds meant for the unresolved
 //! ones; a second record for a joined trace reopens it as a duplicate.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{Map, Value, json};
 
@@ -21,7 +21,7 @@ use super::answer::{
     Searched, Why,
 };
 use super::reader::{Line, Which};
-use super::rows::{Check, Kind, NOT_A_CALL, kind_of};
+use super::rows::{Check, Kind, NOT_A_CALL, kind_of, save_intent_id};
 use crate::security::transparency_log::signature::SignatureState;
 
 pub(super) use super::reader::Seen;
@@ -84,6 +84,11 @@ pub(super) struct Joiner<'a, 's> {
     pub(super) join_incomplete: usize,
     /// Calls whose record failed the trust rule or was duplicated.
     pub(super) answer_integrity_failed: usize,
+    /// The intent ids of settings saves whose outcome this read has passed
+    /// and whose intent it has not reached yet: newest first, an outcome is
+    /// met before its intent. Not capped: the writer serialises saves, so a
+    /// handful at most, and only a hand-edited log can grow it.
+    open: HashSet<String>,
 }
 
 fn str_of<'a>(entry: &'a Value, key: &str) -> Option<&'a str> {
@@ -164,6 +169,7 @@ impl<'a, 's> Joiner<'a, 's> {
             last_beyond: false,
             join_incomplete: 0,
             answer_integrity_failed: 0,
+            open: HashSet::new(),
         }
     }
 
@@ -230,6 +236,19 @@ impl<'a, 's> Joiner<'a, 's> {
 }
 
 impl Joiner<'_, '_> {
+    /// Continue a read from its sealed page token: the saves it left open.
+    pub(super) fn seed_open(&mut self, ids: &[String]) {
+        self.open.extend(ids.iter().cloned());
+    }
+
+    /// The saves still open where this read stops, for its next page token,
+    /// in a stable order.
+    pub(super) fn open_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.open.iter().cloned().collect();
+        ids.sort_unstable();
+        ids
+    }
+
     /// A line with no usable trace that fails its integrity check cannot be
     /// tied to a call; the first one seen is kept.
     fn note_unattributed(&mut self, line: &Line, above: u64) {
@@ -432,6 +451,24 @@ impl Joiner<'_, '_> {
             return None;
         }
         let kind = kind_of(line)?;
+        // A save's outcome opens its intent's id; the intent it pairs with
+        // closes it and is not a row. Here, before access and every filter,
+        // so no scope or filter changes which intents are paired; and here
+        // only, never in `observe`, which also folds the window above a
+        // continued page's cursor (records an earlier page already passed).
+        match kind {
+            Kind::AdminAction => {
+                if let Some(id) = save_intent_id(line, kind) {
+                    self.open.insert(id.to_owned());
+                }
+            }
+            Kind::ConfigSave => {
+                if save_intent_id(line, kind).is_some_and(|id| self.open.remove(id)) {
+                    return None;
+                }
+            }
+            Kind::Call | Kind::Config | Kind::Refusal => {}
+        }
         // Only a call has an answer to join; a refusal has none.
         let this = if kind == Kind::Call {
             self.join(line, seen)

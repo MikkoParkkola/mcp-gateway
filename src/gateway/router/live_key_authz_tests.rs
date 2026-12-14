@@ -20,7 +20,7 @@ use crate::config_reload::ReloadContext;
 /// security flags off, and a reload applies those flags live (ADR-023). Kept
 /// in every reload so the reload differs from the running config in the key
 /// alone, and a refusal is the field's, not the flags'.
-const FIXTURE_SETTINGS: &str =
+pub(super) const FIXTURE_SETTINGS: &str =
     "default_routing_profile: \"\"\nsecurity:\n  sanitize_input: false\n  ssrf_protection: false\n";
 
 /// The admin key `fixture` starts with, as a reload writes it, with `fields`

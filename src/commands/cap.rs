@@ -29,8 +29,10 @@ use server_scan::cap_discover;
 
 /// Run a `cap` subcommand (validate, list, import, test, discover, install, search, ...).
 #[allow(clippy::too_many_lines)]
-pub async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::Path>) -> ExitCode {
+pub(crate) async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::Path>) -> ExitCode {
     match cmd {
+        // Dispatch sends these to the gateway, or refuses them without `webui`.
+        CapCommand::Remote(_) => unreachable!("cap remote is routed to the gateway"),
         CapCommand::Validate { file, json } => {
             cap_validate(file, Render::from_json_flag(json)).await
         }
@@ -54,6 +56,7 @@ pub async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::Path>) 
             shadow,
             gateway_config,
             force,
+            dry_run,
         } => {
             let mode = super::config_write::comment_loss(force);
             cap_discover(
@@ -63,6 +66,7 @@ pub async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::Path>) 
                 shadow,
                 gateway_config,
                 mode,
+                super::config_write::RewriteMode::from_dry_run(dry_run),
             )
             .await
         }

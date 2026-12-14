@@ -43,6 +43,19 @@ async fn a_subscription_stored_without_its_secret_is_refused() {
     );
 }
 
+/// A subscription row as stored for `api_key`; every other field is fixed.
+fn stored(api_key: &serde_json::Value) -> Subscription {
+    let row = serde_json::json!({
+        "v": 1, "id": "s", "principal": "p",
+        "api_key": api_key,
+        "url": "https://h/x", "name": "e", "arguments": {}, "secret": "whsec_x",
+        "previous_secret": null, "previous_until": null,
+        "granted_at": "2026-10-01T00:00:00Z", "expires_at": null, "active": true,
+        "failed_since": null, "last_delivery_at": null, "last_error": null
+    });
+    serde_json::from_value(row).expect("a stored row loads")
+}
+
 /// Two digests sharing their first 6 bytes share a derived principal and
 /// would share a 12-hex fingerprint. A holder opened with one still ends when
 /// the key rotates to the other: the tag is the full hash of the digest. The
@@ -59,19 +72,11 @@ async fn a_rotation_to_a_digest_sharing_the_old_prefix_still_ends_the_holder() {
         key_sha256: Some(format!("sha256:{hex}")),
         ..key("alice", "unused", None)
     };
-    let sub: Subscription = serde_json::from_value(serde_json::json!({
-        "v": 1, "id": "s", "principal": "p",
-        "api_key": {
+    let sub = stored(&serde_json::json!({
             "name": "alice",
             "principal": prefix,
             "digest_tag": crate::gateway::auth::digest_tag_of(&digest(&old)),
-        },
-        "url": "https://h/x", "name": "e", "arguments": {}, "secret": "whsec_x",
-        "previous_secret": null, "previous_until": null,
-        "granted_at": "2026-10-01T00:00:00Z", "expires_at": null, "active": true,
-        "failed_since": null, "last_delivery_at": null, "last_error": null
-    }))
-    .expect("loads");
+    }));
     // The tag is the whole hash of the digest. `digest_tag_of` hashes through
     // `hashing::sha256_hex`; this hashes the digest on its own, so a later
     // truncation fails here even where the pair above would not.
@@ -135,4 +140,72 @@ fn a_watch_opened_with_the_old_secret_lasts_exactly_the_grace() {
         .admits(Some(&watch), "x"),
         "after the grace the old secret's watch was still admitted"
     );
+}
+
+/// E5 (the key rotate route's subscription leg): a subscription
+/// stored with the old secret's fingerprint, judged against the key after a
+/// rotation. Routine keeps it to the last second of the grace and refuses it
+/// at the grace's end; leaked refuses it at once. A pin: it passes on landed
+/// code. Its red is the mutant "the subscription arm skips the holder check
+/// for a stored reference", which the leaked case fails.
+#[tokio::test]
+async fn e5_a_subscription_held_with_the_old_secret_follows_the_rotation() {
+    const AT: u64 = 1_793_880_000;
+    const GRACE: u64 = 15 * 60;
+    let held = presented("alice", "s1");
+    let sub = stored(&serde_json::json!({
+        "name": held.name,
+        "principal": held.principal,
+        "digest_tag": held.digest_tag,
+    }));
+    let instant = |secs: u64| {
+        chrono::DateTime::from_timestamp(i64::try_from(secs).expect("an instant"), 0)
+            .expect("an instant")
+    };
+    let rotated = |grace_end: Option<u64>| {
+        let mut k = key("alice", "s2", None);
+        k.principal = Some(held.principal.clone());
+        if let Some(end) = grace_end {
+            k.previous_key_sha256 = Some(api_key_digest_spec(b"s1"));
+            k.previous_expires_at = Some(instant(end));
+        }
+        services(vec![k])
+    };
+    let routine = rotated(Some(AT + GRACE));
+    let leaked = rotated(None);
+    let cases = [
+        (
+            &routine,
+            AT + GRACE - 1,
+            AccessVerdict::Admits,
+            "routine: refused inside the grace",
+        ),
+        (
+            &routine,
+            AT + GRACE,
+            AccessVerdict::Refuses,
+            "routine: admitted at the grace's end",
+        ),
+        (
+            &leaked,
+            AT + 1,
+            AccessVerdict::Refuses,
+            "leaked: the old secret's subscription lived on",
+        ),
+    ];
+    // Stored with no credential kind (rows from before it was recorded) and
+    // stored as an API key: both forms take the holder check.
+    let mut as_api_key = sub.clone();
+    as_api_key.credential_kind = Some(crate::security::audit::CredentialKind::ApiKey);
+    for (live, at, verdict, failure) in cases {
+        let _clock = crate::clock::test_clock::at_secs(at);
+        for held in [&sub, &as_api_key] {
+            let kind = held.credential_kind;
+            assert_eq!(
+                live.admission(held, Some("x")).await,
+                verdict,
+                "{failure} ({kind:?})"
+            );
+        }
+    }
 }

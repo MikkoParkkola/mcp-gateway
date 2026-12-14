@@ -28,6 +28,21 @@ pub(super) fn structured_error(
     json_body(status, structured_error_body(code, message))
 }
 
+/// Why a config write naming an entry whose delete may still be running is refused.
+pub(super) const ENTRY_PENDING: &str = "a secret entry it names is still being deleted";
+
+/// 409 `entry_pending`: nothing was written. `error_class` is the probe's
+/// fixed word (`timed_out`, `unavailable`, `failed`, `lock`) when an error
+/// kept the delete pending, else null; never the store's own text.
+pub(super) fn entry_pending(class: Option<&'static str>) -> (StatusCode, Json<Value>) {
+    let (status, Json(mut body)) =
+        structured_error(StatusCode::CONFLICT, "entry_pending", ENTRY_PENDING);
+    if let Some(fields) = body.as_object_mut() {
+        fields.insert("error_class".into(), class.map_or(Value::Null, Value::from));
+    }
+    (status, Json(body))
+}
+
 /// The `OpenAPI` import found other text at the address than its preview saw.
 pub(crate) const DOCUMENT_CHANGED: &str = "The address now serves a different document from the one \
 you previewed, so no tools were imported. Run the preview again and import from that.";
@@ -70,6 +85,8 @@ pub(super) fn nothing_attempted(error: &ReplaceError) -> Option<Retry> {
         | ReplaceError::NoAuditLog
         | ReplaceError::NoConfigFile
         | ReplaceError::ConfigRefused(_)
+        // Refused by the pending-delete check, before any intent or entry.
+        | ReplaceError::EntryPending { .. }
         // The target and its metadata are unchanged and no scratch is left
         // at every site that builds it.
         | ReplaceError::WriterRefused { .. } => Some(Retry::No),
@@ -263,6 +280,7 @@ pub(super) fn refused_write(route: WriteRoute, e: &ReplaceError) -> axum::respon
         ReplaceError::Busy => {
             flat_error(StatusCode::CONFLICT, ConfigWriteError::Busy.to_string()).into_response()
         }
+        ReplaceError::EntryPending { class } => entry_pending(*class).into_response(),
         ReplaceError::Stale { .. } => structured_error(
             StatusCode::CONFLICT,
             "stale",

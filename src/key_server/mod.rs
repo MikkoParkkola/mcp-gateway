@@ -44,6 +44,11 @@ pub(crate) mod email_hmac_store;
 #[cfg(tp5)]
 #[cfg(test)]
 mod email_subject_tests;
+/// The one email-trust rule and the address normalisers.
+pub(crate) mod email_trust;
+#[cfg(tp5)]
+#[cfg(test)]
+pub(crate) mod email_trust_tests;
 pub mod handler;
 #[cfg(tp5)]
 #[cfg(test)]
@@ -76,6 +81,10 @@ mod piilog_capture_tests;
 #[cfg(test)]
 mod piilog_docs_tests;
 pub mod policy;
+/// Scope resolution never grants beyond the policy or the request.
+#[cfg(tp5)]
+#[cfg(test)]
+mod scope_invariant_tests;
 pub mod store;
 
 use std::sync::Arc;
@@ -232,6 +241,7 @@ impl KeyServer {
 
         let actor = oidc_client_identity_key(&temp.identity);
         let client = AuthenticatedClient {
+            previous_secret: false,
             // The quota follows the verified identity, not this token: a second
             // exchange for the same issuer/subject must not mint a second cap.
             quota_principal: Some(QuotaPrincipal::oidc_identity(&actor)),
@@ -326,6 +336,7 @@ impl KeyServer {
 
         let actor = oidc_client_identity_key(&identity);
         let client = AuthenticatedClient {
+            previous_secret: false,
             // Same identity, same material, same kind as the exchanged token
             // above: one person's two credential mechanisms are one bucket.
             quota_principal: Some(QuotaPrincipal::oidc_identity(&actor)),

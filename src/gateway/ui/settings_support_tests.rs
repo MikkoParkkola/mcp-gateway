@@ -27,19 +27,15 @@ pub(super) struct Route {
 }
 impl Route {
     pub(super) async fn new(text: &str) -> Self {
-        Self::with_reload(text, false).await
+        Self::with_reload(text, false, &AuthConfig::default()).await
     }
-    pub(super) async fn with_reload(text: &str, refusing: bool) -> Self {
+    pub(super) async fn with_reload(text: &str, refusing: bool, auth: &AuthConfig) -> Self {
         let dir = crate::test_dir_keep::kept_tempdir();
         let path = dir.path().join("gateway.yaml");
         write_owner_only(&path, text).expect("config");
         let running = Config::load(Some(&path)).expect("fixture loads");
-        let (mut state, store) = crate::gateway::router::tests::audience_state(
-            &AuthConfig::default(),
-            (None, None),
-            |m| m,
-        )
-        .await;
+        let (mut state, store) =
+            crate::gateway::router::tests::audience_state(auth, (None, None), |m| m).await;
         Arc::get_mut(&mut state).expect("unique state").config_path = Some(path.clone());
         let ctx = ReloadContext::new(
             path,
@@ -173,6 +169,7 @@ impl Route {
 }
 pub(super) fn client(admin: bool) -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         name: "settings-route".into(),
         rate_limit: 0,
         backends: vec!["*".into()],

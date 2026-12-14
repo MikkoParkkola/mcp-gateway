@@ -22,7 +22,10 @@ use super::tests::test_router_app_state_with_auth_and_key_server;
 use super::{AppState, compression, create_router};
 use crate::config::AuthConfig;
 
-const SHELL: &[u8] = include_bytes!("../ui/shell/index.html");
+/// The shell document as served: built at startup from the source (`ui::shell_document`).
+fn shell() -> &'static [u8] {
+    crate::gateway::ui::shell_document().as_bytes()
+}
 const CLASSIC: &[u8] = include_bytes!("../ui/index.html");
 const CONTRACT: &str = include_str!("../ui/compression.json");
 const BEARER: &str = "gzip-bearer";
@@ -139,27 +142,13 @@ async fn send(state: &Arc<AppState>, uri: &str, extra: &[(&str, &str)]) -> Reply
     read(create_router(Arc::clone(state)), request(uri, extra)).await
 }
 
-/// Every hashed asset file in the shell directory, with its bytes.
+/// Every served shell asset with its bytes, from the served set (no file on disk carries a served name).
 fn shell_assets() -> Vec<(String, Vec<u8>)> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gateway/ui/shell");
-    let mut out = Vec::new();
-    for dir in [root.clone(), root.join("fonts")] {
-        for entry in std::fs::read_dir(&dir).expect("the shell directory") {
-            let path = entry.expect("an entry").path();
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or_default()
-                .to_owned();
-            let hashed = name
-                .rsplit('.')
-                .nth(1)
-                .is_some_and(|h| h.len() == 12 && h.bytes().all(|b| b.is_ascii_hexdigit()));
-            if path.is_file() && hashed {
-                out.push((name, std::fs::read(&path).expect("asset bytes")));
-            }
-        }
-    }
+    let mut out: Vec<(String, Vec<u8>)> = crate::gateway::ui::shell_assets()
+        .iter()
+        .map(|(name, bytes)| ((*name).to_owned(), bytes.to_vec()))
+        .collect();
+    assert!(!out.is_empty(), "premise: the served set has assets");
     out.sort();
     out
 }
@@ -175,7 +164,7 @@ async fn z1_the_ui_pages_and_every_asset_gzip_when_asked() {
     let mut cases = vec![
         ("/ui".to_owned(), CLASSIC.to_vec()),
         ("/ui/classic".to_owned(), CLASSIC.to_vec()),
-        ("/ui/overview/status".to_owned(), SHELL.to_vec()),
+        ("/ui/overview/status".to_owned(), shell().to_vec()),
     ];
     let assets = shell_assets();
     for ext in [".css", ".js", ".woff2", ".json"] {
@@ -421,6 +410,6 @@ async fn z4_accept_encoding_negotiation_matches_the_contract_rows() {
             want,
             "Accept-Encoding: {accept}"
         );
-        assert_eq!(reply.decoded(), SHELL, "{accept}: the plain document");
+        assert_eq!(reply.decoded(), shell(), "{accept}: the plain document");
     }
 }

@@ -200,7 +200,7 @@ fn remove_edits_the_file_its_source_names() {
     for source in SOURCES {
         let home = home();
         let target = marker(source.expected());
-        let out = run(home.path(), source, &["remove", target]);
+        let out = run(home.path(), source, &["remove", "--yes", target]);
         assert!(out.status.success(), "{source:?}: {}", text(&out));
         let body = std::fs::read_to_string(home.path().join(source.expected())).expect("read");
         assert!(

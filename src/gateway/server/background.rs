@@ -30,7 +30,7 @@ pub(super) fn spawn_export_task(
     use std::sync::Mutex;
 
     let ecfg = &config.control_plane.export;
-    if !ecfg.enabled {
+    if !ecfg.is_enabled() {
         return None;
     }
     if !config.auth.enabled {

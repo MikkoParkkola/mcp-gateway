@@ -197,6 +197,7 @@ async fn a_non_admin_stream_status_frame_has_only_the_counts_view_keys() {
             "degraded_count",
             "healthy_count",
             "server_count",
+            "ui_api_version",
             "uptime_secs",
             "version"
         ],

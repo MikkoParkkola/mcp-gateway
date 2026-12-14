@@ -13,7 +13,7 @@ use super::*;
 /// How many `transport_finalized` records each trace holds.
 pub(super) fn per_trace(fx: &Fixture) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
-    for entry in rows(fx) {
+    for entry in log_rows(fx) {
         if entry["event"] == "response_delivery_attempt"
             && entry["response_stage"] == "transport_finalized"
         {
@@ -24,18 +24,9 @@ pub(super) fn per_trace(fx: &Fixture) -> BTreeMap<String, usize> {
     counts
 }
 
-/// Every row of the log, in order.
-pub(super) fn rows(fx: &Fixture) -> Vec<Value> {
-    std::fs::read_to_string(&fx.path)
-        .unwrap_or_default()
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).expect("log line is JSON"))
-        .collect()
-}
-
 /// The trace of each call's own invocation record, in order.
 pub(super) fn call_traces(fx: &Fixture) -> Vec<String> {
-    rows(fx)
+    log_rows(fx)
         .iter()
         .filter(|e| e.get("request_hash").is_some() && e.get("event").is_none())
         .map(|e| e["trace_id"].as_str().expect("a trace").to_string())
@@ -116,7 +107,7 @@ async fn r0_a_seal_failure_writes_one_record_for_the_replacing_refusal() {
     );
     // Guard (passes before the fixes): the one record is the replacing
     // refusal's, not the answer the slot's failure replaced.
-    let delivery: Vec<Value> = rows(&fx)
+    let delivery: Vec<Value> = log_rows(&fx)
         .into_iter()
         .filter(|e| e["event"] == "response_delivery_attempt")
         .collect();

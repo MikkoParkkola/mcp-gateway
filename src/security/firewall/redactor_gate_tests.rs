@@ -113,6 +113,8 @@ fn g1_every_edge_routes_as_the_value_read_did() {
         "5",
         r#""[]""#,
         r#""{\"a\":1}""#,
+        r#"" [1]""#,
+        r#""[1]\n""#,
     ] {
         for key in [token, escaped_token.as_str()] {
             cases.push(format!(r#"{{"{key}":{body}}}"#));

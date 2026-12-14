@@ -54,7 +54,8 @@ fn token_exchange_observes_by_its_exchange_key() {
             &p.stable_actor_id(),
             "https://mail",
             "https://sts/token",
-            "mail.read"
+            "mail.read",
+            &super::token_exchange::asserted_facts(&p),
         ))
     );
     let mut wider = config(PropagationStrategyKind::TokenExchange);

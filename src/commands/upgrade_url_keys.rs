@@ -20,8 +20,27 @@ use super::super::{CliExit, check_config_command, fail};
 
 /// `mcp-gateway upgrade`: rewrite the backend URL keys in the config at
 /// `config` (or the one found in the working directory), then run the
-/// version migrations.
+/// version migrations. A dry run prints the shared dry-run header first and,
+/// when it succeeds, the footer last.
 pub fn run_upgrade_with_config(
+    dry_run: bool,
+    quiet: bool,
+    data_dir: Option<&Path>,
+    config: Option<&Path>,
+) -> ExitCode {
+    let framed = dry_run && !quiet;
+    if framed {
+        super::super::dry_run::header(&mut std::io::stdout(), "upgrade this install");
+    }
+    let code = upgrade_with_config(dry_run, quiet, data_dir, config);
+    if framed && code == ExitCode::SUCCESS {
+        super::super::dry_run::footer(&mut std::io::stdout(), "upgrade it");
+    }
+    code
+}
+
+/// The body of [`run_upgrade_with_config`].
+fn upgrade_with_config(
     dry_run: bool,
     quiet: bool,
     data_dir: Option<&Path>,
@@ -43,11 +62,7 @@ pub fn run_upgrade_with_config(
     // A dry run leaves a rewrite pending when it would change the text.
     let mut pending = false;
     if let Some(path) = super::super::doctor::resolve_config_path(config).filter(|p| p.exists()) {
-        let mode = if dry_run {
-            RewriteMode::DryRun
-        } else {
-            RewriteMode::Apply
-        };
+        let mode = RewriteMode::from_dry_run(dry_run);
         match rewrite_url_aliases_in(&path, mode) {
             Ok(rewrite) => {
                 if !quiet {

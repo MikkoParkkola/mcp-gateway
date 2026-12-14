@@ -13,8 +13,6 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::config::secret_values::{Syntax, credential_name};
-#[allow(deprecated)] // the deprecated writer stays reachable by name until 5.0
-pub use crate::config_persistence::write_config;
 use crate::{
     config::{BackendConfig, Config, TransportConfig},
     registry::server_registry,

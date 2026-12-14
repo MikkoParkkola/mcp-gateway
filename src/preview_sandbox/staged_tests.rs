@@ -65,6 +65,8 @@ fn listed() -> Vec<(String, String)> {
         .collect()
 }
 
+/// R16a, kills "a dark source goes unlisted": the list names exactly the
+/// sources that carry the attribute, the two transport files included.
 #[test]
 fn the_staged_dark_list_is_exactly_the_sources_that_carry_the_attribute() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

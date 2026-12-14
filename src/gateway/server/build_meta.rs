@@ -199,12 +199,15 @@ impl Gateway {
 
         // ── Cost governance (feature-gated) ──────────────────────────────────
         #[cfg(feature = "cost-governance")]
-        let (cost_registry_opt, budget_enforcer_opt) =
-            persistence::boot_cost_governance(&self.config.cost_governance, &data_dir);
+        let (cost_registry_opt, budget_enforcer_opt) = persistence::boot_cost_governance_from(
+            &self.config.cost_governance,
+            &data_dir,
+            Some(&crate::config_persistence::legacy_data_dir()),
+        );
         // MIK-8507: only an API key is charged per key, so name each `per_key`
         // entry that can never limit anyone rather than ignore it silently.
         #[cfg(feature = "cost-governance")]
-        if self.config.cost_governance.enabled {
+        if self.config.cost_governance.is_enabled() {
             let why = if self.config.auth.enabled {
                 "names no configured API key"
             } else {

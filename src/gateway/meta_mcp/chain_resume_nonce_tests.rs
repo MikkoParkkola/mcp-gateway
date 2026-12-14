@@ -34,7 +34,7 @@ fn signed_and_budgeted(stub: Arc<AsksOnce>, limit: f64) -> MetaMcp {
         false,
     );
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     cfg.tool_costs.insert("ask".to_string(), 1.0);

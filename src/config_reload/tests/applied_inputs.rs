@@ -6,7 +6,9 @@
 use super::env_support::{RecordingHome, config_naming_env_files, env_file, startup_through};
 use super::*;
 use crate::config_reload::history::Source;
-use crate::config_reload::revision::{AppliedInputs, ConsumedSource, RawInputs, config_revision};
+use crate::config_reload::revision::{
+    AppliedInputs, ConsumedSource, RawBytes, RawInputs, config_revision,
+};
 
 fn revision(live: &LiveConfig) -> Option<String> {
     live.applied_now()
@@ -28,12 +30,12 @@ fn t7_inputs_are_the_parsed_bytes_not_a_reread() {
     // Both files change on disk after the load parsed them.
     crate::gateway::test_helpers::write_owner_only(&cfg, "env_files: []\n").unwrap();
     crate::gateway::test_helpers::write_owner_only(&env, "GW_T7=two\n").unwrap();
-    assert_eq!(evaluated.inputs.gateway_yaml, yaml);
+    assert_eq!(evaluated.inputs.gateway_yaml, RawBytes::from(yaml));
     assert_eq!(
         evaluated.inputs.env_files,
         vec![(
             env.to_string_lossy().into_owned(),
-            Some(b"GW_T7=one\n".to_vec())
+            Some(RawBytes::from(b"GW_T7=one\n".to_vec()))
         )]
     );
 }
@@ -51,7 +53,10 @@ fn a_missing_env_file_is_absent_and_an_empty_one_is_empty() {
     assert_eq!(
         evaluated.inputs.env_files,
         vec![
-            (empty.to_string_lossy().into_owned(), Some(Vec::new())),
+            (
+                empty.to_string_lossy().into_owned(),
+                Some(RawBytes::default())
+            ),
             (missing.to_string_lossy().into_owned(), None),
         ]
     );
@@ -89,7 +94,7 @@ fn the_published_revision_names_the_published_inputs() {
     let live = LiveConfig::new(Config::default()).with_revision_key(revision_key());
     assert_eq!(revision(&live), None, "nothing applied yet");
     let inputs = RawInputs {
-        gateway_yaml: b"server:\n  port: 1\n".to_vec(),
+        gateway_yaml: b"server:\n  port: 1\n".to_vec().into(),
         ..RawInputs::default()
     };
     live.set_applied(default_generation(&live), inputs.clone(), &[], Source::File);
@@ -105,7 +110,7 @@ fn the_published_revision_names_the_published_inputs() {
     // New grants over the same config get their own id.
     live.set_grants(Some(b"[]\n"));
     let with_grants = RawInputs {
-        grants: Some(b"[]\n".to_vec()),
+        grants: Some(b"[]\n".to_vec().into()),
         ..inputs
     };
     assert_eq!(revision(&live), Some(id_of(with_grants)));
@@ -134,7 +139,7 @@ fn a_reload_keeps_the_grants_their_sink_published() {
         .with_applied(RawInputs::default());
     live.set_grants(Some(b"[]\n"));
     let reloaded = RawInputs {
-        gateway_yaml: b"server:\n  port: 2\n".to_vec(),
+        gateway_yaml: b"server:\n  port: 2\n".to_vec().into(),
         ..RawInputs::default()
     };
     live.set_applied(
@@ -144,7 +149,7 @@ fn a_reload_keeps_the_grants_their_sink_published() {
         Source::File,
     );
     let expected = RawInputs {
-        grants: Some(b"[]\n".to_vec()),
+        grants: Some(b"[]\n".to_vec().into()),
         ..reloaded
     };
     assert_eq!(
@@ -159,7 +164,7 @@ fn a_reload_keeps_the_grants_their_sink_published() {
 #[test]
 fn rotated_env_files_under_an_unchanged_config_get_a_new_revision() {
     let env = |bytes: &[u8]| RawInputs {
-        env_files: vec![("/e/.env".to_owned(), Some(bytes.to_vec()))],
+        env_files: vec![("/e/.env".to_owned(), Some(bytes.to_vec().into()))],
         ..RawInputs::default()
     };
     let live = LiveConfig::new(Config::default())
@@ -222,7 +227,7 @@ fn startup_grants_are_in_the_running_revision() {
     let startup = |grants: Option<&[u8]>| {
         let mut evaluated = startup_through(&cfg, &RecordingHome::new());
         let live_env = evaluated.live_env();
-        live_env.set_startup_grants(grants.map(<[u8]>::to_vec));
+        live_env.set_startup_grants(grants.map(|g| g.to_vec().into()));
         let live = LiveConfig::new(Config::default())
             .with_startup_revision(&record_key, live_env.take_startup_inputs());
         let running = live.running_revision();

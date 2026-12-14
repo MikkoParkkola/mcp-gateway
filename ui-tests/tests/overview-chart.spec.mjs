@@ -3,15 +3,13 @@
 //
 // The Overview's 24 h calls chart and the shared chart module it draws with.
 // Rows on the panel answer the two reads the tab already makes;
-// rows on the module import it by its hashed name and call it directly.
-import { readdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+// rows on the module import it by its served (hashed) name and call it directly.
 import { test, expect, blockingViolations } from './base.mjs';
 import { overview, serve, open, series, points, T } from './overview.mjs';
+import { served } from './copy-check.mjs';
 
-const SHELL_DIR = fileURLToPath(new URL('../../src/gateway/ui/shell/', import.meta.url));
-/** The chart module's file name, or '' while none exists. */
-const chartFile = () => readdirSync(SHELL_DIR).find((f) => /^chart\.[0-9a-f]{12}\.js$/.test(f)) ?? '';
+/** The chart module's served name (the served set's one chart.<hash>.js). */
+const chartFile = () => served(/^chart\.[0-9a-f]{12}\.js$/).name;
 const DAY = 86_400;
 const UNIT = 'calls per 30 min';
 
@@ -34,7 +32,7 @@ async function showChart(page, { markers = { rows: [], more: { count: 0 } }, cal
 /** The chart module's URL; a row fails here while the module does not exist. */
 function chartSrc() {
   const file = chartFile();
-  expect(file, 'a chart.<hash>.js asset in the shell folder').not.toBe('');
+  expect(file, 'a chart.<hash>.js in the served set').not.toBe('');
   return `/ui/assets/${file}`;
 }
 

@@ -82,53 +82,5 @@ fn decode_with(key: &[u8], token: &str) -> Option<(Cursor, Option<String>)> {
 
 #[cfg(tp5)]
 #[cfg(test)]
-mod tests {
-    use super::super::reader::LogPos;
-    use super::*;
-
-    fn cursor() -> Cursor {
-        Cursor {
-            inv: Some(LogPos {
-                segment: 3,
-                offset: 1234,
-            }),
-            gov: None,
-            gov_bound: Some("2026-10-26T10:00:00+00:00".into()),
-        }
-    }
-
-    #[test]
-    fn a_token_round_trips_under_its_key() {
-        let key = [7u8; 32];
-        assert_eq!(
-            decode_with(&key, &encode_with(&key, &cursor(), None)),
-            Some((cursor(), None))
-        );
-    }
-
-    #[test]
-    fn a_flipped_byte_or_another_key_decodes_as_nothing() {
-        let key = [7u8; 32];
-        let token = encode_with(&key, &cursor(), None);
-        assert_eq!(
-            decode_with(&[8u8; 32], &token),
-            None,
-            "another process's key"
-        );
-        for i in 0..token.len() {
-            let mut bytes = token.clone().into_bytes();
-            bytes[i] = if bytes[i] == b'Q' { b'R' } else { b'Q' };
-            let flipped = String::from_utf8(bytes).unwrap();
-            if flipped != token {
-                assert_eq!(decode_with(&key, &flipped), None, "byte {i} flipped");
-            }
-        }
-    }
-
-    #[test]
-    fn a_token_naming_a_chosen_offset_without_the_key_is_refused() {
-        let body = URL_SAFE_NO_PAD.encode(br#"{"v":1,"inv":{"segment":0,"offset":5},"gov":null}"#);
-        let forged = URL_SAFE_NO_PAD.encode([0u8; 32]);
-        assert_eq!(decode(&format!("{body}.{forged}")), None);
-    }
-}
+#[path = "cursor_tests.rs"]
+mod tests;

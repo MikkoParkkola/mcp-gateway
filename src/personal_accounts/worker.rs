@@ -107,6 +107,8 @@ pub(crate) struct CustodyHandle<P, O> {
     #[cfg(test)]
     fail_next_spawn: AtomicBool,
     capacity: usize,
+    /// One consent callback per account at a time (see `CallbackSerial`).
+    callbacks: callback::CallbackSerial,
 }
 
 /// What the handle holds, all behind one mutex: one transition at a time.
@@ -205,6 +207,7 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
             #[cfg(test)]
             fail_next_spawn: AtomicBool::new(false),
             capacity,
+            callbacks: callback::CallbackSerial::default(),
         })
     }
 
@@ -330,6 +333,18 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
             .await
     }
 
+    /// Waits for `account`'s consent-callback turn and keeps it while the
+    /// guard lives (see `CallbackSerial`).
+    pub(super) async fn callback_turn(
+        &self,
+        account: &AccountKey,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let (authority, owner) = (&account.principal_authority, &account.principal_subject);
+        self.callbacks
+            .turn(authority, owner, &account.backend_id)
+            .await
+    }
+
     /// The provider the service refreshes against. Not admitted: it touches
     /// no store, so it holds no permit, but it still refuses after shutdown.
     pub(crate) fn provider(&self) -> Result<P, CustodyError>
@@ -348,6 +363,13 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
         self.slot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Test seam: signalled each time a consent callback queues behind
+    /// another one for the same account.
+    #[cfg(test)]
+    pub(crate) fn callback_queued(&self) -> Arc<tokio::sync::Notify> {
+        self.callbacks.queued()
     }
 
     /// Test-only, like [`AccountService::commit_grant_if`] it forwards to.

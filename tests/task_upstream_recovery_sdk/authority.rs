@@ -95,6 +95,8 @@ pub fn write_authenticated_config(
         auto_discover: true,
         audiences: vec![AUDIENCE.to_string()],
         allowed_domains: Vec::new(),
+        // The policies below match on email; the issuer signs verified addresses.
+        email_trusted: true,
     }];
     config.key_server.policies = grants
         .iter()

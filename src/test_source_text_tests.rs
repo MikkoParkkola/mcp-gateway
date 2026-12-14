@@ -642,3 +642,37 @@ fn a_part_tag_neither_makes_nor_unmakes_test_only_code() {
         .collect();
     assert_eq!(tags, [true, true, false, false, false, false]);
 }
+
+/// Each predicate's value in a test build (`eval_with(.., Cfg::True)`) and
+/// outside one (`eval`), written out: `test` flips, every other atom stays
+/// unknown, `all()`/`any()` keep Rust's empty values, nesting propagates, and
+/// an operand that does not parse leaves the whole predicate unknown.
+#[test]
+fn eval_with_reads_the_test_atom_as_given() {
+    use crate::test_source_text::{Cfg, eval, eval_with};
+    let meta = |text: &str| syn::parse_str::<syn::Meta>(text).expect("a cfg predicate");
+    let cases = [
+        ("test", Cfg::True, Cfg::False),
+        ("not(test)", Cfg::False, Cfg::True),
+        ("any(not(test), test)", Cfg::True, Cfg::True),
+        ("all(not(test), unix)", Cfg::False, Cfg::Unknown),
+        ("unix", Cfg::Unknown, Cfg::Unknown),
+        ("all()", Cfg::True, Cfg::True),
+        ("any()", Cfg::False, Cfg::False),
+        ("not(all(test, unix))", Cfg::Unknown, Cfg::True),
+        (r#"any(test, "x")"#, Cfg::Unknown, Cfg::Unknown),
+    ];
+    for (text, in_tests, outside) in cases {
+        assert_eq!(
+            eval_with(&meta(text), Cfg::True),
+            in_tests,
+            "{text} in a test build"
+        );
+        assert_eq!(eval(&meta(text)), outside, "{text} outside");
+        assert_eq!(
+            eval_with(&meta(text), Cfg::False),
+            outside,
+            "{text} through eval_with"
+        );
+    }
+}

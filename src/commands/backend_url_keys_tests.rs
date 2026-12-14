@@ -115,7 +115,7 @@ fn a_cli_write_saves_a_new_backend_with_url() {
         super::super::config_write::CommentLoss::Refuse,
         |c| {
             *c = config;
-            Ok(())
+            Ok(mcp_gateway::cli_support::SecretPlan::none())
         },
     )
     .expect("write succeeds");
@@ -165,7 +165,7 @@ fn a_cli_write_keeps_url_on_a_backend_that_already_had_it() {
         super::super::config_write::CommentLoss::Refuse,
         |c| {
             *c = config;
-            Ok(())
+            Ok(mcp_gateway::cli_support::SecretPlan::none())
         },
     )
     .expect("write succeeds");

@@ -135,3 +135,39 @@ fn queued_work_ends_when_its_key_steps_down_from_gateway_admin() {
         "an admin key narrowed to [alpha] ran work admitted under gateway-wide admin"
     );
 }
+
+/// S15-u (erratum 4; erratum 2's rule, keep the captured flag): the re-check
+/// re-reads standing from the key table, but which secret the request
+/// matched is not in the table, and a client re-derived from it carries no
+/// match: work admitted on the old secret inside the grace comes back still
+/// flagged, and its twin on the current secret comes back unflagged. Its red
+/// is the planted fault MS15 (the rebuilt client takes the fresh flag).
+#[test]
+fn the_re_check_keeps_the_requests_own_secret_match() {
+    let rotated = table(B, Some(A));
+    let now = crate::clock::utc_now().ok();
+    for (secret, flagged) in [(A, true), (B, false)] {
+        let client = rotated
+            .validate_token(secret)
+            .expect("the secret authenticates");
+        assert_eq!(
+            client.previous_secret, flagged,
+            "premise: {secret}'s own match"
+        );
+        let owned = OwnedRouterAuthorizer::capture(Some(&client), None, None);
+        let again = owned
+            .rejudged(
+                &rotated,
+                None,
+                &ControlPlaneRoleMappingConfig::default(),
+                now,
+            )
+            .expect("the unchanged rotated key runs its queued work")
+            .expect("an API-key caller is re-judged");
+        let kept = again.client.expect("the re-judged caller keeps a client");
+        assert_eq!(
+            kept.previous_secret, flagged,
+            "{secret}: the re-check changed the match"
+        );
+    }
+}
