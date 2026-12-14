@@ -160,14 +160,10 @@ fn a_lock_linked_to_the_config_is_misplaced_and_the_config_is_untouched() {
     let seen = observe(&config, &[]);
     #[cfg(unix)]
     assert_eq!(seen, Observed::Misplaced(Misplaced::AliasesConfig));
+    // Deterministic: the reader opens the link itself and refuses its
+    // reparse attribute before any identity is compared.
     #[cfg(windows)]
-    assert!(
-        matches!(
-            seen,
-            Observed::Misplaced(Misplaced::AliasesConfig | Misplaced::OutsideDir)
-        ),
-        "{seen:?}"
-    );
+    assert_eq!(seen, Observed::Misplaced(Misplaced::OutsideDir));
     assert_eq!(std::fs::read(&config).unwrap(), before);
 }
 
@@ -183,6 +179,19 @@ fn a_lock_hard_linked_to_the_config_is_misplaced() {
         Observed::Misplaced(Misplaced::AliasesConfig)
     );
     assert_eq!(std::fs::read(&config).unwrap(), before);
+}
+
+/// T39 (WINID.1): a hard link of a config larger than the lock's size bound is
+/// still the config: the alias verdict wins over `TooLarge`, whatever the size.
+#[test]
+fn a_lock_hard_linked_to_an_oversized_config_is_misplaced() {
+    let (_dir, config) = config_dir();
+    std::fs::write(&config, vec![b'#'; 4_194_305]).unwrap();
+    std::fs::hard_link(&config, lock_path(&config)).unwrap();
+    assert_eq!(
+        observe(&config, &[]),
+        Observed::Misplaced(Misplaced::AliasesConfig)
+    );
 }
 
 /// T39 (WINID.2): an honest lock beside the config is a different file, so
