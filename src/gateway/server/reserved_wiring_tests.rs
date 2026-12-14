@@ -29,8 +29,10 @@ const AGENT_SECRET: &str = "0123456789abcdef0123456789abcdef";
 
 /// A config that names `CONSENT` as a consent client and runs nothing else.
 fn base_config() -> Config {
-    let mut config = Config::default();
-    config.accounts = Some(accounts_with_client_id(CONSENT));
+    let mut config = Config {
+        accounts: Some(accounts_with_client_id(CONSENT)),
+        ..Config::default()
+    };
     config.auth.enabled = false;
     config.security.transparency_log.enabled = Some(false);
     config
