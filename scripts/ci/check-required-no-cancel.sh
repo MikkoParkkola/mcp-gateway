@@ -5,17 +5,37 @@
 # release line. Its workflow must never cancel one of its own runs: two events at one pull request
 # head (marking it ready and editing its body) start two runs, a concurrency group cancels one, and
 # the ruleset reads that cancelled run under the required name and refuses the merge. Without a
-# concurrency group every run completes; two runs at one head judge the same tree and agree.
+# concurrency group no run is cancelled through that group.
 #
-# Fails when the workflow declares a concurrency group anywhere (workflow or job level): even
-# without cancel-in-progress, GitHub cancels a pending run when a newer one joins its group.
+# Fails when the parsed workflow declares a concurrency group at the top level or directly under any
+# job: even without cancel-in-progress, GitHub cancels a pending run when a newer one joins its group.
+# The file is parsed as YAML, so quoted keys and inline mappings count and script text never does.
+# A file that cannot be read or parsed fails the check.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORKFLOW="$ROOT/.github/workflows/hygiene-base.yml"
 
-# Prints the offending lines of $1 (a `concurrency:` or `cancel-in-progress:` key at any indent).
-offending() { grep -nE '^[[:space:]]*(concurrency|cancel-in-progress)[[:space:]]*:' "$1" || true; }
+# Prints one line per concurrency declaration in the workflow file $1; exits non-zero when it cannot parse.
+offending() {
+  python3 - "$1" <<'PY'
+import sys
+import yaml
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    doc = yaml.safe_load(f)
+if not isinstance(doc, dict):
+    sys.exit(f"{sys.argv[1]}: not a workflow mapping")
+if "concurrency" in doc:
+    print("top level: concurrency")
+jobs = doc.get("jobs")
+if not isinstance(jobs, dict):
+    sys.exit(f"{sys.argv[1]}: no jobs mapping")
+for name, job in jobs.items():
+    if isinstance(job, dict) and "concurrency" in job:
+        print(f"job {name}: concurrency")
+PY
+}
 
 if [ "${1:-}" = "--self-test" ]; then
   tmp="$(mktemp -d)"
@@ -23,20 +43,24 @@ if [ "${1:-}" = "--self-test" ]; then
   printf 'on: pull_request_target\nconcurrency:\n  group: g\n  cancel-in-progress: true\njobs: {}\n' >"$tmp/top.yml"
   printf 'on: pull_request_target\nconcurrency:\n  group: g\njobs: {}\n' >"$tmp/no-cancel-key.yml"
   printf 'on: pull_request_target\njobs:\n  j:\n    concurrency: g\n    runs-on: ubuntu-latest\n' >"$tmp/job.yml"
-  printf 'on: pull_request_target\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo concurrency is fine in text\n' >"$tmp/clean.yml"
-  for f in top no-cancel-key job; do
+  printf 'on: pull_request_target\njobs:\n  j: {concurrency: g, runs-on: ubuntu-latest}\n' >"$tmp/inline-job.yml"
+  printf 'on: pull_request_target\n"concurrency": g\njobs: {}\n' >"$tmp/quoted-key.yml"
+  printf 'on: pull_request_target\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          concurrency: is only text here\n          cancel-in-progress: nor is this\n' >"$tmp/clean.yml"
+  printf 'on: [\n' >"$tmp/broken.yml"
+  for f in top no-cancel-key job inline-job quoted-key; do
     if [ -z "$(offending "$tmp/$f.yml")" ]; then echo "self-test: $f.yml was not caught" >&2; exit 1; fi
   done
   if [ -n "$(offending "$tmp/clean.yml")" ]; then echo "self-test: clean.yml was flagged" >&2; exit 1; fi
-  echo "self-test: a workflow-level group, a group without cancel-in-progress and a job-level group are caught; a clean file passes"
+  if offending "$tmp/broken.yml" >/dev/null 2>&1; then echo "self-test: an unparsable file passed" >&2; exit 1; fi
+  if offending "$tmp/missing.yml" >/dev/null 2>&1; then echo "self-test: a missing file passed" >&2; exit 1; fi
+  echo "self-test: top-level, job-level, inline, quoted-key and no-cancel-in-progress groups are caught; script text passes; unreadable files fail"
   exit 0
 fi
 
-[ -f "$WORKFLOW" ] || { echo "$WORKFLOW is missing" >&2; exit 1; }
 bad="$(offending "$WORKFLOW")"
 if [ -n "$bad" ]; then
   echo "$WORKFLOW must not declare a concurrency group: a cancelled run of a required check blocks merges." >&2
   printf '%s\n' "$bad" >&2
   exit 1
 fi
-echo "$WORKFLOW declares no concurrency group: none of its runs is ever cancelled by another"
+echo "$WORKFLOW declares no concurrency group: none of its runs is cancelled through one"
