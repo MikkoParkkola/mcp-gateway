@@ -413,7 +413,7 @@ jobs:
           version: v4.3.0
       - name: Create kind cluster for the chart-on-real-image check
         if: matrix.arch == 'amd64'
-        uses: helm/kind-action@1544676c07bb3570fcb70166beaa07c4528fd4aa # v1.15.1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: mcp-gateway-real-image
           # kind v0.33.0's own default node image, through the mirror (MIK-8256).
