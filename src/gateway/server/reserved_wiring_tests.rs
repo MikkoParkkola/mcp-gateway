@@ -72,7 +72,7 @@ async fn started_key_server(dir: &tempfile::TempDir) -> Harness {
 
 #[tokio::test]
 async fn token_exchange_refuses_a_consent_client_token_with_401_invalid_token() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_dir_keep::kept_tempdir();
     let h = started_key_server(&dir).await;
     let (status, body) = h.exchange(&h.mint(ISS_A, "sub-1", &json!({}))).await;
     assert_eq!(
