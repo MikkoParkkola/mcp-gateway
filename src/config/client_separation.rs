@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Load check: a Google consent client id is never a gateway audience.
+//! Load check: a consent client id is never a gateway audience.
 
 use super::Config;
 use crate::personal_accounts::reserved_clients::ReservedClients;
@@ -18,7 +18,7 @@ impl Config {
         let refuse = |path: String, audience: &str| -> Result<()> {
             match reserved.key_of(audience) {
                 Some(key) => Err(Error::ConfigValidation(format!(
-                    "{path} lists a Google consent client id that \
+                    "{path} lists a consent client id that \
                      accounts.descriptors.{key}.client_id also names; use a separate \
                      client for gateway authentication"
                 ))),

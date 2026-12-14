@@ -36,9 +36,11 @@ impl ReservedClients {
         Self { entries }
     }
 
-    /// No reserved client: for tests only. Production constructors take a
-    /// `ReservedClients` they must build with [`Self::from_accounts`], so an
-    /// unwired verifier does not compile.
+    /// No reserved client: for tests only. The key server and Cloudflare Access
+    /// verifiers take a `ReservedClients` built with [`Self::from_accounts`], so
+    /// an unwired one does not compile. Two sites rely on a wiring row instead:
+    /// the agent registry (its list is set by a builder) and the public
+    /// caller-identity builder that takes no list, which reserves nothing.
     #[cfg(test)]
     pub(crate) fn none() -> Self {
         Self::default()
