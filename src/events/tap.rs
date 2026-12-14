@@ -517,6 +517,12 @@ impl EventsHub {
         *self.tap.hooks.before_snapshot.lock() = Some(step);
     }
 
+    /// How many times `name` has been withdrawn: a stream compares it with
+    /// the count its last full check saw.
+    pub(super) fn tap_generation(&self, name: &str) -> u64 {
+        self.tap.generation(name)
+    }
+
     /// Test-only: how many live readers hold `name`'s head.
     #[cfg(test)]
     pub(crate) fn tap_readers(&self, name: &str) -> usize {

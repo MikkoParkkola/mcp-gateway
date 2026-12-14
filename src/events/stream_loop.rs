@@ -177,6 +177,19 @@ impl StreamReader {
                     self.position = item.cursor;
                     continue;
                 };
+                // A published config, a revoked credential or a withdrawn
+                // type since the last full check: check again before this
+                // frame, not at the next page.
+                if self.seen.moved(&self.hub, &self.name) {
+                    match self.checked().await? {
+                        Check::Pass => {}
+                        Check::Skip => {
+                            self.defer();
+                            return Ok(());
+                        }
+                        Check::Close(reason) => return Err(Exit::Close(reason)),
+                    }
+                }
                 // Withheld: left out, and the place still moves past it.
                 if self.send(permit, frame, item.attribution).await? == Sent::Undated {
                     return Ok(());

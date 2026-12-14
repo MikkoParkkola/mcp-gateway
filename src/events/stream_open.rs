@@ -16,7 +16,7 @@ use super::services::AccessVerdict;
 use super::stream::{HEARTBEAT_CEILING_MS, HEARTBEAT_DEFAULT_MS, Opened, StreamGate, StreamOpen};
 use super::stream_frames::Frames;
 use super::stream_limits::{Limits, MAX_AGE, Reason};
-use super::stream_task::{Check, Schemas, StreamReader};
+use super::stream_task::{Check, Schemas, Seen, StreamReader};
 use super::types::RpcError;
 
 /// The request's params, type-checked.
@@ -157,6 +157,7 @@ impl EventsHub {
                 u64::try_from(interval.as_millis()).unwrap_or(u64::MAX),
             ),
             schemas: Schemas::of(&descriptor),
+            seen: Seen::now(self, &params.name),
             backend: descriptor.scope.grant_backend().map(str::to_owned),
             limits: Limits {
                 interval,

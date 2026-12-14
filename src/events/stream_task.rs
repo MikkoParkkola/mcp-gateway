@@ -16,6 +16,52 @@ use super::stream_frames::Frames;
 use super::stream_limits::{Exit, Limits, Reason, race};
 use super::types::EventDescriptor;
 
+/// What a stream's last full check saw of the signals that end access: a
+/// published config (which carries the API keys, profiles and roles), a
+/// credential revocation, and a withdrawal of the type. Before each frame
+/// the stream compares them with the live ones, which costs a few loads, and
+/// runs the full check only when one moved. A change no signal carries (an
+/// in-place schema change, a backend-driven catalogue change, the source's
+/// own refusal) is still found at the next page or heartbeat.
+pub(super) struct Seen {
+    config: Option<Arc<crate::config_reload::Generation>>,
+    credentials: watch::Receiver<u64>,
+    withdrawn: u64,
+}
+
+impl Seen {
+    /// The signals as they stand now.
+    pub(super) fn now(hub: &EventsHub, name: &str) -> Self {
+        let credentials = super::CREDENTIALS_CHANGED.subscribe();
+        Self {
+            config: hub
+                .runtime
+                .services
+                .get()
+                .map(|services| services.live.generation()),
+            credentials,
+            withdrawn: hub.tap_generation(name),
+        }
+    }
+
+    /// Whether any signal moved since `self` was taken.
+    pub(super) fn moved(&self, hub: &EventsHub, name: &str) -> bool {
+        let config = hub
+            .runtime
+            .services
+            .get()
+            .map(|services| services.live.generation());
+        let same_config = match (&self.config, &config) {
+            (Some(seen), Some(live)) => Arc::ptr_eq(seen, live),
+            (None, None) => true,
+            _ => false,
+        };
+        !same_config
+            || self.credentials.has_changed().unwrap_or(true)
+            || self.withdrawn != hub.tap_generation(name)
+    }
+}
+
 /// The two schemas a stream was opened under, as canonical bytes: a change
 /// to either ends the stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +112,8 @@ pub(super) struct StreamReader {
     /// The type's head: changes on every insert.
     pub head: watch::Receiver<u64>,
     pub schemas: Schemas,
+    /// The signals the last full check saw; see [`Seen`].
+    pub seen: Seen,
     /// The backend whose grant the type's scope asks for, if any.
     pub backend: Option<String>,
     /// Where the next read starts: after the last occurrence consumed. It
@@ -110,6 +158,9 @@ impl StreamReader {
     /// offered under the same schemas, the caller's live view still shows
     /// it, the credential is still admitted and the source still agrees.
     pub(super) async fn recheck(&mut self) -> Check {
+        // Taken before anything is read, so a change during the check shows
+        // at the next frame.
+        let seen = Seen::now(&self.hub, &self.name);
         let catalogue = self.hub.catalogue();
         let Some(descriptor) = catalogue.into_iter().find(|d| d.name == self.name) else {
             return Check::Close(Reason::Removed);
@@ -140,7 +191,10 @@ impl StreamReader {
             .authorize(principal, &self.name, &self.arguments)
             .await
         {
-            Ok(()) => Check::Pass,
+            Ok(()) => {
+                self.seen = seen;
+                Check::Pass
+            }
             Err(refusal) if refusal.is_clock_unreadable() => Check::Skip,
             Err(_) => Check::Close(Reason::Revoked),
         }

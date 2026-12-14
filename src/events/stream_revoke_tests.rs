@@ -62,6 +62,38 @@ async fn denial_mid_page_drops_the_tail() {
     assert_eq!(code(&close[0]), -32024);
 }
 
+// 2.16b: a type withdrawn from the catalogue mid-page ends the stream at the
+// next frame; what already passed its own check still goes out first.
+#[tokio::test(start_paused = true)]
+async fn withdrawal_mid_page_stops_the_next_frame() {
+    let f = fixture();
+    let mut reader = f.open().await;
+    for n in 1..=5 {
+        f.put(&format!("e{n}")).await;
+    }
+    assert_eq!(tag(&reader.frame().await), "e1");
+    assert_eq!(tag(&reader.frame().await), "e2");
+    // e3 is queued and already cleared; e4 is still waiting for room.
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert_eq!(f.hub.stream_reserves_pending(), 1, "control: e4 is waiting");
+    // Withdraw the type as a reload does: it stops being offered, then the
+    // tap prune counts the withdrawal.
+    f.probe.offered.store(false, Ordering::SeqCst);
+    f.hub.tap_prune(&std::collections::HashSet::new());
+    assert_eq!(
+        tag(&reader.frame().await),
+        "e3",
+        "queued before the withdrawal"
+    );
+    let close = reader.terminal().await;
+    assert_eq!(
+        methods(&close),
+        [TERMINATED, RESULT],
+        "e4 and e5 never went"
+    );
+    assert_eq!(code(&close[0]), -32023, "the type left the catalogue");
+}
+
 // 2.17: access is checked after room is found, never before the wait: a
 // frame that waited for a slow reader meets a revocation made meanwhile.
 #[tokio::test(start_paused = true)]
