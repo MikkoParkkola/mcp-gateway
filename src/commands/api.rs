@@ -13,10 +13,10 @@ use mcp_gateway::cli::redact;
 use serde_json::Value;
 
 use super::cli_exit::{
-    CliError, CliExit, CliOutcome, PROTOCOL_MESSAGE, PROTOCOL_REMEDY, Request, StdoutRule,
-    UNCERTAIN_MESSAGE, UNCERTAIN_REMEDY, UNSAFE_BODY_MESSAGE, UNSAFE_BODY_REMEDY, gateway_code,
-    known_not_run, resolve_token, safe_text, status_kind, token_remedy, transport_failure,
-    unsafe_target,
+    CliError, CliExit, CliOutcome, CredentialSource, PROTOCOL_MESSAGE, PROTOCOL_REMEDY, Request,
+    StdoutRule, UNCERTAIN_MESSAGE, UNCERTAIN_REMEDY, UNSAFE_BODY_MESSAGE, UNSAFE_BODY_REMEDY,
+    gateway_code, known_not_run, resolve_token, safe_text, status_kind, token_remedy,
+    transport_failure, unsafe_target,
 };
 use super::dashboard_link::{
     AdminBody, AdminCallError, AdminResponse, LinkTls, TOKEN_ENV, admin_call_url, check_target,
@@ -174,8 +174,8 @@ where
         return error.outcome(args.json, &[redaction]);
     }
     let origin = url.origin().ascii_serialization();
-    let token = match resolve_token(credential, &origin) {
-        Ok(token) => token,
+    let (token, source) = match resolve_token(credential, &origin) {
+        Ok(resolved) => resolved,
         Err(error) => return error.outcome(args.json, &[""]),
     };
     let if_match = match args.if_match.as_deref().map(|value| {
@@ -225,7 +225,7 @@ where
             &response,
             &secrets,
             args.json,
-            &origin,
+            (&origin, source),
             (&args.path, &method),
             request,
             non_json,
@@ -491,7 +491,7 @@ fn gateway_failure(
     response: &AdminResponse,
     body: &Value,
     token: &str,
-    origin: &str,
+    credential: (&str, CredentialSource),
     (path, method): (&str, &reqwest::Method),
     request: Request,
 ) -> Option<CliError> {
@@ -540,7 +540,7 @@ fn gateway_failure(
         let (fallback, remedy) = http_refusal(
             response,
             code.as_deref(),
-            origin,
+            credential,
             path,
             method,
             token,
@@ -589,7 +589,7 @@ fn gateway_failure(
 fn http_refusal(
     response: &AdminResponse,
     code: Option<&str>,
-    origin: &str,
+    (origin, source): (&str, CredentialSource),
     path: &str,
     method: &reqwest::Method,
     token: &str,
@@ -598,7 +598,7 @@ fn http_refusal(
     match response.status {
         reqwest::StatusCode::UNAUTHORIZED => (
             "The gateway rejected this credential.",
-            token_remedy(origin),
+            token_remedy(origin, source),
         ),
         reqwest::StatusCode::FORBIDDEN => (
             "This credential is not permitted to perform this operation.",
@@ -692,7 +692,7 @@ fn render_response(
     response: &AdminResponse,
     token: &str,
     json_output: bool,
-    origin: &str,
+    credential: (&str, CredentialSource),
     target: (&str, &reqwest::Method),
     request: Request,
 ) -> CliOutcome {
@@ -700,7 +700,7 @@ fn render_response(
         response,
         &[token],
         json_output,
-        origin,
+        credential,
         target,
         request,
         NonJsonBody::Noted,
@@ -714,7 +714,7 @@ fn render_response_redacting(
     response: &AdminResponse,
     secrets: &[&str],
     json_output: bool,
-    origin: &str,
+    credential: (&str, CredentialSource),
     target: (&str, &reqwest::Method),
     request: Request,
     non_json: NonJsonBody,
@@ -725,7 +725,7 @@ fn render_response_redacting(
         response,
         json.as_ref().unwrap_or(&Value::Null),
         token,
-        origin,
+        credential,
         target,
         request,
     ) {

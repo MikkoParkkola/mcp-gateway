@@ -206,7 +206,8 @@ pub(crate) fn userinfo_refused() -> CliError {
 mod admin;
 
 use super::cli_exit::{
-    CliError, CliExit, CliOutcome, PipeClose, Request, StdoutRule, emit, emit_to, resolve_token,
+    CliError, CliExit, CliOutcome, CredentialSource, PipeClose, Request, StdoutRule, emit, emit_to,
+    resolve_token,
 };
 #[cfg(test)]
 pub(crate) use admin::admin_call_url_with_options;
@@ -337,7 +338,7 @@ pub(crate) fn resolved(
     host_override: Option<&str>,
     token: Result<String, TokenError>,
     render: crate::cli::output::Render,
-) -> Result<(String, LinkTls, String), CliOutcome> {
+) -> Result<(String, LinkTls, String, CredentialSource), CliOutcome> {
     let json = render == crate::cli::output::Render::Json;
     let secret = token.as_deref().unwrap_or_default().to_owned();
     let (base, tls) =
@@ -368,9 +369,9 @@ pub(crate) fn resolved(
         },
     }
     .map_err(|error| error.outcome(json, &[&secret]))?;
-    let token =
+    let (token, source) =
         resolve_token(token, &origin_of(&base)).map_err(|error| error.outcome(json, &[&secret]))?;
-    Ok((base, tls, token))
+    Ok((base, tls, token, source))
 }
 
 /// What `dashboard-link` prints and exits with for `token`: the link on stdout, the note on stderr, or the
@@ -384,7 +385,7 @@ pub(crate) async fn dashboard_link_outcome(
 ) -> CliOutcome {
     let render = crate::cli::output::Render::from_json_flag(args.json);
     let json = render == crate::cli::output::Render::Json;
-    let (base, tls, token) = match resolved(
+    let (base, tls, token, source) = match resolved(
         args.gateway.url,
         args.tls,
         load,
@@ -396,7 +397,7 @@ pub(crate) async fn dashboard_link_outcome(
         Ok(resolved) => resolved,
         Err(out) => return out,
     };
-    match fetch_link(&base, &token, &tls).await {
+    match fetch_link(&base, &token, source, &tls).await {
         Ok(link) => {
             // Under `--json` the document goes through the same RefuseToken gate, which then also scans its
             // decoded strings (design D9).
@@ -441,7 +442,7 @@ pub(crate) async fn events_outcome(
     token: Result<String, TokenError>,
 ) -> CliOutcome {
     use mcp_gateway::cli::events::DeadLetterAction;
-    let (base, tls, token) = match resolved(
+    let (base, tls, token, source) = match resolved(
         args.gateway.url.clone(),
         args.tls.clone(),
         load,
@@ -481,7 +482,8 @@ pub(crate) async fn events_outcome(
     let remedies = Remedies {
         not_found,
         ..Remedies::read(&base)
-    };
+    }
+    .sent(source);
     match admin_call(method, &base, &path, &token, &tls, request, &remedies).await {
         Ok(body) => CliOutcome::success(
             format!(

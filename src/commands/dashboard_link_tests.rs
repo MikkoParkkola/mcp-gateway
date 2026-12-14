@@ -12,9 +12,14 @@ fn no_flags() -> DashboardLinkTls {
 
 /// No TLS material: the pre-#1832 request. An error is returned as it would print.
 async fn fetch_link(base: &str, token: &str) -> Result<String, String> {
-    super::fetch_link(base, token, &LinkTls::default())
-        .await
-        .map_err(|error| printed(error, token))
+    super::fetch_link(
+        base,
+        token,
+        crate::commands::cli_exit::CredentialSource::Env,
+        &LinkTls::default(),
+    )
+    .await
+    .map_err(|error| printed(error, token))
 }
 
 /// What `error` prints for a run holding `token`.
