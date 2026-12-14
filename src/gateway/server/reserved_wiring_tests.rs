@@ -68,8 +68,8 @@ async fn started_key_server(dir: &tempfile::TempDir) -> Harness {
 async fn token_exchange_refuses_a_consent_client_token_with_401_invalid_token() {
     let dir = tempfile::tempdir().unwrap();
     let h = started_key_server(&dir).await;
-    let (status, _) = h.exchange(&h.mint(ISS_A, "sub-1", &json!({}))).await;
-    assert_eq!(status, 200, "a token for the gateway alone exchanges");
+    let (status, body) = h.exchange(&h.mint(ISS_A, "sub-1", &json!({}))).await;
+    assert_eq!(status, 200, "a token for the gateway alone exchanges: {body}");
     let token = h.mint(ISS_A, "sub-1", &json!({"aud": [AUD, CONSENT]}));
     let (status, body) = h.exchange(&token).await;
     assert_eq!(status, 401, "{body}");
