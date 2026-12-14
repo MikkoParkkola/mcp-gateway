@@ -54,7 +54,7 @@ fn parse(params: Option<&Value>) -> Result<Params, RpcError> {
         Some(_) => return Err(RpcError::invalid("cursor")),
     };
     // Type-checked here, with the other fields, by the rule poll shares, so
-    // a malformed `maxAgeMs` is refused before anything else is looked at.
+    // a malformed `maxAgeMs` is refused before the type is looked up.
     super::delivery::max_age(params)?;
     Ok(Params {
         name,
@@ -290,15 +290,15 @@ impl EventsHub {
         let judged = judged.ok_or_else(RpcError::forbidden)?;
         #[cfg(test)]
         self.streams.after_record.pause().await;
-        // The credential's own end holds the opening frame as it holds every
-        // later one.
-        if let Some(reason) = task.limits.due(Instant::now()) {
-            return Err(refusal(reason));
-        }
         match task.admitted().await {
             AccessVerdict::Admits => {}
             AccessVerdict::Undated => return Err(RpcError::clock_unreadable()),
             AccessVerdict::Refuses => return Err(RpcError::forbidden()),
+        }
+        // The credential's own end holds the opening frame as it holds every
+        // later one: checked after the admission wait, right before the commit.
+        if let Some(reason) = task.limits.due(Instant::now()) {
+            return Err(refusal(reason));
         }
         (judged.0)().ok_or_else(RpcError::forbidden)
     }

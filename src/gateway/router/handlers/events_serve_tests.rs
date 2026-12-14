@@ -107,6 +107,13 @@ async fn stream_refuses_a_credential_events_cannot_keep() {
     let scope = InvokeScope::allow_all(CallerStanding::Standard);
     let response =
         super::stream::serve(&state, &admitted, admitted.id.clone(), scope, (None, None)).await;
+    assert!(
+        response
+            .extensions()
+            .get::<crate::gateway::streaming::Unframed>()
+            .is_some(),
+        "a refusal is plain JSON: the request-scoped framing must leave it alone"
+    );
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .expect("a bounded body");

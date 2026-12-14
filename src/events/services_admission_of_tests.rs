@@ -1,7 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! `admission_of`: the live check of the credential a stream was opened
-//! with, kind by kind, live and dead.
+//! with. Covers an API key judged on the live config, a credential that
+//! cannot be checked, a binding of another kind, a static bearer judged on
+//! its full digest, no credential, and an unreadable clock. The other
+//! bindings are judged by the same `binding_live` that the stored
+//! subscription rows in `services_tests.rs` cover.
 
 use super::*;
 use crate::events::records::Credential;

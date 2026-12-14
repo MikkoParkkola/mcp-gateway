@@ -63,13 +63,15 @@ impl StreamReader {
         };
         #[cfg(test)]
         self.hub.streams.after_record.pause().await;
-        if let Some(reason) = self.limits.due(Instant::now()) {
-            return Err(Exit::Close(reason));
-        }
+        // The credential's own end is judged after the live admission wait,
+        // so nothing can pass it between this check and the send.
         match self.admitted().await {
             AccessVerdict::Admits => {}
             AccessVerdict::Undated => return Ok(Sent::Undated),
             AccessVerdict::Refuses => return Err(Exit::Close(Reason::Revoked)),
+        }
+        if let Some(reason) = self.limits.due(Instant::now()) {
+            return Err(Exit::Close(reason));
         }
         let Some(text) = (judged.0)() else {
             return Ok(Sent::Withheld);
@@ -92,8 +94,9 @@ impl StreamReader {
 
     /// The one close. Entered once: its own waits end only when the reader
     /// goes away or the write deadline passes. The terminated notice and the
-    /// result are judged separately and go out as one item, so no reader
-    /// sees the first without the second.
+    /// result are judged separately, and whichever pass go out as one item:
+    /// a reader never sees one of them delivered without the other that
+    /// passed.
     pub(super) async fn close(self, reason: Reason) {
         let mut judged = Vec::new();
         let terminated = Self::termination(reason).map(|error| self.frames.terminated(&error));

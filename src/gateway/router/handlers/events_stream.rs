@@ -109,11 +109,13 @@ pub(in crate::gateway::router::handlers) async fn serve(
         Ok(caller) => caller,
         Err(why) => {
             let rpc = JsonRpcResponse::error(Some(id), INTERNAL_ERROR, why);
-            return crate::gateway::router::helpers::build_response(
-                rpc,
-                session_id,
-                StatusCode::OK,
-            );
+            let mut response =
+                crate::gateway::router::helpers::build_response(rpc, session_id, StatusCode::OK);
+            // Plain JSON like every other refusal here, never framed as SSE.
+            response
+                .extensions_mut()
+                .insert(crate::gateway::streaming::Unframed);
+            return response;
         }
     };
     let open = StreamOpen {

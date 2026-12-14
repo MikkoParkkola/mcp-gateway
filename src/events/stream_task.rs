@@ -87,9 +87,11 @@ impl StreamReader {
     }
 
     /// Nothing could be dated now: try again an interval from now. Every
-    /// caller holds room already (the reader is taking what it is sent), so
-    /// the write deadline restarts too: a long unreadable clock must not make
-    /// a healthy reader look stalled.
+    /// caller already holds room in the channel, which says the reader has
+    /// drained what it was sent; the write deadline restarts too, so a long
+    /// unreadable clock does not make that reader look stalled. A reader
+    /// that really stalls still fills the channel and meets the deadline at
+    /// its next wait for room.
     pub(super) fn defer(&mut self) {
         let now = tokio::time::Instant::now();
         self.retry = now + self.limits.interval;
