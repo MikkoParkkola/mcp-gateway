@@ -110,7 +110,19 @@ fn observe_through(config: &Path, roots: &[String], hook: &dyn Fn(usize)) -> Obs
             Ok(located) => return judge(config, &dir, &roots, &located),
             Err(Why::OutsideRoot) => return Observed::Misplaced(Misplaced::OutsideDir),
             Err(Why::NotRegular) => return Observed::Unreadable(Unreadable::NotRegular),
-            Err(Why::TooLarge) => return Observed::Unreadable(Unreadable::TooLarge),
+            Err(Why::TooLarge) => {
+                // Size is judged on the lock's bytes; whether it is the config
+                // is a placement question and wins, whatever the size. The
+                // paths are opened again, so a swap between the two opens can
+                // change the label, never let a file through: both outcomes
+                // refuse. Do not turn this into a same-handle comparison.
+                let id = identity(&lock);
+                return if id.is_some() && id == identity(config) {
+                    Observed::Misplaced(Misplaced::AliasesConfig)
+                } else {
+                    Observed::Unreadable(Unreadable::TooLarge)
+                };
+            }
             Err(Why::Failed(ErrorKind::NotFound)) => {
                 // Gone for good, or a projection moved under the walk? The
                 // lock's own name tells: absent means missing, present but
