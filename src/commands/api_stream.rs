@@ -24,7 +24,7 @@ use super::super::dashboard_link::{
     AdminCallError, AdminClientOptions, AdminFailureKind, AdminResponse, AdminStream, LinkTls,
     admin_stream_url, read_token, redact_body,
 };
-use super::cli_exit::CredentialSource;
+use super::CredentialSource;
 use super::{CliError, CliExit, CliOutcome, api_url, method, render_response, resolve_token};
 use crate::gateway::routes;
 
