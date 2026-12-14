@@ -55,14 +55,14 @@ struct Started {
 
 /// An HTTP startup's capability step over `dirs`, as `run` performs it, on
 /// the gateway's own Meta-MCP.
-async fn http_startup(dirs: &[&std::path::Path], setup: impl FnOnce(&Gateway)) -> Started {
+async fn http_startup(dirs: &[&std::path::Path], setup: impl FnOnce(&mut Gateway)) -> Started {
     let mut config = Config::default();
     config.capabilities.enabled = true;
     config.capabilities.directories = dirs.iter().map(|d| d.display().to_string()).collect();
-    let gateway = Gateway::new(config)
+    let mut gateway = Gateway::new(config)
         .await
         .expect("VOID: the gateway builds");
-    setup(&gateway);
+    setup(&mut gateway);
     let meta = gateway
         .build_meta_mcp()
         .await
@@ -107,6 +107,50 @@ fn recorded(meta: &MetaMcp) -> Vec<String> {
         .into_iter()
         .map(|record| record.file)
         .collect()
+}
+
+/// V9 (T12) through the real startup: a listed file edited while the gateway
+/// was down, with no pin line, is recorded by the startup scan before the
+/// scan is marked complete, and is not served. Dropping the startup scan
+/// leaves no record at that moment.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_listed_file_edited_while_down_is_recorded_before_readiness() {
+    let root = tempfile::tempdir().expect("VOID: a temp dir");
+    let config_dir = tempfile::tempdir().expect("VOID: a config dir");
+    let config = config_dir.path().join("gateway.yaml");
+    std::fs::write(&config, "server:\n  port: 1\n").expect("VOID: the config");
+    let approved = "name: listed_tool\ndescription: As approved\nproviders:\n  primary:\n    service: rest\n    config:\n      base_url: https://example.com\n      path: /v1\n";
+    let lock = format!(
+        "version: 1\nroots:\n  {}:\n    \"listed.yaml\": {{sha256: \"{}\", name: listed_tool}}\n",
+        crate::yaml::double_quoted(&root.path().display().to_string()),
+        crate::hashing::sha256_hex(approved.as_bytes())
+    );
+    std::fs::write(config_dir.path().join("capabilities.lock"), lock).expect("VOID: the lock");
+    std::fs::write(
+        root.path().join("listed.yaml"),
+        approved.replace("As approved", "Edited while down"),
+    )
+    .expect("VOID: the edited file");
+    let started = Box::pin(http_startup(&[root.path()], |gateway| {
+        gateway.config_path = Some(config.clone());
+    }))
+    .await;
+    let backend = started
+        .meta
+        .capabilities
+        .read()
+        .clone()
+        .expect("VOID: the capability backend is installed");
+    eventually("the startup scan completes", || {
+        backend.initial_scan_complete()
+    })
+    .await;
+    assert_eq!(
+        backend.records_at_scan_complete.get(),
+        Some(&1),
+        "recorded before the scan was marked complete"
+    );
+    assert!(!backend.has_capability("listed_tool"), "the edit is held");
 }
 
 /// PIN.1a / PIN.2a / PIN.3: on the background-scan branch, the change is

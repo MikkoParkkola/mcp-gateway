@@ -12,7 +12,7 @@ src/capability/backend_listing.rs	spawn_listing_watch	spawn	1	outside-calls	back
 src/capability/backend_rug_pull.rs	detect_rug_pulls_in_dir	spawn-blocking	1	no-refusal-inside	confined, bounded walk of one capability directory for the rug-pull scan; the walk refuses nothing a caller sees, it only skips files
 src/capability/executor/cli_run.rs	run	spawn	1	no-refusal-inside	writes the CLI tool's stdin bytes to the child and closes it
 src/capability/executor/save_file.rs	save	spawn-blocking	1	raised-at-join	writes the decoded file under the downloads root; a quota or name refusal returns as Err through the join and save maps it
-src/capability/loader.rs	load_directory_with_paths	spawn-blocking	1	raised-at-join	confined, bounded walk of one capability directory; a root that cannot be opened returns as Err through the join and the loader maps it to a directory error
+src/capability/loader.rs	load_directory_judged	spawn-blocking	1	raised-at-join	confined, bounded walk of one capability directory; a root that cannot be opened returns as Err through the join and the loader maps it to a directory error
 src/capability/parser.rs	parse_capability_file	spawn-blocking	1	raised-at-join	bounded, non-blocking read of one capability file; a refused or failed read returns as Err through the join and the parser maps it
 src/capability/watcher.rs	report_startup_scan	spawn	1	outside-calls	start-up task that polls until the initial capability scan finishes and reports it
 src/capability/watcher.rs	spawn_reload	spawn	1	outside-calls	capability hot-reload run (rug-pull scan, then reload) triggered by file events
