@@ -156,14 +156,34 @@ impl ResolvedAuthConfig {
             })
             .collect::<Result<Vec<_>>>()?;
 
-        // Pre-create rate limiters for clients with rate limits
+        // Pre-create rate limiters for clients with rate limits, keyed like
+        // `AuthenticatedClient::state_key`. `validate_token` selects the first
+        // entry for a secret (bearer before api keys), so the first one wins
+        // here too. Two different secrets sharing a fingerprint would share
+        // state, so startup refuses that instead.
         let rate_limiters = DashMap::new();
+        let mut seen: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
+        if let Some(ref bearer) = bearer_token {
+            seen.insert(principal_of(bearer), bearer);
+        }
         for key in &api_keys {
+            let principal = principal_of(&key.key);
+            match seen.get(&principal) {
+                Some(secret) if *secret != key.key => {
+                    return Err(crate::Error::Config(
+                        "two distinct auth credentials share a fingerprint; change one".to_string(),
+                    ));
+                }
+                Some(_) => continue,
+                None => {
+                    seen.insert(principal.clone(), &key.key);
+                }
+            }
             if key.rate_limit > 0
                 && let Some(quota) = NonZeroU32::new(key.rate_limit)
             {
                 let limiter = RateLimiter::direct(Quota::per_minute(quota));
-                rate_limiters.insert(principal_of(&key.key), Arc::new(limiter));
+                rate_limiters.insert(principal, Arc::new(limiter));
             }
         }
 

@@ -120,3 +120,38 @@ fn identity_without_a_credential_falls_back_to_a_label_key() {
     let real = client(&cfg, "the-bearer");
     assert!(cfg.check_client_circuit_breaker(&real));
 }
+
+#[test]
+fn same_name_keys_keep_their_own_quotas_from_startup() {
+    let cfg = resolved(vec![
+        key("secret-a", "shared", 1),
+        key("secret-b", "shared", 3),
+    ]);
+    // Both buckets exist before any request creates one lazily.
+    assert_eq!(cfg.rate_limiters.len(), 2);
+    let a = client(&cfg, "secret-a");
+    let b = client(&cfg, "secret-b");
+
+    assert!(cfg.check_authenticated_client_rate_limit(&a));
+    assert!(!cfg.check_authenticated_client_rate_limit(&a));
+    for _ in 0..3 {
+        assert!(cfg.check_authenticated_client_rate_limit(&b));
+    }
+    assert!(!cfg.check_authenticated_client_rate_limit(&b));
+}
+
+#[test]
+fn duplicate_secret_uses_the_entry_authentication_selects() {
+    // `validate_token` selects the first entry, so its quota (1) must apply
+    // and the later entry's quota (100) must not replace it.
+    let cfg = resolved(vec![
+        key("secret-a", "first", 1),
+        key("secret-a", "second", 100),
+    ]);
+    assert_eq!(cfg.rate_limiters.len(), 1);
+    let a = client(&cfg, "secret-a");
+    assert_eq!(a.name, "first");
+
+    assert!(cfg.check_authenticated_client_rate_limit(&a));
+    assert!(!cfg.check_authenticated_client_rate_limit(&a));
+}
