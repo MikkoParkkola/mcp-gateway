@@ -38,6 +38,7 @@ use crate::config_reload::revision::{CapabilityPart, PartDigest, part_digest};
 use crate::protocol::{Content, Tool, ToolsCallResult};
 
 mod definition_access;
+mod findings_part;
 mod handoff;
 mod indexed;
 mod initial_scan;
@@ -115,6 +116,10 @@ pub struct CapabilityBackend {
     /// One lock refresh at a time: a read taken earlier never lands over one
     /// taken later.
     lock_refresh: tokio::sync::Mutex<()>,
+    /// Each file's verdict and admission from the last load of its root, while
+    /// a lock is in force. Replaced root by root; read by the To-do surface
+    /// and the startup summary.
+    findings: parking_lot::Mutex<Vec<super::verify::Finding>>,
     /// The catalogue operation now recording unreadable paths. Not what a
     /// snapshot reads: that reads the set stored on the catalogue.
     recording: parking_lot::Mutex<OperationUnread>,
@@ -182,6 +187,30 @@ pub struct RugPullRecord {
     /// The name this file was last loaded under while its pin matched, when
     /// it ever was: `capability` comes from the changed bytes and is not.
     pub loaded_as: Option<String>,
+    /// Why the file was refused. Not part of the serialised record.
+    #[serde(skip)]
+    pub(crate) reason: RugPullReason,
+    /// The root exactly as configured, and the path below it: the lock's keys.
+    /// Empty for a record made without a lock. Read only by the web UI's
+    /// reconcile, so a build without it never reads them.
+    #[serde(skip)]
+    #[cfg_attr(not(feature = "webui"), expect(dead_code))]
+    pub(crate) root: String,
+    #[serde(skip)]
+    #[cfg_attr(not(feature = "webui"), expect(dead_code))]
+    pub(crate) relative: String,
+}
+
+/// Why a rug-pull record exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum RugPullReason {
+    /// The in-file pin no longer matches the bytes (no lock in force).
+    #[default]
+    PinMismatch,
+    /// A listed file's bytes differ from its approved digest.
+    Mismatch,
+    /// An unlisted file carries a name some lock entry reserves.
+    Shadowing,
 }
 
 impl CapabilityBackend {
@@ -216,6 +245,7 @@ impl CapabilityBackend {
             config_path: None,
             lock: RwLock::new(super::lock_state::LockState::default()),
             lock_refresh: tokio::sync::Mutex::new(()),
+            findings: parking_lot::Mutex::new(Vec::new()),
             recording: parking_lot::Mutex::new(unread),
             handoff,
             operation: tokio::sync::Mutex::new(()),

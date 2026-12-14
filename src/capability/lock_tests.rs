@@ -10,7 +10,8 @@ const HEX: &str = "3f1c0a9be1d2c3b4a5968778695a4b3c2d1e0f9a8b7c6d5e4f30211203948
 
 fn lock_text(root: &str, path: &str, name: &str) -> String {
     format!(
-        "version: 1\nroots:\n  \"{root}\":\n    \"{path}\": {{sha256: \"{HEX}\", name: {name}}}\n"
+        "version: 1\nroots:\n  \"{root}\":\n    {}: {{sha256: \"{HEX}\", name: {name}}}\n",
+        crate::yaml::double_quoted(path)
     )
 }
 
@@ -95,6 +96,24 @@ fn a_key_outside_its_root_makes_the_lock_unparseable() {
         assert!(parse(text.as_bytes()).is_err(), "key {key:?}");
     }
     assert!(parse(lock_text("/caps", "a/./b.yaml", "a").as_bytes()).is_ok());
+}
+
+/// P2: a key is stored in the form the loader looks files up by (`/`
+/// separators, no `.` or empty step), so an entry spelled another way still
+/// lists the file; two spellings of one file are one entry too many.
+#[test]
+fn a_key_is_stored_in_the_form_the_loader_looks_up() {
+    for key in ["a/./b.yaml", "a//b.yaml", "a\\b.yaml"] {
+        let lock = parse(lock_text("/caps", key, "a").as_bytes()).expect(key);
+        assert!(lock.get("/caps", "a/b.yaml").is_some(), "key {key:?}");
+    }
+    let twice = format!(
+        "version: 1\nroots:\n  \"/caps\":\n    \"a/b.yaml\": {{sha256: \"{HEX}\", name: one}}\n    \"a//b.yaml\": {{sha256: \"{HEX}\", name: two}}\n"
+    );
+    assert!(
+        parse(twice.as_bytes()).is_err(),
+        "two spellings of one file"
+    );
 }
 
 /// C0 (LOCK.1): degraded-open only until a lock has been read in this

@@ -20,6 +20,8 @@ pub(crate) struct Entry {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Lock {
     entries: BTreeMap<(String, String), Entry>,
+    /// Every name some entry holds: the names the lock reserves.
+    names: std::collections::HashSet<String>,
 }
 
 /// Why bytes are not a lock.
@@ -27,19 +29,25 @@ pub(crate) struct Lock {
 pub(crate) struct ParseError(pub(crate) String);
 
 impl Lock {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the verifier reads entries; it is the next change"
-        )
-    )]
     pub(crate) fn get(&self, root: &str, relative: &str) -> Option<&Entry> {
         self.entries.get(&(root.to_owned(), relative.to_owned()))
     }
 
+    /// Whether some entry holds `name`: it is reserved, whatever file now
+    /// carries it, and whether or not that entry's file still exists.
+    pub(crate) fn has_name(&self, name: &str) -> bool {
+        self.names.contains(name)
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    /// Every entry as `(root, relative path)`, in key order.
+    pub(crate) fn listed(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.entries
+            .keys()
+            .map(|(root, path)| (root.as_str(), path.as_str()))
     }
 
     /// The relative path of every entry, in key order.
@@ -91,6 +99,18 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Lock, ParseError> {
             if !below_root {
                 return Err(ParseError(format!("{path}: not a path below its root")));
             }
+            // Stored the way the loader looks a file up (`loader::relative_of`):
+            // `/` separators and no `.` or empty step, or the entry never
+            // matches the file it lists.
+            let path = path
+                .replace('\\', "/")
+                .split('/')
+                .filter(|step| !step.is_empty() && *step != ".")
+                .collect::<Vec<_>>()
+                .join("/");
+            if path.is_empty() || path.split('/').any(|step| step == "..") {
+                return Err(ParseError(format!("{path}: not a path below its root")));
+            }
             let hex_ok =
                 entry.sha256.len() == 64 && entry.sha256.bytes().all(|b| b.is_ascii_hexdigit());
             if !hex_ok {
@@ -100,14 +120,21 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Lock, ParseError> {
                 return Err(ParseError(format!("{path}: empty name")));
             }
             let sha256 = entry.sha256.to_ascii_lowercase();
-            entries.insert(
-                (root.clone(), path),
-                Entry {
-                    sha256,
-                    name: entry.name,
-                },
-            );
+            let entry = Entry {
+                sha256,
+                name: entry.name,
+            };
+            if entries
+                .insert((root.clone(), path.clone()), entry)
+                .is_some()
+            {
+                return Err(ParseError(format!("{path}: listed twice")));
+            }
         }
     }
-    Ok(Lock { entries })
+    let names = entries
+        .values()
+        .map(|entry: &Entry| entry.name.clone())
+        .collect();
+    Ok(Lock { entries, names })
 }
