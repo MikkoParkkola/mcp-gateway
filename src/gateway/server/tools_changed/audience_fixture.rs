@@ -325,8 +325,9 @@ impl World {
             crate::config::KeyServerConfig::default(),
             crate::key_server::email_hash::EmailHashKey::for_test(),
         ));
-        // Boxed: the fixture's future is just under clippy's large-future limit,
-        // and every row that awaits `start_with` carries it by value.
+        // Boxed: this future is just over the 16384-byte `clippy::large_futures`
+        // limit on the Windows lint leg, and every row that awaits `start_with`
+        // would carry it by value.
         Box::pin(Self::start_on(
             key_server,
             None,
