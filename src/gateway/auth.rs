@@ -142,7 +142,9 @@ impl ResolvedAuthConfig {
     ///
     /// # Errors
     ///
-    /// Returns an error if any `env:VAR_NAME` secret reference cannot be resolved.
+    /// Returns an error if any `env:VAR_NAME` secret reference cannot be resolved,
+    /// or if two different credentials share a fingerprint (they would share
+    /// rate-limit and breaker state).
     pub fn try_from_config(config: &AuthConfig) -> Result<Self> {
         let bearer_token = config.resolve_bearer_token()?;
 
@@ -212,7 +214,8 @@ impl ResolvedAuthConfig {
 
     /// Create resolved config from `AuthConfig`.
     ///
-    /// Panics if a configured environment-backed secret is missing. Runtime startup
+    /// Panics if a configured environment-backed secret is missing, or if two
+    /// different credentials share a fingerprint. Runtime startup
     /// paths should prefer [`Self::try_from_config`] so the error is returned.
     #[must_use]
     pub fn from_config(config: &AuthConfig) -> Self {

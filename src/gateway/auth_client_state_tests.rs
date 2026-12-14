@@ -157,6 +157,24 @@ fn duplicate_secret_uses_the_entry_authentication_selects() {
 }
 
 #[test]
+fn duplicate_secret_without_a_quota_first_stays_unlimited() {
+    // The selected first entry has no quota; a later duplicate's quota must
+    // not turn it into a limited client.
+    let cfg = resolved(vec![
+        key("secret-a", "first", 0),
+        key("secret-a", "second", 1),
+    ]);
+    assert_eq!(cfg.rate_limiters.len(), 0);
+    let a = client(&cfg, "secret-a");
+    assert_eq!(a.name, "first");
+
+    for _ in 0..3 {
+        assert!(cfg.check_authenticated_client_rate_limit(&a));
+        assert!(cfg.check_rate_limit(&a));
+    }
+}
+
+#[test]
 fn distinct_secrets_with_one_fingerprint_are_refused() {
     let mut seen = std::collections::HashMap::new();
     assert!(claim_principal(&mut seen, "fp", "secret-a").unwrap());
