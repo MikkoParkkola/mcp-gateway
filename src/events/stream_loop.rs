@@ -75,7 +75,7 @@ impl StreamReader {
             None => self.reserve().await?,
         };
         if !mid_page {
-            match self.recheck().await {
+            match self.checked().await? {
                 Check::Pass => {}
                 Check::Skip => {
                     self.defer();
@@ -83,7 +83,7 @@ impl StreamReader {
                 }
                 Check::Close(reason) => return Err(Exit::Close(reason)),
             }
-            let read = self.read(0).await;
+            let read = self.read_raced(0).await?;
             let TapRead::Page(page) = read else {
                 return Err(Exit::Close(Reason::Revoked));
             };
@@ -108,6 +108,14 @@ impl StreamReader {
             Sent::Undated => self.defer(),
         }
         Ok(owed)
+    }
+
+    /// [`Self::read`], ended early when the stream must close first (the
+    /// reader left, the credential ended, a stop): a read that waits on a
+    /// source holds up none of those.
+    async fn read_raced(&self, max: usize) -> Result<TapRead, Exit> {
+        let (limits, tx, mut stop) = (self.limits, self.tx.clone(), self.stop.clone());
+        race(&limits, &tx, &mut stop, false, self.read(max)).await
     }
 
     async fn read(&self, max: usize) -> TapRead {
@@ -135,7 +143,7 @@ impl StreamReader {
                 self.beat(None).await?;
                 held = Some(self.reserve().await?);
             }
-            match self.recheck().await {
+            match self.checked().await? {
                 Check::Pass => {}
                 Check::Skip => {
                     self.defer();
@@ -143,7 +151,7 @@ impl StreamReader {
                 }
                 Check::Close(reason) => return Err(Exit::Close(reason)),
             }
-            let TapRead::Page(page) = self.read(PAGE).await else {
+            let TapRead::Page(page) = self.read_raced(PAGE).await? else {
                 return Err(Exit::Close(Reason::Revoked));
             };
             if page.truncated {

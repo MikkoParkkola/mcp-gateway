@@ -13,7 +13,7 @@ use super::rpc::Caller;
 use super::services::AccessVerdict;
 use super::stream::{Item, StreamGate};
 use super::stream_frames::Frames;
-use super::stream_limits::{Limits, Reason};
+use super::stream_limits::{Exit, Limits, Reason, race};
 use super::types::EventDescriptor;
 
 /// The two schemas a stream was opened under, as canonical bytes: a change
@@ -96,6 +96,14 @@ impl StreamReader {
         let now = tokio::time::Instant::now();
         self.retry = now + self.limits.interval;
         self.limits.last_send = now;
+    }
+
+    /// [`Self::recheck`], ended early when the stream must close first (the
+    /// reader left, the credential ended, a stop): a check that hangs holds
+    /// up none of those.
+    pub(super) async fn checked(&mut self) -> Result<Check, Exit> {
+        let (limits, tx, mut stop) = (self.limits, self.tx.clone(), self.stop.clone());
+        race(&limits, &tx, &mut stop, false, self.recheck()).await
     }
 
     /// The check before every page and every heartbeat: the type is still

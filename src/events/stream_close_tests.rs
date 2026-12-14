@@ -108,6 +108,35 @@ async fn stop_uses_the_close_function() {
     is_result(&close[0]);
 }
 
+// A check that never answers (a backend that hangs) does not hold up a
+// gateway stop: the stop ends the stream while the check is pending.
+#[tokio::test(start_paused = true)]
+async fn a_hanging_recheck_does_not_hold_up_a_stop() {
+    let f = fixture();
+    let mut reader = f.open().await;
+    f.gate.hang.store(true, Ordering::SeqCst);
+    // The next heartbeat tick starts a check that never answers.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    f.stop.send_replace(true);
+    let close = reader.terminal().await;
+    assert_eq!(methods(&close), [RESULT]);
+}
+
+// Nor does it hold the slot of a client that went away.
+#[tokio::test(start_paused = true)]
+async fn a_hanging_recheck_does_not_hold_a_slot_after_an_abort() {
+    let f = fixture();
+    let reader = f.open().await;
+    f.gate.hang.store(true, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    drop(reader);
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(f.hub.stream_tasks(), 0, "the abort ended the task");
+    assert_eq!(f.hub.stream_slots_free(), super::stream::MAX_STREAMS);
+}
+
 // 2.6: a credential that ends at the recycle instant is Forbidden, not
 // a graceful end.
 #[tokio::test(start_paused = true)]

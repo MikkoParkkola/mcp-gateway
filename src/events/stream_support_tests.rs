@@ -76,6 +76,8 @@ impl EventSource for Probe {
 #[derive(Default)]
 pub(super) struct Gate {
     pub dead: AtomicBool,
+    /// The view check never answers: a backend that hangs.
+    pub hang: AtomicBool,
     pub hidden_backends: Mutex<HashSet<String>>,
     pub blocked: Mutex<HashSet<String>>,
     /// Every frame that reached the judge, in order.
@@ -85,6 +87,9 @@ pub(super) struct Gate {
 #[async_trait::async_trait]
 impl StreamGate for Gate {
     async fn visible(&self) -> Option<HashSet<String>> {
+        if self.hang.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         if self.dead.load(Ordering::SeqCst) {
             return None;
         }
