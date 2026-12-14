@@ -193,3 +193,13 @@ async fn expiry_ends_the_stream_at_the_deadline() {
     assert_eq!(code(&close[0]), -32024);
     assert_eq!(opened.elapsed(), Duration::from_secs(3));
 }
+
+// A credential that ends beyond what the clock can count opens with no
+// deadline of its own (the hourly recycle still ends it), never a panic.
+#[tokio::test(start_paused = true)]
+async fn an_expiry_beyond_the_clock_range_opens_without_a_deadline() {
+    let f = fixture();
+    let mut who = super::stream_test_support::caller("alice");
+    who.credential.expires_at = Some(chrono::DateTime::<chrono::Utc>::MAX_UTC);
+    let _reader = f.open_for(who).await;
+}

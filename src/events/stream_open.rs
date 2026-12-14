@@ -114,7 +114,9 @@ impl EventsHub {
         };
         let now = crate::clock::utc_now().map_err(|_| RpcError::clock_unreadable())?;
         let left = (ends - now).to_std().map_err(|_| RpcError::forbidden())?;
-        Ok(Some(Instant::now() + left))
+        // A credential that ends beyond what the clock can count has no
+        // deadline of its own; the hourly recycle still ends the stream.
+        Ok(Instant::now().checked_add(left))
     }
 
     /// Open an `events/stream` for `caller`: every refusal is answered here,

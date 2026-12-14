@@ -44,9 +44,11 @@ is told with `truncated: true`. The request carries `Mcp-Name`, the same as
 `params.name`.
 
 Access is re-checked before every page, heartbeat and frame. A caller who loses
-access, a type that leaves the catalogue, a schema change, an hour of age and a
-gateway stop each end the stream with `notifications/events/terminated`, and
-the client reconnects. At most 256 streams are open at once, and one principal
+access (or whose credential ends), a type that leaves the catalogue and a schema
+change each end the stream with `notifications/events/terminated`, then the
+result. An hour of age and a gateway stop end it with the result alone. In every
+case the client reconnects with its last cursor. At most 256 streams are open
+at once, and one principal
 may hold no more streams than it may hold subscriptions (the two are counted
 apart); over either limit the request is refused with `-32025`.
 `maxAgeMs` is accepted but a cursor sent with it restarts from now.
