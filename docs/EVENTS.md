@@ -47,8 +47,8 @@ Access is re-checked before every page, heartbeat and frame. A caller who loses
 access, a type that leaves the catalogue, a schema change, an hour of age and a
 gateway stop each end the stream with `notifications/events/terminated`, and
 the client reconnects. At most 256 streams are open at once, and one principal
-holds as many as `events.max_subscriptions_per_principal` allows it
-subscriptions; over either limit the request is refused with `-32025`.
+may hold no more streams than it may hold subscriptions (the two are counted
+apart); over either limit the request is refused with `-32025`.
 `maxAgeMs` is accepted but a cursor sent with it restarts from now.
 
 The sources below are opt-in; each is off until its `events.sources.*` switch is on.
