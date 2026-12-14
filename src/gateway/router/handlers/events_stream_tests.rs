@@ -279,6 +279,36 @@ async fn event_frame_blocked_by_the_read_verdict_is_omitted() {
     assert!(judged.is_none(), "judged on what it named before redaction");
 }
 
+// `admits` asks the same judge as `judge` but records nothing and commits
+// nothing: asked of one tenant, it leaves a second tenant still admitted;
+// after `judge` recorded the first, the same question about the second is
+// answered no.
+#[cfg(feature = "firewall")]
+#[tokio::test]
+async fn admits_judges_without_recording() {
+    use crate::events::StreamGate as _;
+    let (gate, _store) = blocking_gate().await;
+    assert!(
+        gate.admits(event_frame(&json!({ "repo": "t1" })), None)
+            .await
+    );
+    assert!(
+        gate.admits(event_frame(&json!({ "repo": "t2" })), None)
+            .await,
+        "asking recorded nothing, so t2 is still the reader's first tenant"
+    );
+    let recorded = gate
+        .judge(event_frame(&json!({ "repo": "t1" })), None)
+        .await;
+    assert!(recorded.is_some(), "control: t1 is admitted and recorded");
+    assert!(
+        !gate
+            .admits(event_frame(&json!({ "repo": "t2" })), None)
+            .await,
+        "after t1 was recorded, t2 would be withheld"
+    );
+}
+
 // 3.21: event streams and listen streams have separate pools.
 #[tokio::test]
 async fn listen_at_capacity_does_not_refuse_events_stream() {
