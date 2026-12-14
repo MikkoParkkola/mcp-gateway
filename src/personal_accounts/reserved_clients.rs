@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! The OAuth client ids the gateway itself uses to ask Google for consent.
-//! A token minted for one of them proves a Google sign-in to
-//! that client, not a caller to this gateway, so gateway authentication
-//! refuses any token whose `aud` member or `azp` names one, and the load check
-//! refuses a config that lists one as a gateway audience.
+//! The OAuth client ids the gateway itself uses to ask an identity provider
+//! for consent. Gateway authentication refuses any token whose `aud` member or
+//! `azp` names one, and the load check refuses a config that lists one as a
+//! gateway audience.
 //!
 //! Ids are kept verbatim: a signed claim carrying the exact configured text,
 //! padding included, must still match. Only an id that is empty or all
@@ -37,10 +36,12 @@ impl ReservedClients {
     }
 
     /// No reserved client: for tests only. The key server and Cloudflare Access
-    /// verifiers take a `ReservedClients` built with [`Self::from_accounts`], so
-    /// an unwired one does not compile. Two sites rely on a wiring row instead:
-    /// the agent registry (its list is set by a builder) and the public
-    /// caller-identity builder that takes no list, which reserves nothing.
+    /// verifiers take a `ReservedClients`, so a caller must pass a list
+    /// explicitly; the type does not prove the list came from configuration
+    /// (`default()` and `from_accounts(None)` are empty). The wiring rows prove
+    /// each production site passes [`Self::from_accounts`]'s result, including
+    /// the agent registry (list set by a builder) and the public caller-identity
+    /// builder that takes no list and reserves nothing.
     #[cfg(test)]
     pub(crate) fn none() -> Self {
         Self::default()
