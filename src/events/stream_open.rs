@@ -239,6 +239,11 @@ impl EventsHub {
         // `max = 0` renders nothing: it only places the reader.
         let mut page = reader.page(self, arguments, 0).await;
         if restart {
+            // An unreadable clock dates no page: the scan below would answer
+            // "more" without moving, for ever. Poll refuses the same way.
+            if !reader.dated() {
+                return Err(RpcError::clock_unreadable());
+            }
             let owed = !page.truncated && self.owes(task, &mut reader).await?;
             page = restart_at_head(page, owed);
         }

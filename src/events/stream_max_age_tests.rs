@@ -154,6 +154,53 @@ async fn max_age_restart_takes_one_snapshot() {
     );
 }
 
+// A clock that cannot be read at the restart's snapshot refuses the open as
+// retryable, as poll does; the scan never starts on an undated snapshot (it
+// would answer "more" without moving, for ever).
+#[tokio::test(start_paused = true)]
+async fn max_age_restart_on_an_undated_snapshot_is_refused() {
+    let f = fixture();
+    let cursor = head(&f).await;
+    f.put("later").await;
+    // Read at the snapshot, on the thread that takes it: the clock reads
+    // before 1970 there, and nowhere else.
+    f.hub.tap_before_snapshot(Box::new(|| {
+        std::mem::forget(crate::clock::test_clock::before_epoch());
+    }));
+    let params = json!({ "name": NAME, "cursor": cursor, "maxAgeMs": 300_000 });
+    // The open runs on a thread of its own: if it regresses to a loop that
+    // never returns, no timeout inside this runtime could interrupt it, but
+    // the wait below still fails the row. The thread dies with the run.
+    let (hub, gate, stop) = (
+        std::sync::Arc::clone(&f.hub),
+        std::sync::Arc::clone(&f.gate) as std::sync::Arc<dyn super::StreamGate>,
+        f.stop.subscribe(),
+    );
+    let (done, outcome) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let open = super::StreamOpen {
+            id: json!(7),
+            params: Some(params),
+            param_headers: Vec::new(),
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let refusal = runtime
+            .block_on(hub.open_stream(caller("alice"), open, gate, stop))
+            .err();
+        let _ = done.send(refusal);
+    });
+    let refusal = outcome
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the open returned instead of scanning for ever");
+    assert!(
+        refusal.is_some_and(|refusal| refusal.is_clock_unreadable()),
+        "retryable"
+    );
+}
+
 // 3.28: a backlog this reader could not see anyway is not a gap.
 #[tokio::test(start_paused = true)]
 async fn max_age_with_hidden_only_backlog_is_not_truncated() {

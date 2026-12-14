@@ -695,6 +695,13 @@ pub(super) struct TapReader {
 }
 
 impl TapReader {
+    /// Whether the clock could be read when the snapshot was taken. Without
+    /// it a page dates nothing and answers "more" without moving, so a loop
+    /// over pages must not start.
+    pub(super) fn dated(&self) -> bool {
+        self.now.is_some()
+    }
+
     fn seal(&self, hub: &EventsHub, seq: u64) -> String {
         hub.tap
             .seal(&self.name, &self.principal, self.snap.incarnation, seq)
