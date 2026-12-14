@@ -39,6 +39,26 @@ pub(crate) fn principal_of(token: &str) -> String {
     bearer_token_fingerprint(token)
 }
 
+/// Record `secret` under `principal`. `Ok(true)` = first sighting, `Ok(false)` =
+/// the same secret again (the first entry wins, as in `validate_token`), `Err` =
+/// a different secret with the same fingerprint, which would share state.
+fn claim_principal<'a>(
+    seen: &mut std::collections::HashMap<String, &'a str>,
+    principal: &str,
+    secret: &'a str,
+) -> Result<bool> {
+    match seen.get(principal) {
+        Some(existing) if *existing != secret => Err(crate::Error::Config(
+            "two distinct auth credentials share a fingerprint; change one".to_string(),
+        )),
+        Some(_) => Ok(false),
+        None => {
+            seen.insert(principal.to_string(), secret);
+            Ok(true)
+        }
+    }
+}
+
 fn bearer_token_fingerprint(token: &str) -> String {
     crate::hashing::sha256_hex(token.as_bytes())[..12].to_string()
 }
@@ -168,16 +188,8 @@ impl ResolvedAuthConfig {
         }
         for key in &api_keys {
             let principal = principal_of(&key.key);
-            match seen.get(&principal) {
-                Some(secret) if *secret != key.key => {
-                    return Err(crate::Error::Config(
-                        "two distinct auth credentials share a fingerprint; change one".to_string(),
-                    ));
-                }
-                Some(_) => continue,
-                None => {
-                    seen.insert(principal.clone(), &key.key);
-                }
+            if !claim_principal(&mut seen, &principal, &key.key)? {
+                continue;
             }
             if key.rate_limit > 0
                 && let Some(quota) = NonZeroU32::new(key.rate_limit)

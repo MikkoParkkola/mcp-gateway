@@ -155,3 +155,11 @@ fn duplicate_secret_uses_the_entry_authentication_selects() {
     assert!(cfg.check_authenticated_client_rate_limit(&a));
     assert!(!cfg.check_authenticated_client_rate_limit(&a));
 }
+
+#[test]
+fn distinct_secrets_with_one_fingerprint_are_refused() {
+    let mut seen = std::collections::HashMap::new();
+    assert!(claim_principal(&mut seen, "fp", "secret-a").unwrap());
+    assert!(!claim_principal(&mut seen, "fp", "secret-a").unwrap());
+    assert!(claim_principal(&mut seen, "fp", "secret-b").is_err());
+}
