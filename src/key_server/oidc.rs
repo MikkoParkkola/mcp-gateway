@@ -566,6 +566,10 @@ impl OidcVerifier {
             .await?;
 
         let (claims, verified_leeway) = signed_unexpired_claims(token, &header, &decoding_key)?;
+        // Only a verified token spends the warning: a forgery names any issuer.
+        if header.alg == Algorithm::ES256 && self.es256_warned.insert(claims.iss.clone()) {
+            warn!(issuer = %claims.iss, "issuer signs ID tokens with ES256 (P-256), which is deprecated; an operator running that IdP should sign with ES384, or RS256 with a key of at least 3072 bits");
+        }
         identity::refuse_reserved(&self.reserved, &claims.aud, claims.azp.as_ref())?;
         let verified_exp = claims.exp;
         identity_from_claims(provider, claims)
