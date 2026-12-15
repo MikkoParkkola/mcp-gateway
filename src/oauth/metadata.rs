@@ -113,7 +113,9 @@ where
 pub enum IssuerSource {
     /// Published by the resource server in its protected-resource metadata.
     /// The server chose every character, so RFC 8414 s3.3's "identical" is
-    /// compared literally.
+    /// compared literally, with one exception: two bare origins (scheme and
+    /// authority only) that differ by a single trailing slash match, in either
+    /// direction. A path-bearing issuer must match exactly.
     Advertised,
     /// Synthesised here by [`base_url`] from the resource URL: scheme, host
     /// and port, no path and never a trailing slash. Nothing in it reflects
@@ -250,16 +252,22 @@ impl ProtectedResourceMetadata {
 ///
 /// Judged on the raw strings, never parsed: at most one trailing `/` comes off
 /// each, what remains must be `scheme://authority` with nothing after the
-/// authority (no `/`, `\`, `?`, `#`) and no userinfo (`@`), and the two must
+/// authority (no `/`, `\`, `?`, `#`) and no userinfo (`@`), no whitespace or
+/// control character anywhere, and a scheme in RFC 3986's grammar; the two must
 /// then be byte-identical. No case folding, default-port folding or
 /// percent-decoding: any other difference is a mismatch.
 fn same_origin_issuer(a: &str, b: &str) -> bool {
     fn origin_only(s: &str) -> Option<&str> {
         let s = s.strip_suffix('/').unwrap_or(s);
         let (scheme, authority) = s.split_once("://")?;
-        let plain = !scheme.is_empty()
+        let scheme_ok = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+        let plain = scheme_ok
             && !authority.is_empty()
-            && !authority.contains(['/', '\\', '?', '#', '@']);
+            && !authority.contains(['/', '\\', '?', '#', '@'])
+            && !s.contains(|c: char| c.is_whitespace() || c.is_control());
         plain.then_some(s)
     }
     matches!((origin_only(a), origin_only(b)), (Some(x), Some(y)) if x == y)
