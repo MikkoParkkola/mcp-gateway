@@ -630,9 +630,15 @@ impl Gateway {
                 subscriptions.stop_listeners();
             }
         };
-        let std_listener = listener.into_std()?;
         let grace = StopBudget::listener_grace_for(total);
-        let res = listener::serve(app, std_listener, addr, &self.config, grace, shutdown).await;
+        // A listener that cannot be handed over fails like one that cannot
+        // serve: through the teardown below, not past it.
+        let res = match listener.into_std() {
+            Ok(std_listener) => {
+                listener::serve(app, std_listener, addr, &self.config, grace, shutdown).await
+            }
+            Err(e) => Err(e.into()),
+        };
         // A listener that failed before any signal still ends every task waiting
         // on the broadcast; the teardown below then runs as for a signal.
         if res.is_err() && fired.get().is_none() {
