@@ -31,9 +31,8 @@
 //! picks its own algorithm. Shor's algorithm breaks RSA and elliptic curves
 //! alike, so a longer key buys only classical margin. An operator running
 //! their own `IdP` should sign with ES384, or with RS256 on a key of at least
-//! 3072 bits where the signer allows it, and not with ES256. An ES256 token is
-//! still accepted; the first verified one per issuer logs one deprecation
-//! warning per verifier.
+//! 3072 bits, and not with ES256. ES256 tokens are still accepted, with one
+//! deprecation warning per issuer per verifier.
 
 use std::sync::Arc;
 #[cfg(test)]
