@@ -25,17 +25,15 @@
 //! - `iat` is checked: tokens issued more than `max_token_age` ago are rejected
 //!   to prevent OIDC token replay (default 5 minutes).
 //!
-//! # PQC Migration Note (issue #116)
+//! # Signing algorithms
 //!
-//! RS256 / RS384 / RS512 algorithms are accepted here because external OIDC
-//! providers (Google, GitHub, Azure AD) issue RSA-signed ID tokens and we cannot
-//! control their signing algorithm.  RSA is broken by Shor's algorithm on a CRQC.
-//!
-//! This module will migrate to ECDSA (ES256/ES384) and EDDSA (Ed25519) when those
-//! algorithms are widely supported by `IdP` JWKS endpoints.  ES256 is already
-//! supported in this codebase — operators running their own `IdP` (Keycloak, Dex,
-//! Authentik) should configure it to issue ES256 tokens as the PQC-transition
-//! interim step.  ES256 is not broken by Grover's algorithm at 256-bit key sizes.
+//! RS256, RS384, RS512, ES256 and ES384 are accepted, because each provider
+//! picks its own algorithm. Shor's algorithm breaks RSA and elliptic curves
+//! alike, so a longer key buys only classical margin. An operator running
+//! their own `IdP` should sign with ES384, or with RS256 on a key of at least
+//! 3072 bits where the signer allows it, and not with ES256. An ES256 token is
+//! still accepted; the first verified one per issuer logs one deprecation
+//! warning per verifier.
 
 use std::sync::Arc;
 #[cfg(test)]
@@ -364,6 +362,8 @@ pub struct OidcVerifier {
     jwks_cache: Arc<JwksCache>,
     /// Consent clients: a token naming one is not a caller's identity.
     reserved: ReservedClients,
+    /// Issuers already warned about for signing with ES256.
+    es256_warned: dashmap::DashSet<String>,
 }
 
 impl OidcVerifier {
@@ -375,6 +375,7 @@ impl OidcVerifier {
             providers,
             jwks_cache: Arc::new(JwksCache::new()),
             reserved,
+            es256_warned: dashmap::DashSet::new(),
         }
     }
 
@@ -412,6 +413,7 @@ impl OidcVerifier {
             providers,
             jwks_cache: Arc::new(JwksCache::with_http_client(http)),
             reserved: ReservedClients::none(),
+            es256_warned: dashmap::DashSet::new(),
         }
     }
 
@@ -438,6 +440,7 @@ impl OidcVerifier {
             providers,
             jwks_cache: Arc::new(cache),
             reserved: ReservedClients::none(),
+            es256_warned: dashmap::DashSet::new(),
         }
     }
 
@@ -819,6 +822,11 @@ use redirect::remote_redirect_policy;
 #[cfg(test)]
 #[path = "oidc_tests.rs"]
 mod tests;
+
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "oidc_es256_tests.rs"]
+mod es256_tests;
 
 #[cfg(tp5)]
 #[cfg(test)]
