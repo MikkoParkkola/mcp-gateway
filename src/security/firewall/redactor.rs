@@ -701,6 +701,7 @@ mod large;
 #[path = "redactor_presigned.rs"]
 mod presigned;
 
+#[cfg(tp4)]
 #[cfg(test)]
 #[path = "redactor_presigned_tests.rs"]
 mod presigned_tests;

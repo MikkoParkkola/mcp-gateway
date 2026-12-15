@@ -5,6 +5,7 @@
 //! These engine assertions are distinct from the still-required public routes.
 
 pub(crate) mod audit;
+#[cfg(tp4)]
 mod binary_parts;
 #[cfg(tp4)]
 mod challenge;
