@@ -158,14 +158,23 @@ impl AuthorizationServerMetadata {
         //
         // How exactly depends on who wrote the string being matched against,
         // which is what `source` records. An advertised identifier is the
-        // server's own spelling, so it is compared literally. A synthesised
-        // origin is ours -- `scheme://host[:port]`, never slash-terminated --
-        // and carries none of the server's spelling, so a trailing slash is
+        // server's own spelling, so it is compared literally, with one
+        // deliberate deviation from RFC 8414 s3.3's "identical": two
+        // origin-only identifiers (see `same_origin_issuer`) that differ only
+        // by one trailing slash match, in either direction. Google advertises
+        // `https://accounts.google.com/` and publishes metadata saying
+        // `https://accounts.google.com`. The deviation is safe because both
+        // strings then have the identical scheme and authority, so the
+        // well-known URL fetched is identical and no other server can answer.
+        // Anything with a path stays literal. A synthesised origin is ours --
+        // `scheme://host[:port]`, never slash-terminated -- and carries none of
+        // the server's spelling, so a trailing slash in the response is
         // tolerated there rather than locking out every server that publishes
-        // one, Auth0 among them. Normalising BOTH let one advertised
-        // identifier satisfy a discovery aimed at a different one.
+        // one, Auth0 among them.
         let issuer_matches = match source {
-            IssuerSource::Advertised => metadata.issuer == base_url,
+            IssuerSource::Advertised => {
+                metadata.issuer == base_url || same_origin_issuer(&metadata.issuer, base_url)
+            }
             // Only the response side is trimmed. `base_url()` never produces a
             // trailing slash, so trimming it too would be a normalisation with
             // nothing to normalise -- and would quietly restore the both-sides
@@ -234,6 +243,26 @@ impl ProtectedResourceMetadata {
             .first()
             .map(std::string::String::as_str)
     }
+}
+
+/// Whether two issuer strings are the same origin-only identifier, spelled with
+/// and without one trailing slash.
+///
+/// Judged on the raw strings, never parsed: at most one trailing `/` comes off
+/// each, what remains must be `scheme://authority` with nothing after the
+/// authority (no `/`, `\`, `?`, `#`) and no userinfo (`@`), and the two must
+/// then be byte-identical. No case folding, default-port folding or
+/// percent-decoding: any other difference is a mismatch.
+fn same_origin_issuer(a: &str, b: &str) -> bool {
+    fn origin_only(s: &str) -> Option<&str> {
+        let s = s.strip_suffix('/').unwrap_or(s);
+        let (scheme, authority) = s.split_once("://")?;
+        let plain = !scheme.is_empty()
+            && !authority.is_empty()
+            && !authority.contains(['/', '\\', '?', '#', '@']);
+        plain.then_some(s)
+    }
+    matches!((origin_only(a), origin_only(b)), (Some(x), Some(y)) if x == y)
 }
 
 /// Extract the base URL (scheme + host + port) from a full URL
@@ -399,24 +428,80 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_advertised_issuer_is_held_to_the_rfc_s_identical() {
-        // The resource server advertised this identifier, so every character
-        // in it is the authorization server's own. Two spellings of one origin
-        // are still two identifiers, and credentials filed under one must not
-        // be reachable by discovery aimed at the other.
+    async fn an_advertised_origin_only_issuer_matches_across_a_trailing_slash() {
+        // Google's shape: the resource advertises `https://host/`, the metadata
+        // says `https://host`. Same scheme and authority, so the same
+        // well-known URL: one issuer, in both directions (design review).
         let (listener, base) = bound_base().await;
         let served = serve_metadata_at(listener, &format!("{base}/")).await;
-        let err = AuthorizationServerMetadata::discover(
+        let meta = AuthorizationServerMetadata::discover(
             &Client::new(),
             &served,
             IssuerSource::Advertised,
         )
         .await
-        .expect_err("an advertised issuer differing by a trailing slash must be refused");
+        .expect("an origin-only issuer differing by a trailing slash matches");
+        // Downstream keeps the server's own spelling, never the advertised one.
+        assert_eq!(meta.issuer, format!("{served}/"));
+
+        let (listener, base) = bound_base().await;
+        let served = serve_metadata_at(listener, &base).await;
+        let meta = AuthorizationServerMetadata::discover(
+            &Client::new(),
+            &format!("{served}/"),
+            IssuerSource::Advertised,
+        )
+        .await
+        .expect("the other direction matches too");
+        assert_eq!(meta.issuer, served);
+    }
+
+    #[tokio::test]
+    async fn an_advertised_issuer_with_a_path_is_held_to_the_rfc_s_identical() {
+        // With a path the slash can name another issuer (`/tenant` vs
+        // `/tenant/`), so the literal comparison stays.
+        let (listener, base) = bound_base().await;
+        let served = serve_metadata_at(listener, &format!("{base}/tenant/")).await;
+        let err = AuthorizationServerMetadata::discover(
+            &Client::new(),
+            &format!("{served}/tenant"),
+            IssuerSource::Advertised,
+        )
+        .await
+        .expect_err("a path issuer differing by a trailing slash must be refused");
         assert!(
             err.to_string().contains("issuer mismatch"),
             "unexpected error: {err}"
         );
+    }
+
+    #[test]
+    fn only_a_bare_origin_matches_across_one_trailing_slash() {
+        let same = same_origin_issuer;
+        assert!(same("https://h", "https://h"));
+        assert!(same("https://h/", "https://h"));
+        assert!(same("https://h", "https://h/"));
+        assert!(same("https://h/", "https://h/"));
+        assert!(same("https://h:8443/", "https://h:8443"));
+        for (a, b) in [
+            ("https://h/tenant", "https://h/tenant/"),
+            ("https://h//", "https://h"),
+            ("https://h/.", "https://h"),
+            ("https://h/%2F", "https://h"),
+            ("https://u@h/", "https://u@h"),
+            ("https://h/?q", "https://h?q"),
+            ("https://h/#f", "https://h#f"),
+            ("https://h\\", "https://h"),
+            ("http://h/", "https://h"),
+            ("https://h/", "https://other"),
+            ("https://h:1/", "https://h:2"),
+            ("https://H/", "https://h"),
+            ("https://h:443/", "https://h"),
+            ("https://h/t1/", "https://h/t2"),
+        ] {
+            assert!(!same(a, b), "{a} vs {b}");
+            assert!(!same(b, a), "{b} vs {a}");
+        }
     }
 
     #[tokio::test]
@@ -445,13 +530,24 @@ mod tests {
             "authorization_endpoint": format!("{issuer}/authorize"),
             "token_endpoint": format!("{issuer}/token"),
         });
-        let app = Router::new().route(
-            "/.well-known/oauth-authorization-server",
-            get(move || {
-                let body = body.clone();
-                async move { axum::Json(body) }
-            }),
-        );
+        let app = Router::new()
+            .route(
+                "/.well-known/oauth-authorization-server",
+                get({
+                    let body = body.clone();
+                    move || {
+                        let body = body.clone();
+                        async move { axum::Json(body) }
+                    }
+                }),
+            )
+            .route(
+                "/.well-known/oauth-authorization-server/tenant",
+                get(move || {
+                    let body = body.clone();
+                    async move { axum::Json(body) }
+                }),
+            );
         tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
