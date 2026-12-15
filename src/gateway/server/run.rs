@@ -72,7 +72,7 @@ impl Gateway {
         let (shutdown_tx, _) = tokio::sync::broadcast::channel(1);
         self.shutdown_tx = Some(shutdown_tx.clone());
         #[cfg(test)]
-        self.test_seams.report_shutdown_tx(&shutdown_tx);
+        self.test_seams.report_shutdown_rx(&shutdown_tx);
         let warmer = WarmerGuard::new(&self.backends, WarmStartMode::Http, Some(&shutdown_tx));
 
         // Install Prometheus metrics recorder (no-op when feature is disabled).

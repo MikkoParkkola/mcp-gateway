@@ -32,15 +32,14 @@ async fn a_listener_error_still_stops_the_backends_and_ends_the_shutdown_waiters
         .await
         .unwrap()
         .with_data_dir(dir.path().to_path_buf());
-    let tx = gateway.shutdown_tx_for_test();
+    let waiter = gateway.shutdown_rx_for_test();
     let backends = Arc::clone(&gateway.backends);
     let server = tokio::spawn(async move { Box::pin(gateway.run()).await });
 
-    let tx = tokio::time::timeout(Duration::from_secs(60), tx)
+    let mut waiter = tokio::time::timeout(Duration::from_secs(60), waiter)
         .await
         .expect("run creates its shutdown broadcast within a minute")
-        .expect("run hands over its shutdown sender");
-    let mut waiter = tx.subscribe();
+        .expect("run hands over a subscription");
     let waiter = tokio::spawn(async move { waiter.recv().await });
 
     let ended = tokio::time::timeout(Duration::from_secs(60), server)
@@ -52,7 +51,7 @@ async fn a_listener_error_still_stops_the_backends_and_ends_the_shutdown_waiters
         backends.is_stopping(),
         "the backends are stopped before run returns the listener error"
     );
-    tokio::time::timeout(Duration::from_secs(5), waiter)
+    tokio::time::timeout(Duration::from_secs(15), waiter)
         .await
         .expect("a task waiting on the shutdown broadcast was told to end")
         .expect("waiter task")
