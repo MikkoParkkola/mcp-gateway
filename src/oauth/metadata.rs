@@ -307,6 +307,10 @@ pub fn well_known_url(input: &str, suffix: &str) -> Result<String> {
 
 #[cfg(tp5)]
 #[cfg(test)]
+mod issuer_tests;
+
+#[cfg(tp5)]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -428,83 +432,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_advertised_origin_only_issuer_matches_across_a_trailing_slash() {
-        // Google's shape: the resource advertises `https://host/`, the metadata
-        // says `https://host`. Same scheme and authority, so the same
-        // well-known URL: one issuer, in both directions (design review).
-        let (listener, base) = bound_base().await;
-        let served = serve_metadata_at(listener, &format!("{base}/")).await;
-        let meta = AuthorizationServerMetadata::discover(
-            &Client::new(),
-            &served,
-            IssuerSource::Advertised,
-        )
-        .await
-        .expect("an origin-only issuer differing by a trailing slash matches");
-        // Downstream keeps the server's own spelling, never the advertised one.
-        assert_eq!(meta.issuer, format!("{served}/"));
-
-        let (listener, base) = bound_base().await;
-        let served = serve_metadata_at(listener, &base).await;
-        let meta = AuthorizationServerMetadata::discover(
-            &Client::new(),
-            &format!("{served}/"),
-            IssuerSource::Advertised,
-        )
-        .await
-        .expect("the other direction matches too");
-        assert_eq!(meta.issuer, served);
-    }
-
-    #[tokio::test]
-    async fn an_advertised_issuer_with_a_path_is_held_to_the_rfc_s_identical() {
-        // With a path the slash can name another issuer (`/tenant` vs
-        // `/tenant/`), so the literal comparison stays.
-        let (listener, base) = bound_base().await;
-        let served = serve_metadata_at(listener, &format!("{base}/tenant/")).await;
-        let err = AuthorizationServerMetadata::discover(
-            &Client::new(),
-            &format!("{served}/tenant"),
-            IssuerSource::Advertised,
-        )
-        .await
-        .expect_err("a path issuer differing by a trailing slash must be refused");
-        assert!(
-            err.to_string().contains("issuer mismatch"),
-            "unexpected error: {err}"
-        );
-    }
-
-    #[test]
-    fn only_a_bare_origin_matches_across_one_trailing_slash() {
-        let same = same_origin_issuer;
-        assert!(same("https://h", "https://h"));
-        assert!(same("https://h/", "https://h"));
-        assert!(same("https://h", "https://h/"));
-        assert!(same("https://h/", "https://h/"));
-        assert!(same("https://h:8443/", "https://h:8443"));
-        for (a, b) in [
-            ("https://h/tenant", "https://h/tenant/"),
-            ("https://h//", "https://h"),
-            ("https://h/.", "https://h"),
-            ("https://h/%2F", "https://h"),
-            ("https://u@h/", "https://u@h"),
-            ("https://h/?q", "https://h?q"),
-            ("https://h/#f", "https://h#f"),
-            ("https://h\\", "https://h"),
-            ("http://h/", "https://h"),
-            ("https://h/", "https://other"),
-            ("https://h:1/", "https://h:2"),
-            ("https://H/", "https://h"),
-            ("https://h:443/", "https://h"),
-            ("https://h/t1/", "https://h/t2"),
-        ] {
-            assert!(!same(a, b), "{a} vs {b}");
-            assert!(!same(b, a), "{b} vs {a}");
-        }
-    }
-
-    #[tokio::test]
     async fn the_origin_fallback_tolerates_a_trailing_slash() {
         // Same response, different question: here the gateway synthesised the
         // string from the resource URL and it never carries a slash, so a
@@ -530,24 +457,13 @@ mod tests {
             "authorization_endpoint": format!("{issuer}/authorize"),
             "token_endpoint": format!("{issuer}/token"),
         });
-        let app = Router::new()
-            .route(
-                "/.well-known/oauth-authorization-server",
-                get({
-                    let body = body.clone();
-                    move || {
-                        let body = body.clone();
-                        async move { axum::Json(body) }
-                    }
-                }),
-            )
-            .route(
-                "/.well-known/oauth-authorization-server/tenant",
-                get(move || {
-                    let body = body.clone();
-                    async move { axum::Json(body) }
-                }),
-            );
+        let app = Router::new().route(
+            "/.well-known/oauth-authorization-server",
+            get(move || {
+                let body = body.clone();
+                async move { axum::Json(body) }
+            }),
+        );
         tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
