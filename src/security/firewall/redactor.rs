@@ -96,6 +96,10 @@ macro_rules! api_key_value {
 }
 const API_KEY_DESCRIPTION: &str = "Generic API Key in key=value";
 
+/// Index of the AWS Access Key ID rule in [`CREDENTIAL_PATTERNS`]; a test pins
+/// its description, so reordering the table cannot move the exemption.
+const AWS_ACCESS_KEY_RULE: usize = 0;
+
 /// (pattern, description) pairs.
 ///
 /// 13 credential patterns covering AWS keys, GitHub tokens (4 variants),
@@ -661,6 +665,10 @@ use spans::{covers, exempt_crossed, merge_spans, spliced_capacity, without};
 
 #[path = "redactor_large.rs"]
 mod large;
+
+#[cfg(test)]
+#[path = "redactor_presigned_tests.rs"]
+mod presigned_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]
