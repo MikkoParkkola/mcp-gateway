@@ -279,21 +279,35 @@ impl Redactor {
     /// matched span replaced, or `None` when nothing matched. Surrounding text
     /// is preserved ("token: <secret> rest" -> "token: [REDACTED:credential] rest").
     fn redact_text(&self, text: &str, site: Site, findings: &mut Vec<Finding>) -> Option<String> {
-        let matched: Vec<usize> = self.set.matches(text).into_iter().collect();
-        if matched.is_empty() {
+        // Every span is found once, in the original text, and reused for the
+        // emptiness check, the findings and the replacement. A pattern whose
+        // every match is exempt counts as no match (values only; keys never
+        // take the presigned exemption).
+        let found: Vec<(usize, Vec<(usize, usize)>)> = (self.set.matches(text).into_iter())
+            .map(|idx| (idx, self.spans_of(idx, text, site)))
+            .filter(|(_, spans)| !spans.is_empty())
+            .collect();
+        if found.is_empty() {
             return None;
         }
-        // Every span is found in the original text and overlapping spans are
-        // replaced once: replacing one pattern's match first can break another
-        // match and leave its characters behind (#2145).
-        let mut spans: Vec<(usize, usize)> = matched
-            .iter()
-            .flat_map(|&idx| overlapping_spans(&self.regexes[idx], text))
-            .collect();
+        // Overlapping spans are replaced once: replacing one pattern's match
+        // first can break another match and leave its characters behind (#2145).
+        let matched: Vec<usize> = found.iter().map(|(idx, _)| *idx).collect();
+        let mut spans: Vec<(usize, usize)> = found.into_iter().flat_map(|(_, s)| s).collect();
         spans.sort_unstable();
         let redacted = replace_spans(text, &merge_spans(spans));
         self.record_findings(&matched, &redacted, site, findings);
         Some(redacted)
+    }
+
+    /// Every match of pattern `idx` in `text`, less a presigned URL's
+    /// credential parameter when the text is a value ([`presigned`]).
+    fn spans_of(&self, idx: usize, text: &str, site: Site) -> Vec<(usize, usize)> {
+        let mut spans = overlapping_spans(&self.regexes[idx], text);
+        if idx == AWS_ACCESS_KEY_RULE && matches!(site, Site::Value) {
+            spans.retain(|&(start, end)| !presigned::is_credential(text, start, end));
+        }
+        spans
     }
 
     /// `text` redacted inside the string literals a credential span covers,
@@ -334,7 +348,7 @@ impl Redactor {
     ) -> JsonText {
         let literals = json_literal::string_literals(text);
         let found_by: Vec<(usize, Vec<(usize, usize)>)> = (self.set.matches(text).iter())
-            .map(|idx| (idx, overlapping_spans(&self.regexes[idx], text)))
+            .map(|idx| (idx, self.spans_in_values(idx, text, &literals)))
             .collect();
         // A value literal whose decoded text is exempt keeps every byte, and a
         // pattern counts only where it still redacts something (MIK-8756).
@@ -422,6 +436,24 @@ impl Redactor {
         self.record_findings(&matched, &redacted, Site::Value, findings);
         findings.extend(reported.into_iter().map(Self::member_finding));
         JsonText::Redacted(redacted)
+    }
+
+    /// [`Self::spans_of`] for a JSON document: a presigned URL's credential
+    /// parameter is exempt only where the match starts in a VALUE literal; a
+    /// match starting in a key is kept, so a key is redacted and renamed as
+    /// before.
+    fn spans_in_values(&self, idx: usize, text: &str, literals: &[Literal]) -> Vec<(usize, usize)> {
+        let mut spans = overlapping_spans(&self.regexes[idx], text);
+        if idx == AWS_ACCESS_KEY_RULE {
+            spans.retain(|&(start, end)| {
+                let after = literals.partition_point(|lit| lit.start() <= start);
+                let in_value = after
+                    .checked_sub(1)
+                    .is_some_and(|i| start < literals[i].end() && !literals[i].key);
+                !(in_value && presigned::is_credential(text, start, end))
+            });
+        }
+        spans
     }
 
     /// The value literals of `text`'s credential-named members: a key literal
@@ -665,6 +697,9 @@ use spans::{covers, exempt_crossed, merge_spans, spliced_capacity, without};
 
 #[path = "redactor_large.rs"]
 mod large;
+
+#[path = "redactor_presigned.rs"]
+mod presigned;
 
 #[cfg(test)]
 #[path = "redactor_presigned_tests.rs"]
