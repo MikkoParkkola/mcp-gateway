@@ -74,6 +74,9 @@ async fn an_advertised_slash_issuer_resolves_against_slashless_metadata() {
         .initialize()
         .await
         .expect("the same origin, spelled with and without its slash, is one issuer");
+    // Credentials are keyed by the server's own spelling, never the advertised one.
+    #[cfg(feature = "webui")]
+    assert_eq!(client.issuer_for_test(), Some(base.clone()));
 }
 
 /// The guard that must survive any slash rule: an advertised authorization
