@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Presigned-URL access key ids: one matrix over plain text, parsed values,
 //! JSON text, the streaming walk and keys. Ids are built from parts so no
 //! key-shaped literal appears in source.

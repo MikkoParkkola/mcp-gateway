@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Binary content parts must not trip the credential scan. Each assertion
 //! message carries finding descriptions only, never matched values.
 
@@ -78,4 +80,63 @@ fn realistic_mixed_result_raises_no_finding() {
     ]});
     let found = descriptions(&mut response);
     assert!(found.is_empty(), "case c: fired {found:?}");
+}
+
+/// Warnings written while `run` runs (a thread-scoped subscriber).
+fn warnings(run: impl FnOnce()) -> String {
+    #[derive(Clone, Default)]
+    struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("sink").extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    crate::test_log_capture::keep_interest_open();
+    let sink = Sink::default();
+    let writer = sink.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(move || writer.clone())
+        .finish();
+    tracing::subscriber::with_default(subscriber, run);
+    let bytes = sink.0.lock().expect("sink").clone();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// A Block names the finding's category and rule at WARN, never the value.
+#[test]
+fn a_blocked_response_logs_category_and_rule_but_not_the_value() {
+    let firewall = Firewall::from_config(FirewallConfig::default(), None);
+    let secret = ["AK", "IA"].concat() + "QRSTUVWX12345678";
+    let mut response = json!({"content": [{"type": "text", "text": format!("key {secret}")}]});
+    let mut verdict = None;
+    let logged = warnings(|| {
+        verdict = Some(
+            firewall
+                .check_response_artifact(
+                    firewall.startup_policy(),
+                    &mut response,
+                    &[target("backend-a", "get_attachment")],
+                    &correlation(),
+                    ResponseArtifactKind::FinalResponse,
+                    ResponseMutationPolicy::Immutable,
+                )
+                .expect("a nonempty target"),
+        );
+    });
+    assert!(
+        !verdict.expect("ran").allowed,
+        "an immutable credential blocks"
+    );
+    assert!(logged.contains("Credentials"), "category missing: {logged}");
+    assert!(
+        logged.contains("AWS Access Key ID"),
+        "rule missing: {logged}"
+    );
+    assert!(!logged.contains(&secret), "the value must never be logged");
 }
