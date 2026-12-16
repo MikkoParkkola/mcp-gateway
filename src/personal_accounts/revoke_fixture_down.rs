@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::super::revoke::{ProviderOutcome, RevocationMaterial};
 use super::super::service::AccountServiceError;
 use super::super::worker::CustodyError;
-use super::super::{AccountError, AccountKey, AccountRevocation};
+use super::super::{AccountError, AccountKey, AccountRevocation, ProviderFamily};
 
 #[derive(Default)]
 pub(crate) struct StoreDown {
@@ -26,6 +26,7 @@ impl AccountRevocation for StoreDown {
     async fn invalidate(
         &self,
         _account: &AccountKey,
+        _family: ProviderFamily,
     ) -> Result<Option<RevocationMaterial>, CustodyError> {
         Err(CustodyError::Account(AccountServiceError::Store(
             AccountError::StorageUnavailable,

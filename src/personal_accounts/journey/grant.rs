@@ -11,11 +11,14 @@ use super::{
     AccountKey, DigestKind, JourneyError, JourneyLimits, JourneyRecord, JourneyStatus,
     digests_equal,
 };
-use crate::personal_accounts::consent::{FenceCause, GuardedCommit, commit_if_unchanged_locked};
+use crate::personal_accounts::consent::{
+    FenceCause, GuardedCommit, Marks, commit_if_unchanged_locked,
+};
 use crate::personal_accounts::service::ConsentExpectation;
 use crate::personal_accounts::storage::{lookup, retained_record};
 use crate::personal_accounts::{
-    AccountError, AccountLookup, Authority, GrantRecord, PersonalAccountStore, StoreConfig,
+    AccountError, AccountLookup, Authority, GrantRecord, PersonalAccountStore, ProviderFamily,
+    StoreConfig,
 };
 
 /// Outcome of a journey grant commit. Only `Committed` and
@@ -48,6 +51,7 @@ struct Grant<'a> {
     digest: String,
     expected: &'a ConsentExpectation,
     record: &'a GrantRecord,
+    family: ProviderFamily,
 }
 
 /// Started and consumed, same account and owner, same captured expectation.
@@ -144,7 +148,11 @@ fn settle(
         return Ok(JourneyCommit::JourneyGone);
     }
     let digest = &grant.digest;
-    match commit_if_unchanged_locked(config, authority, digest, account, expected, record, None) {
+    let marks = Marks {
+        provenance: None,
+        family: Some(grant.family),
+    };
+    match commit_if_unchanged_locked(config, authority, digest, account, expected, record, marks) {
         Ok(GuardedCommit::Committed) => {
             tx.stale_on_write_failure = true;
             journey.terminate(JourneyStatus::Connected, None, at);
@@ -163,28 +171,39 @@ fn settle(
     }
 }
 
+/// What a callback commits: the owner's key, the captured expectation, the
+/// grant, and the provider family of the descriptor it was consented under.
+pub(crate) struct JourneyGrant<'a> {
+    pub(crate) account: &'a AccountKey,
+    pub(crate) expected: &'a ConsentExpectation,
+    pub(crate) record: &'a GrantRecord,
+    pub(crate) family: ProviderFamily,
+}
+
 impl PersonalAccountStore {
-    /// Commit `record` for `account` if the journey is still committable and
+    /// Commit the grant for `account` if the journey is still committable and
     /// `expected` is still the authoritative state, then finish the journey.
     /// `account` is the owner's key the caller rebuilt; its digest must equal
     /// the journey's `owner_digest`. `now` is read under the store lock, and
     /// again right before the grant is published, so a commit that waited
     /// past the journey's deadline publishes nothing.
-    pub(crate) fn commit_journey_grant_if(
+    pub(crate) fn commit_journey_grant(
         &self,
         now: impl Fn() -> Option<u64>,
         limits: &JourneyLimits,
-        account: &AccountKey,
-        expected: &ConsentExpectation,
-        record: &GrantRecord,
+        committing: &JourneyGrant<'_>,
         journey_id: &str,
     ) -> Result<JourneyCommit, JourneyError> {
-        let digest = account.digest().map_err(JourneyError::Storage)?;
+        let digest = committing
+            .account
+            .digest()
+            .map_err(JourneyError::Storage)?;
         let grant = Grant {
-            account,
+            account: committing.account,
             digest,
-            expected,
-            record,
+            expected: committing.expected,
+            record: committing.record,
+            family: committing.family,
         };
         let mut settled = None;
         let clock = &now;
@@ -203,5 +222,26 @@ impl PersonalAccountStore {
             }
             (Err(error), _) => Err(error),
         }
+    }
+
+    /// [`Self::commit_journey_grant`] for a non-Google account, as the store
+    /// suites call it.
+    #[cfg(test)]
+    pub(crate) fn commit_journey_grant_if(
+        &self,
+        now: impl Fn() -> Option<u64>,
+        limits: &JourneyLimits,
+        account: &AccountKey,
+        expected: &ConsentExpectation,
+        record: &GrantRecord,
+        journey_id: &str,
+    ) -> Result<JourneyCommit, JourneyError> {
+        let committing = JourneyGrant {
+            account,
+            expected,
+            record,
+            family: ProviderFamily::Other,
+        };
+        self.commit_journey_grant(now, limits, &committing, journey_id)
     }
 }

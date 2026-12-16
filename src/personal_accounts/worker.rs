@@ -44,7 +44,7 @@ use super::service::{
     AccountService, AccountServiceError, CredentialLease, CredentialReleaseObserver,
     RefreshProvider, RejectionOutcome, ReleasedCredentials,
 };
-use super::{AccountError, AccountKey, PersonalAccountStore, StoreConfig};
+use super::{AccountError, AccountKey, PersonalAccountStore, ProviderFamily, StoreConfig};
 #[cfg(test)]
 use super::{GrantRecord, service::ConsentExpectation};
 
@@ -324,24 +324,35 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
         self.offload(move |service| service.release(&lease)).await
     }
 
+    /// [`Self::invalidate_for`] for a provider that revokes per token.
+    #[cfg(test)]
     pub(crate) async fn invalidate(
         &self,
         account: &AccountKey,
     ) -> Result<Option<RevocationMaterial>, CustodyError> {
+        self.invalidate_for(account, ProviderFamily::Other).await
+    }
+
+    pub(crate) async fn invalidate_for(
+        &self,
+        account: &AccountKey,
+        family: ProviderFamily,
+    ) -> Result<Option<RevocationMaterial>, CustodyError> {
         let account = account.clone();
-        self.offload(move |service| service.invalidate(&account))
+        self.offload(move |service| service.invalidate_for(&account, family))
             .await
     }
 
-    /// Waits for `account`'s consent-callback turn and keeps it while the
-    /// guard lives (see `CallbackSerial`).
+    /// The gate `account` and `family` select: every Google account of the
+    /// store shares one, any other has its own. Kept while the guard lives.
     pub(super) async fn callback_turn(
         &self,
         account: &AccountKey,
+        family: ProviderFamily,
     ) -> tokio::sync::OwnedMutexGuard<()> {
         let (authority, owner) = (&account.principal_authority, &account.principal_subject);
         self.callbacks
-            .turn(authority, owner, &account.backend_id)
+            .turn(authority, owner, &account.backend_id, family)
             .await
     }
 

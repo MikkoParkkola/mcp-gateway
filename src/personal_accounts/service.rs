@@ -33,7 +33,7 @@ use super::revoke::RevocationMaterial;
 use super::scope::{ScopeComparison, compare_google};
 use super::{
     AccountError, AccountKey, AccountLookup, FenceOutcome, ForceClaim, GrantRecord, GrantVersion,
-    PersonalAccountStore, RefreshOutcome,
+    PersonalAccountStore, ProviderFamily, RefreshOutcome,
 };
 
 /// Provider-side token rotation result. Omitted refresh token or scope must be
@@ -425,11 +425,24 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
 
     /// Durably revoke, then bar new leases and release eligibility. Returns
     /// the provider tokens the grant still held, for the caller to revoke.
+    /// [`Self::invalidate_for`] for a provider that revokes per token.
+    #[cfg(test)]
     pub(crate) fn invalidate(
         &self,
         account: &AccountKey,
     ) -> Result<Option<RevocationMaterial>, AccountServiceError> {
-        Ok(self.store.revoke_capturing(account)?)
+        self.invalidate_for(account, ProviderFamily::Other)
+    }
+
+    /// Durably revoke, then bar new leases and release eligibility. Returns
+    /// the provider tokens the grant still held, for the caller to revoke, or
+    /// none when `family` says another connection shares the provider's grant.
+    pub(crate) fn invalidate_for(
+        &self,
+        account: &AccountKey,
+        family: ProviderFamily,
+    ) -> Result<Option<RevocationMaterial>, AccountServiceError> {
+        Ok(self.store.revoke_capturing_for(account, family)?)
     }
 
     /// The refresh provider, for the revoke route's RFC 7009 calls.

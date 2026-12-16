@@ -23,9 +23,11 @@ use super::AppState;
 use crate::config::{Config, account_bindings};
 use crate::identity_propagation::audit_identity_propagation;
 use crate::key_server::oidc::VerifiedIdentity;
+use crate::personal_accounts::config::is_google_grant;
 use crate::personal_accounts::identity::{Principal, account_key};
 use crate::personal_accounts::{
-    AccountHandles, AccountKey, AccountRevocation, GatewayCustody, JourneyService, ProviderOutcome,
+    AccountHandles, AccountKey, AccountRevocation, GatewayCustody, JourneyService, ProviderFamily,
+    ProviderOutcome,
 };
 
 #[path = "accounts/bridge.rs"]
@@ -138,8 +140,8 @@ async fn revoke_for(
     account_id: String,
 ) -> Response {
     let config = state.live_config.get();
-    let key = match own_key(&config, identity, &account_id) {
-        Ok(key) => key,
+    let (key, family) = match own_account(&config, identity, &account_id) {
+        Ok(found) => found,
         Err(NoKey::NotFound) => return envelope::refusal(StatusCode::NOT_FOUND, "not_found", None),
         Err(NoKey::Unavailable) => {
             tracing::error!("account descriptors do not compile; revoke refused");
@@ -150,15 +152,25 @@ async fn revoke_for(
     // Waiting for the account's lock (see `AccountRevocation::turn`) stays in
     // the handler: nothing has changed yet, so a client that hangs up while
     // queued cancels the whole disconnect.
-    let turn = revocation.turn(&key).await;
+    // Google's gate is shared by every Google account of the gateway, so one
+    // owner's disconnect decision never overlaps another's sign-in or revoke.
+    let turn = revocation.turn(&key, family).await;
     // The rest runs as its own task, holding that lock to the end. A client
     // that hangs up from here on drops this handler's future, not the task,
     // so the provider revoke the tombstone makes necessary is still sent. It keeps
     // the request's span and log subscriber, which a bare spawn would lose.
     let work = tokio::spawn(
-        revoke_holding(turn, state, revocation, config, key, actor, account_id)
-            .in_current_span()
-            .with_current_subscriber(),
+        revoke_holding(
+            turn,
+            state,
+            revocation,
+            config,
+            (key, family),
+            actor,
+            account_id,
+        )
+        .in_current_span()
+        .with_current_subscriber(),
     );
     // Re-raise a panic from the task, as before.
     work.await
@@ -173,11 +185,12 @@ async fn revoke_holding(
     state: Arc<AppState>,
     revocation: Arc<dyn AccountRevocation>,
     config: Arc<Config>,
-    key: AccountKey,
+    target: (AccountKey, ProviderFamily),
     actor: String,
     account_id: String,
 ) -> Response {
-    let Ok(material) = revocation.invalidate(&key).await else {
+    let (key, family) = target;
+    let Ok(material) = revocation.invalidate(&key, family).await else {
         return envelope::refusal(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable", None);
     };
     evict_slots(&state, &config, &key, &account_id);
@@ -198,6 +211,12 @@ async fn revoke_holding(
     drop(turn);
     if outcome == ProviderOutcome::Failed {
         tracing::warn!(%account_id, "provider revocation failed; the grant may stay live upstream");
+    }
+    if outcome == ProviderOutcome::NotSent {
+        tracing::info!(
+            %account_id,
+            "provider revocation withheld: another Google connection still uses the grant"
+        );
     }
     revoked_response(&account_id, outcome, &audited)
 }
@@ -233,6 +252,15 @@ fn own_key(
     identity: &VerifiedIdentity,
     account_id: &str,
 ) -> Result<AccountKey, NoKey> {
+    own_account(config, identity, account_id).map(|(key, _)| key)
+}
+
+/// [`own_key`] with the provider family of the descriptor it was built from.
+fn own_account(
+    config: &Config,
+    identity: &VerifiedIdentity,
+    account_id: &str,
+) -> Result<(AccountKey, ProviderFamily), NoKey> {
     let descriptors =
         account_bindings::compile_descriptors(config).map_err(|_| NoKey::Unavailable)?;
     let descriptor = descriptors
@@ -241,7 +269,14 @@ fn own_key(
         .and_then(|compiled| compiled.account)
         .map(|(descriptor, _revision)| descriptor)
         .ok_or(NoKey::NotFound)?;
-    account_key(Some(Principal::Verified(identity)), &descriptor).map_err(|_| NoKey::NotFound)
+    let family = if is_google_grant(&descriptor) {
+        ProviderFamily::Google
+    } else {
+        ProviderFamily::Other
+    };
+    let key = account_key(Some(Principal::Verified(identity)), &descriptor)
+        .map_err(|_| NoKey::NotFound)?;
+    Ok((key, family))
 }
 
 /// Drop upstream sessions minted under any generation of this account. The

@@ -435,7 +435,9 @@ impl RevokeFixture {
     /// Takes `key`'s consent-callback lock, after everyone already queued for
     /// it (the lock is first come, first served), and changes nothing else.
     pub(crate) async fn account_turn(&self, key: &AccountKey) -> tokio::sync::OwnedMutexGuard<()> {
-        self.custody.callback_turn(key).await
+        self.custody
+            .callback_turn(key, super::ProviderFamily::Other)
+            .await
     }
 
     /// Signalled when a consent callback waits for another one on the same
