@@ -120,6 +120,16 @@ impl StreamJudge {
         self.admit_hiding(Payload::Request(document), hidden.as_ref())
     }
 
+    /// Judge one frame of an `events/stream`. `hidden` is what an occurrence
+    /// named before redaction, so a redacted tenant still counts as read.
+    pub(crate) fn judge_frame(
+        &self,
+        document: serde_json::Value,
+        hidden: Option<&ReadAttribution>,
+    ) -> Option<OutboundFrame> {
+        self.admit_hiding(Payload::Request(document), hidden)
+    }
+
     fn admit(&self, payload: Payload) -> Option<OutboundFrame> {
         self.admit_hiding(payload, None)
     }

@@ -70,12 +70,15 @@ fn rest_watch_type_is_refused_demand_driven() {
     assert_eq!(tap_delivery(&d), Err(NoTap::DemandDriven));
 }
 
-// POLL.3 / FEN.1: events/list advertises poll exactly where the tap serves.
+// POLL.3 / FEN.1: events/list advertises poll and push exactly where the tap serves.
 #[test]
 fn events_list_advertises_poll_only_where_the_tap_serves() {
     let served = descriptor(SourceKind::Webhook, backend());
-    assert_eq!(delivery_modes(&served), json!(["webhook", "poll"]));
-    assert_eq!(served.to_wire()["delivery"], json!(["webhook", "poll"]));
+    assert_eq!(delivery_modes(&served), json!(["webhook", "poll", "push"]));
+    assert_eq!(
+        served.to_wire()["delivery"],
+        json!(["webhook", "poll", "push"])
+    );
     let fenced = descriptor(SourceKind::BackendNotification, backend());
     assert_eq!(fenced.to_wire()["delivery"], json!(["webhook"]));
 }
