@@ -206,39 +206,37 @@ impl Redactor {
     /// literals, run only when such a parameter exists; each pattern's spans
     /// are found once and reused for the walk and the findings.
     fn large_spans(&self, text: &str) -> (Vec<(usize, usize)>, Vec<usize>) {
-        let mut matched = Vec::new();
-        let mut spans = Vec::new();
-        for idx in self.set.matches(text) {
-            let mut found = super::overlapping_spans(&self.regexes[idx], text);
-            if idx == super::AWS_ACCESS_KEY_RULE {
-                let (exempt, kept): (Vec<_>, Vec<_>) = found
-                    .into_iter()
-                    .partition(|&(start, end)| super::presigned::is_credential(text, start, end));
-                found = kept;
-                // `exempt` is sorted by start, as the literals are.
-                let mut exempt = exempt.into_iter().peekable();
-                if exempt.peek().is_some() {
-                    for lit in json_literal::literals(text) {
-                        while let Some(&(start, end)) = exempt.peek() {
-                            if start >= lit.end() {
-                                break;
-                            }
-                            // Only a match that starts in a value literal stays exempt.
-                            if !(start >= lit.start() && !lit.key) {
-                                found.push((start, end));
-                            }
-                            exempt.next();
-                        }
+        let (mut found, exempted) = self.found_spans(text, &|_| true);
+        // `exempted` is sorted by start, as the literals are: one pass puts
+        // back each id that does not start in a value literal.
+        let mut pending = exempted.into_iter().peekable();
+        let mut restored = Vec::new();
+        if pending.peek().is_some() {
+            for lit in json_literal::literals(text) {
+                while let Some(&(start, end)) = pending.peek() {
+                    if start >= lit.end() {
+                        break;
                     }
-                    // Past the last literal: not in a value, so kept.
-                    found.extend(exempt);
+                    if !(start >= lit.start() && !lit.key) {
+                        restored.push((start, end));
+                    }
+                    pending.next();
                 }
             }
-            if !found.is_empty() {
-                matched.push(idx);
-                spans.extend(found);
+            // Past the last literal: not in a value, so kept.
+            restored.extend(pending);
+        }
+        if !restored.is_empty() {
+            match found
+                .iter_mut()
+                .find(|(idx, _)| *idx == super::AWS_ACCESS_KEY_RULE)
+            {
+                Some((_, spans)) => spans.extend(restored),
+                None => found.push((super::AWS_ACCESS_KEY_RULE, restored)),
             }
         }
+        let matched = found.iter().map(|(idx, _)| *idx).collect();
+        let mut spans: Vec<(usize, usize)> = found.into_iter().flat_map(|(_, s)| s).collect();
         spans.sort_unstable();
         (super::merge_spans(spans), matched)
     }

@@ -100,6 +100,19 @@ const API_KEY_DESCRIPTION: &str = "Generic API Key in key=value";
 /// its description, so reordering the table cannot move the exemption.
 const AWS_ACCESS_KEY_RULE: usize = 0;
 
+/// Each matching pattern with its spans, and the AWS key id spans a presigned
+/// URL exempted.
+type FoundSpans = (Vec<(usize, Vec<(usize, usize)>)>, Vec<(usize, usize)>);
+
+/// Whether a match starting at `at` starts inside a VALUE literal (a key
+/// never takes the presigned exemption).
+fn in_value_literal(literals: &[Literal], at: usize) -> bool {
+    let after = literals.partition_point(|lit| lit.start() <= at);
+    after
+        .checked_sub(1)
+        .is_some_and(|i| at < literals[i].end() && !literals[i].key)
+}
+
 /// (pattern, description) pairs.
 ///
 /// 13 credential patterns covering AWS keys, GitHub tokens (4 variants),
@@ -265,8 +278,11 @@ impl Redactor {
         }
     }
 
-    /// The merged byte spans of `text` the credential patterns match: what
-    /// [`Self::scan_and_redact`] would replace in it.
+    /// The merged byte spans of `text` the credential patterns match. This is
+    /// the raw matcher: it applies no exemption (no presigned URL's key id),
+    /// so a text that is not a delivered value (stderr, logs) is masked whole.
+    /// What [`Self::scan_and_redact`] would replace is these spans less that
+    /// exemption.
     pub(crate) fn credential_spans(&self, text: &str) -> Vec<(usize, usize)> {
         let mut spans: Vec<(usize, usize)> = (self.set.matches(text).into_iter())
             .flat_map(|idx| overlapping_spans(&self.regexes[idx], text))
@@ -283,10 +299,8 @@ impl Redactor {
         // emptiness check, the findings and the replacement. A pattern whose
         // every match is exempt counts as no match (values only; keys never
         // take the presigned exemption).
-        let found: Vec<(usize, Vec<(usize, usize)>)> = (self.set.matches(text).into_iter())
-            .map(|idx| (idx, self.spans_of(idx, text, site)))
-            .filter(|(_, spans)| !spans.is_empty())
-            .collect();
+        let value = matches!(site, Site::Value);
+        let (found, _) = self.found_spans(text, &|_| value);
         if found.is_empty() {
             return None;
         }
@@ -300,14 +314,51 @@ impl Redactor {
         Some(redacted)
     }
 
-    /// Every match of pattern `idx` in `text`, less a presigned URL's
-    /// credential parameter when the text is a value ([`presigned`]).
-    fn spans_of(&self, idx: usize, text: &str, site: Site) -> Vec<(usize, usize)> {
-        let mut spans = overlapping_spans(&self.regexes[idx], text);
-        if idx == AWS_ACCESS_KEY_RULE && matches!(site, Site::Value) {
-            spans.retain(|&(start, end)| !presigned::is_credential(text, start, end));
+    /// Every matching pattern of `text` with its spans, each found once, less
+    /// the AWS key ids of presigned URLs ([`presigned`]) that `exemptible`
+    /// accepts by start offset. Those exempted spans come back as the second
+    /// part, so a caller that learns more about where they sit (a key) can put
+    /// them back. A presigned URL another rule's span overlaps is not exempt:
+    /// the other rule's replacement would remove bytes the exemption read, and
+    /// the id would then show without its proof.
+    fn found_spans(&self, text: &str, exemptible: &dyn Fn(usize) -> bool) -> FoundSpans {
+        let mut found: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
+        let mut candidates: Vec<((usize, usize), (usize, usize))> = Vec::new();
+        for idx in self.set.matches(text) {
+            let mut spans = overlapping_spans(&self.regexes[idx], text);
+            if idx == AWS_ACCESS_KEY_RULE {
+                spans.retain(|&(start, end)| {
+                    let proof = exemptible(start)
+                        .then(|| presigned::proof_range(text, start, end))
+                        .flatten();
+                    if let Some(range) = proof {
+                        candidates.push(((start, end), range));
+                    }
+                    proof.is_none()
+                });
+            }
+            found.push((idx, spans));
         }
-        spans
+        let mut exempted = Vec::new();
+        for (span, (lo, hi)) in candidates {
+            let overlapped = found
+                .iter()
+                .filter(|(idx, _)| *idx != AWS_ACCESS_KEY_RULE)
+                .flat_map(|(_, spans)| spans)
+                .any(|&(start, end)| start < hi && lo < end);
+            if overlapped {
+                if let Some((_, spans)) = found
+                    .iter_mut()
+                    .find(|(idx, _)| *idx == AWS_ACCESS_KEY_RULE)
+                {
+                    spans.push(span);
+                }
+            } else {
+                exempted.push(span);
+            }
+        }
+        found.retain(|(_, spans)| !spans.is_empty());
+        (found, exempted)
     }
 
     /// `text` redacted inside the string literals a credential span covers,
@@ -347,9 +398,7 @@ impl Redactor {
         findings: &mut Vec<Finding>,
     ) -> JsonText {
         let literals = json_literal::string_literals(text);
-        let found_by: Vec<(usize, Vec<(usize, usize)>)> = (self.set.matches(text).iter())
-            .map(|idx| (idx, self.spans_in_values(idx, text, &literals)))
-            .collect();
+        let (found_by, _) = self.found_spans(text, &|start| in_value_literal(&literals, start));
         // A value literal whose decoded text is exempt keeps every byte, and a
         // pattern counts only where it still redacts something (MIK-8756).
         let exempt_contents = exempt_crossed(text, &literals, &found_by, exempt);
@@ -436,24 +485,6 @@ impl Redactor {
         self.record_findings(&matched, &redacted, Site::Value, findings);
         findings.extend(reported.into_iter().map(Self::member_finding));
         JsonText::Redacted(redacted)
-    }
-
-    /// [`Self::spans_of`] for a JSON document: a presigned URL's credential
-    /// parameter is exempt only where the match starts in a VALUE literal; a
-    /// match starting in a key is kept, so a key is redacted and renamed as
-    /// before.
-    fn spans_in_values(&self, idx: usize, text: &str, literals: &[Literal]) -> Vec<(usize, usize)> {
-        let mut spans = overlapping_spans(&self.regexes[idx], text);
-        if idx == AWS_ACCESS_KEY_RULE {
-            spans.retain(|&(start, end)| {
-                let after = literals.partition_point(|lit| lit.start() <= start);
-                let in_value = after
-                    .checked_sub(1)
-                    .is_some_and(|i| start < literals[i].end() && !literals[i].key);
-                !(in_value && presigned::is_credential(text, start, end))
-            });
-        }
-        spans
     }
 
     /// The value literals of `text`'s credential-named members: a key literal
