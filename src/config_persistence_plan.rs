@@ -193,7 +193,12 @@ fn check_unchanged(
     };
     let unreadable =
         |e: &dyn std::fmt::Display| stale(&format!(" (it can no longer be checked: {e})"));
-    let absent = locked.absent(path).map_err(|e| unreadable(&e))?;
+    // One spelling for both questions: the resolved target the lock was taken for, never the configured path again.
+    let absent = match std::fs::symlink_metadata(&locked.target) {
+        Ok(_) => false,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => return Err(unreadable(&e)),
+    };
     match (planned, absent) {
         (None, true) => Ok(()),
         (None, false) | (Some(_), true) => Err(stale("")),
@@ -483,13 +488,13 @@ impl ConfigPlan {
             &config,
             mode,
         )?;
-        // Checked even when nothing is written, so no apply reports on a config the path no longer names.
-        locked.may_write(&path)?;
+        // Checked even when nothing is written, so no apply reports success on a config the path no longer names or
+        // on a file that changed since the plan, and again right before the write: an editor that ignores the lock
+        // may have landed during the store step.
+        check_unchanged(&path, locked, snapshot)?;
         let mut dropped = Vec::new();
         if let Some((text, lines)) = rendered {
             let parsed = parses(&path, &text)?;
-            // Again, right before the write: an editor that ignores the lock may have landed during the store step.
-            check_unchanged(&path, locked, snapshot)?;
             super::write_yaml_at(&locked.target, &text)?;
             dropped = lines;
             // A rule the firewall-on load refuses stays as it was, and warns.

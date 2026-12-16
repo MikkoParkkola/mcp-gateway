@@ -4,7 +4,6 @@
 //! `apply` opens it once, stores each planned field, and leaves no entry behind when it returns an error.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::Opened;
@@ -16,19 +15,20 @@ use crate::secret_store::{FilesStore, SecretStore, StoreError, StoreKind, Vault}
 
 pub(super) const LITERAL: &str = "sk-plan-0123456789";
 
-/// A call made inside the store's `create` or `delete`, given `"create"` or `"delete"`, before the call runs.
+/// A call made inside the store's `create` or `delete`, given `"create"`, `"delete"` (before the call runs) or
+/// `"deleted"` (after a delete returned).
 pub(super) type Hook = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// A files store that logs each create and delete, and each reference a create returned, with a limit the row sets.
 /// The rows take their expected references from this record, never from what `apply` reports. Two switches, both off
-/// unless a row sets them: `fail_delete` makes every delete fail (after logging it), and `hook` runs inside each
-/// create and delete.
+/// unless a row sets them: `fail_delete` makes the delete of every entry whose name contains its text fail (after
+/// logging it), and `hook` runs inside each create and delete.
 struct Recording {
     inner: FilesStore,
     log: Arc<Mutex<Vec<String>>>,
     refs: Arc<Mutex<Vec<String>>>,
     limit: usize,
-    fail_delete: Arc<AtomicBool>,
+    fail_delete: Arc<Mutex<Option<String>>>,
     hook: Arc<Mutex<Option<Hook>>>,
 }
 
@@ -67,12 +67,21 @@ impl SecretStore for Recording {
     fn delete(&self, name: &str) -> Result<(), StoreError> {
         self.log.lock().expect("log").push(format!("delete {name}"));
         self.run_hook("delete");
-        if self.fail_delete.load(Ordering::SeqCst) {
-            return Err(StoreError::Failed(
+        let fails = self
+            .fail_delete
+            .lock()
+            .expect("fail_delete")
+            .as_ref()
+            .is_some_and(|part| name.contains(part.as_str()));
+        let result = if fails {
+            Err(StoreError::Failed(
                 "the row made this delete fail".to_owned(),
-            ));
-        }
-        self.inner.delete(name)
+            ))
+        } else {
+            self.inner.delete(name)
+        };
+        self.run_hook("deleted");
+        result
     }
     crate::secret_store::sync_delete_holding!();
 }
@@ -85,8 +94,8 @@ pub(super) struct Home {
     refs: Arc<Mutex<Vec<String>>>,
     /// The fake store's own folder, outside the config folder the rows watch.
     store_dir: tempfile::TempDir,
-    /// Makes the store's deletes fail while set.
-    pub(super) fail_delete: Arc<AtomicBool>,
+    /// Makes the delete of every entry whose name contains this text fail; none unless a row sets it.
+    pub(super) fail_delete: Arc<Mutex<Option<String>>>,
     /// What the store runs inside each create and delete; none unless a row sets it.
     pub(super) hook: Arc<Mutex<Option<Hook>>>,
 }
@@ -130,6 +139,10 @@ impl Home {
         FilesStore::new(self.store_dir.path())
             .exists(name)
             .expect("asks the store")
+    }
+    /// From now on, the delete of an entry whose name contains `part` fails.
+    pub(super) fn fail_deletes_of(&self, part: &str) {
+        *self.fail_delete.lock().expect("fail_delete") = Some(part.to_owned());
     }
     /// Every file in the config folder with its bytes, but the config lock a plan creates.
     fn snapshot(&self) -> Vec<(String, Vec<u8>)> {
