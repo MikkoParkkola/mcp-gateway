@@ -354,7 +354,7 @@ fn a_rollback_that_leaves_an_entry_names_it() {
 /// Backend `a` with two literals, so two entries: the rollback row with exactly one failed delete.
 fn two_keys() -> String {
     format!(
-        "secrets:\n  store: files\nbackends:\n  a:\n    command: echo a\n    env:\n      API_KEY: {LITERAL}\n      OTHER_KEY: {LITERAL}\n"
+        "secrets:\n  store: files\nbackends:\n  a:\n    command: echo a\n    env:\n      API_KEY: {LITERAL}\n      AUTH_KEY: {LITERAL}\n"
     )
 }
 
@@ -362,7 +362,7 @@ fn two_keys() -> String {
 #[test]
 fn a_rollback_with_one_failed_delete_names_only_that_entry() {
     let home = Home::new(&two_keys());
-    home.fail_deletes_of("OTHER-KEY");
+    home.fail_deletes_of("AUTH-KEY");
     let error = plan_failing_after_store(&home)
         .apply_typed(home.store(4096))
         .expect_err("the apply fails");
@@ -379,12 +379,12 @@ fn a_rollback_with_one_failed_delete_names_only_that_entry() {
     // The full name of the entry whose delete failed, as the fake store recorded its create.
     let survivor = created
         .iter()
-        .find(|call| call.contains("OTHER-KEY"))
+        .find(|call| call.contains("AUTH-KEY"))
         .and_then(|call| call.strip_prefix("create "))
         .expect("the store recorded that entry's create");
     assert_eq!(left[0], survivor, "the entry left, by its full name");
     for call in &created {
-        let stays = call.contains("OTHER-KEY");
+        let stays = call.contains("AUTH-KEY");
         assert_eq!(
             home.holds(call),
             stays,

@@ -168,6 +168,16 @@ where
     Ok((config, secrets, view))
 }
 
+/// A server skipped for size goes back to what the file `held` under its name, or out.
+fn restore_skipped(config: &mut Config, held: Option<&Config>, skipped: &[String]) {
+    for name in skipped {
+        match held.and_then(|c| c.backends.get(name)) {
+            Some(original) => config.backends.insert(name.clone(), original.clone()),
+            None => config.backends.remove(name),
+        };
+    }
+}
+
 /// Fail closed on a lost update: the config file must still be what the plan read. The plan holds the config lock, but
 /// an editor that ignores it (a text editor, another tool) can change the file meanwhile, and `apply` would overwrite
 /// that change. First the target check `apply` always made (`may_write`): a config deleted or re-pointed since the plan
@@ -420,12 +430,11 @@ impl ConfigPlan {
         let stored = crate::cli_support::store_planned(config.secrets.store, &secrets, open)?;
         entries.pending = stored.pending;
         // A server skipped for size goes back to what the file held under its name, or out.
-        for name in &stored.skipped {
-            match current.as_ref().and_then(|(c, _)| c.backends.get(name)) {
-                Some(original) => config.backends.insert(name.clone(), original.clone()),
-                None => config.backends.remove(name),
-            };
-        }
+        restore_skipped(
+            &mut config,
+            current.as_ref().map(|(c, _)| c),
+            &stored.skipped,
+        );
         let references: Vec<String> = entries
             .pending
             .as_ref()
