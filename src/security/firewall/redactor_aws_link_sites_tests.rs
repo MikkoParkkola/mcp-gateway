@@ -97,17 +97,22 @@ fn the_raw_matchers_for_logs_still_mask_the_id_inside_a_link() {
 
 /// Declared limit, pinned so a change is noticed: the response inspector's
 /// stricter mode refuses any 64-hex string, so a signed link stays refused
-/// there (a separate ticket).
+/// there (a separate ticket). The fixture holds no other blocking pattern (no
+/// key ID, no other secret), so the 64-hex finding is the one that blocks.
 #[test]
 fn the_stricter_inspection_mode_still_refuses_a_64_hex_signature() {
-    let verdict = inspect_response(&link(&super::aws_link_fixtures::akia()), true);
-    assert!(verdict.should_block, "the 64-hex rule blocks today");
+    let text = format!(
+        "https://h/a.png?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature={}",
+        "0123456789abcdef".repeat(4)
+    );
+    let verdict = inspect_response(&text, true);
+    let found: Vec<&str> = verdict.findings.iter().map(|f| f.description).collect();
+    assert_eq!(found.len(), 1, "only the signature fires: {found:?}");
+    assert!(found[0].contains("64-hex"), "the 64-hex rule: {found:?}");
+    assert!(verdict.should_block, "the 64-hex finding itself blocks");
     assert!(
-        verdict
-            .findings
-            .iter()
-            .any(|f| f.description.contains("64-hex")),
-        "the block comes from the 64-hex rule"
+        !inspect_response(&text, false).should_block,
+        "observe mode logs it only"
     );
 }
 

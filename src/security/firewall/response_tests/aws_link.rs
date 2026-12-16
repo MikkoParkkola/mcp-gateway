@@ -23,6 +23,21 @@ fn sdk_link(kind: &str) -> String {
 
 const KINDS: [&str; 2] = ["AKIA", "ASIA"];
 
+/// A temporary-credential link as an SDK writes it: the same link with a
+/// session-token parameter of about 600 characters, percent-encoded.
+fn temporary_link(kind: &str) -> String {
+    let token = base64::engine::general_purpose::STANDARD
+        .encode(bytes(5, 450))
+        .replace('+', "%2B")
+        .replace('/', "%2F")
+        .replace('=', "%3D");
+    sdk_link(kind).replacen(
+        "&X-Amz-SignedHeaders",
+        &format!("&X-Amz-Security-Token={token}&X-Amz-SignedHeaders"),
+        1,
+    )
+}
+
 /// Deterministic bytes for an image item.
 fn bytes(seed: u64, len: usize) -> Vec<u8> {
     let mut state = seed | 1;
@@ -111,5 +126,30 @@ fn a_resource_item_with_the_link_as_its_uri_is_delivered() {
             {"type": "resource", "resource": {"uri": sdk_link(kind), "mimeType": "image/png"}}
         ]});
         assert_delivered_untouched(&answer, ResponseMutationPolicy::Immutable, kind);
+    }
+}
+
+/// A temporary-credential link with its session-token parameter, in a
+/// Linear-shaped answer and as an attachment item, on both paths.
+#[test]
+fn a_temporary_key_link_with_a_session_token_is_delivered() {
+    for kind in KINDS {
+        let link = temporary_link(kind);
+        assert!(link.contains("X-Amz-Security-Token=") && link.len() > 700);
+        let issue = json!({"issue": {"attachments": [{"title": "shot.png", "url": link}]}});
+        let answers = [
+            json!({"content": [{"type": "text", "text": issue.to_string()}]}),
+            json!({"content": [
+                {"type": "text", "text": format!("Download within 1 hour: {link}")}
+            ]}),
+        ];
+        for answer in &answers {
+            for (mutation, case) in [
+                (ResponseMutationPolicy::Redact, "redact"),
+                (ResponseMutationPolicy::Immutable, "immutable"),
+            ] {
+                assert_delivered_untouched(answer, mutation, &format!("{kind} {case}"));
+            }
+        }
     }
 }

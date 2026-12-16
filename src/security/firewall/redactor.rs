@@ -277,9 +277,8 @@ impl Redactor {
 
     /// The merged byte spans of `text` the credential patterns match. This is
     /// the raw matcher: no exemption applies (a presigned link's key ID is
-    /// masked here), and a secret-key match is not held to a whole 40-character
-    /// run, so a text that is not a delivered value (logs, stderr) is masked at
-    /// least as widely as [`Self::scan_and_redact`] redacts it.
+    /// masked here), so a text that is not a delivered value (logs, stderr) is
+    /// masked at least as widely as [`Self::scan_and_redact`] redacts it.
     pub(crate) fn credential_spans(&self, text: &str) -> Vec<(usize, usize)> {
         let mut spans: Vec<(usize, usize)> = (self.set.matches(text).into_iter())
             .flat_map(|idx| overlapping_spans(&self.regexes[idx], text))
