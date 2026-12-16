@@ -46,6 +46,7 @@ const REMOVED: &[(&[&str], OnLoad)] = &[
     (&["cache", "enabled"], OnLoad::Warns),
     (&["failsafe", "retry", "enabled"], OnLoad::Warns),
     (&["failsafe", "circuit_breaker", "enabled"], OnLoad::Warns),
+    (&["failsafe", "rate_limit", "enabled"], OnLoad::Warns),
     (
         &["auth", "client_circuit_breaker", "enabled"],
         OnLoad::Warns,

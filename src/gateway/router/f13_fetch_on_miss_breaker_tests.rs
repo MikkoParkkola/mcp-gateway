@@ -35,7 +35,6 @@ fn f13_t12_open_breaker_refuses_the_fill_and_counts_it() {
 #[tokio::test]
 async fn f13_t12b_one_token_is_spent_by_the_fill() {
     let mut failsafe = FailsafeConfig::default();
-    failsafe.rate_limit.enabled = true;
     failsafe.rate_limit.requests_per_second = 1;
     failsafe.rate_limit.burst_size = 1;
     let fx = build(Setup {

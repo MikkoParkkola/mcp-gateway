@@ -37,7 +37,6 @@ fn limiter(at: Duration) -> (RateLimiter<StepClock>, StepClock) {
     let clock = StepClock::default();
     clock.set(at);
     let config = RateLimitConfig {
-        enabled: true,
         requests_per_second: 100,
         burst_size: BURST,
     };
@@ -258,6 +257,16 @@ fn rps_zero_is_off_and_a_positive_rps_limits() {
     assert_eq!(admitted_at_one_instant(&off, 5_000), 5_000, "0 is off");
     let on = limiter_from(serde_json::json!({ "requests_per_second": 20, "burst_size": 3 }));
     assert_eq!(admitted_at_one_instant(&on, 5_000), 3, "20 rps, burst 3");
+}
+
+/// The retired `enabled: false` no longer switches a set rate off: the rate
+/// applies, and the warning and the upgrade notes say so.
+#[test]
+fn a_retired_enabled_false_does_not_switch_a_set_rate_off() {
+    let l = limiter_from(serde_json::json!({
+        "enabled": false, "requests_per_second": 20, "burst_size": 3
+    }));
+    assert_eq!(admitted_at_one_instant(&l, 5_000), 3);
 }
 
 /// A set rate with no burst bursts for one second of it.

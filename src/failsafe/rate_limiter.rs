@@ -69,15 +69,18 @@ impl RateLimiter {
 }
 
 impl<C: Clock + Clone + Send + Sync> RateLimiter<C> {
+    /// A limit applies only where `requests_per_second` is set above zero; `0`
+    /// is off, not one request a second. Every caller builds its limiter here.
     fn with_clock(config: &RateLimitConfig, clock: C) -> Self {
+        let rate = NonZeroU32::new(config.requests_per_second);
+        // An unset burst is one second of the rate.
+        let burst = NonZeroU32::new(config.burst_size).or(rate);
         Self {
-            enabled: AtomicBool::new(config.enabled),
+            enabled: AtomicBool::new(rate.is_some()),
             inner: Mutex::new(None),
             clock,
-            quota: Quota::per_second(
-                NonZeroU32::new(config.requests_per_second).unwrap_or(NonZeroU32::MIN),
-            )
-            .allow_burst(NonZeroU32::new(config.burst_size).unwrap_or(NonZeroU32::MIN)),
+            quota: Quota::per_second(rate.unwrap_or(NonZeroU32::MIN))
+                .allow_burst(burst.unwrap_or(NonZeroU32::MIN)),
         }
     }
 

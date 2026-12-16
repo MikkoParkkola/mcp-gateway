@@ -124,10 +124,13 @@ failsafe:
   # annotations permit a resend); tune them with failure_threshold,
   # max_attempts and the backoff keys.
 
-  rate_limit:
-    enabled: true
-                                  # A refusal reads "Rate limit exceeded for backend
-                                  # '<name>'" and is never counted by error_budget.
+  # Rate limiting is off until you set a rate: a limit applies exactly when
+  # requests_per_second is above 0 (0 or unset means no limit).
+  # rate_limit:
+  #   requests_per_second: 100      # per backend
+  #   burst_size: 50                # unset: one second of the rate
+  #                                 # A refusal reads "Rate limit exceeded for backend
+  #                                 # '<name>'" and is never counted by error_budget.
 
   health_check:
     enabled: true
