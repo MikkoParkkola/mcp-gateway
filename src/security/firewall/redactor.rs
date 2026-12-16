@@ -311,7 +311,7 @@ impl Redactor {
         // the rule's own checks refuse has no span and no finding.
         let mut spans: Vec<(usize, usize)> = Vec::new();
         let mut matched: Vec<usize> = Vec::new();
-        for idx in self.set.matches(text).into_iter() {
+        for idx in self.set.matches(text) {
             let found = self.spans_of(idx, text);
             if !found.is_empty() {
                 matched.push(idx);
