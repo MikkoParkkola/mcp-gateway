@@ -525,6 +525,60 @@ async fn events_list_is_filtered_by_backend_visibility() {
     assert!(push["inputSchema"].is_object() && push["payloadSchema"].is_object());
 }
 
+/// On a default build with events enabled, `events/stream` is not a method
+/// that answers: -32601, never a stream, and `events/list` offers no push.
+#[tokio::test]
+async fn events_stream_is_not_served_and_push_is_not_advertised() {
+    let root = tempfile::tempdir().expect("root");
+    let gw = Gateway::start(root.path(), config(root.path(), &json!({}))).await;
+    gw.event_names(Some(ALICE), Some(EVENT)).await;
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "events/stream",
+        "params": {
+            "name": EVENT,
+            "arguments": {},
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+                "io.modelcontextprotocol/clientInfo": {"name": "events-test", "version": "1"}
+            }
+        }
+    });
+    let response = gw
+        .client
+        .post(format!("{}/mcp", gw.url))
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "events/stream")
+        .header("mcp-name", EVENT)
+        .bearer_auth(ALICE)
+        .json(&body)
+        .send()
+        .await
+        .expect("POST /mcp");
+    // Looked at before the body is read: a stream would never end.
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        !content_type.contains("event-stream"),
+        "events/stream answered with a stream: {content_type}"
+    );
+    let answer: Value = response.json().await.expect("JSON answer");
+    assert_eq!(error(&answer)["code"], -32601, "{answer}");
+    let listed = gw.rpc(Some(ALICE), "events/list", json!({})).await;
+    let delivery = listed["result"]["events"]
+        .as_array()
+        .and_then(|events| events.iter().find(|e| e["name"] == EVENT))
+        .map(|event| event["delivery"].clone())
+        .unwrap_or_default();
+    assert_eq!(delivery, json!(["webhook", "poll"]));
+}
+
 /// T4 (EVENTS.2): an invisible event and a missing one answer the same -32023.
 #[tokio::test]
 async fn subscribe_to_an_invisible_event_is_not_found() {
