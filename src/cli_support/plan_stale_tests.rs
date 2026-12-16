@@ -128,6 +128,54 @@ fn a_file_replaced_by_invalid_utf8_is_refused_as_stale() {
     assert!(home.calls().is_empty(), "no entry made: {:?}", home.calls());
 }
 
+/// CFGW.1, every failure of the check is the one refusal: the file replaced by a directory cannot be read, and that is
+/// the named refusal too, with no store call.
+#[test]
+fn a_file_that_cannot_be_read_is_refused_as_stale() {
+    let home = Home::new(WITH_KEY);
+    let plan = plan_a(&home);
+    std::fs::remove_file(&home.config).expect("take the file away");
+    std::fs::create_dir(&home.config).expect("a directory in its place");
+    let shown = plan
+        .apply_typed(home.store(4096))
+        .expect_err("unreadable")
+        .to_string();
+    assert!(shown.contains(STALE), "the named refusal: {shown}");
+    assert!(home.calls().is_empty(), "no entry made: {:?}", home.calls());
+}
+
+/// A plan that moves no value to the store: it removes backend `a`, so it still changes the file.
+fn plan_without_store(home: &Home) -> crate::config_persistence::ConfigPlan {
+    plan_config(&home.config, CommentLoss::Rewrite, |config: &mut Config| {
+        config.backends.remove("a");
+        Ok(super::SecretPlan::none())
+    })
+    .expect("a plan")
+}
+
+/// A store that must never be opened: a plan with no value for the store never asks for one.
+fn no_store() -> Result<super::Opened, String> {
+    panic!("a plan that moves no value to the store opened the store")
+}
+
+/// CFGW.1 without a store: a stale file is refused, an unchanged one is written, and neither opens a store.
+#[test]
+fn a_plan_with_no_stored_value_is_checked_too() {
+    let home = Home::new(&marked("OLDMARK"));
+    let plan = plan_without_store(&home);
+    let outside = marked("NEWMARK");
+    outside_write(&home, outside.as_bytes());
+    let shown = plan.apply_typed(no_store).expect_err("changed").to_string();
+    assert!(shown.contains(STALE), "the named refusal: {shown}");
+    assert_eq!(home.text(), outside, "the outside edit is kept");
+
+    let home = Home::new(WITH_KEY);
+    plan_without_store(&home)
+        .apply_typed(no_store)
+        .expect("an unchanged file is written");
+    assert!(!home.text().contains("API_KEY"), "the backend is gone");
+}
+
 /// A plan whose apply fails after its entries exist: the substitution seam leaves the literal in place, and apply
 /// refuses that, so it must settle the batch by removing the entries.
 fn plan_failing_after_store(home: &Home) -> crate::config_persistence::ConfigPlan {
@@ -194,7 +242,7 @@ fn the_printed_message_names_the_entry_left() {
         .expect_err("the apply fails");
     let name = created_name(&home);
     assert!(printed.contains(&name), "the entry is named: {printed}");
-    assert!(printed.contains("Rollback incomplete"), "{printed}");
+    assert!(printed.contains("rollback incomplete"), "{printed}");
     assert!(!printed.contains(LITERAL), "no value: {printed}");
 }
 

@@ -198,6 +198,8 @@ fn parses(path: &Path, text: &str) -> Result<Config, String> {
 }
 
 /// Why an apply did not save.
+// Red stub: nothing builds `RollbackIncomplete` until the fix lands, and the release build refuses an unused variant.
+#[allow(dead_code)]
 #[derive(Debug)]
 pub(crate) enum ApplyError {
     /// Nothing was saved and every entry the apply created is gone: the message is ready to print.
