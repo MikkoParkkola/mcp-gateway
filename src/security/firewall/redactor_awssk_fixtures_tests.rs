@@ -3,6 +3,9 @@
 //! Shared pieces of the AWS secret-key rows: the frozen alias list, one value
 //! builder, one scan helper. The list is the test's own: the implementation's
 //! is asserted equal to it, as a set.
+//!
+//! Shared by tagged modules, so untagged (the part check requires it); a build
+//! of one part allows unused items through the crate-root `tp_partial` allow.
 
 use serde_json::{Value, json};
 

@@ -763,7 +763,6 @@ mod b2_tests;
 #[path = "redactor_member_tests.rs"]
 mod member_tests;
 
-#[cfg(tp4)]
 #[cfg(test)]
 #[path = "redactor_awssk_fixtures_tests.rs"]
 mod awssk_fixtures;
