@@ -183,12 +183,15 @@ fn a_non_ascii_character_in_front_of_an_alias_does_not_defeat_it() {
         &secret,
         "secretaccesskey",
     );
-    // The quotes wrap a name that starts with a non-ASCII letter.
-    assert_blocks(
-        &format!("'\u{e9}PROD_aws_secret_key'={secret}"),
-        &secret,
-        "PROD_aws_secret_key",
-    );
+    // The quotes wrap a name that starts with a non-ASCII letter, a letter
+    // with a combining mark, or a digit of another script.
+    for prefix in ["\u{e9}", "e\u{301}", "\u{661}", "\u{4e2d}_"] {
+        assert_blocks(
+            &format!("'{prefix}PROD_aws_secret_key'={secret}"),
+            &secret,
+            "PROD_aws_secret_key",
+        );
+    }
 }
 
 #[test]

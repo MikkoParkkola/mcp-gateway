@@ -64,9 +64,13 @@ fn value_span(text: &str, caps: &regex::Captures<'_>) -> Option<(usize, usize)> 
             return None;
         }
         // A closing quote needs the same quote in front of the whole name, so
-        // a prefix (`PROD_`) sits inside the quotes.
+        // a prefix (`PROD_`) sits inside the quotes. The prefix is everything
+        // back to a space or an ASCII punctuation mark other than `_`, `-` and
+        // `.`: any script, combining marks included.
         let opening = text[..name.start()]
-            .trim_end_matches(|c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            .trim_end_matches(|c: char| {
+                !(c.is_whitespace() || (c.is_ascii_punctuation() && !matches!(c, '_' | '-' | '.')))
+            })
             .chars()
             .next_back();
         if let Some(close) = caps.name("cq")
