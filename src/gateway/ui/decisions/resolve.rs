@@ -82,12 +82,19 @@ fn check_resolve(request: &ResolveRequest) -> Result<(), &'static str> {
         return Err("scope_digest must be the 64 hex characters the listing gave");
     }
     match (request.action, request.ttl_seconds, request.permanent) {
-        (ResolveAction::Accept, Some(ttl), false) if (1..=TTL_MAX_SECONDS).contains(&ttl) => Ok(()),
-        (ResolveAction::Accept, None, true) | (ResolveAction::Deny, None, false) => Ok(()),
-        (ResolveAction::Accept, ..) => {
-            Err("an accept needs ttl_seconds (1 second to 1 year) or permanent: true, not both")
-        }
+        // An accept's terms belong to what it grants: `check_grant_terms`,
+        // once the item is known to be an access request.
+        (ResolveAction::Accept, ..) | (ResolveAction::Deny, None, false) => Ok(()),
         (ResolveAction::Deny, ..) => Err("a deny takes no ttl_seconds and no permanent"),
+    }
+}
+
+/// An access request's accept: a ttl in range, or permanent, not both.
+fn check_grant_terms(request: &ResolveRequest) -> Result<(), &'static str> {
+    match (request.ttl_seconds, request.permanent) {
+        (Some(ttl), false) if (1..=TTL_MAX_SECONDS).contains(&ttl) => Ok(()),
+        (None, true) => Ok(()),
+        _ => Err("an accept needs ttl_seconds (1 second to 1 year) or permanent: true, not both"),
     }
 }
 
@@ -159,8 +166,16 @@ pub(super) async fn resolve_decision(
                 "only access requests can be resolved here yet",
             );
         }
+        Ok(Some(Lookup::Capability(item))) => {
+            return resolve_capability(&actor, &item, &request);
+        }
         Ok(Some(Lookup::Access(open))) => open,
     };
+    if request.action == ResolveAction::Accept
+        && let Err(message) = check_grant_terms(&request)
+    {
+        return resolve_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", message);
+    }
     // A later refusal reopens a denied request under the same id with a new
     // digest: a retry naming the old digest gets the old outcome, and the
     // reopened request can be denied afresh.
@@ -184,8 +199,12 @@ pub(super) async fn resolve_decision(
 /// request that changed since is answered with what it is now, and nothing
 /// is written.
 fn check_scope(open: &OpenRequest, scope_digest: &str) -> Option<Response> {
-    let current = open
-        .item
+    scope_conflict(&open.item, scope_digest)
+}
+
+/// [`check_scope`] over any listed item.
+fn scope_conflict(item: &Value, scope_digest: &str) -> Option<Response> {
+    let current = item
         .get("scope_digest")
         .and_then(Value::as_str)
         .unwrap_or_default();
@@ -195,12 +214,55 @@ fn check_scope(open: &OpenRequest, scope_digest: &str) -> Option<Response> {
             Json(json!({
                 "error": "scope_changed",
                 "message": "the request changed since it was listed; nothing was written",
-                "scope": open.item.get("scope").cloned().unwrap_or(Value::Null),
+                "scope": item.get("scope").cloned().unwrap_or(Value::Null),
                 "scope_digest": current,
             })),
         )
             .into_response()
     })
+}
+
+/// Approving a capability is not granting access: it needs the approval
+/// action, whatever action the route's row names. Refused with a 403.
+pub(super) fn capability_authorized(
+    actor: &crate::control_plane::ControlPlaneActor,
+) -> Result<(), Response> {
+    if ControlPlaneRbac::authorize(actor, ControlPlaneAction::ApproveServer).allowed {
+        return Ok(());
+    }
+    Err(resolve_error(
+        StatusCode::FORBIDDEN,
+        "forbidden",
+        "this caller may not approve capabilities",
+    ))
+}
+
+/// Resolve a capability item the lock listed. The approval action is checked
+/// first. A deny is not taken (the design says only that a reject leaves the
+/// file refused), and an accept is not available yet.
+fn resolve_capability(
+    actor: &crate::control_plane::ControlPlaneActor,
+    item: &Value,
+    request: &ResolveRequest,
+) -> Response {
+    if let Err(refused) = capability_authorized(actor) {
+        return refused;
+    }
+    if request.action == ResolveAction::Deny {
+        return resolve_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "not_resolvable",
+            "a capability is approved or left as it is; a deny is not taken here",
+        );
+    }
+    if let Some(changed) = scope_conflict(item, &request.scope_digest) {
+        return changed;
+    }
+    resolve_error(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "not_available_yet",
+        "approving a capability is not available yet",
+    )
 }
 
 /// A retry of a resolve recorded at this scope digest: a deny gets the

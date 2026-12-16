@@ -243,3 +243,24 @@ async fn a_capability_item_is_recognised_by_accept_and_not_resolvable_by_deny() 
         "{reply}"
     );
 }
+
+/// T17: approving a capability is checked as an approval: a reviewer who may
+/// read and review evidence but not approve is refused with a 403; an admin
+/// is not.
+#[test]
+fn a_capability_approval_is_authorized_as_an_approval() {
+    use crate::control_plane::{ControlPlaneActor, ControlPlaneRole};
+    let actor = |role| ControlPlaneActor {
+        actor_id: "a".to_owned(),
+        display_name: "a".to_owned(),
+        role,
+        group_ids: Vec::new(),
+    };
+    let refused =
+        super::super::resolve::capability_authorized(&actor(ControlPlaneRole::SecurityReviewer));
+    assert_eq!(
+        refused.err().map(|reply| reply.status()),
+        Some(StatusCode::FORBIDDEN)
+    );
+    assert!(super::super::resolve::capability_authorized(&actor(ControlPlaneRole::Admin)).is_ok());
+}
