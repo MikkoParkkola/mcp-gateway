@@ -37,8 +37,8 @@ pub(super) fn read_in(root: &Path, relative: &Path, bounds: &Bounds) -> Result<V
     read_located(root, relative, bounds).map(|located| located.bytes)
 }
 
-/// No link is followed here, so the trail is the path asked for and there is
-/// no file id; the step hook is never called.
+/// No link is followed here, so the trail is the path asked for; the step
+/// hook is never called.
 pub(super) fn read_located(
     root: &Path,
     relative: &Path,
@@ -67,10 +67,13 @@ pub(super) fn read_located(
         .to_str()
         .ok_or(Why::Failed(std::io::ErrorKind::InvalidData))?;
     let file = open_in(&dir, name, Relative::ReadFile).map_err(|e| failed(&e))?;
+    // Read from the open handle, so it names the file just opened; `None`
+    // where the volume reports no id.
+    let id = crate::win_acl::file_identity(&file).ok();
     let bytes = read_held(file, bounds.file_bytes)?;
     Ok(Located {
         bytes,
-        id: None,
+        id,
         trail: vec![relative.to_path_buf()],
     })
 }
