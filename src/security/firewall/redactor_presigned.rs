@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The one exemption from the AWS Access Key ID rule: the credential parameter
-//! of a SigV4 presigned URL.
+//! of a `SigV4` presigned URL.
 //!
 //! `X-Amz-Credential=<access key id>/<date>/<region>/<service>/aws4_request`
 //! names the signer; the secret key never appears in the URL, so the id alone

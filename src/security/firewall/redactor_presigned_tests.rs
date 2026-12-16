@@ -13,7 +13,7 @@ fn id(tail: &str) -> String {
     ["AK", "IA"].concat() + tail
 }
 
-/// A SigV4 signature: 64 hex digits.
+/// A `SigV4` signature: 64 hex digits.
 const SIG: &str = concat!(
     "0123456789abcdef",
     "0123456789abcdef",
@@ -45,13 +45,15 @@ fn scan(value: &Value) -> (Vec<String>, Value) {
     (found.into_iter().map(|f| f.description).collect(), once)
 }
 
-fn assert_exempt(value: Value) {
+fn assert_exempt(value: impl Into<Value>) {
+    let value = value.into();
     let (found, out) = scan(&value);
     assert!(found.is_empty(), "fired {found:?} on {value}");
     assert_eq!(out, value, "an exempt value is not rewritten");
 }
 
-fn assert_fires(value: Value) {
+fn assert_fires(value: impl Into<Value>) {
+    let value = value.into();
     let (found, out) = scan(&value);
     assert!(
         found.iter().any(|d| d.contains("AWS Access Key ID")),
@@ -249,7 +251,7 @@ fn an_encoding_level_mismatch_between_credential_and_proof_fires() {
     )));
 }
 
-/// SigV4 signatures are 64 hex digits: shorter, longer or non-hex ones do not
+/// `SigV4` signatures are 64 hex digits: shorter, longer or non-hex ones do not
 /// exempt.
 #[test]
 fn only_a_64_hex_signature_exempts() {
