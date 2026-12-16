@@ -6,7 +6,10 @@
 //! ASCII digits and the same separator again (`/`, or `%2F` in either hex
 //! case). The hex case of the same separator is NOT mixing: `%2F` paired with
 //! `%2f`, in either order, is exempt; `/` paired with either encoded form is
-//! mixed and fires. A leaf that cuts the window fires. Every row goes through
+//! mixed and fires. A leaf that cuts the window fires. Boundary rows model a
+//! LEAF boundary only: the redactor sees a whole leaf string (spans come from
+//! the regexes over the whole text, redactor_large.rs:159), so there is no
+//! chunk boundary to cut and no streaming reader to test. Every row goes through
 //! BOTH detectors and, for a finding, checks the rule, the span (the id
 //! replaced by the marker) and the resulting output. The negative controls run
 //! over both key prefixes.

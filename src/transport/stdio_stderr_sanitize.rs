@@ -338,4 +338,19 @@ mod tests {
         let long = one(&"é".repeat(1000));
         assert_eq!(long.chars().count(), 240, "capped by characters");
     }
+
+    /// A key ID inside a presigned link is exempt from the delivered-answer
+    /// firewall, but stderr masking is the raw matcher: the ID stays masked.
+    #[cfg(feature = "firewall")]
+    #[test]
+    fn a_key_id_inside_a_presigned_link_is_still_masked_on_stderr() {
+        for kind in ["AKIA", "ASIA"] {
+            let (a, b) = kind.split_at(2);
+            let id = [a, b, "ABCDEFGH12345678"].concat();
+            let line = format!("fetch failed: ?X-Amz-Credential={id}%2F20261215%2Feu-west-1");
+            let out = one(&line);
+            assert!(!out.contains(&id), "{kind}: the id was shown: {out}");
+            assert!(out.contains("[masked]"), "{kind}: no mask: {out}");
+        }
+    }
 }
