@@ -324,3 +324,110 @@ fn a_relative_link_climbing_out_is_not_read() {
     assert!(walked.files.is_empty());
     assert_eq!(walked.unread[0].why, super::Why::OutsideRoot);
 }
+
+/// A link alias to an in-root directory that cannot be opened leaves what is
+/// below it unknown: it is unlisted, and the root is not complete. Branch:
+/// the terminal directory of a resolved link, failing at the open.
+#[cfg(unix)]
+#[test]
+fn a_link_alias_to_a_directory_that_cannot_be_opened_is_unlisted() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), ".store/x.yaml");
+    std::os::unix::fs::symlink(".store", dir.path().join("alias")).unwrap();
+    let fault = super::sys::Fault::OpenDir(".store".into());
+
+    let walked = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 1);
+    assert!(!walked.coverage.complete());
+}
+
+/// A directory handle whose identity check fails cannot be told from a cycle
+/// or checked for one, and what is below it is unread: it is unlisted. Branch:
+/// the identity check at entering a directory.
+#[cfg(unix)]
+#[test]
+fn a_directory_whose_identity_check_fails_is_unlisted() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "sub/x.yaml");
+    let fault = super::sys::Fault::Identity("sub".into());
+
+    let walked = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 1);
+    assert!(walked.files.is_empty());
+}
+
+/// Preservation: a link that goes nowhere is not known to be a directory, so
+/// it is not unlisted.
+#[cfg(unix)]
+#[test]
+fn a_dangling_link_is_not_unlisted() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "top.yaml");
+    std::os::unix::fs::symlink("nowhere", dir.path().join("gone")).unwrap();
+
+    let walked = walk(dir.path(), &tight()).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0);
+    assert_eq!(walked.files.len(), 1);
+}
+
+/// Preservation: a failure on an intermediate component of a link's target is
+/// reported as that link unread, as before; it is not counted unlisted.
+#[cfg(unix)]
+#[test]
+fn a_failure_on_an_intermediate_component_stays_an_unread_link() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), ".store/inner/x.yaml");
+    std::os::unix::fs::symlink(".store/inner", dir.path().join("deep")).unwrap();
+    let fault = super::sys::Fault::OpenDir(".store".into());
+
+    let walked = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0);
+    assert!(
+        walked
+            .unread
+            .iter()
+            .any(|unread| unread.path.ends_with("deep"))
+    );
+}
+
+/// A name that is not valid UTF-16 is read in as a lone surrogate.
+#[cfg(windows)]
+fn unpaired(prefix: &str) -> std::ffi::OsString {
+    use std::os::windows::ffi::OsStringExt as _;
+    let mut units: Vec<u16> = prefix.encode_utf16().collect();
+    units.push(0xD800);
+    std::ffi::OsString::from_wide(&units)
+}
+
+/// A directory whose name is not valid UTF-16 is never traversed, so what is
+/// below it is unknown: it is unlisted.
+#[cfg(windows)]
+#[test]
+fn a_directory_named_with_an_unpaired_surrogate_is_unlisted() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "top.yaml");
+    std::fs::create_dir(dir.path().join(unpaired("d"))).unwrap();
+
+    let walked = walk(dir.path(), &tight()).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 1);
+}
+
+/// Preservation: an ordinary file with such a name is reported unread and does
+/// not fail the root.
+#[cfg(windows)]
+#[test]
+fn a_file_named_with_an_unpaired_surrogate_does_not_fail_the_root() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "top.yaml");
+    std::fs::write(dir.path().join(unpaired("f")), "x").unwrap();
+
+    let walked = walk(dir.path(), &tight()).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0);
+    assert_eq!(walked.files.len(), 1);
+}
