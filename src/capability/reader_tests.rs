@@ -341,7 +341,7 @@ fn the_first_unlisted_directory_is_kept_and_a_non_utf8_name_is_escaped() {
     assert_eq!(coverage.unlisted, 2);
     assert_eq!(
         coverage.first_unlisted_detail().as_deref(),
-        Some(r#"first in walk order: "d\xFF": Failed(PermissionDenied)"#)
+        Some(r#"first in walk order: "d\xff": Failed(PermissionDenied)"#)
     );
 }
 
@@ -358,7 +358,7 @@ fn a_name_with_an_unpaired_surrogate_is_escaped_in_the_detail() {
 
     assert_eq!(
         coverage.first_unlisted_detail().as_deref(),
-        Some(r#"first in walk order: "d\u{d800}": Failed(InvalidData)"#)
+        Some(r#"first in walk order: "d\xed\xa0\x80": Failed(InvalidData)"#)
     );
 }
 

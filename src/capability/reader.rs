@@ -163,14 +163,15 @@ impl Coverage {
     }
 
     /// The first unlisted directory as one phrase for an error line, in walk
-    /// order. The path is written escaped (`Debug`), so a name that is not
-    /// valid UTF-8 (unix) or UTF-16 (Windows) prints unambiguously, never
-    /// lossily.
+    /// order. The path is written as escaped bytes between quotes, so a name
+    /// that is not valid UTF-8 (unix) or UTF-16 (Windows) prints
+    /// unambiguously, never lossily.
     pub(crate) fn first_unlisted_detail(&self) -> Option<String> {
         let first = self.first_unlisted.as_ref()?;
+        let escaped = first.path.as_os_str().as_encoded_bytes().escape_ascii();
         Some(format!(
-            "first in walk order: {:?}: {:?}",
-            first.path, first.why
+            "first in walk order: \"{escaped}\": {:?}",
+            first.why
         ))
     }
 
