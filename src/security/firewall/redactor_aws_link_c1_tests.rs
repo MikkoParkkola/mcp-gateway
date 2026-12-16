@@ -4,13 +4,13 @@
 //! name list is frozen here, independent of the implementation; one name list
 //! drives the text rule and the JSON member classifier, so every row is
 //! generated from [`NAMES`] through both. Rule name: `AWS Secret Access Key`.
-//! (The set-equality of this list with the implementation's own list is
-//! asserted by the implementation commit, which adds the list.)
+//! (The implementation's own list is asserted equal to this one, as a set, by
+//! [`the_implementations_name_list_is_the_frozen_one`].)
 
 use serde_json::{Value, json};
 
 use super::aws_link_fixtures::{SECRET_RULE, akia, leaf_forms, link, secret40};
-use super::{REDACTED, Redactor};
+use super::{AWS_ACCESS_KEY_RULE, AWS_SECRET_RULES, CREDENTIAL_PATTERNS, REDACTED, Redactor};
 
 /// Name forms: snake-case environment and credentials-file names in both
 /// cases, the camel-case JSON names (upper and lower), hyphenated forms. The
@@ -50,8 +50,35 @@ fn text_forms(name: &str, value: &str, after: &str) -> Vec<String> {
         format!("export {name}={value}{after}"),
         format!("[default]\n{name} = {value}\n{after}"),
         format!("<{name}>{value}</{name}>{after}"),
-        format!("<{name} encoding=\"plain\">{value}</{name}>{after}"),
+        format!("<{name}>\n  {value}\n</{name}>{after}"),
     ]
+}
+
+/// The implementation's name list, the one both the text rules and the member
+/// classifier are built from, equals the frozen list as a set (names compared
+/// in lower case: the rules match any case).
+#[test]
+fn the_implementations_name_list_is_the_frozen_one() {
+    let implemented: std::collections::BTreeSet<&str> = aws_secret_names!().split('|').collect();
+    let frozen: std::collections::BTreeSet<String> =
+        NAMES.iter().map(|n| n.to_ascii_lowercase()).collect();
+    let frozen: std::collections::BTreeSet<&str> = frozen.iter().map(String::as_str).collect();
+    assert_eq!(implemented, frozen);
+}
+
+/// The rule indices the exemption and the whole-run check use name their rules.
+#[test]
+fn the_rule_indices_name_their_rules() {
+    assert_eq!(
+        CREDENTIAL_PATTERNS[AWS_ACCESS_KEY_RULE].1,
+        "AWS Access Key ID"
+    );
+    assert_eq!(CREDENTIAL_PATTERNS[AWS_SECRET_RULES.start].1, SECRET_RULE);
+    assert_eq!(
+        CREDENTIAL_PATTERNS[AWS_SECRET_RULES.end - 1].1,
+        "AWS Secret Access Key (XML element)"
+    );
+    assert_eq!(CREDENTIAL_PATTERNS.len(), AWS_SECRET_RULES.end);
 }
 
 /// The findings' descriptions and the redacted value for `value`.

@@ -51,6 +51,9 @@ pub struct Redactor {
     descriptions: Vec<&'static str>,
     /// A JSON member name the generic API-key rule names (MIK-8756).
     member_key: Regex,
+    /// A JSON member name the AWS secret-key rule names (one name list with
+    /// the text rules).
+    aws_secret_member: Regex,
     /// A whole JSON member value in the generic API-key rule's class.
     member_value: Regex,
 }
@@ -96,14 +99,46 @@ macro_rules! api_key_value {
 }
 const API_KEY_DESCRIPTION: &str = "Generic API Key in key=value";
 
+// The AWS secret access key's names, in one list: the snake-case environment
+// and credentials-file names, the camel-case JSON name (the match is
+// case-insensitive) and the hyphenated forms. The text rules and the JSON
+// member classifier are both built from it.
+macro_rules! aws_secret_names {
+    () => {
+        "aws_secret_access_key|aws-secret-access-key|secretaccesskey|secret-access-key"
+    };
+}
+/// The value of an AWS secret access key: a 40-character run.
+macro_rules! aws_secret_value {
+    () => {
+        "(?P<v>[A-Za-z0-9/+]{40})"
+    };
+}
+
+/// The index of the AWS key-ID rule in [`CREDENTIAL_PATTERNS`]: the rule a
+/// presigned link's credential parameter is exempt from at value sites
+/// ([`crate::security::aws_key_id`]). A test pins the description.
+const AWS_ACCESS_KEY_RULE: usize = 0;
+
+/// Whether a match starting at `at` starts inside a VALUE literal: a key never
+/// takes the presigned-link exemption.
+fn in_value_literal(literals: &[Literal], at: usize) -> bool {
+    let after = literals.partition_point(|lit| lit.start() <= at);
+    after
+        .checked_sub(1)
+        .is_some_and(|i| at < literals[i].end() && !literals[i].key)
+}
+
 /// (pattern, description) pairs.
 ///
-/// 13 credential patterns covering AWS keys, GitHub tokens (4 variants),
+/// 15 credential patterns covering AWS access key IDs and secret access keys
+/// (the latter by name, as text and as an XML element), GitHub tokens (4
+/// variants),
 /// Slack tokens, generic API keys, JWTs, private keys, bearer tokens,
 /// database connection strings, `OpenAI` project keys, and Ethereum private keys.
 const CREDENTIAL_PATTERNS: &[(&str, &str)] = &[
     // AWS
-    (r"(?:AKIA|ASIA)[A-Z0-9]{16}", "AWS Access Key ID"),
+    (crate::security::aws_key_id::PATTERN, "AWS Access Key ID"),
     // GitHub — personal access token
     (r"ghp_[A-Za-z0-9]{36}", "GitHub Personal Access Token"),
     // GitHub — OAuth token
@@ -148,7 +183,39 @@ const CREDENTIAL_PATTERNS: &[(&str, &str)] = &[
     (r"sk-proj-[A-Za-z0-9_-]{40,}", "OpenAI Project API Key"),
     // Ethereum private key (0x + 64 hex nibbles = 32 bytes)
     (r"0x[a-fA-F0-9]{64}", "Ethereum Private Key"),
+    // AWS secret access key by name: `name = value` (the value may be quoted).
+    // The value is a whole 40-character run: [`Redactor::secret_spans`] drops a
+    // match a further class character follows (no look-ahead in this engine).
+    (
+        concat!(
+            "(?i)(?:",
+            aws_secret_names!(),
+            r#")\s*[:=]\s*["']?"#,
+            aws_secret_value!()
+        ),
+        AWS_SECRET_DESCRIPTION,
+    ),
+    // AWS secret access key as an XML element: the name opens and closes it.
+    (
+        concat!(
+            "(?i)<(?:",
+            aws_secret_names!(),
+            r")>\s*",
+            aws_secret_value!(),
+            r"\s*</(?:",
+            aws_secret_names!(),
+            ")>"
+        ),
+        AWS_SECRET_ELEMENT_DESCRIPTION,
+    ),
 ];
+
+/// The AWS secret-key rules' descriptions: the text rule and the XML rule.
+const AWS_SECRET_DESCRIPTION: &str = "AWS Secret Access Key";
+const AWS_SECRET_ELEMENT_DESCRIPTION: &str = "AWS Secret Access Key (XML element)";
+/// The indices of the AWS secret-key rules in [`CREDENTIAL_PATTERNS`], the
+/// last two rows: their matches are checked for a whole 40-character run.
+const AWS_SECRET_RULES: std::ops::Range<usize> = 13..15;
 
 impl Redactor {
     /// Create a new redactor, compiling all credential patterns.
@@ -169,6 +236,9 @@ impl Redactor {
             // invariant: a constant pattern, compiled once at construction.
             member_key: Regex::new(concat!("(?i)(?:^|[_-])(?:", api_key_names!(), ")$"))
                 .expect("member key pattern must compile"),
+            // invariant: a constant pattern, compiled once at construction.
+            aws_secret_member: Regex::new(concat!("(?i)^(?:", aws_secret_names!(), ")$"))
+                .expect("aws secret member pattern must compile"),
             // invariant: a constant pattern, compiled once at construction.
             member_value: Regex::new(concat!("^", api_key_value!(), "$"))
                 .expect("member value pattern must compile"),
@@ -261,8 +331,11 @@ impl Redactor {
         }
     }
 
-    /// The merged byte spans of `text` the credential patterns match: what
-    /// [`Self::scan_and_redact`] would replace in it.
+    /// The merged byte spans of `text` the credential patterns match. This is
+    /// the raw matcher: no exemption applies (a presigned link's key ID is
+    /// masked here), and a secret-key match is not held to a whole 40-character
+    /// run, so a text that is not a delivered value (logs, stderr) is masked at
+    /// least as widely as [`Self::scan_and_redact`] redacts it.
     pub(crate) fn credential_spans(&self, text: &str) -> Vec<(usize, usize)> {
         let mut spans: Vec<(usize, usize)> = (self.set.matches(text).into_iter())
             .flat_map(|idx| overlapping_spans(&self.regexes[idx], text))
@@ -275,21 +348,68 @@ impl Redactor {
     /// matched span replaced, or `None` when nothing matched. Surrounding text
     /// is preserved ("token: <secret> rest" -> "token: [REDACTED:credential] rest").
     fn redact_text(&self, text: &str, site: Site, findings: &mut Vec<Finding>) -> Option<String> {
-        let matched: Vec<usize> = self.set.matches(text).into_iter().collect();
-        if matched.is_empty() {
+        // Each pattern's spans are found once and reused for the emptiness
+        // check, the findings and the replacement; a pattern whose every match
+        // is exempt counts as no match (values only; a key is never exempt).
+        let value = matches!(site, Site::Value);
+        let found: Vec<(usize, Vec<(usize, usize)>)> = (self.set.matches(text).into_iter())
+            .map(|idx| (idx, self.spans_of(idx, text, &|_| value)))
+            .filter(|(_, spans)| !spans.is_empty())
+            .collect();
+        if found.is_empty() {
             return None;
         }
         // Every span is found in the original text and overlapping spans are
         // replaced once: replacing one pattern's match first can break another
         // match and leave its characters behind (#2145).
-        let mut spans: Vec<(usize, usize)> = matched
-            .iter()
-            .flat_map(|&idx| overlapping_spans(&self.regexes[idx], text))
-            .collect();
+        let matched: Vec<usize> = found.iter().map(|(idx, _)| *idx).collect();
+        let mut spans: Vec<(usize, usize)> = found.into_iter().flat_map(|(_, s)| s).collect();
         spans.sort_unstable();
         let redacted = replace_spans(text, &merge_spans(spans));
         self.record_findings(&matched, &redacted, site, findings);
         Some(redacted)
+    }
+
+    /// Every match of pattern `idx` in `text`, less a presigned link's
+    /// credential parameter where `in_value` accepts the match's start; an AWS
+    /// secret-key rule keeps only a match whose value is a whole 40-character run.
+    fn spans_of(
+        &self,
+        idx: usize,
+        text: &str,
+        in_value: &dyn Fn(usize) -> bool,
+    ) -> Vec<(usize, usize)> {
+        if AWS_SECRET_RULES.contains(&idx) {
+            return self.secret_spans(idx, text);
+        }
+        let mut spans = overlapping_spans(&self.regexes[idx], text);
+        if idx == AWS_ACCESS_KEY_RULE {
+            spans.retain(|&(start, end)| {
+                !(in_value(start)
+                    && crate::security::aws_key_id::is_link_credential(text, start, end))
+            });
+        }
+        spans
+    }
+
+    /// The value spans of the AWS secret-key rule `idx` whose 40-character
+    /// value is a whole run (the label and delimiters stay as sent): the byte
+    /// after it is not one of the value's own characters (this engine has no
+    /// look-ahead), so a 41-character run is no match. A value preceded by one
+    /// more class character is a longer run too, and the rule's `\s*[:=]\s*`
+    /// before it already separates it.
+    fn secret_spans(&self, idx: usize, text: &str) -> Vec<(usize, usize)> {
+        let in_run = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'+');
+        self.regexes[idx]
+            .captures_iter(text)
+            .filter_map(|cap| {
+                let value = cap.name("v")?;
+                text.as_bytes()
+                    .get(value.end())
+                    .is_none_or(|b| !in_run(b))
+                    .then_some((value.start(), value.end()))
+            })
+            .collect()
     }
 
     /// `text` redacted inside the string literals a credential span covers,
@@ -330,7 +450,12 @@ impl Redactor {
     ) -> JsonText {
         let literals = json_literal::string_literals(text);
         let found_by: Vec<(usize, Vec<(usize, usize)>)> = (self.set.matches(text).iter())
-            .map(|idx| (idx, overlapping_spans(&self.regexes[idx], text)))
+            .map(|idx| {
+                (
+                    idx,
+                    self.spans_of(idx, text, &|at| in_value_literal(&literals, at)),
+                )
+            })
             .collect();
         // A value literal whose decoded text is exempt keeps every byte, and a
         // pattern counts only where it still redacts something (MIK-8756).
@@ -512,6 +637,11 @@ impl Redactor {
     /// family (MIK-8757) counts when its value passes that family's own rule.
     /// A key the generic rule names keeps that rule's value class unchanged.
     fn credential_member(&self, key: &str, value: &str) -> Option<Family> {
+        // The AWS secret key's own names take their own family for a 40-character
+        // value; any other value under such a name falls to the generic rule below.
+        if self.aws_secret_member.is_match(key) && credential_names::is_aws_secret_value(value) {
+            return Some(Family::AwsSecret);
+        }
         if self.member_key.is_match(key) {
             return self.member_value.is_match(value).then_some(Family::Generic);
         }

@@ -307,6 +307,14 @@ fn secrets() -> Vec<(&'static str, String)> {
             format!("sk-proj-{}", "p".repeat(40)),
         ),
         ("Ethereum Private Key", format!("0x{}", "e".repeat(64))),
+        (
+            "AWS Secret Access Key",
+            format!("AWS_SECRET_ACCESS_KEY=Qw7{}", "a".repeat(37)),
+        ),
+        (
+            "AWS Secret Access Key (XML element)",
+            format!("<SecretAccessKey>Qw7{}</SecretAccessKey>", "a".repeat(37)),
+        ),
     ]
 }
 

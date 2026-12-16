@@ -156,7 +156,7 @@ impl Redactor {
         if !opens || json_valid::walkable(text) != Some(true) {
             return JsonText::NotJson;
         }
-        let spans = self.credential_spans(text);
+        let (spans, matched) = self.large_spans(text);
         let Some(plan) = self.walk(text, &spans, Members::Classify, exempt, &mut |_, _| {}) else {
             // A key to rename, an exempt value crossed, or a span starting
             // outside a literal: the walk under the cap does all three. Its
@@ -190,7 +190,6 @@ impl Redactor {
         }
         out.push(&text[cursor..]);
         let out = out.out;
-        let matched: Vec<usize> = self.set.matches(text).into_iter().collect();
         self.record_findings(&matched, &out, Site::Value, findings);
         findings.extend(
             (plan.members.iter())
@@ -198,6 +197,54 @@ impl Redactor {
                 .map(|member| Self::member_finding(member.family)),
         );
         JsonText::Redacted(out)
+    }
+
+    /// [`Redactor::credential_spans`] for a leaf over the cap, plus the
+    /// patterns that still match: the raw spans, less a presigned link's key
+    /// ID unless it starts in a key literal (a key keeps today's redaction).
+    /// Each pattern's spans are found once and reused for the walk and the
+    /// findings. The literals are read (one forward pass) only when such a
+    /// link exists.
+    fn large_spans(&self, text: &str) -> (Vec<(usize, usize)>, Vec<usize>) {
+        let mut matched = Vec::new();
+        let mut spans = Vec::new();
+        for idx in self.set.matches(text) {
+            let mut found = if super::AWS_SECRET_RULES.contains(&idx) {
+                self.secret_spans(idx, text)
+            } else {
+                super::overlapping_spans(&self.regexes[idx], text)
+            };
+            if idx == super::AWS_ACCESS_KEY_RULE {
+                let (links, kept): (Vec<_>, Vec<_>) =
+                    found.into_iter().partition(|&(start, end)| {
+                        crate::security::aws_key_id::is_link_credential(text, start, end)
+                    });
+                found = kept;
+                // `links` is in start order, as the literals are.
+                let mut links = links.into_iter().peekable();
+                if links.peek().is_some() {
+                    for lit in json_literal::literals(text) {
+                        while let Some(&(start, end)) = links.peek() {
+                            if start >= lit.end() {
+                                break;
+                            }
+                            if lit.key || start < lit.start() {
+                                found.push((start, end));
+                            }
+                            links.next();
+                        }
+                    }
+                    // Past the last literal: not in a value, so kept.
+                    found.extend(links);
+                }
+            }
+            if !found.is_empty() {
+                matched.push(idx);
+                spans.extend(found);
+            }
+        }
+        spans.sort_unstable();
+        (super::merge_spans(spans), matched)
     }
 
     /// One pass over `text`'s literals, handing every merged range to `emit`

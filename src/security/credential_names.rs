@@ -10,6 +10,8 @@
 pub(crate) enum Family {
     /// The generic API-key rule's own names (MIK-8756).
     Generic,
+    /// The AWS secret access key's names, a 40-character value.
+    AwsSecret,
     PrivateKey,
     Authorization,
     Secret,
@@ -23,6 +25,7 @@ impl Family {
     pub(super) fn description(self) -> &'static str {
         match self {
             Self::Generic => "Generic API Key in key=value (object member)",
+            Self::AwsSecret => "AWS Secret Access Key (object member)",
             Self::PrivateKey => "Private Key (object member)",
             Self::Authorization => "Authorization header (object member)",
             Self::Secret => "Client or shared secret (object member)",
@@ -197,6 +200,16 @@ fn token_class(v: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "._~+/=!%:-_".contains(c))
 }
 
+/// Whether `value` is an AWS secret access key's shape: a 40-character run of
+/// `[A-Za-z0-9/+]`, surrounding whitespace aside.
+#[cfg(feature = "firewall")]
+pub(super) fn is_aws_secret_value(value: &str) -> bool {
+    let v = value.trim();
+    v.len() == 40
+        && v.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'+'))
+}
+
 /// Whether `value`, already known to sit under a key of `family`, is a
 /// credential of that family. `marker` is the redaction marker, never one.
 #[cfg(feature = "firewall")]
@@ -212,6 +225,7 @@ pub(super) fn value_matches(family: Family, value: &str, marker: &str) -> bool {
                     .all(|c| c.is_ascii_alphanumeric() || "+/=_-".contains(c))
         }
         Family::PrivateKey => v.chars().count() >= 32,
+        Family::AwsSecret => is_aws_secret_value(v),
         Family::Authorization => {
             let scheme = v.split_once(char::is_whitespace).filter(|(s, rest)| {
                 ["basic", "bearer", "token", "negotiate", "apikey"]
