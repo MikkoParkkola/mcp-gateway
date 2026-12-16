@@ -46,9 +46,8 @@ failsafe:
     max_backoff: 10s
     multiplier: 2.0
   rate_limit:
-    enabled: true
-    requests_per_second: 100
-    burst_size: 50
+    requests_per_second: 0
+    burst_size: 0
   health_check:
     enabled: true
     interval: 10s
@@ -380,9 +379,8 @@ failsafe:
     max_backoff: 10s
     multiplier: 2.0
   rate_limit:
-    enabled: true
-    requests_per_second: 100
-    burst_size: 50
+    requests_per_second: 0
+    burst_size: 0
   health_check:
     enabled: true
     interval: 10s

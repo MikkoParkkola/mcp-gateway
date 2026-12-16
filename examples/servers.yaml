@@ -11,8 +11,6 @@ meta_mcp:
   enabled: true
 
 failsafe:
-  rate_limit:
-    enabled: true
   health_check:
     enabled: true
 

@@ -17,9 +17,6 @@ const DEFAULT_RETRY_INITIAL_BACKOFF_MS: u64 = 100;
 const DEFAULT_RETRY_MAX_BACKOFF_SECS: u64 = 10;
 const DEFAULT_RETRY_MULTIPLIER: f64 = 2.0;
 
-const DEFAULT_RATE_LIMIT_RPS: u32 = 100;
-const DEFAULT_RATE_LIMIT_BURST: u32 = 50;
-
 // Deliberately NOT equal to `DEFAULT_CIRCUIT_BREAKER_RESET_TIMEOUT_SECS` (30s).
 // When the health interval and the breaker's half-open timer are phase-locked,
 // a probe can re-trip the breaker on the same beat it would have half-opened,
@@ -104,26 +101,16 @@ impl Default for RetryConfig {
     }
 }
 
-/// Rate limiting configuration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Rate limiting configuration. A limit applies exactly when the operator
+/// sets one: `requests_per_second` above zero is the switch, so an
+/// unset or `0` rate means no limit for that backend.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct RateLimitConfig {
-    /// Enable rate limiting.
-    pub enabled: bool,
-    /// Requests per second per backend.
+    /// Requests per second per backend; `0` (the default) means no limit.
     pub requests_per_second: u32,
-    /// Burst size.
+    /// Burst size; `0` (the default) means one second of the rate.
     pub burst_size: u32,
-}
-
-impl Default for RateLimitConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            requests_per_second: DEFAULT_RATE_LIMIT_RPS,
-            burst_size: DEFAULT_RATE_LIMIT_BURST,
-        }
-    }
 }
 
 /// Health check configuration.
