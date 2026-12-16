@@ -128,16 +128,6 @@ impl ProviderOutcome {
 }
 
 impl PersonalAccountStore {
-    /// [`Self::revoke_capturing_for`] for an account whose provider revokes per
-    /// token, as the store suites call it.
-    #[cfg(test)]
-    pub(crate) fn revoke_capturing(
-        &self,
-        account: &AccountKey,
-    ) -> Result<Option<RevocationMaterial>, AccountError> {
-        self.revoke_capturing_for(account, ProviderFamily::Other)
-    }
-
     /// Tombstone the account and return the provider tokens it still held.
     ///
     /// ONE authority acquisition covers the read, the decision and the
@@ -146,7 +136,7 @@ impl PersonalAccountStore {
     /// token material, the tokens are wiped and the returned material says the
     /// provider is not to be asked, because Google would end that other
     /// connection's grant too.
-    pub(crate) fn revoke_capturing_for(
+    pub(crate) fn revoke_capturing(
         &self,
         account: &AccountKey,
         family: ProviderFamily,
@@ -267,7 +257,7 @@ where
         account: &AccountKey,
         family: ProviderFamily,
     ) -> Result<Option<RevocationMaterial>, CustodyError> {
-        CustodyHandle::invalidate_for(self, account, family).await
+        CustodyHandle::invalidate(self, account, family).await
     }
 
     async fn turn(

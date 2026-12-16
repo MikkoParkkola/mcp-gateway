@@ -213,7 +213,10 @@ impl DirectAccountGateway {
     pub(crate) async fn revoke_operator_grant_for_test(&self) {
         self.custody
             .handle
-            .invalidate(&operator_key())
+            .invalidate(
+                &operator_key(),
+                crate::personal_accounts::ProviderFamily::Other,
+            )
             .await
             .expect("the seeded grant must revoke through real custody");
     }
@@ -228,7 +231,10 @@ impl DirectAccountGateway {
         };
         self.custody
             .handle
-            .invalidate(&operator_key_for(id))
+            .invalidate(
+                &operator_key_for(id),
+                crate::personal_accounts::ProviderFamily::Other,
+            )
             .await
             .expect("the seeded grant must revoke through real custody");
     }
@@ -328,7 +334,10 @@ impl DirectAccountGateway {
     pub(crate) async fn revoke_operator_grant(&self) {
         self.custody
             .handle
-            .invalidate(&operator_key())
+            .invalidate(
+                &operator_key(),
+                crate::personal_accounts::ProviderFamily::Other,
+            )
             .await
             .expect("the seeded grant must revoke through real custody");
     }
@@ -662,7 +671,10 @@ impl CapabilityAccount {
     pub(crate) async fn revoke(&self) {
         self.custody
             .handle
-            .invalidate(&account_key("alice", WORK))
+            .invalidate(
+                &account_key("alice", WORK),
+                crate::personal_accounts::ProviderFamily::Other,
+            )
             .await
             .expect("the seeded grant revokes");
     }

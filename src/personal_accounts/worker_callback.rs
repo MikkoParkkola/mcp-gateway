@@ -638,7 +638,7 @@ where
                     record: &record,
                     family,
                 };
-                store.commit_journey_grant(now, &limits, &committing, &id)
+                store.commit_journey_grant_if(now, &limits, &committing, &id)
             })
             .await;
         match committed {

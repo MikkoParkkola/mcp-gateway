@@ -3,8 +3,8 @@
 //! Slice 5c store rows: the admit/consume split across a restart and the
 //! journey grant commit under one acquisition (design §5.2, §6.2 step 11, §6.3).
 
-use super::super::super::{AccountKey, GrantRecord, PersonalAccountStore};
-use super::grant::JourneyCommit;
+use super::super::super::{AccountKey, GrantRecord, PersonalAccountStore, ProviderFamily};
+use super::grant::{JourneyCommit, JourneyGrant};
 use super::tests::{
     K1, T0, create, fresh, limits, on_disk, owner, refused, reload, request, sealed_grant, start,
 };
@@ -27,6 +27,25 @@ fn grant(generation: &str) -> GrantRecord {
         generation: generation.into(),
         ..sealed_grant()
     }
+}
+
+/// The journey grant commit for an account whose provider revokes per token.
+fn commit_if(
+    store: &PersonalAccountStore,
+    now: impl Fn() -> Option<u64>,
+    limits: &super::JourneyLimits,
+    account: &AccountKey,
+    expected: &ConsentExpectation,
+    record: &GrantRecord,
+    journey_id: &str,
+) -> Result<JourneyCommit, super::JourneyError> {
+    let committing = JourneyGrant {
+        account,
+        expected,
+        record,
+        family: ProviderFamily::Other,
+    };
+    store.commit_journey_grant_if(now, limits, &committing, journey_id)
 }
 
 /// Created, started, admitted and consumed: the state the exchange runs in.
@@ -90,7 +109,8 @@ fn a_consumed_journey_commits_its_grant_and_ends_connected_without_its_owner() {
     let limits = limits();
     let journey = consumed(&store, T0);
     // WHEN
-    let outcome = store.commit_journey_grant_if(
+    let outcome = commit_if(
+        &store,
         || Some(T0 + 2),
         &limits,
         &alice(),
@@ -121,7 +141,8 @@ fn t_c05b_a_stale_journey_is_fenced_by_a_newer_generation_and_does_not_overwrite
         .commit_grant_if_unchanged(&alice(), &ConsentExpectation::Absent, &newer, None)
         .unwrap();
     // WHEN: the older journey's callback commits.
-    let outcome = store.commit_journey_grant_if(
+    let outcome = commit_if(
+        &store,
         || Some(T0 + 2),
         &limits,
         &alice(),
@@ -159,7 +180,8 @@ fn a_journey_fenced_by_a_disconnect_reports_the_disconnect() {
         .unwrap();
     store.revoke(&alice()).unwrap();
     // WHEN: the journey's callback commits.
-    let outcome = store.commit_journey_grant_if(
+    let outcome = commit_if(
+        &store,
         || Some(T0 + 2),
         &limits,
         &alice(),
@@ -184,7 +206,8 @@ fn a_journey_swept_or_owned_by_another_is_gone_and_commits_nothing() {
     let expected = ConsentExpectation::Absent;
     let record = grant(&"11".repeat(16));
     // WHEN
-    let stranger = store.commit_journey_grant_if(
+    let stranger = commit_if(
+        &store,
         || Some(T0 + 2),
         &limits,
         &mallory,
@@ -192,7 +215,8 @@ fn a_journey_swept_or_owned_by_another_is_gone_and_commits_nothing() {
         &record,
         &swept.journey_id,
     );
-    let expired = store.commit_journey_grant_if(
+    let expired = commit_if(
+        &store,
         || Some(late),
         &limits,
         &alice(),
@@ -218,7 +242,8 @@ fn t_r2_1_a_journeys_write_failure_after_the_grant_poisons_only_the_journey_slot
     let journey = consumed(&store, T0);
     let fault = arm(Boundary::JourneysParentSync);
     // WHEN
-    let outcome = store.commit_journey_grant_if(
+    let outcome = commit_if(
+        &store,
         || Some(T0 + 2),
         &limits,
         &alice(),
@@ -269,7 +294,15 @@ fn commit_at(
     at: u64,
 ) -> Result<JourneyCommit, super::JourneyError> {
     let (id, expected) = journey;
-    store.commit_journey_grant_if(|| Some(at), &limits(), &alice(), expected, record, id)
+    commit_if(
+        &store,
+        || Some(at),
+        &limits(),
+        &alice(),
+        expected,
+        record,
+        id,
+    )
 }
 
 /// A reconnect whose live grant the store cannot read is a storage failure,
@@ -346,7 +379,8 @@ fn a_commit_whose_clock_fails_before_publishing_publishes_nothing() {
         (reads.get() == 1).then_some(T0 + 2)
     };
     // WHEN
-    let outcome = store.commit_journey_grant_if(
+    let outcome = commit_if(
+        &store,
         clock,
         &limits,
         &alice(),

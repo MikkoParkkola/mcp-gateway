@@ -23,7 +23,7 @@ fn google_revoke_is_withheld_while_another_entry_holds_tokens() {
     store.commit_grant(&account("bob"), &grant()).unwrap();
     // WHEN
     let material = store
-        .revoke_capturing_for(&account("alice"), ProviderFamily::Google)
+        .revoke_capturing(&account("alice"), ProviderFamily::Google)
         .unwrap()
         .expect("a disconnect that holds a grant says what it did");
     // THEN: the tokens are gone and the provider is not asked
@@ -39,7 +39,7 @@ fn google_revoke_of_the_only_holder_sends_both_tokens() {
     store.commit_grant(&account("alice"), &grant()).unwrap();
     // WHEN
     let material = store
-        .revoke_capturing_for(&account("alice"), ProviderFamily::Google)
+        .revoke_capturing(&account("alice"), ProviderFamily::Google)
         .unwrap()
         .expect("tokens held");
     // THEN
@@ -58,7 +58,7 @@ fn an_entry_that_says_it_is_not_google_does_not_hold_a_revoke_back() {
         .unwrap();
     // WHEN
     let material = store
-        .revoke_capturing_for(&account("alice"), ProviderFamily::Google)
+        .revoke_capturing(&account("alice"), ProviderFamily::Google)
         .unwrap()
         .expect("tokens held");
     // THEN
@@ -78,7 +78,7 @@ fn a_google_commit_clears_a_stale_not_google_mark() {
         .unwrap();
     // WHEN
     let material = store
-        .revoke_capturing_for(&account("alice"), ProviderFamily::Google)
+        .revoke_capturing(&account("alice"), ProviderFamily::Google)
         .unwrap()
         .expect("a disconnect that holds a grant says what it did");
     // THEN: Bob counts again
@@ -102,7 +102,7 @@ fn a_refresh_keeps_the_entry_family() {
         .unwrap();
     // WHEN
     let material = store
-        .revoke_capturing_for(&account("alice"), ProviderFamily::Google)
+        .revoke_capturing(&account("alice"), ProviderFamily::Google)
         .unwrap()
         .expect("tokens held");
     // THEN: the rotation did not turn Bob into a Google holder
@@ -115,10 +115,12 @@ fn a_disconnected_sibling_holds_nothing() {
     let (_root, _settings, store) = empty_store(16);
     store.commit_grant(&account("alice"), &grant()).unwrap();
     store.commit_grant(&account("bob"), &grant()).unwrap();
-    store.revoke_capturing(&account("bob")).unwrap();
+    store
+        .revoke_capturing(&account("bob"), ProviderFamily::Other)
+        .unwrap();
     // WHEN
     let material = store
-        .revoke_capturing_for(&account("alice"), ProviderFamily::Google)
+        .revoke_capturing(&account("alice"), ProviderFamily::Google)
         .unwrap()
         .expect("tokens held");
     // THEN
@@ -137,7 +139,7 @@ fn a_sibling_waiting_for_reconnect_still_holds() {
         .unwrap();
     // WHEN
     let material = store
-        .revoke_capturing_for(&account("alice"), ProviderFamily::Google)
+        .revoke_capturing(&account("alice"), ProviderFamily::Google)
         .unwrap()
         .expect("a disconnect that holds a grant says what it did");
     // THEN
@@ -151,11 +153,11 @@ fn repeating_a_disconnect_is_not_reported_as_withheld() {
     store.commit_grant(&account("alice"), &grant()).unwrap();
     store.commit_grant(&account("bob"), &grant()).unwrap();
     store
-        .revoke_capturing_for(&account("alice"), ProviderFamily::Google)
+        .revoke_capturing(&account("alice"), ProviderFamily::Google)
         .unwrap();
     // WHEN
     let again = store
-        .revoke_capturing_for(&account("alice"), ProviderFamily::Google)
+        .revoke_capturing(&account("alice"), ProviderFamily::Google)
         .unwrap();
     // THEN: nothing was held, so nothing was withheld
     assert!(again.is_none());
@@ -169,7 +171,7 @@ fn a_non_google_revoke_ignores_every_other_entry() {
     store.commit_grant(&account("bob"), &grant()).unwrap();
     // WHEN
     let material = store
-        .revoke_capturing_for(&account("alice"), ProviderFamily::Other)
+        .revoke_capturing(&account("alice"), ProviderFamily::Other)
         .unwrap()
         .expect("tokens held");
     // THEN

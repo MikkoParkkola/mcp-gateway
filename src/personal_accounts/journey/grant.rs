@@ -187,7 +187,7 @@ impl PersonalAccountStore {
     /// the journey's `owner_digest`. `now` is read under the store lock, and
     /// again right before the grant is published, so a commit that waited
     /// past the journey's deadline publishes nothing.
-    pub(crate) fn commit_journey_grant(
+    pub(crate) fn commit_journey_grant_if(
         &self,
         now: impl Fn() -> Option<u64>,
         limits: &JourneyLimits,
@@ -219,26 +219,5 @@ impl PersonalAccountStore {
             }
             (Err(error), _) => Err(error),
         }
-    }
-
-    /// [`Self::commit_journey_grant`] for a non-Google account, as the store
-    /// suites call it.
-    #[cfg(test)]
-    pub(crate) fn commit_journey_grant_if(
-        &self,
-        now: impl Fn() -> Option<u64>,
-        limits: &JourneyLimits,
-        account: &AccountKey,
-        expected: &ConsentExpectation,
-        record: &GrantRecord,
-        journey_id: &str,
-    ) -> Result<JourneyCommit, JourneyError> {
-        let committing = JourneyGrant {
-            account,
-            expected,
-            record,
-            family: ProviderFamily::Other,
-        };
-        self.commit_journey_grant(now, limits, &committing, journey_id)
     }
 }

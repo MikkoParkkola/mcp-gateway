@@ -413,7 +413,8 @@ impl PersonalAccountStore {
     /// the material dropped, kept for the store-level suites.
     #[cfg(test)]
     pub(crate) fn revoke(&self, account: &AccountKey) -> Result<(), AccountError> {
-        self.revoke_capturing(account).map(drop)
+        self.revoke_capturing(account, ProviderFamily::Other)
+            .map(drop)
     }
 
     /// Fence the grant a provider rejected, and only while it is still the

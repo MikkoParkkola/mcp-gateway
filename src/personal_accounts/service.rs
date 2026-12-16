@@ -423,25 +423,16 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
         Ok(credentials)
     }
 
-    /// [`Self::invalidate_for`] for a provider that revokes per token.
-    #[cfg(test)]
-    pub(crate) fn invalidate(
-        &self,
-        account: &AccountKey,
-    ) -> Result<Option<RevocationMaterial>, AccountServiceError> {
-        self.invalidate_for(account, ProviderFamily::Other)
-    }
-
     /// Durably revoke, then bar new leases and release eligibility. Returns
     /// the provider tokens the grant still held, for the caller to revoke; the
     /// material says so when `family` shows another connection shares the
     /// provider's grant and the provider must not be asked.
-    pub(crate) fn invalidate_for(
+    pub(crate) fn invalidate(
         &self,
         account: &AccountKey,
         family: ProviderFamily,
     ) -> Result<Option<RevocationMaterial>, AccountServiceError> {
-        Ok(self.store.revoke_capturing_for(account, family)?)
+        Ok(self.store.revoke_capturing(account, family)?)
     }
 
     /// The refresh provider, for the revoke route's RFC 7009 calls.

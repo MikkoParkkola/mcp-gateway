@@ -324,22 +324,13 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
         self.offload(move |service| service.release(&lease)).await
     }
 
-    /// [`Self::invalidate_for`] for a provider that revokes per token.
-    #[cfg(test)]
     pub(crate) async fn invalidate(
-        &self,
-        account: &AccountKey,
-    ) -> Result<Option<RevocationMaterial>, CustodyError> {
-        self.invalidate_for(account, ProviderFamily::Other).await
-    }
-
-    pub(crate) async fn invalidate_for(
         &self,
         account: &AccountKey,
         family: ProviderFamily,
     ) -> Result<Option<RevocationMaterial>, CustodyError> {
         let account = account.clone();
-        self.offload(move |service| service.invalidate_for(&account, family))
+        self.offload(move |service| service.invalidate(&account, family))
             .await
     }
 
