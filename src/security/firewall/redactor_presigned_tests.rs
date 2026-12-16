@@ -330,10 +330,17 @@ fn the_scope_must_end_the_credential_value() {
             "https://h/a?{tail}&X-Amz-Credential={bare}{SCOPE}{extra}"
         )));
     }
-    // The credential last in the URL, then `%26` or `&` or the value's end.
-    for end in ["", "&X-Amz-Date=20261215T000000Z", "%26X-Amz-Date%3D1"] {
+    // The credential last in the URL, or followed by the next parameter at the
+    // URL's own encoding level (`&` plain, `%26` encoded).
+    for end in ["", "&X-Amz-Date=20261215T000000Z"] {
         assert_exempt(json!(format!(
             "https://h/a?{tail}&X-Amz-Credential={bare}{SCOPE}{end}"
+        )));
+    }
+    for end in ["", "%26X-Amz-Date%3D1"] {
+        assert_exempt(json!(format!(
+            "https://h/a%3FX-Amz-Algorithm%3DAWS4-HMAC-SHA256%26X-Amz-Signature%3D{SIG}\
+             %26X-Amz-Credential%3D{bare}{SCOPE}{end}"
         )));
     }
 }
