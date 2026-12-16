@@ -25,6 +25,21 @@ pub(crate) struct RemoteArgs {
     pub(crate) tls: DashboardLinkTls,
 }
 
+/// The gateway destination of a command that only reads local files: parsed
+/// so that a set `MCP_GATEWAY_URL` (or a typed `--gateway`) is refused instead
+/// of ignored, and hidden because the command never uses it.
+#[derive(clap::Args, Debug, Clone, Default)]
+pub(crate) struct HiddenRemoteArgs {
+    /// The gateway the command would otherwise be sent to.
+    #[arg(
+        long = "gateway",
+        env = "MCP_GATEWAY_URL",
+        value_name = "URL",
+        hide = true
+    )]
+    pub(crate) gateway: Option<String>,
+}
+
 /// A field `backends update` can clear (send as `null`).
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UnsetField {
@@ -197,6 +212,9 @@ pub(crate) enum CapRemoteCommand {
         remote: RemoteArgs,
     },
     /// Create a capability from YAML
+    ///
+    /// The YAML is sent as written; this is not a secret import. Name
+    /// credentials by reference (for example `env:API_TOKEN`), not by value.
     #[command(
         after_help = "Examples:\n  mcp-gateway cap remote create weather --file weather.yaml\n"
     )]
@@ -211,6 +229,9 @@ pub(crate) enum CapRemoteCommand {
         remote: RemoteArgs,
     },
     /// Replace a capability's YAML, against the revision `cap remote show` printed
+    ///
+    /// The YAML is sent as written; this is not a secret import. Name
+    /// credentials by reference (for example `env:API_TOKEN`), not by value.
     #[command(
         after_help = "Examples:\n  mcp-gateway cap remote update weather --file weather.yaml --if-match REVISION\n"
     )]

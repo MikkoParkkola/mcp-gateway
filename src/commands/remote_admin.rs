@@ -118,8 +118,34 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
         Command::Cap(import @ CapCommand::Import { .. }) => {
             super::remote_import::import_route(import)
         }
+        Command::Cap(local @ (CapCommand::List { .. } | CapCommand::Validate { .. })) => {
+            local_cap_route(local)
+        }
         _ => Route::Local,
     }
+}
+
+/// `cap list` and `cap validate` read local files: a gateway destination (the
+/// flag, or `MCP_GATEWAY_URL` set in the environment) is refused before any
+/// read, since ignoring it would answer about the wrong machine.
+fn local_cap_route(cmd: &CapCommand) -> Route<'_> {
+    let (leaf, remote_form, remote, local) = match cmd {
+        CapCommand::List { remote, local, .. } => ("cap list", "cap remote list", remote, local),
+        CapCommand::Validate { remote, local, .. } => {
+            ("cap validate", "cap remote validate", remote, local)
+        }
+        _ => return Route::Local,
+    };
+    if *local || remote.gateway.is_none() {
+        return Route::Local;
+    }
+    Route::Refused(
+        leaf,
+        format!(
+            "{leaf} reads local files, but a gateway is set (--gateway or MCP_GATEWAY_URL); \
+             pass --local to use local files, or run `{remote_form}` for the gateway's"
+        ),
+    )
 }
 
 /// `cap remote`: always the gateway, the UI's capability requests (design

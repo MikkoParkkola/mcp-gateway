@@ -38,6 +38,11 @@ pub(crate) enum CapCommand {
         /// Warnings also stay on stderr.
         #[arg(long)]
         json: bool,
+        #[command(flatten)]
+        remote: super::remote_admin::HiddenRemoteArgs,
+        /// Read local files even when `MCP_GATEWAY_URL` is set.
+        #[arg(long, hide = true)]
+        local: bool,
     },
 
     /// Pin a capability YAML with its SHA-256 hash
@@ -68,6 +73,11 @@ pub(crate) enum CapCommand {
         /// Print one JSON document on stdout
         #[arg(long)]
         json: bool,
+        #[command(flatten)]
+        remote: super::remote_admin::HiddenRemoteArgs,
+        /// Read local files even when `MCP_GATEWAY_URL` is set.
+        #[arg(long, hide = true)]
+        local: bool,
     },
 
     /// Convert an API spec into capability definitions
