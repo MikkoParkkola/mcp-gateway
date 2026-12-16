@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **A configured key presented on a public path such as `/mcp` is held to its
+  own rate limit and circuit breaker.** The public-path branch skipped both
+  checks, so a key with a low quota could bypass it by calling a public path.
+  Anonymous callers on a public path are unchanged. Affects v3.5.x releases;
+  upgrade, and until then do not rely on a per-key quota or client breaker to
+  limit a key on a public path.
+
 ### Fixed
 
 - **Per-client rate limits and circuit breakers are keyed by the credential,

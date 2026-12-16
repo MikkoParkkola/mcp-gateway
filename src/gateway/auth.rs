@@ -908,6 +908,9 @@ pub async fn auth_middleware(
         && let Some(presented) = presented_credential(request.headers())
         && let Some(client) = auth_config.validate_token(&presented)
     {
+        if let Some(deny) = client_preflight(auth_config, &client, path) {
+            return deny;
+        }
         request.extensions_mut().insert(client);
         return next.run(request).await;
     }
