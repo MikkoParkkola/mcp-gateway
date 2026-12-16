@@ -13,15 +13,33 @@ use crate::config::Config;
 use crate::config_persistence::{CommentLoss, ConfigPlan, plan_config};
 use crate::secret_store::{FilesStore, SecretStore, StoreError, StoreKind, Vault};
 
-const LITERAL: &str = "sk-plan-0123456789";
+pub(super) const LITERAL: &str = "sk-plan-0123456789";
+
+/// A call made inside the store's `create` or `delete`, given `"create"`, `"delete"` (before the call runs) or
+/// `"deleted"` (after a delete returned).
+pub(super) type Hook = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// A files store that logs each create and delete, and each reference a create returned, with a limit the row sets.
-/// The rows take their expected references from this record, never from what `apply` reports.
+/// The rows take their expected references from this record, never from what `apply` reports. Two switches, both off
+/// unless a row sets them: `fail_delete` makes the delete of every entry whose name contains its text fail (after
+/// logging it), and `hook` runs inside each create and delete.
 struct Recording {
     inner: FilesStore,
     log: Arc<Mutex<Vec<String>>>,
     refs: Arc<Mutex<Vec<String>>>,
     limit: usize,
+    fail_delete: Arc<Mutex<Option<String>>>,
+    hook: Arc<Mutex<Option<Hook>>>,
+}
+
+impl Recording {
+    /// Runs the row's hook, if it set one, outside the hook slot's lock so the hook may set another.
+    fn run_hook(&self, call: &str) {
+        let hook = self.hook.lock().expect("hook").clone();
+        if let Some(hook) = hook {
+            hook(call);
+        }
+    }
 }
 
 impl SecretStore for Recording {
@@ -39,6 +57,7 @@ impl SecretStore for Recording {
     }
     fn create(&self, name: &str, value: &[u8]) -> Result<String, StoreError> {
         self.log.lock().expect("log").push(format!("create {name}"));
+        self.run_hook("create");
         let created = self.inner.create(name, value);
         if let Ok(reference) = &created {
             self.refs.lock().expect("refs").push(reference.clone());
@@ -47,23 +66,42 @@ impl SecretStore for Recording {
     }
     fn delete(&self, name: &str) -> Result<(), StoreError> {
         self.log.lock().expect("log").push(format!("delete {name}"));
-        self.inner.delete(name)
+        self.run_hook("delete");
+        let fails = self
+            .fail_delete
+            .lock()
+            .expect("fail_delete")
+            .as_ref()
+            .is_some_and(|part| name.contains(part.as_str()));
+        let result = if fails {
+            Err(StoreError::Failed(
+                "the row made this delete fail".to_owned(),
+            ))
+        } else {
+            self.inner.delete(name)
+        };
+        self.run_hook("deleted");
+        result
     }
     crate::secret_store::sync_delete_holding!();
 }
 
 /// A folder with a gateway.yaml naming backend `a`, and a recording store over it.
-struct Home {
+pub(super) struct Home {
     _dir: tempfile::TempDir,
-    config: PathBuf,
+    pub(super) config: PathBuf,
     log: Arc<Mutex<Vec<String>>>,
     refs: Arc<Mutex<Vec<String>>>,
     /// The fake store's own folder, outside the config folder the rows watch.
     store_dir: tempfile::TempDir,
+    /// Makes the delete of every entry whose name contains this text fail; none unless a row sets it.
+    pub(super) fail_delete: Arc<Mutex<Option<String>>>,
+    /// What the store runs inside each create and delete; none unless a row sets it.
+    pub(super) hook: Arc<Mutex<Option<Hook>>>,
 }
 
 impl Home {
-    fn new(text: &str) -> Self {
+    pub(super) fn new(text: &str) -> Self {
         let dir = tempfile::tempdir().expect("a folder");
         let config = dir.path().join("gateway.yaml");
         crate::gateway::test_helpers::write_owner_only(&config, text).expect("the config");
@@ -73,13 +111,15 @@ impl Home {
             log: Arc::default(),
             refs: Arc::default(),
             store_dir: tempfile::tempdir().expect("a store folder"),
+            fail_delete: Arc::default(),
+            hook: Arc::default(),
         }
     }
     fn folder(&self) -> &Path {
         self.config.parent().expect("a parent")
     }
     /// The store `apply_with` opens: the recording fake, with `limit`, kept in its own folder.
-    fn store(&self, limit: usize) -> impl FnOnce() -> Result<Opened, String> + use<'_> {
+    pub(super) fn store(&self, limit: usize) -> impl FnOnce() -> Result<Opened, String> + use<'_> {
         move || {
             let at = self.store_dir.path();
             let store = Recording {
@@ -87,16 +127,22 @@ impl Home {
                 log: Arc::clone(&self.log),
                 refs: Arc::clone(&self.refs),
                 limit,
+                fail_delete: Arc::clone(&self.fail_delete),
+                hook: Arc::clone(&self.hook),
             };
             Ok((Vault::with_lock(at, at.join("vault.lock")), Arc::new(store)))
         }
     }
     /// Whether the store still holds the entry a logged `create <name>` made.
-    fn holds(&self, created: &str) -> bool {
+    pub(super) fn holds(&self, created: &str) -> bool {
         let name = created.strip_prefix("create ").expect("a create");
         FilesStore::new(self.store_dir.path())
             .exists(name)
             .expect("asks the store")
+    }
+    /// From now on, the delete of an entry whose name contains `part` fails.
+    pub(super) fn fail_deletes_of(&self, part: &str) {
+        *self.fail_delete.lock().expect("fail_delete") = Some(part.to_owned());
     }
     /// Every file in the config folder with its bytes, but the config lock a plan creates.
     fn snapshot(&self) -> Vec<(String, Vec<u8>)> {
@@ -120,14 +166,14 @@ impl Home {
         found.sort();
         found
     }
-    fn calls(&self) -> Vec<String> {
+    pub(super) fn calls(&self) -> Vec<String> {
         self.log.lock().expect("log").clone()
     }
     /// Every reference the fake's creates returned, in order: the rows' independent oracle for references.
-    fn references(&self) -> Vec<String> {
+    pub(super) fn references(&self) -> Vec<String> {
         self.refs.lock().expect("refs").clone()
     }
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         std::fs::read_to_string(&self.config).expect("the config")
     }
 }
@@ -135,13 +181,13 @@ impl Home {
 /// `a` with one literal the shared rule stores. The files store is chosen so a store a planner opened and used (its
 /// probe makes `secrets/`, a create writes in it) shows in the config folder the rows watch; the vault lock lives in
 /// the home folder (`Vault::for_config_dir`), so it is no observable.
-const WITH_KEY: &str = "secrets:\n  store: files\nbackends:\n  a:\n    command: echo a\n    env:\n      API_KEY: sk-plan-0123456789\n";
+pub(super) const WITH_KEY: &str = "secrets:\n  store: files\nbackends:\n  a:\n    command: echo a\n    env:\n      API_KEY: sk-plan-0123456789\n";
 
 /// An empty config choosing the files store, for the adoption rows.
 const NO_BACKENDS: &str = "secrets:\n  store: files\nbackends: {}\n";
 
 /// Plan the store step for backend `a`, as `add` does.
-fn plan_a(home: &Home) -> ConfigPlan {
+pub(super) fn plan_a(home: &Home) -> ConfigPlan {
     plan_config(&home.config, CommentLoss::Refuse, |config: &mut Config| {
         plan_backend_literals(config, &["a"], &[])
     })
@@ -261,14 +307,15 @@ fn d12_a_value_over_the_limit_refuses_at_apply() {
     assert_eq!(home.text(), before, "nothing is written");
 }
 
-/// D12: when the write fails after the entries exist (the config deleted under the plan, or a folder that refuses
-/// the atomic write's new file), apply removes them: a create, then a delete for the same field, in that order.
+/// D12: when the write fails after the entries exist (a folder that refuses the atomic write's new file), apply removes
+/// them: a create, then a delete for the same field, in that order. A config deleted under the plan is refused before
+/// the store is opened, so it makes no entry.
 #[cfg(unix)]
 #[test]
 fn d12_a_failed_write_removes_the_entries_it_made() {
     use std::os::unix::fs::PermissionsExt;
-    // Two failures after the entries exist: may_write refuses a config deleted under the plan; the atomic write
-    // itself fails in a folder that refuses new files. Each removes the entry it made: a create, then a delete.
+    // The atomic write itself fails in a folder that refuses new files: the entry made is removed, a create then a
+    // delete.
     let removed = |home: &Home, why: &str| {
         let calls = home.calls();
         assert_eq!(calls.len(), 2, "{why}: {calls:?}");
@@ -283,14 +330,16 @@ fn d12_a_failed_write_removes_the_entries_it_made() {
         );
     };
 
+    // A config deleted under the plan is refused before the store is opened (the plan's snapshot no longer matches),
+    // so no entry exists to remove.
     let home = Home::new(WITH_KEY);
     let plan = plan_a(&home);
     std::fs::remove_file(&home.config).expect("the config deleted under the plan");
     assert!(
         plan.apply_with(home.store(4096)).is_err(),
-        "may_write refuses"
+        "the stale plan is refused"
     );
-    removed(&home, "a deleted config");
+    assert!(home.calls().is_empty(), "{:?}", home.calls());
 
     let home = Home::new(WITH_KEY);
     let before = home.text();
@@ -300,8 +349,8 @@ fn d12_a_failed_write_removes_the_entries_it_made() {
         .permissions();
     std::fs::set_permissions(home.folder(), std::fs::Permissions::from_mode(0o555))
         .expect("read-only");
-    // Root ignores the folder's mode: then this case cannot be made here and is skipped, said on stderr; the deleted
-    // config above still proves the removal (gpt red review r2 IMP).
+    // Root ignores the folder's mode: then this case cannot be made here and is skipped, said on stderr; the removal
+    // after the store step is also proven by the stale-plan rows (an edit during the store step).
     let probe = home.folder().join("probe");
     if std::fs::write(&probe, "").is_ok() {
         let _ = std::fs::remove_file(&probe);

@@ -168,6 +168,68 @@ where
     Ok((config, secrets, view))
 }
 
+/// Whether any of backend `name`'s planned `literals` (header flag, key, value) still sits in `config` as that literal.
+fn still_holds(config: &Config, name: &str, literals: &[(bool, String, String)]) -> bool {
+    literals.iter().any(|(header, key, value)| {
+        config.backends.get(name).is_some_and(|target| {
+            let map = if *header {
+                &target.headers
+            } else {
+                &target.env
+            };
+            map.get(key) == Some(value)
+        })
+    })
+}
+
+/// Fail closed on a lost update: the config file must still be what the plan read. The plan holds the config lock, but
+/// an editor that ignores it (a text editor, another tool) can change the file meanwhile, and `apply` would overwrite
+/// that change. First the target check `apply` always made (`may_write`): a config deleted or re-pointed since the plan
+/// keeps its own refusal, in its own words. Then existence and the file's text, read through the guard every loader
+/// uses (a read that wipes its buffer), never timestamps. A file that appeared where the plan saw none, one whose text
+/// differs, and one that can no longer be inspected or read (the existence test, the read, the guard, text that is not
+/// UTF-8) are the one refusal "changed since it was planned", with nothing written. The text names the path and never
+/// any file content, and those first words are a contract: callers and rows match on them.
+///
+/// This narrows the window, it does not close it: the write is a rename with no compare-and-swap, so a change made
+/// between the last call of this check and the rename is still overwritten.
+fn check_unchanged(
+    path: &Path,
+    locked: &lock::Locked,
+    planned: Option<&crate::wiped_bytes::WipedText>,
+) -> Result<(), String> {
+    locked.may_write(path)?;
+    let stale = |why: &str| {
+        format!(
+            "Not saved: {} changed since it was planned{why}; nothing was written. Run the command again.",
+            path.display()
+        )
+    };
+    let unreadable =
+        |e: &dyn std::fmt::Display| stale(&format!(" (it can no longer be checked: {e})"));
+    // One spelling for both questions: the resolved target the lock was taken for, never the configured path again.
+    let absent = match std::fs::symlink_metadata(&locked.target) {
+        Ok(_) => false,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => return Err(unreadable(&e)),
+    };
+    match (planned, absent) {
+        (None, true) => Ok(()),
+        (None, false) | (Some(_), true) => Err(stale("")),
+        (Some(planned), false) => {
+            match crate::config::read_checked_text(
+                &locked.target,
+                crate::config::CheckedFile::Config,
+            ) {
+                Ok(now) if now.expose_str() == planned.expose_str() => Ok(()),
+                Ok(_) => Err(stale("")),
+                // The guard's reason names the file and the fix, never its content.
+                Err(e) => Err(unreadable(&e)),
+            }
+        }
+    }
+}
+
 /// A render refusal as a message ready to print.
 fn cli_message(path: &Path, e: Unwritten) -> String {
     match e {
@@ -197,28 +259,62 @@ fn parses(path: &Path, text: &str) -> Result<Config, String> {
     })
 }
 
-/// Entries the store step created, undecided. Dropped while still holding them (an unwind) it keeps them: a file
-/// already renamed into place may name them. Every returned error settles them explicitly first.
-struct Unsettled(Option<crate::secret_store::PendingSecrets>);
+/// Why an apply did not save.
+#[derive(Debug)]
+pub(crate) enum ApplyError {
+    /// Nothing was saved and every entry the apply created is gone: the message is ready to print.
+    Failed(String),
+    /// Nothing was saved, but removing the entries the apply created failed for some, which stay in the secret store.
+    /// `left` names them, never a value. Its message is a contract (the binary prints it, and a row pins it): the
+    /// cause, then "rollback incomplete", then the entry names.
+    RollbackIncomplete { cause: String, left: Vec<String> },
+}
+
+impl std::fmt::Display for ApplyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Failed(message) => f.write_str(message),
+            Self::RollbackIncomplete { cause, left } => write!(
+                f,
+                "{cause}; rollback incomplete: these secret store entries the write created could not be removed and \
+                 were left in the store: {}",
+                left.join(", ")
+            ),
+        }
+    }
+}
+
+/// Entries the store step created, undecided, and the config lock the apply holds until they are decided. Dropped
+/// while still holding entries (an unwind) it keeps them: a file already renamed into place may name them. Every
+/// returned error settles them explicitly first. The lock is released only after that, so no second planner runs
+/// while the batch is still being kept or removed.
+#[derive(Default)]
+struct Unsettled {
+    pending: Option<crate::secret_store::PendingSecrets>,
+    /// Declared after `pending`, so it drops after it.
+    held: Option<lock::Locked>,
+}
 
 impl Unsettled {
-    /// The write failed and the old file is still in place, so nothing names the entries: remove them.
-    fn discard(&mut self) {
-        if let Some(pending) = self.0.take() {
-            let kept = pending.discard();
-            if !kept.is_empty() {
-                // They stay indexed, so the unused listing shows them.
-                tracing::warn!(
-                    not_removed = kept.len(),
-                    "secret entries of a config write that was not saved could not be removed"
-                );
-            }
+    /// The write failed and the old file is still in place, so nothing names the entries: remove them. Returns the
+    /// names that could not be removed; they stay indexed, so the unused listing shows them.
+    fn discard(&mut self) -> Vec<String> {
+        let Some(pending) = self.pending.take() else {
+            return Vec::new();
+        };
+        let kept = pending.discard();
+        if !kept.is_empty() {
+            tracing::warn!(
+                not_removed = kept.len(),
+                "secret entries of a config write that was not saved could not be removed"
+            );
         }
+        kept
     }
 
     /// The write landed: keep them.
     fn keep(&mut self) {
-        if let Some(pending) = self.0.take() {
+        if let Some(pending) = self.pending.take() {
             pending.keep();
         }
     }
@@ -226,7 +322,7 @@ impl Unsettled {
 
 impl Drop for Unsettled {
     fn drop(&mut self) {
-        if let Some(pending) = self.0.take() {
+        if let Some(pending) = self.pending.take() {
             pending.abandon();
         }
     }
@@ -261,9 +357,10 @@ impl ConfigPlan {
     ///
     /// # Errors
     ///
-    /// A message ready to print: the store's refusal, a value larger than it keeps, the final render's refusal, or a
-    /// write that failed. Nothing is written, and each entry this call created is removed; one that cannot be removed
-    /// is logged and stays indexed, so the unused-secret listing shows it.
+    /// A message ready to print: the file changed since the plan read it (see `check_unchanged`), the store's
+    /// refusal, a value larger than it keeps, the final render's refusal, or a write that failed. Nothing is written,
+    /// and each entry this call created is removed. One that cannot be removed is left in the store, and the message
+    /// names it ("rollback incomplete").
     pub fn apply(self) -> Result<Applied, String> {
         let dir = self
             .path
@@ -286,13 +383,29 @@ impl ConfigPlan {
         self,
         open: impl FnOnce() -> Result<Opened, String>,
     ) -> Result<Applied, String> {
-        let mut entries = Unsettled(None);
-        let applied = self.store_and_write(open, &mut entries);
-        match &applied {
-            Ok(_) => entries.keep(),
-            Err(_) => entries.discard(),
+        self.apply_typed(open).map_err(|e| e.to_string())
+    }
+
+    /// [`Self::apply_with`] with its failure kept apart: a plain refusal, or a rollback that left entries behind.
+    pub(crate) fn apply_typed(
+        self,
+        open: impl FnOnce() -> Result<Opened, String>,
+    ) -> Result<Applied, ApplyError> {
+        let mut entries = Unsettled::default();
+        match self.store_and_write(open, &mut entries) {
+            Ok(applied) => {
+                entries.keep();
+                Ok(applied)
+            }
+            Err(cause) => {
+                let left = entries.discard();
+                Err(if left.is_empty() {
+                    ApplyError::Failed(cause)
+                } else {
+                    ApplyError::RollbackIncomplete { cause, left }
+                })
+            }
         }
-        applied
     }
 
     /// The body of `apply_with`; `entries` receives the store step's entries as soon as they exist.
@@ -313,8 +426,13 @@ impl ConfigPlan {
             secrets,
             ..
         } = self;
+        // The lock moves into `entries`, which outlives this call: `apply_typed` settles the batch before it drops.
+        let locked = &*entries.held.insert(locked);
+        let snapshot = current.as_ref().map(|(_, text)| text);
+        // Before the store is opened, so a refusal creates no entry.
+        check_unchanged(&path, locked, snapshot)?;
         let stored = crate::cli_support::store_planned(config.secrets.store, &secrets, open)?;
-        entries.0 = stored.pending;
+        entries.pending = stored.pending;
         // A server skipped for size goes back to what the file held under its name, or out.
         for name in &stored.skipped {
             match current.as_ref().and_then(|(c, _)| c.backends.get(name)) {
@@ -323,7 +441,7 @@ impl ConfigPlan {
             };
         }
         let references: Vec<String> = entries
-            .0
+            .pending
             .as_ref()
             .map_or_else(Vec::new, |p| p.refs().to_vec());
         let mut references = references.into_iter();
@@ -353,18 +471,10 @@ impl ConfigPlan {
             }
         }
         // The check that cannot be skipped, by planned field: a kept field still holding its literal is refused.
-        let leaked = stored.kept.iter().any(|backend| {
-            backend.literals.iter().any(|(header, key, value)| {
-                config.backends.get(&backend.name).is_some_and(|target| {
-                    let map = if *header {
-                        &target.headers
-                    } else {
-                        &target.env
-                    };
-                    map.get(key) == Some(value)
-                })
-            })
-        });
+        let leaked = stored
+            .kept
+            .iter()
+            .any(|backend| still_holds(&config, &backend.name, &backend.literals));
         if leaked {
             return Err(
                 "Not saved: a value bound for the secret store is still in the config".to_owned(),
@@ -384,11 +494,17 @@ impl ConfigPlan {
             &config,
             mode,
         )?;
-        // Checked even when nothing is written, so no apply reports on a config the path no longer names.
-        locked.may_write(&path)?;
         let mut dropped = Vec::new();
         if let Some((text, lines)) = rendered {
             let parsed = parses(&path, &text)?;
+            // A row's outside edit lands here, right after the new text validated: the final check below must still
+            // come after it.
+            #[cfg(test)]
+            run_hook_at(HookAt::AfterValidation);
+            // The final check, immediately before the write with nothing between: an editor that ignores the lock may
+            // have landed during the store step or the validation above. It also runs the target check, so a config
+            // the path no longer names is refused here as it always was.
+            check_unchanged(&path, locked, snapshot)?;
             super::write_yaml_at(&locked.target, &text)?;
             dropped = lines;
             // A rule the firewall-on load refuses stays as it was, and warns.
@@ -396,12 +512,39 @@ impl ConfigPlan {
             crate::security::firewall::warn_refused_rules(&parsed);
             #[cfg(not(feature = "firewall"))]
             let _ = parsed;
+        } else {
+            // Nothing is written: the same final check before success, so no apply reports on a config the path no
+            // longer names or on a file that changed since the plan.
+            #[cfg(test)]
+            run_hook_at(HookAt::BeforeNoWriteCheck);
+            check_unchanged(&path, locked, snapshot)?;
         }
         Ok(Applied {
             dropped,
             stored: stored_fields,
             outcomes: stored.outcomes,
         })
+    }
+
+    /// Test seam: `apply_typed` with `hook` run once at `at` (see [`HookAt`]), so a row can land an outside edit at
+    /// exactly that point. The hook is disarmed however the call ends, an unwind included.
+    #[cfg(test)]
+    pub(crate) fn apply_typed_with_hook(
+        self,
+        open: impl FnOnce() -> Result<Opened, String>,
+        at: HookAt,
+        hook: impl FnOnce() + 'static,
+    ) -> Result<Applied, ApplyError> {
+        /// Clears the armed hook when dropped.
+        struct Disarm;
+        impl Drop for Disarm {
+            fn drop(&mut self) {
+                HOOK.with(|slot| *slot.borrow_mut() = None);
+            }
+        }
+        HOOK.with(|slot| *slot.borrow_mut() = Some((at, Box::new(hook))));
+        let _disarm = Disarm;
+        self.apply_typed(open)
     }
 
     /// Test seam (row D14): `apply_with` with its panic point armed, so it unwinds inside `apply_with`, after the
@@ -428,6 +571,38 @@ impl ConfigPlan {
 thread_local! {
     /// Row D14's panic point inside `apply_with`, armed only by `apply_with_panic_before_write`.
     static PANIC_BEFORE_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// What runs once at its [`HookAt`] point, armed only by `apply_typed_with_hook`.
+    static HOOK: std::cell::RefCell<Option<ArmedHook>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A row's hook and the point it runs at.
+#[cfg(test)]
+type ArmedHook = (HookAt, Box<dyn FnOnce()>);
+
+/// Where a row's hook runs inside `apply`.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HookAt {
+    /// Right after the new text validated, on the write path, before the final check.
+    AfterValidation,
+    /// On the path that writes nothing, before its final check.
+    BeforeNoWriteCheck,
+}
+
+/// Runs the armed hook, once, when it was armed for `at`.
+#[cfg(test)]
+fn run_hook_at(at: HookAt) {
+    let armed = HOOK.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.as_ref().is_some_and(|(point, _)| *point == at) {
+            slot.take()
+        } else {
+            None
+        }
+    });
+    if let Some((_, hook)) = armed {
+        hook();
+    }
 }
 
 /// Plan an edit of the config at `path`: take the lock, load, run `edit` on a copy, and work out the write it would
