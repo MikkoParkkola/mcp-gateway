@@ -57,6 +57,16 @@ async fn serve_oauth_documents(
 
     let app = Router::new()
         .route(
+            "/.well-known/oauth-authorization-server/tenant",
+            get({
+                let body = as_body.clone();
+                move || {
+                    let body = body.clone();
+                    async move { axum::Json(body) }
+                }
+            }),
+        )
+        .route(
             "/.well-known/oauth-authorization-server",
             get(move || {
                 let body = as_body.clone();
@@ -105,9 +115,36 @@ async fn bound_base() -> (tokio::net::TcpListener, String) {
 /// The comparison arm is only half the control: which arm runs is decided by
 /// three assignments in `initialize`, and a mis-tagged advertised identifier
 /// would leave every metadata test green. Driven end to end from the resource
-/// URL so the classification itself is under test.
+/// URL so the classification itself is under test. An advertised issuer with a
+/// path is compared literally: a trailing slash there can name another issuer.
+/// (Reversed deliberately for origin-only issuers: see the next row.)
 #[tokio::test]
 async fn an_issuer_advertised_by_protected_resource_metadata_is_compared_exactly() {
+    let (listener, base) = bound_base().await;
+    let served = serve_oauth_documents(
+        listener,
+        ResourceDocument::Advertising(format!("{base}/tenant")),
+        &format!("{base}/tenant/"),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = client_for(&format!("{served}/mcp"), dir.path());
+
+    let err = client
+        .initialize()
+        .await
+        .expect_err("an advertised path identifier differing by a trailing slash must be refused");
+    assert!(
+        err.to_string().contains("issuer mismatch"),
+        "unexpected error: {err}"
+    );
+}
+
+/// An advertised origin-only issuer matches metadata that differs only by one
+/// trailing slash (Google's shape); the server's own spelling is what the
+/// client keeps.
+#[tokio::test]
+async fn an_advertised_origin_only_issuer_tolerates_a_trailing_slash() {
     let (listener, base) = bound_base().await;
     let served = serve_oauth_documents(
         listener,
@@ -118,14 +155,10 @@ async fn an_issuer_advertised_by_protected_resource_metadata_is_compared_exactly
     let dir = tempfile::tempdir().unwrap();
     let mut client = client_for(&format!("{served}/mcp"), dir.path());
 
-    let err = client
+    client
         .initialize()
         .await
-        .expect_err("an advertised identifier differing by a trailing slash must be refused");
-    assert!(
-        err.to_string().contains("issuer mismatch"),
-        "unexpected error: {err}"
-    );
+        .expect("an origin-only advertised issuer matches across a trailing slash");
 }
 
 /// Same documents, minus the advertisement. Nothing then reflects the server's

@@ -649,6 +649,9 @@ pub(crate) use refresh_flight::{
 mod issuer_provenance_tests;
 #[cfg(tp3)]
 #[cfg(test)]
+mod issuer_slash_tests;
+#[cfg(tp3)]
+#[cfg(test)]
 mod prm_discovery_tests;
 mod registration;
 mod renewal;
