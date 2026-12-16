@@ -8,7 +8,7 @@
 //! `%2f`, in either order, is exempt; `/` paired with either encoded form is
 //! mixed and fires. A leaf that cuts the window fires. Boundary rows model a
 //! LEAF boundary only: the redactor sees a whole leaf string (spans come from
-//! the regexes over the whole text, redactor_large.rs:159), so there is no
+//! the regexes over the whole text, `redactor_large.rs:159`), so there is no
 //! chunk boundary to cut and no streaming reader to test. Every row goes through
 //! the redactor, which holds the exemption (for a finding it checks the rule,
 //! the span (the id replaced by the marker) and the resulting output), and
