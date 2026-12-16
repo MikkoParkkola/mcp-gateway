@@ -23,7 +23,7 @@ use super::AppState;
 use crate::config::{Config, account_bindings};
 use crate::identity_propagation::audit_identity_propagation;
 use crate::key_server::oidc::VerifiedIdentity;
-use crate::personal_accounts::config::is_google_grant;
+use crate::personal_accounts::config::is_google_issuer;
 use crate::personal_accounts::identity::{Principal, account_key};
 use crate::personal_accounts::{
     AccountHandles, AccountKey, AccountRevocation, GatewayCustody, JourneyService, ProviderFamily,
@@ -269,7 +269,7 @@ fn own_account(
         .and_then(|compiled| compiled.account)
         .map(|(descriptor, _revision)| descriptor)
         .ok_or(NoKey::NotFound)?;
-    let family = if is_google_grant(&descriptor) {
+    let family = if is_google_issuer(&descriptor.issuer) {
         ProviderFamily::Google
     } else {
         ProviderFamily::Other

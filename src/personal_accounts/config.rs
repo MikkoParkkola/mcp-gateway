@@ -488,7 +488,12 @@ pub(crate) const GOOGLE_ISSUER: &str = "https://accounts.google.com";
 /// on the label for a different question, how scopes are named, and stays as it
 /// is.
 pub(crate) fn is_google_grant(descriptor: &AccountDescriptor) -> bool {
-    descriptor.issuer.as_deref() == Some(GOOGLE_ISSUER)
+    descriptor.issuer.as_deref().is_some_and(is_google_issuer)
+}
+
+/// The issuer test itself, for a caller that holds the issuer alone.
+pub(crate) fn is_google_issuer(issuer: &str) -> bool {
+    issuer == GOOGLE_ISSUER
 }
 
 /// Google ends a user's grant for every OAuth client of one Cloud project at
