@@ -3,9 +3,10 @@
 //! AWS secret-key rule, plain-text forms (MIK-11418.AWSSK.1, .2, .4). The rule
 //! reads text as text and handles no escapes; assignment text inside a JSON
 //! string literal is out of scope and pinned in `redactor_awssk_limits_tests`.
-//! A name matches when it is a listed alias, or ends in one right after an
-//! identifier separator (underscore, hyphen, dot); a letter or digit glued in
-//! front does not match, and the alias must be followed directly by the sign.
+//! A name matches when it is a listed alias, or ends in one right after a
+//! character that is not an ASCII letter or digit; a letter or digit glued in
+//! front does not match. The alias is followed by the sign, or by the name's
+//! closing quote first, with spaces or tabs allowed around the sign.
 
 use serde_json::json;
 
@@ -186,11 +187,13 @@ fn a_non_ascii_character_in_front_of_an_alias_does_not_defeat_it() {
     // The quotes wrap a name that starts with a non-ASCII letter, a letter
     // with a combining mark, or a digit of another script.
     for prefix in ["\u{e9}", "e\u{301}", "\u{661}", "\u{4e2d}_"] {
-        assert_blocks(
-            &format!("'{prefix}PROD_aws_secret_key'={secret}"),
-            &secret,
-            "PROD_aws_secret_key",
-        );
+        for quote in ['\'', '"'] {
+            assert_blocks(
+                &format!("{quote}{prefix}PROD_aws_secret_key{quote}={secret}"),
+                &secret,
+                "PROD_aws_secret_key",
+            );
+        }
     }
 }
 
