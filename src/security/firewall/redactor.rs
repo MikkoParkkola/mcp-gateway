@@ -690,11 +690,13 @@ impl Default for Redactor {
 const OVERLAP_WINDOW: usize = 256;
 
 /// How far past a key's closing quote a match starting in the key can need
-/// to read before it is complete. Only two patterns can match a `"`, so only
-/// they can cross that quote: the API-key rule ends on it (`['"]`), one byte
+/// to read before it is complete. Only two of the constant patterns can match a
+/// `"`, so only they can cross that quote: the API-key rule ends on it (`['"]`), one byte
 /// past, and the connection-string rule needs at most its 10 `[^\s]`
 /// characters, 40 bytes in UTF-8. Every other pattern's classes exclude `"`,
-/// so its match ends inside the key. The b2 tests pin which patterns can
+/// so its match ends inside the key. The AWS secret-key rule also names a quote,
+/// but its span is a value that must start inside the key, read from the key's
+/// own start by `match_starts_in`. The b2 tests pin which patterns can
 /// match a quote, and the reviewed pattern text this bound was argued for.
 const KEY_MATCH_TAIL: usize = 64;
 

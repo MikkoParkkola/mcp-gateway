@@ -150,8 +150,8 @@ fn a_quoted_prefixed_name_and_a_fragment_inside_log_text_block() {
     }
     let fragment = format!("level=info msg={{\"aws_secret_key\": \"{secret}\"}} done");
     assert_blocks(&fragment, &secret, "aws_secret_key");
-    // A name quoted on one side only, or in two different kinds, is not a
-    // quoted name: the closing quote must match the opening one.
+    // A closing quote with no opening one, or one of another kind, is not a
+    // quoted name (an opening quote alone is fine: a quoted log line).
     assert_untouched(&format!("PROD_aws_secret_key\"={secret}"));
     assert_untouched(&format!("'PROD_aws_secret_key\"={secret}"));
 }
@@ -170,6 +170,12 @@ fn a_non_ascii_character_in_front_of_an_alias_does_not_defeat_it() {
         &format!("\u{4e2d}secretaccesskey: {secret}"),
         &secret,
         "secretaccesskey",
+    );
+    // The quotes wrap a name that starts with a non-ASCII letter.
+    assert_blocks(
+        &format!("'\u{e9}PROD_aws_secret_key'={secret}"),
+        &secret,
+        "PROD_aws_secret_key",
     );
 }
 
