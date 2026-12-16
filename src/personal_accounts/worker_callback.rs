@@ -102,16 +102,21 @@ fn family_of(descriptor: &AccountDescriptor) -> ProviderFamily {
         ProviderFamily::Other
     }
 }
+
 /// An account's lock, alive only while a callback holds or awaits it.
 type TurnLock = std::sync::Weak<tokio::sync::Mutex<()>>;
 
-/// One async lock per account (see `CallbackAccount`). A consent callback
+/// One async lock per account (see `CallbackAccount`), except that every
+/// Google account shares ONE lock. A consent callback
 /// holds its account's lock from the code exchange to its last provider call.
 /// At Google a revoke ends the user's whole grant to the project, so a callback
 /// fenced by a disconnect must finish revoking its fresh tokens before a newer
 /// sign-in for the same account exchanges its code and is saved; otherwise the
 /// late revoke would end that newer connection. A disconnect holds the same
-/// lock across its own provider revoke, for the same reason.
+/// lock across its own provider revoke, for the same reason. The Google lock is
+/// shared because the same holds between accounts: Google ends the grant of
+/// every Google account at once, so no sign-in or revoke of one may overlap the
+/// decision another makes about whether Google may be asked.
 #[derive(Default)]
 pub(super) struct CallbackSerial {
     locks: std::sync::Mutex<BTreeMap<CallbackAccount, TurnLock>>,

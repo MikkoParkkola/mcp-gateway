@@ -128,10 +128,6 @@ impl ProviderOutcome {
 }
 
 impl PersonalAccountStore {
-    /// Tombstone the account and return the provider tokens it still held.
-    ///
-    /// ONE authority acquisition covers the read and the tombstone. `Revoked`
-    /// and `Absent` yield `None` and stay idempotent no-ops.
     /// [`Self::revoke_capturing_for`] for an account whose provider revokes per
     /// token, as the store suites call it.
     #[cfg(test)]
@@ -142,11 +138,14 @@ impl PersonalAccountStore {
         self.revoke_capturing_for(account, ProviderFamily::Other)
     }
 
-    /// [`Self::revoke_capturing`]'s rule for Google: when `family` is Google
-    /// and any OTHER entry still holds Google token material, the tokens are
-    /// wiped and the material says the provider is not to be asked, because
-    /// Google would end that other connection's grant too. The decision is
-    /// made in the same acquisition as the tombstone.
+    /// Tombstone the account and return the provider tokens it still held.
+    ///
+    /// ONE authority acquisition covers the read, the decision and the
+    /// tombstone. `Revoked` and `Absent` yield `None` and stay idempotent
+    /// no-ops. When `family` is Google and any OTHER entry still holds Google
+    /// token material, the tokens are wiped and the returned material says the
+    /// provider is not to be asked, because Google would end that other
+    /// connection's grant too.
     pub(crate) fn revoke_capturing_for(
         &self,
         account: &AccountKey,

@@ -423,8 +423,6 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
         Ok(credentials)
     }
 
-    /// Durably revoke, then bar new leases and release eligibility. Returns
-    /// the provider tokens the grant still held, for the caller to revoke.
     /// [`Self::invalidate_for`] for a provider that revokes per token.
     #[cfg(test)]
     pub(crate) fn invalidate(
@@ -435,8 +433,9 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
     }
 
     /// Durably revoke, then bar new leases and release eligibility. Returns
-    /// the provider tokens the grant still held, for the caller to revoke, or
-    /// none when `family` says another connection shares the provider's grant.
+    /// the provider tokens the grant still held, for the caller to revoke; the
+    /// material says so when `family` shows another connection shares the
+    /// provider's grant and the provider must not be asked.
     pub(crate) fn invalidate_for(
         &self,
         account: &AccountKey,
