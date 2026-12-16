@@ -680,6 +680,11 @@ mod approval_binding_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]
+#[path = "auth_public_preflight_tests.rs"]
+mod public_preflight_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
 #[path = "auth_session_origin_tests.rs"]
 mod session_origin_tests;
 
