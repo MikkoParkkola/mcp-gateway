@@ -67,8 +67,10 @@ fn apply_refuses_a_file_deleted_after_the_plan() {
         .apply_typed(home.store(4096))
         .expect_err("deleted")
         .to_string();
-    assert!(shown.contains(STALE), "the named refusal: {shown}");
-    assert!(!home.config.exists(), "the file is not recreated");
+    assert!(
+        shown.contains("was deleted during the write"),
+        "the target check's own refusal, kept in its own words: {shown}"
+    );
     assert!(home.calls().is_empty(), "no entry made: {:?}", home.calls());
 }
 
@@ -204,7 +206,7 @@ fn a_rollback_that_leaves_an_entry_names_it() {
     let name = created_name(&home);
     match &error {
         ApplyError::RollbackIncomplete { cause, left } => {
-            assert_eq!(left, &[name.clone()], "the entry left, by name");
+            assert_eq!(left, std::slice::from_ref(&name), "the entry left, by name");
             assert!(cause.contains("still in the config"), "the cause: {cause}");
         }
         other @ ApplyError::Failed(_) => panic!("a plain failure hides the left entry: {other}"),

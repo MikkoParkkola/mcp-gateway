@@ -170,10 +170,11 @@ where
 
 /// Fail closed on a lost update: the config file must still be what the plan read. The plan holds the config lock, but
 /// an editor that ignores it (a text editor, another tool) can change the file meanwhile, and `apply` would overwrite
-/// that change. Compares existence and the file's bytes, read through the guard every loader uses, never timestamps.
-/// Every way the file can differ is the one refusal, "changed since it was planned", with nothing written: a file that
-/// appeared where the plan saw none, one that went, one whose bytes differ (valid text or not), and one that can no
-/// longer be inspected or read (the existence test, the read or the guard failing). The text names the path and never
+/// that change. First the target check `apply` always made (`may_write`): a config deleted or re-pointed since the plan
+/// keeps its own refusal, in its own words. Then existence and the file's text, read through the guard every loader
+/// uses (a read that wipes its buffer), never timestamps. A file that appeared where the plan saw none, one whose text
+/// differs, and one that can no longer be inspected or read (the existence test, the read, the guard, text that is not
+/// UTF-8) are the one refusal "changed since it was planned", with nothing written. The text names the path and never
 /// any file content, and those first words are a contract: callers and rows match on them.
 ///
 /// This narrows the window, it does not close it: the write is a rename with no compare-and-swap, so a change made
@@ -183,6 +184,7 @@ fn check_unchanged(
     locked: &lock::Locked,
     planned: Option<&crate::wiped_bytes::WipedText>,
 ) -> Result<(), String> {
+    locked.may_write(path)?;
     let stale = |why: &str| {
         format!(
             "Not saved: {} changed since it was planned{why}; nothing was written. Run the command again.",
@@ -196,11 +198,11 @@ fn check_unchanged(
         (None, true) => Ok(()),
         (None, false) | (Some(_), true) => Err(stale("")),
         (Some(planned), false) => {
-            match crate::config::read_checked_bytes(
+            match crate::config::read_checked_text(
                 &locked.target,
                 crate::config::CheckedFile::Config,
             ) {
-                Ok(now) if now == planned.expose_str().as_bytes() => Ok(()),
+                Ok(now) if now.expose_str() == planned.expose_str() => Ok(()),
                 Ok(_) => Err(stale("")),
                 // The guard's reason names the file and the fix, never its content.
                 Err(e) => Err(unreadable(&e)),
