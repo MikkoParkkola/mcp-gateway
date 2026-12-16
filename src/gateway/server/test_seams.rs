@@ -67,6 +67,10 @@ pub(super) struct TestSeams {
     audit_jobs: Option<
         oneshot::Sender<std::sync::Arc<crate::gateway::meta_mcp::invoke::audit_owner::AuditJobs>>,
     >,
+    /// Receives a subscription to `run`'s shutdown broadcast, made where the
+    /// channel is created, so no signal can precede it.
+    #[cfg(test)]
+    shutdown_rx: Option<oneshot::Sender<tokio::sync::broadcast::Receiver<()>>>,
     /// Receives the serving session's Meta-MCP (stdio or HTTP), so a test can
     /// read the continuation table that session holds (MIK-8176) or drive its
     /// reload context. A mutex because
@@ -195,6 +199,14 @@ impl TestSeams {
     pub(super) fn report_inflight(&mut self, inflight: &std::sync::Arc<tokio::sync::Semaphore>) {
         if let Some(sender) = self.inflight.take() {
             sender.send(std::sync::Arc::clone(inflight)).ok();
+        }
+    }
+
+    /// Hand a subscription to `run`'s shutdown broadcast to the test that asked.
+    #[cfg(test)]
+    pub(super) fn report_shutdown_rx(&mut self, tx: &tokio::sync::broadcast::Sender<()>) {
+        if let Some(sender) = self.shutdown_rx.take() {
+            sender.send(tx.subscribe()).ok();
         }
     }
 
@@ -386,6 +398,16 @@ impl super::Gateway {
         receiver
     }
 
+    /// A subscription to `run`'s shutdown broadcast, sent once `run` creates it.
+    #[cfg(test)]
+    pub(super) fn shutdown_rx_for_test(
+        &mut self,
+    ) -> oneshot::Receiver<tokio::sync::broadcast::Receiver<()>> {
+        let (sender, receiver) = oneshot::channel();
+        self.test_seams.shutdown_rx = Some(sender);
+        receiver
+    }
+
     /// `run`'s audit jobs, sent once `run` builds them.
     #[cfg(test)]
     pub(super) fn audit_jobs_for_test(
@@ -442,6 +464,11 @@ impl super::Gateway {
 #[cfg(test)]
 #[path = "shutdown_order_tests.rs"]
 mod shutdown_order_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "listener_error_teardown_tests.rs"]
+mod listener_error_teardown_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]
