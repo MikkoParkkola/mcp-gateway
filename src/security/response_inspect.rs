@@ -199,6 +199,7 @@ const AWS_KEY_ID_RULE: usize = 1;
 
 /// The key-ID pattern alone, to tell whether every match is a presigned
 /// link's credential parameter ([`crate::security::aws_key_id`]).
+// invariant: a constant pattern, compiled once.
 static AWS_KEY_ID: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(crate::security::aws_key_id::PATTERN).expect("compiles"));
 

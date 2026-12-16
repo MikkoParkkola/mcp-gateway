@@ -1306,6 +1306,8 @@ This design combines several firewall behaviors in one MCP layer:
 | R6 | Redaction corrupts JSON structure | Low | High | Redaction replaces string VALUES only, never keys or structure |
 | R7 | Prompt injection patterns evolve faster than regex | High | Medium | Response scanner patterns are a living list; contribute upstream findings |
 | R8 | Performance budget exceeded in pathological cases | Low | Medium | Per-value size limit (skip strings >1MB); total scan timeout |
+| R9 | A presigned link's AWS key ID is not reported (it is an identifier, and an attachment tool must return the link) | Medium | Medium | The ID is exempt only as the value of an `X-Amz-Credential` query parameter with a full scope, at value sites; keys and log masking keep redacting it. The AWS secret access key is detected by name (text, XML element, JSON member), 40 characters |
+| R10 | An answer holding a presigned link and an unlabelled secret access key, with no bare key ID and no labelled secret, is delivered | Low | Medium | Declared residual: env files, credentials files, STS and CLI JSON and SDK objects stay covered by the bare-ID rule or the named-secret rule. A backend that controls the response can encode or split a secret past any shape check, so no shape rule closes this. Escaped separators and the stricter inspection mode's refusal of 64-hex signatures stay refused (fail closed) |
 
 ---
 
