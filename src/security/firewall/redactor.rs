@@ -677,6 +677,30 @@ mod b2_tests;
 #[path = "redactor_member_tests.rs"]
 mod member_tests;
 
+#[cfg(test)]
+#[path = "redactor_awssk_fixtures_tests.rs"]
+mod awssk_fixtures;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "redactor_awssk_forms_tests.rs"]
+mod awssk_forms_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "redactor_awssk_exact_tests.rs"]
+mod awssk_exact_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "redactor_awssk_members_tests.rs"]
+mod awssk_members_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "redactor_awssk_limits_tests.rs"]
+mod awssk_limits_tests;
+
 #[cfg(tp4)]
 #[cfg(test)]
 #[path = "redactor_exempt_span_tests.rs"]
