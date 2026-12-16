@@ -1,0 +1,305 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The capability commands against a served router: for the same admin key,
+//! each `cap remote` command and the web UI's own request give the same
+//! status, body, capability files and audit record.
+
+use serde_json::{Value, json};
+
+use super::{BEARER, CliExit, Gw, agree, cli, upstream};
+
+/// The capability directory a gateway in `dir` serves, made.
+pub(super) fn dirs(dir: &tempfile::TempDir) -> Vec<String> {
+    let caps = dir.path().join("caps");
+    std::fs::create_dir_all(&caps).expect("the capability directory is made");
+    vec![caps.to_string_lossy().into_owned()]
+}
+
+/// The text a comparison of `gw`'s answer reads as a placeholder: the secret
+/// references `body` names, and the gateway's own capability directory.
+pub(super) fn refs(body: &Value, side: &str, gw: &Gw) -> Vec<String> {
+    let mut found = super::references(body, side);
+    found.push(gw.caps_dir());
+    found
+}
+
+impl Gw {
+    /// The capability directory's path: it differs between two gateways, so
+    /// a comparison reads it as a placeholder.
+    pub(super) fn caps_dir(&self) -> String {
+        self.dir.path().join("caps").to_string_lossy().into_owned()
+    }
+
+    /// Every file in the capability directory, by name, with its text.
+    fn caps_files(&self) -> Vec<(String, String)> {
+        let mut files: Vec<_> = std::fs::read_dir(self.dir.path().join("caps"))
+            .expect("the capability directory reads")
+            .map(|entry| {
+                let path = entry.expect("an entry").path();
+                let name = path.file_name().expect("a file name");
+                (
+                    name.to_string_lossy().into_owned(),
+                    std::fs::read_to_string(&path).expect("a capability file reads"),
+                )
+            })
+            .collect();
+        files.sort();
+        files
+    }
+}
+
+/// An `OpenAPI` document with one operation.
+const SPEC: &str = "openapi: 3.0.0\ninfo:\n  title: probe\n  version: \"1\"\npaths:\n  /ping:\n    get:\n      operationId: ping\n      responses:\n        \"200\":\n          description: ok\n";
+
+/// `cap import --preview` and `cap import` with an inline spec: the same
+/// answer, and the same capability files written, as the UI's two requests.
+/// A spec that does not parse is refused alike.
+#[tokio::test]
+async fn cap_import_matches_the_ui() {
+    use reqwest::Method;
+    let url = upstream().await;
+    let (ui_gw, cli_gw) = (Gw::new(&url).await, Gw::new(&url).await);
+    let pair = (&ui_gw, &cli_gw);
+    let file = |name: &str, text: &str| {
+        let path = cli_gw.dir.path().join(name);
+        std::fs::write(&path, text).expect("the spec file writes");
+        path.to_string_lossy().into_owned()
+    };
+    let (good, bad) = (
+        file("spec.yaml", SPEC),
+        file("bad.yaml", "not: [an, openapi"),
+    );
+    let spec = |text: &str| {
+        Some((
+            "application/json",
+            json!({ "spec": text }).to_string().into_bytes(),
+        ))
+    };
+    let (preview, import) = ("/ui/api/import/openapi/preview", "/ui/api/import/openapi");
+    for (want, exit, path, text, argv) in [
+        (
+            200,
+            CliExit::Ok,
+            preview,
+            SPEC,
+            vec!["cap", "import", "--preview", "--file", &good],
+        ),
+        (
+            422,
+            CliExit::Gateway,
+            preview,
+            "not: [an, openapi",
+            vec!["cap", "import", "--preview", "--file", &bad],
+        ),
+        (
+            200,
+            CliExit::Ok,
+            import,
+            SPEC,
+            vec!["cap", "import", "--file", &good],
+        ),
+    ] {
+        step(
+            pair,
+            (want, exit),
+            (Method::POST, path, spec(text), None),
+            &argv,
+        )
+        .await;
+    }
+    assert!(
+        !cli_gw.caps_files().is_empty(),
+        "premise: the import wrote capability files"
+    );
+}
+
+/// A capability the loader accepts.
+const YAML: &str = "fulcrum: \"1.0\"\nname: weather\ndescription: first\n\nschema:\n  input:\n    type: object\n    properties:\n      city:\n        type: string\n    required:\n      - city\n  output:\n    type: object\n\nproviders:\n  primary:\n    service: rest\n    config:\n      base_url: https://example.com\n      path: /api\n      method: GET\n";
+
+/// The web UI's request with a raw body of `content_type`, and `if_match` as
+/// the browser sends it. The status, the `ETag` and the body.
+async fn ui_raw(
+    gw: &Gw,
+    (method, path): (reqwest::Method, &str),
+    body: Option<(&str, Vec<u8>)>,
+    if_match: Option<&str>,
+) -> (u16, Option<String>, Vec<u8>) {
+    let mut request = reqwest::Client::new()
+        .request(method, format!("{}{path}", gw.base))
+        .bearer_auth(BEARER);
+    if let Some((content_type, bytes)) = body {
+        request = request
+            .header(reqwest::header::CONTENT_TYPE, content_type)
+            .body(bytes);
+    }
+    if let Some(tag) = if_match {
+        request = request.header(reqwest::header::IF_MATCH, tag);
+    }
+    let response = request.send().await.expect("the gateway answers");
+    let status = response.status().as_u16();
+    let etag = response
+        .headers()
+        .get(reqwest::header::ETAG)
+        .map(|value| value.to_str().expect("an ASCII ETag").to_owned());
+    let bytes = response.bytes().await.expect("the body reads");
+    (status, etag, bytes.to_vec())
+}
+
+/// One step: the UI's request on the first gateway, the command on the
+/// second, `want` written out as the intended status and exit.
+async fn step(
+    (ui_gw, cli_gw): (&Gw, &Gw),
+    (want, exit): (u16, CliExit),
+    request: (reqwest::Method, &str, Option<(&str, Vec<u8>)>, Option<&str>),
+    argv: &[&str],
+) {
+    let (method, path, body, if_match) = request;
+    let answer = ui_raw(ui_gw, (method, path), body, if_match).await;
+    let ran = cli(cli_gw, BEARER, argv).await;
+    eprintln!("parity step {argv:?}: UI {}, CLI {}", answer.0, ran.raw.0);
+    assert_eq!(answer.0, want, "{argv:?}: the step's intended status");
+    agree((ui_gw, cli_gw), argv, (&(answer.0, answer.2), exit), &ran);
+    assert_eq!(
+        cli_gw.caps_files(),
+        ui_gw.caps_files(),
+        "{argv:?}: the same capability files"
+    );
+}
+
+/// `YAML` with its description changed.
+fn changed() -> String {
+    YAML.replace("description: first", "description: second")
+}
+
+/// Every `cap remote` command, in an order that changes the capability
+/// directory, against a gateway driven by the UI's requests and one driven by
+/// the commands. A stale revision is refused alike, and the exact one lands.
+#[tokio::test]
+async fn each_cap_remote_command_matches_the_ui() {
+    use reqwest::Method;
+    let url = upstream().await;
+    let (ui_gw, cli_gw) = (Gw::new(&url).await, Gw::new(&url).await);
+    let pair = (&ui_gw, &cli_gw);
+    // The commands read their gateway's own copy of the same text.
+    let file = |name: &str, text: &str| {
+        let path = cli_gw.dir.path().join(name);
+        std::fs::write(&path, text).expect("the capability file writes");
+        path.to_string_lossy().into_owned()
+    };
+    let (first, next) = (file("first.yaml", YAML), file("next.yaml", &changed()));
+    let json_body = |value: Value| Some(("application/json", value.to_string().into_bytes()));
+    let yaml_body = |text: String| Some(("text/yaml", text.into_bytes()));
+    let cap = "/ui/api/capabilities/weather";
+
+    step(
+        pair,
+        (201, CliExit::Ok),
+        (
+            Method::POST,
+            "/ui/api/capabilities",
+            json_body(json!({"name": "weather", "yaml": YAML})),
+            None,
+        ),
+        &["cap", "remote", "create", "weather", "--file", &first],
+    )
+    .await;
+    step(
+        pair,
+        (200, CliExit::Ok),
+        (Method::GET, "/ui/api/capabilities", None, None),
+        &["cap", "remote", "list"],
+    )
+    .await;
+    // Show prints the YAML as the gateway sent it, and its ETag is the base
+    // the next writes name.
+    let shown = ui_raw(&ui_gw, (Method::GET, cap), None, None).await;
+    let ran = cli(&cli_gw, BEARER, &["cap", "remote", "show", "weather"]).await;
+    assert_eq!((shown.0, ran.raw.0), (200, 200), "show: the same status");
+    assert_eq!(ran.raw.1, shown.2, "show: the same body");
+    assert_eq!(ran.stdout, shown.2, "show: stdout is the gateway's body");
+    assert_eq!(ran.exit, CliExit::Ok, "show: {}", ran.stderr);
+    let tag = shown.1.expect("show answers with an ETag");
+    // A stale revision is refused alike, nothing written.
+    for (want, method, argv) in [
+        (
+            409,
+            Method::PUT,
+            vec![
+                "cap",
+                "remote",
+                "update",
+                "weather",
+                "--file",
+                &next,
+                "--if-match",
+                "\"stale\"",
+            ],
+        ),
+        (
+            409,
+            Method::DELETE,
+            vec![
+                "cap",
+                "remote",
+                "remove",
+                "weather",
+                "--if-match",
+                "\"stale\"",
+            ],
+        ),
+    ] {
+        let body = (method == Method::PUT).then(|| ("text/yaml", changed().into_bytes()));
+        step(
+            pair,
+            (want, CliExit::Gateway),
+            (method, cap, body, Some("\"stale\"")),
+            &argv,
+        )
+        .await;
+    }
+    // The exact revision lands, then validate, then the new revision removes.
+    step(
+        pair,
+        (200, CliExit::Ok),
+        (Method::PUT, cap, yaml_body(changed()), Some(tag.as_str())),
+        &[
+            "cap",
+            "remote",
+            "update",
+            "weather",
+            "--file",
+            &next,
+            "--if-match",
+            tag.as_str(),
+        ],
+    )
+    .await;
+    step(
+        pair,
+        (200, CliExit::Ok),
+        (
+            Method::POST,
+            "/ui/api/capabilities/weather/validate",
+            yaml_body(YAML.to_owned()),
+            None,
+        ),
+        &["cap", "remote", "validate", "weather", "--file", &first],
+    )
+    .await;
+    let updated = ui_raw(&ui_gw, (Method::GET, cap), None, None).await;
+    let tag = updated.1.expect("show answers with an ETag");
+    step(
+        pair,
+        (200, CliExit::Ok),
+        (Method::DELETE, cap, None, Some(tag.as_str())),
+        &[
+            "cap",
+            "remote",
+            "remove",
+            "weather",
+            "--if-match",
+            tag.as_str(),
+        ],
+    )
+    .await;
+}
