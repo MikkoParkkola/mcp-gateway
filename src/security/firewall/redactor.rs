@@ -377,6 +377,17 @@ impl Redactor {
         let mut matched = Vec::new();
         let mut spans = Vec::new();
         for (idx, found) in found_by {
+            // In a valid document a value span outside every string literal
+            // is a number, not this rule's finding: dropped, so the leaf is
+            // not redacted whole and the text still parses.
+            let found = if idx == AWSSK {
+                found
+                    .into_iter()
+                    .filter(|&(start, _)| starts_in_literal(start))
+                    .collect()
+            } else {
+                found
+            };
             // Judged on the matches as found: a piece left after an exempt
             // value is cut out can start on that value's closing quote. No
             // pattern starts on a quote (P2 pins their text), so a match in
@@ -585,15 +596,24 @@ impl Redactor {
     /// free `<text>#n`, so two keys never collapse into one. A per-name counter
     /// keeps n colliding keys linear rather than re-probing from `#2`.
     fn redact_keys(&self, map: &mut Map<String, Value>, findings: &mut Vec<Finding>) {
-        let entries = std::mem::take(map);
+        // Every key is judged first: a key the set matches may still be left
+        // as sent (a rule's own checks refuse it), and its name must be
+        // reserved like any clean key's, or a redacted key could take it.
+        let judged: Vec<(String, Value, Option<String>)> = std::mem::take(map)
+            .into_iter()
+            .map(|(key, value)| {
+                let candidate = self.redact_text(&key, Site::Key, findings);
+                (key, value, candidate)
+            })
+            .collect();
         let mut names = KeyNames::reserving(
-            entries
-                .keys()
-                .filter(|key| !self.set.is_match(key))
-                .cloned(),
+            judged
+                .iter()
+                .filter(|(_, _, candidate)| candidate.is_none())
+                .map(|(key, _, _)| key.clone()),
         );
-        for (key, value) in entries {
-            let Some(candidate) = self.redact_text(&key, Site::Key, findings) else {
+        for (key, value, candidate) in judged {
+            let Some(candidate) = candidate else {
                 map.insert(key, value);
                 continue;
             };
