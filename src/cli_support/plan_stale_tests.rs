@@ -6,7 +6,9 @@
 
 use super::plan_tests::{Home, LITERAL, WITH_KEY, plan_a};
 use crate::config::Config;
-use crate::config_persistence::{ApplyError, CommentLoss, plan_config, plan_skipping_substitution};
+use crate::config_persistence::{
+    ApplyError, CommentLoss, HookAt, plan_config, plan_skipping_substitution,
+};
 use std::sync::{Arc, Mutex};
 
 /// The refusal's stable words.
@@ -235,9 +237,9 @@ fn an_apply_with_nothing_to_write_still_refuses_a_changed_file() {
     assert_left_as(&home, outside.as_bytes());
 }
 
-/// CFGW.1, the final check sits immediately before the write: an edit landing after the new text was rendered and
-/// validated (the seam runs there) is refused, the entries made are removed, and the edit survives. This row fails if
-/// the final compare is ever moved back before the validation.
+/// CFGW.1, the final check sits immediately before the write, after the new text validated: an edit landing right
+/// after that validation (the seam fires there, tied to the validation and not to the check) is refused, the entries
+/// made are removed, and the edit survives. This row fails if the compare is ever moved above the validation.
 #[test]
 fn an_edit_landing_after_validation_is_refused_before_the_write() {
     let home = Home::new(&marked("OLDMARK"));
@@ -245,7 +247,7 @@ fn an_edit_landing_after_validation_is_refused_before_the_write() {
     let outside = marked("NEWMARK");
     let (path, text) = (home.config.clone(), outside.clone());
     let error = plan
-        .apply_typed_with_hook_before_final_check(home.store(4096), move || {
+        .apply_typed_with_hook(home.store(4096), HookAt::AfterValidation, move || {
             std::fs::write(&path, &text).expect("an outside edit");
         })
         .expect_err("changed after validation");
@@ -269,7 +271,7 @@ fn an_edit_landing_before_a_no_write_apply_ends_is_refused() {
     let outside = marked("NEWMARK");
     let (path, text) = (home.config.clone(), outside.clone());
     let error = plan
-        .apply_typed_with_hook_before_final_check(no_store, move || {
+        .apply_typed_with_hook(no_store, HookAt::BeforeNoWriteCheck, move || {
             std::fs::write(&path, &text).expect("an outside edit");
         })
         .expect_err("changed after the first check");
@@ -559,10 +561,13 @@ fn a_second_plan_waits_while_an_applied_batch_is_stored() {
         "the second plan waits for the lock while the batch is stored"
     );
     // The settlement boundary: the second plan loaded the file only after the first apply had written it, so it read
-    // the store's reference where the first plan's literal had been.
-    assert!(
-        saw.as_deref().is_some_and(|value| value != LITERAL),
-        "the second plan read what the first apply wrote, not the old file: {saw:?}"
+    // exactly the reference the fake store recorded for the entry the first apply made.
+    let recorded = home.references();
+    assert_eq!(recorded.len(), 1, "the first apply stored one entry");
+    assert_eq!(
+        saw.as_deref(),
+        Some(recorded[0].as_str()),
+        "the second plan read what the first apply wrote, not the old file"
     );
 }
 

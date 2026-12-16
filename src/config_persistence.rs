@@ -16,10 +16,10 @@ pub use data_dir::gateway_data_dir;
 #[cfg(feature = "cost-governance")]
 pub(crate) use data_dir::legacy_data_dir;
 #[cfg(test)]
-pub(crate) use plan::ApplyError;
-#[cfg(test)]
 pub(crate) use plan::plan_skipping_substitution;
 pub use plan::{Applied, ConfigPlan, PlanView, plan_config};
+#[cfg(test)]
+pub(crate) use plan::{ApplyError, HookAt};
 pub(crate) use plan::{STORED_PLACEHOLDER, plan_text};
 
 /// Load config from `path`, returning the default config, each switch decided

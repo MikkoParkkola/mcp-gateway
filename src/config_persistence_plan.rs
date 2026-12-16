@@ -491,11 +491,13 @@ impl ConfigPlan {
         let mut dropped = Vec::new();
         if let Some((text, lines)) = rendered {
             let parsed = parses(&path, &text)?;
+            // A row's outside edit lands here, right after the new text validated: the final check below must still
+            // come after it.
+            #[cfg(test)]
+            run_hook_at(HookAt::AfterValidation);
             // The final check, immediately before the write with nothing between: an editor that ignores the lock may
             // have landed during the store step or the validation above. It also runs the target check, so a config
             // the path no longer names is refused here as it always was.
-            #[cfg(test)]
-            run_before_final_check();
             check_unchanged(&path, locked, snapshot)?;
             super::write_yaml_at(&locked.target, &text)?;
             dropped = lines;
@@ -508,7 +510,7 @@ impl ConfigPlan {
             // Nothing is written: the same final check before success, so no apply reports on a config the path no
             // longer names or on a file that changed since the plan.
             #[cfg(test)]
-            run_before_final_check();
+            run_hook_at(HookAt::BeforeNoWriteCheck);
             check_unchanged(&path, locked, snapshot)?;
         }
         Ok(Applied {
@@ -518,18 +520,25 @@ impl ConfigPlan {
         })
     }
 
-    /// Test seam: `apply_typed` with `hook` run once immediately before the final check, after the new text has been
-    /// rendered and validated, so a row can land an outside edit at exactly that point.
+    /// Test seam: `apply_typed` with `hook` run once at `at` (see [`HookAt`]), so a row can land an outside edit at
+    /// exactly that point. The hook is disarmed however the call ends, an unwind included.
     #[cfg(test)]
-    pub(crate) fn apply_typed_with_hook_before_final_check(
+    pub(crate) fn apply_typed_with_hook(
         self,
         open: impl FnOnce() -> Result<Opened, String>,
+        at: HookAt,
         hook: impl FnOnce() + 'static,
     ) -> Result<Applied, ApplyError> {
-        BEFORE_FINAL_CHECK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
-        let applied = self.apply_typed(open);
-        BEFORE_FINAL_CHECK.with(|slot| *slot.borrow_mut() = None);
-        applied
+        /// Clears the armed hook when dropped.
+        struct Disarm;
+        impl Drop for Disarm {
+            fn drop(&mut self) {
+                HOOK.with(|slot| *slot.borrow_mut() = None);
+            }
+        }
+        HOOK.with(|slot| *slot.borrow_mut() = Some((at, Box::new(hook))));
+        let _disarm = Disarm;
+        self.apply_typed(open)
     }
 
     /// Test seam (row D14): `apply_with` with its panic point armed, so it unwinds inside `apply_with`, after the
@@ -556,15 +565,33 @@ impl ConfigPlan {
 thread_local! {
     /// Row D14's panic point inside `apply_with`, armed only by `apply_with_panic_before_write`.
     static PANIC_BEFORE_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// What runs once immediately before the final check, armed only by `apply_typed_with_hook_before_final_check`.
-    static BEFORE_FINAL_CHECK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+    /// What runs once at its [`HookAt`] point, armed only by `apply_typed_with_hook`.
+    static HOOK: std::cell::RefCell<Option<(HookAt, Box<dyn FnOnce()>)>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// Runs the armed hook, once, if a row armed one.
+/// Where a row's hook runs inside `apply`.
 #[cfg(test)]
-fn run_before_final_check() {
-    if let Some(hook) = BEFORE_FINAL_CHECK.with(|slot| slot.borrow_mut().take()) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HookAt {
+    /// Right after the new text validated, on the write path, before the final check.
+    AfterValidation,
+    /// On the path that writes nothing, before its final check.
+    BeforeNoWriteCheck,
+}
+
+/// Runs the armed hook, once, when it was armed for `at`.
+#[cfg(test)]
+fn run_hook_at(at: HookAt) {
+    let armed = HOOK.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.as_ref().is_some_and(|(point, _)| *point == at) {
+            slot.take()
+        } else {
+            None
+        }
+    });
+    if let Some((_, hook)) = armed {
         hook();
     }
 }
