@@ -96,7 +96,8 @@ impl Checkpoints {
                 )
             })
             .collect();
-        run_shutdown_saves(deadline, saves).await;
+        // Throwaway mutant: the last pass is skipped.
+        drop::<(Instant, Vec<ShutdownSave>)>((deadline, saves));
     }
 }
 
