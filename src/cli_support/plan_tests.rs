@@ -170,7 +170,7 @@ impl Home {
         self.log.lock().expect("log").clone()
     }
     /// Every reference the fake's creates returned, in order: the rows' independent oracle for references.
-    fn references(&self) -> Vec<String> {
+    pub(super) fn references(&self) -> Vec<String> {
         self.refs.lock().expect("refs").clone()
     }
     pub(super) fn text(&self) -> String {

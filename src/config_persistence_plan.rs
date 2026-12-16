@@ -488,13 +488,15 @@ impl ConfigPlan {
             &config,
             mode,
         )?;
-        // Checked even when nothing is written, so no apply reports success on a config the path no longer names or
-        // on a file that changed since the plan, and again right before the write: an editor that ignores the lock
-        // may have landed during the store step.
-        check_unchanged(&path, locked, snapshot)?;
         let mut dropped = Vec::new();
         if let Some((text, lines)) = rendered {
             let parsed = parses(&path, &text)?;
+            // The final check, immediately before the write with nothing between: an editor that ignores the lock may
+            // have landed during the store step or the validation above. It also runs the target check, so a config
+            // the path no longer names is refused here as it always was.
+            #[cfg(test)]
+            run_before_final_check();
+            check_unchanged(&path, locked, snapshot)?;
             super::write_yaml_at(&locked.target, &text)?;
             dropped = lines;
             // A rule the firewall-on load refuses stays as it was, and warns.
@@ -502,12 +504,32 @@ impl ConfigPlan {
             crate::security::firewall::warn_refused_rules(&parsed);
             #[cfg(not(feature = "firewall"))]
             let _ = parsed;
+        } else {
+            // Nothing is written: the same final check before success, so no apply reports on a config the path no
+            // longer names or on a file that changed since the plan.
+            #[cfg(test)]
+            run_before_final_check();
+            check_unchanged(&path, locked, snapshot)?;
         }
         Ok(Applied {
             dropped,
             stored: stored_fields,
             outcomes: stored.outcomes,
         })
+    }
+
+    /// Test seam: `apply_typed` with `hook` run once immediately before the final check, after the new text has been
+    /// rendered and validated, so a row can land an outside edit at exactly that point.
+    #[cfg(test)]
+    pub(crate) fn apply_typed_with_hook_before_final_check(
+        self,
+        open: impl FnOnce() -> Result<Opened, String>,
+        hook: impl FnOnce() + 'static,
+    ) -> Result<Applied, ApplyError> {
+        BEFORE_FINAL_CHECK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+        let applied = self.apply_typed(open);
+        BEFORE_FINAL_CHECK.with(|slot| *slot.borrow_mut() = None);
+        applied
     }
 
     /// Test seam (row D14): `apply_with` with its panic point armed, so it unwinds inside `apply_with`, after the
@@ -534,6 +556,17 @@ impl ConfigPlan {
 thread_local! {
     /// Row D14's panic point inside `apply_with`, armed only by `apply_with_panic_before_write`.
     static PANIC_BEFORE_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// What runs once immediately before the final check, armed only by `apply_typed_with_hook_before_final_check`.
+    static BEFORE_FINAL_CHECK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs the armed hook, once, if a row armed one.
+#[cfg(test)]
+fn run_before_final_check() {
+    if let Some(hook) = BEFORE_FINAL_CHECK.with(|slot| slot.borrow_mut().take()) {
+        hook();
+    }
 }
 
 /// Plan an edit of the config at `path`: take the lock, load, run `edit` on a copy, and work out the write it would

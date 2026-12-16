@@ -235,6 +235,48 @@ fn an_apply_with_nothing_to_write_still_refuses_a_changed_file() {
     assert_left_as(&home, outside.as_bytes());
 }
 
+/// CFGW.1, the final check sits immediately before the write: an edit landing after the new text was rendered and
+/// validated (the seam runs there) is refused, the entries made are removed, and the edit survives. This row fails if
+/// the final compare is ever moved back before the validation.
+#[test]
+fn an_edit_landing_after_validation_is_refused_before_the_write() {
+    let home = Home::new(&marked("OLDMARK"));
+    let plan = plan_a(&home);
+    let outside = marked("NEWMARK");
+    let (path, text) = (home.config.clone(), outside.clone());
+    let error = plan
+        .apply_typed_with_hook_before_final_check(home.store(4096), move || {
+            std::fs::write(&path, &text).expect("an outside edit");
+        })
+        .expect_err("changed after validation");
+    stale_text(error);
+    assert_left_as(&home, outside.as_bytes());
+    let calls = home.calls();
+    assert_eq!(calls.len(), 2, "a create, then its removal: {calls:?}");
+    assert!(!home.holds(&calls[0]), "the entry made is gone");
+}
+
+/// CFGW.1, the same for an apply with nothing to write: an edit landing after the first check, right before the
+/// apply would report success, is refused.
+#[test]
+fn an_edit_landing_before_a_no_write_apply_ends_is_refused() {
+    let home = Home::new(&marked("OLDMARK"));
+    let plan = plan_config(&home.config, CommentLoss::Refuse, |_: &mut Config| {
+        Ok(super::SecretPlan::none())
+    })
+    .expect("a plan");
+    assert!(!plan.view().changes, "the plan changes nothing");
+    let outside = marked("NEWMARK");
+    let (path, text) = (home.config.clone(), outside.clone());
+    let error = plan
+        .apply_typed_with_hook_before_final_check(no_store, move || {
+            std::fs::write(&path, &text).expect("an outside edit");
+        })
+        .expect_err("changed after the first check");
+    stale_text(error);
+    assert_left_as(&home, outside.as_bytes());
+}
+
 /// CFGW.1, a config link re-pointed after the plan keeps the target check's own refusal (not the stale one), and
 /// neither file is written or made an entry for.
 #[cfg(unix)]
@@ -332,7 +374,13 @@ fn a_rollback_with_one_failed_delete_names_only_that_entry() {
         panic!("one entry could not be removed, so the error must say so: {error}");
     };
     assert_eq!(left.len(), 1, "only one entry is left: {left:?}");
-    assert!(left[0].contains("OTHER-KEY"), "the entry left: {left:?}");
+    // The full name of the entry whose delete failed, as the fake store recorded its create.
+    let survivor = created
+        .iter()
+        .find(|call| call.contains("OTHER-KEY"))
+        .and_then(|call| call.strip_prefix("create "))
+        .expect("the store recorded that entry's create");
+    assert_eq!(left[0], survivor, "the entry left, by its full name");
     for call in &created {
         let stays = call.contains("OTHER-KEY");
         assert_eq!(
@@ -379,6 +427,8 @@ fn the_printed_message_names_the_entry_left() {
 /// order of events; a long timeout only guards against a hang, the verdict is the event seen first.
 struct Probe {
     order: Arc<Mutex<Vec<&'static str>>>,
+    /// The `API_KEY` of backend `a` as the second plan's edit saw it once it held the lock: what the first apply left.
+    saw: Arc<Mutex<Option<String>>>,
     second: Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
     done: Arc<Mutex<std::sync::mpsc::Receiver<bool>>>,
 }
@@ -393,12 +443,14 @@ impl Probe {
         let (done_tx, done_rx) = channel::<bool>();
         let done = Arc::new(Mutex::new(done_rx));
         let order = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+        let saw = Arc::new(Mutex::new(None::<String>));
         let second = Arc::new(Mutex::new(None::<std::thread::JoinHandle<()>>));
-        let (path, order_in, second_in, done_in) = (
+        let (path, order_in, second_in, done_in, saw_in) = (
             home.config.clone(),
             Arc::clone(&order),
             Arc::clone(&second),
             Arc::clone(&done),
+            Arc::clone(&saw),
         );
         *home.hook.lock().expect("hook") = Some(Arc::new(move |call: &str| {
             if call == "deleted" {
@@ -407,9 +459,18 @@ impl Probe {
             if call != at {
                 return;
             }
-            let (path, done, order) = (path.clone(), done_tx.clone(), Arc::clone(&order_in));
+            let (path, done, order, saw) = (
+                path.clone(),
+                done_tx.clone(),
+                Arc::clone(&order_in),
+                Arc::clone(&saw_in),
+            );
             *second_in.lock().expect("second") = Some(std::thread::spawn(move || {
-                let planned = plan_config(&path, CommentLoss::Refuse, |_: &mut Config| {
+                let planned = plan_config(&path, CommentLoss::Refuse, |config: &mut Config| {
+                    *saw.lock().expect("saw") = config
+                        .backends
+                        .get("a")
+                        .and_then(|backend| backend.env.get("API_KEY").cloned());
                     Ok(super::SecretPlan::none())
                 });
                 order.lock().expect("order").push("second plan done");
@@ -430,14 +491,15 @@ impl Probe {
         }));
         Self {
             order,
+            saw,
             second,
             done,
         }
     }
 
     /// After the first apply returned: the second plan must end (bounded, so a stuck waiter fails the row instead of
-    /// hanging it) and must have succeeded; returns the recorded order.
-    fn finish(self) -> Vec<&'static str> {
+    /// hanging it) and must have succeeded; returns the recorded order and what the second plan's edit saw.
+    fn finish(self) -> (Vec<&'static str>, Option<String>) {
         use std::time::Duration;
         let first = self.order.lock().expect("order").first().copied();
         if first == Some("waiting") {
@@ -452,7 +514,9 @@ impl Probe {
         if let Some(thread) = self.second.lock().expect("second").take() {
             thread.join().expect("the second plan's thread ends");
         }
-        self.order.lock().expect("order").clone()
+        let order = self.order.lock().expect("order").clone();
+        let saw = self.saw.lock().expect("saw").clone();
+        (order, saw)
     }
 }
 
@@ -466,10 +530,16 @@ fn a_second_plan_waits_until_the_first_batch_settles() {
     plan_failing_after_store(&home)
         .apply_typed(home.store(4096))
         .expect_err("the apply fails");
+    let (order, saw) = probe.finish();
     assert_eq!(
-        probe.finish(),
+        order,
         ["waiting", "delete done", "second plan done"],
         "the second plan must wait for the lock while the batch settles, and end after the delete is done"
+    );
+    assert_eq!(
+        saw.as_deref(),
+        Some(LITERAL),
+        "the failed apply left the file as planned, and the second plan read it after the settle"
     );
 }
 
@@ -482,10 +552,17 @@ fn a_second_plan_waits_while_an_applied_batch_is_stored() {
     plan_a(&home)
         .apply_typed(home.store(4096))
         .expect("applied");
+    let (order, saw) = probe.finish();
     assert_eq!(
-        probe.finish(),
+        order,
         ["waiting", "second plan done"],
         "the second plan waits for the lock while the batch is stored"
+    );
+    // The settlement boundary: the second plan loaded the file only after the first apply had written it, so it read
+    // the store's reference where the first plan's literal had been.
+    assert!(
+        saw.as_deref().is_some_and(|value| value != LITERAL),
+        "the second plan read what the first apply wrote, not the old file: {saw:?}"
     );
 }
 
