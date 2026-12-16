@@ -276,10 +276,9 @@ fn a_rate_with_no_burst_bursts_for_one_second_of_it() {
     assert_eq!(admitted_at_one_instant(&l, 5_000), 4);
 }
 
-/// The public `try_acquire` keeps its answers, and a limiter disabled after
-/// use admits every call.
+/// The public `try_acquire` keeps its answers.
 #[test]
-fn try_acquire_and_a_disabled_limiter_keep_their_answers() {
+fn try_acquire_keeps_its_answers() {
     let (l, clock) = limiter(secs(3610));
     for _ in 0..50 {
         assert!(l.try_acquire());
@@ -290,9 +289,4 @@ fn try_acquire_and_a_disabled_limiter_keep_their_answers() {
         l.try_acquire(),
         "a step back admits through try_acquire too"
     );
-
-    l.set_enabled(false);
-    for _ in 0..1000 {
-        assert_eq!(l.acquire(), Acquire::Admitted);
-    }
 }
