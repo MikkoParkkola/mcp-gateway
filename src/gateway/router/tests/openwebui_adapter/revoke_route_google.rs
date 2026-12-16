@@ -3,27 +3,82 @@
 //! A Google disconnect asks Google to revoke only when no other Google
 //! account is connected on the gateway: Google ends the whole grant, so one
 //! owner's revoke would cut the others off. Real router, store and custody.
+//! The descriptor names Google's own issuer; a descriptor merely labelled
+//! `google` on another issuer is revoked as before.
 
 use super::*;
+
+const GOOGLE_ISSUER: &str = "https://accounts.google.com";
 
 /// An owner's key under Google's issuer, the one the Google descriptor names.
 fn gkey(subject: &str) -> AccountKey {
     AccountKey {
-        oauth_issuer: Provider::Google.issuer().into(),
+        oauth_issuer: GOOGLE_ISSUER.into(),
         ..key(subject)
+    }
+}
+
+/// The parent's configuration with its one descriptor under `issuer`.
+fn google_config(env: &std::path::Path, issuer: &str) -> crate::config::Config {
+    let mut config = config(env, true);
+    let descriptors = config.accounts.as_mut().unwrap().descriptors.as_mut();
+    let descriptor = descriptors.unwrap().get_mut(ACCOUNT).unwrap();
+    descriptor.provider = "google".into();
+    descriptor.issuer = Some(issuer.into());
+    config
+}
+
+/// One gateway whose only descriptor is Google's, seeded with `seeds`.
+async fn google_gateway(
+    issuer: &str,
+    seeds: &[(AccountKey, crate::personal_accounts::GrantRecord, Seed)],
+) -> Gateway {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let env = dir.path().join("adapter.env");
+    crate::gateway::test_helpers::write_owner_only(
+        &env,
+        format!("OWUI_ROUTE_HMAC={HMAC}\nOWUI_ROUTE_STORE=UVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVE=\n"),
+    )
+    .unwrap();
+    let config = google_config(&env, issuer);
+    let auth = Arc::new(ResolvedAuthConfig::from_config(
+        &config.auth,
+        crate::gateway::record_principal::TEST_RECORD_KEY,
+    ));
+    let (mut state, _store) = test_router_app_state_with(StreamingConfig::default(), config).await;
+    let log = crate::security::transparency_log::TransparencyLogConfig {
+        enabled: true,
+        path: dir.path().join("audit.ndjson").display().to_string(),
+        key_id: "fixture".into(),
+        ..crate::security::transparency_log::TransparencyLogConfig::default()
+    };
+    let logger = crate::security::TransparencyLogger::open(Arc::new(log)).unwrap();
+    {
+        let state = Arc::get_mut(&mut state).unwrap();
+        state.live_config = Arc::new(crate::config_reload::LiveConfig::with_auth(
+            (*state.live_config.get()).clone(),
+            auth,
+        ));
+        state.transparency_log = Some(Arc::new(logger));
+    }
+    let fixture = RevokeFixture::start_google(ACCOUNT, RESOURCE, seeds).await;
+    let router = create_router_with_accounts(Arc::clone(&state), None, Some(fixture.handles()));
+    Gateway {
+        router,
+        fixture,
+        state,
+        dir,
     }
 }
 
 /// Alice and Bob both hold a Google grant on one gateway.
 async fn two_owners(bob: Seed) -> Gateway {
-    gateway_for(
-        Provider::Google,
-        true,
+    google_gateway(
+        GOOGLE_ISSUER,
         &[
             (gkey("alice"), grant("alice"), Seed::Connected),
             (gkey("bob"), grant("bob"), bob),
         ],
-        RevocationEndpoint::Configured,
     )
     .await
 }
@@ -64,13 +119,8 @@ async fn google_disconnect_with_a_reconnect_required_sibling_sends_nothing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn google_disconnect_of_the_sole_holder_revokes() {
     // GIVEN
-    let gw = gateway_for(
-        Provider::Google,
-        true,
-        &[(gkey("alice"), grant("alice"), Seed::Connected)],
-        RevocationEndpoint::Configured,
-    )
-    .await;
+    let seeds = [(gkey("alice"), grant("alice"), Seed::Connected)];
+    let gw = google_gateway(GOOGLE_ISSUER, &seeds).await;
     // WHEN
     let (status, body) = delete(&gw, Some("alice"), ACCOUNT).await;
     // THEN
@@ -107,6 +157,23 @@ async fn google_last_two_disconnects_together_send_one_revoke() {
     assert_eq!(gw.fixture.received().len(), 2, "one owner's two tokens");
     assert_eq!(gw.fixture.state(&gkey("alice")).await, "revoked");
     assert_eq!(gw.fixture.state(&gkey("bob")).await, "revoked");
+}
+
+/// Control: a descriptor merely labelled `google` on another issuer is not
+/// Google's, so a disconnect beside another owner revokes as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_google_label_on_another_issuer_still_revokes_beside_another_owner() {
+    // GIVEN
+    let seeds = [
+        (key("alice"), grant("alice"), Seed::Connected),
+        (key("bob"), grant("bob"), Seed::Connected),
+    ];
+    let gw = google_gateway(ISSUER, &seeds).await;
+    // WHEN
+    let (status, body) = delete(&gw, Some("alice"), ACCOUNT).await;
+    // THEN
+    assert_eq!((status, body), (StatusCode::OK, revoked_body("confirmed")));
+    assert_eq!(gw.fixture.received(), both());
 }
 
 /// Control: a non-Google provider keeps revoking whatever else is connected.
