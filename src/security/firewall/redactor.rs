@@ -667,6 +667,25 @@ mod large;
 #[path = "redactor_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "redactor_aws_link_fixtures.rs"]
+mod aws_link_fixtures;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "redactor_aws_link_ctx_tests.rs"]
+mod aws_link_ctx_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "redactor_aws_link_c1_tests.rs"]
+mod aws_link_c1_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "redactor_aws_link_sites_tests.rs"]
+mod aws_link_sites_tests;
+
 #[cfg(tp4)]
 #[cfg(test)]
 #[path = "redactor_b2_tests.rs"]
