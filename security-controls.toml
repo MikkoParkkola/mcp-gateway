@@ -53,6 +53,10 @@ module = "src/security/rule_id.rs"
 reason = "the keyed id a decision record names a configured rule by (derived key, id form); it names rules, it refuses no request"
 
 [[coverage.not_a_control]]
+module = "src/security/aws_key_id.rs"
+reason = "the key-ID pattern and the presigned-link context check the redactor's credential rule and the response inspector share; it matches and exempts, the refusal is the firewall's and the inspector's"
+
+[[coverage.not_a_control]]
 module = "src/security/metrics_scrape.rs"
 reason = "test-only (#[cfg(test)]): reads the rendered metrics text back in rows; it is not compiled into the gateway and refuses nothing"
 
