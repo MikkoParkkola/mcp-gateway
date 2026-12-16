@@ -528,21 +528,28 @@ async fn r2_a_removed_key_is_refused_on_public_mcp() {
     assert_eq!(kinds(&text), INVALID, "{text}");
 }
 
-/// R6 (guard): a valid key whose own rate limit is used up is still served on
-/// a public path. The public branch runs no per-client preflight, and this
-/// change adds none.
+/// R6: a valid key whose own rate limit is used up is refused on a public
+/// path, as on a protected one: the public branch runs the same per-client
+/// preflight.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn r6_a_rate_limited_key_is_still_served_on_a_public_path() {
+async fn r6_a_rate_limited_key_is_refused_on_a_public_path() {
     let fx = fixture(Setup {
         auth: Some(with_public(expiring_key(None, 1), "/mcp")),
         ..Setup::default()
     })
     .await;
-    for attempt in 0..3 {
+    for (attempt, expected) in [
+        StatusCode::OK,
+        StatusCode::TOO_MANY_REQUESTS,
+        StatusCode::TOO_MANY_REQUESTS,
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let (status, _, body) = answered(&fx, "POST", "/mcp", header("Bearer k")).await;
         assert_eq!(
             status,
-            StatusCode::OK,
+            expected,
             "attempt {attempt}: {}",
             String::from_utf8_lossy(&body)
         );
