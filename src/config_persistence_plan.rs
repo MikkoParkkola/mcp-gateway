@@ -168,14 +168,18 @@ where
     Ok((config, secrets, view))
 }
 
-/// A server skipped for size goes back to what the file `held` under its name, or out.
-fn restore_skipped(config: &mut Config, held: Option<&Config>, skipped: &[String]) {
-    for name in skipped {
-        match held.and_then(|c| c.backends.get(name)) {
-            Some(original) => config.backends.insert(name.clone(), original.clone()),
-            None => config.backends.remove(name),
-        };
-    }
+/// Whether any of backend `name`'s planned `literals` (header flag, key, value) still sits in `config` as that literal.
+fn still_holds(config: &Config, name: &str, literals: &[(bool, String, String)]) -> bool {
+    literals.iter().any(|(header, key, value)| {
+        config.backends.get(name).is_some_and(|target| {
+            let map = if *header {
+                &target.headers
+            } else {
+                &target.env
+            };
+            map.get(key) == Some(value)
+        })
+    })
 }
 
 /// Fail closed on a lost update: the config file must still be what the plan read. The plan holds the config lock, but
@@ -430,11 +434,12 @@ impl ConfigPlan {
         let stored = crate::cli_support::store_planned(config.secrets.store, &secrets, open)?;
         entries.pending = stored.pending;
         // A server skipped for size goes back to what the file held under its name, or out.
-        restore_skipped(
-            &mut config,
-            current.as_ref().map(|(c, _)| c),
-            &stored.skipped,
-        );
+        for name in &stored.skipped {
+            match current.as_ref().and_then(|(c, _)| c.backends.get(name)) {
+                Some(original) => config.backends.insert(name.clone(), original.clone()),
+                None => config.backends.remove(name),
+            };
+        }
         let references: Vec<String> = entries
             .pending
             .as_ref()
@@ -466,18 +471,10 @@ impl ConfigPlan {
             }
         }
         // The check that cannot be skipped, by planned field: a kept field still holding its literal is refused.
-        let leaked = stored.kept.iter().any(|backend| {
-            backend.literals.iter().any(|(header, key, value)| {
-                config.backends.get(&backend.name).is_some_and(|target| {
-                    let map = if *header {
-                        &target.headers
-                    } else {
-                        &target.env
-                    };
-                    map.get(key) == Some(value)
-                })
-            })
-        });
+        let leaked = stored
+            .kept
+            .iter()
+            .any(|backend| still_holds(&config, &backend.name, &backend.literals));
         if leaked {
             return Err(
                 "Not saved: a value bound for the secret store is still in the config".to_owned(),
