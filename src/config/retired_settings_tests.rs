@@ -127,6 +127,46 @@ fn a_misspelled_signature_chain_key_is_still_refused() {
     );
 }
 
+/// The rate each shipped config sets, as (requests per second, burst). This
+/// stands in for the recorded digests of these four files, which carried the
+/// old rate-limit default and cannot be re-recorded: the fixture header says
+/// "the old backend has left the build, so these rows cannot be re-recorded".
+fn shipped_rate(rel: &str) -> (u32, u32) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join(rel)).expect("a shipped config reads");
+    let tree: serde_json::Value = crate::yaml::from_str(&text).expect("a shipped config parses");
+    let failsafe: crate::config::FailsafeConfig = tree
+        .get("failsafe")
+        .map_or_else(Default::default, |section| {
+            serde_json::from_value(section.clone()).expect("its failsafe section reads")
+        });
+    (
+        failsafe.rate_limit.requests_per_second,
+        failsafe.rate_limit.burst_size,
+    )
+}
+
+/// A shipped config that sets no rate has no limit; one that sets a rate keeps it.
+#[test]
+fn shipped_configs_keep_the_rate_they_set() {
+    for rel in [
+        "examples/minimal.yaml",
+        "examples/per-client-tool-scopes.yaml",
+    ] {
+        assert_eq!(shipped_rate(rel), (0, 0), "{rel} sets no rate limit");
+    }
+    for rel in [
+        "benchmarks/workload/gateway.workload.yaml",
+        "benchmarks/workload/gateway.workload.mixed.yaml",
+    ] {
+        assert_eq!(
+            shipped_rate(rel),
+            (500, 500),
+            "{rel} sets 500 with a burst of 500"
+        );
+    }
+}
+
 /// T2.3: `failsafe.retry.enabled` is retired. A config that still says
 /// `false` keeps retry on for what `resend_permission` allows; the internal
 /// `RetryPolicy.enabled` is only ever cleared per call, for a denied resend.
