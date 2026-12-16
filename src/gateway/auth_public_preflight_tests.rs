@@ -13,7 +13,6 @@ use tower::Service;
 
 use super::{AuthState, AuthenticatedClient, ResolvedAuthConfig, auth_middleware};
 use crate::config::{ApiKeyConfig, AuthConfig, CircuitBreakerConfig};
-use crate::key_server::TokenStore;
 
 const SECRET: &str = "public-preflight-secret-0123456789";
 const PUBLIC_PATH: &str = "/mcp";
@@ -137,13 +136,13 @@ async fn pubpf_a_key_server_token_on_a_public_path_is_treated_as_public() {
     let token = crate::key_server::TemporaryToken {
         jti: crate::key_server::InMemoryTokenStore::generate_jti(),
         token: crate::key_server::InMemoryTokenStore::generate_bearer(),
-        identity: crate::key_server::oidc::VerifiedIdentity {
-            subject: "sub".to_string(),
-            email: "user@issuer.test".to_string(),
-            name: None,
-            groups: vec![],
-            issuer: "https://issuer.test".to_string(),
-        },
+        identity: crate::key_server::oidc::VerifiedIdentity::new(
+            "sub".to_string(),
+            "user@issuer.test".to_string(),
+            None,
+            vec![],
+            "https://issuer.test".to_string(),
+        ),
         scopes: crate::key_server::store::TokenScopes {
             backends: vec!["*".to_string()],
             tools: vec![],
