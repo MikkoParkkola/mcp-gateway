@@ -161,6 +161,11 @@ pub(super) fn url_report(path: &Path, rewrite: &UrlRewrite, mode: RewriteMode) -
                 let why = match removal.on_load {
                     OnLoad::Refuses => "it never had an effect.",
                     OnLoad::Warns if key == "meta_mcp.cache_tools" => "it never had an effect.",
+                    OnLoad::Warns if key == "failsafe.rate_limit.enabled" => {
+                        "it is ignored in 4.0. What replaced it: \
+                         https://github.com/MikkoParkkola/mcp-gateway/blob/main/docs/\
+                         UPGRADING-4.0.md (\"Rate limiting applies only where a limit is set\")."
+                    }
                     OnLoad::Warns => {
                         "it is ignored in 4.0. What replaced it, and the hatch that \
                          remains: https://github.com/MikkoParkkola/mcp-gateway/blob/main/docs/\

@@ -92,8 +92,6 @@ pub(super) const HIDDEN_CONFIG_KEYS: &[&str] = &[
     "failsafe.circuit_breaker.success_threshold",
     "failsafe.health_check.interval",
     "failsafe.health_check.timeout",
-    "failsafe.rate_limit.burst_size",
-    "failsafe.rate_limit.requests_per_second",
     "failsafe.retry.initial_backoff",
     "failsafe.retry.max_attempts",
     "failsafe.retry.max_backoff",
