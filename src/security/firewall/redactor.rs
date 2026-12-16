@@ -683,6 +683,11 @@ mod aws_link_c1_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]
+#[path = "redactor_aws_link_corpus_tests.rs"]
+mod aws_link_corpus_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
 #[path = "redactor_aws_link_sites_tests.rs"]
 mod aws_link_sites_tests;
 
