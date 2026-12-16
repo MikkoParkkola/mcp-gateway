@@ -54,30 +54,17 @@ pub(crate) fn pattern() -> String {
 }
 
 /// The value span of one match of [`pattern`], or `None` when a post-filter
-/// refuses it: no ASCII letter or digit right before the name, matching
-/// quotes around a quoted name, exactly 40 characters, a quoted value closed
-/// by its own quote, the same name in both tags.
+/// refuses it: no ASCII letter or digit right before the name, exactly 40
+/// characters, a quoted value closed by its own quote, the same name in both
+/// tags. A quote around the name is optional and not matched.
 fn value_span(text: &str, caps: &regex::Captures<'_>) -> Option<(usize, usize)> {
     if let Some(name) = caps.name("name") {
         let before = text[..name.start()].chars().next_back();
         if before.is_some_and(|c| c.is_ascii_alphanumeric()) {
             return None;
         }
-        // A closing quote needs the same quote in front of the whole name, so
-        // a prefix (`PROD_`) sits inside the quotes. The prefix is everything
-        // back to whitespace or an ASCII punctuation mark other than `_`, `-`
-        // and `.`: any script, combining marks included.
-        let opening = text[..name.start()]
-            .trim_end_matches(|c: char| {
-                !(c.is_whitespace() || (c.is_ascii_punctuation() && !matches!(c, '_' | '-' | '.')))
-            })
-            .chars()
-            .next_back();
-        if let Some(close) = caps.name("cq")
-            && opening != text[close.range()].chars().next()
-        {
-            return None;
-        }
+        // Quotes around the name are optional and need not match: a closing
+        // quote with no opener, or one of another kind, still labels a secret.
         if let Some(quoted) = caps.name("qv") {
             let open = caps.name("vq")?;
             let closed = text[quoted.end()..].chars().next() == text[open.range()].chars().next();

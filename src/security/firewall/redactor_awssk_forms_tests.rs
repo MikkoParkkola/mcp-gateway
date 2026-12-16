@@ -141,8 +141,8 @@ fn xml_needs_the_same_alias_in_both_tags_and_a_closing_tag() {
     assert_untouched(&format!("<awssecretkey>{secret}</other>"));
 }
 
-/// The quotes wrap the whole name, prefix included, in either kind; a
-/// double-quoted name with a double-quoted value inside text that is not a
+/// Quotes around a prefixed name, in either kind; a double-quoted name with a
+/// double-quoted value inside text that is not a
 /// whole JSON document is the shape a log line carries.
 #[test]
 fn a_quoted_prefixed_name_and_a_fragment_inside_log_text_block() {
@@ -163,10 +163,26 @@ fn a_quoted_prefixed_name_and_a_fragment_inside_log_text_block() {
     }
     let fragment = format!("level=info msg={{\"aws_secret_key\": \"{secret}\"}} done");
     assert_blocks(&fragment, &secret, "aws_secret_key");
-    // A closing quote with no opening one, or one of another kind, is not a
-    // quoted name (an opening quote alone is fine: a quoted log line).
-    assert_untouched(&format!("PROD_aws_secret_key\"={secret}"));
-    assert_untouched(&format!("'PROD_aws_secret_key\"={secret}"));
+    // Quotes around the name are optional and need not match: a closing quote
+    // with no opener, or one of another kind, still labels a secret, and a
+    // quoted name may hold a space.
+    assert_blocks(
+        &format!("PROD_aws_secret_key\"={secret}"),
+        &secret,
+        "PROD_aws_secret_key",
+    );
+    assert_blocks(
+        &format!("'PROD_aws_secret_key\"={secret}"),
+        &secret,
+        "PROD_aws_secret_key",
+    );
+    for quote in ['"', '\''] {
+        assert_blocks(
+            &format!("{quote}my aws_secret_key{quote}={secret}"),
+            &secret,
+            "my aws_secret_key",
+        );
+    }
 }
 
 /// The boundary is ASCII only: a non-ASCII character in front is not a letter
@@ -185,14 +201,15 @@ fn a_non_ascii_character_in_front_of_an_alias_does_not_defeat_it() {
         "secretaccesskey",
     );
     // The quotes wrap a name that starts with a non-ASCII letter, a letter
-    // with a combining mark, or a digit of another script.
+    // with a combining mark, or a digit of another script: the delivered text
+    // is the name as sent with only the value replaced.
     for prefix in ["\u{e9}", "e\u{301}", "\u{661}", "\u{4e2d}_"] {
         for quote in ['\'', '"'] {
-            assert_blocks(
-                &format!("{quote}{prefix}PROD_aws_secret_key{quote}={secret}"),
-                &secret,
-                "PROD_aws_secret_key",
-            );
+            let text = format!("{quote}{prefix}PROD_aws_secret_key{quote}={secret}");
+            assert_blocks(&text, &secret, "PROD_aws_secret_key");
+            let (_, out) = scan(&json!(text));
+            let expected = format!("{quote}{prefix}PROD_aws_secret_key{quote}={REDACTED}");
+            assert_eq!(out, json!(expected));
         }
     }
 }
