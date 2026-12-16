@@ -58,8 +58,10 @@ fn blocked(
     (verdict.expect("ran"), lines)
 }
 
-/// Every finding of a Block has its own WARN line naming its category,
-/// severity and rule; no captured line holds a secret.
+/// Every finding of a Block has its own WARN line, and the captured lines
+/// carry exactly the expected (category, severity, rule, server, tool) fields,
+/// repeats counted, so a wrong severity or a rule in another field fails; no
+/// captured line holds a secret.
 fn assert_each_finding_logged(
     verdict: &FirewallVerdict,
     lines: &[String],
@@ -68,27 +70,29 @@ fn assert_each_finding_logged(
 ) {
     assert!(!verdict.allowed, "the fixture must block");
     assert!(!verdict.findings.is_empty(), "a block carries a finding");
-    let warns: Vec<&String> = lines
+    let mut logged: Vec<String> = lines
         .iter()
-        .filter(|line| line.contains("WARN") && line.contains("response blocked by finding"))
+        .filter(|line| line.contains("WARN"))
+        .filter_map(|line| {
+            line.split_once("response blocked by finding ")
+                .map(|(_, fields)| fields)
+        })
+        .map(|fields| fields.trim_end().to_owned())
         .collect();
-    assert_eq!(
-        warns.len(),
-        verdict.findings.len(),
-        "one WARN per finding: {lines:?}"
-    );
-    for finding in &verdict.findings {
-        let line = warns
-            .iter()
-            .find(|line| line.contains(&finding.description))
-            .unwrap_or_else(|| panic!("no WARN for {:?}: {lines:?}", finding.description));
-        assert!(
-            line.contains(&format!("category={category}")),
-            "category: {line}"
-        );
-        assert!(line.contains("severity="), "severity: {line}");
-        assert!(line.contains("rule="), "rule: {line}");
-    }
+    let mut expected: Vec<String> = verdict
+        .findings
+        .iter()
+        .map(|finding| {
+            assert_eq!(format!("{:?}", finding.scan_type), category);
+            format!(
+                "category={category} severity={:?} rule={} server=\"gateway\" tool=\"gateway_execute\"",
+                finding.severity, finding.description
+            )
+        })
+        .collect();
+    logged.sort();
+    expected.sort();
+    assert_eq!(logged, expected, "block lines vs findings: {lines:?}");
     for line in lines {
         assert!(
             secrets.iter().all(|secret| !line.contains(secret)),
@@ -133,13 +137,32 @@ fn a_prompt_injection_block_logs_its_rule() {
     assert_each_finding_logged(&verdict, &lines, "PromptInjection", &[INJECTION]);
 }
 
-/// An allowed answer logs no block.
+/// An allowed answer logs no block, including one that has a real finding
+/// under a Warn verdict.
 #[test]
 fn an_allowed_answer_logs_no_block_line() {
     let (firewall, _dir, _path) = response_fixture(FirewallConfig::default());
     let mut response = json!({"content": [{"type": "text", "text": "hello"}]});
     let (verdict, lines) = blocked(&firewall, &mut response, ResponseMutationPolicy::Immutable);
     assert!(verdict.allowed);
+    assert!(
+        lines
+            .iter()
+            .all(|l| !l.contains("response blocked by finding")),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn a_warn_verdict_with_a_real_finding_logs_no_block_line() {
+    let (firewall, _dir, _path) = response_fixture(FirewallConfig {
+        rules: vec![response_rule("inspect_me", FirewallAction::Warn)],
+        ..FirewallConfig::default()
+    });
+    let mut response = json!({"content": [{"type": "text", "text": INJECTION}]});
+    let (verdict, lines) = blocked(&firewall, &mut response, ResponseMutationPolicy::Redact);
+    assert!(verdict.allowed, "a Warn verdict delivers");
+    assert!(!verdict.findings.is_empty(), "the finding is real");
     assert!(
         lines
             .iter()
