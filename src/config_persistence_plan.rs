@@ -572,9 +572,12 @@ thread_local! {
     /// Row D14's panic point inside `apply_with`, armed only by `apply_with_panic_before_write`.
     static PANIC_BEFORE_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// What runs once at its [`HookAt`] point, armed only by `apply_typed_with_hook`.
-    static HOOK: std::cell::RefCell<Option<(HookAt, Box<dyn FnOnce()>)>> =
-        const { std::cell::RefCell::new(None) };
+    static HOOK: std::cell::RefCell<Option<ArmedHook>> = const { std::cell::RefCell::new(None) };
 }
+
+/// A row's hook and the point it runs at.
+#[cfg(test)]
+type ArmedHook = (HookAt, Box<dyn FnOnce()>);
 
 /// Where a row's hook runs inside `apply`.
 #[cfg(test)]
