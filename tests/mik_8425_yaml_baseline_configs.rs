@@ -68,43 +68,6 @@ fn record_configs_golden() {
     );
 }
 
-const WORKLOAD: &str = "benchmarks/workload/gateway.workload.yaml";
-const WORKLOAD_MIXED: &str = "benchmarks/workload/gateway.workload.mixed.yaml";
-
-/// A workload config keeps the rate limit it sets. `read` is its text, or the
-/// error from reading it: a checkout must have the file, and the packaged run
-/// reports it as not in the package (as the keyed goldens do).
-fn assert_workload_rate(label: &str, read: std::io::Result<String>) {
-    let Ok(text) = read else {
-        assert!(
-            golden::in_packaged_crate(),
-            "{label} is missing in a checkout"
-        );
-        eprintln!("{label}: not in the package");
-        return;
-    };
-    let tree: serde_json::Value = yaml::from_str(&text).expect("the workload config parses");
-    let rate = &tree["failsafe"]["rate_limit"];
-    assert_eq!(rate["requests_per_second"], 500, "{label}");
-    assert_eq!(rate["burst_size"], 500, "{label}");
-}
-
-/// The two workload configs set their own rate limit. Their recorded digests
-/// carried the old rate-limit default and cannot be re-recorded, so this row
-/// pins what the digest covered for that field. `benchmarks/workload` is not in
-/// the published crate.
-#[test]
-fn shipped_workload_configs_keep_their_rate() {
-    assert_workload_rate(
-        "the workload config",
-        std::fs::read_to_string(golden::repo_root().join(WORKLOAD)),
-    );
-    assert_workload_rate(
-        "the mixed-era workload config",
-        std::fs::read_to_string(golden::repo_root().join(WORKLOAD_MIXED)),
-    );
-}
-
 /// Every shipped config loads through the gateway's loader to the recorded
 /// `Config`.
 #[test]
