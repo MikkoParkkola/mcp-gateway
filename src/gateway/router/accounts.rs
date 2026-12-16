@@ -252,15 +252,6 @@ fn own_key(
     identity: &VerifiedIdentity,
     account_id: &str,
 ) -> Result<AccountKey, NoKey> {
-    own_account(config, identity, account_id).map(|(key, _)| key)
-}
-
-/// [`own_key`] with the provider family of the descriptor it was built from.
-fn own_account(
-    config: &Config,
-    identity: &VerifiedIdentity,
-    account_id: &str,
-) -> Result<(AccountKey, ProviderFamily), NoKey> {
     let descriptors =
         account_bindings::compile_descriptors(config).map_err(|_| NoKey::Unavailable)?;
     let descriptor = descriptors
@@ -269,13 +260,29 @@ fn own_account(
         .and_then(|compiled| compiled.account)
         .map(|(descriptor, _revision)| descriptor)
         .ok_or(NoKey::NotFound)?;
-    let family = if is_google_issuer(&descriptor.issuer) {
+    account_key(Some(Principal::Verified(identity)), &descriptor).map_err(|_| NoKey::NotFound)
+}
+
+/// [`own_key`] with the provider family of the descriptor it was built from.
+fn own_account(
+    config: &Config,
+    identity: &VerifiedIdentity,
+    account_id: &str,
+) -> Result<(AccountKey, ProviderFamily), NoKey> {
+    let key = own_key(config, identity, account_id)?;
+    let compiled = account_bindings::compile_descriptors(config).map_err(|_| NoKey::Unavailable)?;
+    let google = compiled.iter().any(|one| {
+        one.descriptor_id == account_id
+            && one
+                .account
+                .as_ref()
+                .is_some_and(|(descriptor, _)| is_google_issuer(&descriptor.issuer))
+    });
+    let family = if google {
         ProviderFamily::Google
     } else {
         ProviderFamily::Other
     };
-    let key = account_key(Some(Principal::Verified(identity)), &descriptor)
-        .map_err(|_| NoKey::NotFound)?;
     Ok((key, family))
 }
 
