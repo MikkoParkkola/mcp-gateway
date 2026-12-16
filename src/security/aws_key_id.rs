@@ -19,10 +19,12 @@
 pub(crate) const PATTERN: &str = r"(?:AKIA|ASIA)[A-Z0-9]{16}";
 
 /// The credential parameter's name and `=`, right before the ID.
+#[cfg(feature = "firewall")]
 const PARAM: &[u8] = b"x-amz-credential=";
 
 /// Whether the ID at `text[start..end]` is the credential parameter of a
-/// presigned link.
+/// presigned link. Only the firewall's redactor asks.
+#[cfg(feature = "firewall")]
 pub(crate) fn is_link_credential(text: &str, start: usize, end: usize) -> bool {
     let bytes = text.as_bytes();
     let Some(param_at) = start.checked_sub(PARAM.len()) else {
