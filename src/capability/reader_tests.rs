@@ -27,6 +27,23 @@ fn tight() -> Bounds {
     }
 }
 
+/// The seam changes nothing by itself: a fault naming no directory in the root
+/// walks as the plain walk does.
+#[cfg(unix)]
+#[test]
+fn a_fault_naming_nothing_walks_as_the_plain_walk() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "sub/x.yaml");
+    write(dir.path(), "top.yaml");
+    let fault = super::sys::Fault::OpenDir("absent".into());
+
+    let faulted = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
+    let plain = walk(dir.path(), &tight()).unwrap();
+
+    assert_eq!(faulted.files.len(), plain.files.len());
+    assert_eq!(faulted.coverage.unlisted, plain.coverage.unlisted);
+}
+
 /// MIK-11350.READ.3 (T35): the depth bound stops a branch and the rest loads.
 #[test]
 fn the_depth_bound_stops_a_branch() {

@@ -185,6 +185,16 @@ pub(crate) fn walk(root: &Path, bounds: &Bounds) -> std::io::Result<Walk> {
     sys::walk(root, bounds)
 }
 
+/// [`walk`] with a failure injected at one named directory (unix rows).
+#[cfg(all(test, unix))]
+pub(crate) fn walk_with_fault(
+    root: &Path,
+    bounds: &Bounds,
+    fault: sys::Fault,
+) -> std::io::Result<Walk> {
+    sys::walk_with_fault(root, bounds, fault)
+}
+
 /// Read one capability file at `path` given on its own, with no root to
 /// confine it to (a single-file parse): the open never blocks, the handle must
 /// be a regular file, and the size is bounded. Walks that know their root use

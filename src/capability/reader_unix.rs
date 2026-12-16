@@ -119,6 +119,33 @@ struct Ctx<'a> {
     /// Called after each resolution step with its number, from 1.
     #[cfg(test)]
     hook: Option<&'a dyn Fn(usize)>,
+    /// A failure a row injects where the filesystem would not fail it.
+    #[cfg(test)]
+    fault: Option<Fault>,
+}
+
+/// Test only: one named directory fails to open, or fails its identity check,
+/// as a refused open or a failed `fstat` would. Permissions cannot stand in
+/// for it: a root-run CI job opens a mode-000 directory.
+#[cfg(test)]
+#[derive(Clone, Debug)]
+pub(crate) enum Fault {
+    /// Opening a directory with this file name fails.
+    OpenDir(std::ffi::OsString),
+    /// The identity check of a directory entered under this file name fails.
+    Identity(std::ffi::OsString),
+}
+
+/// [`walk`] with `fault` injected.
+#[cfg(test)]
+pub(super) fn walk_with_fault(root: &Path, bounds: &Bounds, fault: Fault) -> std::io::Result<Walk> {
+    let mut ctx = Ctx::open(root, bounds)?;
+    ctx.fault = Some(fault);
+    let id = id_of(&ctx.root).ok_or_else(|| std::io::Error::other("cannot stat the root"))?;
+    let first = rustix::io::dup(&ctx.root)?;
+    let mut ancestry = vec![id];
+    let _ = ctx.visit(&first, root, &[], 0, 0, &mut ancestry);
+    Ok(ctx.out)
 }
 
 /// (`st_dev`, `st_ino`): which directory a handle is.
@@ -164,6 +191,8 @@ impl<'a> Ctx<'a> {
             trail: Vec::new(),
             #[cfg(test)]
             hook: None,
+            #[cfg(test)]
+            fault: None,
         })
     }
 
@@ -329,6 +358,10 @@ impl Ctx<'_> {
             self.skipped(Bound::Dirs, 1);
             return Err(Why::Bounded(Bound::Dirs));
         }
+        #[cfg(test)]
+        if matches!(&self.fault, Some(Fault::OpenDir(named)) if named == name) {
+            return Err(Why::Failed(std::io::ErrorKind::PermissionDenied));
+        }
         rustix::fs::openat(dir, name, DIR, Mode::empty()).map_err(failed)
     }
 
@@ -346,7 +379,12 @@ impl Ctx<'_> {
             self.skipped(Bound::Depth, 1);
             return Ok(());
         }
-        let Some(id) = id_of(fd) else {
+        let id = id_of(fd);
+        #[cfg(test)]
+        let id = id.filter(|_| {
+            !matches!(&self.fault, Some(Fault::Identity(named)) if path.file_name() == Some(named.as_os_str()))
+        });
+        let Some(id) = id else {
             self.unread(path.to_path_buf(), LOST);
             return Ok(());
         };
