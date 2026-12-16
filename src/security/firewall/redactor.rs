@@ -809,6 +809,11 @@ mod aws_link_sites_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]
+#[path = "redactor_awssk_link_tests.rs"]
+mod awssk_link_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
 #[path = "redactor_b2_tests.rs"]
 mod b2_tests;
 
