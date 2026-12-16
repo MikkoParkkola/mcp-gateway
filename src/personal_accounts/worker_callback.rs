@@ -103,6 +103,23 @@ fn family_of(descriptor: &AccountDescriptor) -> ProviderFamily {
     }
 }
 
+/// Awaits `queue` for at most `wait` (without limit when `None`). `None` back
+/// means time ran out first and `queue` never finished.
+async fn bounded<T>(
+    queue: impl std::future::Future<Output = T>,
+    wait: Option<std::time::Duration>,
+) -> Option<T> {
+    match wait {
+        Some(wait) => tokio::time::timeout(wait, queue).await.ok(),
+        None => Some(queue.await),
+    }
+}
+
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "worker_callback_gate_tests.rs"]
+mod gate_tests;
+
 /// An account's lock, alive only while a callback holds or awaits it.
 type TurnLock = std::sync::Weak<tokio::sync::Mutex<()>>;
 
@@ -475,13 +492,9 @@ where
             family,
         );
         let deadline = admitted.deadline;
-        let waited = match deadline {
-            Some(deadline) => {
-                let wait = std::time::Duration::from_secs(deadline.saturating_sub(journey.now));
-                tokio::time::timeout(wait, queue).await.ok()
-            }
-            None => Some(queue.await),
-        };
+        let wait = deadline
+            .map(|deadline| std::time::Duration::from_secs(deadline.saturating_sub(journey.now)));
+        let waited = bounded(queue, wait).await;
         let Some(turn) = waited else {
             let reason = JourneyReason::ProviderUnavailable;
             return Err(self.finish(journey, JourneyStatus::Failed, reason).await);
