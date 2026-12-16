@@ -74,6 +74,19 @@ async fn an_advertised_issuer_with_a_path_is_held_to_the_rfc_s_identical() {
     );
 }
 
+#[tokio::test]
+async fn an_advertised_issuer_with_a_path_matches_when_it_is_exact() {
+    let served = serve_metadata_at("BASE/tenant").await;
+    let meta = AuthorizationServerMetadata::discover(
+        &Client::new(),
+        &format!("{served}/tenant"),
+        IssuerSource::Advertised,
+    )
+    .await
+    .expect("an exact path issuer still matches");
+    assert_eq!(meta.issuer, format!("{served}/tenant"));
+}
+
 #[test]
 fn only_a_bare_origin_matches_across_one_trailing_slash() {
     let same = same_origin_issuer;
@@ -82,7 +95,10 @@ fn only_a_bare_origin_matches_across_one_trailing_slash() {
     assert!(same("https://h", "https://h/"));
     assert!(same("https://h/", "https://h/"));
     assert!(same("https://h:8443/", "https://h:8443"));
+    assert!(same("a+b-c.d://h/", "a+b-c.d://h"), "RFC 3986 scheme tail");
     for (a, b) in [
+        // Only the scheme-character allowlist can refuse this one.
+        ("ht_tp://h/", "ht_tp://h"),
         ("https://h/tenant", "https://h/tenant/"),
         ("https://h//", "https://h"),
         ("https://h/.", "https://h"),
