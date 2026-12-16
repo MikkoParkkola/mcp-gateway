@@ -597,7 +597,6 @@ async fn f13_t12h_an_open_breaker_outranks_the_cooldown() {
 async fn f13_t12i_a_cooldown_hit_spends_no_token() {
     let lister = Lister::new(Mode::Fail);
     let mut failsafe = no_breaker();
-    failsafe.rate_limit.enabled = true;
     failsafe.rate_limit.requests_per_second = 1;
     failsafe.rate_limit.burst_size = 2;
     let backend = backend(InputSchemaEnforcement::Closed, &failsafe, &lister);

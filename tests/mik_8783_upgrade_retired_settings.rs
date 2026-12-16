@@ -78,6 +78,11 @@ fn upgrade_deletes_each_retired_setting() {
             "failsafe:\n  circuit_breaker:\n    failure_threshold: 4\n",
         ),
         (
+            "failsafe.rate_limit.enabled",
+            "failsafe:\n  rate_limit:\n    enabled: false\n    requests_per_second: 20\n",
+            "failsafe:\n  rate_limit:\n    requests_per_second: 20\n",
+        ),
+        (
             "auth.client_circuit_breaker.enabled",
             "auth:\n  client_circuit_breaker:\n    enabled: true\n    failure_threshold: 3\n",
             "auth:\n  client_circuit_breaker:\n    failure_threshold: 3\n",

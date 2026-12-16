@@ -1,5 +1,6 @@
 # Minimal MCP Gateway Configuration
 # ==================================
+# No rate limit applies until failsafe.rate_limit.requests_per_second is set.
 
 server:
   port: 39400

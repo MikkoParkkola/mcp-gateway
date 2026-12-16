@@ -42,6 +42,10 @@ fn retired_settings() -> Vec<(&'static str, String)> {
             "server.protocol_revision_window",
             "server:\n  protocol_revision_window: record\n".to_owned(),
         ),
+        (
+            "failsafe.rate_limit.enabled",
+            "failsafe:\n  rate_limit:\n    enabled: false\n".to_owned(),
+        ),
     ]
 }
 
@@ -79,12 +83,19 @@ fn every_retired_setting_loads_and_warns_once() {
 /// `upgrading_fragments.py assemble` does) quotes each retired setting's warning.
 #[test]
 fn upgrading_quotes_every_retired_setting_warning() {
-    // The fragment until release assembly folds it into the guide and deletes
-    // it, then the guide: whichever exists, so the row survives assembly.
+    // The fragments until release assembly folds them into the guide and
+    // deletes them, then the guide: whichever exist, so the row survives assembly.
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let guide: String = ["docs/UPGRADING-4.0.md", "upgrading.d/8783.md"]
+    let mut files = vec![root.join("docs/UPGRADING-4.0.md")];
+    files.extend(
+        std::fs::read_dir(root.join("upgrading.d"))
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| Some(entry.ok()?.path())),
+    );
+    let guide: String = files
         .iter()
-        .filter_map(|rel| std::fs::read_to_string(root.join(rel)).ok())
+        .filter_map(|path| std::fs::read_to_string(path).ok())
         .collect();
     for (key, _) in retired_settings() {
         let path: Vec<&str> = key.split('.').collect();
@@ -114,6 +125,38 @@ fn a_misspelled_signature_chain_key_is_still_refused() {
         refusal.contains("security.signature_chain.key_idd"),
         "the refusal must name the misspelt key's path: {refusal:?}"
     );
+}
+
+/// The rate each shipped config sets, as (requests per second, burst). This
+/// stands in for the recorded digests of the shipped files that carried the
+/// old rate-limit default and cannot be re-recorded: the fixture header says
+/// "the old backend has left the build, so these rows cannot be re-recorded".
+fn shipped_rate(rel: &str) -> (u32, u32) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join(rel)).expect("a shipped config reads");
+    let tree: serde_json::Value = crate::yaml::from_str(&text).expect("a shipped config parses");
+    let failsafe: crate::config::FailsafeConfig = tree
+        .get("failsafe")
+        .map_or_else(Default::default, |section| {
+            serde_json::from_value(section.clone()).expect("its failsafe section reads")
+        });
+    (
+        failsafe.rate_limit.requests_per_second,
+        failsafe.rate_limit.burst_size,
+    )
+}
+
+/// A shipped config that sets no rate has no limit. The two workload configs
+/// under `benchmarks/` set 500 with a burst of 500; that file is not in the
+/// published crate, so a test here cannot read it.
+#[test]
+fn shipped_configs_keep_the_rate_they_set() {
+    for rel in [
+        "examples/minimal.yaml",
+        "examples/per-client-tool-scopes.yaml",
+    ] {
+        assert_eq!(shipped_rate(rel), (0, 0), "{rel} sets no rate limit");
+    }
 }
 
 /// T2.3: `failsafe.retry.enabled` is retired. A config that still says
