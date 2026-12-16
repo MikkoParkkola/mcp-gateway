@@ -68,6 +68,32 @@ fn record_configs_golden() {
     );
 }
 
+/// The two workload configs set their own rate limit. Their recorded digests
+/// carried the old rate-limit default and cannot be re-recorded, so this row
+/// pins what the digest covered for that field. `benchmarks/workload` is not in
+/// the published crate: a checkout must have the files, and the packaged run
+/// reports them as not in the package (as the keyed goldens do).
+#[test]
+fn shipped_workload_configs_keep_their_rate() {
+    for rel in [
+        "benchmarks/workload/gateway.workload.yaml",
+        "benchmarks/workload/gateway.workload.mixed.yaml",
+    ] {
+        let Ok(text) = std::fs::read_to_string(golden::repo_root().join(rel)) else {
+            assert!(
+                golden::in_packaged_crate(),
+                "{rel} is missing in a checkout"
+            );
+            eprintln!("{rel}: not in the package");
+            continue;
+        };
+        let tree: serde_json::Value = yaml::from_str(&text).expect("the workload config parses");
+        let rate = &tree["failsafe"]["rate_limit"];
+        assert_eq!(rate["requests_per_second"], 500, "{rel}");
+        assert_eq!(rate["burst_size"], 500, "{rel}");
+    }
+}
+
 /// Every shipped config loads through the gateway's loader to the recorded
 /// `Config`.
 #[test]
