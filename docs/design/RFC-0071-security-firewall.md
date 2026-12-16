@@ -1306,6 +1306,8 @@ This design combines several firewall behaviors in one MCP layer:
 | R6 | Redaction corrupts JSON structure | Low | High | Redaction replaces string VALUES only, never keys or structure |
 | R7 | Prompt injection patterns evolve faster than regex | High | Medium | Response scanner patterns are a living list; contribute upstream findings |
 | R8 | Performance budget exceeded in pathological cases | Low | Medium | Per-value size limit (skip strings >1MB); total scan timeout |
+| R9 | An AWS secret key written as an assignment inside a string of serialized JSON (backslash-escaped text) goes undetected by its own rule | Low | Medium | Accepted: the rule reads no escapes. A test pins this. Members of a JSON object are still caught by name. One fix for all named rules is tracked on its own |
+| R10 | An AWS secret key with no name next to it goes undetected | Medium | Medium | Accepted: a bare 40-character string is too common to block. A test pins this. The key ID and the member names still catch typical dumps |
 
 ---
 
