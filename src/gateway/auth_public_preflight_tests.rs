@@ -103,3 +103,51 @@ async fn pubpf_an_anonymous_public_request_has_no_quota() {
         assert_eq!(status(&state, None).await, StatusCode::OK);
     }
 }
+
+/// The key-server branch: a temporary token whose scope allows one request a
+/// minute is refused on its second call to a public path.
+#[tokio::test]
+async fn pubpf_a_key_server_token_with_quota_one_is_limited_on_a_public_path() {
+    let key_server = Arc::new(crate::key_server::KeyServer::new(
+        crate::config::KeyServerConfig::default(),
+        crate::key_server::email_hash::EmailHashKey::for_test(),
+    ));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the host clock reads")
+        .as_secs();
+    let token = crate::key_server::TemporaryToken {
+        issuance_row: None,
+        jti: crate::key_server::InMemoryTokenStore::generate_jti(),
+        token: crate::key_server::InMemoryTokenStore::generate_bearer(),
+        identity: crate::key_server::oidc::VerifiedIdentity::for_test(
+            "sub".to_string(),
+            "user@issuer.test".to_string(),
+            None,
+            vec![],
+            "https://issuer.test".to_string(),
+        ),
+        scopes: crate::key_server::store::TokenScopes {
+            backends: vec!["*".to_string()],
+            tools: vec![],
+            rate_limit: 1,
+        },
+        iat: now,
+        exp: now + 3600,
+        client_ip: None,
+    };
+    let bearer = token.token.clone();
+    crate::key_server::store::activate_for_test(
+        key_server.store.as_ref(),
+        key_server.config.token_ttl_secs,
+        token,
+    );
+    let (mut state, _) = fixture(100);
+    state.key_server = Some(key_server);
+    assert_eq!(status(&state, Some(&bearer)).await, StatusCode::OK);
+    assert_eq!(
+        status(&state, Some(&bearer)).await,
+        StatusCode::TOO_MANY_REQUESTS,
+        "the second call spent a quota of one and was still admitted"
+    );
+}
