@@ -598,3 +598,67 @@ async fn show_prints_flow_style_yaml_byte_for_byte() {
     assert_eq!(shown.exit(), CliExit::Ok);
     assert_eq!(shown.stdout(), FLOW.as_bytes());
 }
+
+/// The route of `argv` after `mcp-gateway`: its parse failing fails the row.
+fn routed(argv: &[&str], f: impl FnOnce(&Route<'_>)) {
+    let mut full = vec!["mcp-gateway"];
+    full.extend_from_slice(argv);
+    let cli = Cli::try_parse_from(full).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+    f(&super::remote_admin::route(cli.command.as_ref()));
+}
+
+/// The local cap commands read local files: a gateway destination is refused
+/// before any read, and the refusal names `--local`.
+#[test]
+fn local_cap_commands_refuse_a_gateway_destination() {
+    for argv in [
+        &["cap", "list", "--gateway", GW][..],
+        &["cap", "validate", "weather.yaml", "--gateway", GW][..],
+    ] {
+        routed(argv, |route| {
+            let Route::Refused(leaf, message) = route else {
+                panic!("{argv:?}: must be refused, got {route:?}");
+            };
+            assert!(leaf.starts_with("cap "), "{argv:?}: leaf {leaf}");
+            assert!(message.contains("--local"), "{argv:?}: {message}");
+        });
+    }
+}
+
+/// Capability YAML goes to the gateway as written: create and update say it is
+/// not a way to import a secret.
+#[test]
+fn create_and_update_help_say_the_yaml_is_not_a_secret_import() {
+    for leaf in ["create", "update"] {
+        let argv = ["mcp-gateway", "cap", "remote", leaf, "--help"];
+        let help = Cli::try_parse_from(argv)
+            .expect_err("--help stops the parse")
+            .to_string();
+        assert!(
+            help.contains("not a secret import"),
+            "cap remote {leaf} --help: {help}"
+        );
+    }
+}
+
+/// With `--local`, or with no destination, they stay local.
+#[test]
+fn local_cap_commands_stay_local_with_local_or_no_destination() {
+    for argv in [
+        &["cap", "list", "--local", "--gateway", GW][..],
+        &[
+            "cap",
+            "validate",
+            "weather.yaml",
+            "--local",
+            "--gateway",
+            GW,
+        ][..],
+        &["cap", "list"][..],
+        &["cap", "validate", "weather.yaml"][..],
+    ] {
+        routed(argv, |route| {
+            assert!(matches!(route, Route::Local), "{argv:?}: got {route:?}");
+        });
+    }
+}
