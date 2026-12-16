@@ -1045,6 +1045,10 @@ fn looks_like_jwt(token: &str) -> bool {
 mod client_state_tests;
 
 #[cfg(test)]
+#[path = "auth_public_preflight_tests.rs"]
+mod public_preflight_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
