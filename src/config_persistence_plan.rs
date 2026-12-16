@@ -168,6 +168,43 @@ where
     Ok((config, secrets, view))
 }
 
+/// Fail closed on a lost update: the config file must still be what the plan read. The plan holds the config lock, but
+/// an editor that ignores it (a text editor, another tool) can change the file meanwhile, and `apply` would overwrite
+/// that change. Compares existence and the file's bytes, read through the guard every loader uses, never timestamps:
+/// a file that appeared where the plan saw none, one that went, one whose bytes differ (valid text or not), and one
+/// that can no longer be read are all refused, each as "changed since it was planned". The text names the path and
+/// never any file content.
+///
+/// This narrows the window, it does not close it: the write is a rename with no compare-and-swap, so a change made
+/// between the last call of this check and the rename is still overwritten.
+fn check_unchanged(
+    path: &Path,
+    locked: &lock::Locked,
+    planned: Option<&crate::wiped_bytes::WipedText>,
+) -> Result<(), String> {
+    let stale = |why: &str| {
+        format!(
+            "Not saved: {} changed since it was planned{why}; nothing was written. Run the command again.",
+            path.display()
+        )
+    };
+    match (planned, locked.absent(path)?) {
+        (None, true) => Ok(()),
+        (None, false) | (Some(_), true) => Err(stale("")),
+        (Some(planned), false) => {
+            match crate::config::read_checked_bytes(
+                &locked.target,
+                crate::config::CheckedFile::Config,
+            ) {
+                Ok(now) if now == planned.expose_str().as_bytes() => Ok(()),
+                Ok(_) => Err(stale("")),
+                // The guard's reason names the file and the fix, never its content.
+                Err(e) => Err(stale(&format!(" (it can no longer be read: {e})"))),
+            }
+        }
+    }
+}
+
 /// A render refusal as a message ready to print.
 fn cli_message(path: &Path, e: Unwritten) -> String {
     match e {
@@ -213,7 +250,7 @@ impl std::fmt::Display for ApplyError {
             Self::Failed(message) => f.write_str(message),
             Self::RollbackIncomplete { cause, left } => write!(
                 f,
-                "{cause} Rollback incomplete: these secret store entries the write created could not be removed and \
+                "{cause}; rollback incomplete: these secret store entries the write created could not be removed and \
                  remain (the unused-secret listing shows them): {}",
                 left.join(", ")
             ),
@@ -221,28 +258,37 @@ impl std::fmt::Display for ApplyError {
     }
 }
 
-/// Entries the store step created, undecided. Dropped while still holding them (an unwind) it keeps them: a file
-/// already renamed into place may name them. Every returned error settles them explicitly first.
-struct Unsettled(Option<crate::secret_store::PendingSecrets>);
+/// Entries the store step created, undecided, and the config lock the apply holds until they are decided. Dropped
+/// while still holding entries (an unwind) it keeps them: a file already renamed into place may name them. Every
+/// returned error settles them explicitly first. The lock is released only after that, so no second planner runs
+/// while the batch is still being kept or removed.
+#[derive(Default)]
+struct Unsettled {
+    pending: Option<crate::secret_store::PendingSecrets>,
+    /// Declared after `pending`, so it drops after it.
+    held: Option<lock::Locked>,
+}
 
 impl Unsettled {
-    /// The write failed and the old file is still in place, so nothing names the entries: remove them.
-    fn discard(&mut self) {
-        if let Some(pending) = self.0.take() {
-            let kept = pending.discard();
-            if !kept.is_empty() {
-                // They stay indexed, so the unused listing shows them.
-                tracing::warn!(
-                    not_removed = kept.len(),
-                    "secret entries of a config write that was not saved could not be removed"
-                );
-            }
+    /// The write failed and the old file is still in place, so nothing names the entries: remove them. Returns the
+    /// names that could not be removed; they stay indexed, so the unused listing shows them.
+    fn discard(&mut self) -> Vec<String> {
+        let Some(pending) = self.pending.take() else {
+            return Vec::new();
+        };
+        let kept = pending.discard();
+        if !kept.is_empty() {
+            tracing::warn!(
+                not_removed = kept.len(),
+                "secret entries of a config write that was not saved could not be removed"
+            );
         }
+        kept
     }
 
     /// The write landed: keep them.
     fn keep(&mut self) {
-        if let Some(pending) = self.0.take() {
+        if let Some(pending) = self.pending.take() {
             pending.keep();
         }
     }
@@ -250,7 +296,7 @@ impl Unsettled {
 
 impl Drop for Unsettled {
     fn drop(&mut self) {
-        if let Some(pending) = self.0.take() {
+        if let Some(pending) = self.pending.take() {
             pending.abandon();
         }
     }
@@ -285,9 +331,10 @@ impl ConfigPlan {
     ///
     /// # Errors
     ///
-    /// A message ready to print: the store's refusal, a value larger than it keeps, the final render's refusal, or a
-    /// write that failed. Nothing is written, and each entry this call created is removed; one that cannot be removed
-    /// is logged and stays indexed, so the unused-secret listing shows it.
+    /// A message ready to print: the file changed since the plan read it (see `check_unchanged`), the store's
+    /// refusal, a value larger than it keeps, the final render's refusal, or a write that failed. Nothing is written,
+    /// and each entry this call created is removed. One that cannot be removed stays indexed, so the unused-secret
+    /// listing shows it, and the message names it ("rollback incomplete").
     pub fn apply(self) -> Result<Applied, String> {
         let dir = self
             .path
@@ -318,13 +365,21 @@ impl ConfigPlan {
         self,
         open: impl FnOnce() -> Result<Opened, String>,
     ) -> Result<Applied, ApplyError> {
-        let mut entries = Unsettled(None);
-        let applied = self.store_and_write(open, &mut entries);
-        match &applied {
-            Ok(_) => entries.keep(),
-            Err(_) => entries.discard(),
+        let mut entries = Unsettled::default();
+        match self.store_and_write(open, &mut entries) {
+            Ok(applied) => {
+                entries.keep();
+                Ok(applied)
+            }
+            Err(cause) => {
+                let left = entries.discard();
+                Err(if left.is_empty() {
+                    ApplyError::Failed(cause)
+                } else {
+                    ApplyError::RollbackIncomplete { cause, left }
+                })
+            }
         }
-        applied.map_err(ApplyError::Failed)
     }
 
     /// The body of `apply_with`; `entries` receives the store step's entries as soon as they exist.
@@ -345,8 +400,13 @@ impl ConfigPlan {
             secrets,
             ..
         } = self;
+        // The lock moves into `entries`, which outlives this call: `apply_typed` settles the batch before it drops.
+        let locked = &*entries.held.insert(locked);
+        let snapshot = current.as_ref().map(|(_, text)| text);
+        // Before the store is opened, so a refusal creates no entry.
+        check_unchanged(&path, locked, snapshot)?;
         let stored = crate::cli_support::store_planned(config.secrets.store, &secrets, open)?;
-        entries.0 = stored.pending;
+        entries.pending = stored.pending;
         // A server skipped for size goes back to what the file held under its name, or out.
         for name in &stored.skipped {
             match current.as_ref().and_then(|(c, _)| c.backends.get(name)) {
@@ -355,7 +415,7 @@ impl ConfigPlan {
             };
         }
         let references: Vec<String> = entries
-            .0
+            .pending
             .as_ref()
             .map_or_else(Vec::new, |p| p.refs().to_vec());
         let mut references = references.into_iter();
@@ -421,6 +481,8 @@ impl ConfigPlan {
         let mut dropped = Vec::new();
         if let Some((text, lines)) = rendered {
             let parsed = parses(&path, &text)?;
+            // Again, right before the write: an editor that ignores the lock may have landed during the store step.
+            check_unchanged(&path, locked, snapshot)?;
             super::write_yaml_at(&locked.target, &text)?;
             dropped = lines;
             // A rule the firewall-on load refuses stays as it was, and warns.

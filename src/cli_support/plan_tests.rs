@@ -294,14 +294,15 @@ fn d12_a_value_over_the_limit_refuses_at_apply() {
     assert_eq!(home.text(), before, "nothing is written");
 }
 
-/// D12: when the write fails after the entries exist (the config deleted under the plan, or a folder that refuses
-/// the atomic write's new file), apply removes them: a create, then a delete for the same field, in that order.
+/// D12: when the write fails after the entries exist (a folder that refuses the atomic write's new file), apply removes
+/// them: a create, then a delete for the same field, in that order. A config deleted under the plan is refused before
+/// the store is opened, so it makes no entry.
 #[cfg(unix)]
 #[test]
 fn d12_a_failed_write_removes_the_entries_it_made() {
     use std::os::unix::fs::PermissionsExt;
-    // Two failures after the entries exist: may_write refuses a config deleted under the plan; the atomic write
-    // itself fails in a folder that refuses new files. Each removes the entry it made: a create, then a delete.
+    // The atomic write itself fails in a folder that refuses new files: the entry made is removed, a create then a
+    // delete.
     let removed = |home: &Home, why: &str| {
         let calls = home.calls();
         assert_eq!(calls.len(), 2, "{why}: {calls:?}");
@@ -316,14 +317,16 @@ fn d12_a_failed_write_removes_the_entries_it_made() {
         );
     };
 
+    // A config deleted under the plan is refused before the store is opened (the plan's snapshot no longer matches),
+    // so no entry exists to remove.
     let home = Home::new(WITH_KEY);
     let plan = plan_a(&home);
     std::fs::remove_file(&home.config).expect("the config deleted under the plan");
     assert!(
         plan.apply_with(home.store(4096)).is_err(),
-        "may_write refuses"
+        "the stale plan is refused"
     );
-    removed(&home, "a deleted config");
+    assert!(home.calls().is_empty(), "{:?}", home.calls());
 
     let home = Home::new(WITH_KEY);
     let before = home.text();
@@ -333,8 +336,8 @@ fn d12_a_failed_write_removes_the_entries_it_made() {
         .permissions();
     std::fs::set_permissions(home.folder(), std::fs::Permissions::from_mode(0o555))
         .expect("read-only");
-    // Root ignores the folder's mode: then this case cannot be made here and is skipped, said on stderr; the deleted
-    // config above still proves the removal (gpt red review r2 IMP).
+    // Root ignores the folder's mode: then this case cannot be made here and is skipped, said on stderr; the removal
+    // after the store step is also proven by the stale-plan rows (an edit during the store step).
     let probe = home.folder().join("probe");
     if std::fs::write(&probe, "").is_ok() {
         let _ = std::fs::remove_file(&probe);

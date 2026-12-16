@@ -194,7 +194,7 @@ fn the_printed_message_names_the_entry_left() {
         .expect_err("the apply fails");
     let name = created_name(&home);
     assert!(printed.contains(&name), "the entry is named: {printed}");
-    assert!(printed.contains("Rollback incomplete"), "{printed}");
+    assert!(printed.contains("rollback incomplete"), "{printed}");
     assert!(!printed.contains(LITERAL), "no value: {printed}");
 }
 
