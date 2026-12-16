@@ -116,6 +116,10 @@ struct Ctx<'a> {
     /// Every directory entered and link crossed by [`Self::resolve`], as
     /// root-relative paths after links: where a read really went.
     trail: Vec<PathBuf>,
+    /// Set by [`Self::resolve`] when the last component of a link's target is
+    /// a directory (its own `lstat` says so) that then failed to open: the one
+    /// case of a failed link resolution known to hide a directory's contents.
+    dir_open_failed: bool,
     /// Called after each resolution step with its number, from 1.
     #[cfg(test)]
     hook: Option<&'a dyn Fn(usize)>,
@@ -189,6 +193,7 @@ impl<'a> Ctx<'a> {
             hops: 0,
             staged: 0,
             trail: Vec::new(),
+            dir_open_failed: false,
             #[cfg(test)]
             hook: None,
             #[cfg(test)]
@@ -203,6 +208,14 @@ impl<'a> Ctx<'a> {
     fn skipped(&mut self, bound: Bound, count: usize) {
         self.out.coverage.hit(bound);
         self.out.coverage.not_examined_at_least += count;
+    }
+
+    /// A directory that could not be opened or listed (an error, not a bound):
+    /// what lies below it is unknown. Counted, with its path and reason, and
+    /// reported unread.
+    fn unlisted(&mut self, path: PathBuf, why: Why) {
+        self.out.coverage.unlist(path.clone(), why);
+        self.unread(path, why);
     }
 }
 
@@ -220,8 +233,7 @@ impl Ctx<'_> {
         ancestry: &mut Vec<(u64, u64)>,
     ) -> Result<(), Stop> {
         let Ok(listing) = rustix::fs::Dir::read_from(dir) else {
-            self.out.coverage.unlisted += 1;
-            self.unread(lexical.to_path_buf(), LOST);
+            self.unlisted(lexical.to_path_buf(), LOST);
             return Ok(());
         };
         let mut names = Vec::new();
@@ -229,8 +241,7 @@ impl Ctx<'_> {
         for entry in listing {
             let Ok(entry) = entry else {
                 // A listing that fails part-way: what it held is not judged.
-                self.out.coverage.unlisted += 1;
-                self.unread(lexical.to_path_buf(), LOST);
+                self.unlisted(lexical.to_path_buf(), LOST);
                 break;
             };
             let name = entry.file_name().to_bytes();
@@ -300,9 +311,10 @@ impl Ctx<'_> {
                         // A directory that cannot be opened (not a bound): what
                         // lies below it is unknown.
                         if matches!(why, Why::Failed(_)) {
-                            self.out.coverage.unlisted += 1;
+                            self.unlisted(path, why);
+                        } else {
+                            self.unread(path, why);
                         }
-                        self.unread(path, why);
                         return Ok(());
                     }
                 };
@@ -311,6 +323,7 @@ impl Ctx<'_> {
                 self.enter(&fd, &path, &below, depth, path_hops, ancestry)
             }
             FileType::Symlink => {
+                self.dir_open_failed = false;
                 let followed = rustix::fs::readlinkat(dir, os, Vec::new())
                     .map_err(failed)
                     .and_then(|target| self.follow(real, target.as_bytes(), path_hops));
@@ -327,7 +340,14 @@ impl Ctx<'_> {
                     // name, or when nothing was judged (it may be a directory
                     // alias whose subtree was not read).
                     Err(why) if wanted || why.unjudged() => {
-                        self.unread(path, why);
+                        // A link whose last component is a directory that
+                        // would not open hides that directory's contents; any
+                        // other unresolved link says nothing about one.
+                        if std::mem::take(&mut self.dir_open_failed) {
+                            self.unlisted(path, why);
+                        } else {
+                            self.unread(path, why);
+                        }
                         Ok(())
                     }
                     _ => Ok(()),
@@ -385,7 +405,7 @@ impl Ctx<'_> {
             !matches!(&self.fault, Some(Fault::Identity(named)) if path.file_name() == Some(named.as_os_str()))
         });
         let Some(id) = id else {
-            self.unread(path.to_path_buf(), LOST);
+            self.unlisted(path.to_path_buf(), LOST);
             return Ok(());
         };
         // Ancestry, not every directory seen: two in-root paths to one subtree
@@ -539,7 +559,15 @@ impl Ctx<'_> {
                     real.clear();
                 }
                 FileType::Directory => {
-                    let fd = self.open_dir(cur, os)?;
+                    let fd = match self.open_dir(cur, os) {
+                        Ok(fd) => fd,
+                        Err(why) => {
+                            // Its own lstat said directory: independent
+                            // evidence for the caller, only for the last part.
+                            self.dir_open_failed = last && matches!(why, Why::Failed(_));
+                            return Err(why);
+                        }
+                    };
                     stack.push(fd);
                     real.push(name);
                     self.mark(&real, &[]);

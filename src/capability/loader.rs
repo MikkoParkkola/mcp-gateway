@@ -203,8 +203,13 @@ impl CapabilityLoader {
         // the root, as it did before the reader: what lies below it is
         // unknown, so the catalogue must not look complete.
         if walk.coverage.unlisted > 0 {
+            let first = walk
+                .coverage
+                .first_unlisted_detail()
+                .map(|detail| format!("; {detail}"))
+                .unwrap_or_default();
             return Err(Error::Config(format!(
-                "Failed to read directory {}: {} subdirectory listing(s) failed",
+                "Failed to read directory {}: {} subdirectory listing(s) failed{first}",
                 path.display(),
                 walk.coverage.unlisted
             )));

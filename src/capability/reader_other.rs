@@ -160,6 +160,14 @@ impl Ctx<'_> {
         self.out.unread.push(Unread { path, why });
     }
 
+    /// A directory that could not be opened or listed (an error, not a bound):
+    /// what lies below it is unknown. Counted, with its path and reason, and
+    /// reported unread.
+    fn unlisted(&mut self, path: PathBuf, why: Why) {
+        self.out.coverage.unlist(path.clone(), why);
+        self.unread(path, why);
+    }
+
     fn visit(&mut self, dir: &File, lexical: &Path, depth: usize) -> Result<(), Stop> {
         // Listed only up to what is left of the entry budget, so a wide
         // directory is never buffered past it.
@@ -167,8 +175,7 @@ impl Ctx<'_> {
         let (mut listed, over) = match list_dir(dir, left) {
             Ok(listed) => listed,
             Err(e) => {
-                self.out.coverage.unlisted += 1;
-                self.unread(lexical.to_path_buf(), failed(&e));
+                self.unlisted(lexical.to_path_buf(), failed(&e));
                 return Ok(());
             }
         };
@@ -176,10 +183,20 @@ impl Ctx<'_> {
         listed.sort_by(|a, b| a.name.cmp(&b.name));
         for entry in listed {
             let path = lexical.join(&entry.name);
-            // Not valid UTF-16 (an unpaired surrogate): no capability file is
-            // named so, but a directory could be; reported, never dropped.
+            // A name that is not valid UTF-16 cannot name a capability file.
+            // If the entry would be traversed as a directory it is never
+            // opened and its contents are unknown, so it is unlisted; any
+            // other such entry is only reported unread and does not fail the
+            // root.
             let Some(name) = entry.name.to_str() else {
-                self.unread(path, Why::Failed(std::io::ErrorKind::InvalidData));
+                let why = Why::Failed(std::io::ErrorKind::InvalidData);
+                let is_dir = entry.attributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+                let is_link = entry.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+                if is_dir && !is_link {
+                    self.unlisted(path, why);
+                } else {
+                    self.unread(path, why);
+                }
                 continue;
             };
             if name.starts_with('.') {
@@ -215,9 +232,10 @@ impl Ctx<'_> {
                 // A directory that cannot be opened (not a bound): what lies
                 // below it is unknown.
                 if matches!(why, Why::Failed(_)) {
-                    self.out.coverage.unlisted += 1;
+                    self.unlisted(path, why);
+                } else {
+                    self.unread(path, why);
                 }
-                self.unread(path, why);
                 return Ok(());
             }
         };

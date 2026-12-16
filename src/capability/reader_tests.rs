@@ -325,6 +325,43 @@ fn a_relative_link_climbing_out_is_not_read() {
     assert_eq!(walked.unread[0].why, super::Why::OutsideRoot);
 }
 
+/// The first unlisted directory is kept, a later one does not replace it, and
+/// a name that is not valid UTF-8 is written escaped, never lossily.
+#[cfg(unix)]
+#[test]
+fn the_first_unlisted_directory_is_kept_and_a_non_utf8_name_is_escaped() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut coverage = super::Coverage::default();
+    let odd = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"d\xFF"));
+    let denied = super::Why::Failed(std::io::ErrorKind::PermissionDenied);
+
+    coverage.unlist(odd, denied);
+    coverage.unlist("second".into(), denied);
+
+    assert_eq!(coverage.unlisted, 2);
+    assert_eq!(
+        coverage.first_unlisted_detail().as_deref(),
+        Some(r#"first in walk order: "d\xFF": Failed(PermissionDenied)"#)
+    );
+}
+
+/// The same on Windows: an unpaired surrogate is written escaped.
+#[cfg(windows)]
+#[test]
+fn a_name_with_an_unpaired_surrogate_is_escaped_in_the_detail() {
+    let mut coverage = super::Coverage::default();
+
+    coverage.unlist(
+        std::path::PathBuf::from(unpaired("d")),
+        super::Why::Failed(std::io::ErrorKind::InvalidData),
+    );
+
+    assert_eq!(
+        coverage.first_unlisted_detail().as_deref(),
+        Some(r#"first in walk order: "d\u{d800}": Failed(InvalidData)"#)
+    );
+}
+
 /// A link alias to an in-root directory that cannot be opened leaves what is
 /// below it unknown: it is unlisted, and the root is not complete. Branch:
 /// the terminal directory of a resolved link, failing at the open.

@@ -144,12 +144,34 @@ pub(crate) struct Coverage {
     /// error, not a bound). The loader fails the root on any, as it did before
     /// the reader: what lies below them is unknown.
     pub(crate) unlisted: usize,
+    /// The first of them in walk order (names are visited sorted), with why:
+    /// what the root error names, so an operator sees which path to look at.
+    pub(crate) first_unlisted: Option<Unread>,
 }
 
 impl Coverage {
     /// Whether every entry under the root was examined.
     pub(crate) fn complete(&self) -> bool {
         self.bounds.is_empty() && self.unlisted == 0
+    }
+
+    /// Count one directory that could not be opened or listed, keeping the
+    /// first one's path and reason.
+    pub(crate) fn unlist(&mut self, path: PathBuf, why: Why) {
+        self.unlisted += 1;
+        self.first_unlisted.get_or_insert(Unread { path, why });
+    }
+
+    /// The first unlisted directory as one phrase for an error line, in walk
+    /// order. The path is written escaped (`Debug`), so a name that is not
+    /// valid UTF-8 (unix) or UTF-16 (Windows) prints unambiguously, never
+    /// lossily.
+    pub(crate) fn first_unlisted_detail(&self) -> Option<String> {
+        let first = self.first_unlisted.as_ref()?;
+        Some(format!(
+            "first in walk order: {:?}: {:?}",
+            first.path, first.why
+        ))
     }
 
     pub(crate) fn hit(&mut self, bound: Bound) {
