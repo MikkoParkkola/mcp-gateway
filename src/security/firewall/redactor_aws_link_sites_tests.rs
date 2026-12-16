@@ -20,7 +20,8 @@ fn scan(value: &Value) -> (Vec<String>, Value) {
 
 /// The key-ID rule fires on `value`, the id is gone and the marker is there;
 /// a second scan finds nothing new.
-fn fires_and_hides_the_id(value: Value, akia: &str) {
+fn fires_and_hides_the_id(value: impl Into<Value>, akia: &str) {
+    let value = value.into();
     let (found, out) = scan(&value);
     assert!(
         found.iter().any(|d| d.contains(ID_RULE)),

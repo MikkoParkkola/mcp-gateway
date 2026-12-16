@@ -24,8 +24,16 @@ fn mixed(akia: &str, first: &str, second: &str) -> String {
     format!("https://h/a?{NAME}={akia}{first}{DATE}{second}eu-west-1")
 }
 
-/// Rows for one id (one key prefix): positives, then the rejected contexts.
+/// Rows for one id (one key prefix): all three groups.
 fn rows_for(akia: &str, tag: &str) -> Vec<Row> {
+    let mut rows = accepted_rows(akia, tag);
+    rows.extend(scope_rows(akia, tag));
+    rows.extend(context_rows(akia, tag));
+    rows
+}
+
+/// The contexts and scopes that are exempt.
+fn accepted_rows(akia: &str, tag: &str) -> Vec<Row> {
     let l = |lead: &str, name: &str, sep: &str, date: &str| link_with(lead, name, akia, sep, date);
     let n = |name: &str| format!("{name}_{tag}");
     vec![
@@ -71,6 +79,14 @@ fn rows_for(akia: &str, tag: &str) -> Vec<Row> {
             mixed(akia, "%2f", "%2F"),
             Expect::Exempt,
         ),
+    ]
+}
+
+/// Mixed separators, malformed dates and missing scope: all fire.
+fn scope_rows(akia: &str, tag: &str) -> Vec<Row> {
+    let l = |lead: &str, name: &str, sep: &str, date: &str| link_with(lead, name, akia, sep, date);
+    let n = |name: &str| format!("{name}_{tag}");
+    vec![
         row(
             n("b_slash_then_pct_upper"),
             mixed(akia, "/", "%2F"),
@@ -122,6 +138,14 @@ fn rows_for(akia: &str, tag: &str) -> Vec<Row> {
             Expect::Fires,
         ),
         row(n("b_no_scope"), format!("?{NAME}={akia}"), Expect::Fires),
+    ]
+}
+
+/// Contexts that are not the credential parameter: all fire.
+fn context_rows(akia: &str, tag: &str) -> Vec<Row> {
+    let l = |lead: &str, name: &str, sep: &str, date: &str| link_with(lead, name, akia, sep, date);
+    let n = |name: &str| format!("{name}_{tag}");
+    vec![
         row(n("b_bare_id"), akia.to_owned(), Expect::Fires),
         row(
             n("b_bare_id_in_text"),

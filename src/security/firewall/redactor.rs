@@ -798,7 +798,7 @@ mod large;
 mod tests;
 
 #[cfg(test)]
-#[path = "redactor_aws_link_fixtures.rs"]
+#[path = "redactor_aws_link_fixtures_tests.rs"]
 mod aws_link_fixtures;
 
 #[cfg(tp4)]

@@ -179,8 +179,8 @@ pub(super) fn secret40(seed: u64) -> String {
     let mut out: Vec<u8> = (0..40)
         .map(|_| {
             state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
             SET[usize::try_from(state >> 33).expect("fits") % SET.len()]
         })
         .collect();

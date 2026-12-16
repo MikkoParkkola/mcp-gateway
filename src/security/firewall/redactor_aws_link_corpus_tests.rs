@@ -6,29 +6,35 @@
 //! with no finding in both detectors. This catches any later rule that starts
 //! refusing real links.
 
+use std::fmt::Write as _;
+
 use super::aws_link_fixtures::{Expect, Row, row, run};
 
 /// A small deterministic generator (xorshift), so a failure names its seed.
 struct Rng(u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    fn step(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0
     }
 
+    /// A number below `n`.
+    fn below(&mut self, n: usize) -> usize {
+        let n = u64::try_from(n).expect("fits");
+        usize::try_from(self.step() % n).expect("fits")
+    }
+
     fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
-        items[usize::try_from(self.next() % items.len() as u64).expect("fits")]
+        items[self.below(items.len())]
     }
 
     fn chars(&mut self, alphabet: &str, len: usize) -> String {
         let bytes = alphabet.as_bytes();
         (0..len)
-            .map(|_| {
-                char::from(bytes[usize::try_from(self.next() % bytes.len() as u64).expect("fits")])
-            })
+            .map(|_| char::from(bytes[self.below(bytes.len())]))
             .collect()
     }
 }
@@ -63,29 +69,24 @@ fn corpus_link(rng: &mut Rng, kind: &str, token_len: usize) -> String {
     ]);
     let date = format!(
         "{}{:02}{:02}",
-        2024 + rng.next() % 3,
-        1 + rng.next() % 12,
-        1 + rng.next() % 28
+        2024 + rng.below(3),
+        1 + rng.below(12),
+        1 + rng.below(28)
     );
-    let name = rng.chars(
-        "abcdefghijklmnopqrstuvwxyz0123456789-_",
-        6 + usize::try_from(rng.next() % 20).expect("fits"),
-    );
+    let name_len = 6 + rng.below(20);
+    let name = rng.chars("abcdefghijklmnopqrstuvwxyz0123456789-_", name_len);
     let mut url = format!(
         "https://{host}/uploads/{name}.png?X-Amz-Algorithm=AWS4-HMAC-SHA256\
          &X-Amz-Credential={id}%2F{date}%2F{region}%2Fs3%2Faws4_request\
          &X-Amz-Date={date}T101500Z&X-Amz-Expires=3600"
     );
     if token_len > 0 {
-        url.push_str(&format!(
-            "&X-Amz-Security-Token={}",
-            encoded_token(rng, token_len)
-        ));
+        let token = encoded_token(rng, token_len);
+        write!(url, "&X-Amz-Security-Token={token}").expect("write to a String");
     }
-    url.push_str(&format!(
-        "&X-Amz-SignedHeaders=host&X-Amz-Signature={}",
-        rng.chars("0123456789abcdef", 64)
-    ));
+    let signature = rng.chars("0123456789abcdef", 64);
+    write!(url, "&X-Amz-SignedHeaders=host&X-Amz-Signature={signature}")
+        .expect("write to a String");
     url
 }
 
