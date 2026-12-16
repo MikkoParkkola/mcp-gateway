@@ -178,6 +178,10 @@ impl PersonalAccountStore {
 /// Whether the entry still holds provider token material: a connected grant,
 /// and one waiting for a reconnect (it keeps its record and may still be live
 /// at the provider). Exhaustive on purpose: a new state must be classified here.
+#[allow(
+    clippy::match_like_matches_macro,
+    reason = "exhaustive on purpose: a new state must be classified here, which matches! would hide"
+)]
 fn holds_tokens(state: &GrantState) -> bool {
     match state {
         GrantState::Connected | GrantState::ReconnectRequired => true,

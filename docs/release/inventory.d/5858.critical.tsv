@@ -1,0 +1,6 @@
+src/personal_accounts/revoke.rs	revoke_capturing_for	1	critical	d	revoke_capturing_for	Tombstones the account and, for Google, withholds the provider revoke while any other entry holds Google tokens, in the same authority acquisition; a wrong answer lets one owner's disconnect end another's grant
+src/personal_accounts/revoke.rs	held_beside	1	critical	d	held_beside	Counts every other entry that holds token material and does not say it is not Google's; an entry it misses would let a revoke end that entry's grant
+src/personal_accounts/revoke.rs	holds_tokens	1	critical	d	holds_tokens	Exhaustive classification of an entry state as holding provider token material
+src/personal_accounts/revoke.rs	google_grant_held	1	critical	d	google_grant_held	The fenced callback's question before it revokes fresh tokens; counts every held entry, including its own account's
+src/personal_accounts/worker_callback.rs	enter_gate	1	critical	d	enter_gate	Takes the shared Google gate no longer than the journey deadline and rechecks the deadline before any provider call
+src/personal_accounts/config.rs	is_google_grant	1	critical	d	is_google_grant	The one test of whether a descriptor's grants are Google's, used by startup, the gate, the disconnect and the entry mark

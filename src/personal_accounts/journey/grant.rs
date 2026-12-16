@@ -194,10 +194,7 @@ impl PersonalAccountStore {
         committing: &JourneyGrant<'_>,
         journey_id: &str,
     ) -> Result<JourneyCommit, JourneyError> {
-        let digest = committing
-            .account
-            .digest()
-            .map_err(JourneyError::Storage)?;
+        let digest = committing.account.digest().map_err(JourneyError::Storage)?;
         let grant = Grant {
             account: committing.account,
             digest,
