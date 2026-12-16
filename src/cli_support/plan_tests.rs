@@ -125,7 +125,7 @@ impl Home {
         }
     }
     /// Whether the store still holds the entry a logged `create <name>` made.
-    fn holds(&self, created: &str) -> bool {
+    pub(super) fn holds(&self, created: &str) -> bool {
         let name = created.strip_prefix("create ").expect("a create");
         FilesStore::new(self.store_dir.path())
             .exists(name)
