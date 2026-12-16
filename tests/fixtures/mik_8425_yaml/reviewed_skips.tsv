@@ -20,8 +20,9 @@ examples/config-fulcrum.yaml	sha256:40bfdedc9bf074a9c509dc9c06d2095ded195ba0c0fe
 examples/gateway-minimal.yaml	sha256:c452f5d46436794b6891ab566ba3632d616153b013fc115eb6de85c656050eba	#4968
 examples/servers.yaml	sha256:af9b4d67d6a4b4daebec96290a0d6564565ef3ba05816cd436fe2417c7d648ef	#5839
 # The next four (#5839): the default of failsafe.rate_limit changed, so the
-# recorded digest of the loaded config no longer applies. The rate each sets is
-# pinned in src/config/retired_settings_tests.rs (shipped_configs_keep_the_rate_they_set).
+# recorded digest of the loaded config no longer applies. The two examples' rate
+# (none) is pinned in src/config/retired_settings_tests.rs; the workload files'
+# 500 / 500 is in the files, which the published crate does not ship.
 examples/minimal.yaml	sha256:caf6ee9880654c8f8a27e9fea43850e5205e48f8c783f1643ddaa98ff46a56ba	#5839
 examples/per-client-tool-scopes.yaml	sha256:af61c4611180f3777de79193095173772e2615392f43fa340ac9710e7a8272ab	#5839
 benchmarks/workload/gateway.workload.yaml	sha256:5676086879d32e5819a8d28ef9d7232f5c2de74e6dabc335f20cc48d9b7373f3	#5839
