@@ -50,6 +50,19 @@ impl RevokeFixture {
         .await
     }
 
+    /// [`Self::start`] for one Google descriptor, seeded like any other
+    /// account (disconnect rows).
+    pub(crate) async fn start_google(
+        account_id: &str,
+        resource: &str,
+        seeds: &[(super::AccountKey, super::GrantRecord, super::Seed)],
+    ) -> Self {
+        let key = Arc::new(GatewayKeyPair::generate().expect("keypair"));
+        let endpoint = RevocationEndpoint::Configured;
+        let flavour = Flavour::Google { key };
+        Self::build(&[account_id], resource, seeds, endpoint, None, flavour).await
+    }
+
     /// A Google grant answer: distinct tokens per `n`, the configured scope
     /// plus `openid`, and an ID token whose claims are `claims` (at least
     /// `sub`, and `nonce` when the test echoes one), signed by this fixture.

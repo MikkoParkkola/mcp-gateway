@@ -45,7 +45,24 @@ fn key(subject: &str) -> AccountKey {
     }
 }
 
-fn config(env: &std::path::Path, hosted: bool) -> crate::config::Config {
+/// Which provider the descriptor and the fake custody describe.
+#[derive(Clone, Copy)]
+enum Provider {
+    Fixture,
+    Google,
+}
+
+impl Provider {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Fixture => "fixture",
+            Self::Google => "google",
+        }
+    }
+}
+
+fn config(env: &std::path::Path, hosted: bool, provider: Provider) -> crate::config::Config {
+    let provider = provider.label();
     let hosted = if hosted {
         "  hosted:\n    public_origin: https://chat.fixture.test\n    return_paths: [/]\n"
     } else {
@@ -85,7 +102,7 @@ accounts:
   descriptors:
     {ACCOUNT}:
       mode: personal_managed
-      provider: fixture
+      provider: {provider}
       resource: {RESOURCE}
       issuer: {ISSUER}
 {hosted}"#,
@@ -114,6 +131,15 @@ async fn gateway_with(
     seeds: &[(AccountKey, crate::personal_accounts::GrantRecord, Seed)],
     endpoint: RevocationEndpoint,
 ) -> Gateway {
+    gateway_for(Provider::Fixture, hosted, seeds, endpoint).await
+}
+
+async fn gateway_for(
+    provider: Provider,
+    hosted: bool,
+    seeds: &[(AccountKey, crate::personal_accounts::GrantRecord, Seed)],
+    endpoint: RevocationEndpoint,
+) -> Gateway {
     let dir = crate::test_dir_keep::kept_tempdir();
     let env = dir.path().join("adapter.env");
     crate::gateway::test_helpers::write_owner_only(
@@ -121,7 +147,7 @@ async fn gateway_with(
         format!("OWUI_ROUTE_HMAC={HMAC}\nOWUI_ROUTE_STORE=UVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVE=\n"),
     )
     .unwrap();
-    let config = config(&env, hosted);
+    let config = config(&env, hosted, provider);
     let auth = Arc::new(ResolvedAuthConfig::from_config(
         &config.auth,
         crate::gateway::record_principal::TEST_RECORD_KEY,
@@ -144,7 +170,10 @@ async fn gateway_with(
         }
         state.transparency_log = Some(Arc::new(logger));
     }
-    let fixture = RevokeFixture::start(ACCOUNT, RESOURCE, seeds, endpoint).await;
+    let fixture = match provider {
+        Provider::Fixture => RevokeFixture::start(ACCOUNT, RESOURCE, seeds, endpoint).await,
+        Provider::Google => RevokeFixture::start_google(ACCOUNT, RESOURCE, seeds).await,
+    };
     let router = create_router_with_accounts(Arc::clone(&state), None, Some(fixture.handles()));
     Gateway {
         router,
@@ -453,3 +482,6 @@ mod refusals;
 
 #[path = "revoke_route_invalid_token.rs"]
 mod invalid_token;
+
+#[path = "revoke_route_google.rs"]
+mod google;
