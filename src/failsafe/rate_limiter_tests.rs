@@ -223,6 +223,50 @@ fn small_steps_back_admit_within_one_interval() {
     assert!(admitted(l.acquire()));
 }
 
+/// A limiter built from the YAML-shaped `section`, at a fixed instant.
+fn limiter_from(section: serde_json::Value) -> RateLimiter<StepClock> {
+    let config: RateLimitConfig =
+        serde_json::from_value(section).expect("a rate_limit section parses");
+    let clock = StepClock::default();
+    clock.set(secs(1000));
+    RateLimiter::with_clock(&config, clock)
+}
+
+/// How many calls one instant admits, up to `cap`.
+fn admitted_at_one_instant(l: &RateLimiter<StepClock>, cap: usize) -> usize {
+    (0..cap).take_while(|_| admitted(l.acquire())).count()
+}
+
+/// RATE.1: no limit is configured, so none applies. The shipped 100 rps /
+/// burst 50 used to act as a hidden policy here.
+#[test]
+fn a_section_that_sets_no_limit_applies_none() {
+    let none = limiter_from(serde_json::json!({}));
+    assert_eq!(admitted_at_one_instant(&none, 5_000), 5_000);
+    let by_default: RateLimiter<StepClock> = {
+        let clock = StepClock::default();
+        clock.set(secs(1000));
+        RateLimiter::with_clock(&RateLimitConfig::default(), clock)
+    };
+    assert_eq!(admitted_at_one_instant(&by_default, 5_000), 5_000);
+}
+
+/// RATE.2: `requests_per_second: 0` is off, not one request a second.
+#[test]
+fn rps_zero_is_off_and_a_positive_rps_limits() {
+    let off = limiter_from(serde_json::json!({ "requests_per_second": 0, "burst_size": 5 }));
+    assert_eq!(admitted_at_one_instant(&off, 5_000), 5_000, "0 is off");
+    let on = limiter_from(serde_json::json!({ "requests_per_second": 20, "burst_size": 3 }));
+    assert_eq!(admitted_at_one_instant(&on, 5_000), 3, "20 rps, burst 3");
+}
+
+/// A set rate with no burst bursts for one second of it.
+#[test]
+fn a_rate_with_no_burst_bursts_for_one_second_of_it() {
+    let l = limiter_from(serde_json::json!({ "requests_per_second": 4 }));
+    assert_eq!(admitted_at_one_instant(&l, 5_000), 4);
+}
+
 /// The public `try_acquire` keeps its answers, and a limiter disabled after
 /// use admits every call.
 #[test]
