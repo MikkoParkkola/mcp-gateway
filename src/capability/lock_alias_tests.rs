@@ -140,23 +140,35 @@ fn a_root_given_as_a_link_is_compared_canonically() {
     );
 }
 
-/// T39 (LOCK.4): the lock is a link to the active config.
-#[cfg(unix)]
+/// T39 (LOCK.4): the lock is a link to the active config. On Windows the
+/// reader opens a reparse point as itself and refuses it, so the refusal there
+/// is `OutsideDir`; the lock is refused either way. Where the runner may not
+/// create symlinks, the row says so and stops.
 #[test]
 fn a_lock_linked_to_the_config_is_misplaced_and_the_config_is_untouched() {
     let (_dir, config) = config_dir();
     let before = std::fs::read(&config).unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(&config, lock_path(&config)).unwrap();
-    assert_eq!(
-        observe(&config, &[]),
-        Observed::Misplaced(Misplaced::AliasesConfig)
-    );
+    #[cfg(windows)]
+    if let Err(error) = std::os::windows::fs::symlink_file(&config, lock_path(&config)) {
+        // ERROR_PRIVILEGE_NOT_HELD: the runner may not create symlinks.
+        assert_eq!(error.raw_os_error(), Some(1314), "{error}");
+        crate::test_wait::skip_or_fail("a runner that may create symlinks");
+        return;
+    }
+    let seen = observe(&config, &[]);
+    #[cfg(unix)]
+    assert_eq!(seen, Observed::Misplaced(Misplaced::AliasesConfig));
+    // Deterministic: the reader opens the link itself and refuses its
+    // reparse attribute before any identity is compared.
+    #[cfg(windows)]
+    assert_eq!(seen, Observed::Misplaced(Misplaced::OutsideDir));
     assert_eq!(std::fs::read(&config).unwrap(), before);
 }
 
-/// T39: a hard link of the config is the same file by (dev, ino). Windows has
-/// no file identity here, so only the name guards it there.
-#[cfg(unix)]
+/// T39: a hard link of the config is the same file, by (dev, ino) on unix and
+/// by (volume serial, file id) on Windows.
 #[test]
 fn a_lock_hard_linked_to_the_config_is_misplaced() {
     let (_dir, config) = config_dir();
@@ -167,6 +179,41 @@ fn a_lock_hard_linked_to_the_config_is_misplaced() {
         Observed::Misplaced(Misplaced::AliasesConfig)
     );
     assert_eq!(std::fs::read(&config).unwrap(), before);
+}
+
+/// T39 (WINID.1): a hard link of a config larger than the lock's size bound is
+/// still the config: the alias verdict wins over `TooLarge`, whatever the size.
+#[test]
+fn a_lock_hard_linked_to_an_oversized_config_is_misplaced() {
+    let (_dir, config) = config_dir();
+    std::fs::write(&config, vec![b'#'; 4_194_305]).unwrap();
+    std::fs::hard_link(&config, lock_path(&config)).unwrap();
+    assert_eq!(
+        observe(&config, &[]),
+        Observed::Misplaced(Misplaced::AliasesConfig)
+    );
+}
+
+/// T39 (WINID.2): an honest lock beside the config is a different file, so
+/// identity does not refuse it: it is enforced on every platform.
+#[test]
+fn an_honest_lock_beside_the_config_is_enforced() {
+    let (_dir, config) = config_dir();
+    std::fs::write(lock_path(&config), lock_text("a.yaml", "a")).unwrap();
+    assert_eq!(present_paths(&observe(&config, &[])), ["a.yaml"]);
+}
+
+/// T39b (WINID.3): a config that does not exist yet has no file identity to
+/// compare, so only the lexical same-path check refuses it for being named
+/// like the lock.
+#[test]
+fn an_absent_config_named_like_the_lock_is_misplaced_by_name_alone() {
+    let dir = TempDir::new().unwrap();
+    let config = dir.path().canonicalize().unwrap().join("capabilities.lock");
+    assert_eq!(
+        observe(&config, &[]),
+        Observed::Misplaced(Misplaced::AliasesConfig)
+    );
 }
 
 /// T39b: a config file that is itself named like the lock is that lock.
@@ -199,9 +246,8 @@ fn a_lock_linked_to_the_config_by_its_configured_spelling_is_misplaced() {
     );
 }
 
-/// T39b, Windows: with no file identity there, the name is the only alias
-/// guard. A config reached through a `.` step and in another case is still the
-/// lock.
+/// T39b, Windows: a config reached through a `.` step and in another case is
+/// still the lock.
 #[cfg(windows)]
 #[test]
 fn a_config_reached_by_another_spelling_is_the_lock() {

@@ -67,9 +67,14 @@ async fn admin_call(
 
 /// `fetch_link`, its error as it prints for a run holding `token`.
 async fn fetch_link(base: &str, token: &str, tls: &LinkTls) -> Result<String, String> {
-    super::dashboard_link::fetch_link(base, token, tls)
-        .await
-        .map_err(|error| error.outcome(false, &[token]).stderr().to_string())
+    super::dashboard_link::fetch_link(
+        base,
+        token,
+        crate::commands::cli_exit::CredentialSource::Env,
+        tls,
+    )
+    .await
+    .map_err(|error| error.outcome(false, &[token]).stderr().to_string())
 }
 
 fn credential(name: &str) -> Option<String> {

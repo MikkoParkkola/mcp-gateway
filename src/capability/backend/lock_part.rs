@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use super::super::lock::Lock;
 use super::super::lock_place::{Observed, Unreadable, observe};
 use super::{super::lock_state::LockMode, CapabilityBackend};
 
@@ -17,15 +18,23 @@ impl CapabilityBackend {
     }
 
     /// What loads judge files against right now.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the verifier reads the mode; it is the next change"
-        )
-    )]
     pub(crate) fn lock_mode(&self) -> LockMode {
         self.lock.read().mode()
+    }
+
+    /// The lock in force, if any: `None` is degraded-open.
+    pub(crate) fn lock_in_force(&self) -> Option<std::sync::Arc<Lock>> {
+        match self.lock_mode() {
+            LockMode::Enforced(lock) => Some(lock),
+            LockMode::DegradedOpen => None,
+        }
+    }
+
+    /// Each file's verdict and admission from the last load of its root, in
+    /// load order. Empty while no lock is in force.
+    #[cfg(test)]
+    pub(crate) fn lock_findings(&self) -> Vec<super::super::verify::Finding> {
+        self.findings.lock().clone()
     }
 
     /// What the disk held at the last refresh.

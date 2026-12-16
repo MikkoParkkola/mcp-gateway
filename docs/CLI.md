@@ -191,6 +191,7 @@ Every command is in one class:
 | `audit show` | `JSON_DEFAULT` |
 | `audit verify` | `JSON_CAPABLE` |
 | `auth status` | `JSON_CAPABLE` |
+| `backends preview` | `JSON_DEFAULT` |
 | `backends revive` | `JSON_DEFAULT` |
 | `backends update` | `JSON_DEFAULT` |
 | `cap discover` | `JSON_CAPABLE` |
@@ -274,6 +275,7 @@ always present (`null` or `[]` when there is nothing to say), so a script can re
 | `audit verify` | `--json` | schema_version, ok, hmac_checked, signed_entry_seen, scope, entries_checked, segments_checked, segments_expired, failed_check, failed_at_counter, error, warnings, notes |
 | `audit verify --export` | `--json` | schema_version, valid, reason, rows, truncated, integrity_failed, kid |
 | `auth status` | `--json` | schema_version, gateway, credential, verdict, reason |
+| `backends preview` | (none) | the gateway's answer, passed through |
 | `backends revive` | (none) | the gateway's answer, passed through |
 | `backends update` | (none) | the gateway's answer, passed through |
 | `cap discover` | `--format json` | the discovered servers |

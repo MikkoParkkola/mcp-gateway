@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Capability directory loader
 
+use super::lock::Lock;
+use super::verify::{Admission, Finding, Verdict};
 use super::{
     CapabilityDefinition, Issue, IssueSeverity, validate_capability, validate_capability_definition,
 };
@@ -42,6 +44,56 @@ pub(crate) struct DirectoryFiles {
     /// The walk stopped at a bound: entries under this root were not
     /// examined, so the catalogue built from it is partial.
     pub(crate) partial: bool,
+    /// Each file judged against the lock, in walk order. Empty when no lock
+    /// was in force.
+    pub(crate) findings: Vec<Finding>,
+}
+
+/// Judge one file the walk read against `lock`: its finding is kept, its
+/// definition (when it may be served) joins `files`, and a file that does not
+/// parse at all is a plain failure.
+fn judge_read(
+    lock: &Lock,
+    root: &str,
+    read: super::reader::ReadFile,
+    files: &mut Vec<LoadedCapability>,
+    failures: &mut Vec<FileFailure>,
+    findings: &mut Vec<Finding>,
+) {
+    let source = source_path(root, &read.path);
+    let relative = relative_of(root, &read.path);
+    let judged = super::verify::judge(lock, root, &relative, &source, &read.bytes);
+    if let Some(found) = &judged.finding {
+        if found.verdict == Verdict::Unapproved && found.admission == Admission::Admitted {
+            warn!(path = %source, capability = %found.name, "capability file is not approved");
+        }
+        findings.push(found.clone());
+    }
+    match judged.definition {
+        Some(definition) => {
+            debug!(name = %definition.name, path = %read.path.display(), "Loaded capability");
+            files.push(LoadedCapability {
+                path: source,
+                bytes: read.bytes,
+                definition,
+            });
+        }
+        // Judged and refused: nothing to serve, and not a read failure; the
+        // finding says why.
+        None if judged.finding.is_some() => {}
+        None => {
+            warn!(path = %read.path.display(), "Failed to load capability: it does not parse");
+            failures.push(FileFailure { path: source });
+        }
+    }
+}
+
+/// `file`'s path below the configured `root`, with `/` separators: the lock's
+/// second key. A file the prefix does not contain keeps its full display.
+pub(crate) fn relative_of(root: &str, file: &Path) -> String {
+    let trimmed = root.trim_end_matches(['/', '\\']);
+    let below = file.strip_prefix(Path::new(trimmed)).unwrap_or(file);
+    below.to_string_lossy().replace('\\', "/")
 }
 
 /// The path a served file is known by: `root` exactly as configured, joined
@@ -101,6 +153,21 @@ impl CapabilityLoader {
     ///
     /// As [`Self::load_directory`].
     pub(crate) async fn load_directory_with_paths(path: &str) -> Result<DirectoryFiles> {
+        Self::load_directory_judged(path, None).await
+    }
+
+    /// [`Self::load_directory_with_paths`], each file judged against `lock`
+    /// when one is in force: the digest of the bytes read decides, the file's
+    /// own `sha256:` line is inert, and each judged file leaves a finding.
+    /// With no lock the 3.x in-file check applies, unchanged.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::load_directory`].
+    pub(crate) async fn load_directory_judged(
+        path: &str,
+        lock: Option<&Lock>,
+    ) -> Result<DirectoryFiles> {
         // Before the directory is read, and before any await, so a row can
         // hold this operation at its load on the thread that is polling it.
         #[cfg(test)]
@@ -145,6 +212,7 @@ impl CapabilityLoader {
 
         let mut files = Vec::new();
         let mut failures = Vec::new();
+        let mut findings = Vec::new();
         for unread in walk.unread {
             warn!(
                 path = %unread.path.display(),
@@ -159,6 +227,10 @@ impl CapabilityLoader {
             // Large catalogues load in the background at startup; yield
             // between parses so the gateway listener remains responsive.
             tokio::task::yield_now().await;
+            if let Some(lock) = lock {
+                judge_read(lock, root, read, &mut files, &mut failures, &mut findings);
+                continue;
+            }
             match Self::parse_read(read.bytes, &read.path) {
                 Ok((bytes, definition)) => {
                     debug!(name = %definition.name, path = %read.path.display(), "Loaded capability");
@@ -186,6 +258,15 @@ impl CapabilityLoader {
             );
         }
 
+        // With a lock in force the backend summarises, from the final outcomes.
+        if lock.is_some() {
+            return Ok(DirectoryFiles {
+                files,
+                failures,
+                partial,
+                findings,
+            });
+        }
         let unpinned = count_unpinned(files.iter().map(|file| &file.definition));
         info!(
             count = files.len(),
@@ -199,6 +280,7 @@ impl CapabilityLoader {
             files,
             failures,
             partial,
+            findings,
         })
     }
 

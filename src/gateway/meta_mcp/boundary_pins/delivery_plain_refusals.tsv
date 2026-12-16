@@ -81,6 +81,8 @@ src/gateway/router/backend_handlers/direct_failure.rs	answer	Error::IdentitySlot
 src/gateway/router/backend_handlers/direct_preflight.rs	unforwarded_refusal	Error::Config(..)	1	feeds	built by a refusal-named function the refusal scan classifies at each call
 src/gateway/router/direct_guards.rs	run	Error::Protocol (in macro)	1	not-delivered	predicate: a matches! pattern reads an error, builds none
 src/gateway/router/handlers/dispatch_tools_call/route_stage.rs	authorize_call_targets	Error::ToolNotFound (in macro)	1	not-delivered	predicate: a matches! pattern reads an error, builds none
+src/gateway/router/handlers/events_stream.rs	serve	via refuse (closure)	1	no-record	an events/stream reached with events off: answered method-not-found, no call delivery
+src/gateway/router/handlers/events_stream.rs	serve	via refuse (closure)	2	no-record	an events/stream refused at open by the hub: answered as a JSON-RPC error, no call delivery
 src/gateway/router/view_judge.rs	admit_listener	via refuse (closure)	1	no-record	an SSE listener admission: no call delivery
 src/gateway/router/view_judge.rs	admit_listener	via refuse (closure)	2	no-record	an SSE listener admission: no call delivery
 src/gateway/server/account_bindings.rs	install_account_strategies	Error::Config(..)	1	no-record	start-up: the gateway refuses to start, no call exists

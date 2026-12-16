@@ -207,6 +207,7 @@ jobs:
       - name: The affected-tests map builder and workflow
         run: |
           python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user --quiet 'pyyaml==6.0.2'
+          bash scripts/ci/apt-drop-microsoft.sh
           command -v strace >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends strace; }
           python3 scripts/ci/test_affected_map.py
           python3 scripts/ci/test_affected_map_plan.py
@@ -238,6 +239,10 @@ jobs:
         run: scripts/ci/trusted-runner/job-started.sh --self-test
       - name: Validate the mutant batch classifier
         run: python3 scripts/ci/mutants/run_mutants.py --self-test
+      - name: Every apt update step drops the Microsoft source first
+        run: |
+          python3 scripts/ci/check_apt_update_sites.py --self-test
+          python3 scripts/ci/check_apt_update_sites.py
       - name: Every library-test job adds swap first
         run: |
           python3 scripts/ci/check_swap_jobs.py --self-test
@@ -415,6 +420,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "RUN_DIR=$RUNNER_TEMP/nfr-upgrade-1" >> "$GITHUB_ENV"
+          bash scripts/ci/apt-drop-microsoft.sh
           sudo apt-get update -qq
           sudo apt-get install -y -qq ripgrep python3-yaml lsof
           rg --version
@@ -540,7 +546,7 @@ jobs:
         with:
           version: v4.3.0
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v2.6.5
       - name: Install syft (SBOM)
@@ -570,7 +576,7 @@ jobs:
         with:
           version: v4.3.0
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v2.6.5
       - name: Install syft (SBOM)
@@ -590,7 +596,7 @@ jobs:
       - name: Validate kind rollback smoke script
         run: bash -n deploy/kubernetes/enterprise-alpha/scripts/kind-rollback-smoke.sh
       - name: Create kind cluster
-        uses: helm/kind-action@1544676c07bb3570fcb70166beaa07c4528fd4aa # v1.15.1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: mcp-gateway-rollback-smoke
           # kind v0.33.0's own default node image, through the mirror (MIK-8256).
@@ -1595,6 +1601,7 @@ jobs:
       - name: Install fish (completion rows)
         if: matrix.shard == 'int-a'
         run: |
+          bash scripts/ci/apt-drop-microsoft.sh
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fish
           fish --version
@@ -2101,6 +2108,7 @@ jobs:
         id: lib_parts
       - name: Install gnome-keyring, secret-tool and gdbus
         run: |
+          bash scripts/ci/apt-drop-microsoft.sh
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-tools libglib2.0-bin dbus
       - name: Read a stored entry, then refuse it locked
@@ -2200,7 +2208,7 @@ jobs:
       - name: Install cargo-auditable
         run: cargo install cargo-auditable --locked --version 0.7.6
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v2.6.5
       - name: Install syft (SBOM)
@@ -2285,7 +2293,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install system packages
         if: matrix.packages != ''
-        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }}
+        run: |
+          bash scripts/ci/apt-drop-microsoft.sh
+          sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }}
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: 1.99.1
@@ -3317,7 +3327,7 @@ jobs:
       - name: Install cosign
         if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.rehearse_manifest == true || inputs.rehearse_manifest == 'true'))
         # cosign-release is pinned so flag behavior can't drift under a v3 default.
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v2.6.5
 
@@ -3574,7 +3584,7 @@ jobs:
         with:
           version: v4.3.0
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v2.6.5
       - name: Log in to GHCR

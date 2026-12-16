@@ -359,7 +359,6 @@ impl crate::transport::Transport for OkTransport {
 /// One backend, rate limited to 1 rps with a burst of 2, breaker at defaults.
 fn rate_limited_meta() -> (MetaMcp, Arc<crate::backend::Backend>) {
     let mut failsafe = crate::config::FailsafeConfig::default();
-    failsafe.rate_limit.enabled = true;
     failsafe.rate_limit.requests_per_second = 1;
     failsafe.rate_limit.burst_size = 2;
     let backend = Arc::new(crate::backend::Backend::new(

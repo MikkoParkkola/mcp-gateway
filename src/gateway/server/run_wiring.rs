@@ -62,7 +62,11 @@ impl Gateway {
     /// The agent registry from config and the auth state built on it.
     pub(super) fn build_agent_auth(&self) -> Result<AgentAuthState> {
         // Build agent registry from config.
-        let agent_registry = Arc::new(AgentRegistry::new());
+        let agent_registry = Arc::new(AgentRegistry::new().with_reserved_clients(
+            crate::personal_accounts::reserved_clients::ReservedClients::from_accounts(
+                self.config.accounts.as_ref(),
+            ),
+        ));
         for def in &self.config.agent_auth.agents {
             let secret = def.resolved_hs256_secret(self.env.startup())?;
             agent_registry.register(AgentDefinition {

@@ -251,14 +251,18 @@ async fn meta_mcp_dispatch(
                 task_frames,
             );
         }
-        // MIK-7630. Answered here, never proxied; with events off the guard
-        // fails and the method falls through to `-32601`.
+        // MIK-7630. Answered here, never proxied; with events off the guards
+        // fail: `-32601`. The push stream returns early, as the listen arm does.
+        "events/stream" if state.meta_mcp.events().is_some() => {
+            let lent = (read_guard, read_key);
+            let serve = events::stream::serve(&state, &intake, id, invoke_scope, lent);
+            return Box::pin(serve).await;
+        }
         "events/list" | "events/subscribe" | "events/unsubscribe" | "events/poll"
             if state.meta_mcp.events().is_some() =>
         {
-            let hub = std::sync::Arc::clone(state.meta_mcp.events().expect("guarded above"));
             // Boxed: an inline future would enlarge this dispatcher's own state.
-            let serve = events::serve(&state, &hub, &intake, id, invoke_scope, read_key.clone());
+            let serve = events::serve(&state, &intake, id, invoke_scope, read_key.clone());
             Box::pin(serve).await
         }
         // 2026-07-28 MUST. Deliberately ahead of `initialize`: discovery is what

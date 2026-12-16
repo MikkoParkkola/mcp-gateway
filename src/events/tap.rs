@@ -475,7 +475,6 @@ impl EventsHub {
     /// start cursor lies after it, so the drain returns it; an insert after
     /// the drain has already changed the head, so the await sees it. Taking
     /// the head before the start cursor would lose an insert between them.
-    #[cfg_attr(not(test), expect(dead_code, reason = "events/stream calls it"))]
     pub(crate) fn tap_head(&self, name: &str) -> Option<watch::Receiver<u64>> {
         let seen = self.tap.generation(name);
         let offered = self.catalogue().iter().any(|d| d.name == name);
@@ -516,6 +515,22 @@ impl EventsHub {
     #[cfg(test)]
     pub(super) fn tap_before_snapshot(&self, step: Box<dyn FnOnce() + Send>) {
         *self.tap.hooks.before_snapshot.lock() = Some(step);
+    }
+
+    /// How many times `name` has been withdrawn: a stream compares it with
+    /// the count its last full check saw.
+    pub(super) fn tap_generation(&self, name: &str) -> u64 {
+        self.tap.generation(name)
+    }
+
+    /// Test-only: how many live readers hold `name`'s head.
+    #[cfg(test)]
+    pub(crate) fn tap_readers(&self, name: &str) -> usize {
+        let rings = self.tap.rings.lock();
+        rings
+            .by_name
+            .get(name)
+            .map_or(0, |ring| ring.wake.receiver_count())
     }
 
     /// Whether `principal`, reading with `arguments`, may receive `event`:
@@ -680,6 +695,15 @@ pub(super) struct TapReader {
 }
 
 impl TapReader {
+    /// Whether the clock could be read when the snapshot was taken. A page
+    /// of an undated snapshot dates nothing: for a read with a cursor it is
+    /// empty, says "more" and does not move, so a loop over such pages never
+    /// ends and must not start. (A reader opened at the head returns an
+    /// empty page and no "more" either way.)
+    pub(super) fn dated(&self) -> bool {
+        self.now.is_some()
+    }
+
     fn seal(&self, hub: &EventsHub, seq: u64) -> String {
         hub.tap
             .seal(&self.name, &self.principal, self.snap.incarnation, seq)

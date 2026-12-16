@@ -34,8 +34,6 @@ streaming:
   enabled: true
   auto_subscribe: []
 failsafe:
-  rate_limit:
-    enabled: true
   health_check:
     enabled: true
 backends:

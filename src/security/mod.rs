@@ -17,6 +17,7 @@
 pub mod agent_identity;
 pub mod audit;
 pub(crate) mod audit_rotation_config;
+pub(crate) mod aws_key_id;
 pub mod caller_identity;
 /// Credential names by member or key name: the firewall's redactor and the
 /// web UI's secret slots both judge names by it.

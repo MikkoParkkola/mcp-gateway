@@ -91,3 +91,57 @@ async fn r8_stream_profile_secret_never_printed() {
         );
     }
 }
+
+/// The printed error of a streamed `api GET` the gateway refuses with 401,
+/// run with a saved login for that gateway and `env` as the token variable.
+async fn refused_stream(env: Option<&str>) -> (String, String) {
+    let (base, _seen, server) = echoing(401).await;
+    let dir = private_dir();
+    files_profile(dir.path(), &base, SAVED.as_bytes());
+    let _saved = Installed::new(dir.path().to_path_buf(), Arc::new(NoKeys));
+    let args = ApiArgs {
+        tls: DashboardLinkTls::default(),
+        gateway: mcp_gateway::cli::dashboard_link::GatewayArg::default(),
+        json: false,
+        limit: Some(1),
+        if_match: None,
+        data: None,
+        path: "/ui/api/stream".to_owned(),
+        method: ApiMethod::Get,
+    };
+    let out = run_streamed_with(
+        &args,
+        &base,
+        &LinkTls::default(),
+        |name| {
+            (name == super::super::super::dashboard_link::TOKEN_ENV)
+                .then(|| env.map(str::to_owned))
+                .flatten()
+        },
+        std::io::sink(),
+        &Deadlines::default(),
+        send,
+    )
+    .await;
+    server.abort();
+    assert_eq!(out.exit().code(), 3, "{}", out.stderr());
+    (base, out.stderr().to_owned())
+}
+
+#[tokio::test]
+async fn a_rejected_saved_key_on_the_stream_names_login() {
+    let (base, shown) = refused_stream(None).await;
+    let fix = format!(
+        "The saved key may be revoked or expired. Run `mcp-gateway login --gateway '{base}'`, then retry."
+    );
+    assert!(shown.lines().any(|line| line == fix), "{shown}");
+    assert!(!shown.contains("MCP_GATEWAY_TOKEN"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_rejected_env_token_on_the_stream_keeps_naming_the_variable() {
+    let (base, shown) = refused_stream(Some("environment-key-04bb7c")).await;
+    let fix = format!("Set MCP_GATEWAY_TOKEN to a valid token for {base}, then retry.");
+    assert!(shown.lines().any(|line| line == fix), "{shown}");
+    assert!(!shown.contains("mcp-gateway login"), "{shown}");
+}

@@ -453,7 +453,7 @@ LANE_PR = ("github.event_name == 'pull_request' && github.base_ref == 'docs/rank
 # Child E, which gates those steps, updates this value; the failure message prints the current one.
 # Since then the shared writer's root rows add three steps to int-b and three to lib-b, and the shell-completion
 # rows install fish on the legs that run them.
-EXISTING_DIGEST = "a9eb9d8fcd1e4458199b6c98dd3f08ea05e0693ec6aa1e894a32fd24ce0840ec"
+EXISTING_DIGEST = "7da6749113f1e4023ec1d10e45a116719cd2cae0acfb5c93e893b52be3170614"
 
 
 def _yaml(name: str) -> dict:

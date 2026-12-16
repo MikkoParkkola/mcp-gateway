@@ -61,7 +61,7 @@ async fn serve_refuses_a_credential_events_cannot_keep() {
         panic!("intake refused the request");
     };
     let scope = InvokeScope::allow_all(CallerStanding::Standard);
-    let answer = serve(&state, &hub, &admitted, admitted.id.clone(), scope, None).await;
+    let answer = serve(&state, &admitted, admitted.id.clone(), scope, None).await;
     assert!(answer.result.is_none(), "nothing was listed");
     assert_eq!(
         answer.id.as_ref(),
@@ -77,5 +77,51 @@ async fn serve_refuses_a_credential_events_cannot_keep() {
     assert!(
         error.message.contains("matched secret"),
         "the refusal names why: {error:?}"
+    );
+}
+
+/// The stream arm refuses a credential events cannot keep the same way: a
+/// JSON-RPC internal error under the request's id, never a stream.
+#[tokio::test]
+async fn stream_refuses_a_credential_events_cannot_keep() {
+    let (state, store) = test_router_app_state().await;
+    let hub = crate::events::EventsHub::open(
+        &crate::config::EventsConfig::default(),
+        &store.path().join("events"),
+    )
+    .expect("the events hub opens");
+    state.meta_mcp.set_events(std::sync::Arc::clone(&hub));
+    let mut request = Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#))
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(state.live_config.generation());
+    request.extensions_mut().insert(unbound_api_key_client());
+    let Ok((_, _, admitted)) = intake(&state, request).await else {
+        panic!("intake refused the request");
+    };
+    let scope = InvokeScope::allow_all(CallerStanding::Standard);
+    let response =
+        super::stream::serve(&state, &admitted, admitted.id.clone(), scope, (None, None)).await;
+    assert!(
+        response
+            .extensions()
+            .get::<crate::gateway::streaming::Unframed>()
+            .is_some(),
+        "a refusal is plain JSON: the request-scoped framing must leave it alone"
+    );
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("a bounded body");
+    let answer: serde_json::Value = serde_json::from_slice(&bytes).expect("plain JSON");
+    assert_eq!(answer["id"], 7, "{answer}");
+    assert_eq!(
+        answer["error"]["code"],
+        crate::error::rpc_codes::INTERNAL_ERROR,
+        "{answer}"
     );
 }

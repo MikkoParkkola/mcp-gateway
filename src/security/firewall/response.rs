@@ -89,6 +89,22 @@ impl Firewall {
             findings,
             anomaly_score: None,
         };
+        if !verdict.allowed {
+            // Why the answer was refused, on every route that reaches this
+            // artifact check: each finding's category and rule, never its
+            // matched text (a refusal otherwise reaches the client as one
+            // fixed sentence with nothing to say which rule fired).
+            for finding in &verdict.findings {
+                tracing::warn!(
+                    category = ?finding.scan_type,
+                    severity = ?finding.severity,
+                    rule = %finding.description,
+                    server = correlation.external_server,
+                    tool = correlation.external_tool,
+                    "Firewall: response blocked by finding"
+                );
+            }
+        }
         if let Some(audit) = &self.audit {
             let recorded: Vec<ResponsePolicyTarget> = targets
                 .iter()

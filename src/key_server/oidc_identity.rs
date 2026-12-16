@@ -56,6 +56,23 @@ impl std::fmt::Debug for VerifiedAssertion {
     }
 }
 
+/// Refuses a verified token whose `aud` member or `azp` names a consent
+/// client: it proves a Google sign-in there, not a caller of this gateway.
+/// The refusal is an existing variant, and the id is never logged.
+pub(super) fn refuse_reserved(
+    reserved: &crate::personal_accounts::reserved_clients::ReservedClients,
+    aud: &serde_json::Value,
+    azp: Option<&serde_json::Value>,
+) -> Result<(), OidcError> {
+    if !reserved.named_by(aud, azp) {
+        return Ok(());
+    }
+    tracing::warn!(reason = "reserved_client_token", "OIDC token refused");
+    Err(OidcError::JwtError(jsonwebtoken::errors::Error::from(
+        jsonwebtoken::errors::ErrorKind::InvalidAudience,
+    )))
+}
+
 /// The refusal for a token whose identity names no one: an existing variant,
 /// so the public error type is unchanged (MIK-8287).
 pub(super) fn missing_subject() -> OidcError {

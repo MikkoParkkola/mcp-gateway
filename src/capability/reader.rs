@@ -198,9 +198,10 @@ pub(crate) fn read_one(path: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
 #[derive(Debug)]
 pub(crate) struct Located {
     pub(crate) bytes: Vec<u8>,
-    /// (`st_dev`, `st_ino`) of the file read. `None` where the platform gives
-    /// none (Windows).
-    pub(crate) id: Option<(u64, u64)>,
+    /// (device, file id) of the file read: (`st_dev`, `st_ino`) on unix,
+    /// (volume serial number, 128-bit file id) on Windows. `None` where the
+    /// filesystem reports none.
+    pub(crate) id: Option<(u64, u128)>,
     /// Root-relative paths, after links, of each directory entered, each link
     /// crossed and the file itself, in the order met.
     pub(crate) trail: Vec<PathBuf>,

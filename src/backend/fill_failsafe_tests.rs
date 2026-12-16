@@ -33,7 +33,6 @@ fn is_circuit_open(error: &crate::Error) -> bool {
 /// refused.
 fn one_token() -> FailsafeConfig {
     let mut failsafe = hair_trigger(Duration::from_secs(3600));
-    failsafe.rate_limit.enabled = true;
     failsafe.rate_limit.requests_per_second = 1;
     failsafe.rate_limit.burst_size = 1;
     failsafe

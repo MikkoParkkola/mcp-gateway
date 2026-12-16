@@ -61,7 +61,7 @@ pub(super) fn read_located(
     let (Resolved::File(fd), _) = ctx.resolve(parts, 0)? else {
         return Err(Why::NotRegular);
     };
-    let id = id_of(&fd);
+    let id = id_of(&fd).map(|(dev, ino)| (dev, u128::from(ino)));
     let bytes = read_held(fd, bounds.file_bytes)?;
     Ok(Located {
         bytes,

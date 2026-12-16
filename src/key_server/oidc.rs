@@ -25,24 +25,21 @@
 //! - `iat` is checked: tokens issued more than `max_token_age` ago are rejected
 //!   to prevent OIDC token replay (default 5 minutes).
 //!
-//! # PQC Migration Note (issue #116)
+//! # Signing algorithms
 //!
-//! RS256 / RS384 / RS512 algorithms are accepted here because external OIDC
-//! providers (Google, GitHub, Azure AD) issue RSA-signed ID tokens and we cannot
-//! control their signing algorithm.  RSA is broken by Shor's algorithm on a CRQC.
-//!
-//! This module will migrate to ECDSA (ES256/ES384) and EDDSA (Ed25519) when those
-//! algorithms are widely supported by `IdP` JWKS endpoints.  ES256 is already
-//! supported in this codebase — operators running their own `IdP` (Keycloak, Dex,
-//! Authentik) should configure it to issue ES256 tokens as the PQC-transition
-//! interim step.  ES256 is not broken by Grover's algorithm at 256-bit key sizes.
+//! RS256, RS384, RS512, ES256 and ES384 are accepted, because each provider
+//! picks its own algorithm. Shor's algorithm breaks RSA and elliptic curves
+//! alike, so a longer key buys only classical margin. An operator running
+//! their own `IdP` should sign with ES384, or with RS256 on a key of at least
+//! 3072 bits, and not with ES256. ES256 tokens are still accepted, with one
+//! deprecation warning per issuer per verifier.
 
 use std::sync::Arc;
 #[cfg(test)]
 use std::time::Duration;
 
 use jsonwebtoken::{
-    Algorithm, DecodingKey, Header, Validation,
+    Algorithm, DecodingKey,
     jwk::{AlgorithmParameters, JwkSet},
 };
 use serde::Deserialize;
@@ -50,6 +47,7 @@ use tracing::{debug, warn};
 
 use crate::config::{KeyServerOidcConfig, KeyServerProviderConfig};
 use crate::key_server::TokenAgeCap;
+use crate::personal_accounts::reserved_clients::ReservedClients;
 
 /// Error variants for OIDC verification failures.
 #[derive(Debug, thiserror::Error)]
@@ -361,25 +359,46 @@ pub use jwks_cache::JwksCache;
 pub struct OidcVerifier {
     providers: Vec<KeyServerProviderConfig>,
     jwks_cache: Arc<JwksCache>,
+    /// Consent clients: a token naming one is not a caller's identity.
+    reserved: ReservedClients,
+    /// Issuers already warned about for signing with ES256.
+    es256_warned: dashmap::DashSet<String>,
 }
 
 impl OidcVerifier {
-    /// Create from a list of provider configurations.
+    /// Create from provider configurations and the reserved consent clients
+    /// (required, so a production verifier cannot be built without them).
     #[must_use]
-    pub fn new(providers: Vec<KeyServerProviderConfig>) -> Self {
+    pub(crate) fn new(providers: Vec<KeyServerProviderConfig>, reserved: ReservedClients) -> Self {
         Self {
             providers,
             jwks_cache: Arc::new(JwksCache::new()),
+            reserved,
+            es256_warned: dashmap::DashSet::new(),
         }
     }
 
     /// A verifier for Cloudflare Access assertions: one provider whose issuer
     /// is `https://<team_domain>` and whose keys are the team's certs.
     #[must_use]
-    pub fn cloudflare_access(
+    pub(crate) fn cloudflare_access(
         config: &crate::security::caller_identity::CloudflareAccessConfig,
+        reserved: ReservedClients,
     ) -> Self {
-        Self::new(vec![cloudflare_access_provider(config)])
+        Self::new(vec![cloudflare_access_provider(config)], reserved)
+    }
+
+    /// Test-only: refuse tokens naming `reserved`.
+    #[cfg(test)]
+    pub(crate) fn with_reserved(mut self, reserved: ReservedClients) -> Self {
+        self.reserved = reserved;
+        self
+    }
+
+    /// The consent clients this verifier refuses, for wiring rows.
+    #[cfg(test)]
+    pub(crate) fn reserved(&self) -> &ReservedClients {
+        &self.reserved
     }
 
     /// Test-only constructor injecting a custom HTTP client into the JWKS
@@ -392,6 +411,8 @@ impl OidcVerifier {
         Self {
             providers,
             jwks_cache: Arc::new(JwksCache::with_http_client(http)),
+            reserved: ReservedClients::none(),
+            es256_warned: dashmap::DashSet::new(),
         }
     }
 
@@ -417,6 +438,8 @@ impl OidcVerifier {
         Self {
             providers,
             jwks_cache: Arc::new(cache),
+            reserved: ReservedClients::none(),
+            es256_warned: dashmap::DashSet::new(),
         }
     }
 
@@ -543,6 +566,11 @@ impl OidcVerifier {
             .await?;
 
         let (claims, verified_leeway) = signed_unexpired_claims(token, &header, &decoding_key)?;
+        // Only a verified token spends the warning: a forgery names any issuer.
+        if header.alg == Algorithm::ES256 && self.es256_warned.insert(claims.iss.clone()) {
+            warn!(issuer = %claims.iss, "issuer signs ID tokens with ES256 (P-256), which is deprecated; an operator running that IdP should sign with ES384, or RS256 with a key of at least 3072 bits");
+        }
+        identity::refuse_reserved(&self.reserved, &claims.aud, claims.azp.as_ref())?;
         let verified_exp = claims.exp;
         identity_from_claims(provider, claims)
             .map(|identity| (identity, verified_exp, verified_leeway))
@@ -641,58 +669,9 @@ pub(crate) fn cloudflare_access_provider(
     }
 }
 
-/// An id token's claims once its signature verifies under `key` and it has
-/// not expired, with the clock leeway that expiry judgement allowed.
-///
-/// The audience is left to the caller, which accepts a string or a list and
-/// names the mismatch. jsonwebtoken judges no time claim: it would read the
-/// clock and panic before 1970, so `exp` is judged here on one
-/// clock sample instead; `nbf` is not checked.
-fn signed_unexpired_claims(
-    token: &str,
-    header: &Header,
-    key: &DecodingKey,
-) -> Result<(IdTokenClaims, u64), OidcError> {
-    let mut rules = build_validation(header);
-    rules.validate_aud = false;
-    rules.validate_exp = false;
-    rules.validate_nbf = false;
-    let claims = jsonwebtoken::decode::<IdTokenClaims>(token, key, &rules)?.claims;
-    let window = crate::clock::jwt_window(
-        crate::clock::JwtClaimTime::At(claims.exp),
-        crate::clock::JwtClaimTime::Absent,
-        rules.leeway,
-    );
-    if window == crate::clock::Validity::Expired {
-        return Err(expired_signature());
-    }
-    Ok((claims, rules.leeway))
-}
-
-/// The refusal jsonwebtoken gave an expired token, also given when the clock
-/// reads before 1970 and a token's age cannot be judged (MIK-8202).
-fn expired_signature() -> OidcError {
-    OidcError::JwtError(jsonwebtoken::errors::ErrorKind::ExpiredSignature.into())
-}
-
-/// Build a [`Validation`] from the JWT header algorithm.
-fn build_validation(header: &Header) -> Validation {
-    let alg = match header.alg {
-        Algorithm::RS256 => Algorithm::RS256,
-        Algorithm::RS384 => Algorithm::RS384,
-        Algorithm::RS512 => Algorithm::RS512,
-        Algorithm::ES256 => Algorithm::ES256,
-        Algorithm::ES384 => Algorithm::ES384,
-        other => {
-            warn!(alg = ?other, "Unsupported JWT algorithm, defaulting to RS256");
-            Algorithm::RS256
-        }
-    };
-
-    let mut v = Validation::new(alg);
-    v.leeway = 60; // 60-second clock skew tolerance
-    v
-}
+#[path = "oidc_signature.rs"]
+mod signature;
+use signature::{expired_signature, signed_unexpired_claims};
 
 /// Validate that the token's `aud` claim contains one of the expected audiences.
 fn check_audience(aud_claim: &serde_json::Value, expected: &[String]) -> Result<(), OidcError> {
@@ -715,69 +694,21 @@ fn check_audience(aud_claim: &serde_json::Value, expected: &[String]) -> Result<
     }
 }
 
-/// Derive the default JWKS URI from the issuer URL using OIDC discovery conventions.
-fn default_jwks_uri(issuer: &str) -> String {
-    let base = issuer.trim_end_matches('/');
-    format!("{base}/.well-known/jwks.json")
-}
-
-/// Derive the default OIDC discovery document URL from the issuer.
-/// Per `OpenID Connect Discovery` §4, this is `{issuer}/.well-known/openid-configuration`.
-fn default_discovery_url(issuer: &str) -> String {
-    let base = issuer.trim_end_matches('/');
-    format!("{base}/.well-known/openid-configuration")
-}
-
-/// `http://` to a loopback host: never leaves the machine. Decided by the
-/// classifier the cleartext backend guard uses, so the two cannot drift.
-fn is_loopback_http_url(url: &str) -> bool {
-    url::Url::parse(url).is_ok_and(|u| {
-        u.scheme() == "http" && crate::gateway::is_loopback_host(u.host_str().unwrap_or_default())
-    })
-}
-
-/// A URL the gateway may fetch OIDC material from: `https://`, or `http://`
-/// to a loopback host (the carve-out `allow_cleartext_credentials` makes).
-fn is_secure_fetch_url(url: &str) -> bool {
-    crate::gateway::auth::is_https_url(url) || is_loopback_http_url(url)
-}
-
-/// A value that is a URL but not a secure one. An issuer that is not a URL
-/// at all (the gateway's own `mcp-gateway` assertions) is never fetched; only
-/// its explicit `jwks_uri` is, and that is checked on its own. A malformed
-/// fetch URL is left to `client_for`, which refuses it at fetch time.
-pub(crate) fn is_cleartext_url(value: &str) -> bool {
-    url::Url::parse(value).is_ok() && !is_secure_fetch_url(value)
-}
-
-/// Validate a fetched OIDC discovery document and extract a trusted `jwks_uri`.
-///
-/// Enforces the `OpenID Connect Discovery` §4.3 mix-up defense (the document's
-/// `issuer` must equal the requested issuer) and rejects a non-HTTPS `jwks_uri`,
-/// except a loopback one for a loopback issuer.
-fn validate_discovery_document(
-    requested_issuer: &str,
-    doc: OidcDiscoveryDocument,
-) -> Result<String, OidcError> {
-    if doc.issuer != requested_issuer {
-        return Err(OidcError::IssuerMismatch {
-            expected: requested_issuer.to_string(),
-            actual: doc.issuer,
-        });
-    }
-    // The document is remote input: it may keep a loopback issuer's keys on
-    // loopback, but may not point an https issuer at a cleartext URL.
-    let loopback_to_loopback =
-        is_loopback_http_url(requested_issuer) && is_loopback_http_url(&doc.jwks_uri);
-    if !crate::gateway::auth::is_https_url(&doc.jwks_uri) && !loopback_to_loopback {
-        return Err(OidcError::InsecureJwksUri(doc.jwks_uri));
-    }
-    Ok(doc.jwks_uri)
-}
+#[path = "oidc_urls.rs"]
+mod urls;
+pub(crate) use urls::is_cleartext_url;
+use urls::{
+    default_discovery_url, default_jwks_uri, is_loopback_http_url, validate_discovery_document,
+};
 
 #[path = "oidc_nonce.rs"]
 mod nonce;
 pub(crate) use nonce::verify_consent_token;
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "oidc_reserved_tests.rs"]
+mod reserved_tests;
+
 #[cfg(tp5)]
 #[cfg(test)]
 #[path = "oidc_nonce_tests.rs"]
@@ -792,6 +723,11 @@ use redirect::remote_redirect_policy;
 #[cfg(test)]
 #[path = "oidc_tests.rs"]
 mod tests;
+
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "oidc_es256_tests.rs"]
+mod es256_tests;
 
 #[cfg(tp5)]
 #[cfg(test)]

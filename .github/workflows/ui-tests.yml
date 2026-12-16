@@ -75,6 +75,11 @@ jobs:
       # failed this job at setup on the release line and on every merge train). Retry apt, and if it still
       # fails go on with a warning: the hosted image already carries most of Chromium's libraries, and the
       # test step below fails loudly if one is really missing.
+      # The runner image's Microsoft apt source fails every update (this step's and Playwright's own) while it answers 403.
+      # Its own step: the job's working directory is ui-tests/, and the script lives at the repository root.
+      - name: Drop the runner's Microsoft apt source
+        working-directory: ${{ github.workspace }}
+        run: bash scripts/ci/apt-drop-microsoft.sh
       - name: Install Chromium's system libraries (best effort when a mirror is down)
         run: |
           # Playwright's own `apt-get update` takes this setting too, not only the one below.

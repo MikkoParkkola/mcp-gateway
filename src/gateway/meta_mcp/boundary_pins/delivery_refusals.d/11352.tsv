@@ -1,0 +1,4 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/capability/verify.rs	judge	refuse_unloadable	1	no-record	capability load: the structural check an approved file passes after approval, as the loader applied it before
+src/capability/verify.rs	judge_unlisted	refuse_unloadable	1	no-record	capability load: the same check for a file the lock does not list
+src/capability/backend/findings_part.rs	drop_alias_routes	refuse_aliases	1	no-record	capability load: an unlisted route to a listed file is refused at load, nothing is delivered
