@@ -116,6 +116,29 @@ fn a_rewrite_with_identical_bytes_still_applies() {
         .expect("the same bytes are no change");
 }
 
+/// CFGW.1, the compare is byte-strict: a change that only swaps LF for CRLF, and one that only adds a byte-order mark,
+/// are each refused as stale, by the compare itself (the file stays readable, so the refusal is not the reader's).
+#[test]
+fn a_change_of_line_endings_or_a_byte_order_mark_is_refused_as_stale() {
+    let crlf = WITH_KEY.replace('\n', "\r\n");
+    let bom = format!("\u{feff}{WITH_KEY}");
+    for (what, replaced) in [("CRLF", crlf), ("a byte-order mark", bom)] {
+        let home = Home::new(WITH_KEY);
+        let plan = plan_a(&home);
+        outside_write(&home, replaced.as_bytes());
+        let shown = plan
+            .apply_typed(home.store(4096))
+            .expect_err(what)
+            .to_string();
+        assert!(shown.contains(STALE), "{what} is stale: {shown}");
+        assert!(
+            !shown.contains("can no longer be checked"),
+            "{what} was refused by the compare, not by the reader: {shown}"
+        );
+        assert!(home.calls().is_empty(), "no entry made: {:?}", home.calls());
+    }
+}
+
 /// CFGW.1, bytes not text: a file replaced by bytes that are not UTF-8 is refused as stale, not as a parse error.
 #[test]
 fn a_file_replaced_by_invalid_utf8_is_refused_as_stale() {
