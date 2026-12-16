@@ -715,6 +715,8 @@ mod fanout;
 #[path = "streaming_sse.rs"]
 mod sse;
 pub(crate) use sse::create_sse_response_with_view;
+// The response body of an `events/stream`, for the router arm that opens it.
+pub(crate) use sse::events_stream_response;
 pub use sse::{TaskFrame, TaskFrameDelivery, TaskFrames, create_sse_response};
 pub(crate) use sse::{first_event_wins_stream, subscription_stream};
 // Kept at the crate-visible path it had before the move; only the tests

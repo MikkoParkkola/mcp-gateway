@@ -410,6 +410,18 @@ impl SubscriptionRegistry {
         self.stopped.send_replace(true);
     }
 
+    /// The stop every listen stream ends on, for `events/stream`, which ends
+    /// on the same signal.
+    pub(crate) fn stopped(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.stopped.subscribe()
+    }
+
+    /// The authorizer a held credential is resolved against: the one every
+    /// listener here is re-validated with, shared with `events/stream`.
+    pub(crate) fn authorizer(&self) -> &AuthState {
+        &self.authorizer
+    }
+
     /// How many more listeners may be admitted.
     #[must_use]
     pub fn available(&self) -> usize {
