@@ -408,10 +408,12 @@ fn p2_the_patterns_are_the_reviewed_ones() {
         "a pattern changed: recheck KEY_MATCH_TAIL's bound, and MIK-8794's barrier \
          (only the connection-string class may run through the marker)"
     );
-    let names = CREDENTIAL_PATTERNS
+    let names: Vec<&str> = CREDENTIAL_PATTERNS
         .iter()
         .map(|(_, name)| *name)
-        .chain(["AWS Secret Access Key"]);
+        .chain(["AWS Secret Access Key"])
+        .collect();
+    assert_eq!(names.len(), live.len(), "every compiled pattern has a name");
     let mut crossers = Vec::new();
     for (pattern, name) in live.iter().zip(names) {
         for token in [r"\b", r"\B", r"\A", r"\z", "$"] {
@@ -444,7 +446,8 @@ fn p2_the_patterns_are_the_reviewed_ones() {
             "Database Connection String",
             "AWS Secret Access Key"
         ],
-        "a pattern that can match a quote needs its bound in KEY_MATCH_TAIL"
+        "a pattern that can match a quote needs its bound: the first two in `KEY_MATCH_TAIL`, \
+         the AWS rule in its own key window (its span is a value, read from the key's start)"
     );
 }
 

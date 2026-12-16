@@ -8,20 +8,10 @@
 //! JSON carried as text (one mechanism for every named rule, tracked
 //! separately), and an unlabelled secret.
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::REDACTED;
-use super::awssk_fixtures::{fired, scan, value};
-
-fn doc_forms(name: &str, v: &Value) -> Vec<(&'static str, Value)> {
-    let doc = json!({ name: v });
-    let big = json!({ name: v, "pad": "x".repeat((1 << 20) + 1024) });
-    vec![
-        ("parsed", doc.clone()),
-        ("json_text", json!(doc.to_string())),
-        ("over_cap", json!(big.to_string())),
-    ]
-}
+use super::awssk_fixtures::{carriers as doc_forms, fired, scan, value};
 
 /// The generic member rule redacts the value: the output shows it, and the
 /// AWS rule did not fire.
@@ -107,6 +97,33 @@ fn only_a_whole_run_candidate_authorizes_a_key_projection() {
     let (found, out) = scan(&json!(exact));
     assert!(fired(&found), "{found:?}");
     assert!(!out.to_string().contains(&v), "the key kept the secret");
+    // The member survives under a redacted name, value as sent.
+    let text = out.as_str().expect("a string leaf stays a string");
+    let doc: serde_json::Value = serde_json::from_str(text).expect("still valid json");
+    let members = doc.as_object().expect("an object");
+    assert_eq!(members.len(), 1, "{text}");
+    let (key, member) = members.iter().next().expect("one member");
+    assert!(key.contains(REDACTED), "{key}");
+    assert_eq!(member, &json!(1));
+}
+
+/// A 40-digit NUMBER under a listed name in JSON carried as text is not a
+/// string, so it is not this rule's finding (as a parsed number is not): the
+/// answer is delivered as sent and still parses, under the cap and over it.
+#[test]
+fn a_forty_digit_number_member_in_json_text_is_left_alone_and_still_parses() {
+    let digits = "1234567890".repeat(4);
+    let pad = "x".repeat(super::B2_MAX_LEAF_BYTES + 1024);
+    for text in [
+        format!("{{\"aws_secret_key\":{digits}}}"),
+        format!("{{\"aws_secret_key\":{digits},\"pad\":\"{pad}\"}}"),
+        format!("[{{\"secretaccesskey\": {digits}}}]"),
+    ] {
+        let (found, out) = scan(&json!(text));
+        assert!(!fired(&found), "{found:?}");
+        assert_eq!(out, json!(text), "the answer changed");
+        assert!(serde_json::from_str::<serde_json::Value>(&text).is_ok());
+    }
 }
 
 /// Declared limit: assignment text with a quoted value INSIDE a JSON string

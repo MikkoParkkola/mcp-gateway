@@ -52,10 +52,17 @@ fn a_labelled_secret_is_refused_on_both_paths_and_never_delivered() {
                 found.iter().any(|d| d.contains("AWS Secret Access Key")),
                 "{case}: wrong rule {found:?}"
             );
-            assert!(
-                !delivered.to_string().contains(&secret),
-                "{case}: secret delivered"
-            );
+            // The checker's buffer: redacted on the redact path; restored whole
+            // on the immutable path, where the Block refuses the answer. What
+            // the client receives is pinned at the delivery chokepoint (the
+            // meta-MCP delivery rows).
+            match mutation {
+                ResponseMutationPolicy::Redact => assert!(
+                    !delivered.to_string().contains(&secret),
+                    "{case}: secret kept in the redacted answer"
+                ),
+                _ => assert_eq!(&delivered, answer, "{case}: the protected answer changed"),
+            }
         }
     }
 }

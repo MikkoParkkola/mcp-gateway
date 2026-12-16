@@ -10,7 +10,7 @@
 use serde_json::json;
 
 use super::REDACTED;
-use super::awssk_fixtures::{ALIASES, fired, scan, value};
+use super::awssk_fixtures::{AFTER_FOLLOWERS, ALIASES, fired, scan, value};
 
 /// The spellings of `alias` the rule must fold: lower case, upper case, and
 /// for a glued alias the two camel-case JSON-style spellings.
@@ -64,10 +64,9 @@ fn assert_untouched(text: &str) {
 
 #[test]
 fn every_alias_in_every_plain_text_form_blocks_alone() {
-    let afters = ["", ";", " ", "\n", "\"", "'", "<", ")", ","];
     for alias in ALIASES {
         for name in spellings(alias) {
-            for (n, after) in afters.into_iter().enumerate() {
+            for (n, after) in AFTER_FOLLOWERS.into_iter().enumerate() {
                 let secret = value(n);
                 for text in forms(&name, &secret, after) {
                     assert_blocks(&text, &secret, &name);
@@ -127,6 +126,51 @@ fn xml_needs_the_same_alias_in_both_tags_and_a_closing_tag() {
     assert_untouched(&format!("<awssecretkey>{secret}</secret-access-key>"));
     assert_untouched(&format!("<awssecretkey>{secret}"));
     assert_untouched(&format!("<awssecretkey>{secret}</other>"));
+}
+
+/// The quotes wrap the whole name, prefix included, in either kind; a
+/// double-quoted name with a double-quoted value inside text that is not a
+/// whole JSON document is the shape a log line carries.
+#[test]
+fn a_quoted_prefixed_name_and_a_fragment_inside_log_text_block() {
+    let secret = value(8);
+    for quote in ['"', '\''] {
+        for name in [
+            "PROD_awssecretkey",
+            "my-aws_secret_access_key",
+            "app.secretaccesskey",
+        ] {
+            assert_blocks(&format!("{quote}{name}{quote}={secret}"), &secret, name);
+            assert_blocks(
+                &format!("{quote}{name}{quote}: {quote}{secret}{quote}"),
+                &secret,
+                name,
+            );
+        }
+    }
+    let fragment = format!("level=info msg={{\"aws_secret_key\": \"{secret}\"}} done");
+    assert_blocks(&fragment, &secret, "aws_secret_key");
+    // A name quoted on one side only, or in two different kinds, is not a
+    // quoted name: the closing quote must match the opening one.
+    assert_untouched(&format!("PROD_aws_secret_key\"={secret}"));
+    assert_untouched(&format!("'PROD_aws_secret_key\"={secret}"));
+}
+
+/// The boundary is ASCII only: a non-ASCII character in front is not a letter
+/// or digit for it, so the alias still matches.
+#[test]
+fn a_non_ascii_character_in_front_of_an_alias_does_not_defeat_it() {
+    let secret = value(9);
+    assert_blocks(
+        &format!("\u{e9}aws_secret_key={secret}"),
+        &secret,
+        "aws_secret_key",
+    );
+    assert_blocks(
+        &format!("\u{4e2d}secretaccesskey: {secret}"),
+        &secret,
+        "secretaccesskey",
+    );
 }
 
 #[test]

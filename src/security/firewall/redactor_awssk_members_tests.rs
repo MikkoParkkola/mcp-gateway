@@ -10,19 +10,7 @@
 use serde_json::{Value, json};
 
 use super::REDACTED;
-use super::awssk_fixtures::{ALIASES, fired, scan, value};
-
-/// The three carriers of `{name: v}`: a parsed value, JSON carried as text, and
-/// the same text as an over-cap leaf.
-fn carriers(name: &str, v: &Value) -> Vec<(&'static str, Value)> {
-    let doc = json!({ name: v });
-    let big = json!({ name: v, "pad": "x".repeat((1 << 20) + 1024) });
-    vec![
-        ("parsed", doc.clone()),
-        ("json_text", json!(doc.to_string())),
-        ("over_cap", json!(big.to_string())),
-    ]
-}
+use super::awssk_fixtures::{ALIASES, carriers, fired, scan, value};
 
 fn assert_member_blocks(name: &str, secret: &str) {
     for (form, leaf) in carriers(name, &json!(secret)) {
@@ -83,6 +71,38 @@ fn a_member_name_glued_in_front_or_continued_after_does_not_block() {
     }
 }
 
+/// An alias member nested inside an object and inside an array blocks in a
+/// parsed value, in JSON carried as text and in an over-cap leaf.
+#[test]
+fn an_alias_member_nested_in_an_object_or_an_array_blocks() {
+    let secret = value(9);
+    let pad = "x".repeat(super::B2_MAX_LEAF_BYTES + 1024);
+    for name in ["aws_secret_access_key", "awsSecretKey", "secretaccesskey"] {
+        let inner = json!({ name: &secret });
+        let shapes = [
+            (
+                json!({ "cfg": { "deep": inner.clone() } }),
+                json!({ "cfg": { "deep": inner.clone() }, "pad": &pad }),
+            ),
+            (json!([1, inner.clone()]), json!([1, inner.clone(), &pad])),
+        ];
+        for (small, big) in shapes {
+            assert!(big.to_string().len() > super::B2_MAX_LEAF_BYTES);
+            for (form, leaf) in [
+                ("parsed", small.clone()),
+                ("json_text", json!(small.to_string())),
+                ("over_cap", json!(big.to_string())),
+            ] {
+                let (found, out) = scan(&leaf);
+                assert!(fired(&found), "{name} {form}: {found:?}");
+                let shown = out.to_string();
+                assert!(!shown.contains(&secret), "{name} {form}: value kept");
+                assert!(shown.contains(REDACTED), "{name} {form}: no marker");
+            }
+        }
+    }
+}
+
 /// A member whose NAME holds an escaped character and whose VALUE holds an
 /// escaped slash: members are decoded, so this must block in the parsed
 /// document, in JSON carried as text and in an over-cap leaf.
@@ -96,7 +116,13 @@ fn an_escaped_name_and_an_escaped_slash_value_block_as_members() {
         )
     };
     let parsed: Value = serde_json::from_str(&raw("")).expect("valid json");
-    let big = raw(&format!(",\"pad\":\"{}\"", "x".repeat((1 << 20) + 1024)));
+    let pad = "x".repeat(super::B2_MAX_LEAF_BYTES + 1024);
+    let big = raw(&format!(",\"pad\":\"{pad}\""));
+    assert!(
+        big.len() > super::B2_MAX_LEAF_BYTES,
+        "the leaf is under the cap"
+    );
+    let escaped = secret.replace('/', "\\/");
     for (form, leaf) in [
         ("parsed", parsed),
         ("json_text", json!(raw(""))),
@@ -104,6 +130,15 @@ fn an_escaped_name_and_an_escaped_slash_value_block_as_members() {
     ] {
         let (found, out) = scan(&leaf);
         assert!(fired(&found), "{form}: {found:?}");
-        assert!(!out.to_string().contains(&secret), "{form}: value kept");
+        // Neither the decoded nor the serialized spelling survives, and the
+        // member itself, read back decoded, is the marker.
+        let shown = out.to_string();
+        assert!(!shown.contains(&secret), "{form}: value kept");
+        assert!(!shown.contains(&escaped), "{form}: escaped value kept");
+        let doc: Value = match out.as_str() {
+            Some(text) => serde_json::from_str(text).expect("still valid json"),
+            None => out.clone(),
+        };
+        assert_eq!(doc["aws_secret_access_key"], REDACTED, "{form}");
     }
 }

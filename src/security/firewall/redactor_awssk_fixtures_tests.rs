@@ -4,7 +4,7 @@
 //! builder, one scan helper. The list is the test's own: the implementation's
 //! is asserted equal to it, as a set.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::Redactor;
 
@@ -26,8 +26,28 @@ pub(super) const ALIASES: [&str; 9] = [
     "secretaccesskey",
 ];
 
-/// What may follow a value: nothing, a quote, a tag, punctuation, whitespace.
-pub(super) const AFTER_FOLLOWERS: [&str; 9] = ["", "\"", "'", "<", " ", ",", ";", ")", "\n"];
+/// What may follow a value: nothing, a quote, a tag, punctuation, whitespace,
+/// and the characters just outside the value's class.
+pub(super) const AFTER_FOLLOWERS: [&str; 16] = [
+    "", "\"", "'", "<", " ", ",", ";", ")", "\n", ".", "-", "_", "}", "]", "\t", "\r",
+];
+
+/// The three carriers of `{name: v}`: a parsed value, JSON carried as text, and
+/// the same text as an over-cap leaf (its padding is sized from the cap).
+pub(super) fn carriers(name: &str, v: &Value) -> Vec<(&'static str, Value)> {
+    let doc = json!({ name: v });
+    let pad = "x".repeat(super::B2_MAX_LEAF_BYTES + 1024);
+    let big = json!({ name: v, "pad": pad }).to_string();
+    assert!(
+        big.len() > super::B2_MAX_LEAF_BYTES,
+        "the leaf is under the cap"
+    );
+    vec![
+        ("parsed", doc.clone()),
+        ("json_text", json!(doc.to_string())),
+        ("over_cap", json!(big)),
+    ]
+}
 
 /// A 40-character value over letters, digits, plus and slash, from `seed`;
 /// the first three characters are fixed so it always mixes case and digits.

@@ -84,6 +84,25 @@ fn an_equals_sign_inside_a_value_is_pinned_as_no_match() {
     not_this_rule(&format!("aws_secret_key={}={}", &v[..20], &v[21..]));
 }
 
+/// A key the rule redacts takes the name an unchanged key already holds: the
+/// unchanged one holds the redacted spelling and still looks like a candidate
+/// (a second label with a 39-character run). Both entries must survive.
+#[test]
+fn a_redacted_key_never_overwrites_an_unchanged_key_that_looks_like_a_candidate() {
+    let (v, w) = (value(1), value(2)[..39].to_owned());
+    let tail = format!("aws_secret_key={w}");
+    let redacted_spelling = format!("aws_secret_key={REDACTED} {tail}");
+    let first = format!("aws_secret_key={v} {tail}");
+    let second = redacted_spelling.clone();
+    let (found, out) = scan(&json!({ first: 1, second: 2 }));
+    assert!(fired(&found), "{found:?}");
+    let members = out.as_object().expect("an object");
+    assert_eq!(members.len(), 2, "an entry was lost: {out}");
+    assert_eq!(members.get(&redacted_spelling), Some(&json!(2)), "{out}");
+    assert!(members.values().any(|m| m == &json!(1)), "{out}");
+    assert!(!out.to_string().contains(&v), "{out}");
+}
+
 #[test]
 fn two_adjacent_labelled_secrets_are_both_found() {
     let (a, b) = (value(4), value(5));
@@ -105,9 +124,12 @@ fn two_adjacent_labelled_secrets_are_both_found() {
 fn a_failing_first_candidate_that_holds_a_second_label_loses_nothing() {
     let first = &value(6)[..22];
     let secret = value(7);
-    let text = format!("awssecretkey={first}+awssecretaccesskey={secret}");
-    blocked(&text, &secret);
-    // The same with a slash in front of the second label.
-    let text = format!("awssecretkey={first}/awssecretaccesskey={secret}");
-    blocked(&text, &secret);
+    for sep in ["+", "/"] {
+        let text = format!("awssecretkey={first}{sep}awssecretaccesskey={secret}");
+        blocked(&text, &secret);
+        // Only the second value is replaced: the failing run and both labels stay.
+        let (_, out) = scan(&json!(text));
+        let expected = format!("awssecretkey={first}{sep}awssecretaccesskey={REDACTED}");
+        assert_eq!(out, json!(expected));
+    }
 }
