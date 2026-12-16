@@ -9,7 +9,8 @@
 //! gateway cannot verify that AWS issued a URL, so the exemption asks for the
 //! whole shape and nothing looser: the parameter name after `?`/`&` (or their
 //! encodings), the full scope after the id, and the same URL carrying
-//! `X-Amz-Algorithm=AWS4-HMAC-SHA256` and an `X-Amz-Signature` parameter. A
+//! `X-Amz-Algorithm=AWS4-HMAC-SHA256` and an `X-Amz-Signature` parameter (64
+//! hex digits), with the URL ending at whitespace, a quote, `<`, `>` or `#`. A
 //! hostile backend can already send a secret in a shape no pattern matches, so
 //! text built to pass this check opens no leak that does not exist today.
 //!
@@ -97,7 +98,7 @@ fn scope_follows(after: &[u8]) -> bool {
 /// Whether the URL around the id carries the algorithm and a signature
 /// parameter at the prefix's encoding level.
 fn same_url_signed(bytes: &[u8], start: usize, end: usize, encoded: bool) -> bool {
-    let delimiter = |b: &u8| b.is_ascii_whitespace() || b"\"'<>".contains(b);
+    let delimiter = |b: &u8| b.is_ascii_whitespace() || b"\"'<>#".contains(b);
     let lo = start.saturating_sub(URL_WINDOW);
     let lo = bytes[lo..start]
         .iter()
@@ -116,22 +117,32 @@ fn same_url_signed(bytes: &[u8], start: usize, end: usize, encoded: bool) -> boo
     };
     let mut signature = b"x-amz-signature".to_vec();
     signature.extend_from_slice(equals);
-    has_param(url, algorithm, encoded) && has_param(url, &signature, encoded)
+    has_param(url, algorithm, encoded, |_| true)
+        && has_param(url, &signature, encoded, is_signature_value)
+}
+
+/// A SigV4 signature: exactly 64 hex digits, not a longer hex run.
+fn is_signature_value(value: &[u8]) -> bool {
+    value.len() >= 64
+        && value[..64].iter().all(u8::is_ascii_hexdigit)
+        && !value.get(64).is_some_and(u8::is_ascii_hexdigit)
 }
 
 /// Whether `url` holds `needle` (lower case, ASCII-case-insensitive) right
-/// after a query separator of the given level.
-fn has_param(url: &[u8], needle: &[u8], encoded: bool) -> bool {
+/// after a query separator of the given level, followed by a value
+/// `value_ok` accepts.
+fn has_param(url: &[u8], needle: &[u8], encoded: bool, value_ok: fn(&[u8]) -> bool) -> bool {
     url.windows(needle.len())
         .enumerate()
         .filter(|(_, window)| window.eq_ignore_ascii_case(needle))
         .any(|(at, _)| {
             let before = &url[..at];
-            if encoded {
+            let separated = if encoded {
                 strip_suffix_ci(before, b"%3f").is_some()
                     || strip_suffix_ci(before, b"%26").is_some()
             } else {
                 before.ends_with(b"?") || before.ends_with(b"&")
-            }
+            };
+            separated && value_ok(&url[at + needle.len()..])
         })
 }
