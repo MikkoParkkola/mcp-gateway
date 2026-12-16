@@ -25,7 +25,9 @@ impl Family {
     /// The finding description for a member of this family.
     pub(super) fn description(self) -> &'static str {
         match self {
-            Self::AwsSecret => "AWS Secret Access Key (object member)",
+            // The text rule's own description, so a member in JSON text, where
+            // both fire, reads as one finding in every carrier.
+            Self::AwsSecret => "AWS Secret Access Key",
             Self::Generic => "Generic API Key in key=value (object member)",
             Self::PrivateKey => "Private Key (object member)",
             Self::Authorization => "Authorization header (object member)",

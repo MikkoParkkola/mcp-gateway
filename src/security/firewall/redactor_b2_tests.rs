@@ -272,7 +272,8 @@ fn a2_pretty_wrapper_stays_its_own_printing() {
     assert_eq!(out, serde_json::to_string_pretty(&parsed).unwrap());
 }
 
-/// One secret per rule in `CREDENTIAL_PATTERNS`, built from parts.
+/// One secret per rule in `CREDENTIAL_PATTERNS`, then the AWS secret-key
+/// rule's, built from parts.
 fn secrets() -> Vec<(&'static str, String)> {
     let b64 = "A".repeat(24);
     vec![
@@ -307,6 +308,10 @@ fn secrets() -> Vec<(&'static str, String)> {
             format!("sk-proj-{}", "p".repeat(40)),
         ),
         ("Ethereum Private Key", format!("0x{}", "e".repeat(64))),
+        (
+            "AWS Secret Access Key",
+            format!("{}={}", "aws_secret_key", "Aa1+/".repeat(8)),
+        ),
     ]
 }
 

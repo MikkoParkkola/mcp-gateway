@@ -162,12 +162,13 @@ impl Redactor {
     ///
     /// Panics at startup if any pattern is invalid regex — programming error.
     pub fn new() -> Self {
-        let awssk = awssk::pattern();
-        let mut patterns: Vec<&str> = CREDENTIAL_PATTERNS.iter().map(|(p, _)| *p).collect();
-        patterns.push(&awssk);
-        let mut descriptions: Vec<&'static str> =
-            CREDENTIAL_PATTERNS.iter().map(|(_, d)| *d).collect();
-        descriptions.push(awssk::DESCRIPTION);
+        let texts = Self::pattern_texts();
+        let patterns: Vec<&str> = texts.iter().map(String::as_str).collect();
+        let descriptions: Vec<&'static str> = CREDENTIAL_PATTERNS
+            .iter()
+            .map(|(_, d)| *d)
+            .chain([awssk::DESCRIPTION])
+            .collect();
         let regexes: Vec<Regex> = patterns
             .iter()
             .map(|p| Regex::new(p).expect("Credential pattern must compile"))
@@ -184,6 +185,16 @@ impl Redactor {
             regexes,
             descriptions,
         }
+    }
+
+    /// Every pattern the redactor compiles, in index order: the constant
+    /// table, then the AWS secret-key rule built from its alias list. The
+    /// reviewed-pattern pin reads this, so no pattern reaches the matcher
+    /// unreviewed.
+    pub(crate) fn pattern_texts() -> Vec<String> {
+        (CREDENTIAL_PATTERNS.iter().map(|(p, _)| (*p).to_owned()))
+            .chain([awssk::pattern()])
+            .collect()
     }
 
     /// Scan a JSON value for credentials. Redact in place and return findings.
