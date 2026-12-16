@@ -16,7 +16,8 @@ use std::borrow::Cow;
 
 use super::json_literal::{self, Literal};
 use super::{
-    Family, Finding, JsonText, Redactor, Site, Spliced, decoded, spliced_capacity, trimmed_content,
+    AWSSK, Family, Finding, JsonText, Redactor, Site, Spliced, decoded, spliced_capacity,
+    trimmed_content,
 };
 
 /// How a pass finds the member values it redacts whole.
@@ -190,7 +191,11 @@ impl Redactor {
         }
         out.push(&text[cursor..]);
         let out = out.out;
-        let matched: Vec<usize> = self.set.matches(text).into_iter().collect();
+        // A pattern counts only where it has a span: the AWS rule's own checks
+        // can refuse every candidate its set pattern found.
+        let matched: Vec<usize> = (self.set.matches(text).into_iter())
+            .filter(|&idx| idx != AWSSK || !self.spans_of(idx, text).is_empty())
+            .collect();
         self.record_findings(&matched, &out, Site::Value, findings);
         findings.extend(
             (plan.members.iter())

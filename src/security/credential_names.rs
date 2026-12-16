@@ -15,6 +15,9 @@ pub(crate) enum Family {
     Secret,
     Password,
     Token,
+    /// The AWS secret access key, by the names the firewall's AWS rule lists
+    /// (`firewall/redactor_awssk.rs`); never named by [`family_of`].
+    AwsSecret,
 }
 
 #[cfg(feature = "firewall")]
@@ -22,6 +25,7 @@ impl Family {
     /// The finding description for a member of this family.
     pub(super) fn description(self) -> &'static str {
         match self {
+            Self::AwsSecret => "AWS Secret Access Key (object member)",
             Self::Generic => "Generic API Key in key=value (object member)",
             Self::PrivateKey => "Private Key (object member)",
             Self::Authorization => "Authorization header (object member)",
@@ -229,6 +233,12 @@ pub(super) fn value_matches(family: Family, value: &str, marker: &str) -> bool {
             v.chars().count() >= 4 && !PLACEHOLDER_WORDS.contains(&v.to_ascii_lowercase().as_str())
         }
         Family::Token => token_class(v),
+        // Exactly 40 characters of letters, digits, plus and slash.
+        Family::AwsSecret => {
+            v.len() == 40
+                && v.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/')
+        }
     }
 }
 

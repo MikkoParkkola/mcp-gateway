@@ -55,6 +55,11 @@ pub struct Redactor {
     member_value: Regex,
 }
 
+/// The AWS secret-key rule's index in the pattern lists: it follows the
+/// constant patterns, its source built from the alias list. Its span is the
+/// value only, so [`Redactor::spans_of`] answers for it.
+const AWSSK: usize = CREDENTIAL_PATTERNS.len();
+
 /// The connection-string rule's prefix. The barrier [`Spliced`] writes
 /// tracks the same schemes byte by byte; a test pins the lists.
 macro_rules! connection_prefix {
@@ -157,8 +162,12 @@ impl Redactor {
     ///
     /// Panics at startup if any pattern is invalid regex — programming error.
     pub fn new() -> Self {
-        let patterns: Vec<&str> = CREDENTIAL_PATTERNS.iter().map(|(p, _)| *p).collect();
-        let descriptions: Vec<&'static str> = CREDENTIAL_PATTERNS.iter().map(|(_, d)| *d).collect();
+        let awssk = awssk::pattern();
+        let mut patterns: Vec<&str> = CREDENTIAL_PATTERNS.iter().map(|(p, _)| *p).collect();
+        patterns.push(&awssk);
+        let mut descriptions: Vec<&'static str> =
+            CREDENTIAL_PATTERNS.iter().map(|(_, d)| *d).collect();
+        descriptions.push(awssk::DESCRIPTION);
         let regexes: Vec<Regex> = patterns
             .iter()
             .map(|p| Regex::new(p).expect("Credential pattern must compile"))
@@ -265,27 +274,42 @@ impl Redactor {
     /// [`Self::scan_and_redact`] would replace in it.
     pub(crate) fn credential_spans(&self, text: &str) -> Vec<(usize, usize)> {
         let mut spans: Vec<(usize, usize)> = (self.set.matches(text).into_iter())
-            .flat_map(|idx| overlapping_spans(&self.regexes[idx], text))
+            .flat_map(|idx| self.spans_of(idx, text))
             .collect();
         spans.sort_unstable();
         merge_spans(spans)
+    }
+
+    /// Every span pattern `idx` matches in `text`, overlapping ones included.
+    /// The AWS secret-key rule's are the labelled values only.
+    fn spans_of(&self, idx: usize, text: &str) -> Vec<(usize, usize)> {
+        if idx == AWSSK {
+            awssk::spans(&self.regexes[idx], text)
+        } else {
+            overlapping_spans(&self.regexes[idx], text)
+        }
     }
 
     /// Record one finding per matched pattern and return `text` with every
     /// matched span replaced, or `None` when nothing matched. Surrounding text
     /// is preserved ("token: <secret> rest" -> "token: [REDACTED:credential] rest").
     fn redact_text(&self, text: &str, site: Site, findings: &mut Vec<Finding>) -> Option<String> {
-        let matched: Vec<usize> = self.set.matches(text).into_iter().collect();
+        // Every span is found in the original text and overlapping spans are
+        // replaced once: replacing one pattern's match first can break another
+        // match and leave its characters behind (#2145). A pattern whose match
+        // the rule's own checks refuse has no span and no finding.
+        let mut spans: Vec<(usize, usize)> = Vec::new();
+        let mut matched: Vec<usize> = Vec::new();
+        for idx in self.set.matches(text).into_iter() {
+            let found = self.spans_of(idx, text);
+            if !found.is_empty() {
+                matched.push(idx);
+                spans.extend(found);
+            }
+        }
         if matched.is_empty() {
             return None;
         }
-        // Every span is found in the original text and overlapping spans are
-        // replaced once: replacing one pattern's match first can break another
-        // match and leave its characters behind (#2145).
-        let mut spans: Vec<(usize, usize)> = matched
-            .iter()
-            .flat_map(|&idx| overlapping_spans(&self.regexes[idx], text))
-            .collect();
         spans.sort_unstable();
         let redacted = replace_spans(text, &merge_spans(spans));
         self.record_findings(&matched, &redacted, site, findings);
@@ -330,7 +354,7 @@ impl Redactor {
     ) -> JsonText {
         let literals = json_literal::string_literals(text);
         let found_by: Vec<(usize, Vec<(usize, usize)>)> = (self.set.matches(text).iter())
-            .map(|idx| (idx, overlapping_spans(&self.regexes[idx], text)))
+            .map(|idx| (idx, self.spans_of(idx, text)))
             .collect();
         // A value literal whose decoded text is exempt keeps every byte, and a
         // pattern counts only where it still redacts something (MIK-8756).
@@ -444,6 +468,7 @@ impl Redactor {
                     .or_insert_with(|| {
                         decoded(text, &pair[0]).is_some_and(|key| {
                             self.member_key.is_match(&key)
+                                || awssk::name_matches(&key)
                                 || credential_names::family_of(&key).is_some()
                         })
                     })
@@ -469,14 +494,22 @@ impl Redactor {
     fn match_starts_in(&self, text: &str, lit: &Literal) -> bool {
         let end = text.floor_char_boundary((lit.end() + KEY_MATCH_TAIL).min(text.len()));
         let near = &text[..end];
-        self.set
-            .matches_at(near, lit.start())
-            .into_iter()
-            .any(|idx| {
-                self.regexes[idx]
-                    .find_at(near, lit.start())
-                    .is_some_and(|found| found.start() < lit.end())
-            })
+        // The AWS rule's span is a value inside the key: read from the key's
+        // start, where a quote ends the name's front, never from the middle.
+        let aws_here = awssk::spans(&self.regexes[AWSSK], &text[lit.start()..end])
+            .iter()
+            .any(|&(start, _)| lit.start() + start < lit.end());
+        aws_here
+            || self
+                .set
+                .matches_at(near, lit.start())
+                .into_iter()
+                .filter(|&idx| idx != AWSSK)
+                .any(|idx| {
+                    self.regexes[idx]
+                        .find_at(near, lit.start())
+                        .is_some_and(|found| found.start() < lit.end())
+                })
     }
 
     /// One finding per matched pattern, showing `redacted`.
@@ -512,6 +545,13 @@ impl Redactor {
     /// family (MIK-8757) counts when its value passes that family's own rule.
     /// A key the generic rule names keeps that rule's value class unchanged.
     fn credential_member(&self, key: &str, value: &str) -> Option<Family> {
+        // The AWS names first: a value of exactly 40 characters is that rule's
+        // finding; any other value falls through to the rules below unchanged.
+        if awssk::name_matches(key)
+            && credential_names::value_matches(Family::AwsSecret, value, REDACTED)
+        {
+            return Some(Family::AwsSecret);
+        }
         if self.member_key.is_match(key) {
             return self.member_value.is_match(value).then_some(Family::Generic);
         }
@@ -635,18 +675,28 @@ const KEY_MATCH_TAIL: usize = 64;
 /// quadratic on text like a repeated token prefix.
 fn overlapping_spans(re: &Regex, text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
-    let (mut at, mut covered) = (0, 0);
-    while let Some(m) = re.find_at(text, at) {
+    overlapping_by(text, |at| {
+        let m = re.find_at(text, at)?;
         spans.push((m.start(), m.end()));
-        covered = covered.max(m.end());
-        if m.start() == text.len() {
+        Some((m.start(), m.end()))
+    });
+    spans
+}
+
+/// The traversal of [`overlapping_spans`], with the search left to `next`:
+/// given where to look from, it returns the next candidate's start and end
+/// (recording whatever it keeps), or `None` when there is none.
+fn overlapping_by(text: &str, mut next: impl FnMut(usize) -> Option<(usize, usize)>) {
+    let (mut at, mut covered) = (0, 0);
+    while let Some((start, end)) = next(at) {
+        covered = covered.max(end);
+        if start == text.len() {
             break; // an empty match at the end; no pattern matches empty today
         }
-        let next = m.start() + text[m.start()..].chars().next().map_or(1, char::len_utf8);
+        let after = start + text[start..].chars().next().map_or(1, char::len_utf8);
         let floor = text.floor_char_boundary(covered.saturating_sub(OVERLAP_WINDOW));
-        at = next.max(floor);
+        at = after.max(floor);
     }
-    spans
 }
 
 #[path = "redactor_rewrite.rs"]
@@ -661,6 +711,9 @@ use spans::{covers, exempt_crossed, merge_spans, spliced_capacity, without};
 
 #[path = "redactor_large.rs"]
 mod large;
+
+#[path = "redactor_awssk.rs"]
+mod awssk;
 
 #[cfg(tp4)]
 #[cfg(test)]
@@ -700,6 +753,11 @@ mod awssk_members_tests;
 #[cfg(test)]
 #[path = "redactor_awssk_limits_tests.rs"]
 mod awssk_limits_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "redactor_awssk_list_tests.rs"]
+mod awssk_list_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]

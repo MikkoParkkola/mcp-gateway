@@ -14,8 +14,8 @@ use super::awssk_fixtures::{ALIASES, fired, scan, value};
 
 /// The three carriers of `{name: v}`: a parsed value, JSON carried as text, and
 /// the same text as an over-cap leaf.
-fn carriers(name: &str, v: Value) -> Vec<(&'static str, Value)> {
-    let doc = json!({ name: v.clone() });
+fn carriers(name: &str, v: &Value) -> Vec<(&'static str, Value)> {
+    let doc = json!({ name: v });
     let big = json!({ name: v, "pad": "x".repeat((1 << 20) + 1024) });
     vec![
         ("parsed", doc.clone()),
@@ -25,7 +25,7 @@ fn carriers(name: &str, v: Value) -> Vec<(&'static str, Value)> {
 }
 
 fn assert_member_blocks(name: &str, secret: &str) {
-    for (form, leaf) in carriers(name, json!(secret)) {
+    for (form, leaf) in carriers(name, &json!(secret)) {
         let (found, out) = scan(&leaf);
         assert!(fired(&found), "{name} {form}: {found:?}");
         let shown = out.to_string();
@@ -75,7 +75,7 @@ fn a_member_name_glued_in_front_or_continued_after_does_not_block() {
         "secretaccesskeys",
         "secretaccesskey2",
     ] {
-        for (form, leaf) in carriers(name, json!(value(7))) {
+        for (form, leaf) in carriers(name, &json!(value(7))) {
             let (found, out) = scan(&leaf);
             assert!(!fired(&found), "{name} {form}: {found:?}");
             assert_eq!(out, leaf, "{name} {form}: changed");

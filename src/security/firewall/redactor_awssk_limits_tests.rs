@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use super::REDACTED;
 use super::awssk_fixtures::{fired, scan, value};
 
-fn doc_forms(name: &str, v: Value) -> Vec<(&'static str, Value)> {
-    let doc = json!({ name: v.clone() });
+fn doc_forms(name: &str, v: &Value) -> Vec<(&'static str, Value)> {
+    let doc = json!({ name: v });
     let big = json!({ name: v, "pad": "x".repeat((1 << 20) + 1024) });
     vec![
         ("parsed", doc.clone()),
@@ -26,7 +26,7 @@ fn doc_forms(name: &str, v: Value) -> Vec<(&'static str, Value)> {
 /// The generic member rule redacts the value: the output shows it, and the
 /// AWS rule did not fire.
 fn assert_generic_redacts(name: &str, secret: &str) {
-    for (form, leaf) in doc_forms(name, json!(secret)) {
+    for (form, leaf) in doc_forms(name, &json!(secret)) {
         let (found, out) = scan(&leaf);
         assert!(
             !fired(&found),
@@ -68,7 +68,7 @@ fn a_name_only_the_aws_list_knows_with_another_length_is_delivered_unchanged() {
     let v = value(3);
     for name in ["awssecretkey", "awssecretaccesskey"] {
         for bad in [format!("{v}Z"), v[..39].to_owned()] {
-            for (form, leaf) in doc_forms(name, json!(bad)) {
+            for (form, leaf) in doc_forms(name, &json!(bad)) {
                 let (found, out) = scan(&leaf);
                 assert!(found.is_empty(), "{name} {form}: {found:?}");
                 assert_eq!(out, leaf, "{name} {form}: changed");
@@ -86,7 +86,7 @@ fn a_value_that_is_not_a_string_under_a_listed_name_is_untouched() {
         json!({"inner": value(4)}),
         json!([1, 2]),
     ] {
-        for (form, leaf) in doc_forms("aws_secret_access_key", other.clone()) {
+        for (form, leaf) in doc_forms("aws_secret_access_key", &other) {
             let (found, out) = scan(&leaf);
             assert!(!fired(&found), "{form}: {other}: {found:?}");
             assert_eq!(out, leaf, "{form}: {other}: changed");
