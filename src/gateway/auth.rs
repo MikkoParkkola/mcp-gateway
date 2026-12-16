@@ -470,6 +470,9 @@ async fn authenticate_request(
             return next.run(request).await;
         };
         if let Some((client, api_key)) = auth_config.validate_token_with_origin(&presented) {
+            if let Some(deny) = client_preflight(auth_config, &client, path) {
+                return deny;
+            }
             // The adapter allow-list is checked downstream against this, so the
             // provenance has to travel with the request rather than be re-derived.
             attach_api_key(&mut request, api_key);
@@ -484,6 +487,9 @@ async fn authenticate_request(
         match key_server_credential(&state, &generation, &presented).await {
             live::KsCredential::Credential(found) => {
                 let (client, identity, via) = *found;
+                if let Some(deny) = client_preflight(auth_config, &client, path) {
+                    return deny;
+                }
                 debug!(client = %client.name, path = %path, "Public path authenticated via {via}");
                 identity.insert_into(request.extensions_mut());
                 request.extensions_mut().insert(client);
