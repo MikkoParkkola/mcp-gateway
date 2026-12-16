@@ -69,8 +69,13 @@ const PATTERNS: &[(&str, &str, Severity, &str)] = &[
         Severity::Critical,
         "Anthropic API key",
     ),
+    // The shared key-ID matcher (both prefixes). No presigned-link waiver here:
+    // the text this scan reads can hold object keys (the `result` fallback
+    // serializes them, and the egress text lists every key), and a key never
+    // takes the exemption, so the inspector fails closed. A signed link is
+    // refused in action mode by the 64-hex rule anyway.
     (
-        r"AKIA[0-9A-Z]{16}",
+        crate::security::aws_key_id::PATTERN,
         "secret",
         Severity::Critical,
         "AWS access key ID",
