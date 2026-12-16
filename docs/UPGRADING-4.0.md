@@ -2944,7 +2944,7 @@ starts, is gated like a tool call:
 - An open breaker refuses it with the circuit-open error, and sends nothing.
 - Where `failsafe.rate_limit.requests_per_second` is above 0, each list fill the limiter admits
   spends one token from the same budget as tool calls. A cold-cache burst over N list keys
-  spends N tokens. With no rate set, there is no token.
+  spends one token per admitted fill, up to N. With no rate set, or a rate of 0, there is no token.
 - A list that cannot be reached counts as a failure toward the breaker. A throttled answer counts
   as neither. An answer that arrives but cannot be used counts as reachable, is logged as a
   warning and is counted in `mcp_backend_requests_total{status="list_unusable"}`.
