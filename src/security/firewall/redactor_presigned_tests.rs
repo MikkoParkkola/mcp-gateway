@@ -13,12 +13,20 @@ fn id(tail: &str) -> String {
     ["AK", "IA"].concat() + tail
 }
 
+/// A SigV4 signature: 64 hex digits.
+const SIG: &str = concat!(
+    "0123456789abcdef",
+    "0123456789abcdef",
+    "0123456789abcdef",
+    "0123456789abcdef"
+);
+
 fn presigned(id: &str) -> String {
     format!(
         "https://b.s3.amazonaws.com/a.png?X-Amz-Algorithm=AWS4-HMAC-SHA256\
          &X-Amz-Credential={id}%2F20261215%2Feu-west-1%2Fs3%2Faws4_request\
          &X-Amz-Date=20261215T000000Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=host\
-         &X-Amz-Signature=0123456789abcdef0123456789abcdef"
+         &X-Amz-Signature={SIG}"
     )
 }
 
@@ -62,11 +70,10 @@ fn presigned_value_is_exempt_in_every_value_shape() {
     assert_exempt(json!(json!([url, "x"]).to_string()));
     assert_exempt(json!(url.replace("X-Amz-Credential", "x-amz-credential")));
     // The encoded separators and equals sign, at one level throughout.
-    let sig = "0123456789abcdef";
     assert_exempt(json!(format!(
         "https://b/a.png%3FX-Amz-Algorithm%3DAWS4-HMAC-SHA256\
          %26X-Amz-Credential%3D{}%2F20261215%2Feu-west-1%2Fs3%2Faws4_request\
-         %26X-Amz-Signature%3D{sig}",
+         %26X-Amz-Signature%3D{SIG}",
         id(TAIL)
     )));
     // The same, with an unencoded scope.
@@ -108,9 +115,7 @@ fn malformed_or_mixed_context_still_fires() {
     }
     // The same URL without its algorithm, or without its signature.
     assert_fires(json!(url.replace("X-Amz-Algorithm=AWS4-HMAC-SHA256&", "")));
-    assert_fires(json!(
-        url.replace("&X-Amz-Signature=0123456789abcdef0123456789abcdef", "")
-    ));
+    assert_fires(json!(url.replace(&format!("&X-Amz-Signature={SIG}"), "")));
     // Another rule's span covers the exempt id: those bytes are still replaced.
     let conn = format!(
         "postgres://u@h/{}",
@@ -195,4 +200,82 @@ fn the_exemption_is_tied_to_the_aws_rule_by_name() {
         CREDENTIAL_PATTERNS[AWS_ACCESS_KEY_RULE],
         (r"(?:AKIA|ASIA)[A-Z0-9]{16}", "AWS Access Key ID")
     );
+}
+
+/// A presigned URL as a key of JSON text over the streaming threshold: the
+/// key is redacted, the id removed (regression row: a key never took the
+/// exemption in either walk).
+#[test]
+fn a_presigned_url_as_a_json_text_key_is_redacted_over_the_threshold() {
+    let url = presigned(&id(TAIL));
+    let pad = "x".repeat(B2_MAX_LEAF_BYTES + 1024);
+    let text = json!({ url.clone(): 1, "pad": pad }).to_string();
+    assert!(text.len() > B2_MAX_LEAF_BYTES);
+    let (found, out) = scan(&json!(text));
+    assert!(
+        found.iter().any(|d| d.contains("AWS Access Key ID")),
+        "{found:?}"
+    );
+    assert!(!out.as_str().expect("string").contains(&id(TAIL)));
+}
+
+/// The algorithm and the signature must be in the SAME URL as the credential
+/// (regression rows over the proof the first design lacked).
+#[test]
+fn algorithm_and_signature_in_another_url_do_not_exempt() {
+    let bare = id(TAIL);
+    let credential =
+        format!("https://h/?X-Amz-Credential={bare}%2F20261215%2Feu-west-1%2Fs3%2Faws4_request");
+    let proof = format!("https://h/?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature={SIG}");
+    // A separate URL, divided by whitespace, a quote, a bracket, a fragment.
+    for divider in [" ", "\n", "\"", "'", "<", ">", "#"] {
+        assert_fires(json!(format!("{credential}{divider}{proof}")));
+        assert_fires(json!(format!("{proof}{divider}{credential}")));
+    }
+}
+
+/// The credential parameter and the proof markers at different encoding levels.
+#[test]
+fn an_encoding_level_mismatch_between_credential_and_proof_fires() {
+    let bare = id(TAIL);
+    let scope = "%2F20261215%2Feu-west-1%2Fs3%2Faws4_request";
+    assert_fires(json!(format!(
+        "https://h/?X-Amz-Credential={bare}{scope}\
+         %26X-Amz-Algorithm%3DAWS4-HMAC-SHA256%26X-Amz-Signature%3D{SIG}"
+    )));
+    assert_fires(json!(format!(
+        "https://h/%3FX-Amz-Credential%3D{bare}{scope}\
+         &X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature={SIG}"
+    )));
+}
+
+/// SigV4 signatures are 64 hex digits: shorter, longer or non-hex ones do not
+/// exempt.
+#[test]
+fn only_a_64_hex_signature_exempts() {
+    let url = presigned(&id(TAIL));
+    for bad in [&SIG[..16], &SIG[..32], &SIG[..63]] {
+        assert_fires(json!(url.replace(SIG, bad)));
+    }
+    assert_fires(json!(url.replace(SIG, &format!("{SIG}a"))));
+    assert_fires(json!(url.replace(SIG, &SIG.replace('0', "g"))));
+}
+
+/// A temporary-credential id and other parameter orders still exempt.
+#[test]
+fn temporary_ids_and_parameter_orders_are_exempt() {
+    let asia = ["AS", "IA"].concat() + TAIL;
+    assert_exempt(json!(presigned(&asia)));
+    let scope = "%2F20261215%2Feu-west-1%2Fs3%2Faws4_request";
+    // The credential first after the question mark, the signature before it.
+    assert_exempt(json!(format!(
+        "https://h/a?X-Amz-Credential={}{scope}&X-Amz-Algorithm=AWS4-HMAC-SHA256\
+         &X-Amz-Signature={SIG}",
+        id(TAIL)
+    )));
+    assert_exempt(json!(format!(
+        "https://h/a?X-Amz-Signature={SIG}&X-Amz-Algorithm=AWS4-HMAC-SHA256\
+         &X-Amz-Credential={}{scope}",
+        id(TAIL)
+    )));
 }

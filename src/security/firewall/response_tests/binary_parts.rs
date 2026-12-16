@@ -41,49 +41,64 @@ fn presigned_url(seed: u64) -> String {
     )
 }
 
-fn descriptions(response: &mut Value) -> Vec<String> {
+/// The verdict's `allowed` and finding descriptions for `response`, which the
+/// inspection may rewrite.
+fn descriptions(response: &mut Value) -> (bool, Vec<String>) {
     let firewall = Firewall::from_config(FirewallConfig::default(), None);
     let verdict = inspected_response(&firewall, response);
-    verdict
+    let found = verdict
         .findings
         .iter()
         .map(|f| f.description.clone())
-        .collect()
+        .collect();
+    (verdict.allowed, found)
+}
+
+/// Inspect `original`: allowed, no finding, the payload byte-identical.
+fn assert_delivered_untouched(original: &Value, case: &str) {
+    let mut response = original.clone();
+    let (allowed, found) = descriptions(&mut response);
+    assert!(allowed, "{case}: blocked");
+    assert!(found.is_empty(), "{case}: fired {found:?}");
+    assert_eq!(&response, original, "{case}: payload changed");
 }
 
 #[test]
 fn image_part_alone_raises_no_finding() {
     for seed in 1..=8u64 {
-        let mut response = json!({"content": [image_item(seed * 7919)]});
-        let found = descriptions(&mut response);
-        assert!(found.is_empty(), "case a, seed {seed}: fired {found:?}");
+        assert_delivered_untouched(
+            &json!({"content": [image_item(seed * 7919)]}),
+            &format!("case a, seed {seed}"),
+        );
     }
 }
 
 #[test]
 fn image_plus_presigned_url_text_raises_no_finding() {
-    let mut response = json!({"content": [
-        image_item(42),
-        {"type": "text", "text": presigned_url(42)},
-    ]});
-    let found = descriptions(&mut response);
-    assert!(found.is_empty(), "case b: fired {found:?}");
+    assert_delivered_untouched(
+        &json!({"content": [
+            image_item(42),
+            {"type": "text", "text": presigned_url(42)},
+        ]}),
+        "case b",
+    );
 }
 
 #[test]
 fn realistic_mixed_result_raises_no_finding() {
-    let mut response = json!({"content": [
-        {"type": "text", "text": "Attachment photo.png, 200 KB, image/png"},
-        image_item(99),
-        {"type": "resource", "resource": {
-            "uri": presigned_url(99), "mimeType": "image/png", "text": "photo.png"}},
-    ]});
-    let found = descriptions(&mut response);
-    assert!(found.is_empty(), "case c: fired {found:?}");
+    assert_delivered_untouched(
+        &json!({"content": [
+            {"type": "text", "text": "Attachment photo.png, 200 KB, image/png"},
+            image_item(99),
+            {"type": "resource", "resource": {
+                "uri": presigned_url(99), "mimeType": "image/png", "text": "photo.png"}},
+        ]}),
+        "case c",
+    );
 }
 
-/// Warnings written while `run` runs (a thread-scoped subscriber).
-fn warnings(run: impl FnOnce()) -> String {
+/// Log lines written at any level while `run` runs (a thread-scoped subscriber).
+fn logged_lines(run: impl FnOnce()) -> Vec<String> {
     #[derive(Clone, Default)]
     struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
     impl std::io::Write for Sink {
@@ -100,22 +115,29 @@ fn warnings(run: impl FnOnce()) -> String {
     let writer = sink.clone();
     let subscriber = tracing_subscriber::fmt()
         .with_ansi(false)
-        .with_max_level(tracing::Level::WARN)
+        .with_max_level(tracing::Level::TRACE)
         .with_writer(move || writer.clone())
         .finish();
     tracing::subscriber::with_default(subscriber, run);
     let bytes = sink.0.lock().expect("sink").clone();
-    String::from_utf8_lossy(&bytes).into_owned()
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        .map(str::to_owned)
+        .collect()
 }
 
-/// A Block names the finding's category and rule at WARN, never the value.
+/// A Block with two findings logs category, severity and rule on EACH WARN
+/// event, and no captured event at any level holds a matched value.
 #[test]
 fn a_blocked_response_logs_category_and_rule_but_not_the_value() {
     let firewall = Firewall::from_config(FirewallConfig::default(), None);
-    let secret = ["AK", "IA"].concat() + "QRSTUVWX12345678";
-    let mut response = json!({"content": [{"type": "text", "text": format!("key {secret}")}]});
+    let aws = ["AK", "IA"].concat() + "QRSTUVWX12345678";
+    let github = ["gh", "p_"].concat() + &"abcdefghij0123456789".repeat(2)[..36];
+    let mut response = json!({"content": [
+        {"type": "text", "text": format!("key {aws} and token {github}")}
+    ]});
     let mut verdict = None;
-    let logged = warnings(|| {
+    let lines = logged_lines(|| {
         verdict = Some(
             firewall
                 .check_response_artifact(
@@ -133,10 +155,30 @@ fn a_blocked_response_logs_category_and_rule_but_not_the_value() {
         !verdict.expect("ran").allowed,
         "an immutable credential blocks"
     );
-    assert!(logged.contains("Credentials"), "category missing: {logged}");
-    assert!(
-        logged.contains("AWS Access Key ID"),
-        "rule missing: {logged}"
-    );
-    assert!(!logged.contains(&secret), "the value must never be logged");
+    let blocks: Vec<&String> = lines
+        .iter()
+        .filter(|line| line.contains("WARN") && line.contains("response blocked by finding"))
+        .collect();
+    assert_eq!(blocks.len(), 2, "one WARN per finding: {lines:?}");
+    for (rule, line) in [
+        (
+            "AWS Access Key ID",
+            blocks.iter().find(|l| l.contains("AWS Access Key ID")),
+        ),
+        (
+            "GitHub Personal Access Token",
+            blocks.iter().find(|l| l.contains("GitHub Personal")),
+        ),
+    ] {
+        let line = line.unwrap_or_else(|| panic!("no WARN for {rule}: {lines:?}"));
+        assert!(line.contains("category=Credentials"), "category: {line}");
+        assert!(line.contains("severity=High"), "severity: {line}");
+        assert!(line.contains(rule), "rule: {line}");
+    }
+    for line in &lines {
+        assert!(
+            !line.contains(&aws) && !line.contains(&github),
+            "a matched value reached the log: {line}"
+        );
+    }
 }
