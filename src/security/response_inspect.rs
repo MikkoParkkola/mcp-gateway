@@ -69,6 +69,11 @@ const PATTERNS: &[(&str, &str, Severity, &str)] = &[
         Severity::Critical,
         "Anthropic API key",
     ),
+    // The shared key-ID matcher (both prefixes). No presigned-link waiver here:
+    // the text this scan reads can hold object keys (the `result` fallback
+    // serializes them, and the egress text lists every key), and a key never
+    // takes the exemption, so the inspector fails closed. A signed link is
+    // refused in action mode by the 64-hex rule anyway.
     (
         crate::security::aws_key_id::PATTERN,
         "secret",
@@ -194,33 +199,10 @@ static PATTERN_SET: LazyLock<RegexSet> = LazyLock::new(|| {
 static INSPECTION_MEMO: LazyLock<crate::security::text_memo::TextMemo<Vec<usize>>> =
     LazyLock::new(|| crate::security::text_memo::TextMemo::new("response_inspect"));
 
-/// The index of the AWS key-ID rule in [`PATTERNS`] (a test pins it).
-const AWS_KEY_ID_RULE: usize = 1;
-
-/// The key-ID pattern alone, to tell whether every match is a presigned
-/// link's credential parameter ([`crate::security::aws_key_id`]).
-// invariant: a constant pattern, compiled once.
-static AWS_KEY_ID: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(crate::security::aws_key_id::PATTERN).expect("compiles"));
-
-/// The pattern indices that match `text`: the set's matches, less the key-ID
-/// rule when every ID in the text is a link's credential parameter.
-fn matched_patterns(text: &str) -> Vec<usize> {
-    let mut matches: Vec<usize> = PATTERN_SET.matches(text).into_iter().collect();
-    if matches.contains(&AWS_KEY_ID_RULE)
-        && AWS_KEY_ID
-            .find_iter(text)
-            .all(|m| crate::security::aws_key_id::is_link_credential(text, m.start(), m.end()))
-    {
-        matches.retain(|&idx| idx != AWS_KEY_ID_RULE);
-    }
-    matches
-}
-
 /// The pattern scan without the memo: the MEMO.4 measurement's baseline.
 #[cfg(test)]
 pub(crate) fn scan_uncached(text: &str) -> Vec<usize> {
-    matched_patterns(text)
+    PATTERN_SET.matches(text).into_iter().collect()
 }
 
 /// What response inspection (D2) does with a backend's answer, as the
@@ -252,7 +234,10 @@ pub fn inspect_response(text: &str, action_mode: bool) -> InspectionResult {
     let matches = INSPECTION_MEMO.get_or_compute(text, || {
         #[cfg(test)]
         crate::test_classification_count::note("response_inspect", text);
-        matched_patterns(text)
+        PATTERN_SET
+            .matches(text)
+            .into_iter()
+            .collect::<Vec<usize>>()
     });
     if matches.is_empty() {
         return InspectionResult::clean();
@@ -312,12 +297,6 @@ pub fn extract_text_from_result(value: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The key-ID rule's index is the one the link exemption removes.
-    #[test]
-    fn the_key_id_rule_is_where_the_exemption_looks() {
-        assert_eq!(PATTERNS[AWS_KEY_ID_RULE].3, "AWS access key ID");
-    }
 
     // ── Pattern coverage ──────────────────────────────────────────────
 

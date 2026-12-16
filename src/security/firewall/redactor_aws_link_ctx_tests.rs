@@ -10,8 +10,10 @@
 //! LEAF boundary only: the redactor sees a whole leaf string (spans come from
 //! the regexes over the whole text, redactor_large.rs:159), so there is no
 //! chunk boundary to cut and no streaming reader to test. Every row goes through
-//! BOTH detectors and, for a finding, checks the rule, the span (the id
-//! replaced by the marker) and the resulting output. The negative controls run
+//! the redactor, which holds the exemption (for a finding it checks the rule,
+//! the span (the id replaced by the marker) and the resulting output), and
+//! through the inspector, which fails closed and reports every id. The
+//! negative controls run
 //! over both key prefixes.
 
 use super::aws_link_fixtures::{Expect, Row, both_ids, id, link, link_with, row, run};

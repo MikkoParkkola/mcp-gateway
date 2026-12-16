@@ -209,11 +209,7 @@ impl Redactor {
         let mut matched = Vec::new();
         let mut spans = Vec::new();
         for idx in self.set.matches(text) {
-            let mut found = if super::AWS_SECRET_RULES.contains(&idx) {
-                self.secret_spans(idx, text)
-            } else {
-                super::overlapping_spans(&self.regexes[idx], text)
-            };
+            let mut found = super::overlapping_spans(&self.regexes[idx], text);
             if idx == super::AWS_ACCESS_KEY_RULE {
                 let (links, kept): (Vec<_>, Vec<_>) =
                     found.into_iter().partition(|&(start, end)| {

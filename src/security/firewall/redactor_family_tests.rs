@@ -15,7 +15,6 @@ const SECRET: &str = "Credential detected: Client or shared secret (object membe
 const PRIVATE_KEY: &str = "Credential detected: Private Key (object member)";
 const AUTHORIZATION: &str = "Credential detected: Authorization header (object member)";
 const API_KEY: &str = "Credential detected: Generic API Key in key=value (object member)";
-const AWS_SECRET: &str = "Credential detected: AWS Secret Access Key (object member)";
 const PAT: &str = "Credential detected: GitHub Personal Access Token";
 
 /// The word "Bearer", built so no literal bearer string sits in the source.
@@ -132,11 +131,7 @@ fn redacted_rows() -> Vec<(String, String, &'static str)> {
     for key in ["openaiApiKey", "v1ApiKey"] {
         rows.push((key.to_owned(), format!("sk-{}", class_value(24)), API_KEY));
     }
-    rows.push((
-        "aws_secret_access_key".to_owned(),
-        class_value(40),
-        AWS_SECRET,
-    ));
+    rows.push(("aws_secret_access_key".to_owned(), class_value(40), API_KEY));
     rows
 }
 

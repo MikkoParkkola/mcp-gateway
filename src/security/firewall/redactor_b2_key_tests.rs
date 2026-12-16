@@ -377,8 +377,6 @@ fn p2_the_patterns_are_the_reviewed_ones() {
         r"(?i)(?:postgres|mysql|mongodb|redis)://[^\s]{10,}",
         r"sk-proj-[A-Za-z0-9_-]{40,}",
         r"0x[a-fA-F0-9]{64}",
-        r#"(?i)(?:aws_secret_access_key|aws-secret-access-key|secretaccesskey|secret-access-key)\s*[:=]\s*["']?(?P<v>[A-Za-z0-9/+]{40})"#,
-        r"(?i)<(?:aws_secret_access_key|aws-secret-access-key|secretaccesskey|secret-access-key)>\s*(?P<v>[A-Za-z0-9/+]{40})\s*</(?:aws_secret_access_key|aws-secret-access-key|secretaccesskey|secret-access-key)>",
     ];
     let live: Vec<&str> = CREDENTIAL_PATTERNS.iter().map(|(p, _)| *p).collect();
     assert_eq!(
@@ -413,14 +411,7 @@ fn p2_the_patterns_are_the_reviewed_ones() {
     }
     assert_eq!(
         crossers,
-        [
-            "Generic API Key in key=value",
-            "Database Connection String",
-            // Its optional quote precedes the value, so it can end one byte past a
-            // key's closing quote at most (the next byte of a key is `:`, never a
-            // value character): within KEY_MATCH_TAIL.
-            "AWS Secret Access Key",
-        ],
+        ["Generic API Key in key=value", "Database Connection String"],
         "a pattern that can match a quote needs its bound in KEY_MATCH_TAIL"
     );
 }

@@ -1,11 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Fixtures for the AWS key-ID link exemption and the secret-key rules. Ids and
-//! secrets are built from parts at test time, so no key-shaped literal sits in
-//! source. Both detectors read every fixture; a row names its expectation and
-//! fails on any disagreement of either detector.
+//! Fixtures for the AWS key-ID link exemption. Ids are built from parts at test
+//! time, so no key-shaped literal sits in source. Both detectors read every
+//! fixture; a row names its expectation and fails on any disagreement.
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{REDACTED, Redactor};
 use crate::security::response_inspect::inspect_response;
@@ -13,7 +12,7 @@ use crate::security::response_inspect::inspect_response;
 /// What a fixture must produce.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Expect {
-    /// No key-ID finding and the bytes unchanged, in both detectors.
+    /// No key-ID finding and the bytes unchanged in the redactor.
     Exempt,
     /// A key-ID finding in both detectors, every id in the text redacted by
     /// the redactor (its marker in the id's place, nothing else changed).
@@ -22,8 +21,6 @@ pub(super) enum Expect {
 
 /// The redactor's description of the key-ID rule.
 pub(super) const ID_RULE: &str = "AWS Access Key ID";
-/// The redactor's description of the secret-key rule.
-pub(super) const SECRET_RULE: &str = "AWS Secret Access Key";
 
 /// An access key id of the given kind (`AKIA` or `ASIA`) from parts.
 pub(super) fn id(kind: &str, tail: &str) -> String {
@@ -121,9 +118,12 @@ pub(super) fn row(name: impl Into<String>, text: impl Into<String>, expect: Expe
 }
 
 /// Drive `rows` through both detectors and fail on any disagreement with the
-/// expectation, naming the row and the detector. A Fires row checks the rule,
-/// the span (every id replaced by the marker, the rest byte-identical) and the
-/// resulting output; an Exempt row checks no finding and identical output.
+/// expectation, naming the row and the detector. The redactor is where the
+/// exemption lives: a Fires row checks the rule, the span (every id replaced by
+/// the marker, the rest byte-identical) and the resulting output; an Exempt row
+/// checks no finding and identical output. The inspector fails closed, because
+/// the text it reads can hold object keys: it reports every id the text holds,
+/// in an Exempt row too.
 pub(super) fn run(rows: Vec<Row>) {
     let mut failures = Vec::new();
     for row in rows {
@@ -138,7 +138,7 @@ pub(super) fn run(rows: Vec<Row>) {
                         row.name
                     ));
                 }
-                if !inspect.is_empty() {
+                if inspect.is_empty() != ids_in(&row.text).is_empty() {
                     failures.push(format!("{}: inspect fired {inspect:?}", row.name));
                 }
             }
@@ -169,35 +169,4 @@ pub(super) fn run(rows: Vec<Row>) {
         failures.len(),
         failures.join("\n")
     );
-}
-
-/// A 40-character string of `[A-Za-z0-9/+]` with at least one upper-case
-/// letter, one lower-case letter and one digit, from `seed`.
-pub(super) fn secret40(seed: u64) -> String {
-    const SET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/";
-    let mut state = seed | 1;
-    let mut out: Vec<u8> = (0..40)
-        .map(|_| {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            SET[usize::try_from(state >> 33).expect("fits") % SET.len()]
-        })
-        .collect();
-    out[0] = b'Q';
-    out[1] = b'w';
-    out[2] = b'7';
-    String::from_utf8(out).expect("ascii")
-}
-
-/// Parsed, JSON-text and over-cap leaf forms of an object `{name: value}`.
-pub(super) fn leaf_forms(name: &str, value: &str) -> Vec<(&'static str, Value)> {
-    let object = json!({ name: value });
-    let pad = "x".repeat((1 << 20) + 1024);
-    let big = json!({ name: value, "pad": pad }).to_string();
-    vec![
-        ("parsed", object.clone()),
-        ("json_text", json!(object.to_string())),
-        ("over_cap", json!(big)),
-    ]
 }

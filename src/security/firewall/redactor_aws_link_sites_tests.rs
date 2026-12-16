@@ -4,7 +4,8 @@
 //! unchanged: an id inside a link used as a key is still redacted and renamed,
 //! and the raw matchers that mask logs still cover it (the stderr masker is
 //! private to the transport module and is covered there). Both key prefixes
-//! run in every row. Also the declared limit of the stricter inspection mode.
+//! run in every row. Also the inspector, which fails closed, and the declared
+//! limit of the stricter inspection mode.
 
 use serde_json::{Value, json};
 
@@ -108,4 +109,31 @@ fn the_stricter_inspection_mode_still_refuses_a_64_hex_signature() {
             .any(|f| f.description.contains("64-hex")),
         "the block comes from the 64-hex rule"
     );
+}
+
+/// The inspector fails closed: its text can hold object keys (the `result`
+/// fallback serializes them, the egress text lists every key), so it never
+/// waives an id. A key holding a link-shaped id is a finding there, for both
+/// prefixes, through the fallback extraction and as plain text.
+#[test]
+fn the_inspector_reports_an_id_held_by_a_key() {
+    use crate::security::response_inspect::extract_text_from_result;
+    for akia in both_ids() {
+        let keyed = json!({"result": { link(&akia): 1 }});
+        let text = extract_text_from_result(&keyed);
+        assert!(
+            text.contains(&akia),
+            "the fallback text holds the key: {text}"
+        );
+        for text in [text, link(&akia)] {
+            let verdict = inspect_response(&text, true);
+            assert!(
+                verdict
+                    .findings
+                    .iter()
+                    .any(|f| f.description.contains("AWS access key ID")),
+                "{akia}: no key-ID finding in {text}"
+            );
+        }
+    }
 }
