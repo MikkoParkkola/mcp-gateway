@@ -71,6 +71,8 @@ impl Gateway {
         // Create shutdown channel
         let (shutdown_tx, _) = tokio::sync::broadcast::channel(1);
         self.shutdown_tx = Some(shutdown_tx.clone());
+        #[cfg(test)]
+        self.test_seams.report_shutdown_rx(&shutdown_tx);
         let warmer = WarmerGuard::new(&self.backends, WarmStartMode::Http, Some(&shutdown_tx));
 
         // Install Prometheus metrics recorder (no-op when feature is disabled).
@@ -628,9 +630,20 @@ impl Gateway {
                 subscriptions.stop_listeners();
             }
         };
-        let std_listener = listener.into_std()?;
         let grace = StopBudget::listener_grace_for(total);
-        listener::serve(app, std_listener, addr, &self.config, grace, shutdown).await?;
+        // A listener that cannot be handed over fails like one that cannot
+        // serve: through the teardown below, not past it.
+        let res = match listener.into_std() {
+            Ok(std_listener) => {
+                listener::serve(app, std_listener, addr, &self.config, grace, shutdown).await
+            }
+            Err(e) => Err(e.into()),
+        };
+        // A listener that failed before any signal still ends every task waiting
+        // on the broadcast; the teardown below then runs as for a signal.
+        if res.is_err() && fired.get().is_none() {
+            let _ = shutdown_tx.send(());
+        }
         // The start check accepted the total; nothing here may refuse it and
         // skip the stop.
         let budget = StopBudget::fixed_at(
@@ -721,6 +734,6 @@ impl Gateway {
 
         self.stop_custody_and_backends(&budget, total, warmer).await;
 
-        Ok(())
+        res
     }
 }
