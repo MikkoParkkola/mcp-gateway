@@ -279,3 +279,94 @@ fn temporary_ids_and_parameter_orders_are_exempt() {
         id(TAIL)
     )));
 }
+
+const SCOPE: &str = "%2F20261215%2Feu-west-1%2Fs3%2Faws4_request";
+
+/// The three parameters must be query parameters of one http(s) URL.
+#[test]
+fn the_proof_must_be_query_parameters_of_one_url() {
+    let bare = id(TAIL);
+    // The proof markers in the path, the credential in the query.
+    assert_fires(json!(format!(
+        "https://h/a&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature={SIG}\
+         ?X-Amz-Credential={bare}{SCOPE}"
+    )));
+    // No scheme, or a scheme that is not http(s).
+    assert_fires(json!(format!(
+        "h/a?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential={bare}{SCOPE}\
+         &X-Amz-Signature={SIG}"
+    )));
+    assert_fires(json!(format!(
+        "ftp://h/a?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential={bare}{SCOPE}\
+         &X-Amz-Signature={SIG}"
+    )));
+    // The proof in the fragment, not the query.
+    assert_fires(json!(format!(
+        "https://h/a?X-Amz-Credential={bare}{SCOPE}#X-Amz-Algorithm=AWS4-HMAC-SHA256\
+         &X-Amz-Signature={SIG}"
+    )));
+}
+
+/// The algorithm value must equal `AWS4-HMAC-SHA256`, not start with it.
+#[test]
+fn the_algorithm_value_must_equal_the_sigv4_name() {
+    let url = presigned(&id(TAIL));
+    for extra in ["X", "-v2", "abc", "%2F"] {
+        assert_fires(json!(
+            url.replace("AWS4-HMAC-SHA256&", &format!("AWS4-HMAC-SHA256{extra}&"))
+        ));
+    }
+}
+
+/// `aws4_request` must end the credential value.
+#[test]
+fn the_scope_must_end_the_credential_value() {
+    let bare = id(TAIL);
+    let tail = format!("X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature={SIG}");
+    for extra in ["X", "_x", "%2Fextra", "/extra", "-x", "%2d"] {
+        assert_fires(json!(format!(
+            "https://h/a?{tail}&X-Amz-Credential={bare}{SCOPE}{extra}"
+        )));
+    }
+    // The credential last in the URL, then `%26` or `&` or the value's end.
+    for end in ["", "&X-Amz-Date=20261215T000000Z", "%26X-Amz-Date%3D1"] {
+        assert_exempt(json!(format!(
+            "https://h/a?{tail}&X-Amz-Credential={bare}{SCOPE}{end}"
+        )));
+    }
+}
+
+/// Another rule removes bytes the exemption relied on: the id goes too, and a
+/// second scan finds nothing (idempotence is asserted by `scan`).
+#[test]
+fn a_rule_that_replaces_proof_bytes_withdraws_the_exemption() {
+    let slack = ["xo", "xb-0123456789abcdef"].concat();
+    let url = presigned(&id(TAIL)).replace("eu-west-1", &slack);
+    let (found, out) = scan(&json!(url));
+    assert!(found.iter().any(|d| d.contains("Slack Token")), "{found:?}");
+    assert!(
+        found.iter().any(|d| d.contains("AWS Access Key ID")),
+        "the id is redacted with its scope: {found:?}"
+    );
+    let out = out.as_str().expect("string");
+    assert!(!out.contains(&id(TAIL)) && !out.contains(&slack), "{out}");
+}
+
+/// One over-cap leaf holding a URL-shaped key and an exempt URL value: the key
+/// is redacted, the value's id stays.
+#[test]
+fn a_url_key_and_an_exempt_url_value_in_one_over_cap_leaf() {
+    let key_id = id("KEYKEYKE12345678");
+    let value_id = id("VALVALVA87654321");
+    let pad = "x".repeat(B2_MAX_LEAF_BYTES + 1024);
+    let text = json!({ presigned(&key_id): presigned(&value_id), "pad": pad }).to_string();
+    assert!(text.len() > B2_MAX_LEAF_BYTES);
+    let (found, out) = scan(&json!(text));
+    assert!(
+        found.iter().any(|d| d.contains("AWS Access Key ID")),
+        "{found:?}"
+    );
+    let out = out.as_str().expect("string");
+    assert!(!out.contains(&key_id), "the key's id is redacted");
+    assert!(out.contains(&value_id), "the value's id stays");
+}
