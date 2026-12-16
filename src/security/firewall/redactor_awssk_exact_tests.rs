@@ -47,15 +47,33 @@ fn a_quoted_value_is_judged_as_the_whole_scalar() {
     blocked(&format!("aws_secret_key=\"{v}\""), &v);
     blocked(&format!("aws_secret_key='{v}'"), &v);
     // A 40-character prefix of a longer quoted value (a commit id with a
-    // suffix, say) is not a match, in either quote kind.
-    not_this_rule(&format!("aws_secret_key=\"{v}0123\""));
-    not_this_rule(&format!("aws_secret_key='{v}0123'"));
+    // suffix, say) is not a match, in either quote kind. The name here is one
+    // the generic rule does not know, so the output stays as sent.
+    not_this_rule(&format!("aws_secret_access_key=\"{v}0123\""));
+    not_this_rule(&format!("aws_secret_access_key='{v}0123'"));
     // The same with a non-value character after the 40 (the whole-run check
     // alone would pass): the scalar between the quotes is longer than 40.
-    not_this_rule(&format!("aws_secret_key=\"{v}-tail\""));
-    not_this_rule(&format!("aws_secret_key='{v} tail'"));
-    not_this_rule(&format!("aws_secret_key=\"{v}.git\""));
-    not_this_rule(&format!("aws_secret_key=\"{}\"", &v[..39]));
+    not_this_rule(&format!("aws_secret_access_key=\"{v}-tail\""));
+    not_this_rule(&format!("aws_secret_access_key='{v} tail'"));
+    not_this_rule(&format!("aws_secret_access_key=\"{v}.git\""));
+    not_this_rule(&format!("aws_secret_access_key=\"{}\"", &v[..39]));
+    // Under a name the generic rule knows, that rule redacts a quoted run of
+    // 20 or more class characters: this rule records nothing, the generic
+    // rule's own finding is the one present, and the value is gone.
+    for text in [
+        format!("aws_secret_key=\"{v}0123\""),
+        format!("aws_secret_key='{}'", &v[..39]),
+    ] {
+        let (found, out) = scan(&json!(text));
+        assert!(!fired(&found), "{text:?}: {found:?}");
+        assert_eq!(
+            found,
+            ["Credential detected: Generic API Key in key=value"],
+            "{text:?}"
+        );
+        let out = out.as_str().expect("string");
+        assert!(out.contains(REDACTED) && !out.contains(&v[..39]), "{out:?}");
+    }
 }
 
 #[test]
