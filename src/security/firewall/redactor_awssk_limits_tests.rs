@@ -139,6 +139,24 @@ fn assignment_text_with_escaped_quotes_inside_a_json_string_is_not_matched() {
     assert_eq!(out, json!(text));
 }
 
+/// Known limit, not an accident: the rule cannot tell a 40-character value from
+/// a secret, so a 40-character hex id (a commit id, say) after one of the
+/// names is redacted, with the label quoted or not.
+#[test]
+fn a_forty_character_hex_id_after_a_label_is_redacted_as_a_known_limit() {
+    let id = "0123456789abcdef".repeat(3)[..40].to_owned();
+    for text in [
+        format!("Rotate aws_secret_access_key: {id}"),
+        format!("Commit for \"Rotate aws_secret_access_key\": {id}"),
+        format!("aws_secret_key={id}"),
+    ] {
+        let (found, out) = scan(&json!(text));
+        assert!(fired(&found), "{text:?}: {found:?}");
+        let out = out.as_str().expect("string");
+        assert!(!out.contains(&id) && out.contains(REDACTED), "{out:?}");
+    }
+}
+
 /// Declared limit: an unlabelled 40-character secret is not matched.
 #[test]
 fn an_unlabelled_secret_is_not_matched() {
