@@ -6,14 +6,22 @@
 
 use super::*;
 
+/// An owner's key under Google's issuer, the one the Google descriptor names.
+fn gkey(subject: &str) -> AccountKey {
+    AccountKey {
+        oauth_issuer: Provider::Google.issuer().into(),
+        ..key(subject)
+    }
+}
+
 /// Alice and Bob both hold a Google grant on one gateway.
 async fn two_owners(bob: Seed) -> Gateway {
     gateway_for(
         Provider::Google,
         true,
         &[
-            (key("alice"), grant("alice"), Seed::Connected),
-            (key("bob"), grant("bob"), bob),
+            (gkey("alice"), grant("alice"), Seed::Connected),
+            (gkey("bob"), grant("bob"), bob),
         ],
         RevocationEndpoint::Configured,
     )
@@ -36,8 +44,8 @@ async fn google_disconnect_with_another_owner_connected_sends_nothing() {
     // THEN
     assert_eq!((status, body), (StatusCode::OK, not_sent_body()));
     assert!(gw.fixture.received().is_empty(), "no request to /revoke");
-    assert_eq!(gw.fixture.state(&key("alice")).await, "revoked");
-    assert_eq!(gw.fixture.state(&key("bob")).await, "connected");
+    assert_eq!(gw.fixture.state(&gkey("alice")).await, "revoked");
+    assert_eq!(gw.fixture.state(&gkey("bob")).await, "connected");
 }
 
 /// A sibling that needs reconnecting may still hold live tokens at Google.
@@ -59,7 +67,7 @@ async fn google_disconnect_of_the_sole_holder_revokes() {
     let gw = gateway_for(
         Provider::Google,
         true,
-        &[(key("alice"), grant("alice"), Seed::Connected)],
+        &[(gkey("alice"), grant("alice"), Seed::Connected)],
         RevocationEndpoint::Configured,
     )
     .await;
@@ -97,8 +105,8 @@ async fn google_last_two_disconnects_together_send_one_revoke() {
     assert_eq!(alice.0, StatusCode::OK);
     assert_eq!(bob.0, StatusCode::OK);
     assert_eq!(gw.fixture.received().len(), 2, "one owner's two tokens");
-    assert_eq!(gw.fixture.state(&key("alice")).await, "revoked");
-    assert_eq!(gw.fixture.state(&key("bob")).await, "revoked");
+    assert_eq!(gw.fixture.state(&gkey("alice")).await, "revoked");
+    assert_eq!(gw.fixture.state(&gkey("bob")).await, "revoked");
 }
 
 /// Control: a non-Google provider keeps revoking whatever else is connected.

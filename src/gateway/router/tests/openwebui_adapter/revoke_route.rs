@@ -59,9 +59,18 @@ impl Provider {
             Self::Google => "google",
         }
     }
+
+    /// The issuer the descriptor names: Google's own, or the fake one.
+    fn issuer(self) -> &'static str {
+        match self {
+            Self::Fixture => ISSUER,
+            Self::Google => "https://accounts.google.com",
+        }
+    }
 }
 
 fn config(env: &std::path::Path, hosted: bool, provider: Provider) -> crate::config::Config {
+    let issuer = provider.issuer();
     let provider = provider.label();
     let hosted = if hosted {
         "  hosted:\n    public_origin: https://chat.fixture.test\n    return_paths: [/]\n"
@@ -104,7 +113,7 @@ accounts:
       mode: personal_managed
       provider: {provider}
       resource: {RESOURCE}
-      issuer: {ISSUER}
+      issuer: {issuer}
 {hosted}"#,
         env = env.display().to_string().replace('\'', "''")
     ))
