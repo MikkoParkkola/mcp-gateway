@@ -170,10 +170,11 @@ where
 
 /// Fail closed on a lost update: the config file must still be what the plan read. The plan holds the config lock, but
 /// an editor that ignores it (a text editor, another tool) can change the file meanwhile, and `apply` would overwrite
-/// that change. Compares existence and the file's bytes, read through the guard every loader uses, never timestamps:
-/// a file that appeared where the plan saw none, one that went, one whose bytes differ (valid text or not), and one
-/// that can no longer be read are all refused, each as "changed since it was planned". The text names the path and
-/// never any file content.
+/// that change. Compares existence and the file's bytes, read through the guard every loader uses, never timestamps.
+/// Every way the file can differ is the one refusal, "changed since it was planned", with nothing written: a file that
+/// appeared where the plan saw none, one that went, one whose bytes differ (valid text or not), and one that can no
+/// longer be inspected or read (the existence test, the read or the guard failing). The text names the path and never
+/// any file content, and those first words are a contract: callers and rows match on them.
 ///
 /// This narrows the window, it does not close it: the write is a rename with no compare-and-swap, so a change made
 /// between the last call of this check and the rename is still overwritten.
@@ -188,7 +189,10 @@ fn check_unchanged(
             path.display()
         )
     };
-    match (planned, locked.absent(path)?) {
+    let unreadable =
+        |e: &dyn std::fmt::Display| stale(&format!(" (it can no longer be checked: {e})"));
+    let absent = locked.absent(path).map_err(|e| unreadable(&e))?;
+    match (planned, absent) {
         (None, true) => Ok(()),
         (None, false) | (Some(_), true) => Err(stale("")),
         (Some(planned), false) => {
@@ -199,7 +203,7 @@ fn check_unchanged(
                 Ok(now) if now == planned.expose_str().as_bytes() => Ok(()),
                 Ok(_) => Err(stale("")),
                 // The guard's reason names the file and the fix, never its content.
-                Err(e) => Err(stale(&format!(" (it can no longer be read: {e})"))),
+                Err(e) => Err(unreadable(&e)),
             }
         }
     }
@@ -239,8 +243,9 @@ fn parses(path: &Path, text: &str) -> Result<Config, String> {
 pub(crate) enum ApplyError {
     /// Nothing was saved and every entry the apply created is gone: the message is ready to print.
     Failed(String),
-    /// Nothing was saved, but removing the entries the apply created failed for some. They stay in the secret store
-    /// and the index, so the unused-secret listing shows them. `left` names them, never a value.
+    /// Nothing was saved, but removing the entries the apply created failed for some, which stay in the secret store.
+    /// `left` names them, never a value. Its message is a contract (the binary prints it, and a row pins it): the
+    /// cause, then "rollback incomplete", then the entry names.
     RollbackIncomplete { cause: String, left: Vec<String> },
 }
 
@@ -251,7 +256,7 @@ impl std::fmt::Display for ApplyError {
             Self::RollbackIncomplete { cause, left } => write!(
                 f,
                 "{cause}; rollback incomplete: these secret store entries the write created could not be removed and \
-                 remain (the unused-secret listing shows them): {}",
+                 were left in the store: {}",
                 left.join(", ")
             ),
         }
@@ -333,8 +338,8 @@ impl ConfigPlan {
     ///
     /// A message ready to print: the file changed since the plan read it (see `check_unchanged`), the store's
     /// refusal, a value larger than it keeps, the final render's refusal, or a write that failed. Nothing is written,
-    /// and each entry this call created is removed. One that cannot be removed stays indexed, so the unused-secret
-    /// listing shows it, and the message names it ("rollback incomplete").
+    /// and each entry this call created is removed. One that cannot be removed is left in the store, and the message
+    /// names it ("rollback incomplete").
     pub fn apply(self) -> Result<Applied, String> {
         let dir = self
             .path
