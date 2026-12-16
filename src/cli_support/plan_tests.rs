@@ -4,6 +4,7 @@
 //! `apply` opens it once, stores each planned field, and leaves no entry behind when it returns an error.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::Opened;
@@ -13,15 +14,32 @@ use crate::config::Config;
 use crate::config_persistence::{CommentLoss, ConfigPlan, plan_config};
 use crate::secret_store::{FilesStore, SecretStore, StoreError, StoreKind, Vault};
 
-const LITERAL: &str = "sk-plan-0123456789";
+pub(super) const LITERAL: &str = "sk-plan-0123456789";
+
+/// A call made inside the store's `create` or `delete`, given `"create"` or `"delete"`, before the call runs.
+pub(super) type Hook = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// A files store that logs each create and delete, and each reference a create returned, with a limit the row sets.
-/// The rows take their expected references from this record, never from what `apply` reports.
+/// The rows take their expected references from this record, never from what `apply` reports. Two switches, both off
+/// unless a row sets them: `fail_delete` makes every delete fail (after logging it), and `hook` runs inside each
+/// create and delete.
 struct Recording {
     inner: FilesStore,
     log: Arc<Mutex<Vec<String>>>,
     refs: Arc<Mutex<Vec<String>>>,
     limit: usize,
+    fail_delete: Arc<AtomicBool>,
+    hook: Arc<Mutex<Option<Hook>>>,
+}
+
+impl Recording {
+    /// Runs the row's hook, if it set one, outside the hook slot's lock so the hook may set another.
+    fn run_hook(&self, call: &str) {
+        let hook = self.hook.lock().expect("hook").clone();
+        if let Some(hook) = hook {
+            hook(call);
+        }
+    }
 }
 
 impl SecretStore for Recording {
@@ -39,6 +57,7 @@ impl SecretStore for Recording {
     }
     fn create(&self, name: &str, value: &[u8]) -> Result<String, StoreError> {
         self.log.lock().expect("log").push(format!("create {name}"));
+        self.run_hook("create");
         let created = self.inner.create(name, value);
         if let Ok(reference) = &created {
             self.refs.lock().expect("refs").push(reference.clone());
@@ -47,23 +66,33 @@ impl SecretStore for Recording {
     }
     fn delete(&self, name: &str) -> Result<(), StoreError> {
         self.log.lock().expect("log").push(format!("delete {name}"));
+        self.run_hook("delete");
+        if self.fail_delete.load(Ordering::SeqCst) {
+            return Err(StoreError::Failed(
+                "the row made this delete fail".to_owned(),
+            ));
+        }
         self.inner.delete(name)
     }
     crate::secret_store::sync_delete_holding!();
 }
 
 /// A folder with a gateway.yaml naming backend `a`, and a recording store over it.
-struct Home {
+pub(super) struct Home {
     _dir: tempfile::TempDir,
-    config: PathBuf,
+    pub(super) config: PathBuf,
     log: Arc<Mutex<Vec<String>>>,
     refs: Arc<Mutex<Vec<String>>>,
     /// The fake store's own folder, outside the config folder the rows watch.
     store_dir: tempfile::TempDir,
+    /// Makes the store's deletes fail while set.
+    pub(super) fail_delete: Arc<AtomicBool>,
+    /// What the store runs inside each create and delete; none unless a row sets it.
+    pub(super) hook: Arc<Mutex<Option<Hook>>>,
 }
 
 impl Home {
-    fn new(text: &str) -> Self {
+    pub(super) fn new(text: &str) -> Self {
         let dir = tempfile::tempdir().expect("a folder");
         let config = dir.path().join("gateway.yaml");
         crate::gateway::test_helpers::write_owner_only(&config, text).expect("the config");
@@ -73,13 +102,15 @@ impl Home {
             log: Arc::default(),
             refs: Arc::default(),
             store_dir: tempfile::tempdir().expect("a store folder"),
+            fail_delete: Arc::default(),
+            hook: Arc::default(),
         }
     }
     fn folder(&self) -> &Path {
         self.config.parent().expect("a parent")
     }
     /// The store `apply_with` opens: the recording fake, with `limit`, kept in its own folder.
-    fn store(&self, limit: usize) -> impl FnOnce() -> Result<Opened, String> + use<'_> {
+    pub(super) fn store(&self, limit: usize) -> impl FnOnce() -> Result<Opened, String> + use<'_> {
         move || {
             let at = self.store_dir.path();
             let store = Recording {
@@ -87,6 +118,8 @@ impl Home {
                 log: Arc::clone(&self.log),
                 refs: Arc::clone(&self.refs),
                 limit,
+                fail_delete: Arc::clone(&self.fail_delete),
+                hook: Arc::clone(&self.hook),
             };
             Ok((Vault::with_lock(at, at.join("vault.lock")), Arc::new(store)))
         }
@@ -120,14 +153,14 @@ impl Home {
         found.sort();
         found
     }
-    fn calls(&self) -> Vec<String> {
+    pub(super) fn calls(&self) -> Vec<String> {
         self.log.lock().expect("log").clone()
     }
     /// Every reference the fake's creates returned, in order: the rows' independent oracle for references.
     fn references(&self) -> Vec<String> {
         self.refs.lock().expect("refs").clone()
     }
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         std::fs::read_to_string(&self.config).expect("the config")
     }
 }
@@ -135,13 +168,13 @@ impl Home {
 /// `a` with one literal the shared rule stores. The files store is chosen so a store a planner opened and used (its
 /// probe makes `secrets/`, a create writes in it) shows in the config folder the rows watch; the vault lock lives in
 /// the home folder (`Vault::for_config_dir`), so it is no observable.
-const WITH_KEY: &str = "secrets:\n  store: files\nbackends:\n  a:\n    command: echo a\n    env:\n      API_KEY: sk-plan-0123456789\n";
+pub(super) const WITH_KEY: &str = "secrets:\n  store: files\nbackends:\n  a:\n    command: echo a\n    env:\n      API_KEY: sk-plan-0123456789\n";
 
 /// An empty config choosing the files store, for the adoption rows.
 const NO_BACKENDS: &str = "secrets:\n  store: files\nbackends: {}\n";
 
 /// Plan the store step for backend `a`, as `add` does.
-fn plan_a(home: &Home) -> ConfigPlan {
+pub(super) fn plan_a(home: &Home) -> ConfigPlan {
     plan_config(&home.config, CommentLoss::Refuse, |config: &mut Config| {
         plan_backend_literals(config, &["a"], &[])
     })

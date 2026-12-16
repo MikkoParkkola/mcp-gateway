@@ -197,6 +197,30 @@ fn parses(path: &Path, text: &str) -> Result<Config, String> {
     })
 }
 
+/// Why an apply did not save.
+#[derive(Debug)]
+pub(crate) enum ApplyError {
+    /// Nothing was saved and every entry the apply created is gone: the message is ready to print.
+    Failed(String),
+    /// Nothing was saved, but removing the entries the apply created failed for some. They stay in the secret store
+    /// and the index, so the unused-secret listing shows them. `left` names them, never a value.
+    RollbackIncomplete { cause: String, left: Vec<String> },
+}
+
+impl std::fmt::Display for ApplyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Failed(message) => f.write_str(message),
+            Self::RollbackIncomplete { cause, left } => write!(
+                f,
+                "{cause} Rollback incomplete: these secret store entries the write created could not be removed and \
+                 remain (the unused-secret listing shows them): {}",
+                left.join(", ")
+            ),
+        }
+    }
+}
+
 /// Entries the store step created, undecided. Dropped while still holding them (an unwind) it keeps them: a file
 /// already renamed into place may name them. Every returned error settles them explicitly first.
 struct Unsettled(Option<crate::secret_store::PendingSecrets>);
@@ -286,13 +310,21 @@ impl ConfigPlan {
         self,
         open: impl FnOnce() -> Result<Opened, String>,
     ) -> Result<Applied, String> {
+        self.apply_typed(open).map_err(|e| e.to_string())
+    }
+
+    /// [`Self::apply_with`] with its failure kept apart: a plain refusal, or a rollback that left entries behind.
+    pub(crate) fn apply_typed(
+        self,
+        open: impl FnOnce() -> Result<Opened, String>,
+    ) -> Result<Applied, ApplyError> {
         let mut entries = Unsettled(None);
         let applied = self.store_and_write(open, &mut entries);
         match &applied {
             Ok(_) => entries.keep(),
             Err(_) => entries.discard(),
         }
-        applied
+        applied.map_err(ApplyError::Failed)
     }
 
     /// The body of `apply_with`; `entries` receives the store step's entries as soon as they exist.
