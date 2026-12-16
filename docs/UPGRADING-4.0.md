@@ -2942,8 +2942,8 @@ In 4.0 every list fill a request starts, including the background refresh a disc
 starts, is gated like a tool call:
 
 - An open breaker refuses it with the circuit-open error, and sends nothing.
-- It spends one `failsafe.rate_limit` token from the same budget as tool calls. A cold-cache
-  burst over N list keys spends N tokens.
+- Where a `failsafe.rate_limit` is set, it spends one token from the same budget as tool calls.
+  A cold-cache burst over N list keys spends N tokens. With no rate set, there is no token.
 - A list that cannot be reached counts as a failure toward the breaker. A throttled answer counts
   as neither. An answer that arrives but cannot be used counts as reachable, is logged as a
   warning and is counted in `mcp_backend_requests_total{status="list_unusable"}`.
