@@ -908,6 +908,9 @@ pub async fn auth_middleware(
         && let Some(presented) = presented_credential(request.headers())
         && let Some(client) = auth_config.validate_token(&presented)
     {
+        if let Some(deny) = client_preflight(auth_config, &client, path) {
+            return deny;
+        }
         request.extensions_mut().insert(client);
         return next.run(request).await;
     }
@@ -1043,6 +1046,10 @@ fn looks_like_jwt(token: &str) -> bool {
 #[cfg(test)]
 #[path = "auth_client_state_tests.rs"]
 mod client_state_tests;
+
+#[cfg(test)]
+#[path = "auth_public_preflight_tests.rs"]
+mod public_preflight_tests;
 
 #[cfg(test)]
 mod tests {
