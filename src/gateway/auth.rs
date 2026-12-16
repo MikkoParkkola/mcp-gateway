@@ -981,6 +981,9 @@ pub async fn auth_middleware(
         && let Some(presented) = presented_credential(request.headers())
     {
         if let Some((client, api_key)) = auth_config.validate_token_with_origin(&presented) {
+            if let Some(deny) = client_preflight(auth_config, &client, path) {
+                return deny;
+            }
             // The adapter allow-list is checked downstream against this, so the
             // provenance has to travel with the request rather than be re-derived.
             if let Some(api_key) = api_key {
@@ -996,6 +999,9 @@ pub async fn auth_middleware(
         // unauthenticated flood can exhaust. Unrecognised input still falls
         // through to the anonymous identity below, exactly as before.
         if let Some((client, identity, via)) = key_server_credential(&state, &presented).await {
+            if let Some(deny) = client_preflight(auth_config, &client, path) {
+                return deny;
+            }
             debug!(client = %client.name, path = %path, "Public path authenticated via {via}");
             request.extensions_mut().insert(identity);
             request.extensions_mut().insert(client);
@@ -1146,6 +1152,10 @@ fn looks_like_jwt(token: &str) -> bool {
 #[cfg(test)]
 #[path = "auth_client_state_tests.rs"]
 mod client_state_tests;
+
+#[cfg(test)]
+#[path = "auth_public_preflight_tests.rs"]
+mod public_preflight_tests;
 
 #[cfg(test)]
 mod tests {
