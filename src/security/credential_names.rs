@@ -16,7 +16,9 @@ pub(crate) enum Family {
     Password,
     Token,
     /// The AWS secret access key, by the names the firewall's AWS rule lists
-    /// (`firewall/redactor_awssk.rs`); never named by [`family_of`].
+    /// (`firewall/redactor_awssk.rs`); never named by [`family_of`], so it
+    /// exists only where the firewall does.
+    #[cfg(feature = "firewall")]
     AwsSecret,
 }
 
