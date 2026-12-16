@@ -94,7 +94,7 @@ impl RevokeFixture {
     pub(crate) fn google_grant(&self, n: u32, claims: &Value) -> Value {
         let key = self.id_key.as_deref().expect("a Google fixture");
         let mut grant = Self::google_tokens(n);
-        grant["id_token"] = json!(sign(key, self.id_issuer, claims));
+        grant["id_token"] = json!(sign(key, &self.id_issuer, claims));
         grant
     }
 

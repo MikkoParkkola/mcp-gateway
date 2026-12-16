@@ -295,7 +295,7 @@ fn commit_at(
 ) -> Result<JourneyCommit, super::JourneyError> {
     let (id, expected) = journey;
     commit_if(
-        &store,
+        store,
         || Some(at),
         &limits(),
         &alice(),

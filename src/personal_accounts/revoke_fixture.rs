@@ -203,7 +203,7 @@ pub(crate) struct RevokeFixture {
     /// The Google flavour's ID-token signing key; `None` otherwise.
     id_key: Option<Arc<crate::gateway::oauth::GatewayKeyPair>>,
     /// The `iss` the ID tokens it signs carry.
-    id_issuer: &'static str,
+    id_issuer: String,
     _root: tempfile::TempDir,
 }
 
@@ -221,9 +221,9 @@ enum Flavour {
 
 impl Flavour {
     /// The issuer the descriptors, the metadata and the ID tokens name.
-    fn issuer(&self) -> &'static str {
+    fn issuer(&self) -> &str {
         match self {
-            Self::Google { issuer, .. } => *issuer,
+            Self::Google { issuer, .. } => issuer,
             Self::Fixture => ISSUER,
         }
     }
@@ -414,7 +414,7 @@ impl RevokeFixture {
             descriptors,
             clock,
             config,
-            id_issuer: flavour.issuer(),
+            id_issuer: flavour.issuer().to_owned(),
             id_key: match flavour {
                 Flavour::Google { key, .. } => Some(key),
                 Flavour::Fixture => None,
