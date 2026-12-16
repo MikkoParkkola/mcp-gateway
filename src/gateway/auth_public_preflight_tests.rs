@@ -112,10 +112,12 @@ async fn pubpf_a_key_server_token_with_quota_one_is_limited_on_a_public_path() {
         crate::config::KeyServerConfig::default(),
         crate::key_server::email_hash::EmailHashKey::for_test(),
     ));
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("the host clock reads")
-        .as_secs();
+    let now = u64::try_from(
+        crate::clock::utc_now()
+            .expect("the test clock reads")
+            .timestamp(),
+    )
+    .expect("the clock is past 1970");
     let token = crate::key_server::TemporaryToken {
         issuance_row: None,
         jti: crate::key_server::InMemoryTokenStore::generate_jti(),
