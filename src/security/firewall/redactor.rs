@@ -101,6 +101,20 @@ macro_rules! api_key_value {
 }
 const API_KEY_DESCRIPTION: &str = "Generic API Key in key=value";
 
+/// The index of the AWS key-ID rule in [`CREDENTIAL_PATTERNS`]: the rule a
+/// presigned link's credential parameter is exempt from at value sites
+/// ([`crate::security::aws_key_id`]). A test pins the description.
+const AWS_ACCESS_KEY_RULE: usize = 0;
+
+/// Whether a match starting at `at` starts inside a VALUE literal: a key never
+/// takes the presigned-link exemption.
+fn in_value_literal(literals: &[Literal], at: usize) -> bool {
+    let after = literals.partition_point(|lit| lit.start() <= at);
+    after
+        .checked_sub(1)
+        .is_some_and(|i| at < literals[i].end() && !literals[i].key)
+}
+
 /// (pattern, description) pairs.
 ///
 /// 13 credential patterns covering AWS keys, GitHub tokens (4 variants),
@@ -108,7 +122,7 @@ const API_KEY_DESCRIPTION: &str = "Generic API Key in key=value";
 /// database connection strings, `OpenAI` project keys, and Ethereum private keys.
 const CREDENTIAL_PATTERNS: &[(&str, &str)] = &[
     // AWS
-    (r"(?:AKIA|ASIA)[A-Z0-9]{16}", "AWS Access Key ID"),
+    (crate::security::aws_key_id::PATTERN, "AWS Access Key ID"),
     // GitHub — personal access token
     (r"ghp_[A-Za-z0-9]{36}", "GitHub Personal Access Token"),
     // GitHub — OAuth token
@@ -281,50 +295,66 @@ impl Redactor {
         }
     }
 
-    /// The merged byte spans of `text` the credential patterns match: what
-    /// [`Self::scan_and_redact`] would replace in it.
+    /// The merged byte spans of `text` the credential patterns match. This is
+    /// the raw matcher: no exemption applies (a presigned link's key ID is
+    /// masked here), so a text that is not a delivered value (logs, stderr) is
+    /// masked at least as widely as [`Self::scan_and_redact`] redacts it.
     pub(crate) fn credential_spans(&self, text: &str) -> Vec<(usize, usize)> {
         let mut spans: Vec<(usize, usize)> = (self.set.matches(text).into_iter())
-            .flat_map(|idx| self.spans_of(idx, text))
+            .flat_map(|idx| self.spans_of(idx, text, &|_| false))
             .collect();
         spans.sort_unstable();
         merge_spans(spans)
-    }
-
-    /// Every span pattern `idx` matches in `text`, overlapping ones included.
-    /// The AWS secret-key rule's are the labelled values only.
-    fn spans_of(&self, idx: usize, text: &str) -> Vec<(usize, usize)> {
-        if idx == AWSSK {
-            awssk::spans(&self.regexes[idx], text)
-        } else {
-            overlapping_spans(&self.regexes[idx], text)
-        }
     }
 
     /// Record one finding per matched pattern and return `text` with every
     /// matched span replaced, or `None` when nothing matched. Surrounding text
     /// is preserved ("token: <secret> rest" -> "token: [REDACTED:credential] rest").
     fn redact_text(&self, text: &str, site: Site, findings: &mut Vec<Finding>) -> Option<String> {
-        // Every span is found in the original text and overlapping spans are
-        // replaced once: replacing one pattern's match first can break another
-        // match and leave its characters behind (#2145). A pattern whose match
-        // the rule's own checks refuse has no span and no finding.
-        let mut spans: Vec<(usize, usize)> = Vec::new();
-        let mut matched: Vec<usize> = Vec::new();
-        for idx in self.set.matches(text) {
-            let found = self.spans_of(idx, text);
-            if !found.is_empty() {
-                matched.push(idx);
-                spans.extend(found);
-            }
-        }
-        if matched.is_empty() {
+        // Each pattern's spans are found once and reused for the emptiness
+        // check, the findings and the replacement; a pattern whose every match
+        // is exempt, or that the rule's own checks refuse, counts as no match
+        // (values only; a key is never exempt).
+        let value = matches!(site, Site::Value);
+        let found: Vec<(usize, Vec<(usize, usize)>)> = (self.set.matches(text).into_iter())
+            .map(|idx| (idx, self.spans_of(idx, text, &|_| value)))
+            .filter(|(_, spans)| !spans.is_empty())
+            .collect();
+        if found.is_empty() {
             return None;
         }
+        // Every span is found in the original text and overlapping spans are
+        // replaced once: replacing one pattern's match first can break another
+        // match and leave its characters behind (#2145).
+        let matched: Vec<usize> = found.iter().map(|(idx, _)| *idx).collect();
+        let mut spans: Vec<(usize, usize)> = found.into_iter().flat_map(|(_, s)| s).collect();
         spans.sort_unstable();
         let redacted = replace_spans(text, &merge_spans(spans));
         self.record_findings(&matched, &redacted, site, findings);
         Some(redacted)
+    }
+
+    /// Every match of pattern `idx` in `text`, less a presigned link's
+    /// credential parameter where `in_value` accepts the match's start. The
+    /// AWS secret-key rule's matches are the labelled values only, and its own
+    /// checks may leave none.
+    fn spans_of(
+        &self,
+        idx: usize,
+        text: &str,
+        in_value: &dyn Fn(usize) -> bool,
+    ) -> Vec<(usize, usize)> {
+        if idx == AWSSK {
+            return awssk::spans(&self.regexes[idx], text);
+        }
+        let mut spans = overlapping_spans(&self.regexes[idx], text);
+        if idx == AWS_ACCESS_KEY_RULE {
+            spans.retain(|&(start, end)| {
+                !(in_value(start)
+                    && crate::security::aws_key_id::is_link_credential(text, start, end))
+            });
+        }
+        spans
     }
 
     /// `text` redacted inside the string literals a credential span covers,
@@ -365,7 +395,12 @@ impl Redactor {
     ) -> JsonText {
         let literals = json_literal::string_literals(text);
         let found_by: Vec<(usize, Vec<(usize, usize)>)> = (self.set.matches(text).iter())
-            .map(|idx| (idx, self.spans_of(idx, text)))
+            .map(|idx| {
+                (
+                    idx,
+                    self.spans_of(idx, text, &|at| in_value_literal(&literals, at)),
+                )
+            })
             .collect();
         // A value literal whose decoded text is exempt keeps every byte, and a
         // pattern counts only where it still redacts something (MIK-8756).
@@ -752,6 +787,25 @@ mod awssk;
 #[cfg(test)]
 #[path = "redactor_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "redactor_aws_link_fixtures_tests.rs"]
+mod aws_link_fixtures;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "redactor_aws_link_ctx_tests.rs"]
+mod aws_link_ctx_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "redactor_aws_link_corpus_tests.rs"]
+mod aws_link_corpus_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "redactor_aws_link_sites_tests.rs"]
+mod aws_link_sites_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]

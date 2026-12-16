@@ -110,6 +110,12 @@ const RETIRED_KEYS: &[(&[&str], &str)] = &[
          `mcp-gateway upgrade`",
     ),
     (
+        &["failsafe", "rate_limit", "enabled"],
+        "a limit applies exactly when `failsafe.rate_limit.requests_per_second` is set above 0, \
+         so a rate you set now applies even where this said false, and `0` means no limit. \
+         To keep limiting off, set the rate to 0. Delete it, or run `mcp-gateway upgrade`",
+    ),
+    (
         &["auth", "client_circuit_breaker", "enabled"],
         "the `auth.client_circuit_breaker` section's presence turns the client breaker on, \
          whatever this key says. To keep it on with no other key, write \

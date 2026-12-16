@@ -205,18 +205,17 @@ pub fn write_config(home: &Path, backend_url: &str) {
 /// A call the limiter declines after admission ends and frees its inflight
 /// slot, so on a loaded runner the burst's tail is admitted instead of refused
 /// and an inflight-cap row cannot tell its cap apart from the limiter. The
-/// limiter is not what such a row is about, so it is taken out of the run.
+/// limiter is not what such a row is about, so it is taken out of the run: no
+/// `failsafe.rate_limit` limit is set, and an unset limit is no limit.
 pub fn write_config_without_rate_limit(home: &Path, backend_url: &str) {
     write_config(home, backend_url);
     let path = home.join("gateway.yaml");
-    let mut yaml = std::fs::read_to_string(&path).expect("read gateway.yaml");
-    yaml.push_str("failsafe:\n  rate_limit:\n    enabled: false\n");
+    let yaml = std::fs::read_to_string(&path).expect("read gateway.yaml");
     let parsed: mcp_gateway::config::Config = yaml::from_str(&yaml).expect("gateway.yaml parses");
-    assert!(
-        !parsed.failsafe.rate_limit.enabled,
-        "the rate limiter switch did not bind where the child reads it"
+    assert_eq!(
+        parsed.failsafe.rate_limit.requests_per_second, 0,
+        "the fixture config must set no rate limit"
     );
-    mcp_gateway::gateway::test_helpers::write_owner_only(path, yaml).expect("write gateway.yaml");
 }
 
 pub fn initialize_request(id: i64) -> Value {

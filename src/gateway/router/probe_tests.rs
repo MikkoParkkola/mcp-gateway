@@ -257,7 +257,6 @@ fn metrics_gauge_reads_zero_while_breaker_open() {
 #[cfg(feature = "metrics")]
 fn limited_backend() -> crate::backend::Backend {
     let mut failsafe = crate::config::FailsafeConfig::default();
-    failsafe.rate_limit.enabled = true;
     failsafe.rate_limit.requests_per_second = 1;
     failsafe.rate_limit.burst_size = 1;
     failsafe.retry.max_attempts = 1; // One attempt: `retry.enabled` is retired (MIK-8783).

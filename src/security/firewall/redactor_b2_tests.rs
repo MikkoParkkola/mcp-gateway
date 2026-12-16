@@ -71,7 +71,7 @@ fn base_findings(text: &str) -> Vec<String> {
         .set
         .matches(text)
         .into_iter()
-        .filter(|&i| !r.spans_of(i, text).is_empty())
+        .filter(|&i| !r.spans_of(i, text, &|_| false).is_empty())
         .map(|i| format!("Credential detected: {}", r.descriptions[i]))
         .collect();
     out.sort();
