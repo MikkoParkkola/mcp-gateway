@@ -35,10 +35,7 @@ pub(super) fn akia() -> String {
 
 /// Both key prefixes, as ids: the negative controls run over each.
 pub(super) fn both_ids() -> [String; 2] {
-    [
-        id("AKIA", "ABCDEFGH12345678"),
-        id("ASIA", "ABCDEFGH12345678"),
-    ]
+    [akia(), id("ASIA", "ABCDEFGH12345678")]
 }
 
 /// A presigned link whose credential parameter is `{lead}{name}={id}{sep}{date}{sep}...`.
