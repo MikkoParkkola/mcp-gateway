@@ -223,7 +223,7 @@ impl Flavour {
     /// The issuer the descriptors, the metadata and the ID tokens name.
     fn issuer(&self) -> &'static str {
         match self {
-            Self::Google { issuer, .. } => issuer,
+            Self::Google { issuer, .. } => *issuer,
             Self::Fixture => ISSUER,
         }
     }
