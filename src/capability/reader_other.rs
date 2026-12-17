@@ -161,11 +161,40 @@ impl Ctx<'_> {
     }
 
     /// A directory that could not be opened or listed (an error, not a bound):
-    /// what lies below it is unknown. Counted, with its path and reason, and
-    /// reported unread.
-    fn unlisted(&mut self, path: PathBuf, why: Why) {
-        self.out.coverage.unlist(path.clone(), why);
+    /// what lies below it is unknown. Counted, with its path, the operation
+    /// that failed and its reason, and reported unread.
+    fn unlisted(&mut self, path: PathBuf, operation: &'static str, why: Why) {
+        self.out.coverage.unlist(path.clone(), operation, why);
         self.unread(path, why);
+    }
+
+    /// An entry whose name is not valid UTF-16 (an unpaired surrogate) cannot
+    /// name a capability file. A hidden one is never walked, whatever its name.
+    /// One the walk would have traversed as a directory is never opened, so
+    /// what is below it is unknown: unlisted, or a depth bound hit past the
+    /// limit. A reparse point is not traversed (as for a valid name), and any
+    /// other entry is only reported unread.
+    fn invalid_name(
+        &mut self,
+        path: PathBuf,
+        name: &std::ffi::OsStr,
+        attributes: u32,
+        depth: usize,
+    ) {
+        use std::os::windows::ffi::OsStrExt as _;
+        if name.encode_wide().next() == Some(u16::from(b'.')) {
+            return;
+        }
+        let why = Why::Failed(std::io::ErrorKind::InvalidData);
+        let traversed = attributes & FILE_ATTRIBUTE_DIRECTORY != 0
+            && attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0;
+        if !traversed {
+            self.unread(path, why);
+        } else if depth + 1 > self.bounds.depth {
+            self.skipped(Bound::Depth, 1);
+        } else {
+            self.unlisted(path, "name", why);
+        }
     }
 
     fn visit(&mut self, dir: &File, lexical: &Path, depth: usize) -> Result<(), Stop> {
@@ -175,7 +204,7 @@ impl Ctx<'_> {
         let (mut listed, over) = match list_dir(dir, left) {
             Ok(listed) => listed,
             Err(e) => {
-                self.unlisted(lexical.to_path_buf(), failed(&e));
+                self.unlisted(lexical.to_path_buf(), "list", failed(&e));
                 return Ok(());
             }
         };
@@ -183,20 +212,8 @@ impl Ctx<'_> {
         listed.sort_by(|a, b| a.name.cmp(&b.name));
         for entry in listed {
             let path = lexical.join(&entry.name);
-            // A name that is not valid UTF-16 cannot name a capability file.
-            // If the entry would be traversed as a directory it is never
-            // opened and its contents are unknown, so it is unlisted; any
-            // other such entry is only reported unread and does not fail the
-            // root.
             let Some(name) = entry.name.to_str() else {
-                let why = Why::Failed(std::io::ErrorKind::InvalidData);
-                let is_dir = entry.attributes & FILE_ATTRIBUTE_DIRECTORY != 0;
-                let is_link = entry.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
-                if is_dir && !is_link {
-                    self.unlisted(path, why);
-                } else {
-                    self.unread(path, why);
-                }
+                self.invalid_name(path, &entry.name, entry.attributes, depth);
                 continue;
             };
             if name.starts_with('.') {
@@ -232,7 +249,7 @@ impl Ctx<'_> {
                 // A directory that cannot be opened (not a bound): what lies
                 // below it is unknown.
                 if matches!(why, Why::Failed(_)) {
-                    self.unlisted(path, why);
+                    self.unlisted(path, "open", why);
                 } else {
                     self.unread(path, why);
                 }

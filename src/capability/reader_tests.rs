@@ -335,13 +335,13 @@ fn the_first_unlisted_directory_is_kept_and_a_non_utf8_name_is_escaped() {
     let odd = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"d\xFF"));
     let denied = super::Why::Failed(std::io::ErrorKind::PermissionDenied);
 
-    coverage.unlist(odd, denied);
-    coverage.unlist("second".into(), denied);
+    coverage.unlist(odd, "open", denied);
+    coverage.unlist("second".into(), "list", denied);
 
     assert_eq!(coverage.unlisted, 2);
     assert_eq!(
         coverage.first_unlisted_detail().as_deref(),
-        Some(r#"first in walk order: "d\xff": Failed(PermissionDenied)"#)
+        Some(r#"first in walk order: "d\xff": open: Failed(PermissionDenied)"#)
     );
 }
 
@@ -353,12 +353,13 @@ fn a_name_with_an_unpaired_surrogate_is_escaped_in_the_detail() {
 
     coverage.unlist(
         std::path::PathBuf::from(unpaired("d")),
+        "name",
         super::Why::Failed(std::io::ErrorKind::InvalidData),
     );
 
     assert_eq!(
         coverage.first_unlisted_detail().as_deref(),
-        Some(r#"first in walk order: "d\xed\xa0\x80": Failed(InvalidData)"#)
+        Some(r#"first in walk order: "d\xed\xa0\x80": name: Failed(InvalidData)"#)
     );
 }
 

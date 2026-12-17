@@ -280,9 +280,14 @@ fn the_root_error_carries_the_count_the_first_path_and_the_reason() {
     let mut coverage = Coverage::default();
     coverage.unlist(
         "/caps/a".into(),
+        "open",
         Why::Failed(std::io::ErrorKind::PermissionDenied),
     );
-    coverage.unlist("/caps/b".into(), Why::Failed(std::io::ErrorKind::NotFound));
+    coverage.unlist(
+        "/caps/b".into(),
+        "list",
+        Why::Failed(std::io::ErrorKind::NotFound),
+    );
 
     let message = super::unlisted_root_error(Path::new("/caps"), &coverage).to_string();
 

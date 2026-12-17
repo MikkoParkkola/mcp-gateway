@@ -61,7 +61,7 @@ pub(super) fn read_located(
     let (Resolved::File(fd), _) = ctx.resolve(parts, 0)? else {
         return Err(Why::NotRegular);
     };
-    let id = id_of(&fd).map(|(dev, ino)| (dev, u128::from(ino)));
+    let id = id_of(&fd).ok().map(|(dev, ino)| (dev, u128::from(ino)));
     let bytes = read_held(fd, bounds.file_bytes)?;
     Ok(Located {
         bytes,
@@ -153,9 +153,9 @@ pub(super) fn walk_with_fault(root: &Path, bounds: &Bounds, fault: Fault) -> std
 
 /// (`st_dev`, `st_ino`): which directory a handle is.
 #[allow(clippy::unnecessary_cast, clippy::cast_sign_loss)]
-fn id_of(fd: impl AsFd) -> Option<(u64, u64)> {
-    let stat = rustix::fs::fstat(fd).ok()?;
-    Some((stat.st_dev as u64, stat.st_ino as u64))
+fn id_of(fd: impl AsFd) -> Result<(u64, u64), rustix::io::Errno> {
+    let stat = rustix::fs::fstat(fd)?;
+    Ok((stat.st_dev as u64, stat.st_ino as u64))
 }
 
 pub(super) fn walk(root: &Path, bounds: &Bounds) -> std::io::Result<Walk> {
@@ -164,7 +164,7 @@ pub(super) fn walk(root: &Path, bounds: &Bounds) -> std::io::Result<Walk> {
 
 /// Walk the root `ctx` holds: the one entry point for `walk` and the test seam.
 fn run(mut ctx: Ctx<'_>, root: &Path) -> std::io::Result<Walk> {
-    let id = id_of(&ctx.root).ok_or_else(|| std::io::Error::other("cannot stat the root"))?;
+    let id = id_of(&ctx.root).map_err(std::io::Error::from)?;
     let first = rustix::io::dup(&ctx.root)?;
     let mut ancestry = vec![id];
     // A stop is already recorded in the coverage.
@@ -214,11 +214,45 @@ impl<'a> Ctx<'a> {
     }
 
     /// A directory that could not be opened or listed (an error, not a bound):
-    /// what lies below it is unknown. Counted, with its path and reason, and
-    /// reported unread.
-    fn unlisted(&mut self, path: PathBuf, why: Why) {
-        self.out.coverage.unlist(path.clone(), why);
+    /// what lies below it is unknown. Counted, with its path, the operation
+    /// that failed and its reason, and reported unread.
+    fn unlisted(&mut self, path: PathBuf, operation: &'static str, why: Why) {
+        self.out.coverage.unlist(path.clone(), operation, why);
         self.unread(path, why);
+    }
+
+    /// A metadata lookup failed. The listing's own type still says whether it
+    /// was a directory the walk would have entered: that is unlisted, or a
+    /// depth bound hit past the limit. Any other entry is only reported when
+    /// it names a capability.
+    fn stat_failed(
+        &mut self,
+        path: PathBuf,
+        listed: FileType,
+        wanted: bool,
+        depth: usize,
+        e: rustix::io::Errno,
+    ) {
+        if listed == FileType::Directory {
+            if depth + 1 > self.bounds.depth {
+                self.skipped(Bound::Depth, 1);
+            } else {
+                self.unlisted(path, "metadata lookup", failed(e));
+            }
+        } else if wanted {
+            self.unread(path, failed(e));
+        }
+    }
+
+    /// A link whose target directory would not open. A directory the walk would
+    /// never have entered, past the depth limit, is a bound hit, not unlisted.
+    fn alias_open_failed(&mut self, path: PathBuf, depth: usize, why: Why) {
+        if depth + 1 > self.bounds.depth {
+            self.skipped(Bound::Depth, 1);
+            self.unread(path, why);
+        } else {
+            self.unlisted(path, "open", why);
+        }
     }
 }
 
@@ -235,17 +269,23 @@ impl Ctx<'_> {
         path_hops: usize,
         ancestry: &mut Vec<(u64, u64)>,
     ) -> Result<(), Stop> {
-        let Ok(listing) = rustix::fs::Dir::read_from(dir) else {
-            self.unlisted(lexical.to_path_buf(), LOST);
-            return Ok(());
+        let listing = match rustix::fs::Dir::read_from(dir) {
+            Ok(listing) => listing,
+            Err(e) => {
+                self.unlisted(lexical.to_path_buf(), "list", failed(e));
+                return Ok(());
+            }
         };
         let mut names = Vec::new();
         let mut over = false;
         for entry in listing {
-            let Ok(entry) = entry else {
-                // A listing that fails part-way: what it held is not judged.
-                self.unlisted(lexical.to_path_buf(), LOST);
-                break;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(e) => {
+                    // A listing that fails part-way: what it held is not judged.
+                    self.unlisted(lexical.to_path_buf(), "list", failed(e));
+                    break;
+                }
             };
             let name = entry.file_name().to_bytes();
             if name == b"." || name == b".." {
@@ -258,14 +298,18 @@ impl Ctx<'_> {
                 over = true;
                 break;
             }
-            names.push(name.to_vec());
+            // The listing's own type is kept: a failed metadata lookup can
+            // still tell a directory from a file.
+            names.push((name.to_vec(), entry.file_type()));
         }
-        names.sort();
-        for name in &names {
+        names.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, listed) in &names {
             if name.first() == Some(&b'.') {
                 continue;
             }
-            self.entry(dir, lexical, real, name, depth, path_hops, ancestry)?;
+            self.entry(
+                dir, lexical, real, name, *listed, depth, path_hops, ancestry,
+            )?;
         }
         if over {
             // At least the entry over the budget; the rest were never listed.
@@ -283,6 +327,7 @@ impl Ctx<'_> {
         lexical: &Path,
         real: &[Vec<u8>],
         name: &[u8],
+        listed: FileType,
         depth: usize,
         path_hops: usize,
         ancestry: &mut Vec<(u64, u64)>,
@@ -300,9 +345,7 @@ impl Ctx<'_> {
         let stat = match stat {
             Ok(stat) => stat,
             Err(e) => {
-                if wanted {
-                    self.unread(path, failed(e));
-                }
+                self.stat_failed(path, listed, wanted, depth, e);
                 return Ok(());
             }
         };
@@ -321,7 +364,7 @@ impl Ctx<'_> {
                         // A directory that cannot be opened (not a bound): what
                         // lies below it is unknown.
                         if matches!(why, Why::Failed(_)) {
-                            self.unlisted(path, why);
+                            self.unlisted(path, "open", why);
                         } else {
                             self.unread(path, why);
                         }
@@ -354,7 +397,7 @@ impl Ctx<'_> {
                         // would not open hides that directory's contents; any
                         // other unresolved link says nothing about one.
                         if std::mem::take(&mut self.dir_open_failed) {
-                            self.unlisted(path, why);
+                            self.alias_open_failed(path, depth, why);
                         } else {
                             self.unread(path, why);
                         }
@@ -411,12 +454,18 @@ impl Ctx<'_> {
         }
         let id = id_of(fd);
         #[cfg(test)]
-        let id = id.filter(|_| {
-            !matches!(&self.fault, Some(Fault::Identity(named)) if path.file_name() == Some(named.as_os_str()))
-        });
-        let Some(id) = id else {
-            self.unlisted(path.to_path_buf(), LOST);
-            return Ok(());
+        let id = if matches!(&self.fault, Some(Fault::Identity(named)) if path.file_name() == Some(named.as_os_str()))
+        {
+            Err(rustix::io::Errno::ACCESS)
+        } else {
+            id
+        };
+        let id = match id {
+            Ok(id) => id,
+            Err(e) => {
+                self.unlisted(path.to_path_buf(), "identity check", failed(e));
+                return Ok(());
+            }
         };
         // Ancestry, not every directory seen: two in-root paths to one subtree
         // are both walked (and both charged to the budgets); only a directory
