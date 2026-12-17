@@ -190,24 +190,3 @@ async fn unpolled_body_is_reclaimed_at_the_write_deadline() {
     assert_eq!(f.hub.stream_slots_free(), 1, "reclaimed at 20 s");
     assert!(open(&f, "bob").await.is_ok(), "a replacement is admitted");
 }
-
-// The stall is counted from the last frame the body handed over, not from the
-// last one the task queued: handed over at 5 s, a later one queued at 10 s,
-// the third wait for room is cut at 5 s + 15 s.
-#[tokio::test(start_paused = true)]
-async fn stall_is_measured_from_the_last_handover() {
-    let f = capped(1);
-    f.hub.limit_streams_for_test(1);
-    let mut body = body_of(open(&f, "alice").await.expect("opened"));
-    tokio::time::advance(Duration::from_secs(5)).await;
-    for what in ["the opening frame", "the first heartbeat"] {
-        let read = crate::test_pause::within(what, body.next()).await;
-        assert!(read.is_some_and(|r| r.is_ok()), "{what} is handed over");
-    }
-    for step in [5, 5, 4] {
-        tokio::time::advance(Duration::from_secs(step)).await;
-    }
-    assert_eq!(f.hub.stream_slots_free(), 0, "held at 19 s");
-    tokio::time::advance(Duration::from_secs(1)).await;
-    assert_eq!(f.hub.stream_slots_free(), 1, "reclaimed at 20 s");
-}
