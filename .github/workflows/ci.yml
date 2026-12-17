@@ -1352,7 +1352,9 @@ jobs:
   # when it fails, so it ends red, never skipped (scripts/ci/check_shared_lib.py).
   linux-lib-build:
     name: Linux lib test binary (part ${{ matrix.part }})
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    # A draft pull request that is not a same-repository `train/` head defers the Linux test family (linux-gateway-bin and
+    # test-shards share this text); the consumers skip because a producer skipped, `Tests` fails with a message.
+    if: &linux-producer-guard ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && !(github.event_name == 'pull_request' && github.event.pull_request.draft == true && !(startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -1404,7 +1406,7 @@ jobs:
     name: Linux lib test binary
     needs: [linux-lib-build]
     # The same guard is written out on windows-lib-shards: the two are separate texts now, so a change here leaves Windows alone.
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && needs.linux-lib-build.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -1527,7 +1529,7 @@ jobs:
   # step-limit rule keeps, stays under the job's 30.
   linux-gateway-bin:
     name: Linux gateway binary for the sandbox rows
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: *linux-producer-guard
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -1559,7 +1561,7 @@ jobs:
 
   test-shards:
     name: Linux shard ${{ matrix.shard }}
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: *linux-producer-guard
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -1733,7 +1735,7 @@ jobs:
   test-shards-lib:
     name: Linux shard ${{ matrix.shard }}
     needs: [linux-lib-build, linux-gateway-bin]
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && needs.linux-lib-build.result != 'skipped' && needs.linux-gateway-bin.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -2038,7 +2040,7 @@ jobs:
   gws-dry-run:
     name: gws dry-run conformance
     needs: [scope, linux-lib-build]
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && needs.linux-lib-build.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -2084,7 +2086,7 @@ jobs:
   linux-keychain:
     name: Linux keychain against gnome-keyring
     needs: [scope, linux-lib-build]
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && needs.linux-lib-build.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
