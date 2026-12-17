@@ -166,8 +166,8 @@ async fn a_bounded_root_is_not_reloaded_on_every_stale_tick() {
     let backend = backend_over(dir.path()).await;
     let (event_tx, event_rx) = mpsc::channel(100);
     let (_shutdown_tx, shutdown_rx) = broadcast::channel(1);
-    // limit-under-test (absorbed-by: OBSERVE_WINDOW): the 3.6 s window holds thirty stale ticks, so a stall cannot flip the count
     let tuning = ReloadTuning {
+        // limit-under-test (absorbed-by: OBSERVE_WINDOW): the 3.6 s window holds thirty stale ticks, so a stall cannot flip the count
         stale_check: Some(Duration::from_millis(100)),
         debounce: Duration::from_millis(20),
         ..ReloadTuning::default()
@@ -193,8 +193,8 @@ async fn a_real_edit_in_a_bounded_root_reloads_at_once() {
     let backend = backend_over(dir.path()).await;
     let (event_tx, event_rx) = mpsc::channel(100);
     let (_shutdown_tx, shutdown_rx) = broadcast::channel(1);
-    // limit-under-test (absorbed-by: HANG_BOUND): the waits on the reloads are bounded by it, the tick only sets the pace
     let tuning = ReloadTuning {
+        // limit-under-test (absorbed-by: HANG_BOUND): the waits on the reloads are bounded by it, the tick only sets the pace
         stale_check: Some(Duration::from_millis(100)),
         debounce: Duration::from_millis(20),
         ..ReloadTuning::default()
