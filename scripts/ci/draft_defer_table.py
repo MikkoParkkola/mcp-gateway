@@ -91,3 +91,11 @@ DEFER_STEP = {
 }
 # Its verdict step: check_needs.py over exactly these ids, the needs' JSON as input, nothing that can swallow a failure.
 ROLLUP_EXPECTS = "test-shards test-shards-lib linux-lib-build linux-lib-union"
+ROLLUP_NAME = "Tests"
+# The verdict step, whole: no `if`, no continue-on-error, and `run` is the real call.
+VERDICT_STEP = {
+    "name": "Every Linux shard succeeded",
+    "env": {"NEEDS": "${{ toJSON(needs) }}", "ROLLUP_EXPECTS": ROLLUP_EXPECTS},
+    "run": ("# shellcheck disable=SC2086 # ROLLUP_EXPECTS is a space-separated id list on purpose\n"
+            "python3 scripts/ci/check_needs.py $ROLLUP_EXPECTS\n"),
+}

@@ -94,11 +94,12 @@ def rollup_errors(jobs: dict) -> list[str]:
     verdicts = [s for s in steps[1:] if "check_needs.py" in str(s.get("run", ""))]
     if len(verdicts) != 1:
         return errors + [f"{T.ROLLUP}: expected one check_needs.py step after the deferral step, found {len(verdicts)}"]
-    env = verdicts[0].get("env") or {}
-    if str(env.get("ROLLUP_EXPECTS", "")) != T.ROLLUP_EXPECTS or env.get("NEEDS") != "${{ toJSON(needs) }}":
-        errors.append(f"{T.ROLLUP}: the verdict step's ROLLUP_EXPECTS/NEEDS differ from the pin")
-    if "continue-on-error" in verdicts[0] or "||" in str(verdicts[0].get("run", "")):
-        errors.append(f"{T.ROLLUP}: the verdict step can swallow a failure")
+    if verdicts[0] != T.VERDICT_STEP:
+        errors.append(f"{T.ROLLUP}: the verdict step is {verdicts[0]!r}, expected exactly {T.VERDICT_STEP!r}")
+    if jobs[T.ROLLUP].get("name") != T.ROLLUP_NAME:
+        errors.append(f"{T.ROLLUP}: its name is {jobs[T.ROLLUP].get('name')!r}, expected {T.ROLLUP_NAME!r} (main requires it)")
+    errors += [f"{name}: a job-level continue-on-error would turn a failure green" for name in sorted(T.EXPECT)
+               if "continue-on-error" in jobs[name]]
     held = needs_for(jobs[T.ROLLUP], context("draft lane"), "draft lane")
     held["needs"] = {n: {"result": "skipped", "outputs": {}} for n in held["needs"]}
     if not runs(jobs[T.ROLLUP], held) or T.ROLLUP_EXPECTS.split()[0] not in held["needs"]:
@@ -194,6 +195,10 @@ def mutants() -> dict:
         "the deferral step swallows its failure": lambda j: j["test"]["steps"][0].update({"continue-on-error": True}),
         "the deferral step comes second": lambda j: j["test"]["steps"].insert(0, {"uses": "actions/checkout@x"}),
         "a new job has no home": lambda j: j.update({"brand-new": {"runs-on": "ubuntu-24.04"}}),
+        "the verdict step only echoes": lambda j: j["test"]["steps"][-1].update({"run": "echo check_needs.py"}),
+        "the verdict step is conditional": lambda j: j["test"]["steps"][-1].update({"if": "needs.test-shards.result == 'success'"}),
+        "Tests swallows a failure": lambda j: j["test"].update({"continue-on-error": True}),
+        "Tests loses its name": lambda j: j["test"].pop("name"),
     }
 
 
