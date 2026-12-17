@@ -370,7 +370,7 @@ fn a_name_with_an_unpaired_surrogate_is_escaped_in_the_detail() {
 fn a_directory_whose_metadata_lookup_fails_is_unlisted() {
     let dir = TempDir::new().unwrap();
     write(dir.path(), "sub/x.yaml");
-    let fault = super::sys::Fault::Stat("sub".into());
+    let fault = super::sys::Fault::Stat(vec!["sub".into()]);
 
     let walked = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
 
@@ -386,7 +386,7 @@ fn a_file_whose_metadata_lookup_fails_is_not_unlisted() {
     let dir = TempDir::new().unwrap();
     write(dir.path(), "top.yaml");
     std::fs::write(dir.path().join("note.txt"), "x").unwrap();
-    let fault = super::sys::Fault::Stat("note.txt".into());
+    let fault = super::sys::Fault::Stat(vec!["note.txt".into()]);
 
     let walked = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
 
@@ -426,7 +426,7 @@ fn a_metadata_failed_directory_past_the_directory_budget_is_a_bound() {
         files: 100,
         ..tight()
     };
-    let fault = super::sys::Fault::Stat("b".into());
+    let fault = super::sys::Fault::Stat(vec!["b".into()]);
 
     let walked = super::walk_with_fault(dir.path(), &bounds, fault).unwrap();
 

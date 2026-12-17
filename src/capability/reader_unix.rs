@@ -143,8 +143,8 @@ pub(crate) enum Fault {
     OpenDir(std::ffi::OsString),
     /// The identity check of a directory entered under this file name fails.
     Identity(std::ffi::OsString),
-    /// The metadata lookup of the entry with this file name fails.
-    Stat(std::ffi::OsString),
+    /// The metadata lookup of an entry with any of these file names fails.
+    Stat(Vec<std::ffi::OsString>),
 }
 
 /// [`walk`] with `fault` injected.
@@ -347,7 +347,8 @@ impl Ctx<'_> {
         let wanted = capability_name(&os.to_string_lossy());
         let stat = rustix::fs::statat(dir, os, AtFlags::SYMLINK_NOFOLLOW);
         #[cfg(test)]
-        let stat = if matches!(&self.fault, Some(Fault::Stat(named)) if named == os) {
+        let stat = if matches!(&self.fault, Some(Fault::Stat(named)) if named.iter().any(|n| n == os))
+        {
             Err(rustix::io::Errno::ACCESS)
         } else {
             stat
