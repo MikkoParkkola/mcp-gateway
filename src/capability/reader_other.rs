@@ -58,7 +58,7 @@ pub(super) fn read_located(
         let name = name
             .to_str()
             .ok_or(Why::Failed(std::io::ErrorKind::InvalidData))?;
-        dir = ctx.open_dir(&dir, name)?;
+        dir = ctx.open_dir(&dir, name).map_err(|(_, why)| why)?;
     }
     let std::path::Component::Normal(name) = last else {
         return Err(Why::OutsideRoot);
