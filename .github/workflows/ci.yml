@@ -3,7 +3,7 @@ name: CI
 on:
   # The release line too (MIK-8163, merge skew): two PRs that each pass can
   # merge into a failure, so every check also runs on the merged tip. The jobs
-  # in scripts/ci/test_docs_only_gating.py POST_MERGE_SKIPPED skip that push.
+  # in scripts/ci/gating_ctx.py POST_MERGE_SKIPPED skip that push.
   push:
     branches: [main, docs/ranking-1-release-line]
     tags: ["v*"]
@@ -273,7 +273,10 @@ jobs:
       - name: Validate docs-only gating (classifier and job routing)
         run: |
           bash scripts/ci/changed-scope.sh --self-test
-          python3 scripts/ci/test_docs_only_gating.py
+          status=0
+          python3 scripts/ci/test_docs_only_gating.py || status=1
+          python3 scripts/ci/test_gating_routes.py || status=1
+          exit "$status"
       - name: Validate that heavy jobs run on a release-line PR only for a merge train
         run: |
           python3 scripts/ci/test_heavy_train_gating.py
@@ -2203,7 +2206,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # A dispatch-only rehearsal: it never runs on a push to the release line
-          # or main, the runs allowed to save (test_docs_only_gating.py), so it does not save.
+          # or main, the runs allowed to save (test_gating_routes.py), so it does not save.
           save-if: false
       - name: Install cargo-auditable
         run: cargo install cargo-auditable --locked --version 0.7.6
