@@ -110,9 +110,11 @@ pub(super) async fn resolve_decision(
     RoutePath(id): RoutePath<String>,
     body: Bytes,
 ) -> Response {
-    // The permission first: a caller without it learns nothing and writes
-    // nothing, whatever the body says. The row names the action; the role
-    // the request's pinned generation maps must allow it.
+    // The permission first: a caller holding neither the grant action (the
+    // route's row) nor the approval action learns nothing and writes nothing,
+    // whatever the body says. A caller holding either is admitted, and the
+    // kind of the open decision then decides which one it needs.
+    // The role the request's pinned generation maps must allow it.
     let (actor, action) = match admitted_actor(&generation, &guard) {
         Ok(admitted) => admitted,
         Err(refused) => return *refused,
@@ -135,8 +137,9 @@ pub(super) struct Held {
 }
 
 /// [`resolve_decision`] for an actor whose permissions are known. A caller
-/// holding neither learns nothing; one holding only one gets, for an id of the
-/// other kind, the answer an id that does not exist gets.
+/// holding neither is refused before anything is read. One holding either is
+/// admitted, and the open decision's kind then decides which permission it
+/// needs; the route's row (the grant action) is no longer the whole rule.
 pub(super) async fn resolve_held(
     state: &Arc<AppState>,
     actor: &crate::control_plane::ControlPlaneActor,
@@ -171,21 +174,32 @@ pub(super) async fn resolve_held(
     // mutex, so a second resolve of an id sees what the first one did.
     let _resolving = decisions.resolving().await;
     let looked = decisions.request(id);
-    // A decision of a kind the caller may not resolve is answered as one
-    // that is not there.
-    let hidden = match &looked {
+    // Each kind of open decision needs its own permission: a capability
+    // approval, an access request the grant action. The list shows every item
+    // to anyone with admin standing, so this does not hide that an item
+    // exists; it only keeps a caller from acting on a kind it may not
+    // resolve. Other kinds, and ids with nothing open, are answered as
+    // before to any admitted caller.
+    let refused = match &looked {
         Ok(Some(Lookup::Capability(_))) => !held.approve,
-        Ok(Some(Lookup::Access(_) | Lookup::Other)) | Ok(None) => !held.grant,
-        Err(_) => false,
+        Ok(Some(Lookup::Access(_))) => !held.grant,
+        Ok(Some(Lookup::Other) | None) | Err(_) => false,
     };
-    if hidden {
-        return not_found();
+    if refused {
+        return resolve_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "this caller may not resolve this kind of decision",
+        );
     }
     let open = match looked {
         Err(sources) => return unavailable(&sources),
         // Gone: resolved here before (a retry gets what was recorded), or
         // never open.
         Ok(None) => return answer_gone(decisions, id, &request),
+        // A kind this route cannot resolve (an adopt, a client file): any
+        // admitted caller gets this, as a grant holder did before capability
+        // kinds existed.
         Ok(Some(Lookup::Other)) => {
             return resolve_error(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -288,6 +302,9 @@ fn resolve_capability(item: &Value, request: &ResolveRequest) -> Response {
             "a capability is approved or left as it is; a deny is not taken here",
         );
     }
+    // `ttl_seconds: null` and `permanent: false` are the fields' absent
+    // values and pass: telling "sent as false" from "not sent" would need a
+    // second representation of the body, for no benefit to a caller.
     if request.ttl_seconds.is_some() || request.permanent {
         return resolve_error(
             StatusCode::UNPROCESSABLE_ENTITY,

@@ -280,8 +280,8 @@ fn first_of(body: &Value, kind: &str) -> Value {
 }
 
 /// T17, through the handler's core: a capability is resolved under the
-/// approval permission alone, and a caller without it gets, for a capability
-/// id, the answer an absent id gets; one holding neither permission gets 403.
+/// approval permission alone, a caller without it is refused with 403, and
+/// one holding neither permission gets 403 for every id.
 #[tokio::test]
 async fn each_decision_kind_needs_its_own_permission() {
     let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
@@ -298,14 +298,16 @@ async fn each_decision_kind_needs_its_own_permission() {
         "an approve-only caller reaches the capability answer: {reply}"
     );
     let absent = "0".repeat(64);
-    let (live, live_reply) = bench
+    // The list shows every item to any admin, so resolve does not hide that a
+    // capability exists: a grant-only caller is refused with 403 on it, and
+    // gets the ordinary 404 on an id with nothing open.
+    let (live, _) = bench
         .resolve_as(held(true, false), &id, &accept(&item))
         .await;
-    let (gone, gone_reply) = bench
+    let (gone, _) = bench
         .resolve_as(held(true, false), &absent, &accept(&item))
         .await;
-    assert_eq!((live, &live_reply), (StatusCode::NOT_FOUND, &gone_reply));
-    assert_eq!(gone, StatusCode::NOT_FOUND);
+    assert_eq!((live, gone), (StatusCode::FORBIDDEN, StatusCode::NOT_FOUND));
     for target in [id.as_str(), absent.as_str()] {
         let (status, _) = bench
             .resolve_as(held(false, false), target, &accept(&item))
@@ -334,19 +336,36 @@ async fn a_capability_accept_with_grant_terms_is_refused() {
     }
 }
 
-/// An edited approved file's item carries a scope digest, so an accept
-/// reaches the same answer as any other capability item.
+/// An edited approved file's item is a capability item: it carries a scope
+/// digest, an approve-only caller reaches the capability answer on it, a
+/// grant-only caller is refused with 403, and a wrong digest is a conflict.
 #[tokio::test]
-async fn a_changed_capability_accept_reaches_the_capability_answer() {
+async fn a_changed_capability_is_resolved_as_a_capability() {
     let bench = Bench::start(&[], &[]).await;
     std::fs::write(bench.file("a.yaml"), cap("approved", "poisoned")).expect("edit");
     bench.backend.detect_rug_pulls().await;
     let body = bench.listed(CHANGED).await;
     let id = id_of(&body, CHANGED);
-    let (status, reply) = bench.resolve(&id, accept(&first_of(&body, CHANGED))).await;
+    let item = first_of(&body, CHANGED);
+    assert!(item["scope_digest"].as_str().is_some_and(|d| d.len() == 64));
+    let held = |grant, approve| Held { grant, approve };
+    let (status, reply) = bench
+        .resolve_as(held(false, true), &id, &accept(&item))
+        .await;
     assert_eq!(
         (status, reply["error"].clone()),
         (StatusCode::UNPROCESSABLE_ENTITY, json!("not_available_yet")),
+        "{reply}"
+    );
+    let (status, _) = bench
+        .resolve_as(held(true, false), &id, &accept(&item))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let stale = json!({"action": "accept", "reason": "r", "scope_digest": "1".repeat(64)});
+    let (status, reply) = bench.resolve_as(held(false, true), &id, &stale).await;
+    assert_eq!(
+        (status, reply["error"].clone()),
+        (StatusCode::CONFLICT, json!("scope_changed")),
         "{reply}"
     );
 }
