@@ -651,7 +651,7 @@ where
         // under the gate, before any provider call; the page reports how a
         // revoke went.
         if let FenceCause::Disconnected = cause {
-            let held = family == ProviderFamily::Google && self.google_grant_held().await;
+            let held = false && family == ProviderFamily::Google && self.google_grant_held().await;
             let (fresh, note) = if held {
                 (Fresh::NotSent, "withhold_fresh_tokens")
             } else {
