@@ -109,6 +109,41 @@ fn recorded(meta: &MetaMcp) -> Vec<String> {
         .collect()
 }
 
+/// A capability file nested 18 directories deep under `root`: the reader's
+/// depth bound (16) stops the walk short of it, so the scan of `root` is
+/// partial though every directory it opened was readable.
+fn nested_past_the_depth_bound(root: &std::path::Path) {
+    let mut deepest = root.to_path_buf();
+    for level in 0..18 {
+        deepest.push(format!("d{level}"));
+    }
+    std::fs::create_dir_all(&deepest).expect("VOID: nested directories");
+    std::fs::write(deepest.join("x.yaml"), "name: x\n").expect("VOID: the capability");
+}
+
+/// An HTTP startup whose root hits a walk bound leaves the catalogue partial,
+/// as a reload of the same root does, once the scan completes.
+/// Mutant: the loader's partial flag dropped at startup: the catalogue reads
+/// complete.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_http_startup_scan_that_hits_a_bound_leaves_the_catalogue_partial() {
+    let root = tempfile::tempdir().expect("VOID: a temp dir");
+    nested_past_the_depth_bound(root.path());
+    let started = Box::pin(http_startup(&[root.path()], |_| {})).await;
+    let backend = started
+        .meta
+        .get_capabilities()
+        .expect("VOID: the capability backend is installed");
+    eventually("the startup scan completes", || {
+        backend.initial_scan_complete()
+    })
+    .await;
+    assert!(
+        !backend.initial_scan_loaded_every_directory(),
+        "a root cut short by the depth bound must mark the catalogue partial"
+    );
+}
+
 /// V9 (T12) through the real startup: a listed file edited while the gateway
 /// was down, with no pin line, is recorded by the startup scan before the
 /// scan is marked complete, and is not served. Dropping the startup scan
