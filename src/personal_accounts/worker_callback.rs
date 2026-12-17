@@ -723,7 +723,7 @@ where
     /// hold is monotonic, so sign-ins never read a wall clock. Returns the
     /// monotonic time by which the revoke sequence must be over, or `Err` when
     /// the hold could not be written (the caller then sends nothing).
-    pub(super) async fn hold_before_revoke(
+    pub(in crate::personal_accounts) async fn hold_before_revoke(
         &self,
         provider: &Provider<H, C, S>,
     ) -> Result<tokio::time::Instant, ()> {
