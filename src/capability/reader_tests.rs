@@ -412,6 +412,59 @@ fn a_link_alias_past_the_depth_limit_is_a_bound_not_a_failure() {
     assert_eq!(walked.coverage.bounds, [Bound::Depth]);
 }
 
+/// A directory the walk would never have entered is not unlisted, whatever
+/// bound keeps it out: with the directory-open budget spent, a directory whose
+/// metadata lookup fails is a bound hit, and the rest of the root still loads.
+#[cfg(unix)]
+#[test]
+fn a_metadata_failed_directory_past_the_directory_budget_is_a_bound() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "a/x.yaml");
+    std::fs::create_dir(dir.path().join("b")).unwrap();
+    let bounds = Bounds {
+        dirs: 1,
+        files: 100,
+        ..tight()
+    };
+    let fault = super::sys::Fault::Stat("b".into());
+
+    let walked = super::walk_with_fault(dir.path(), &bounds, fault).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0, "never to be entered");
+    assert_eq!(walked.coverage.bounds, [Bound::Dirs]);
+    assert_eq!(walked.files.len(), 1, "a/x.yaml still loads");
+}
+
+/// A link alias the walk would never have entered (past the depth limit) does
+/// not take a directory-open slot: the in-depth subtree read after it still
+/// loads. The alias resolves from the root, so its path components cost slots;
+/// its terminal directory does not.
+#[cfg(unix)]
+#[test]
+fn a_depth_excluded_alias_does_not_take_a_directory_slot() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), ".store/y.yaml");
+    write(dir.path(), "z/x.yaml");
+    std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+    std::os::unix::fs::symlink("../../.store", dir.path().join("a/b/alias")).unwrap();
+    let bounds = Bounds {
+        dirs: 5,
+        files: 100,
+        ..tight()
+    };
+
+    let walked = walk(dir.path(), &bounds).unwrap();
+
+    assert_eq!(walked.coverage.bounds, [Bound::Depth]);
+    assert!(
+        walked
+            .files
+            .iter()
+            .any(|file| file.path.ends_with("z/x.yaml")),
+        "the later in-depth subtree loads"
+    );
+}
+
 /// The first failure names its operation as well as its error kind.
 #[cfg(unix)]
 #[test]
@@ -546,6 +599,27 @@ fn a_directory_named_with_an_unpaired_surrogate_past_the_depth_limit_is_a_bound(
 
     assert_eq!(walked.coverage.unlisted, 0);
     assert_eq!(walked.coverage.bounds, [Bound::Depth]);
+}
+
+/// With the directory-open budget spent, a directory named with an unpaired
+/// surrogate is a bound hit, not unlisted, and the rest of the root loads.
+#[cfg(windows)]
+#[test]
+fn a_directory_named_with_an_unpaired_surrogate_past_the_directory_budget_is_a_bound() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "a/x.yaml");
+    std::fs::create_dir(dir.path().join(unpaired("b"))).unwrap();
+    let bounds = Bounds {
+        dirs: 1,
+        files: 100,
+        ..tight()
+    };
+
+    let walked = walk(dir.path(), &bounds).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0);
+    assert_eq!(walked.coverage.bounds, [Bound::Dirs]);
+    assert_eq!(walked.files.len(), 1);
 }
 
 /// A hidden directory is never walked, whatever its name: a dot-prefixed one
