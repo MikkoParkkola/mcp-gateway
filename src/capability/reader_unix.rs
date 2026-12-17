@@ -120,6 +120,10 @@ struct Ctx<'a> {
     /// a directory (its own `lstat` says so) that then failed to open: the one
     /// case of a failed link resolution known to hide a directory's contents.
     dir_open_failed: bool,
+    /// The depth of the directory holding the link [`Self::entry`] is
+    /// following, so [`Self::resolve`] can apply [`Self::admit`] to the link's
+    /// terminal directory before it opens it. `None` for a single-file read.
+    link_depth: Option<usize>,
     /// Called after each resolution step with its number, from 1.
     #[cfg(test)]
     hook: Option<&'a dyn Fn(usize)>,
@@ -197,6 +201,7 @@ impl<'a> Ctx<'a> {
             staged: 0,
             trail: Vec::new(),
             dir_open_failed: false,
+            link_depth: None,
             #[cfg(test)]
             hook: None,
             #[cfg(test)]
@@ -221,10 +226,28 @@ impl<'a> Ctx<'a> {
         self.unread(path, why);
     }
 
+    /// Whether the walk would enter a directory found in a directory at
+    /// `depth`: within the depth limit, with a directory-open slot left. When
+    /// not, the bound it would have hit is recorded and returned. Every path
+    /// that is about to count a directory as unlisted, or to open one the walk
+    /// might not enter, asks this first: a directory the walk would never have
+    /// entered is not unlisted.
+    fn admit(&mut self, depth: usize) -> Result<(), Bound> {
+        let bound = if depth + 1 > self.bounds.depth {
+            Bound::Depth
+        } else if self.dirs >= self.bounds.dirs {
+            Bound::Dirs
+        } else {
+            return Ok(());
+        };
+        self.skipped(bound, 1);
+        Err(bound)
+    }
+
     /// A metadata lookup failed. The listing's own type still says whether it
-    /// was a directory the walk would have entered: that is unlisted, or a
-    /// depth bound hit past the limit. Any other entry is only reported when
-    /// it names a capability.
+    /// was a directory the walk would have entered: that is unlisted, unless
+    /// [`Self::admit`] refuses it. Any other entry is only reported when it
+    /// names a capability.
     fn stat_failed(
         &mut self,
         path: PathBuf,
@@ -234,24 +257,11 @@ impl<'a> Ctx<'a> {
         e: rustix::io::Errno,
     ) {
         if listed == FileType::Directory {
-            if depth + 1 > self.bounds.depth {
-                self.skipped(Bound::Depth, 1);
-            } else {
+            if self.admit(depth).is_ok() {
                 self.unlisted(path, "metadata lookup", failed(e));
             }
         } else if wanted {
             self.unread(path, failed(e));
-        }
-    }
-
-    /// A link whose target directory would not open. A directory the walk would
-    /// never have entered, past the depth limit, is a bound hit, not unlisted.
-    fn alias_open_failed(&mut self, path: PathBuf, depth: usize, why: Why) {
-        if depth + 1 > self.bounds.depth {
-            self.skipped(Bound::Depth, 1);
-            self.unread(path, why);
-        } else {
-            self.unlisted(path, "open", why);
         }
     }
 }
@@ -377,9 +387,11 @@ impl Ctx<'_> {
             }
             FileType::Symlink => {
                 self.dir_open_failed = false;
+                self.link_depth = Some(depth);
                 let followed = rustix::fs::readlinkat(dir, os, Vec::new())
                     .map_err(failed)
                     .and_then(|target| self.follow(real, target.as_bytes(), path_hops));
+                self.link_depth = None;
                 match followed {
                     Ok((Resolved::Dir { fd, real: below }, hops)) => {
                         self.enter(&fd, &path, &below, depth, hops, ancestry)
@@ -397,7 +409,7 @@ impl Ctx<'_> {
                         // would not open hides that directory's contents; any
                         // other unresolved link says nothing about one.
                         if std::mem::take(&mut self.dir_open_failed) {
-                            self.alias_open_failed(path, depth, why);
+                            self.unlisted(path, "open", why);
                         } else {
                             self.unread(path, why);
                         }
@@ -618,6 +630,15 @@ impl Ctx<'_> {
                     real.clear();
                 }
                 FileType::Directory => {
+                    // The link's terminal directory is entered only if the walk
+                    // would enter it: the depth limit and the directory budget
+                    // are checked before a slot is charged or an open tried.
+                    if last
+                        && let Some(depth) = self.link_depth
+                        && let Err(bound) = self.admit(depth)
+                    {
+                        return Err(Why::Bounded(bound));
+                    }
                     let fd = match self.open_dir(cur, os) {
                         Ok(fd) => fd,
                         Err(why) => {

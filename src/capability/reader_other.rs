@@ -171,8 +171,9 @@ impl Ctx<'_> {
     /// An entry whose name is not valid UTF-16 (an unpaired surrogate) cannot
     /// name a capability file. A hidden one is never walked, whatever its name.
     /// One the walk would have traversed as a directory is never opened, so
-    /// what is below it is unknown: unlisted, or a depth bound hit past the
-    /// limit. A reparse point is not traversed (as for a valid name), and any
+    /// what is below it is unknown: unlisted, unless [`Self::admit`] refuses
+    /// it (a depth or directory-budget bound hit). A reparse point is not
+    /// traversed (as for a valid name), and any
     /// other entry is only reported unread.
     fn invalid_name(
         &mut self,
@@ -190,11 +191,26 @@ impl Ctx<'_> {
             && attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0;
         if !traversed {
             self.unread(path, why);
-        } else if depth + 1 > self.bounds.depth {
-            self.skipped(Bound::Depth, 1);
-        } else {
+        } else if self.admit(depth).is_ok() {
             self.unlisted(path, "name", why);
         }
+    }
+
+    /// Whether the walk would enter a directory found in a directory at
+    /// `depth`: within the depth limit, with a directory-open slot left. When
+    /// not, the bound it would have hit is recorded and returned. A path about
+    /// to count a directory as unlisted asks this first: a directory the walk
+    /// would never have entered is not unlisted.
+    fn admit(&mut self, depth: usize) -> Result<(), Bound> {
+        let bound = if depth + 1 > self.bounds.depth {
+            Bound::Depth
+        } else if self.dirs >= self.bounds.dirs {
+            Bound::Dirs
+        } else {
+            return Ok(());
+        };
+        self.skipped(bound, 1);
+        Err(bound)
     }
 
     fn visit(&mut self, dir: &File, lexical: &Path, depth: usize) -> Result<(), Stop> {
@@ -245,11 +261,11 @@ impl Ctx<'_> {
         }
         let child = match self.open_dir(dir, name) {
             Ok(child) => child,
-            Err(why) => {
+            Err((operation, why)) => {
                 // A directory that cannot be opened (not a bound): what lies
                 // below it is unknown.
                 if matches!(why, Why::Failed(_)) {
-                    self.unlisted(path, "open", why);
+                    self.unlisted(path, operation, why);
                 } else {
                     self.unread(path, why);
                 }
@@ -262,16 +278,18 @@ impl Ctx<'_> {
     /// Open a subdirectory, charged to the directory budget before the open,
     /// and judged again on the handle: a junction swapped in after the
     /// listing is refused, never walked.
-    fn open_dir(&mut self, dir: &File, name: &str) -> Result<File, Why> {
+    fn open_dir(&mut self, dir: &File, name: &str) -> Result<File, (&'static str, Why)> {
         self.dirs += 1;
         if self.dirs > self.bounds.dirs {
             self.skipped(Bound::Dirs, 1);
-            return Err(Why::Bounded(Bound::Dirs));
+            return Err(("open", Why::Bounded(Bound::Dirs)));
         }
-        let child = open_in(dir, name, Relative::ListDir).map_err(|e| failed(&e))?;
-        let meta = child.metadata().map_err(|e| failed(&e))?;
+        let child = open_in(dir, name, Relative::ListDir).map_err(|e| ("open", failed(&e)))?;
+        let meta = child
+            .metadata()
+            .map_err(|e| ("metadata lookup", failed(&e)))?;
         if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(Why::OutsideRoot);
+            return Err(("open", Why::OutsideRoot));
         }
         Ok(child)
     }
