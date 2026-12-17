@@ -147,7 +147,7 @@ fn invalidate_during_held_refresh_discards_stale_provider_success() {
         assert_eq!(alice_calls.load(Ordering::SeqCst), 1);
 
         refuse_scaffold(
-            service.invalidate(&alice()),
+            service.invalidate(&alice(), crate::personal_accounts::ProviderFamily::Other),
             "invalidate while refresh held",
         )
         .expect("invalidate while provider refresh held");

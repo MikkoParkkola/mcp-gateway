@@ -14,7 +14,9 @@ use super::provider::{Clock, PersonalOAuthRefresh, ProviderHttp, SecretSource};
 use super::provider::{ProviderRevocation, TokenTypeHint};
 use super::service::{AccountServiceError, CredentialReleaseObserver};
 use super::worker::{CustodyError, CustodyHandle};
-use super::{AccountError, AccountKey, GrantRecord, PersonalAccountStore};
+use super::{
+    AccountError, AccountKey, Authority, GrantRecord, PersonalAccountStore, ProviderFamily,
+};
 use crate::wiped_bytes::WipedBytes;
 
 /// Every provider token a revoked grant still held, refresh first. Each is
@@ -22,12 +24,23 @@ use crate::wiped_bytes::WipedBytes;
 /// a `String`, so its bytes are UTF-8 by construction.
 pub(crate) struct RevocationMaterial {
     tokens: Vec<(WipedBytes, TokenTypeHint)>,
+    sending: Sending,
+}
+
+/// Whether the provider is to be asked at all. `Withhold`: the tokens were
+/// removed here and wiped, and another connection still depends on the
+/// provider's grant, so the provider must not be told to end it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Sending {
+    Send,
+    Withhold,
 }
 
 impl std::fmt::Debug for RevocationMaterial {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RevocationMaterial")
             .field("tokens", &self.tokens.len())
+            .field("sending", &self.sending)
             .finish()
     }
 }
@@ -49,7 +62,26 @@ impl RevocationMaterial {
                 TokenTypeHint::AccessToken,
             ));
         }
-        (!tokens.is_empty()).then_some(Self { tokens })
+        (!tokens.is_empty()).then_some(Self {
+            tokens,
+            sending: Sending::Send,
+        })
+    }
+
+    /// The same disconnect with the provider left out: `held` is wiped now and
+    /// only the fact that the provider was not asked remains.
+    fn withheld(held: Option<Self>) -> Self {
+        drop(held);
+        Self {
+            tokens: Vec::new(),
+            sending: Sending::Withhold,
+        }
+    }
+
+    /// Whether the provider was left out of this disconnect, for assertions only.
+    #[cfg(test)]
+    pub(crate) fn withheld_for_test(&self) -> bool {
+        self.sending == Sending::Withhold
     }
 
     /// Tokens and hints in send order, for assertions only.
@@ -77,6 +109,9 @@ pub(crate) enum ProviderOutcome {
     Failed,
     Unsupported,
     NotApplicable,
+    /// The tokens are gone here and the provider was deliberately not asked,
+    /// because another entry may depend on the provider's grant.
+    NotSent,
 }
 
 impl ProviderOutcome {
@@ -86,6 +121,7 @@ impl ProviderOutcome {
             Self::Failed => "failed",
             Self::Unsupported => "unsupported",
             Self::NotApplicable => "not_applicable",
+            Self::NotSent => "not_sent",
         }
     }
 }
@@ -93,11 +129,17 @@ impl ProviderOutcome {
 impl PersonalAccountStore {
     /// Tombstone the account and return the provider tokens it still held.
     ///
-    /// ONE authority acquisition covers the read and the tombstone. `Revoked`
-    /// and `Absent` yield `None` and stay idempotent no-ops.
+    /// ONE authority acquisition covers the read, the decision and the
+    /// tombstone. `Revoked` and `Absent` yield `None` and stay idempotent
+    /// no-ops. When `family` is Google and any OTHER entry still holds Google
+    /// token material, the tokens are wiped and the returned material says the
+    /// provider is not to be asked, because Google may end that other
+    /// connection's grant too (a conservative store-wide check; the entries
+    /// are not known to share one upstream grant).
     pub(crate) fn revoke_capturing(
         &self,
         account: &AccountKey,
+        family: ProviderFamily,
     ) -> Result<Option<RevocationMaterial>, AccountError> {
         let digest = account.digest()?;
         let mut authority = self.lock_authority();
@@ -108,8 +150,38 @@ impl PersonalAccountStore {
         let retained = authority.as_ref().and_then(|current| {
             super::storage::retained_record(&self.config, current, &digest, account)
         });
+        let withhold = family == ProviderFamily::Google
+            && authority.as_ref().is_some_and(|current| {
+                let own = current.entries.get(&digest);
+                own.is_some_and(|entry| entry.state.holds_tokens()) && held_beside(current, &digest)
+            });
         super::storage::commit::revoke(&self.config, &mut authority, account)?;
-        Ok(retained.and_then(RevocationMaterial::take_from))
+        let material = retained.and_then(RevocationMaterial::take_from);
+        Ok(if withhold {
+            Some(RevocationMaterial::withheld(material))
+        } else {
+            material
+        })
+    }
+}
+
+/// Whether any entry other than `digest` holds token material that may belong
+/// to the same Google grant. An entry that does not say it is not Google's
+/// counts: it can only hold a revoke back.
+fn held_beside(authority: &Authority, digest: &str) -> bool {
+    authority.entries.iter().any(|(other, entry)| {
+        other != digest && entry.state.holds_tokens() && entry.family != Some(ProviderFamily::Other)
+    })
+}
+
+impl PersonalAccountStore {
+    /// Whether any entry at all holds Google token material: the question a
+    /// callback asks before it revokes fresh tokens that were never stored, so
+    /// no entry of its own is left out of the count.
+    pub(crate) fn google_grant_held(&self) -> Result<bool, AccountError> {
+        let authority = self.lock_authority();
+        let current = authority.as_ref().ok_or(AccountError::StorageUnavailable)?;
+        Ok(held_beside(current, ""))
     }
 }
 
@@ -121,6 +193,7 @@ pub(crate) trait AccountRevocation: Send + Sync {
     async fn invalidate(
         &self,
         account: &AccountKey,
+        family: ProviderFamily,
     ) -> Result<Option<RevocationMaterial>, CustodyError>;
 
     /// One RFC 7009 request per token, refresh first. `Confirmed` only if
@@ -148,7 +221,11 @@ pub(crate) trait AccountRevocation: Send + Sync {
     /// held back. At Google one revoke ends the user's whole grant, so a disconnect holds this from the tombstone to its
     /// last provider call; a callback saved meanwhile would be ended with it.
     /// `None` from an implementor that runs no callbacks.
-    async fn turn(&self, _account: &AccountKey) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+    async fn turn(
+        &self,
+        _account: &AccountKey,
+        _family: ProviderFamily,
+    ) -> Option<tokio::sync::OwnedMutexGuard<()>> {
         None
     }
 }
@@ -164,12 +241,17 @@ where
     async fn invalidate(
         &self,
         account: &AccountKey,
+        family: ProviderFamily,
     ) -> Result<Option<RevocationMaterial>, CustodyError> {
-        CustodyHandle::invalidate(self, account).await
+        CustodyHandle::invalidate(self, account, family).await
     }
 
-    async fn turn(&self, account: &AccountKey) -> Option<tokio::sync::OwnedMutexGuard<()>> {
-        Some(self.callback_turn(account).await)
+    async fn turn(
+        &self,
+        account: &AccountKey,
+        family: ProviderFamily,
+    ) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        Some(self.callback_turn(account, family).await)
     }
 
     async fn connected(
@@ -196,6 +278,9 @@ where
         let Some(material) = material else {
             return ProviderOutcome::NotApplicable;
         };
+        if material.sending == Sending::Withhold {
+            return ProviderOutcome::NotSent;
+        }
         let Ok(provider) = self.provider() else {
             return ProviderOutcome::Failed;
         };

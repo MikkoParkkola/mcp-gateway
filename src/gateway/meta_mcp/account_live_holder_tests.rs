@@ -206,7 +206,7 @@ async fn a_live_refresh_and_a_warm_cached_credential_cannot_survive_revoke_and_r
     // Revoke, then re-consent under a NEW generation that matches G1's version
     // in every other field.
     handle
-        .invalidate(&alice)
+        .invalidate(&alice, crate::personal_accounts::ProviderFamily::Other)
         .await
         .expect("revoke through real custody");
     let version = GrantVersion {

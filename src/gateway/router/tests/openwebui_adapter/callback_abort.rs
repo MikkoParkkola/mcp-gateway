@@ -120,7 +120,7 @@ async fn fenced_by_a_disconnect(gw: &Gateway) -> Flow {
 }
 
 /// The `reason` of every `account_grant_fenced` audit row, in order.
-fn fenced_audit(gw: &Gateway) -> Vec<String> {
+pub(super) fn fenced_audit(gw: &Gateway) -> Vec<String> {
     // The row's own fields may sit at the top or inside the envelope.
     fn reason(value: &Value) -> Option<&str> {
         let object = value.as_object()?;

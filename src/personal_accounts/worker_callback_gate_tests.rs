@@ -1,0 +1,110 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The bounded wait for the Google gate, on a paused clock: a callback that
+//! queues past its journey's deadline is turned away, one that gets its turn in
+//! time is not, and a journey with no deadline waits as long as it must.
+
+use std::time::Duration;
+
+use super::{Gate, ProviderFamily, bounded, gate_verdict};
+
+/// A gate's guard held by the test, so the next caller queues.
+async fn held_gate(serial: &super::CallbackSerial) -> tokio::sync::OwnedMutexGuard<()> {
+    serial.turn("a", "o", "work", ProviderFamily::Google).await
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_that_queues_past_its_deadline_is_turned_away() {
+    // GIVEN: another Google account holds the shared gate
+    let serial = super::CallbackSerial::default();
+    let _held = held_gate(&serial).await;
+    // WHEN: a second owner waits for it with a 600 s window
+    let queued = serial.turn("b", "p", "home", ProviderFamily::Google);
+    let outcome = bounded(queued, Some(Duration::from_secs(600))).await;
+    // THEN: the window ended first; nothing was granted
+    assert!(outcome.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_that_runs_out_ends_the_journey_as_expired() {
+    // GIVEN: the shared gate is held and the journey has 600 s left
+    let serial = super::CallbackSerial::default();
+    let _held = held_gate(&serial).await;
+    let queued = serial.turn("b", "p", "home", ProviderFamily::Google);
+    // WHEN: the wait runs out (the paused clock jumps), and the clock reads 700
+    let waited = bounded(queued, Some(Duration::from_secs(600))).await;
+    // THEN: the gate's verdict is expiry, whatever the reading says
+    assert!(matches!(
+        gate_verdict(waited, Some(700), Some(700)),
+        Gate::Expired
+    ));
+}
+
+#[test]
+fn a_turn_that_comes_in_time_proceeds() {
+    assert!(matches!(
+        gate_verdict(Some(()), Some(100), Some(700)),
+        Gate::Proceed(())
+    ));
+    assert!(matches!(
+        gate_verdict(Some(()), Some(100), None),
+        Gate::Proceed(())
+    ));
+}
+
+#[test]
+fn a_turn_that_comes_at_or_after_the_deadline_is_expired() {
+    for now in [700, 701] {
+        assert!(matches!(
+            gate_verdict(Some(()), Some(now), Some(700)),
+            Gate::Expired
+        ));
+    }
+}
+
+#[test]
+fn a_turn_with_no_clock_reading_cannot_be_judged() {
+    assert!(matches!(
+        gate_verdict(Some(()), None, Some(700)),
+        Gate::ClockLost
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_whose_turn_comes_in_time_is_granted_it() {
+    // GIVEN: the gate is free
+    let serial = super::CallbackSerial::default();
+    // WHEN
+    let queued = serial.turn("b", "p", "home", ProviderFamily::Google);
+    let outcome = bounded(queued, Some(Duration::from_secs(600))).await;
+    // THEN
+    assert!(outcome.is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_without_a_deadline_waits_for_its_turn() {
+    // GIVEN: the gate is held and released after a long while
+    let serial = super::CallbackSerial::default();
+    let held = held_gate(&serial).await;
+    let release = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(10_000)).await;
+        drop(held);
+    });
+    // WHEN
+    let outcome = bounded(serial.turn("b", "p", "home", ProviderFamily::Google), None).await;
+    // THEN
+    assert!(outcome.is_some());
+    release.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn accounts_of_another_provider_do_not_share_the_google_gate() {
+    // GIVEN: the Google gate is held
+    let serial = super::CallbackSerial::default();
+    let _held = held_gate(&serial).await;
+    // WHEN: a non-Google account asks for its own gate
+    let queued = serial.turn("b", "p", "home", ProviderFamily::Other);
+    let outcome = bounded(queued, Some(Duration::from_secs(1))).await;
+    // THEN: it is not queued behind Google's
+    assert!(outcome.is_some());
+}

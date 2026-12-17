@@ -191,7 +191,10 @@ fn a_revoke_after_the_mint_refuses_the_credential_at_the_durable_recheck() {
             .await
             .expect("control: the live grant rechecks");
 
-        handle.invalidate(&account).await.expect("durable revoke");
+        handle
+            .invalidate(&account, crate::personal_accounts::ProviderFamily::Other)
+            .await
+            .expect("durable revoke");
 
         let refused = registry
             .revalidate(&minted, CallerProof::Verified(&alice))

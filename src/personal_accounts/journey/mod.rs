@@ -43,7 +43,7 @@ mod persist;
 mod sweep;
 
 pub(crate) use callback::Admitted;
-pub(crate) use grant::JourneyCommit;
+pub(crate) use grant::{JourneyCommit, JourneyGrant};
 pub(crate) use persist::JourneysSlot;
 #[cfg(test)]
 use persist::read_journeys;

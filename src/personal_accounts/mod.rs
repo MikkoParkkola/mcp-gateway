@@ -221,6 +221,35 @@ struct AuthorityEntry {
     /// pre-A11 binary, whose copy of this struct denies undeclared fields.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     forced_revision: Option<u64>,
+    /// Which provider family the committing descriptor belonged to. Absent for
+    /// an entry written before this field existed and for one written by a
+    /// caller that did not know: such an entry counts as Google, so it can
+    /// only hold a revoke back, never cause one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    family: Option<ProviderFamily>,
+}
+
+/// Whether a provider's revoke reaches beyond the one token (Google: the
+/// grant is the user's, for the whole Cloud project) or stays with it
+/// (everything else). Decided from the descriptor's issuer by
+/// [`ProviderFamily::of_issuer`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ProviderFamily {
+    Google,
+    Other,
+}
+
+impl ProviderFamily {
+    /// The family of grants issued under `issuer`, by the one Google test
+    /// ([`config::is_google_issuer`]).
+    pub(crate) fn of_issuer(issuer: &str) -> Self {
+        if config::is_google_issuer(issuer) {
+            Self::Google
+        } else {
+            Self::Other
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -229,6 +258,23 @@ enum GrantState {
     Connected,
     Revoked,
     ReconnectRequired,
+}
+
+impl GrantState {
+    /// Whether an entry in this state still names a token record that may be
+    /// live at the provider: a connected grant, and one waiting for a
+    /// reconnect (it keeps its record). Exhaustive on purpose: a new state must
+    /// be classified here, once, for every reader.
+    #[allow(
+        clippy::match_like_matches_macro,
+        reason = "exhaustive on purpose: a new state must be classified here, which matches! would hide"
+    )]
+    fn holds_tokens(&self) -> bool {
+        match self {
+            Self::Connected | Self::ReconnectRequired => true,
+            Self::Revoked => false,
+        }
+    }
 }
 
 /// What the authority mutex guards. The two halves poison independently
@@ -357,7 +403,26 @@ impl PersonalAccountStore {
         let mut authority = self.lock_authority();
         #[cfg(test)]
         store_probe::entered(store_probe::StoreOp::CommitGrant, &self.config.store_dir);
-        storage::commit::commit_grant(&self.config, &mut authority, account, record, None)
+        storage::commit::commit_grant(&self.config, &mut authority, account, record, None, None)
+    }
+
+    /// [`Self::commit_grant`] as a descriptor of `family` commits it.
+    #[cfg(test)]
+    pub(crate) fn commit_grant_as(
+        &self,
+        account: &AccountKey,
+        record: &GrantRecord,
+        family: ProviderFamily,
+    ) -> Result<(), AccountError> {
+        let mut authority = self.lock_authority();
+        storage::commit::commit_grant(
+            &self.config,
+            &mut authority,
+            account,
+            record,
+            None,
+            Some(family),
+        )
     }
 
     /// Replace tokens only if the expected version still holds.
@@ -378,7 +443,8 @@ impl PersonalAccountStore {
     /// the material dropped, kept for the store-level suites.
     #[cfg(test)]
     pub(crate) fn revoke(&self, account: &AccountKey) -> Result<(), AccountError> {
-        self.revoke_capturing(account).map(drop)
+        self.revoke_capturing(account, ProviderFamily::Other)
+            .map(drop)
     }
 
     /// Fence the grant a provider rejected, and only while it is still the
