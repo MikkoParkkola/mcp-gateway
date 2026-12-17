@@ -15,11 +15,11 @@ use std::hash::{Hash, Hasher};
 
 use super::Fingerprint;
 
-/// Most stale ticks between two retries of an unchanged incomplete result.
-const MAX_GAP: u64 = 32;
+/// The gap doubles per consecutive incomplete reload up to `2^MAX_STEP` stale
+/// ticks (32).
+const MAX_STEP: u32 = 5;
 
 /// What the last incomplete reload was made from, and when to try again.
-#[allow(dead_code)]
 struct Entry {
     /// Hash of the stale-check result the incomplete reload started from.
     sig: u64,
@@ -44,23 +44,32 @@ impl Backoff {
         hasher.finish()
     }
 
-    /// Whether a retry may start at stale tick `tick`.
+    /// Whether a retry may start at stale tick `tick`: nothing is held, or its
+    /// retry tick has come. It stays due until a reload runs.
     pub(super) fn due(&self, tick: u64) -> bool {
-        let _ = tick;
-        true
+        self.entry.as_ref().is_none_or(|held| tick >= held.retry_at)
     }
 
     /// Whether `sig` is the result already held in backoff.
     pub(super) fn holds(&self, sig: u64) -> bool {
-        let _ = sig;
-        false
+        self.entry.as_ref().is_some_and(|held| held.sig == sig)
     }
 
     /// A reload from result `sig` finished incomplete at stale tick `tick`.
-    /// `true` when this enters a new state and should be warned about once.
+    /// `true` when this enters a new state and should be warned about once: a
+    /// different result from the held one restarts at a gap of one tick.
     pub(super) fn incomplete(&mut self, tick: u64, sig: u64) -> bool {
-        let _ = (tick, sig);
-        true
+        let streak = match &self.entry {
+            Some(held) if held.sig == sig => held.streak.saturating_add(1),
+            _ => 1,
+        };
+        let gap = 1_u64 << (streak - 1).min(MAX_STEP);
+        self.entry = Some(Entry {
+            sig,
+            streak,
+            retry_at: tick.saturating_add(gap),
+        });
+        streak == 1
     }
 
     /// A reload finished complete. `true` when a state was held.

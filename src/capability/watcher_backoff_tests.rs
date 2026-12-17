@@ -6,7 +6,7 @@
 
 use tracing::Level;
 
-use super::backoff::Backoff;
+use super::super::backoff::Backoff;
 use super::*;
 
 /// Stale-check results the rows tell apart: the walk gave up, or a
