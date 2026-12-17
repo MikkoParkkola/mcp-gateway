@@ -129,7 +129,7 @@ fn nested_past_the_depth_bound(root: &std::path::Path) {
 async fn an_http_startup_scan_that_hits_a_bound_leaves_the_catalogue_partial() {
     let root = tempfile::tempdir().expect("VOID: a temp dir");
     nested_past_the_depth_bound(root.path());
-    let started = http_startup(&[root.path()], |_| {}).await;
+    let started = Box::pin(http_startup(&[root.path()], |_| {})).await;
     let backend = started
         .meta
         .get_capabilities()
