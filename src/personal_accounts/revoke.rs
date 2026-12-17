@@ -43,6 +43,7 @@ impl std::fmt::Debug for RevocationMaterial {
         f.debug_struct("RevocationMaterial")
             .field("tokens", &self.tokens.len())
             .field("sending", &self.sending)
+            .field("family", &self.family)
             .finish()
     }
 }

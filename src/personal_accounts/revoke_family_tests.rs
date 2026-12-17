@@ -201,6 +201,27 @@ fn a_non_google_revoke_ignores_every_other_entry() {
 }
 
 #[test]
+fn the_debug_output_of_revoke_material_hides_tokens_and_names_the_family() {
+    // GIVEN: material holding both tokens of a Google grant
+    let (_root, _settings, store) = empty_store(16);
+    let record = grant();
+    store.commit_grant(&account("alice"), &record).unwrap();
+    let material = store
+        .revoke_capturing(&account("alice"), ProviderFamily::Google)
+        .unwrap()
+        .expect("tokens held");
+    // WHEN
+    let shown = format!("{material:?}");
+    // THEN: no token value appears, and the family does
+    assert!(!shown.contains(&record.access_token), "{shown}");
+    assert!(
+        !shown.contains(record.refresh_token.as_deref().unwrap()),
+        "{shown}"
+    );
+    assert!(shown.contains("Google"), "{shown}");
+}
+
+#[test]
 fn a_stored_hold_survives_a_reopen() {
     // GIVEN: a hold written
     let (_root, settings, store) = empty_store(16);
