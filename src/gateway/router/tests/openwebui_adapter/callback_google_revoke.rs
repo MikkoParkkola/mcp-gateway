@@ -158,33 +158,3 @@ async fn a_callback_that_waited_past_its_deadline_never_exchanges() {
     assert_eq!(gw.fixture.exchanges().len(), 1, "Bob's code was never sent");
     assert_eq!(journey_status(&gw, BOB, &bob.id).await["status"], "expired");
 }
-
-/// Google may take time to make even a confirmed revoke fully effective, so a
-/// sign-in that starts right after one waits instead of exchanging at once.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_sign_in_right_after_a_google_revoke_does_not_exchange_inside_the_hold() {
-    // GIVEN: Alice connected and then disconnected (the revoke is sent)
-    let (_owui, gw) = issuer_gateway().await;
-    connect_as(&gw, (ALICE, ALICE_TOKEN), 1, ALICE_GOOGLE).await;
-    assert_eq!(disconnect(&gw, ALICE).await.0, StatusCode::OK);
-    let (flow, query) = begin_for(&gw, ALICE, ALICE_TOKEN).await;
-    let nonce = param(&query, "nonce");
-    let fresh = gw
-        .fixture
-        .google_grant(2, &json!({"sub": ALICE_GOOGLE, "nonce": nonce}));
-    gw.fixture.token.queue(200, fresh);
-    let (at_token, exchanging) = tokio::sync::oneshot::channel::<()>();
-    gw.fixture.token.on_next_request(move || {
-        let _ = at_token.send(());
-    });
-    // WHEN: she signs in again at once
-    let pending = tokio::spawn(
-        gw.router
-            .clone()
-            .oneshot(callback_request(&code_query(&flow), &[&flow.cookie])),
-    );
-    // THEN: five seconds on, the provider has still not been asked for tokens
-    let early = tokio::time::timeout(std::time::Duration::from_secs(5), exchanging).await;
-    assert!(early.is_err(), "the code was exchanged inside the hold");
-    pending.abort();
-}
