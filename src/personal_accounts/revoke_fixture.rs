@@ -493,6 +493,11 @@ impl RevokeFixture {
         self.custody.set_hold_window(window);
     }
 
+    /// Shortens the cutoff of a Google revoke's provider calls (cut-off rows).
+    pub(crate) fn set_hold_cap(&self, cap: std::time::Duration) {
+        self.custody.set_hold_cap(cap);
+    }
+
     pub(crate) fn received(&self) -> Vec<(String, String)> {
         self.received.lock().unwrap().clone()
     }

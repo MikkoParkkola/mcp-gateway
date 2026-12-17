@@ -204,6 +204,58 @@ async fn a_sign_in_inside_the_hold_exchanges_only_after_its_end() {
     assert!(again >= inside);
 }
 
+/// A Google sign-in for Alice that her own disconnect has fenced, with no
+/// hold wait (the window is nothing) and the clock moved on so a second hold is
+/// a real write. Returns its flow, with the fresh grant queued at `/token`.
+async fn fenced_flow(gw: &Gateway) -> Flow {
+    gw.fixture.set_hold_window(std::time::Duration::ZERO);
+    connect_as(gw, (ALICE, ALICE_TOKEN), 1, ALICE_GOOGLE).await;
+    let (flow, query) = begin_for(gw, ALICE, ALICE_TOKEN).await;
+    assert_eq!(disconnect(gw, ALICE).await.0, StatusCode::OK);
+    gw.fixture.advance(2);
+    let nonce = param(&query, "nonce");
+    let fresh = gw
+        .fixture
+        .google_grant(3, &json!({"sub": ALICE_GOOGLE, "nonce": nonce}));
+    gw.fixture.token.queue(200, fresh);
+    flow
+}
+
+/// The fenced sign-in's cleanup cannot write its hold: its fresh tokens are not
+/// sent to Google, and the page says the revoke failed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_hold_write_sends_a_fenced_sign_ins_tokens_nowhere() {
+    // GIVEN: a fenced sign-in, and the next store commit failing
+    let (_owui, gw) = issuer_gateway().await;
+    let flow = fenced_flow(&gw).await;
+    let sent = gw.fixture.received().len();
+    gw.fixture.fail_next_commit();
+    // WHEN
+    let (_, _, page) = complete(&gw, &flow).await;
+    // THEN
+    assert!(page.contains("provider_revoke_failed"), "{page}");
+    assert_eq!(gw.fixture.received().len(), sent, "nothing more was sent");
+}
+
+/// A fenced sign-in's revoke call still running at the cutoff is ended there:
+/// the page says the revoke failed, and the hold stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fenced_sign_in_cuts_a_call_still_running_at_the_cutoff() {
+    // GIVEN: a fenced sign-in, a short cutoff, and its revoke call parked
+    let (_owui, gw) = issuer_gateway().await;
+    let flow = fenced_flow(&gw).await;
+    // limit-under-test (fires-only): the row asserts only that the cutoff fires
+    gw.fixture
+        .set_hold_cap(std::time::Duration::from_millis(300));
+    let parked = gw.fixture.hold_revoke();
+    // WHEN
+    let (_, _, page) = complete(&gw, &flow).await;
+    parked.release.notify_one();
+    // THEN
+    assert!(page.contains("provider_revoke_failed"), "{page}");
+    assert!(gw.fixture.google_hold().await.is_some());
+}
+
 /// A Google sign-in held in its exchange keeps the gate: a disconnect that
 /// starts meanwhile reaches neither the store nor the provider until the
 /// sign-in has saved, and only then revokes what it saved and sets the hold.

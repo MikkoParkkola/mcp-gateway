@@ -131,13 +131,16 @@ impl ProviderOutcome {
     }
 }
 
-/// Runs one provider revoke call, cut off at `cutoff` when there is one. A cut
-/// call has an unknown outcome and is reported `Failed`.
+/// Runs one provider revoke call, ended at `cutoff` when there is one. The
+/// call is not started at all once the cutoff has passed, and one still running
+/// at it is dropped: the gateway stops waiting and reports `Failed` (outcome
+/// unknown; the provider may still process it, and the hold stays in force).
 pub(in crate::personal_accounts) async fn within_cutoff(
     cutoff: Option<tokio::time::Instant>,
     call: impl std::future::Future<Output = ProviderRevocation>,
 ) -> ProviderRevocation {
     match cutoff {
+        Some(cutoff) if tokio::time::Instant::now() >= cutoff => ProviderRevocation::Failed,
         Some(cutoff) => tokio::time::timeout_at(cutoff, call)
             .await
             .unwrap_or(ProviderRevocation::Failed),

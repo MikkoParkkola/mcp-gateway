@@ -508,7 +508,9 @@ pub(in crate::personal_accounts) fn hold_google(
         .ok_or(AccountError::StorageUnavailable)?;
     next.google_hold_until = Some(until);
     let encoded = seal_authority(config, &next).map_err(|e| refusal_as_fault(&e))?;
-    write_manifest(config, slot, &encoded, next).map_err(|e| refusal_as_fault(&e))
+    // Through the checkpoint, like a grant commit, so a test can fail this write
+    // alone (`fail_next_commit`) and see that nothing is sent after it.
+    commit_checkpoint(config, slot, &encoded, next).map_err(|e| refusal_as_fault(&e))
 }
 
 pub(in crate::personal_accounts) fn commit_grant(

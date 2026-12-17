@@ -9,5 +9,8 @@ src/personal_accounts/worker_callback_gate.rs	hold_until	1	critical	d	CallbackSe
 src/personal_accounts/worker_callback_gate.rs	seed_hold	1	critical	d	CallbackSerial::seed_hold	Rebuilds the monotonic hold from the stored one at startup and is the only reader of the stored time
 src/personal_accounts/worker_callback_gate.rs	slot	1	critical	d	CallbackSerial::slot	Takes the hold's lock and recovers it if poisoned so the hold is never lost
 src/personal_accounts/worker_callback_gate.rs	window	1	critical	d	CallbackSerial::window	The hold length a revoke sets: the fixed window, which only a test may shorten
-src/personal_accounts/revoke.rs	within_cutoff	1	critical	d	within_cutoff	Cuts a Google revoke call off at the sequence cutoff and reports it Failed, so no request outlives the settling time reserved for the next sign-in
+src/personal_accounts/revoke.rs	within_cutoff	1	critical	d	within_cutoff	Ends the gateway's wait for a Google revoke call at the cutoff and reports Failed (outcome unknown): the provider may still process the request, and the hold stays in force; a call is not started past the cutoff
 src/personal_accounts/worker_callback_gate.rs	seed_full_hold	1	critical	d	CallbackSerial::seed_full_hold	Holds one whole window at startup when the stored hold cannot be read, so a doubt only delays a sign-in
+src/personal_accounts/worker_callback_gate.rs	plan_hold	1	critical	d	plan_hold	Derives the stored hold (rounded up), the live hold and the revoke cutoff from one time sample, so a slow write cannot leave the stored hold behind the live one
+src/personal_accounts/worker_callback_gate.rs	budget_left	1	critical	d	budget_left	Says whether any revoke budget remains after the hold write; none left means nothing is sent
+src/personal_accounts/worker_callback_gate.rs	cap	1	critical	d	CallbackSerial::cap	The longest the revoke calls may run after a hold begins: the fixed cap, which only a test may shorten

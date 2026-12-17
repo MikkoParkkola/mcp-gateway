@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use super::gate::{HOLD_WINDOW, rebuilt_hold};
+use super::gate::{HOLD_WINDOW, REVOKE_SEQUENCE_CAP, budget_left, plan_hold, rebuilt_hold};
 use super::{Gate, ProviderFamily, bounded, gate_verdict};
 
 /// A gate's guard held by the test, so the next caller queues.
@@ -171,4 +171,30 @@ async fn a_revoke_call_still_running_at_the_cutoff_is_cut_off_as_failed() {
     // AND: with no cutoff the answer passes through
     let kept = within_cutoff(None, async { ProviderRevocation::Confirmed }).await;
     assert!(matches!(kept, ProviderRevocation::Confirmed));
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_sample_gives_the_stored_hold_the_live_hold_and_the_cutoff() {
+    // GIVEN: one sample, monotonic start and wall clock 1000
+    let start = tokio::time::Instant::now();
+    // WHEN
+    let plan = plan_hold(1_000, start, HOLD_WINDOW, REVOKE_SEQUENCE_CAP);
+    // THEN: all three come from it; the stored time is rounded UP a second
+    assert_eq!(plan.stored_until, 1_000 + HOLD_WINDOW.as_secs() + 1);
+    assert_eq!(plan.live_until, start + HOLD_WINDOW);
+    assert_eq!(plan.cutoff, start + REVOKE_SEQUENCE_CAP);
+    // AND: the cutoff is well inside the hold, so the allowance remains
+    assert!(plan.cutoff + Duration::from_secs(30) <= plan.live_until);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_write_that_spends_the_budget_leaves_nothing_to_send_in() {
+    // GIVEN: a plan from a sample taken before a slow write
+    let start = tokio::time::Instant::now();
+    let plan = plan_hold(1_000, start, HOLD_WINDOW, REVOKE_SEQUENCE_CAP);
+    // THEN: a write that ended inside the cutoff leaves budget, one that ended
+    // at or past it leaves none
+    assert!(budget_left(plan.cutoff, start + Duration::from_secs(19)));
+    assert!(!budget_left(plan.cutoff, start + REVOKE_SEQUENCE_CAP));
+    assert!(!budget_left(plan.cutoff, start + Duration::from_secs(25)));
 }

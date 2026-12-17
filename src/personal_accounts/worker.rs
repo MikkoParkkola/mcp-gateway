@@ -392,6 +392,12 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
         self.callbacks.set_window(window);
     }
 
+    /// Test seam: shortens the cutoff of a Google revoke's provider calls.
+    #[cfg(test)]
+    pub(crate) fn set_hold_cap(&self, cap: std::time::Duration) {
+        self.callbacks.set_cap(cap);
+    }
+
     /// Test seam: signalled each time a consent callback queues behind
     /// another one for the same account.
     #[cfg(test)]

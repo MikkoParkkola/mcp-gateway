@@ -50,6 +50,32 @@ impl CallbackSerial {
         *held = Some(window);
     }
 
+    /// The longest the revoke calls may run once a hold has begun.
+    #[cfg(not(test))]
+    #[allow(clippy::unused_self)] // only a test may shorten it
+    pub(super) fn cap(&self) -> Duration {
+        REVOKE_SEQUENCE_CAP
+    }
+
+    /// Tests may shorten the cap so a cut-off row need not wait 20 s.
+    #[cfg(test)]
+    pub(super) fn cap(&self) -> Duration {
+        let set = *self
+            .cap
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        set.unwrap_or(REVOKE_SEQUENCE_CAP)
+    }
+
+    #[cfg(test)]
+    pub(in super::super) fn set_cap(&self, cap: Duration) {
+        let mut held = self
+            .cap
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *held = Some(cap);
+    }
+
     /// The hold, if one was ever set; it may be over already.
     pub(super) fn hold_until(&self) -> Option<Mono> {
         *self.slot()
@@ -90,6 +116,33 @@ pub(super) const HOLD_WINDOW: Duration =
 pub(super) fn rebuilt_hold(stored: Option<u64>, now: u64) -> Option<Duration> {
     let secs = stored?.saturating_sub(now);
     (secs > 0).then(|| Duration::from_secs(secs).min(HOLD_WINDOW))
+}
+
+/// Everything one hold derives from its single time sample.
+pub(super) struct HoldPlan {
+    /// Unix seconds stored before the revoke, rounded UP so a whole-second
+    /// reading can never end it before the live hold.
+    pub(super) stored_until: u64,
+    /// Monotonic end of the live hold, which sign-ins read.
+    pub(super) live_until: Mono,
+    /// Monotonic time the revoke calls must be over by. With the real
+    /// constants this is 30 s before the hold ends; a test may shorten either.
+    pub(super) cutoff: Mono,
+}
+
+/// One plan from one sample: `start` is taken before `wall`, so the live hold
+/// and the cutoff never begin later than the stored hold.
+pub(super) fn plan_hold(wall: u64, start: Mono, window: Duration, cap: Duration) -> HoldPlan {
+    HoldPlan {
+        stored_until: wall.saturating_add(window.as_secs()).saturating_add(1),
+        live_until: start + window,
+        cutoff: start + cap,
+    }
+}
+
+/// Whether any of the revoke budget is left at `now`.
+pub(super) fn budget_left(cutoff: Mono, now: Mono) -> bool {
+    now < cutoff
 }
 
 /// Polls `fut` for up to `limit` (forever when `None`); `None` back = timed out.

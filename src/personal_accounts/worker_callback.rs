@@ -103,7 +103,7 @@ fn google_gate_key() -> CallbackAccount {
 
 #[path = "worker_callback_gate.rs"]
 mod gate;
-use gate::{Gate, REVOKE_SEQUENCE_CAP, bounded, gate_verdict};
+use gate::{Gate, bounded, budget_left, gate_verdict, plan_hold};
 
 #[cfg(tp5)]
 #[cfg(test)]
@@ -138,6 +138,9 @@ pub(super) struct CallbackSerial {
     /// Test seam: a shorter hold than the real window, for ordering rows.
     #[cfg(test)]
     window: std::sync::Mutex<Option<std::time::Duration>>,
+    /// Test seam: a shorter revoke cutoff than the real cap, for cut-off rows.
+    #[cfg(test)]
+    cap: std::sync::Mutex<Option<std::time::Duration>>,
 }
 
 impl CallbackSerial {
@@ -722,35 +725,33 @@ where
     }
 
     /// Hold every Google code exchange back for a window, durably and in
-    /// memory, BEFORE a Google revoke is sent. The stored wall-clock time is
-    /// written first, so a crash after the send cannot lose it; the in-memory
-    /// hold is monotonic, so sign-ins never read a wall clock. Returns the
-    /// monotonic time by which the revoke sequence must be over, or `Err` when
-    /// the hold could not be written (the caller then sends nothing).
+    /// memory, BEFORE a Google revoke is sent. Returns the monotonic time the
+    /// revoke calls must be over by, or `Err` when the hold could not be
+    /// written or the write spent the budget (the caller then sends nothing).
     pub(in crate::personal_accounts) async fn hold_before_revoke(
         &self,
         provider: &Provider<H, C, S>,
     ) -> Result<tokio::time::Instant, ()> {
-        // One sample, before the write, times all three: the stored hold, the
-        // live hold and the cutoff. A slow write can then only shorten the
-        // time left to send, never leave the stored hold behind the live one.
-        let wall = provider.now_unix().map_err(|_| ())?;
+        // One sample, taken before the write (monotonic first, then the wall
+        // clock), gives the stored hold, the live hold and the cutoff, so a slow
+        // write can only shorten the time left to send, never leave the stored
+        // hold behind the live one.
         let start = tokio::time::Instant::now();
-        let window = self.callbacks.window();
-        let until = wall.saturating_add(window.as_secs());
+        let wall = provider.now_unix().map_err(|_| ())?;
+        let plan = plan_hold(wall, start, self.callbacks.window(), self.callbacks.cap());
+        let until = plan.stored_until;
         let written = self
             .journey_op(move |store| store.hold_google(until).map_err(JourneyError::Storage))
             .await;
         if !matches!(written, Ok(Ok(()))) {
             return Err(());
         }
-        self.callbacks.extend_hold(start + window);
-        let cutoff = start + REVOKE_SEQUENCE_CAP;
+        self.callbacks.extend_hold(plan.live_until);
         // A write that used up the sequence budget leaves nothing to send in.
-        if tokio::time::Instant::now() >= cutoff {
+        if !budget_left(plan.cutoff, tokio::time::Instant::now()) {
             return Err(());
         }
-        Ok(cutoff)
+        Ok(plan.cutoff)
     }
 
     /// The single path out when the exchange worked but nothing gets saved

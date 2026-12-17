@@ -47,3 +47,44 @@ async fn a_withheld_google_revoke_writes_no_exchange_hold() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(gw.fixture.google_hold().await, None);
 }
+
+/// The hold cannot be written: nothing is sent to Google, the disconnect says
+/// so, and no hold exists.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_hold_write_sends_a_google_disconnect_nothing() {
+    // GIVEN: Alice is the only Google holder and the next store commit fails
+    let seeds = [(gkey("alice"), grant("alice"), Seed::Connected)];
+    let gw = google_gateway(GOOGLE_ISSUER, &seeds).await;
+    gw.fixture.fail_next_commit();
+    // WHEN
+    let (status, body) = delete(&gw, Some("alice"), ACCOUNT).await;
+    // THEN: the account is gone, the provider was never asked
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["provider_revocation"], "failed", "{body}");
+    assert!(
+        gw.fixture.received().is_empty(),
+        "{:?}",
+        gw.fixture.received()
+    );
+    assert_eq!(gw.fixture.google_hold().await, None);
+}
+
+/// A provider call still running at the cutoff is ended there: the disconnect
+/// reads `failed` (outcome unknown), and the hold stays in force.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_google_disconnect_cuts_a_call_still_running_at_the_cutoff() {
+    // GIVEN: the cutoff is shortened, and the first `/revoke` is parked
+    let seeds = [(gkey("alice"), grant("alice"), Seed::Connected)];
+    let gw = google_gateway(GOOGLE_ISSUER, &seeds).await;
+    // limit-under-test (fires-only): the row asserts only that the cutoff fires
+    gw.fixture
+        .set_hold_cap(std::time::Duration::from_millis(300));
+    let parked = gw.fixture.hold_revoke();
+    // WHEN: she disconnects and the parked call outlives the cutoff
+    let (status, body) = delete(&gw, Some("alice"), ACCOUNT).await;
+    parked.release.notify_one();
+    // THEN: the answer is unknown (`failed`), and the hold was written first
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["provider_revocation"], "failed", "{body}");
+    assert!(gw.fixture.google_hold().await.is_some());
+}
