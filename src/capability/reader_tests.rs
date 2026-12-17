@@ -435,6 +435,53 @@ fn a_metadata_failed_directory_past_the_directory_budget_is_a_bound() {
     assert_eq!(walked.files.len(), 1, "a/x.yaml still loads");
 }
 
+/// A directory the walk would enter takes its slot even when its metadata
+/// lookup fails, so with one slot the first failing directory is unlisted and
+/// the second is a bound hit, exactly as for two readable directories.
+#[cfg(unix)]
+#[test]
+fn two_metadata_failed_directories_share_one_slot() {
+    let dir = TempDir::new().unwrap();
+    std::fs::create_dir(dir.path().join("a")).unwrap();
+    std::fs::create_dir(dir.path().join("b")).unwrap();
+    let bounds = Bounds {
+        dirs: 1,
+        files: 100,
+        ..tight()
+    };
+    let fault = super::sys::Fault::Stat(vec!["a".into(), "b".into()]);
+
+    let walked = super::walk_with_fault(dir.path(), &bounds, fault).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 1, "only the first took a slot");
+    assert_eq!(walked.coverage.bounds, [Bound::Dirs]);
+}
+
+/// A normal directory and a faulted one at the same position give the same
+/// bounds: the walk's own bound decision does not depend on how the entry
+/// fails.
+#[cfg(unix)]
+#[test]
+fn a_faulted_directory_and_a_normal_one_meet_the_same_bounds() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "a/x.yaml");
+    std::fs::create_dir(dir.path().join("b")).unwrap();
+    let bounds = Bounds {
+        dirs: 1,
+        files: 100,
+        ..tight()
+    };
+    let fault = super::sys::Fault::Stat(vec!["b".into()]);
+
+    let normal = walk(dir.path(), &bounds).unwrap();
+    let faulted = super::walk_with_fault(dir.path(), &bounds, fault).unwrap();
+
+    assert_eq!(normal.coverage.bounds, [Bound::Dirs]);
+    assert_eq!(faulted.coverage.bounds, normal.coverage.bounds);
+    assert_eq!(faulted.coverage.unlisted, 0);
+    assert_eq!(faulted.unread.len(), normal.unread.len());
+}
+
 /// A link alias the walk would never have entered (past the depth limit) does
 /// not take a directory-open slot: the in-depth subtree read after it still
 /// loads. The alias resolves from the root, so its path components cost slots;
