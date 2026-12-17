@@ -558,9 +558,10 @@ class ScriptsAreMeasured(unittest.TestCase):
 class GitBacked(unittest.TestCase):
     """The ratchet against a real base commit: the base tree is where a row's earlier size is measured."""
 
-    def repo(self, base: dict[str, str], head: dict[str, str]) -> tuple[int, str]:
+    def repo(self, base: dict[str, str], head: dict[str, str], links: dict[str, str] | None = None) -> tuple[int, str]:
         """Commit `base`, then `head` on top (a file absent from `head` is removed), and run the gate
-        with `--base` the first commit."""
+        with `--base` the first commit. `links` are symlink entries (path: target text) added to the base
+        commit through git's index, so no OS symlink is needed."""
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
 
@@ -579,6 +580,11 @@ class GitBacked(unittest.TestCase):
                     (root / rel).parent.mkdir(parents=True, exist_ok=True)
                     (root / rel).write_text(text, encoding="utf-8")
                 git("add", "-A")
+                if step == "base":
+                    for rel, target in (links or {}).items():
+                        blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=root, input=target,
+                                              capture_output=True, text=True, check=True).stdout.strip()
+                        git("update-index", "--add", "--cacheinfo", f"120000,{blob},{rel}")
                 git("commit", "-q", "-m", step)
                 if step == "base":
                     first = git("rev-parse", "HEAD")
@@ -644,6 +650,45 @@ class GitBacked(unittest.TestCase):
             status, out = run_main(root, [])
         self.assertEqual(status, 0, out)
 
+    def test_g9_a_new_row_above_the_files_size_at_head_is_refused(self):
+        # The file shrank after the base: a row at the old size would let it grow back unchecked.
+        status, out = self.repo(
+            {"scripts/big.py": body(1000), self.BASELINE_FILE: ""},
+            {"scripts/big.py": body(850), self.BASELINE_FILE: "1000 scripts/big.py\n"})
+        self.assertEqual(status, 1, out)
+        self.assertIn("scripts/big.py", out)
+
+    def test_g10_a_symlink_at_the_base_is_not_a_past_size(self):
+        # A symlink's blob is its target text; a 900-line target must not stand for a 900-line script.
+        status, out = self.repo(
+            {self.BASELINE_FILE: ""},
+            {"scripts/link.py": body(900), self.BASELINE_FILE: "900 scripts/link.py\n"},
+            links={"scripts/link.py": "\n" * 900})
+        self.assertEqual(status, 1, out)
+        self.assertIn("scripts/link.py", out)
+
+    def test_g11_a_diverged_branch_is_measured_at_the_merge_base_not_the_tip(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                                            cwd=root, check=True, capture_output=True)
+            git("init", "-q")
+            (root / "scripts").mkdir()
+            (root / "scripts/big.py").write_text(body(850), encoding="utf-8")
+            (root / self.BASELINE_FILE).write_text("", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-qm", "branch point")
+            git("branch", "-M", "line")
+            git("branch", "feature")
+            (root / "scripts/big.py").write_text(body(700), encoding="utf-8")
+            git("commit", "-qam", "the tip shrinks it")
+            git("checkout", "-q", "feature")
+            (root / self.BASELINE_FILE).write_text("850 scripts/big.py\n", encoding="utf-8")
+            self.assertEqual(run_main(root, ["--base", "line", "--compare", "merge-base"])[0], 0)
+            status, out = run_main(root, ["--base", "line"])
+        self.assertEqual(status, 1, out)
+        self.assertIn("scripts/big.py", out)
+
 
 class CrossKind(unittest.TestCase):
     """One kind's shrink must not pay for another kind's new oversized row."""
@@ -664,6 +709,11 @@ class CrossKind(unittest.TestCase):
     def test_k3_a_move_within_one_kind_still_passes(self):
         self.assertEqual(self.ratchet({"scripts/x.py": 1000}, {"scripts/x.py": 900, "scripts/y.py": 850},
                                       {"scripts/y.py": ["scripts/x.py"]}), [])
+
+    def test_k4_a_donor_that_shrank_too_little_does_not_fund_the_row(self):
+        errors = self.ratchet({"scripts/x.py": 1000}, {"scripts/x.py": 990, "scripts/y.py": 900},
+                              {"scripts/y.py": ["scripts/x.py"]})
+        self.assertTrue(any("total script excess rises" in e for e in errors), errors)
 
 
 class AlreadyOversized(unittest.TestCase):
@@ -701,6 +751,17 @@ class Enumeration(unittest.TestCase):
         tracked = sorted(n for n in listed if n.endswith(".py"))
         self.assertEqual(gate.tracked_scripts(), tracked)
         self.assertGreater(len(tracked), 100)
+
+    def test_e2_a_tracked_name_with_a_carriage_return_is_listed_exactly(self):
+        # Text-mode output would turn the CR into a newline and name another file.
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=root, input="x\n",
+                                  capture_output=True, text=True, check=True).stdout.strip()
+            subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"100644,{blob},scripts/a\rb.py"],
+                           cwd=root, check=True)
+            self.assertEqual(load_gate(root).tracked_scripts(), ["scripts/a\rb.py"])
 
 
 if __name__ == "__main__":

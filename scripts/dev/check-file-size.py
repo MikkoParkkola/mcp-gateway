@@ -21,11 +21,14 @@ files are held to the ceiling like any other.
 With `--base <ref>` the baseline is also a ratchet against the baseline
 committed at `ref`: the total excess over the ceiling may not rise (each
 row's excess counted from 0) and a listed row may not grow. A new row is
-allowed only for a move (MIK-8291, split-baselines): a rename, or a split
+allowed only in two cases. A move (split-baselines): a rename, or a split
 that leaves a part over the ceiling, names its donors with one or more
 `# moved-from <path>` lines directly above the row, and each donor must be a
 row that shrank or left in the same change. A human reviewer judges the move,
-as with `git diff --color-moved`; `--update` keeps the annotations.
+as with `git diff --color-moved`; `--update` keeps the annotations. Or a file
+that was already at least that long, as a regular file, at the base commit: it
+was oversized before anything recorded it, and the row must say what the file
+is now.
 
 Still refused: a new oversized row with no annotation, or one naming a path
 that is not a listed row of the same kind that shrank or left; a listed row
@@ -35,9 +38,8 @@ and its own donors, so one kind's shrink never pays for the other's growth.
 
 Python under scripts/ is held to the same ceiling and ratchet: the tracked
 `.py` files (git's own list), their lines counted as they are, a final line
-with no newline included. A new row is also accepted when the file was already
-at least that long at the base commit: it was oversized before anything
-recorded it. A new file, a renamed one and an inflated count have no such past.
+with no newline included. A new file, a renamed one and an inflated count have
+no past size at the base and are refused.
 
 Usage:
     check-file-size.py                 # check, exit 1 on a regression
@@ -48,6 +50,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -113,9 +116,10 @@ def kind_of(path: str) -> str:
 def tracked_scripts() -> list[str]:
     """Python files under scripts/ that git tracks. Outside a git work tree (a synthetic test tree) every
     `.py` there counts: the check always runs in one."""
-    done = subprocess.run(["git", "ls-files", "-z", "--", SCRIPTS], cwd=ROOT, capture_output=True, text=True)
+    done = subprocess.run(["git", "ls-files", "-z", "--", SCRIPTS], cwd=ROOT, capture_output=True)
     if done.returncode == 0:
-        names = [n for n in done.stdout.split("\0") if n]
+        # Bytes, split on NUL: text mode would translate a CR in a name into a newline.
+        names = [os.fsdecode(n) for n in done.stdout.split(b"\0") if n]
     else:
         names = [p.relative_to(ROOT).as_posix() for p in (ROOT / SCRIPTS).rglob("*") if p.is_file()]
     return sorted(n for n in names if n.endswith(".py"))
@@ -201,6 +205,7 @@ def check_ratchet(
     head: dict[str, int],
     moved: dict[str, list[str]] | None = None,
     was: Callable[[str], int | None] | None = None,
+    measured: dict[str, int] | None = None,
 ) -> list[str]:
     """Errors for a head baseline that grew over `base` (MIK-8210, MIK-8291).
 
@@ -211,14 +216,17 @@ def check_ratchet(
     reviewer judges the move itself.
 
     The one other new row is a file that was already at least that long at the base commit (`was(path)`:
-    its counted lines there, None when it did not exist): it was oversized before anything recorded it,
-    so the row adds no growth and stays out of the totals. A new file, a renamed one (that needs
-    `moved-from`) and an inflated count have no such past and are refused.
+    its counted lines there, None when it was not a regular file): it was oversized before anything
+    recorded it, so the row adds no growth and stays out of the totals. Its count is the base length as an
+    upper bound, and must be the file's length now (`measured`), or a file that shrank could regrow to the
+    old length unchecked. A new file, a renamed one (that needs `moved-from`) and an inflated count have no
+    such past and are refused.
     """
     moved = moved or {}
     already = {p for p, n in head.items()
                if p not in base and not moved.get(p) and was is not None and (was(p) or 0) >= n}
-    errors = []
+    errors = [f"FAIL {p}: the row says {head[p]} lines but the file has {measured.get(p)}; a new row records "
+              "what the file is" for p in sorted(already) if measured is not None and measured.get(p) != head[p]]
 
     def excess(rows: dict[str, int], kind: str) -> int:
         return sum(max(n - CEILING, 0) for p, n in rows.items() if kind_of(p) == kind)
@@ -284,7 +292,16 @@ def read_base_baseline(ref: str) -> dict[str, int] | None:
 
 
 def lines_at(ref: str, path: str) -> int | None:
-    """The counted lines of `path` in the tree at `ref`, or None when it was not there."""
+    """The counted lines of `path` in the tree at `ref`, or None when it was not a regular file there: a
+    symlink's blob is its target text and a directory has none, so neither stands for a past size."""
+    entry = subprocess.run(["git", "--literal-pathspecs", "ls-tree", "-z", ref, "--", path],
+                           cwd=ROOT, capture_output=True)
+    rows = [r for r in entry.stdout.split(b"\0") if r] if entry.returncode == 0 else []
+    if len(rows) != 1:
+        return None
+    meta, _, name = rows[0].partition(b"\t")
+    if os.fsdecode(name) != path or meta.split()[0] not in (b"100644", b"100755"):
+        return None
     done = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=ROOT, capture_output=True)
     if done.returncode != 0:
         return None
@@ -330,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
         if base is None:
             print(f"FAIL cannot read the baseline at base {args.base!r}; the ratchet is not skipped")
             return 1
-        ratchet = check_ratchet(base, baseline, load_moved(), lambda path: lines_at(ref, path))
+        ratchet = check_ratchet(base, baseline, load_moved(), lambda path: lines_at(ref, path), sizes)
         for line in ratchet:
             print(line)
 
