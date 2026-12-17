@@ -196,7 +196,7 @@ pub(super) async fn resolve_held(
         Err(sources) => return unavailable(&sources),
         // Gone: resolved here before (a retry gets what was recorded), or
         // never open.
-        Ok(None) => return answer_gone(decisions, id, &request),
+        Ok(None) => return answer_gone(decisions, id, &request, held),
         // A kind this route cannot resolve (an adopt, a client file): any
         // admitted caller gets this, as a grant holder did before capability
         // kinds existed.
@@ -240,9 +240,23 @@ pub(super) async fn resolve_held(
 /// resolve of it here (a retry of an access request's), else not found. An
 /// accept of an id resolved here is judged by an access request's terms
 /// first, as it was when it was open.
-fn answer_gone(decisions: &Shared, id: &str, request: &ResolveRequest) -> Response {
+///
+/// Every outcome recorded in this slice belongs to an access request, so a
+/// caller without the grant action is refused with 403 for an id that has a
+/// recorded outcome or is marked resolved, as for an open access request, and
+/// reaches no recorded answer. When capability outcomes are recorded (a later
+/// slice) this branch must look at the outcome's kind instead.
+fn answer_gone(decisions: &Shared, id: &str, request: &ResolveRequest, held: Held) -> Response {
     let done = decisions.outcome(id, &request.scope_digest);
-    if (done.is_some() || decisions.resolved(id))
+    let recorded = done.is_some() || decisions.resolved(id);
+    if recorded && !held.grant {
+        return resolve_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "this caller may not resolve this kind of decision",
+        );
+    }
+    if recorded
         && request.action == ResolveAction::Accept
         && let Err(message) = check_grant_terms(request)
     {

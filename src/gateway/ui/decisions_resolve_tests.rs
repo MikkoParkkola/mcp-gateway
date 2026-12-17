@@ -433,6 +433,58 @@ async fn a_retry_of_a_deny_answers_the_recorded_outcome_and_writes_nothing() {
     assert_eq!(body["error"], "already_resolved");
 }
 
+/// A caller without the grant action reaches no recorded answer of a closed
+/// access request: a deny retry gets 403 and no event id, whatever digest it
+/// names; a caller with the grant action gets the recorded answers.
+#[tokio::test]
+async fn an_approve_only_caller_is_refused_on_a_closed_access_request() {
+    use super::super::resolve::{Held, resolve_held};
+    let (state, _log, id, digest, _keep) = one_request().await;
+    let (status, _) = resolve(&state, true, &id, deny_body(&digest).to_string()).await;
+    assert_eq!(status, StatusCode::OK);
+    let actor = crate::control_plane::ControlPlaneActor {
+        actor_id: "a".to_owned(),
+        display_name: "a".to_owned(),
+        role: crate::control_plane::ControlPlaneRole::Admin,
+        group_ids: Vec::new(),
+    };
+    let stale = "1".repeat(64);
+    let ask = |held: Held, digest: String| {
+        let (state, actor, id) = (Arc::clone(&state), actor.clone(), id.clone());
+        async move {
+            let body = deny_body(&digest).to_string();
+            let reply = resolve_held(&state, &actor, held, &id, body.as_bytes()).await;
+            let status = reply.status();
+            let raw = to_bytes(reply.into_body(), 1 << 20).await.expect("body");
+            let json: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+            (status, json)
+        }
+    };
+    let approve_only = Held {
+        grant: false,
+        approve: true,
+    };
+    for named in [digest.clone(), stale.clone()] {
+        let (status, body) = ask(approve_only, named).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body.get("event_id").is_none(), "{body}");
+    }
+    let granting = Held {
+        grant: true,
+        approve: false,
+    };
+    let (status, body) = ask(granting, digest).await;
+    assert_eq!(
+        (status, body["already_recorded"].clone()),
+        (StatusCode::OK, json!(true))
+    );
+    let (status, body) = ask(granting, stale).await;
+    assert_eq!(
+        (status, body["error"].clone()),
+        (StatusCode::CONFLICT, json!("already_resolved"))
+    );
+}
+
 /// An accept without grant terms of a request already denied is a bad body,
 /// as it is for an open one: the retry rule does not hide it.
 #[tokio::test]
