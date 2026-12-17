@@ -19,7 +19,7 @@ use super::{
 };
 use crate::personal_accounts::{
     AccountError, AccountKey, Authority, AuthorityEntry, FenceOutcome, ForceClaim, GrantRecord,
-    GrantState, GrantVersion, RefreshOutcome, StoreConfig,
+    GrantState, GrantVersion, ProviderFamily, RefreshOutcome, StoreConfig,
 };
 use std::fs;
 use std::io::Write as _;
@@ -334,6 +334,7 @@ fn stage_publication(
     account: &AccountKey,
     record: &GrantRecord,
     provenance: Option<&str>,
+    family: Option<ProviderFamily>,
 ) -> Result<(), ManifestRefusal> {
     let authority = slot
         .as_ref()
@@ -374,6 +375,11 @@ fn stage_publication(
             .get(digest)
             .and_then(|entry| entry.legacy_migration.clone())
     });
+    // The writer's family replaces whatever the entry carried, in this same
+    // write: a Google commit clears a stale `Other`, an `Other` commit a
+    // stale `Google`. A writer that does not know (refresh, migration) keeps
+    // the entry's own.
+    let family = family.or_else(|| next.entries.get(digest).and_then(|entry| entry.family));
     next.entries.insert(
         digest.to_owned(),
         AuthorityEntry {
@@ -387,6 +393,7 @@ fn stage_publication(
             legacy_migration,
             // A new or reconnected grant has never been force-tried.
             forced_revision: None,
+            family,
         },
     );
 
@@ -433,7 +440,8 @@ fn publish(
     account: &AccountKey,
     record: &GrantRecord,
 ) -> Result<(), AccountError> {
-    stage_publication(config, slot, digest, account, record, None).map_err(|e| refusal_as_fault(&e))
+    stage_publication(config, slot, digest, account, record, None, None)
+        .map_err(|e| refusal_as_fault(&e))
 }
 
 /// Replace only the manifest, keeping the four version fields the entry already
@@ -484,6 +492,7 @@ pub(in crate::personal_accounts) fn commit_grant(
     account: &AccountKey,
     record: &GrantRecord,
     provenance: Option<&str>,
+    family: Option<ProviderFamily>,
 ) -> Result<(), AccountError> {
     let digest = account.digest()?;
     let authority = slot.as_ref().ok_or(AccountError::StorageUnavailable)?;
@@ -499,12 +508,12 @@ pub(in crate::personal_accounts) fn commit_grant(
     // slot the account already holds is not: the caller is asking for no room,
     // so freeing some would not help it, and `CapacityExhausted` would send it
     // to evict grants over what is a store fault.
-    stage_publication(config, slot, &digest, account, record, provenance).map_err(|refusal| {
-        match refusal {
+    stage_publication(config, slot, &digest, account, record, provenance, family).map_err(
+        |refusal| match refusal {
             ManifestRefusal::TooLarge if adds_entry => AccountError::CapacityExhausted,
             other => refusal_as_fault(&other),
-        }
-    })
+        },
+    )
 }
 
 pub(in crate::personal_accounts) fn refresh_tokens(

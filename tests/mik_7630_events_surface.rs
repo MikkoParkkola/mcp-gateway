@@ -159,8 +159,9 @@ async fn discover_and_events_methods_pass_the_conformance_discovery_checks() {
 }
 
 /// WIRE.2: declaring the identifier negotiates Events and not declaring it
-/// does not, but `events/*` is served either way (SEP-3415: the client MAY
-/// declare; gateway policy). The negotiated value is read back from the
+/// does not, but `events/list`, the method this row calls, is served either
+/// way (SEP-3415: the client MAY declare; gateway policy). The negotiated
+/// value is read back from the
 /// dispatcher's debug record, so a dispatcher that stops recording it, or
 /// records one constant, fails here.
 #[tokio::test]

@@ -58,7 +58,8 @@ pub(super) fn read_located(
         let name = name
             .to_str()
             .ok_or(Why::Failed(std::io::ErrorKind::InvalidData))?;
-        dir = ctx.open_dir(&dir, name)?;
+        ctx.charge().map_err(Why::Bounded)?;
+        dir = Ctx::open_dir(&dir, name).map_err(|(_, why)| why)?;
     }
     let std::path::Component::Normal(name) = last else {
         return Err(Why::OutsideRoot);
@@ -160,6 +161,83 @@ impl Ctx<'_> {
         self.out.unread.push(Unread { path, why });
     }
 
+    /// A directory that could not be opened or listed (an error, not a bound):
+    /// what lies below it is unknown. Counted, with its path, the operation
+    /// that failed and its reason, and reported unread.
+    fn unlisted(&mut self, path: PathBuf, operation: &'static str, why: Why) {
+        self.out.coverage.unlist(path.clone(), operation, why);
+        self.unread(path, why);
+    }
+
+    /// An entry whose name is not valid UTF-16 (an unpaired surrogate) cannot
+    /// name a capability file. A hidden one is never walked, whatever its name.
+    /// One the walk would have traversed as a directory is never opened, so
+    /// what is below it is unknown: unlisted, unless [`Self::admit`] refuses
+    /// it (a depth or directory-budget bound hit). A reparse point is not
+    /// traversed (as for a valid name), and any
+    /// other entry is only reported unread.
+    fn invalid_name(
+        &mut self,
+        path: PathBuf,
+        name: &std::ffi::OsStr,
+        attributes: u32,
+        depth: usize,
+    ) {
+        use std::os::windows::ffi::OsStrExt as _;
+        if name.encode_wide().next() == Some(u16::from(b'.')) {
+            return;
+        }
+        let why = Why::Failed(std::io::ErrorKind::InvalidData);
+        let traversed = attributes & FILE_ATTRIBUTE_DIRECTORY != 0
+            && attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0;
+        if !traversed {
+            self.unread(path, why);
+        } else if self.enter_allowed(&path, depth) {
+            self.unlisted(path, "name", why);
+        }
+    }
+
+    /// Charge one directory-open slot. `Err(Bound::Dirs)` (recorded) when the
+    /// budget is spent. The only place a slot is charged: `open_dir` opens a
+    /// directory somebody already charged.
+    fn charge(&mut self) -> Result<(), Bound> {
+        self.dirs += 1;
+        if self.dirs > self.bounds.dirs {
+            self.skipped(Bound::Dirs, 1);
+            return Err(Bound::Dirs);
+        }
+        Ok(())
+    }
+
+    /// The one decision of whether the walk enters a directory found in a
+    /// directory at `depth`: the depth limit, then the directory budget, which
+    /// it charges when it admits. The bound it hits is recorded and returned.
+    fn admit(&mut self, depth: usize) -> Result<(), Bound> {
+        if depth + 1 > self.bounds.depth {
+            self.skipped(Bound::Depth, 1);
+            return Err(Bound::Depth);
+        }
+        self.charge()
+    }
+
+    /// [`Self::admit`] for a listed directory at `path`: whether it is
+    /// entered. A directory refused for want of a slot is reported unread, as
+    /// it always was; one past the depth limit is only a bound hit. The normal
+    /// traversal and every failure path decide through this one function, so
+    /// a directory that fails is admitted, and refused, exactly like one that
+    /// does not.
+    fn enter_allowed(&mut self, path: &Path, depth: usize) -> bool {
+        match self.admit(depth) {
+            Ok(()) => true,
+            Err(bound) => {
+                if bound == Bound::Dirs {
+                    self.unread(path.to_path_buf(), Why::Bounded(bound));
+                }
+                false
+            }
+        }
+    }
+
     fn visit(&mut self, dir: &File, lexical: &Path, depth: usize) -> Result<(), Stop> {
         // Listed only up to what is left of the entry budget, so a wide
         // directory is never buffered past it.
@@ -167,8 +245,7 @@ impl Ctx<'_> {
         let (mut listed, over) = match list_dir(dir, left) {
             Ok(listed) => listed,
             Err(e) => {
-                self.out.coverage.unlisted += 1;
-                self.unread(lexical.to_path_buf(), failed(&e));
+                self.unlisted(lexical.to_path_buf(), "list", failed(&e));
                 return Ok(());
             }
         };
@@ -176,10 +253,8 @@ impl Ctx<'_> {
         listed.sort_by(|a, b| a.name.cmp(&b.name));
         for entry in listed {
             let path = lexical.join(&entry.name);
-            // Not valid UTF-16 (an unpaired surrogate): no capability file is
-            // named so, but a directory could be; reported, never dropped.
             let Some(name) = entry.name.to_str() else {
-                self.unread(path, Why::Failed(std::io::ErrorKind::InvalidData));
+                self.invalid_name(path, &entry.name, entry.attributes, depth);
                 continue;
             };
             if name.starts_with('.') {
@@ -205,38 +280,35 @@ impl Ctx<'_> {
     }
 
     fn enter(&mut self, dir: &File, name: &str, path: PathBuf, depth: usize) -> Result<(), Stop> {
-        if depth + 1 > self.bounds.depth {
-            self.skipped(Bound::Depth, 1);
+        if !self.enter_allowed(&path, depth) {
             return Ok(());
         }
-        let child = match self.open_dir(dir, name) {
+        let child = match Self::open_dir(dir, name) {
             Ok(child) => child,
-            Err(why) => {
+            Err((operation, why)) => {
                 // A directory that cannot be opened (not a bound): what lies
                 // below it is unknown.
                 if matches!(why, Why::Failed(_)) {
-                    self.out.coverage.unlisted += 1;
+                    self.unlisted(path, operation, why);
+                } else {
+                    self.unread(path, why);
                 }
-                self.unread(path, why);
                 return Ok(());
             }
         };
         self.visit(&child, &path, depth + 1)
     }
 
-    /// Open a subdirectory, charged to the directory budget before the open,
-    /// and judged again on the handle: a junction swapped in after the
-    /// listing is refused, never walked.
-    fn open_dir(&mut self, dir: &File, name: &str) -> Result<File, Why> {
-        self.dirs += 1;
-        if self.dirs > self.bounds.dirs {
-            self.skipped(Bound::Dirs, 1);
-            return Err(Why::Bounded(Bound::Dirs));
-        }
-        let child = open_in(dir, name, Relative::ListDir).map_err(|e| failed(&e))?;
-        let meta = child.metadata().map_err(|e| failed(&e))?;
+    /// Open a subdirectory the caller has already been admitted for (this
+    /// charges nothing), and judge it again on the handle: a junction swapped
+    /// in after the listing is refused, never walked.
+    fn open_dir(dir: &File, name: &str) -> Result<File, (&'static str, Why)> {
+        let child = open_in(dir, name, Relative::ListDir).map_err(|e| ("open", failed(&e)))?;
+        let meta = child
+            .metadata()
+            .map_err(|e| ("metadata lookup", failed(&e)))?;
         if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(Why::OutsideRoot);
+            return Err(("open", Why::OutsideRoot));
         }
         Ok(child)
     }

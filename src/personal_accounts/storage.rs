@@ -700,10 +700,7 @@ pub(super) fn retained_record(
     account: &AccountKey,
 ) -> Option<GrantRecord> {
     let entry = authority.entries.get(digest)?;
-    if !matches!(
-        entry.state,
-        GrantState::Connected | GrantState::ReconnectRequired
-    ) {
+    if !entry.state.holds_tokens() {
         return None;
     }
     let version = entry_version(entry).ok()?;

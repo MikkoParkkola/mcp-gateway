@@ -750,6 +750,29 @@ fn firewall_delivery_failed_append_preserves_output_and_consumes_one_shot_fault(
     fixture.assert_counts(2);
 }
 
+/// A labelled AWS secret access key, as text and as a member, is refused at
+/// the delivery chokepoint: the client gets the refusal and no trace of it.
+#[test]
+fn firewall_delivery_refuses_a_labelled_aws_secret_key() {
+    let secret = ["Qw7+/", "Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9Jj0Kk1LM"].concat();
+    let member = JsonRpcResponse::success(
+        RequestId::Number(-41),
+        json!({"content":[{"type":"text","text":"ok"}], "aws_secret_access_key": secret}),
+    );
+    let text = shaped_response(&format!("AWS_SECRET_ACCESS_KEY={secret}"));
+    for response in [text, member] {
+        let fixture = Fixture::with_rules(vec![], true, true, true);
+        let delivered = fixture.finalize("tools/call", response, &targets());
+        assert!(delivered.wire_meta.delivery_refusal);
+        let wire = serde_json::to_value(&delivered).unwrap();
+        assert_eq!(
+            wire,
+            json!({"jsonrpc":"2.0","id":-41,"error":{"code":-32600,"message":REFUSAL}})
+        );
+        assert!(!wire.to_string().contains(&secret));
+    }
+}
+
 #[path = "response_delivery_tests/minted.rs"]
 mod minted;
 #[path = "response_delivery_scope_tests.rs"]

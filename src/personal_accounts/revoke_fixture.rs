@@ -202,6 +202,8 @@ pub(crate) struct RevokeFixture {
     config: StoreConfig,
     /// The Google flavour's ID-token signing key; `None` otherwise.
     id_key: Option<Arc<crate::gateway::oauth::GatewayKeyPair>>,
+    /// The `iss` the ID tokens it signs carry.
+    id_issuer: String,
     _root: tempfile::TempDir,
 }
 
@@ -209,10 +211,22 @@ pub(crate) struct RevokeFixture {
 enum Flavour {
     Fixture,
     /// Provider `google`, an `https://` scope, and metadata naming the JWKS
-    /// the fake transport serves for the signing key.
+    /// the fake transport serves for the signing key. `issuer` is what the
+    /// descriptors, the metadata and the ID tokens call the provider.
     Google {
         key: Arc<crate::gateway::oauth::GatewayKeyPair>,
+        issuer: &'static str,
     },
+}
+
+impl Flavour {
+    /// The issuer the descriptors, the metadata and the ID tokens name.
+    fn issuer(&self) -> &str {
+        match self {
+            Self::Google { issuer, .. } => issuer,
+            Self::Fixture => ISSUER,
+        }
+    }
 }
 
 fn seed(store: &PersonalAccountStore, key: &AccountKey, record: &GrantRecord, how: Seed) {
@@ -315,8 +329,9 @@ impl RevokeFixture {
     ) -> Self {
         let shape = |mut descriptor: AccountDescriptor| {
             descriptor.authorize_extra = extra;
-            if let Flavour::Google { .. } = flavour {
+            if let Flavour::Google { issuer, .. } = flavour {
                 descriptor.provider = "google".to_string();
+                descriptor.issuer = Some(issuer.to_string());
                 descriptor.client_id = Some(GOOGLE_CLIENT.to_string());
                 descriptor.scopes = Some(vec![GOOGLE_SCOPE.to_string()]);
             }
@@ -361,14 +376,15 @@ impl RevokeFixture {
                     .with_state(Arc::clone(&token)),
             );
         let (jwks_field, jwks) = match &flavour {
-            Flavour::Google { key } => (
+            Flavour::Google { key, .. } => (
                 format!(r#","jwks_uri":"{}""#, google::JWKS_URL),
                 Some(serde_json::to_string(&key.jwks()).unwrap()),
             ),
             Flavour::Fixture => (String::new(), None),
         };
+        let named = flavour.issuer();
         let metadata = format!(
-            r#"{{"issuer":"{ISSUER}","authorization_endpoint":"{ISSUER}/authorize",
+            r#"{{"issuer":"{named}","authorization_endpoint":"{ISSUER}/authorize",
                 "token_endpoint":"{ISSUER}/token","revocation_endpoint":"{REVOKE_URL}"{jwks_field}}}"#
         );
         let descriptors: BTreeMap<String, AccountDescriptor> = account_ids
@@ -398,8 +414,9 @@ impl RevokeFixture {
             descriptors,
             clock,
             config,
+            id_issuer: flavour.issuer().to_owned(),
             id_key: match flavour {
-                Flavour::Google { key } => Some(key),
+                Flavour::Google { key, .. } => Some(key),
                 Flavour::Fixture => None,
             },
             _root: root,
@@ -435,7 +452,9 @@ impl RevokeFixture {
     /// Takes `key`'s consent-callback lock, after everyone already queued for
     /// it (the lock is first come, first served), and changes nothing else.
     pub(crate) async fn account_turn(&self, key: &AccountKey) -> tokio::sync::OwnedMutexGuard<()> {
-        self.custody.callback_turn(key).await
+        self.custody
+            .callback_turn(key, super::ProviderFamily::Other)
+            .await
     }
 
     /// Signalled when a consent callback waits for another one on the same

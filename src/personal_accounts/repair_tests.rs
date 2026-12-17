@@ -178,6 +178,7 @@ fn authority_naming(config: &StoreConfig, basename: &str, state: GrantState) -> 
                 state,
                 legacy_migration: None,
                 forced_revision: None,
+                family: None,
             },
         )]),
     }

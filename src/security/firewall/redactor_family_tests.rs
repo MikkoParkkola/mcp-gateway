@@ -16,6 +16,9 @@ const PRIVATE_KEY: &str = "Credential detected: Private Key (object member)";
 const AUTHORIZATION: &str = "Credential detected: Authorization header (object member)";
 const API_KEY: &str = "Credential detected: Generic API Key in key=value (object member)";
 const PAT: &str = "Credential detected: GitHub Personal Access Token";
+/// A 40-character value under an AWS secret-key name: the AWS rule's finding,
+/// not the generic member rule's (the same text in every carrier).
+const AWS_SECRET: &str = "Credential detected: AWS Secret Access Key";
 
 /// The word "Bearer", built so no literal bearer string sits in the source.
 fn bearer() -> String {
@@ -131,7 +134,16 @@ fn redacted_rows() -> Vec<(String, String, &'static str)> {
     for key in ["openaiApiKey", "v1ApiKey"] {
         rows.push((key.to_owned(), format!("sk-{}", class_value(24)), API_KEY));
     }
+    // class_value holds an `=`, outside the AWS rule's class: the generic rule.
     rows.push(("aws_secret_access_key".to_owned(), class_value(40), API_KEY));
+    // Exactly 40 of the AWS class: the AWS rule's own finding, as in the text.
+    for key in ["aws_secret_access_key", "awsSecretKey", "secretaccesskey"] {
+        rows.push((
+            key.to_owned(),
+            class_value(40).replace('=', "A"),
+            AWS_SECRET,
+        ));
+    }
     rows
 }
 
