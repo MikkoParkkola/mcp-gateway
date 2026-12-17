@@ -270,6 +270,8 @@ jobs:
         run: |
           bash scripts/ci/changed-scope.sh --self-test
           python3 scripts/ci/test_docs_only_gating.py
+      - name: Validate the Linux test family's draft routing
+        run: python3 scripts/ci/test_draft_defer.py
       - name: Validate that heavy jobs run on a release-line PR only for a merge train
         run: |
           python3 scripts/ci/test_heavy_train_gating.py

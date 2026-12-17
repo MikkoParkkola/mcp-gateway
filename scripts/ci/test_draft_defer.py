@@ -3,178 +3,218 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Draft routing of the Linux test family (F1) in ci.yml.
 
-A pull request that is a draft and not a same-repository `train/` head defers the Linux test jobs: the three producers
-skip by one Actions expression (D), their consumers skip because a producer skipped, and the `Tests` roll-up runs and
-fails with a plain message. A ready PR, a train, a push and a tag run everything as before. A failed producer leaves its
-consumers red, never skipped. Nothing outside the family reads the draft flag.
+A draft pull request that is not a same-repository `train/` head defers the Linux test jobs: the three producers skip,
+their consumers skip because a producer skipped, and the `Tests` roll-up still runs and fails with a plain message. Every
+other event runs the family as before. The expected routing is one matrix (draft_defer_table.py), evaluated on each job's
+FULL `if:` by the repo's own simulator; the checks below it pin what the matrix cannot see.
 """
 from __future__ import annotations
 
 import copy
+import itertools
+import re
 import sys
 from pathlib import Path
 
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_needs import verdict  # noqa: E402
-from test_docs_only_gating import REPO, ROOT, as_train, ctx, runs  # noqa: E402
-
-D = ("!(github.event_name == 'pull_request' && github.event.pull_request.draft == true"
-     " && !(startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository))")
-PRODUCERS = ("linux-lib-build", "linux-gateway-bin", "test-shards")
-CONSUMERS = {"linux-lib-union": ("linux-lib-build",), "test-shards-lib": ("linux-lib-build", "linux-gateway-bin"),
-             "gws-dry-run": ("linux-lib-build",), "linux-keychain": ("linux-lib-build",)}
-ROLLUP = "test"
-F1 = set(PRODUCERS) | set(CONSUMERS) | {ROLLUP}
-# windows-lib-shards shared the union's guard by YAML anchor; F1 detaches it and leaves its routing as it was.
-WINDOWS_LIB_SHARDS_IF = ("${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line'"
-                         " && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/'))"
-                         " && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}")
+import draft_defer_table as T  # noqa: E402
+from test_docs_only_gating import POST_MERGE_PUSH, REPO, ROOT, as_train, ctx, runs  # noqa: E402
+from test_heavy_train_gating import with_needs as uniform_needs  # noqa: E402
 
 
-def event(kind: str, docs_only: str = "false") -> dict:
-    """A context of `kind`: draft lane, ready lane, draft train, draft fork train, draft Train (case), draft throwaway, tag."""
-    if kind == "tag":
-        c = ctx("push", "success", docs_only)
-        c["github"]["ref"] = "refs/tags/v4.0.0"
+def context(column: str) -> dict:
+    """The simulator's context for one matrix column."""
+    if column in ("tag", "release-line push"):
+        c = ctx("push", "success", "false")
+        c["github"].update(POST_MERGE_PUSH if column == "release-line push" else {"ref": "refs/tags/v4.0.0"})
         return c
-    head, repo = {"draft lane": ("feature/x", REPO), "ready lane": ("feature/x", REPO),
-                  "draft train": ("train/20261217-1", REPO), "draft fork train": ("train/x", "fork/x"),
-                  "draft Train (case)": ("Train/x", REPO), "draft throwaway": ("throwaway/x", REPO)}[kind]
-    c = as_train(ctx("pull_request", "success", docs_only), head=head, repo=repo)
-    c["github"]["event"]["pull_request"]["draft"] = kind != "ready lane"
+    head, repo = {"draft train": ("train/20261217-1", REPO), "draft fork train": ("train/x", "fork/x"),
+                  "draft Train (case)": ("Train/x", REPO), "ready throwaway": ("throwaway/x", REPO),
+                  "draft throwaway": ("throwaway/x", REPO)}.get(column, ("feature/x", REPO))
+    c = as_train(ctx("pull_request", "success", "false"), head=head, repo=repo)
+    c["github"]["event"]["pull_request"]["draft"] = "ready" not in column
+    if column.startswith("main"):
+        c["github"]["base_ref"] = "main"
+    if "throwaway" in column:
+        c["needs"]["scope"] = {"result": "skipped", "outputs": {}}
     return c
 
 
-def with_needs(job: dict, c: dict, **results: str) -> dict:
-    """`c` with each dependency of `job` at its result in `results` (scope keeps its own); a missing one is `success`."""
-    needs = job.get("needs") or []
-    needs = [needs] if isinstance(needs, str) else needs
-    held = {n: (c["needs"]["scope"] if n == "scope" else {"result": results.get(n.replace("-", "_"), "success"), "outputs": {}})
-            for n in needs}
-    return dict(c, needs=held)
+def needs_for(job: dict, c: dict, column: str, results: dict[str, str] | None = None) -> dict:
+    """`c` with each dependency of `job` at the result the matrix gives that job in `column`, or at `results`' entry."""
+    held = uniform_needs(job, c, "success")
+    for need in held["needs"]:
+        if need != "scope" and need in T.EXPECT:
+            held["needs"][need]["result"] = "success" if T.EXPECT[need][column] else "skipped"
+        if results and need in results:
+            held["needs"][need]["result"] = results[need]
+    return held
 
 
-def producer_errors(jobs: dict) -> list[str]:
-    want = {"draft lane": False, "ready lane": True, "draft train": True, "draft fork train": False,
-            "draft Train (case)": True, "draft throwaway": False, "tag": True}
+def matrix_errors(jobs: dict) -> list[str]:
     errors = []
-    for job in PRODUCERS:
-        cond = str(jobs[job].get("if", ""))
-        if cond.count(D) != 1:
-            errors.append(f"{job}: its if does not carry the draft condition exactly once")
-        for kind, expect in want.items():
-            if runs(jobs[job], event(kind)) != expect:
-                errors.append(f"{job}: {kind} {'skips' if expect else 'runs'}")
+    for name, expect in T.EXPECT.items():
+        for column in T.COLUMNS:
+            c = context(column)
+            got = runs(jobs[name], needs_for(jobs[name], c, column))
+            if got != expect[column]:
+                errors.append(f"{name}: {column}: expected {'run' if expect[column] else 'skip'}, got {'run' if got else 'skip'}")
     return errors
 
 
-def consumer_errors(jobs: dict) -> list[str]:
+def pin_errors(jobs: dict) -> list[str]:
+    """Golden pins: each F1 job's `needs` and its full `if:` text equal the table's (so a dropped need, a reordered or
+    widened condition, or three producers that drift apart shows here, not only in a matrix cell)."""
     errors = []
-    for job, producers in CONSUMERS.items():
-        cond = str(jobs[job].get("if", ""))
-        for p in producers:
-            if f"needs.{p}.result != 'skipped'" not in cond:
-                errors.append(f"{job}: its if does not skip when {p} was skipped")
-        scope_failed = event("draft lane")
-        scope_failed["needs"]["scope"] = {"result": "failure", "outputs": {}}
-        # (label, context, producer results, whether the consumer runs)
-        rows = [("draft lane", event("draft lane"), "skipped", False),
-                ("draft lane, scope failed", scope_failed, "skipped", False),
-                ("ready lane", event("ready lane"), "success", True),
-                ("draft train", event("draft train"), "success", True),
-                ("tag", event("tag"), "success", True),
-                # A failed producer leaves the consumer red, not skipped (its own guard step or missing artifacts fail it).
-                ("ready lane, producer failed", event("ready lane"), "failure", True)]
-        for label, c, result, want in rows:
-            held = {p.replace("-", "_"): result for p in producers}
-            if runs(jobs[job], with_needs(jobs[job], c, **held)) != want:
-                errors.append(f"{job}: {label} {'skips' if want else 'runs'}")
-        # A code change keeps the docs-only skip of the two jobs that read no docs file; a docs-only change keeps the rest.
-        docs = event("ready lane", docs_only="true")
-        held = {p.replace("-", "_"): "failure" for p in producers}
-        keeps = job in ("gws-dry-run", "linux-keychain")
-        if runs(jobs[job], with_needs(jobs[job], docs, **held)) == keeps:
-            errors.append(f"{job}: a docs-only change {'runs' if keeps else 'skips'} it after a producer failure")
+    for name, want in T.NEEDS.items():
+        got = jobs[name].get("needs") or []
+        got = [got] if isinstance(got, str) else list(got)
+        if sorted(got) != sorted(want):
+            errors.append(f"{name}: needs {got}, expected {want}")
+    for name, want in T.IF.items():
+        got = str(jobs[name].get("if", ""))
+        if got != want:
+            errors.append(f"{name}: if is\n    {got}\n  expected\n    {want}")
     return errors
 
 
 def rollup_errors(jobs: dict) -> list[str]:
-    """`Tests` keeps its own `if` (no draft clause), so a draft runs it; its skipped needs make check_needs fail it, and
-    one step says why. The step runs exactly when D is false."""
-    from test_throwaway_routing import evaluate
-    job, errors = jobs[ROLLUP], []
-    if ".draft" in str(job.get("if", "")):
-        errors.append(f"{ROLLUP}: its if reads the draft flag; it must run on a draft and fail")
-    needs = job.get("needs") or []
-    draft = event("draft lane")
-    if not runs(job, with_needs(job, draft, **{n.replace("-", "_"): "skipped" for n in needs})):
-        errors.append(f"{ROLLUP}: a draft lane PR skips it; it must run and fail")
-    if not verdict({n: {"result": "skipped"} for n in needs}, list(needs)):
-        errors.append(f"{ROLLUP}: check_needs passes skipped needs")
-    steps = [s for s in job.get("steps", []) if "deferred" in str(s.get("name", "")).lower()]
-    if len(steps) != 1 or "exit 1" not in str(steps[0].get("run", "")):
-        return errors + [f"{ROLLUP}: no single step that names the deferral and exits 1"]
-    for kind, expect in (("draft lane", True), ("draft fork train", True), ("ready lane", False),
-                         ("draft train", False), ("draft Train (case)", False), ("tag", False)):
-        if bool(evaluate(str(steps[0].get("if", "false")), event(kind))) != expect:
-            errors.append(f"{ROLLUP}: the deferral step {'skips' if expect else 'runs'} on a {kind}")
+    """`Tests`: the deferral step is FIRST and exactly the table's; a later step runs check_needs.py over the pinned ids;
+    neither step can swallow a failure; and on a draft with every need skipped and a failed scope the job still runs."""
+    steps = jobs[T.ROLLUP].get("steps") or []
+    errors = []
+    first = steps[0] if steps else {}
+    for key, want in T.DEFER_STEP.items():
+        if first.get(key) != want:
+            errors.append(f"{T.ROLLUP}: its first step's {key} is {first.get(key)!r}, expected {want!r}")
+    if "continue-on-error" in first or "shell" in first:
+        errors.append(f"{T.ROLLUP}: the deferral step carries continue-on-error or a custom shell")
+    verdicts = [s for s in steps[1:] if "check_needs.py" in str(s.get("run", ""))]
+    if len(verdicts) != 1:
+        return errors + [f"{T.ROLLUP}: expected one check_needs.py step after the deferral step, found {len(verdicts)}"]
+    env = verdicts[0].get("env") or {}
+    if str(env.get("ROLLUP_EXPECTS", "")) != T.ROLLUP_EXPECTS or env.get("NEEDS") != "${{ toJSON(needs) }}":
+        errors.append(f"{T.ROLLUP}: the verdict step's ROLLUP_EXPECTS/NEEDS differ from the pin")
+    if "continue-on-error" in verdicts[0] or "||" in str(verdicts[0].get("run", "")):
+        errors.append(f"{T.ROLLUP}: the verdict step can swallow a failure")
+    held = needs_for(jobs[T.ROLLUP], context("draft lane"), "draft lane")
+    held["needs"] = {n: {"result": "skipped", "outputs": {}} for n in held["needs"]}
+    if not runs(jobs[T.ROLLUP], held) or T.ROLLUP_EXPECTS.split()[0] not in held["needs"]:
+        errors.append(f"{T.ROLLUP}: on a draft with every need skipped it does not run")
     return errors
 
 
+def asymmetric_errors(jobs: dict) -> list[str]:
+    """Consumer rows the matrix cannot show, on a ready lane PR: every producer result against every other (so `||` for
+    `&&` or a dropped clause on one producer shows), a failed producer leaves the consumer RUNNING (red, never skipped),
+    a docs-only change keeps exactly the two jobs that read no docs file skipped, and a failed scope on a draft skips all."""
+    errors, results = [], ("success", "failure", "skipped")
+    for name in T.CONSUMERS:
+        producers = [n for n in T.NEEDS[name] if n != "scope"]
+        for code, docs_only in (("code change", "false"), ("docs-only change", "true")):
+            c = ctx("pull_request", "success", docs_only)
+            for combo in itertools.product(results, repeat=len(producers)):
+                got = runs(jobs[name], needs_for(jobs[name], c, "ready lane", dict(zip(producers, combo))))
+                reads_docs = name in ("gws-dry-run", "linux-keychain")
+                want = "skipped" not in combo and not (reads_docs and docs_only == "true")
+                if got != want:
+                    errors.append(f"{name}: {code}, producers {dict(zip(producers, combo))}: expected "
+                                  f"{'run' if want else 'skip'}, got {'run' if got else 'skip'}")
+        failed = context("draft lane")
+        failed["needs"]["scope"] = {"result": "failure", "outputs": {}}
+        if runs(jobs[name], needs_for(jobs[name], failed, "draft lane")):
+            errors.append(f"{name}: a draft with a failed scope runs it")
+    return errors
+
+
+DRAFT_READ = re.compile(r"""\.draft\b|\[\s*['"]draft['"]\s*\]|\bisDraft\b|\bfromJSON\b[^}]*draft""")
+
+
 def outside_errors(jobs: dict) -> list[str]:
-    """Nothing outside the family reads the draft flag, and the Windows lib shards route as before the anchor was detached."""
-    errors = [f"{j}: reads the draft flag outside the Linux family" for j, v in sorted(jobs.items())
-              if j not in F1 and ".draft" in str(v.get("if", ""))]
-    if jobs["windows-lib-shards"].get("if") != WINDOWS_LIB_SHARDS_IF:
-        errors.append("windows-lib-shards: its if changed; F1 must leave Windows routing as it was")
+    """Every job id is in exactly one list (F1, LATER, KEEP), and no job outside F1 reads the draft flag anywhere in its
+    full definition (job and step `if`, `run`, `env`, `with`; dotted or bracket spelling)."""
+    lists = {"F1": T.F1, "LATER": T.LATER, "KEEP": T.KEEP}
+    errors = []
+    for job in sorted(jobs):
+        homes = [k for k, v in lists.items() if job in v]
+        if len(homes) != 1:
+            errors.append(f"{job}: in {homes or 'no'} job lists, expected exactly one of F1, LATER, KEEP")
+    for kind, ids in lists.items():
+        errors += [f"{kind} names {j}, which ci.yml lacks" for j in sorted(ids - set(jobs))]
+    for job, body in sorted(jobs.items()):
+        if job not in T.F1 and DRAFT_READ.search(yaml.safe_dump(body)):
+            errors.append(f"{job}: reads the draft flag but is not in F1")
     return errors
 
 
 def all_errors(jobs: dict) -> list[str]:
-    missing = [f"ci.yml lacks {j}" for j in sorted(F1 - set(jobs))]
-    if missing:
-        return missing
-    return producer_errors(jobs) + consumer_errors(jobs) + rollup_errors(jobs) + outside_errors(jobs)
+    missing = [f"ci.yml lacks {j}" for j in sorted((set(T.EXPECT) | T.F1) - set(jobs))]
+    return missing or (matrix_errors(jobs) + pin_errors(jobs) + rollup_errors(jobs) + asymmetric_errors(jobs)
+                       + outside_errors(jobs))
+
+
+def intended(jobs: dict) -> dict:
+    """ci.yml's jobs as F1 should leave them, built from the table: the self-test's baseline, so the checks are shown to
+    pass on a correct workflow and to fail on each mutant of it, whatever the file on disk says."""
+    fixed = copy.deepcopy(jobs)
+    for name, text in T.IF.items():
+        fixed[name]["if"] = text
+    fixed[T.ROLLUP]["steps"] = [dict(T.DEFER_STEP)] + [s for s in fixed[T.ROLLUP]["steps"] if s.get("name") != T.DEFER_STEP["name"]]
+    return fixed
 
 
 def mutants() -> dict:
-    def edit(job: str, old: str, new: str):
+    def sub(job: str, old: str, new: str):
         def apply(j: dict) -> None:
+            assert old in str(j[job]["if"]), (job, old)
             j[job]["if"] = str(j[job]["if"]).replace(old, new)
         return apply
+
+    def needs_drop(job: str, need: str):
+        return lambda j: j[job].update({"needs": [n for n in j[job]["needs"] if n != need]})
+    skip_clause = "needs.linux-lib-build.result != 'skipped'"
     return {
-        "D without the draft test": (edit("test-shards", "github.event.pull_request.draft == true", "true"),
-                                     "test-shards: its if does not carry the draft condition exactly once"),
-        "D without the same-repo check": (edit("linux-lib-build", " && github.event.pull_request.head.repo.full_name == github.repository))", "))"),
-                                          "linux-lib-build: its if does not carry the draft condition exactly once"),
-        "consumer waits for success": (edit("linux-lib-union", "!= 'skipped'", "== 'success'"),
-                                       "linux-lib-union: ready lane, producer failed skips"),
-        "consumer without the producer clause": (edit("linux-keychain", " && needs.linux-lib-build.result != 'skipped'", ""),
-                                                 "linux-keychain: its if does not skip when linux-lib-build was skipped"),
-        "Tests skips a draft": (edit("test", "${{ !cancelled() &&", "${{ !cancelled() && github.event.pull_request.draft != true &&"),
-                                "test: its if reads the draft flag; it must run on a draft and fail"),
-        "Windows joins the family": (edit("windows-lib-shards", "!cancelled() &&", "!cancelled() && " + D + " &&"),
-                                     "windows-lib-shards: its if changed; F1 must leave Windows routing as it was"),
+        "a producer reads no draft flag": sub("test-shards", "github.event.pull_request.draft == true", "true"),
+        "a producer loses its same-repo check": sub("linux-lib-build", " && github.event.pull_request.head.repo.full_name == github.repository))", "))"),
+        "a producer gets a top-level train clause": sub("linux-lib-build", " && " + T.D, " && !startsWith(github.head_ref, 'train/') && " + T.D),
+        "one producer loses the whole clause": sub("linux-gateway-bin", " && " + T.D, ""),
+        "a consumer waits for success": sub("linux-lib-union", "!= 'skipped'", "== 'success'"),
+        "a consumer loses its producer clause": sub("linux-keychain", " && " + skip_clause, ""),
+        "two producer clauses joined by or": sub("test-shards-lib", " && needs.linux-gateway-bin", " || needs.linux-gateway-bin"),
+        "a consumer forgets the second producer": sub("test-shards-lib", " && needs.linux-gateway-bin.result != 'skipped'", ""),
+        "a consumer loses its throwaway guard": sub("linux-keychain", T.THROWAWAY + " && ", ""),
+        "Tests skips a draft": sub("test", "!cancelled() &&", "!cancelled() && github.event.pull_request.draft != true &&"),
+        "Tests gets the producer clause": sub("test", T.TRAIN_SKIP, T.TRAIN_SKIP + " && " + T.D),
+        "Windows joins the family": sub("windows-lib-shards", "!cancelled() &&", "!cancelled() && " + T.D + " &&"),
+        "an outside job joins the family": sub("kani", "!cancelled() &&", "!cancelled() && " + T.D + " &&"),
+        "Tests drops a need": needs_drop("test", "test-shards"),
+        "a consumer drops a need": needs_drop("test-shards-lib", "linux-gateway-bin"),
+        "the deferral step swallows its failure": lambda j: j["test"]["steps"][0].update({"continue-on-error": True}),
+        "the deferral step comes second": lambda j: j["test"]["steps"].insert(0, {"uses": "actions/checkout@x"}),
+        "a new job has no home": lambda j: j.update({"brand-new": {"runs-on": "ubuntu-24.04"}}),
     }
+
+
+def self_test(jobs: dict) -> list[str]:
+    base = intended(jobs)
+    errors = [f"self-test: the intended workflow is refused: {e}" for e in all_errors(base)]
+    for label, mutate in mutants().items():
+        mutated = copy.deepcopy(base)
+        mutate(mutated)
+        if not all_errors(mutated):
+            errors.append(f"self-test: '{label}' was not caught")
+    return errors
 
 
 def main() -> int:
     jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
-    errors = all_errors(jobs)
-    for label, (mutate, expected) in mutants().items():
-        mutated = copy.deepcopy(jobs)
-        before = copy.deepcopy(mutated)
-        mutate(mutated)
-        if mutated == before:
-            errors.append(f"self-test: '{label}' changed nothing (clause not found)")
-        elif not any(e.startswith(expected) for e in all_errors(mutated)):
-            errors.append(f"self-test: '{label}' was not caught by: {expected}")
+    errors = all_errors(jobs) + self_test(jobs)
     for e in errors:
         print(f"draft-defer: {e}", file=sys.stderr)
     if not errors:
-        print(f"draft-defer: {len(F1)} Linux jobs route as expected on 7 contexts, {len(mutants())} mutants caught")
+        print(f"draft-defer: {len(T.EXPECT)} jobs x {len(T.COLUMNS)} contexts route as expected")
     return 1 if errors else 0
 
 
