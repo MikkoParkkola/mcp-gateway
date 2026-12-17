@@ -161,11 +161,11 @@ fn deep_root() -> tempfile::TempDir {
 
 /// MIK-11362.BOUND.1 (the ticket's row): a root that is bounded on every scan
 /// does not reload on every stale tick. One event starts the first reload; the
-/// row waits (up to the hang bound) until a retry has run, then watches 36
-/// ticks of 100 ms: the scheduled reloads are at ticks 0, 1, 3, 7, 15 and 31,
-/// so six at most, and one more is the margin, and the incomplete warning is
-/// logged once. Only the upper bound is asserted inside the window, so a slow
-/// runner cannot fail it.
+/// row waits (up to the hang bound) until three reloads have run, so retries do
+/// keep running, then watches 36 ticks of 100 ms: the schedule adds reloads at
+/// ticks 7, 15 and 31 (three), one more is the margin, and the incomplete
+/// warning is logged once. Only the upper bound is asserted inside the window,
+/// so a slow runner cannot fail it.
 /// Mutant: no backoff: a reload and a warning on every tick.
 #[tokio::test(flavor = "current_thread")]
 async fn a_bounded_root_is_not_reloaded_on_every_stale_tick() {
@@ -185,15 +185,21 @@ async fn a_bounded_root_is_not_reloaded_on_every_stale_tick() {
     };
     CapabilityWatcher::spawn_reload_task_tuned(backend, event_rx, shutdown_rx, None, tuning);
     event_tx.send(()).await.expect("the task takes the event");
-    tokio::time::timeout(crate::test_wait::HANG_BOUND, counts.wait_for(|v| v[0] >= 2))
+    tokio::time::timeout(crate::test_wait::HANG_BOUND, counts.wait_for(|v| v[0] >= 3))
         .await
-        .expect("a retry runs within the hang bound")
+        .expect("retries keep running within the hang bound")
         .expect("the log counter is alive");
+    let before = counts.borrow().clone();
     // timing: absence
     tokio::time::sleep(OBSERVE_WINDOW).await;
 
     let seen = counts.borrow().clone();
-    assert!(seen[0] <= 7, "reloads stay within the schedule: {seen:?}");
+    // Three reloads ran (ticks 0, 1, 3); the schedule adds ticks 7, 15 and 31
+    // inside the window, and one more is the margin.
+    assert!(
+        seen[0] - before[0] <= 4,
+        "reloads in the window stay within the schedule: {before:?} then {seen:?}"
+    );
     assert_eq!(seen[1], 1, "one incomplete warning for the state: {seen:?}");
 }
 
@@ -261,32 +267,50 @@ async fn reaped(
     CapabilityWatcher::reap_in_flight(state, backend, true).await;
 }
 
-/// A hard reload failure (an I/O or backend error) is not a bound: each one is
-/// retried on the next stale tick and arms no backoff, and a bound after them
-/// starts the schedule from its first step.
-/// One line that makes it fail: the `state.backoff.clear()` in the `!reloaded`
-/// arm of `reap_in_flight` (without it, or with the failure routed to
-/// `incomplete`, the second failure postpones the retry to tick 3). Not checked
-/// by deleting it: nothing is compiled here.
+/// A hard reload failure (an I/O or backend error) is not a bound. With a bound
+/// schedule already running it is retried on the next stale tick, leaves the
+/// held result, its streak and its warned state alone, and the next bound
+/// continues the schedule where it was, without a new warning. A root that
+/// alternates bound, failure, bound does not restart the schedule.
+/// One line that makes it fail: the `state.backoff.retry_next(...)` call in the
+/// `!reloaded` arm of `reap_in_flight` (without it the failure waits for the
+/// scheduled tick; with `clear()` in its place the next bound restarts at one
+/// tick and warns again). Not checked by deleting it: nothing is compiled here.
 #[tokio::test(flavor = "current_thread")]
-async fn hard_failures_keep_the_next_tick_retry_and_a_bound_starts_the_schedule() {
+async fn a_hard_failure_between_bounds_keeps_the_schedule() {
+    let (_guard, counts) = crate::test_log_capture::live_counts_at(&[
+        (Level::WARN, "retrying on a backoff"),
+        (Level::WARN, "reload incomplete; will retry"),
+    ]);
     let dir = tempfile::tempdir().expect("a tempdir for caps");
     let backend = backend_over(dir.path()).await;
     let mut state = LoopState::default();
 
-    reaped(&mut state, &backend, false, false).await;
-    assert!(state.backoff.due(state.stale_ticks + 1), "next tick");
-    state.stale_ticks = 1;
-    reaped(&mut state, &backend, false, false).await;
-    assert!(
-        state.backoff.due(2),
-        "the second failure is retried next tick too"
-    );
-    state.stale_ticks = 2;
-    reaped(&mut state, &backend, true, true).await;
+    // A bound at ticks 0, 1 and 3 arms the schedule: the next retry is due at 7.
+    for tick in [0, 1, 3] {
+        state.stale_ticks = tick;
+        reaped(&mut state, &backend, true, true).await;
+    }
+    assert!(!state.backoff.due(6), "deep in the schedule");
 
-    assert!(!state.backoff.due(2), "a bound arms the backoff");
-    assert!(state.backoff.due(3), "from its first step: one tick");
+    state.stale_ticks = 4;
+    reaped(&mut state, &backend, false, false).await;
+
+    assert!(state.retry_incomplete, "a failure is retried");
+    assert!(
+        state.backoff.due(5),
+        "on the next tick, whatever the schedule"
+    );
+    state.stale_ticks = 5;
+    reaped(&mut state, &backend, true, true).await;
+    assert!(
+        !state.backoff.due(12),
+        "the schedule went on: a gap of eight"
+    );
+    assert!(state.backoff.due(13));
+    let seen = counts.borrow().clone();
+    assert_eq!(seen[0], 1, "the bound warned once: {seen:?}");
+    assert_eq!(seen[1], 1, "the failure warned when it happened: {seen:?}");
 }
 
 /// The stale check meets, during a backoff, the same result the incomplete
@@ -338,39 +362,32 @@ fn a_changed_result_clears_the_backoff() {
 }
 
 /// A file event during a deep backoff clears it: the next incomplete reload
-/// starts the schedule again and warns again.
-/// One line that makes it fail: the `state.backoff.clear()` in the file-event
-/// arm of the select loop (without it the next incomplete reload continues the
-/// streak and stays silent, so the second warning never comes). Not checked by
-/// deleting it: nothing is compiled here.
+/// starts the schedule again, due on the next tick, and warns again. Driven
+/// through the loop's own event handler and `reap_in_flight`, so no reload that
+/// was already running can supply the warning.
+/// One line that makes it fail: the `state.backoff.clear()` in `on_file_event`
+/// (without it the next incomplete reload continues the streak, stays silent
+/// and is due at a later tick). Not checked by deleting it: nothing is compiled
+/// here.
 #[tokio::test(flavor = "current_thread")]
 async fn a_file_event_during_backoff_makes_the_next_incomplete_reload_warn_again() {
-    let (_guard, mut counts) = crate::test_log_capture::live_counts_at(&[
-        (Level::INFO, "Hot-reloading capabilities"),
-        (Level::WARN, "reload incomplete"),
-    ]);
-    let dir = deep_root();
+    let (_guard, counts) =
+        crate::test_log_capture::live_counts_at(&[(Level::WARN, "retrying on a backoff")]);
+    let dir = tempfile::tempdir().expect("a tempdir for caps");
     let backend = backend_over(dir.path()).await;
-    let (event_tx, event_rx) = mpsc::channel(100);
-    let (_shutdown_tx, shutdown_rx) = broadcast::channel(1);
-    let tuning = ReloadTuning {
-        // limit-under-test (absorbed-by: HANG_BOUND): the waits on the reloads are bounded by it, the tick only sets the pace
-        stale_check: Some(Duration::from_millis(100)),
-        debounce: Duration::from_millis(20),
-        ..ReloadTuning::default()
-    };
-    CapabilityWatcher::spawn_reload_task_tuned(backend, event_rx, shutdown_rx, None, tuning);
-    event_tx.send(()).await.expect("the task takes the event");
-    tokio::time::timeout(crate::test_wait::HANG_BOUND, counts.wait_for(|v| v[0] >= 3))
-        .await
-        .expect("three reloads within the hang bound")
-        .expect("the log counter is alive");
-    assert_eq!(counts.borrow()[1], 1, "one warning so far");
+    let mut state = LoopState::default();
+    for tick in [0, 1, 3, 7] {
+        state.stale_ticks = tick;
+        reaped(&mut state, &backend, true, true).await;
+    }
+    assert!(!state.backoff.due(14), "deep in the schedule");
 
-    event_tx.send(()).await.expect("the task takes the event");
+    CapabilityWatcher::on_file_event(&mut state);
+    state.stale_ticks = 8;
+    reaped(&mut state, &backend, true, true).await;
 
-    tokio::time::timeout(crate::test_wait::HANG_BOUND, counts.wait_for(|v| v[1] >= 2))
-        .await
-        .expect("the next incomplete reload warns again within the hang bound")
-        .expect("the log counter is alive");
+    assert!(state.pending_reload, "the event wants a reload");
+    assert!(!state.backoff.due(8), "the schedule starts again");
+    assert!(state.backoff.due(9), "due on the next tick");
+    assert_eq!(counts.borrow()[0], 2, "the state warned again");
 }

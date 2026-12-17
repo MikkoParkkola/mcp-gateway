@@ -84,4 +84,15 @@ impl Backoff {
     pub(super) fn clear(&mut self) {
         self.entry = None;
     }
+
+    /// A reload failed outright (not at a bound) at stale tick `tick`: it is
+    /// retried on the next tick, as it always was, whatever the schedule says.
+    /// The held result, its streak and its warned state are kept, so the next
+    /// reload that stops at a bound continues the schedule where it was. Only
+    /// shortens a retry; never extends one.
+    pub(super) fn retry_next(&mut self, tick: u64) {
+        if let Some(held) = self.entry.as_mut() {
+            held.retry_at = held.retry_at.min(tick.saturating_add(1));
+        }
+    }
 }

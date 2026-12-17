@@ -39,11 +39,12 @@
 //! found the reload task gone; the watched tree exceeded the walk bounds.
 //! Once per reload: the reload is still running past `reload_slow`. Once per
 //! drift: the files changed but no file event arrived. Once per incomplete
-//! state: a reload that failed or left a directory unloaded or at a reader
+//! state: a reload that succeeded but left a directory unloaded or at a reader
 //! bound; its retries back off (1, 2, 4, 8, 16, then every 32 stale ticks) and
 //! stay quiet while the stale-check result is unchanged, and a file event, a
 //! changed result or a complete reload restarts them. On every occurrence:
-//! the shutdown channel lagged.
+//! the shutdown channel lagged; a reload that failed outright, which is retried
+//! on the next stale tick whatever the backoff holds, without touching it.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -423,10 +424,7 @@ impl CapabilityWatcher {
                 tokio::select! {
                     maybe = event_rx.recv(), if state.events_open => {
                         if let Some(()) = maybe {
-                            // A real file event: whatever was held in backoff is stale.
-                            state.backoff.clear();
-                            state.last_event = Some(tokio::time::Instant::now());
-                            state.pending_reload = true;
+                            Self::on_file_event(&mut state);
                         } else {
                             state.events_open = false;
                             warn!(
@@ -453,6 +451,14 @@ impl CapabilityWatcher {
                 }
             }
         });
+    }
+
+    /// A real file event: a reload is wanted once its debounce has elapsed, and
+    /// whatever was held in backoff is stale.
+    fn on_file_event(state: &mut LoopState) {
+        state.backoff.clear();
+        state.last_event = Some(tokio::time::Instant::now());
+        state.pending_reload = true;
     }
 
     /// One 100 ms tick of the reload loop: reap a finished reload, poll
@@ -668,9 +674,9 @@ impl CapabilityWatcher {
                     state.retry_incomplete = true;
                     if !reloaded {
                         // A hard failure (an I/O or backend error) is not a
-                        // bound: it keeps the next-tick retry, arms no backoff
-                        // and restarts the schedule for a bound that follows.
-                        state.backoff.clear();
+                        // bound: it is retried on the next tick as it always
+                        // was, and leaves the held schedule as it is.
+                        state.backoff.retry_next(state.stale_ticks);
                         warn!("capability reload incomplete; will retry");
                     } else if state.backoff.incomplete(state.stale_ticks, sig) {
                         // A reload that stopped at a bound backs off, and says
