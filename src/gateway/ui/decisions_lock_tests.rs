@@ -64,7 +64,10 @@ impl Bench {
         }
         std::fs::write(
             cfg.path().join("capabilities.lock"),
-            format!("version: 1\nroots:\n  \"{root_text}\":\n{lines}"),
+            format!(
+                "version: 1\nroots:\n  {}:\n{lines}",
+                crate::yaml::double_quoted(&root_text)
+            ),
         )
         .expect("lock");
         let backend = Arc::new(

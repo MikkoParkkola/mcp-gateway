@@ -410,7 +410,11 @@ fn tick(
     let backend = meta.capabilities.read().clone();
     let changes = backend.map(|backend| {
         let name = backend.name.clone();
-        (name, capability_changes(&backend), backend.held_lock_files())
+        (
+            name,
+            capability_changes(&backend),
+            backend.held_lock_files(),
+        )
     });
     let edge = read_edge
         .then(|| {
