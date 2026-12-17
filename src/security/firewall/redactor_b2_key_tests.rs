@@ -12,15 +12,23 @@ use super::*;
 /// there, so no scan window or merged span is involved.
 pub(super) fn a_match_starts_in(text: &str, start: usize, end: usize) -> bool {
     static ANCHORED: std::sync::OnceLock<Vec<Regex>> = std::sync::OnceLock::new();
+    static AWS: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let anchored = ANCHORED.get_or_init(|| {
         CREDENTIAL_PATTERNS
             .iter()
             .map(|(pattern, _)| Regex::new(&format!(r"\A(?:{pattern})")).expect("compiles"))
             .collect()
     });
-    (start..end)
-        .filter(|&at| text.is_char_boundary(at))
-        .any(|at| anchored.iter().any(|re| re.is_match(&text[at..])))
+    // The AWS rule's span is the labelled value: it counts for a key when
+    // that value starts inside it, the text read from the key's own start.
+    let aws = AWS.get_or_init(|| Regex::new(&super::super::awssk::pattern()).expect("compiles"));
+    let value_inside = super::super::awssk::spans(aws, &text[start..])
+        .iter()
+        .any(|&(from, _)| start + from < end);
+    value_inside
+        || (start..end)
+            .filter(|&at| text.is_char_boundary(at))
+            .any(|at| anchored.iter().any(|re| re.is_match(&text[at..])))
 }
 
 fn parsed(text: &str) -> Value {
@@ -378,14 +386,36 @@ fn p2_the_patterns_are_the_reviewed_ones() {
         r"sk-proj-[A-Za-z0-9_-]{40,}",
         r"0x[a-fA-F0-9]{64}",
     ];
-    let live: Vec<&str> = CREDENTIAL_PATTERNS.iter().map(|(p, _)| *p).collect();
+    // The AWS secret-key rule is built from its alias list at construction;
+    // its reviewed text is written out here, the names typed apart from the
+    // implementation's list. Its span is the labelled value only, read for a
+    // key by `match_starts_in` through its own window, so it needs no bound
+    // in `KEY_MATCH_TAIL` beyond the one that window uses.
+    let aws_names = "aws_secret_access_key|aws-secret-access-key|awssecretaccesskey|\
+                     aws_secret_key|aws-secret-key|awssecretkey|\
+                     secret_access_key|secret-access-key|secretaccesskey";
+    let aws = format!(
+        r#"(?i-u)(?:(?P<name>{aws_names})(?P<cq>["'])?[ \t]*[=:][ \t]*(?:(?P<vq>["'])(?P<qv>[A-Za-z0-9+/]+)|(?P<v>[A-Za-z0-9+/]+))|<(?P<xo>{aws_names})>\s*(?P<xv>[A-Za-z0-9+/]+)\s*</(?P<xc>{aws_names})>)"#
+    );
+    let reviewed: Vec<String> = reviewed
+        .into_iter()
+        .map(str::to_owned)
+        .chain([aws])
+        .collect();
+    let live = Redactor::pattern_texts();
     assert_eq!(
         live, reviewed,
         "a pattern changed: recheck KEY_MATCH_TAIL's bound, and MIK-8794's barrier \
          (only the connection-string class may run through the marker)"
     );
+    let names: Vec<&str> = CREDENTIAL_PATTERNS
+        .iter()
+        .map(|(_, name)| *name)
+        .chain(["AWS Secret Access Key"])
+        .collect();
+    assert_eq!(names.len(), live.len(), "every compiled pattern has a name");
     let mut crossers = Vec::new();
-    for (pattern, name) in CREDENTIAL_PATTERNS {
+    for (pattern, name) in live.iter().zip(names) {
         for token in [r"\b", r"\B", r"\A", r"\z", "$"] {
             assert!(!pattern.contains(token), "{name}: {token} in {pattern}");
         }
@@ -406,13 +436,18 @@ fn p2_the_patterns_are_the_reviewed_ones() {
             }
         }
         if can_cross {
-            crossers.push(*name);
+            crossers.push(name);
         }
     }
     assert_eq!(
         crossers,
-        ["Generic API Key in key=value", "Database Connection String"],
-        "a pattern that can match a quote needs its bound in KEY_MATCH_TAIL"
+        [
+            "Generic API Key in key=value",
+            "Database Connection String",
+            "AWS Secret Access Key"
+        ],
+        "a pattern that can match a quote needs its bound: the first two in `KEY_MATCH_TAIL`, \
+         the AWS rule in its own key window (its span is a value, read from the key's start)"
     );
 }
 
