@@ -99,6 +99,10 @@ mod fingerprint;
 
 use fingerprint::Fingerprint;
 
+#[cfg(all(tp1, test))]
+#[path = "watcher_backoff.rs"]
+mod backoff;
+
 /// In-flight reload bookkeeping (MIK-8651 LOUD.1, candidate e): the loop holds
 /// the spawned reload's start time and the stage it last reported, and warns
 /// once when the reload runs past `reload_slow`. A hung reload is reported,
