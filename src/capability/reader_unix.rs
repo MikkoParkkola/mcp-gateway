@@ -128,9 +128,10 @@ struct Ctx<'a> {
     fault: Option<Fault>,
 }
 
-/// Test only: one named directory fails to open, or fails its identity check,
-/// as a refused open or a failed `fstat` would. Permissions cannot stand in
-/// for it: a root-run CI job opens a mode-000 directory.
+/// Test only: one named directory fails to open, fails its identity check, or
+/// fails its metadata lookup, as a refused open, a failed `fstat` or a failed
+/// `lstat` would. Permissions cannot stand in for it: a root-run CI job opens a
+/// mode-000 directory.
 #[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) enum Fault {
@@ -138,6 +139,8 @@ pub(crate) enum Fault {
     OpenDir(std::ffi::OsString),
     /// The identity check of a directory entered under this file name fails.
     Identity(std::ffi::OsString),
+    /// The metadata lookup of the entry with this file name fails.
+    Stat(std::ffi::OsString),
 }
 
 /// [`walk`] with `fault` injected.
@@ -145,11 +148,7 @@ pub(crate) enum Fault {
 pub(super) fn walk_with_fault(root: &Path, bounds: &Bounds, fault: Fault) -> std::io::Result<Walk> {
     let mut ctx = Ctx::open(root, bounds)?;
     ctx.fault = Some(fault);
-    let id = id_of(&ctx.root).ok_or_else(|| std::io::Error::other("cannot stat the root"))?;
-    let first = rustix::io::dup(&ctx.root)?;
-    let mut ancestry = vec![id];
-    let _ = ctx.visit(&first, root, &[], 0, 0, &mut ancestry);
-    Ok(ctx.out)
+    run(ctx, root)
 }
 
 /// (`st_dev`, `st_ino`): which directory a handle is.
@@ -160,7 +159,11 @@ fn id_of(fd: impl AsFd) -> Option<(u64, u64)> {
 }
 
 pub(super) fn walk(root: &Path, bounds: &Bounds) -> std::io::Result<Walk> {
-    let mut ctx = Ctx::open(root, bounds)?;
+    run(Ctx::open(root, bounds)?, root)
+}
+
+/// Walk the root `ctx` holds: the one entry point for `walk` and the test seam.
+fn run(mut ctx: Ctx<'_>, root: &Path) -> std::io::Result<Walk> {
     let id = id_of(&ctx.root).ok_or_else(|| std::io::Error::other("cannot stat the root"))?;
     let first = rustix::io::dup(&ctx.root)?;
     let mut ancestry = vec![id];
@@ -287,7 +290,14 @@ impl Ctx<'_> {
         let os = OsStr::from_bytes(name);
         let path = lexical.join(os);
         let wanted = capability_name(&os.to_string_lossy());
-        let stat = match rustix::fs::statat(dir, os, AtFlags::SYMLINK_NOFOLLOW) {
+        let stat = rustix::fs::statat(dir, os, AtFlags::SYMLINK_NOFOLLOW);
+        #[cfg(test)]
+        let stat = if matches!(&self.fault, Some(Fault::Stat(named)) if named == os) {
+            Err(rustix::io::Errno::ACCESS)
+        } else {
+            stat
+        };
+        let stat = match stat {
             Ok(stat) => stat,
             Err(e) => {
                 if wanted {
