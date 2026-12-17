@@ -448,7 +448,7 @@ async fn an_approve_only_caller_is_refused_on_a_closed_access_request() {
         role: crate::control_plane::ControlPlaneRole::Admin,
         group_ids: Vec::new(),
     };
-    let stale = "1".repeat(64);
+    let old_digest = "1".repeat(64);
     let ask = |held: Held, digest: String| {
         let (state, actor, id) = (Arc::clone(&state), actor.clone(), id.clone());
         async move {
@@ -464,7 +464,7 @@ async fn an_approve_only_caller_is_refused_on_a_closed_access_request() {
         grant: false,
         approve: true,
     };
-    for named in [digest.clone(), stale.clone()] {
+    for named in [digest.clone(), old_digest.clone()] {
         let (status, body) = ask(approve_only, named).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
         assert!(body.get("event_id").is_none(), "{body}");
@@ -478,7 +478,7 @@ async fn an_approve_only_caller_is_refused_on_a_closed_access_request() {
         (status, body["already_recorded"].clone()),
         (StatusCode::OK, json!(true))
     );
-    let (status, body) = ask(granting, stale).await;
+    let (status, body) = ask(granting, old_digest).await;
     assert_eq!(
         (status, body["error"].clone()),
         (StatusCode::CONFLICT, json!("already_resolved"))
