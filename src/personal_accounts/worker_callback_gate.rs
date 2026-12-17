@@ -24,6 +24,24 @@ impl CallbackSerial {
         *slot = Some(later);
     }
 
+    /// How long a revoke holds exchanges back: the fixed window.
+    #[cfg(not(test))]
+    pub(super) fn window(&self) -> Duration {
+        HOLD_WINDOW
+    }
+
+    /// Tests may shorten the window so an ordering row need not wait 50 s.
+    #[cfg(test)]
+    pub(super) fn window(&self) -> Duration {
+        let set = *self.window.lock().unwrap_or_else(|e| e.into_inner());
+        set.unwrap_or(HOLD_WINDOW)
+    }
+
+    #[cfg(test)]
+    pub(in super::super) fn set_window(&self, window: Duration) {
+        *self.window.lock().unwrap_or_else(|e| e.into_inner()) = Some(window);
+    }
+
     /// The hold, if one was ever set; it may be over already.
     pub(super) fn hold_until(&self) -> Option<Mono> {
         *self.slot()

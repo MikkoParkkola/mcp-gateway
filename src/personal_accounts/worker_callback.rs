@@ -101,7 +101,7 @@ fn google_gate_key() -> CallbackAccount {
 
 #[path = "worker_callback_gate.rs"]
 mod gate;
-use gate::{Gate, HOLD_WINDOW, REVOKE_SEQUENCE_CAP, bounded, gate_verdict, rebuilt_hold};
+use gate::{Gate, REVOKE_SEQUENCE_CAP, bounded, gate_verdict};
 
 #[cfg(tp5)]
 #[cfg(test)]
@@ -133,6 +133,9 @@ pub(super) struct CallbackSerial {
     /// Test seam: fires when a caller has to queue behind a held lock.
     #[cfg(test)]
     queued: Arc<tokio::sync::Notify>,
+    /// Test seam: a shorter hold than the real window, for ordering rows.
+    #[cfg(test)]
+    window: std::sync::Mutex<Option<std::time::Duration>>,
 }
 
 impl CallbackSerial {
@@ -725,7 +728,8 @@ where
         provider: &Provider<H, C, S>,
     ) -> Result<tokio::time::Instant, ()> {
         let now = provider.now_unix().map_err(|_| ())?;
-        let until = now.saturating_add(HOLD_WINDOW.as_secs());
+        let window = self.callbacks.window();
+        let until = now.saturating_add(window.as_secs());
         let written = self
             .journey_op(move |store| store.hold_google(until).map_err(JourneyError::Storage))
             .await;
@@ -733,7 +737,7 @@ where
             return Err(());
         }
         let start = tokio::time::Instant::now();
-        self.callbacks.extend_hold(start + HOLD_WINDOW);
+        self.callbacks.extend_hold(start + window);
         Ok(start + REVOKE_SEQUENCE_CAP)
     }
 

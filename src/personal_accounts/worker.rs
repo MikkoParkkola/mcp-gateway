@@ -383,6 +383,12 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Test seam: shortens the hold a Google revoke sets, for ordering rows.
+    #[cfg(test)]
+    pub(crate) fn set_hold_window(&self, window: std::time::Duration) {
+        self.callbacks.set_window(window);
+    }
+
     /// Test seam: signalled each time a consent callback queues behind
     /// another one for the same account.
     #[cfg(test)]

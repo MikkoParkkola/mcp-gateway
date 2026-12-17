@@ -6,7 +6,8 @@
 
 use std::time::Duration;
 
-use super::{Gate, HOLD_WINDOW, ProviderFamily, bounded, gate_verdict, rebuilt_hold};
+use super::gate::{HOLD_WINDOW, rebuilt_hold};
+use super::{Gate, ProviderFamily, bounded, gate_verdict};
 
 /// A gate's guard held by the test, so the next caller queues.
 async fn held_gate(serial: &super::CallbackSerial) -> tokio::sync::OwnedMutexGuard<()> {

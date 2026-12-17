@@ -8,3 +8,4 @@ src/personal_accounts/worker_callback_gate.rs	extend_hold	1	critical	d	CallbackS
 src/personal_accounts/worker_callback_gate.rs	hold_until	1	critical	d	CallbackSerial::hold_until	The one value a Google sign-in reads to know whether it must wait
 src/personal_accounts/worker_callback_gate.rs	seed_hold	1	critical	d	CallbackSerial::seed_hold	Rebuilds the monotonic hold from the stored one at startup and is the only reader of the stored time
 src/personal_accounts/worker_callback_gate.rs	slot	1	critical	d	CallbackSerial::slot	Takes the hold's lock and recovers it if poisoned so the hold is never lost
+src/personal_accounts/worker_callback_gate.rs	window	1	critical	d	CallbackSerial::window	The hold length a revoke sets: the fixed window, which only a test may shorten

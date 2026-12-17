@@ -488,6 +488,11 @@ impl RevokeFixture {
         self.custody.google_hold().await
     }
 
+    /// Shortens the hold a Google revoke sets (ordering rows only).
+    pub(crate) fn set_hold_window(&self, window: std::time::Duration) {
+        self.custody.set_hold_window(window);
+    }
+
     pub(crate) fn received(&self) -> Vec<(String, String)> {
         self.received.lock().unwrap().clone()
     }

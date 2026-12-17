@@ -158,3 +158,46 @@ async fn a_callback_that_waited_past_its_deadline_never_exchanges() {
     assert_eq!(gw.fixture.exchanges().len(), 1, "Bob's code was never sent");
     assert_eq!(journey_status(&gw, BOB, &bob.id).await["status"], "expired");
 }
+
+/// Starts Alice's sign-in and returns when the provider saw the code exchange.
+async fn sign_in_exchanged_at(gw: &Gateway, version: u32) -> std::time::Instant {
+    let (flow, query) = begin_for(gw, ALICE, ALICE_TOKEN).await;
+    let nonce = param(&query, "nonce");
+    let fresh = gw
+        .fixture
+        .google_grant(version, &json!({"sub": ALICE_GOOGLE, "nonce": nonce}));
+    gw.fixture.token.queue(200, fresh);
+    let (at_token, exchanged) = tokio::sync::oneshot::channel();
+    gw.fixture.token.on_next_request(move || {
+        let _ = at_token.send(std::time::Instant::now());
+    });
+    let router = gw.router.clone();
+    let request = callback_request(&code_query(&flow), &[&flow.cookie]);
+    let page = tokio::spawn(router.oneshot(request));
+    let at = within("the provider sees the code exchange", exchanged).await;
+    let _ = within("the sign-in finishes", page).await;
+    at.expect("the exchange was recorded")
+}
+
+/// A sign-in that starts inside the hold exchanges only after the hold's end;
+/// one that starts after it has passed does not wait. The hold is shortened
+/// through the test seam, and the row asserts order, not duration.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_inside_the_hold_exchanges_only_after_its_end() {
+    let (_owui, gw) = issuer_gateway().await;
+    connect_as(&gw, (ALICE, ALICE_TOKEN), 1, ALICE_GOOGLE).await;
+    // limit-under-test (injected-clock): the test supplies the hold, order is asserted not duration
+    let hold = std::time::Duration::from_millis(400);
+    gw.fixture.set_hold_window(hold);
+    // GIVEN: a disconnect, which sets the hold before the revoke is sent
+    let before = std::time::Instant::now();
+    assert_eq!(disconnect(&gw, ALICE).await.0, StatusCode::OK);
+    // WHEN: she signs in at once
+    let inside = sign_in_exchanged_at(&gw, 2).await;
+    // THEN: the exchange came after the hold's end (which is no earlier than
+    // the start of the disconnect plus the hold)
+    assert!(inside >= before + hold, "exchanged inside the hold");
+    // AND: a sign-in begun once the hold has passed is not held back again
+    let again = sign_in_exchanged_at(&gw, 3).await;
+    assert!(again >= inside);
+}
