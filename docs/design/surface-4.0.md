@@ -1023,6 +1023,8 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway cap list --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:64 |
 | `mcp-gateway cap list -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:64 |
 | `mcp-gateway cap list <DIRECTORY>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:64 |
+| `mcp-gateway cap list --local` | INTERNAL | lists the local directory even when MCP_GATEWAY_URL is set | hidden flag: still honoured, so a script that passes it keeps working; left out of --help | src/cli/subcommands.rs:80 |
+| `mcp-gateway cap list --gateway` | INTERNAL | read only so a set gateway is refused instead of ignored; the command lists local files | hidden flag: still parsed, so MCP_GATEWAY_URL is refused with the remedy; left out of --help | src/cli/remote_admin.rs:40 |
 | `mcp-gateway cap pin` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:53 |
 | `mcp-gateway cap pin --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:53 |
 | `mcp-gateway cap pin -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:53 |
@@ -1104,6 +1106,8 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway cap validate --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:32 |
 | `mcp-gateway cap validate -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:32 |
 | `mcp-gateway cap validate <FILE>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:32 |
+| `mcp-gateway cap validate --local` | INTERNAL | validates the local file even when MCP_GATEWAY_URL is set | hidden flag: still honoured, so a script that passes it keeps working; left out of --help | src/cli/subcommands.rs:45 |
+| `mcp-gateway cap validate --gateway` | INTERNAL | read only so a set gateway is refused instead of ignored; the command validates a local file | hidden flag: still parsed, so MCP_GATEWAY_URL is refused with the remedy; left out of --help | src/cli/remote_admin.rs:40 |
 | `mcp-gateway config` | KEEP | shows or reloads a running gateway's config | - | src/cli/command.rs:463 |
 | `mcp-gateway config --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:463 |
 | `mcp-gateway config -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:463 |
