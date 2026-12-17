@@ -226,15 +226,15 @@ fn scope_conflict(item: &Value, scope_digest: &str) -> Option<Response> {
 /// action, whatever action the route's row names. Refused with a 403.
 pub(super) fn capability_authorized(
     actor: &crate::control_plane::ControlPlaneActor,
-) -> Result<(), Response> {
+) -> Result<(), Box<Response>> {
     if ControlPlaneRbac::authorize(actor, ControlPlaneAction::ApproveServer).allowed {
         return Ok(());
     }
-    Err(resolve_error(
+    Err(Box::new(resolve_error(
         StatusCode::FORBIDDEN,
         "forbidden",
         "this caller may not approve capabilities",
-    ))
+    )))
 }
 
 /// Resolve a capability item the lock listed. The approval action is checked
@@ -246,7 +246,7 @@ fn resolve_capability(
     request: &ResolveRequest,
 ) -> Response {
     if let Err(refused) = capability_authorized(actor) {
-        return refused;
+        return *refused;
     }
     if request.action == ResolveAction::Deny {
         return resolve_error(

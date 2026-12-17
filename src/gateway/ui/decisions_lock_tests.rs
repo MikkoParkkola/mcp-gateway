@@ -4,6 +4,7 @@
 //! of each does: one item per file the lock holds back or has not approved,
 //! never a path in the list, an accept not yet available.
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use super::*;
@@ -55,10 +56,11 @@ impl Bench {
         );
         for (rel, name) in listed {
             let text = &extra.iter().find(|(r, _)| r == rel).expect("listed").1;
-            lines.push_str(&format!(
-                "    \"{rel}\": {{sha256: \"{}\", name: {name}}}\n",
+            let _ = writeln!(
+                lines,
+                "    \"{rel}\": {{sha256: \"{}\", name: {name}}}",
                 crate::hashing::sha256_hex(text.as_bytes())
-            ));
+            );
         }
         std::fs::write(
             cfg.path().join("capabilities.lock"),
