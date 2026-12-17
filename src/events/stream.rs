@@ -148,13 +148,20 @@ struct Cell {
     principal: String,
 }
 
+/// Who holds a [`Place`].
+enum Holder {
+    /// The response body: it gives the place back when it is dropped or ends.
+    Body,
+    /// The stream task: it gives the place back only by asking, at its write
+    /// deadline, for a body nobody polls.
+    Task,
+}
+
 /// A stream's place under the caps, held by two parties: its response body
-/// (`body`, which gives the place back when it is dropped or ends) and its
-/// task (which gives it back only at its write deadline, for a body nobody
-/// polls). Whoever lets go first gives it back, once.
+/// and its task. Whoever lets go first gives it back, once.
 pub(crate) struct Place {
     cell: Arc<Cell>,
-    body: bool,
+    holder: Holder,
 }
 
 impl Place {
@@ -181,8 +188,9 @@ impl Place {
 
 impl Drop for Place {
     fn drop(&mut self) {
-        if self.body {
-            self.release();
+        match self.holder {
+            Holder::Body => self.release(),
+            Holder::Task => {}
         }
     }
 }
@@ -230,9 +238,12 @@ impl Streams {
         Ok((
             Place {
                 cell: Arc::clone(&cell),
-                body: true,
+                holder: Holder::Body,
             },
-            Place { cell, body: false },
+            Place {
+                cell,
+                holder: Holder::Task,
+            },
             TaskCount(Arc::clone(&self.tasks)),
         ))
     }
