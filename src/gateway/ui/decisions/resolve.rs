@@ -24,7 +24,8 @@ use crate::control_plane::{
     ControlPlaneAction, ControlPlaneAuditEvent, ControlPlaneRbac, ControlPlaneRollbackPlan,
 };
 use crate::decisions::{
-    Lookup, OpenRequest, Outcome, Shared, decision_record, decisions_of, event_id,
+    CapabilityHit, Lookup, OpenRequest, Outcome, OutcomeKind, Shared, decision_record,
+    decisions_of, event_id,
 };
 use crate::gateway::router::AppState;
 
@@ -40,10 +41,10 @@ enum ResolveAction {
 /// and never read as something it is not.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ResolveRequest {
+pub(super) struct ResolveRequest {
     action: ResolveAction,
-    reason: String,
-    scope_digest: String,
+    pub(super) reason: String,
+    pub(super) scope_digest: String,
     ttl_seconds: Option<u64>,
     #[serde(default)]
     permanent: bool,
@@ -56,7 +57,7 @@ const TTL_MAX_SECONDS: u64 = 365 * 24 * 60 * 60;
 
 /// One refusal answer: a status, a code a client branches on, and a fixed
 /// sentence. Nothing the caller sent is echoed back.
-fn resolve_error(status: StatusCode, code: &str, message: &str) -> Response {
+pub(super) fn resolve_error(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(json!({"error": code, "message": message}))).into_response()
 }
 
@@ -208,8 +209,8 @@ pub(super) async fn resolve_held(
                 "only access requests can be resolved here yet",
             );
         }
-        Ok(Some(Lookup::Capability(item))) => {
-            return resolve_capability(&item, &request);
+        Ok(Some(Lookup::Capability(hit))) => {
+            return resolve_capability(state, decisions, actor, id, &hit, &request).await;
         }
         Ok(Some(Lookup::Access(open))) => open,
     };
@@ -238,26 +239,35 @@ pub(super) async fn resolve_held(
 }
 
 /// The answer for an id with no open decision: what was recorded for a
-/// resolve of it here (a retry of an access request's), else not found. An
-/// accept of an id resolved here is judged by an access request's terms
+/// resolve of it here (a retry of one), else not found. An accept of an
+/// access request already resolved is judged by an access request's terms
 /// first, as it was when it was open.
 ///
-/// Every outcome recorded in this slice belongs to an access request, so a
-/// caller without the grant action is refused with 403 for an id that has a
-/// recorded outcome or is marked resolved, as for an open access request, and
-/// reaches no recorded answer. When capability outcomes are recorded (a later
-/// slice) this branch must look at the outcome's kind instead.
+/// A recorded outcome has a kind, and the caller needs that kind's permission
+/// to reach it: the grant action for an access request's, approval for a
+/// capability's. Otherwise it is refused with 403 and reaches no recorded
+/// answer.
 fn answer_gone(decisions: &Shared, id: &str, request: &ResolveRequest, held: Held) -> Response {
     let done = decisions.outcome(id, &request.scope_digest);
-    let recorded = done.is_some() || decisions.resolved(id);
-    if recorded && !held.grant {
+    let Some(kind) = done
+        .as_ref()
+        .map(|done| done.kind)
+        .or_else(|| decisions.recorded_kind(id))
+    else {
+        return not_found();
+    };
+    let permitted = match kind {
+        OutcomeKind::Access => held.grant,
+        OutcomeKind::Capability => held.approve,
+    };
+    if !permitted {
         return resolve_error(
             StatusCode::FORBIDDEN,
             "forbidden",
             "this caller may not resolve this kind of decision",
         );
     }
-    if recorded
+    if kind == OutcomeKind::Access
         && request.action == ResolveAction::Accept
         && let Err(message) = check_grant_terms(request)
     {
@@ -265,8 +275,7 @@ fn answer_gone(decisions: &Shared, id: &str, request: &ResolveRequest, held: Hel
     }
     match done {
         Some(done) => answer_again(&done, request),
-        None if decisions.resolved(id) => already_resolved(),
-        None => not_found(),
+        None => already_resolved(),
     }
 }
 
@@ -307,9 +316,16 @@ fn scope_conflict(item: &Value, scope_digest: &str) -> Option<Response> {
 
 /// Resolve a capability item the lock listed, for a caller who may approve
 /// it. A deny is not taken (the design says only that a reject leaves the
-/// file refused); an accept takes neither a ttl nor `permanent`, and is not
-/// available yet.
-fn resolve_capability(item: &Value, request: &ResolveRequest) -> Response {
+/// file refused); an accept takes neither a ttl nor `permanent`, and writes
+/// the lock entry for an unapproved file (`accept`).
+async fn resolve_capability(
+    state: &Arc<AppState>,
+    decisions: &Shared,
+    actor: &crate::control_plane::ControlPlaneActor,
+    id: &str,
+    hit: &CapabilityHit,
+    request: &ResolveRequest,
+) -> Response {
     if request.action == ResolveAction::Deny {
         return resolve_error(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -327,29 +343,45 @@ fn resolve_capability(item: &Value, request: &ResolveRequest) -> Response {
             "approving a capability takes no ttl_seconds and no permanent",
         );
     }
-    if let Some(changed) = scope_conflict(item, &request.scope_digest) {
+    if let Some(changed) = scope_conflict(&hit.item, &request.scope_digest) {
         return changed;
     }
-    resolve_error(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "not_available_yet",
-        "approving a capability is not available yet",
-    )
+    let Some((backend, found)) = &hit.found else {
+        return super::accept::not_available_yet();
+    };
+    super::accept::accept(super::accept::Accepting {
+        state,
+        decisions,
+        actor,
+        id,
+        backend,
+        found,
+        request,
+    })
+    .await
 }
 
-/// A retry of a resolve recorded at this scope digest: a deny gets the
-/// recorded outcome and nothing is written; any other action conflicts.
+/// A retry of a resolve recorded at this scope digest: a deny of an access
+/// request, or an accept of a capability, gets the recorded outcome and
+/// nothing is written; any other action conflicts.
 fn answer_again(done: &Outcome, request: &ResolveRequest) -> Response {
-    if request.action == ResolveAction::Deny {
-        return Json(json!({
+    match (done.kind, request.action) {
+        (OutcomeKind::Access, ResolveAction::Deny) => Json(json!({
             "ok": true,
             "action": "deny",
             "event_id": done.event_id,
             "already_recorded": true,
         }))
-        .into_response();
+        .into_response(),
+        (OutcomeKind::Capability, ResolveAction::Accept) => Json(json!({
+            "ok": true,
+            "action": "accept",
+            "event_id": done.event_id,
+            "already_recorded": true,
+        }))
+        .into_response(),
+        _ => already_resolved(),
     }
-    already_resolved()
 }
 
 /// A resolve of an id resolved here at another digest, or with another action.
@@ -408,6 +440,7 @@ fn deny(
         },
         grant_change: None,
         ui_decision: Some(decision_record(open, &request.scope_digest)),
+        capability_approval: None,
     };
     if store.append_audit(&event).is_err() {
         return audit_unavailable();
@@ -416,6 +449,7 @@ fn deny(
     decisions.remember(
         id,
         Outcome {
+            kind: OutcomeKind::Access,
             event_id: event_id.clone(),
             scope_digest: request.scope_digest.clone(),
         },
@@ -424,7 +458,7 @@ fn deny(
 }
 
 /// The answer when the record could not be written: nothing was folded.
-fn audit_unavailable() -> Response {
+pub(super) fn audit_unavailable() -> Response {
     resolve_error(
         StatusCode::SERVICE_UNAVAILABLE,
         "audit_unavailable",

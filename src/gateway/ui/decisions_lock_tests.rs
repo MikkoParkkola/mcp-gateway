@@ -251,17 +251,16 @@ async fn no_new_item_shows_a_path_or_a_digest() {
     }
 }
 
-/// An accept of a capability item is recognised and not yet available; a
-/// deny of one is not resolvable (the design describes the effect of a reject
-/// only: it leaves the file refused).
+/// An accept of a shadowing item is recognised and not available (its name is
+/// already reserved, so there is no entry to add); a deny of one is not
+/// resolvable (the design describes the effect of a reject only: it leaves
+/// the file refused).
 #[tokio::test]
 async fn a_capability_item_is_recognised_by_accept_and_not_resolvable_by_deny() {
-    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
-    let body = bench.listed(NEW).await;
-    let id = id_of(&body, NEW);
-    let item = of_kind(&body, NEW)
-        .first()
-        .map_or(Value::Null, |item| (*item).clone());
+    let bench = Bench::start(&[("s.yaml", cap("approved", "an impostor"))], &[]).await;
+    let body = bench.listed(SHADOWS).await;
+    let id = id_of(&body, SHADOWS);
+    let item = first_of(&body, SHADOWS);
     let (status, reply) = bench.resolve(&id, accept(&item)).await;
     assert_eq!(
         (status, reply["error"].clone()),
@@ -289,10 +288,10 @@ pub(super) fn first_of(body: &Value, kind: &str) -> Value {
 /// one holding neither permission gets 403 for every id.
 #[tokio::test]
 async fn each_decision_kind_needs_its_own_permission() {
-    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
-    let body = bench.listed(NEW).await;
-    let id = id_of(&body, NEW);
-    let item = first_of(&body, NEW);
+    let bench = Bench::start(&[("s.yaml", cap("approved", "an impostor"))], &[]).await;
+    let body = bench.listed(SHADOWS).await;
+    let id = id_of(&body, SHADOWS);
+    let item = first_of(&body, SHADOWS);
     let held = |grant, approve| Held { grant, approve };
     let (status, reply) = bench
         .resolve_as(held(false, true), &id, &accept(&item))
@@ -387,6 +386,7 @@ fn the_scope_digest_depends_on_the_sets_key() {
             root: "/r".to_owned(),
             relative: "b.yaml".to_owned(),
             digest: "d".repeat(64),
+            lock_digest: "e".repeat(64),
             name: "fresh".to_owned(),
             kind: FindingKind::Unapproved,
         };

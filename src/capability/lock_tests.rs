@@ -160,3 +160,41 @@ fn the_last_good_lock_survives_every_bad_read() {
         assert!(matches!(state.mode(), LockMode::Enforced(l) if *l == second));
     }
 }
+
+/// Adding an entry and writing the lock out keeps every other entry, in
+/// roots the gateway is no longer configured with too, quotes a Windows path
+/// so it parses back, and the lock's digest is that of its text.
+#[test]
+fn a_lock_with_an_entry_added_round_trips_and_keeps_the_others() {
+    use super::lock::Entry;
+    let windows = "C:\\caps\\team";
+    let text = format!(
+        "version: 1\nroots:\n  {}:\n    \"old.yaml\": {{sha256: \"{HEX}\", name: old}}\n  \"/gone\":\n    \"x.yaml\": {{sha256: \"{HEX}\", name: kept}}\n",
+        crate::yaml::double_quoted(windows)
+    );
+    let lock = parse(text.as_bytes()).expect("parses");
+    assert_eq!(lock.digest(), crate::hashing::sha256_hex(text.as_bytes()));
+    let entry = Entry {
+        sha256: "a".repeat(64),
+        name: "fresh".to_owned(),
+    };
+    let next = lock.with_entry(windows, "dir\\new.yaml", entry.clone());
+    let written = next.to_yaml();
+    assert_eq!(
+        next.digest(),
+        crate::hashing::sha256_hex(written.as_bytes())
+    );
+    let back = parse(written.as_bytes()).expect("the written lock parses");
+    assert_eq!(back.len(), 3);
+    assert_eq!(
+        back.get("/gone", "x.yaml").map(|e| e.name.as_str()),
+        Some("kept")
+    );
+    assert_eq!(
+        back.get(windows, "old.yaml").map(|e| e.name.as_str()),
+        Some("old")
+    );
+    assert_eq!(back.get(windows, "dir/new.yaml"), Some(&entry));
+    assert!(back.has_name("fresh"));
+    assert_eq!(back.digest(), next.digest());
+}

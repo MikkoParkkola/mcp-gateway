@@ -44,6 +44,10 @@ impl CapabilityBackend {
     pub(crate) fn held_lock_files(&self) -> Vec<crate::decisions::CapabilityFinding> {
         use super::super::verify::{Admission, Verdict};
         use crate::decisions::{CapabilityFinding, FindingKind};
+        let lock_digest = self
+            .lock_in_force()
+            .map(|lock| lock.digest().to_owned())
+            .unwrap_or_default();
         self.findings
             .lock()
             .iter()
@@ -63,6 +67,7 @@ impl CapabilityBackend {
                     root: found.root.clone(),
                     relative: found.relative.clone(),
                     digest: found.digest.clone(),
+                    lock_digest: lock_digest.clone(),
                     name: found.name.clone(),
                     kind,
                 })

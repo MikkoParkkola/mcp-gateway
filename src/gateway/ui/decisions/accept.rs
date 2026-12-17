@@ -1,0 +1,239 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! Accepting a capability item the lock listed: one entry into the lock,
+//! under the approval permission, with an audit intent before the write and
+//! an outcome after it. Every refusal writes nothing.
+
+use std::sync::Arc;
+
+use axum::Json;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde_json::json;
+
+use super::resolve::{ResolveRequest, audit_unavailable, resolve_error};
+use crate::capability::lock_write::{Plan, Refusal, Stage, Target, Written, approve};
+use crate::control_plane::{
+    CapabilityApprovalRecord, ControlPlaneAction, ControlPlaneActor, ControlPlaneAuditEvent,
+    ControlPlaneRollbackPlan, ControlPlaneStore, LockEntryRecord,
+};
+use crate::decisions::{CapabilityFinding, FindingKind, Outcome, OutcomeKind, Shared};
+use crate::gateway::router::AppState;
+
+/// What the accept knows of the item it acts on.
+pub(super) struct Accepting<'a> {
+    pub(super) state: &'a Arc<AppState>,
+    pub(super) decisions: &'a Shared,
+    pub(super) actor: &'a ControlPlaneActor,
+    /// The item's id, as listed.
+    pub(super) id: &'a str,
+    pub(super) backend: &'a str,
+    pub(super) found: &'a CapabilityFinding,
+    pub(super) request: &'a ResolveRequest,
+}
+
+/// The answer for an item an accept does not write: a changed, shadowing or
+/// not-loadable one (a later slice, or never: a shadowing file's name is
+/// already reserved and a not-loadable file's digest is already approved).
+pub(super) fn not_available_yet() -> Response {
+    resolve_error(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "not_available_yet",
+        "approving this kind of capability is not available yet",
+    )
+}
+
+/// Accept a new capability into the lock.
+pub(super) async fn accept(job: Accepting<'_>) -> Response {
+    if job.found.kind != FindingKind::Unapproved {
+        return not_available_yet();
+    }
+    let backend = job.state.meta_mcp.capabilities.read().clone();
+    let Some(backend) = backend.filter(|backend| backend.name == job.backend) else {
+        return not_available_yet();
+    };
+    let Some((config, roots)) = backend.lock_inputs() else {
+        return refusal(&Refusal::NotWritable);
+    };
+    let Some(store) = job.state.control_plane_store.clone() else {
+        return audit_unavailable();
+    };
+    let operation = operation_id(job.id, &job.request.scope_digest);
+    let (found, actor_id) = (job.found.clone(), job.actor.actor_id.clone());
+    let (reason, backend_name) = (job.request.reason.trim().to_owned(), job.backend.to_owned());
+    let recorder = Recorder {
+        store,
+        actor_id,
+        operation: operation.clone(),
+        backend: backend_name,
+        reason,
+    };
+    let done = tokio::task::spawn_blocking(move || {
+        let target = Target {
+            root: &found.root,
+            relative: &found.relative,
+            file_digest: &found.digest,
+            lock_digest: &found.lock_digest,
+        };
+        approve(&config, &roots, &target, &mut |plan, stage| {
+            recorder.record(plan, stage)
+        })
+    })
+    .await;
+    match done {
+        Ok(Ok(written)) => committed(&job, &backend, written, &operation).await,
+        Ok(Err(why)) => refusal(&why),
+        Err(_) => resolve_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "lock_write_failed",
+            "the lock could not be written; nothing was changed",
+        ),
+    }
+}
+
+/// An id shared by an approval's intent and outcome events.
+fn operation_id(item_id: &str, scope_digest: &str) -> String {
+    let now = crate::clock::utc_now()
+        .map(|at| at.to_rfc3339())
+        .unwrap_or_default();
+    let digest = crate::hashing::sha256_hex(format!("{item_id}\0{scope_digest}\0{now}").as_bytes());
+    format!("cap-{}", &digest[..24])
+}
+
+/// Writes an approval's audit events to the governance audit.
+struct Recorder {
+    store: Arc<dyn ControlPlaneStore>,
+    actor_id: String,
+    operation: String,
+    backend: String,
+    reason: String,
+}
+
+impl Recorder {
+    /// Append the event for `stage`; whether it was recorded.
+    fn record(&self, plan: &Plan, stage: &Stage) -> bool {
+        let entry = LockEntryRecord {
+            sha256: plan.entry.sha256.clone(),
+            name: plan.entry.name.clone(),
+        };
+        let prior = plan.prior.as_ref().map(|prior| LockEntryRecord {
+            sha256: prior.sha256.clone(),
+            name: prior.name.clone(),
+        });
+        let intent = CapabilityApprovalRecord::intent(
+            self.operation.clone(),
+            plan.root.clone(),
+            plan.relative.clone(),
+            entry,
+            prior,
+            plan.prior_lock_digest.clone(),
+        );
+        let (word, record) = match stage {
+            Stage::Intent => ("intent", intent),
+            Stage::Committed(digest) => ("committed", intent.outcome(Some(digest.clone()))),
+            Stage::Failed => ("failed", intent.outcome(None)),
+        };
+        let event = ControlPlaneAuditEvent {
+            event_id: format!("{}-{word}", self.operation),
+            actor_id: self.actor_id.clone(),
+            action: ControlPlaneAction::ApproveServer,
+            target_id: format!("capability_lock:{}", self.backend),
+            reason: format!("capability approval {word}: {}", self.reason),
+            rollback: ControlPlaneRollbackPlan {
+                summary: "remove the approved entry from the capability lock".to_owned(),
+                step: "restart the gateway to reset the sticky lock after restoring the prior \
+                       lock; the typed record names the prior entry and the written lock's digest"
+                    .to_owned(),
+            },
+            grant_change: None,
+            ui_decision: None,
+            capability_approval: Some(record),
+        };
+        self.store.append_audit(&event).is_ok()
+    }
+}
+
+/// After the write: refresh and reload from the lock just written while the
+/// sidecar is still held, drop the item from the set before the answer, and
+/// remember the outcome for a retry whose answer was lost.
+async fn committed(
+    job: &Accepting<'_>,
+    backend: &Arc<crate::capability::CapabilityBackend>,
+    written: Written,
+    operation: &str,
+) -> Response {
+    backend.refresh_lock().await;
+    if let Err(error) = backend.reload().await {
+        tracing::warn!(%error, "the capability reload after an approval failed");
+    }
+    job.decisions.update(|set| {
+        set.set_capability_findings(job.backend, backend.held_lock_files());
+        set.republish();
+    });
+    let event_id = format!("{operation}-committed");
+    job.decisions.remember(
+        job.id,
+        Outcome {
+            kind: OutcomeKind::Capability,
+            event_id: event_id.clone(),
+            scope_digest: job.request.scope_digest.clone(),
+        },
+    );
+    tracing::info!(
+        capability = %written.entry.name,
+        lock = %written.lock_digest,
+        "a capability was approved into the lock"
+    );
+    drop(written);
+    Json(json!({"ok": true, "action": "accept", "event_id": event_id})).into_response()
+}
+
+/// The answer for a refusal: always 409 where what the operator saw is no
+/// longer what is there, and nothing was written.
+fn refusal(why: &Refusal) -> Response {
+    let (status, code, message) = match why {
+        Refusal::Changed | Refusal::NotConfigured => (
+            StatusCode::CONFLICT,
+            "scope_changed",
+            "the capability or the lock changed since it was listed; nothing was written",
+        ),
+        Refusal::Busy => (
+            StatusCode::CONFLICT,
+            "busy",
+            "the lock is being changed; retry",
+        ),
+        Refusal::NotWritable => (
+            StatusCode::CONFLICT,
+            "lock_not_writable",
+            "the gateway cannot write this lock; add the entry by hand",
+        ),
+        Refusal::TooLarge => (
+            StatusCode::CONFLICT,
+            "lock_too_large",
+            "the lock would pass its size limit; nothing was written",
+        ),
+        Refusal::NameTaken => (
+            StatusCode::CONFLICT,
+            "name_taken",
+            "another entry already holds this capability name; nothing was written",
+        ),
+        Refusal::NotLoadable(why) => {
+            tracing::debug!(%why, "an approved file did not parse");
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "not_loadable",
+                "the file does not parse as a capability; nothing was written",
+            )
+        }
+        Refusal::Audit => return audit_unavailable(),
+        Refusal::Io(error) => {
+            tracing::warn!(%error, "the capability lock could not be written");
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "lock_write_failed",
+                "the lock could not be written; nothing was changed",
+            )
+        }
+    };
+    resolve_error(status, code, message)
+}

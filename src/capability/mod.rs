@@ -73,6 +73,8 @@ mod lock_place;
 #[cfg(test)]
 mod lock_place_tests;
 mod lock_state;
+#[cfg(feature = "webui")]
+pub(crate) mod lock_write;
 #[cfg(tp1)]
 #[cfg(test)]
 mod lock_tests;

@@ -36,6 +36,7 @@ use crate::gateway::router::AppState;
 use crate::gateway::routes;
 use crate::identity_grants::IdentityGrantAuditEvent;
 
+mod accept;
 mod resolve;
 
 use resolve::resolve_decision;

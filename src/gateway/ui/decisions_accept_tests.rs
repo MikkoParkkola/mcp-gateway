@@ -271,6 +271,7 @@ fn the_audit_store_takes_an_approval_event() {
         },
         grant_change: None,
         ui_decision: None,
+        capability_approval: None,
     };
     store.append_audit(&event).expect("appended");
 }

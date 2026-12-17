@@ -65,6 +65,7 @@ fn seed(state: &AppState, store: bool) {
             .append_audit(&ControlPlaneAuditEvent {
                 grant_change: None,
                 ui_decision: None,
+                capability_approval: None,
                 event_id: format!("scope-event-{n}"),
                 actor_id: if by_developer {
                     developer.clone()

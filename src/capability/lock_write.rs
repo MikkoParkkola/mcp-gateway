@@ -1,0 +1,225 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! Writing one entry into the capability lock: the sidecar every writer of a
+//! gateway-managed lock takes, the compare-and-swap against the lock state the
+//! operator was shown, the size check, and the write itself.
+//!
+//! Blocking: callers run it off the async workers. Nothing here writes unless
+//! every check passed, and the audit intent is recorded before the write.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use super::lock::{Entry, Lock, MAX_LOCK_BYTES};
+use super::lock_place::{Observed, identity, observe};
+use super::reader::{Bounds, Why, read_in};
+use crate::fs_lock::ExclusiveFileLock;
+
+/// How long an accept waits for the sidecar before it answers "busy".
+const SIDECAR_WAIT: Duration = Duration::from_secs(5);
+/// How often the wait looks again.
+const SIDECAR_POLL: Duration = Duration::from_millis(20);
+/// The sidecar's file name, beside the lock.
+const SIDECAR_NAME: &str = ".capabilities.lock.lock";
+/// The lock's file name.
+const LOCK_NAME: &str = "capabilities.lock";
+
+/// What the operator was shown and approved.
+pub(crate) struct Target<'a> {
+    /// The capability root as configured: the lock's first key.
+    pub(crate) root: &'a str,
+    /// The path below the root: the lock's second key.
+    pub(crate) relative: &'a str,
+    /// SHA-256 of the file's bytes as shown.
+    pub(crate) file_digest: &'a str,
+    /// The digest of the lock as shown: the state the write is checked against.
+    pub(crate) lock_digest: &'a str,
+}
+
+/// What an accept is about to write, as an audit record names it.
+pub(crate) struct Plan {
+    pub(crate) root: String,
+    pub(crate) relative: String,
+    pub(crate) entry: Entry,
+    /// The entry the lock held at this key before, if any.
+    pub(crate) prior: Option<Entry>,
+    /// The digest of the lock before the write.
+    pub(crate) prior_lock_digest: String,
+}
+
+/// Which audit record the writer asks for.
+pub(crate) enum Stage {
+    /// Before the lock is touched: a refusal writes nothing.
+    Intent,
+    /// The lock was replaced; the digest of the lock now.
+    Committed(String),
+    /// The write failed; the lock is as it was.
+    Failed,
+}
+
+/// Why nothing was written.
+#[derive(Debug)]
+pub(crate) enum Refusal {
+    /// The lock, or the file, is not what the operator was shown.
+    Changed,
+    /// The root is no longer configured.
+    NotConfigured,
+    /// The sidecar was held past the wait.
+    Busy,
+    /// The gateway cannot manage this lock: no sidecar can be made, the lock
+    /// is a link, or a file identity is unknown.
+    NotWritable,
+    /// The replacement would pass [`MAX_LOCK_BYTES`].
+    TooLarge,
+    /// Another entry already holds the name.
+    NameTaken,
+    /// The approved bytes do not parse to a capability.
+    NotLoadable(String),
+    /// The intent could not be recorded.
+    Audit,
+    /// The write itself failed.
+    Io(std::io::Error),
+}
+
+/// A committed write. The sidecar stays held until this is dropped, so the
+/// caller can refresh and reload from the lock it just wrote.
+pub(crate) struct Written {
+    pub(crate) entry: Entry,
+    /// The digest of the lock now.
+    pub(crate) lock_digest: String,
+    _sidecar: ExclusiveFileLock,
+}
+
+/// The directory holding the config file, and so the lock.
+fn lock_dir(config: &Path) -> PathBuf {
+    match config.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => PathBuf::from("."),
+    }
+}
+
+/// The sidecar, taken with a deadline: a held sidecar is "busy", never a wait
+/// without end; one that cannot be made means the gateway cannot manage the
+/// lock here.
+fn take_sidecar(dir: &Path) -> Result<ExclusiveFileLock, Refusal> {
+    let until = Instant::now() + SIDECAR_WAIT;
+    ExclusiveFileLock::acquire_until(&dir.join(SIDECAR_NAME), SIDECAR_POLL, until).map_err(
+        |error| {
+            if error.kind() == std::io::ErrorKind::TimedOut {
+                Refusal::Busy
+            } else {
+                Refusal::NotWritable
+            }
+        },
+    )
+}
+
+/// The lock on disk now, read afresh (never the backend's cached state),
+/// which must be the one shown.
+fn current_lock(config: &Path, roots: &[String], shown: &str) -> Result<Lock, Refusal> {
+    match observe(config, roots) {
+        Observed::Present(lock) if lock.digest() == shown => Ok(lock),
+        Observed::Misplaced(_) => Err(Refusal::NotWritable),
+        _ => Err(Refusal::Changed),
+    }
+}
+
+/// The approved file read once through the confined reader: its bytes must be
+/// the ones shown, and the entry's name is parsed from that same buffer.
+fn read_approved(target: &Target) -> Result<Entry, Refusal> {
+    let bytes = read_in(
+        Path::new(target.root),
+        Path::new(target.relative),
+        &Bounds::DEFAULT,
+    )
+    .map_err(|_: Why| Refusal::Changed)?;
+    let sha256 = crate::hashing::sha256_hex(&bytes);
+    if sha256 != target.file_digest {
+        return Err(Refusal::Changed);
+    }
+    let path = Path::new(target.root).join(target.relative);
+    let name = super::verify::parsed_name(&bytes, &path.to_string_lossy())
+        .map_err(Refusal::NotLoadable)?;
+    Ok(Entry { sha256, name })
+}
+
+/// Whether the gateway can manage this lock: the config file's and the lock's
+/// identities are both known, and the lock is not a link.
+fn manageable(config: &Path, lock_path: &Path) -> bool {
+    let link = std::fs::symlink_metadata(lock_path).is_ok_and(|m| m.file_type().is_symlink());
+    !link && identity(config).is_some() && identity(lock_path).is_some()
+}
+
+/// Add the one entry the operator approved to the lock, or refuse and write
+/// nothing. `record` is asked for the audit intent before the write, and for
+/// the outcome after; a refusal of the intent stops everything.
+pub(crate) fn approve(
+    config: &Path,
+    roots: &[String],
+    target: &Target,
+    record: &mut dyn FnMut(&Plan, &Stage) -> bool,
+) -> Result<Written, Refusal> {
+    if !roots.iter().any(|root| root == target.root) {
+        return Err(Refusal::NotConfigured);
+    }
+    let dir = lock_dir(config);
+    let lock_path = dir.join(LOCK_NAME);
+    if !manageable(config, &lock_path) {
+        return Err(Refusal::NotWritable);
+    }
+    let sidecar = take_sidecar(&dir)?;
+    let lock = current_lock(config, roots, target.lock_digest)?;
+    let entry = read_approved(target)?;
+    if lock.get(target.root, target.relative).is_some() {
+        return Err(Refusal::Changed);
+    }
+    if lock.has_name(&entry.name) {
+        return Err(Refusal::NameTaken);
+    }
+    let next = lock.with_entry(target.root, target.relative, entry.clone());
+    let text = next.to_yaml();
+    if text.len() as u64 > MAX_LOCK_BYTES {
+        return Err(Refusal::TooLarge);
+    }
+    let plan = Plan {
+        root: target.root.to_owned(),
+        relative: target.relative.to_owned(),
+        entry: entry.clone(),
+        prior: None,
+        prior_lock_digest: lock.digest().to_owned(),
+    };
+    if !record(&plan, &Stage::Intent) {
+        return Err(Refusal::Audit);
+    }
+    let still_shown = || recheck(config, roots, &lock_path, target.lock_digest);
+    let written = crate::config_persistence::write_atomic_checked(
+        &lock_path,
+        text.as_bytes(),
+        crate::config_persistence::FileMode::Inherit,
+        crate::config_persistence::Symlink::Replace,
+        still_shown,
+    );
+    if let Err(error) = written {
+        let _ = record(&plan, &Stage::Failed);
+        return Err(Refusal::Io(error));
+    }
+    let lock_digest = next.digest().to_owned();
+    // The lock is the ground truth: an outcome that cannot be recorded leaves
+    // an intent with no outcome, which reads as "outcome unknown".
+    let _ = record(&plan, &Stage::Committed(lock_digest.clone()));
+    Ok(Written {
+        entry,
+        lock_digest,
+        _sidecar: sidecar,
+    })
+}
+
+/// The last look before the rename, under the sidecar: the lock is still the
+/// one shown and the identities are still known.
+fn recheck(config: &Path, roots: &[String], lock_path: &Path, shown: &str) -> std::io::Result<()> {
+    let same = matches!(observe(config, roots), Observed::Present(lock) if lock.digest() == shown);
+    if same && manageable(config, lock_path) {
+        return Ok(());
+    }
+    Err(std::io::Error::other("target-changed"))
+}

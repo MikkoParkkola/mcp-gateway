@@ -119,6 +119,7 @@ fn governance_event_carries_envelope() {
         .append_audit(&ControlPlaneAuditEvent {
             grant_change: None,
             ui_decision: None,
+            capability_approval: None,
             event_id: "e1".to_string(),
             actor_id: actor,
             action: ControlPlaneAction::MutateGrant,

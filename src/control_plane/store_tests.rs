@@ -28,6 +28,7 @@ fn audit_event(event_id: &str, actor: &str, action: ControlPlaneAction) -> Contr
     ControlPlaneAuditEvent {
         grant_change: None,
         ui_decision: None,
+        capability_approval: None,
         event_id: event_id.to_string(),
         actor_id: actor.to_string(),
         action,
