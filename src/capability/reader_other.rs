@@ -58,6 +58,7 @@ pub(super) fn read_located(
         let name = name
             .to_str()
             .ok_or(Why::Failed(std::io::ErrorKind::InvalidData))?;
+        ctx.charge().map_err(Why::Bounded)?;
         dir = ctx.open_dir(&dir, name).map_err(|(_, why)| why)?;
     }
     let std::path::Component::Normal(name) = last else {
@@ -191,26 +192,50 @@ impl Ctx<'_> {
             && attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0;
         if !traversed {
             self.unread(path, why);
-        } else if self.admit(depth).is_ok() {
+        } else if self.enter_allowed(&path, depth) {
             self.unlisted(path, "name", why);
         }
     }
 
-    /// Whether the walk would enter a directory found in a directory at
-    /// `depth`: within the depth limit, with a directory-open slot left. When
-    /// not, the bound it would have hit is recorded and returned. A path about
-    /// to count a directory as unlisted asks this first: a directory the walk
-    /// would never have entered is not unlisted.
+    /// Charge one directory-open slot. `Err(Bound::Dirs)` (recorded) when the
+    /// budget is spent. The only place a slot is charged: `open_dir` opens a
+    /// directory somebody already charged.
+    fn charge(&mut self) -> Result<(), Bound> {
+        self.dirs += 1;
+        if self.dirs > self.bounds.dirs {
+            self.skipped(Bound::Dirs, 1);
+            return Err(Bound::Dirs);
+        }
+        Ok(())
+    }
+
+    /// The one decision of whether the walk enters a directory found in a
+    /// directory at `depth`: the depth limit, then the directory budget, which
+    /// it charges when it admits. The bound it hits is recorded and returned.
     fn admit(&mut self, depth: usize) -> Result<(), Bound> {
-        let bound = if depth + 1 > self.bounds.depth {
-            Bound::Depth
-        } else if self.dirs >= self.bounds.dirs {
-            Bound::Dirs
-        } else {
-            return Ok(());
-        };
-        self.skipped(bound, 1);
-        Err(bound)
+        if depth + 1 > self.bounds.depth {
+            self.skipped(Bound::Depth, 1);
+            return Err(Bound::Depth);
+        }
+        self.charge()
+    }
+
+    /// [`Self::admit`] for a listed directory at `path`: whether it is
+    /// entered. A directory refused for want of a slot is reported unread, as
+    /// it always was; one past the depth limit is only a bound hit. The normal
+    /// traversal and every failure path decide through this one function, so
+    /// a directory that fails is admitted, and refused, exactly like one that
+    /// does not.
+    fn enter_allowed(&mut self, path: &Path, depth: usize) -> bool {
+        match self.admit(depth) {
+            Ok(()) => true,
+            Err(bound) => {
+                if bound == Bound::Dirs {
+                    self.unread(path.to_path_buf(), Why::Bounded(bound));
+                }
+                false
+            }
+        }
     }
 
     fn visit(&mut self, dir: &File, lexical: &Path, depth: usize) -> Result<(), Stop> {
@@ -255,8 +280,7 @@ impl Ctx<'_> {
     }
 
     fn enter(&mut self, dir: &File, name: &str, path: PathBuf, depth: usize) -> Result<(), Stop> {
-        if depth + 1 > self.bounds.depth {
-            self.skipped(Bound::Depth, 1);
+        if !self.enter_allowed(&path, depth) {
             return Ok(());
         }
         let child = match self.open_dir(dir, name) {
@@ -275,15 +299,10 @@ impl Ctx<'_> {
         self.visit(&child, &path, depth + 1)
     }
 
-    /// Open a subdirectory, charged to the directory budget before the open,
-    /// and judged again on the handle: a junction swapped in after the
-    /// listing is refused, never walked.
+    /// Open a subdirectory the caller has already been admitted for (this
+    /// charges nothing), and judge it again on the handle: a junction swapped
+    /// in after the listing is refused, never walked.
     fn open_dir(&mut self, dir: &File, name: &str) -> Result<File, (&'static str, Why)> {
-        self.dirs += 1;
-        if self.dirs > self.bounds.dirs {
-            self.skipped(Bound::Dirs, 1);
-            return Err(("open", Why::Bounded(Bound::Dirs)));
-        }
         let child = open_in(dir, name, Relative::ListDir).map_err(|e| ("open", failed(&e)))?;
         let meta = child
             .metadata()

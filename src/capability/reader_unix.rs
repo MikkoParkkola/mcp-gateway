@@ -226,28 +226,51 @@ impl<'a> Ctx<'a> {
         self.unread(path, why);
     }
 
-    /// Whether the walk would enter a directory found in a directory at
-    /// `depth`: within the depth limit, with a directory-open slot left. When
-    /// not, the bound it would have hit is recorded and returned. Every path
-    /// that is about to count a directory as unlisted, or to open one the walk
-    /// might not enter, asks this first: a directory the walk would never have
-    /// entered is not unlisted.
+    /// Charge one directory-open slot. `Err(Bound::Dirs)` (recorded) when the
+    /// budget is spent. The only place a slot is charged: `open_dir` opens a
+    /// directory somebody already charged.
+    fn charge(&mut self) -> Result<(), Bound> {
+        self.dirs += 1;
+        if self.dirs > self.bounds.dirs {
+            self.skipped(Bound::Dirs, 1);
+            return Err(Bound::Dirs);
+        }
+        Ok(())
+    }
+
+    /// The one decision of whether the walk enters a directory found in a
+    /// directory at `depth`: the depth limit, then the directory budget, which
+    /// it charges when it admits. The bound it hits is recorded and returned.
     fn admit(&mut self, depth: usize) -> Result<(), Bound> {
-        let bound = if depth + 1 > self.bounds.depth {
-            Bound::Depth
-        } else if self.dirs >= self.bounds.dirs {
-            Bound::Dirs
-        } else {
-            return Ok(());
-        };
-        self.skipped(bound, 1);
-        Err(bound)
+        if depth + 1 > self.bounds.depth {
+            self.skipped(Bound::Depth, 1);
+            return Err(Bound::Depth);
+        }
+        self.charge()
+    }
+
+    /// [`Self::admit`] for a listed directory at `path`: whether it is
+    /// entered. A directory refused for want of a slot is reported unread, as
+    /// it always was; one past the depth limit is only a bound hit. The normal
+    /// traversal and every failure path decide through this one function, so
+    /// a directory that fails is admitted, and refused, exactly like one that
+    /// does not.
+    fn enter_allowed(&mut self, path: &Path, depth: usize) -> bool {
+        match self.admit(depth) {
+            Ok(()) => true,
+            Err(bound) => {
+                if bound == Bound::Dirs {
+                    self.unread(path.to_path_buf(), Why::Bounded(bound));
+                }
+                false
+            }
+        }
     }
 
     /// A metadata lookup failed. The listing's own type still says whether it
-    /// was a directory the walk would have entered: that is unlisted, unless
-    /// [`Self::admit`] refuses it. Any other entry is only reported when it
-    /// names a capability.
+    /// was a directory the walk would have entered: if
+    /// [`Self::enter_allowed`] admits it, it is unlisted. Any other entry is
+    /// only reported when it names a capability.
     fn stat_failed(
         &mut self,
         path: PathBuf,
@@ -257,7 +280,7 @@ impl<'a> Ctx<'a> {
         e: rustix::io::Errno,
     ) {
         if listed == FileType::Directory {
-            if self.admit(depth).is_ok() {
+            if self.enter_allowed(&path, depth) {
                 self.unlisted(path, "metadata lookup", failed(e));
             }
         } else if wanted {
@@ -362,11 +385,10 @@ impl Ctx<'_> {
         };
         match FileType::from_raw_mode(stat.st_mode) {
             FileType::Directory => {
-                // Depth first: a directory past the depth bound is never
-                // opened, so one there that cannot be opened is a bound hit,
-                // not an unlisted directory that fails the root.
-                if depth + 1 > self.bounds.depth {
-                    self.skipped(Bound::Depth, 1);
+                // One decision for every directory the walk might enter: a
+                // directory refused here is never opened, so one that cannot
+                // be opened is a bound hit, not an unlisted directory.
+                if !self.enter_allowed(&path, depth) {
                     return Ok(());
                 }
                 let fd = match self.open_dir(dir, os) {
@@ -374,11 +396,7 @@ impl Ctx<'_> {
                     Err(why) => {
                         // A directory that cannot be opened (not a bound): what
                         // lies below it is unknown.
-                        if matches!(why, Why::Failed(_)) {
-                            self.unlisted(path, "open", why);
-                        } else {
-                            self.unread(path, why);
-                        }
+                        self.unlisted(path, "open", why);
                         return Ok(());
                     }
                 };
@@ -436,14 +454,9 @@ impl Ctx<'_> {
         }
     }
 
-    /// Open a subdirectory of a held directory, charged to the directory
-    /// budget before the open is issued.
+    /// Open a subdirectory of a held directory. The caller has already been
+    /// admitted for it: this charges nothing.
     fn open_dir(&mut self, dir: impl AsFd, name: &OsStr) -> Result<OwnedFd, Why> {
-        self.dirs += 1;
-        if self.dirs > self.bounds.dirs {
-            self.skipped(Bound::Dirs, 1);
-            return Err(Why::Bounded(Bound::Dirs));
-        }
         #[cfg(test)]
         if matches!(&self.fault, Some(Fault::OpenDir(named)) if named == name) {
             return Err(Why::Failed(std::io::ErrorKind::PermissionDenied));
@@ -632,12 +645,13 @@ impl Ctx<'_> {
                 }
                 FileType::Directory => {
                     // The link's terminal directory is entered only if the walk
-                    // would enter it: the depth limit and the directory budget
-                    // are checked before a slot is charged or an open tried.
-                    if last
-                        && let Some(depth) = self.link_depth
-                        && let Err(bound) = self.admit(depth)
-                    {
+                    // would enter it (`admit`: depth limit, then a slot); every
+                    // other component of the path is only charged a slot.
+                    let admitted = match self.link_depth {
+                        Some(depth) if last => self.admit(depth),
+                        _ => self.charge(),
+                    };
+                    if let Err(bound) = admitted {
                         return Err(Why::Bounded(bound));
                     }
                     let fd = match self.open_dir(cur, os) {
