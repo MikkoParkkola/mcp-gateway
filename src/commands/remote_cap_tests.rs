@@ -608,7 +608,7 @@ fn routed(argv: &[&str], gateway: Option<&str>, f: impl FnOnce(&Route<'_>)) {
     let Some(crate::cli::Command::Cap(cap)) = cli.command.as_ref() else {
         panic!("{argv:?}: is not a cap command");
     };
-    f(&super::remote_admin::local_cap_route(cap, gateway));
+    f(&super::remote_import::local_cap_route(cap, gateway));
 }
 
 /// The local cap commands read local files: a gateway in `MCP_GATEWAY_URL` is
