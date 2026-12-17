@@ -34,7 +34,7 @@ and so is one the write itself sets to another value.
 
 ## Push: `events/stream`
 
-Not served in this release: `events/stream` answers -32601 and `events/list`
+Not served in 4.0.0: `events/stream` answers -32601 and `events/list`
 offers `webhook` and `poll` only. Use `events/poll`, or a webhook
 subscription.
 
