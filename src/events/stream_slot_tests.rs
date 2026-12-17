@@ -60,8 +60,12 @@ async fn slot_held_until_body_dropped() {
     let body = body_of(open(&f, "alice").await.expect("opened"));
     f.stop.send_replace(true);
     until("the stream task ended", || f.hub.stream_tasks() == 0).await;
-    let refusal = open(&f, "alice").await.err().expect("refused");
-    assert_eq!(refusal, exhausted(1), "the body still holds the place");
+    let second = open(&f, "alice").await;
+    assert!(
+        second.is_err(),
+        "a second open was admitted while the body still holds the place"
+    );
+    assert_eq!(second.err(), Some(exhausted(1)));
     assert_eq!(f.hub.stream_slots_free(), MAX_STREAMS - 1);
     drop(body);
     until("the place came back", || {
@@ -79,8 +83,12 @@ async fn total_cap_held_while_body_alive() {
     let body = body_of(open(&f, "alice").await.expect("opened"));
     f.stop.send_replace(true);
     until("the stream task ended", || f.hub.stream_tasks() == 0).await;
-    let refusal = open(&f, "bob").await.err().expect("refused");
-    assert_eq!(refusal, exhausted(1), "the body still holds the permit");
+    let second = open(&f, "bob").await;
+    assert!(
+        second.is_err(),
+        "a second open was admitted while the body still holds the permit"
+    );
+    assert_eq!(second.err(), Some(exhausted(1)));
     assert_eq!(f.hub.stream_slots_free(), 0);
     drop(body);
     until("the permit came back", || f.hub.stream_slots_free() == 1).await;
@@ -187,6 +195,10 @@ async fn unpolled_body_is_reclaimed_at_the_write_deadline() {
     }
     assert_eq!(f.hub.stream_slots_free(), 0, "held at 19 s");
     tokio::time::advance(Duration::from_secs(1)).await;
+    until("the slot was reclaimed at the write deadline", || {
+        f.hub.stream_slots_free() == 1
+    })
+    .await;
     assert_eq!(f.hub.stream_slots_free(), 1, "reclaimed at 20 s");
     assert!(open(&f, "bob").await.is_ok(), "a replacement is admitted");
 }
