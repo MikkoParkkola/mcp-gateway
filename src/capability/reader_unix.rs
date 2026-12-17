@@ -456,6 +456,10 @@ impl Ctx<'_> {
 
     /// Open a subdirectory of a held directory. The caller has already been
     /// admitted for it: this charges nothing.
+    #[cfg_attr(
+        not(test),
+        expect(clippy::unused_self, reason = "only the test fault seam reads self")
+    )]
     fn open_dir(&mut self, dir: impl AsFd, name: &OsStr) -> Result<OwnedFd, Why> {
         #[cfg(test)]
         if matches!(&self.fault, Some(Fault::OpenDir(named)) if named == name) {

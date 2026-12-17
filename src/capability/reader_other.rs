@@ -59,7 +59,7 @@ pub(super) fn read_located(
             .to_str()
             .ok_or(Why::Failed(std::io::ErrorKind::InvalidData))?;
         ctx.charge().map_err(Why::Bounded)?;
-        dir = ctx.open_dir(&dir, name).map_err(|(_, why)| why)?;
+        dir = Ctx::open_dir(&dir, name).map_err(|(_, why)| why)?;
     }
     let std::path::Component::Normal(name) = last else {
         return Err(Why::OutsideRoot);
@@ -283,7 +283,7 @@ impl Ctx<'_> {
         if !self.enter_allowed(&path, depth) {
             return Ok(());
         }
-        let child = match self.open_dir(dir, name) {
+        let child = match Self::open_dir(dir, name) {
             Ok(child) => child,
             Err((operation, why)) => {
                 // A directory that cannot be opened (not a bound): what lies
@@ -302,7 +302,7 @@ impl Ctx<'_> {
     /// Open a subdirectory the caller has already been admitted for (this
     /// charges nothing), and judge it again on the handle: a junction swapped
     /// in after the listing is refused, never walked.
-    fn open_dir(&mut self, dir: &File, name: &str) -> Result<File, (&'static str, Why)> {
+    fn open_dir(dir: &File, name: &str) -> Result<File, (&'static str, Why)> {
         let child = open_in(dir, name, Relative::ListDir).map_err(|e| ("open", failed(&e)))?;
         let meta = child
             .metadata()
