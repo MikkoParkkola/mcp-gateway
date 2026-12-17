@@ -192,6 +192,12 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
         // holds fails now, with no handle produced, rather than surfacing as a
         // refusal on first use.
         let store = PersonalAccountStore::open(config)?;
+        // The stored Google exchange hold is read once, here, and becomes a
+        // monotonic hold; nothing reads the wall clock for it while running.
+        let callbacks = callback::CallbackSerial::default();
+        if let Ok(now) = crate::clock::unix_secs() {
+            callbacks.seed_hold(store.google_hold().ok().flatten(), now);
+        }
         let capacity = capacity.max(1);
         let (done_tx, done_rx) = tokio::sync::watch::channel(false);
         let held = Held {
@@ -207,7 +213,7 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
             #[cfg(test)]
             fail_next_spawn: AtomicBool::new(false),
             capacity,
-            callbacks: callback::CallbackSerial::default(),
+            callbacks,
         })
     }
 
@@ -271,6 +277,16 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
     ) -> Result<CredentialLease, CustodyError> {
         let account = account.clone();
         self.offload(move |service| service.resolve(&account)).await
+    }
+
+    /// Test-only read of the durable Google exchange hold.
+    #[cfg(test)]
+    pub(crate) async fn google_hold(&self) -> Option<u64> {
+        let held = self
+            .offload(|service| Ok(service.store().google_hold()))
+            .await
+            .ok()?;
+        held.ok().flatten()
     }
 
     /// Single-flight, provider round trip and compare-and-swap all stay in

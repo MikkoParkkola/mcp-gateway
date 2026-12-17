@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use super::{Gate, ProviderFamily, bounded, gate_verdict};
+use super::{Gate, HOLD_WINDOW, ProviderFamily, bounded, gate_verdict, rebuilt_hold};
 
 /// A gate's guard held by the test, so the next caller queues.
 async fn held_gate(serial: &super::CallbackSerial) -> tokio::sync::OwnedMutexGuard<()> {
@@ -107,4 +107,39 @@ async fn accounts_of_another_provider_do_not_share_the_google_gate() {
     let outcome = bounded(queued, Some(Duration::from_secs(1))).await;
     // THEN: it is not queued behind Google's
     assert!(outcome.is_some());
+}
+
+#[test]
+fn a_restart_rebuilds_the_time_left_on_the_hold() {
+    // GIVEN: the stored hold ends 12 s from now
+    // THEN: 12 s remain
+    assert_eq!(rebuilt_hold(Some(112), 100), Some(Duration::from_secs(12)));
+}
+
+#[test]
+fn a_restart_after_the_hold_has_passed_rebuilds_nothing() {
+    assert_eq!(rebuilt_hold(Some(100), 100), None);
+    assert_eq!(rebuilt_hold(Some(40), 100), None);
+    assert_eq!(rebuilt_hold(None, 100), None);
+}
+
+#[test]
+fn a_far_future_stored_hold_is_clamped_to_one_window() {
+    // GIVEN: a corrupt value a century ahead
+    let rebuilt = rebuilt_hold(Some(100 + 3_153_600_000), 100);
+    // THEN: sign-ins wait one window at most
+    assert_eq!(rebuilt, Some(HOLD_WINDOW));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hold_never_moves_earlier() {
+    // GIVEN: a hold 50 s out
+    let serial = super::CallbackSerial::default();
+    let far = tokio::time::Instant::now() + HOLD_WINDOW;
+    serial.extend_hold(far);
+    // WHEN: a later revoke offers an earlier time, and a restart seed too
+    serial.extend_hold(tokio::time::Instant::now() + Duration::from_secs(5));
+    serial.seed_hold(Some(110), 100);
+    // THEN: the first one stands
+    assert_eq!(serial.hold_until(), Some(far));
 }

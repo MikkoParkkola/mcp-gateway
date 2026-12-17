@@ -202,6 +202,11 @@ struct Authority {
     store_epoch: String,
     commit_revision: u64,
     entries: BTreeMap<String, AuthorityEntry>,
+    /// Unix seconds before which no Google code exchange may run: written
+    /// before every Google revoke is sent, never cleared and never moved
+    /// earlier. Absent in older stores and while none was ever written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    google_hold_until: Option<u64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

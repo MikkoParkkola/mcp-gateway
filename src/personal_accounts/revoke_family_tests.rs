@@ -199,3 +199,44 @@ fn a_non_google_revoke_ignores_every_other_entry() {
     assert!(!material.withheld_for_test());
     assert_eq!(material.tokens_for_test().len(), 2);
 }
+
+#[test]
+fn a_stored_hold_survives_a_reopen() {
+    // GIVEN: a hold written
+    let (_root, settings, store) = empty_store(16);
+    assert_eq!(store.google_hold().unwrap(), None);
+    store.hold_google(5_000).unwrap();
+    // WHEN: the store is opened again
+    drop(store);
+    let reopened = super::PersonalAccountStore::open(settings).unwrap();
+    // THEN: the same time is read back
+    assert_eq!(reopened.google_hold().unwrap(), Some(5_000));
+}
+
+#[test]
+fn a_hold_never_moves_earlier_in_the_store() {
+    // GIVEN: a hold at 5000
+    let (_root, _settings, store) = empty_store(16);
+    store.hold_google(5_000).unwrap();
+    // WHEN: an earlier and an equal time are offered
+    store.hold_google(4_000).unwrap();
+    store.hold_google(5_000).unwrap();
+    // THEN: it stays; a later one raises it
+    assert_eq!(store.google_hold().unwrap(), Some(5_000));
+    store.hold_google(6_000).unwrap();
+    assert_eq!(store.google_hold().unwrap(), Some(6_000));
+}
+
+#[test]
+fn a_disconnect_does_not_clear_the_hold() {
+    // GIVEN: a hold and one connected entry
+    let (_root, _settings, store) = empty_store(16);
+    store.commit_grant(&account("alice"), &grant()).unwrap();
+    store.hold_google(5_000).unwrap();
+    // WHEN
+    store
+        .revoke_capturing(&account("alice"), ProviderFamily::Google)
+        .unwrap();
+    // THEN
+    assert_eq!(store.google_hold().unwrap(), Some(5_000));
+}

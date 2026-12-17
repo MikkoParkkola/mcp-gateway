@@ -485,7 +485,7 @@ impl RevokeFixture {
     /// The store-wide Google exchange hold (unix seconds) the store holds
     /// durably, or `None` when none was ever written.
     pub(crate) async fn google_hold(&self) -> Option<u64> {
-        None
+        self.custody.google_hold().await
     }
 
     pub(crate) fn received(&self) -> Vec<(String, String)> {

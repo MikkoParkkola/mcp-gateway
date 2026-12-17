@@ -99,44 +99,14 @@ fn google_gate_key() -> CallbackAccount {
     (String::new(), String::new(), "google".to_owned())
 }
 
-/// Awaits `queue` for at most `wait` (without limit when `None`). `None` back
-/// means time ran out first and `queue` never finished.
-async fn bounded<T>(
-    queue: impl std::future::Future<Output = T>,
-    wait: Option<std::time::Duration>,
-) -> Option<T> {
-    match wait {
-        Some(wait) => tokio::time::timeout(wait, queue).await.ok(),
-        None => Some(queue.await),
-    }
-}
+#[path = "worker_callback_gate.rs"]
+mod gate;
+use gate::{Gate, HOLD_WINDOW, REVOKE_SEQUENCE_CAP, bounded, gate_verdict, rebuilt_hold};
 
 #[cfg(tp5)]
 #[cfg(test)]
 #[path = "worker_callback_gate_tests.rs"]
 mod gate_tests;
-
-/// How a callback's wait for the gate ended.
-enum Gate<T> {
-    /// The turn came in time: the exchange may go on.
-    Proceed(T),
-    /// The wait ran out, or the turn came after the journey's deadline.
-    Expired,
-    /// The clock could not be read, so the deadline cannot be judged.
-    ClockLost,
-}
-
-/// Judges a wait for the gate: `waited` is the turn (if it came), `now` the
-/// clock reading taken when the wait ended, `deadline` the journey's.
-fn gate_verdict<T>(waited: Option<T>, now: Option<u64>, deadline: Option<u64>) -> Gate<T> {
-    match (waited, now) {
-        (Some(turn), Some(now)) if deadline.is_none_or(|deadline| now < deadline) => {
-            Gate::Proceed(turn)
-        }
-        (Some(_), None) => Gate::ClockLost,
-        _ => Gate::Expired,
-    }
-}
 
 /// An account's lock, alive only while a callback holds or awaits it.
 type TurnLock = std::sync::Weak<tokio::sync::Mutex<()>>;
@@ -157,6 +127,9 @@ type TurnLock = std::sync::Weak<tokio::sync::Mutex<()>>;
 #[derive(Default)]
 pub(super) struct CallbackSerial {
     locks: std::sync::Mutex<BTreeMap<CallbackAccount, TurnLock>>,
+    /// The monotonic time before which no Google code exchange may run. Sign-ins
+    /// read only this; the persisted wall time is read once, at startup.
+    hold: std::sync::Mutex<Option<tokio::time::Instant>>,
     /// Test seam: fires when a caller has to queue behind a held lock.
     #[cfg(test)]
     queued: Arc<tokio::sync::Notify>,
@@ -504,38 +477,66 @@ where
         journey: &mut Journey,
         family: ProviderFamily,
     ) -> Step<tokio::sync::OwnedMutexGuard<()>> {
-        // The wait is measured from NOW, not from admission: store work since
-        // then has already used part of the journey's window.
+        // The journey's window is measured from NOW, not from admission, and
+        // turned into one monotonic end that covers the whole of this method:
+        // the wait for the gate, any wait for the hold after a Google revoke,
+        // and the recheck. Nothing here reads a wall clock but the deadline test.
         let start = provider
             .now_unix()
             .map_err(|_| CallbackOutcome::Unavailable)?;
         journey.now = start;
-        let admitted = &journey.admitted;
-        let queue = self.callbacks.turn(
-            &admitted.owner_authority,
-            &admitted.owner_subject,
-            &admitted.account_id,
-            family,
-        );
-        let deadline = admitted.deadline;
-        let wait =
-            deadline.map(|deadline| std::time::Duration::from_secs(deadline.saturating_sub(start)));
-        let waited = bounded(queue, wait).await;
-        // One reading serves both ways out: the wait ran out, or the gate came
-        // late. Either ends the journey as expired, recorded at the time it
-        // ended (an unreadable clock keeps `start`), and nothing is exchanged.
-        let now = provider.now_unix().ok();
-        if let Some(now) = now {
-            journey.now = now;
-        }
-        match gate_verdict(waited, now, deadline) {
-            Gate::Proceed(turn) => Ok(turn),
-            Gate::ClockLost => Err(CallbackOutcome::Unavailable),
-            Gate::Expired => {
-                let (status, reason) = (JourneyStatus::Expired, JourneyReason::Expired);
-                Err(self.finish(journey, status, reason).await)
+        let deadline = journey.admitted.deadline;
+        let end = deadline.map(|deadline| {
+            tokio::time::Instant::now()
+                + std::time::Duration::from_secs(deadline.saturating_sub(start))
+        });
+        loop {
+            let admitted = &journey.admitted;
+            let queue = self.callbacks.turn(
+                &admitted.owner_authority,
+                &admitted.owner_subject,
+                &admitted.account_id,
+                family,
+            );
+            let wait = end.map(|end| end.saturating_duration_since(tokio::time::Instant::now()));
+            let waited = bounded(queue, wait).await;
+            // One reading serves both ways out: the wait ran out, or the gate
+            // came late. Either ends the journey as expired, recorded at the
+            // time it ended (an unreadable clock keeps the last reading).
+            let now = provider.now_unix().ok();
+            if let Some(now) = now {
+                journey.now = now;
+            }
+            let turn = match gate_verdict(waited, now, deadline) {
+                Gate::Proceed(turn) => turn,
+                Gate::ClockLost => return Err(CallbackOutcome::Unavailable),
+                Gate::Expired => return Err(self.expire(journey).await),
+            };
+            if end.is_some_and(|end| tokio::time::Instant::now() >= end) {
+                return Err(self.expire(journey).await);
+            }
+            // A Google sign-in waits out the hold after a revoke OUTSIDE the
+            // gate (a disconnect must never queue behind a sleeping sign-in),
+            // then takes the gate again and looks once more.
+            let hold = self.callbacks.hold_until();
+            let Some(until) = hold
+                .filter(|u| family == ProviderFamily::Google && *u > tokio::time::Instant::now())
+            else {
+                return Ok(turn);
+            };
+            drop(turn);
+            tracing::info!("a Google sign-in waits for the hold after a revoke");
+            tokio::time::sleep_until(end.map_or(until, |end| until.min(end))).await;
+            if end.is_some_and(|end| tokio::time::Instant::now() >= end) {
+                return Err(self.expire(journey).await);
             }
         }
+    }
+
+    /// Ends the journey as expired and answers with the retryable page.
+    async fn expire(&self, journey: &Journey) -> CallbackOutcome {
+        let (status, reason) = (JourneyStatus::Expired, JourneyReason::Expired);
+        self.finish(journey, status, reason).await
     }
 
     async fn run_callback(&self, request: CallbackRequest) -> Step<CallbackOutcome> {
@@ -713,6 +714,29 @@ where
         !matches!(answered, Ok(Ok(false)))
     }
 
+    /// Hold every Google code exchange back for a window, durably and in
+    /// memory, BEFORE a Google revoke is sent. The stored wall-clock time is
+    /// written first, so a crash after the send cannot lose it; the in-memory
+    /// hold is monotonic, so sign-ins never read a wall clock. Returns the
+    /// monotonic time by which the revoke sequence must be over, or `Err` when
+    /// the hold could not be written (the caller then sends nothing).
+    pub(super) async fn hold_before_revoke(
+        &self,
+        provider: &Provider<H, C, S>,
+    ) -> Result<tokio::time::Instant, ()> {
+        let now = provider.now_unix().map_err(|_| ())?;
+        let until = now.saturating_add(HOLD_WINDOW.as_secs());
+        let written = self
+            .journey_op(move |store| store.hold_google(until).map_err(JourneyError::Storage))
+            .await;
+        if !matches!(written, Ok(Ok(()))) {
+            return Err(());
+        }
+        let start = tokio::time::Instant::now();
+        self.callbacks.extend_hold(start + HOLD_WINDOW);
+        Ok(start + REVOKE_SEQUENCE_CAP)
+    }
+
     /// The single path out when the exchange worked but nothing gets saved
     /// (H2). It records the reason unless the store already did. Any failure
     /// leaves the user's existing connection alone and just discards the new
@@ -741,6 +765,12 @@ where
             Fresh::Revoke => {}
         }
         let account = journey.admitted.account_id.as_str();
+        // The exchange hold is durable before the provider is asked; if it
+        // cannot be written, nothing is sent.
+        if self.hold_before_revoke(provider).await.is_err() {
+            let failed = revocation_text(ProviderRevocation::Failed);
+            return journey.page(format!("{}; {failed}", reason_text(reason)));
+        }
         let (token, hint) = tokens.refresh_token.as_ref().map_or(
             (&tokens.access_token, TokenTypeHint::AccessToken),
             |refresh| (refresh, TokenTypeHint::RefreshToken),

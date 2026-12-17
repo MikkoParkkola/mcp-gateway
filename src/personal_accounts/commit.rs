@@ -486,6 +486,31 @@ fn restate(
     Ok(retired)
 }
 
+/// Raise the store-wide Google exchange hold to `until` (unix seconds). The
+/// hold never moves earlier: a value at or below the stored one writes
+/// nothing, and nothing ever clears it.
+pub(in crate::personal_accounts) fn hold_google(
+    config: &StoreConfig,
+    slot: &mut Option<Authority>,
+    until: u64,
+) -> Result<(), AccountError> {
+    let authority = slot.as_ref().ok_or(AccountError::StorageUnavailable)?;
+    if authority
+        .google_hold_until
+        .is_some_and(|held| held >= until)
+    {
+        return Ok(());
+    }
+    let mut next = authority.clone();
+    next.commit_revision = next
+        .commit_revision
+        .checked_add(1)
+        .ok_or(AccountError::StorageUnavailable)?;
+    next.google_hold_until = Some(until);
+    let encoded = seal_authority(config, &next).map_err(|e| refusal_as_fault(&e))?;
+    write_manifest(config, slot, &encoded, next).map_err(|e| refusal_as_fault(&e))
+}
+
 pub(in crate::personal_accounts) fn commit_grant(
     config: &StoreConfig,
     slot: &mut Option<Authority>,

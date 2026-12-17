@@ -1,0 +1,10 @@
+src/personal_accounts/commit.rs	hold_google	1	critical	d	hold_google	Raises the stored Google exchange hold, never earlier and never cleared, and writes it before any provider revoke is sent
+src/personal_accounts/revoke.rs	hold_google	1	critical	d	PersonalAccountStore::hold_google	The store entry for that write; a failure here means the revoke sends nothing
+src/personal_accounts/revoke.rs	google_hold	1	critical	d	PersonalAccountStore::google_hold	Reads the stored hold once at startup so a restart keeps the wait
+src/personal_accounts/worker_callback.rs	hold_before_revoke	1	critical	d	CustodyHandle::hold_before_revoke	Writes the durable hold, then the in-memory one, then returns the cutoff the revoke sequence must end by; a failed write sends nothing
+src/personal_accounts/worker_callback.rs	expire	1	critical	d	CustodyHandle::expire	Ends a journey as expired with the retryable page when its window ends during the gate or hold wait
+src/personal_accounts/worker_callback_gate.rs	rebuilt_hold	1	critical	d	rebuilt_hold	Turns the stored wall-clock hold into the time left at startup, at most one window, nothing once passed
+src/personal_accounts/worker_callback_gate.rs	extend_hold	1	critical	d	CallbackSerial::extend_hold	Raises the in-memory monotonic hold and never lowers it
+src/personal_accounts/worker_callback_gate.rs	hold_until	1	critical	d	CallbackSerial::hold_until	The one value a Google sign-in reads to know whether it must wait
+src/personal_accounts/worker_callback_gate.rs	seed_hold	1	critical	d	CallbackSerial::seed_hold	Rebuilds the monotonic hold from the stored one at startup and is the only reader of the stored time
+src/personal_accounts/worker_callback_gate.rs	slot	1	critical	d	CallbackSerial::slot	Takes the hold's lock and recovers it if poisoned so the hold is never lost

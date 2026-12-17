@@ -25,6 +25,8 @@ use crate::wiped_bytes::WipedBytes;
 pub(crate) struct RevocationMaterial {
     tokens: Vec<(WipedBytes, TokenTypeHint)>,
     sending: Sending,
+    /// Whose revoke it is: a Google one holds every Google exchange back.
+    family: ProviderFamily,
 }
 
 /// Whether the provider is to be asked at all. `Withhold`: the tokens were
@@ -47,7 +49,7 @@ impl std::fmt::Debug for RevocationMaterial {
 
 impl RevocationMaterial {
     /// Moves the tokens out; the record's own copies are left empty.
-    fn take_from(mut record: GrantRecord) -> Option<Self> {
+    fn take_from(mut record: GrantRecord, family: ProviderFamily) -> Option<Self> {
         let mut tokens = Vec::with_capacity(2);
         if let Some(refresh) = record.refresh_token.take().filter(|t| !t.is_empty()) {
             tokens.push((
@@ -65,6 +67,7 @@ impl RevocationMaterial {
         (!tokens.is_empty()).then_some(Self {
             tokens,
             sending: Sending::Send,
+            family,
         })
     }
 
@@ -75,6 +78,7 @@ impl RevocationMaterial {
         Self {
             tokens: Vec::new(),
             sending: Sending::Withhold,
+            family: ProviderFamily::Google,
         }
     }
 
@@ -156,7 +160,7 @@ impl PersonalAccountStore {
                 own.is_some_and(|entry| entry.state.holds_tokens()) && held_beside(current, &digest)
             });
         super::storage::commit::revoke(&self.config, &mut authority, account)?;
-        let material = retained.and_then(RevocationMaterial::take_from);
+        let material = retained.and_then(|record| RevocationMaterial::take_from(record, family));
         Ok(if withhold {
             Some(RevocationMaterial::withheld(material))
         } else {
@@ -182,6 +186,21 @@ impl PersonalAccountStore {
         let authority = self.lock_authority();
         let current = authority.as_ref().ok_or(AccountError::StorageUnavailable)?;
         Ok(held_beside(current, ""))
+    }
+
+    /// Raise the store-wide hold on Google code exchanges to `until` (unix
+    /// seconds), durably, before a Google revoke is sent. It never moves
+    /// earlier and is never cleared.
+    pub(crate) fn hold_google(&self, until: u64) -> Result<(), AccountError> {
+        let mut authority = self.lock_authority();
+        super::storage::commit::hold_google(&self.config, &mut authority, until)
+    }
+
+    /// The stored hold, unix seconds, or `None` when none was ever written.
+    pub(crate) fn google_hold(&self) -> Result<Option<u64>, AccountError> {
+        let authority = self.lock_authority();
+        let current = authority.as_ref().ok_or(AccountError::StorageUnavailable)?;
+        Ok(current.google_hold_until)
     }
 }
 
@@ -284,10 +303,26 @@ where
         let Ok(provider) = self.provider() else {
             return ProviderOutcome::Failed;
         };
+        // A Google revoke holds every Google exchange back first, durably, and
+        // fixes the cutoff the whole sequence must finish by; if the hold
+        // cannot be written nothing is sent.
+        let cutoff = if material.family == ProviderFamily::Google {
+            match self.hold_before_revoke(&provider).await {
+                Ok(cutoff) => Some(cutoff),
+                Err(()) => return ProviderOutcome::Failed,
+            }
+        } else {
+            None
+        };
         let mut outcome = ProviderOutcome::Confirmed;
         // Every token is attempted even after a failure: a dead refresh token
         // says nothing about whether the access token is still live (R3-3).
+        // A call that cannot start inside the cutoff is skipped.
         for (token, hint) in &material.tokens {
+            if cutoff.is_some_and(|cutoff| tokio::time::Instant::now() >= cutoff) {
+                outcome = ProviderOutcome::Failed;
+                break;
+            }
             let token = std::str::from_utf8(token.expose_bytes()).unwrap_or_default();
             match provider.revoke_token(account_id, token, *hint).await {
                 ProviderRevocation::Confirmed => {}
