@@ -490,6 +490,10 @@ pub enum KubernetesCommand {
 }
 
 /// What `cap validate` takes besides its file.
+#[cfg_attr(
+    not(feature = "webui"),
+    allow(dead_code, reason = "`--local` is read only by the gateway routing")
+)]
 #[derive(clap::Args, Debug)]
 pub(crate) struct ValidateOutput {
     /// Print one JSON document on stdout
@@ -503,6 +507,10 @@ pub(crate) struct ValidateOutput {
 }
 
 /// What `cap list` takes besides its directory.
+#[cfg_attr(
+    not(feature = "webui"),
+    allow(dead_code, reason = "`--local` is read only by the gateway routing")
+)]
 #[derive(clap::Args, Debug)]
 pub(crate) struct ListOutput {
     /// Print one JSON document on stdout
