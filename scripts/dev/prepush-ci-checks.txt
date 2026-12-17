@@ -61,6 +61,7 @@ python3 scripts/ci/test_lib_gates_wiring.py	0	closed
 python3 scripts/ci/test_check_per_call_stages.py	0	closed
 python3 scripts/ci/test_docker_pr_scope.py	0	closed
 python3 scripts/ci/test_docs_only_gating.py	1	closed
+python3 scripts/ci/test_gating_routes.py	1	closed
 python3 scripts/ci/test_upgrading_step_bounds.py	0	closed
 python3 scripts/ci/test_upgrading_step_bounds.py --self-test	0	closed
 python3 scripts/ci/test_with_memory_log.py	24	closed
