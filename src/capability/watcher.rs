@@ -103,41 +103,10 @@ use fingerprint::Fingerprint;
 #[path = "watcher_backoff.rs"]
 mod backoff;
 
-/// In-flight reload bookkeeping (MIK-8651 LOUD.1, candidate e): the loop holds
-/// the spawned reload's start time and the stage it last reported, and warns
-/// once when the reload runs past `reload_slow`. A hung reload is reported,
-/// never cancelled or healed.
-struct InFlight {
-    started: Instant,
-    stage: Arc<std::sync::atomic::AtomicU8>,
-    warned: bool,
-}
+#[path = "watcher_inflight.rs"]
+mod inflight;
 
-impl InFlight {
-    /// The slow-reload warning, at most once: `Some(message)` when `now` has
-    /// reached `started + reload_slow` and no warning has fired yet, `None`
-    /// before that and on every later call.
-    fn slow_warning(&mut self, now: Instant, reload_slow: Duration) -> Option<String> {
-        if self.warned {
-            return None;
-        }
-        if now.saturating_duration_since(self.started) < reload_slow {
-            return None;
-        }
-        self.warned = true;
-        let stage = match self.stage.load(std::sync::atomic::Ordering::SeqCst) {
-            1 => "scan",
-            2 => "reload",
-            3 => "callback",
-            // 0, and anything else: the task reports 1-3 before each step.
-            _ => "starting",
-        };
-        let slow_secs = reload_slow.as_secs();
-        Some(format!(
-            "capability reload still running after {slow_secs}s: stage {stage}"
-        ))
-    }
-}
+use inflight::InFlight;
 
 /// Mutable state of the reload loop, threaded through its tick helpers.
 #[derive(Default)]
