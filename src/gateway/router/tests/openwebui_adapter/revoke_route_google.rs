@@ -7,6 +7,7 @@
 //! `google` on another issuer is revoked as before.
 
 use super::*;
+use crate::test_pause::within;
 
 const GOOGLE_ISSUER: &str = "https://accounts.google.com";
 
@@ -202,6 +203,9 @@ async fn google_issuer_under_another_label_still_withholds_beside_another_owner(
     assert_eq!((status, body), (StatusCode::OK, not_sent_body()));
     assert!(gw.fixture.received().is_empty(), "no request to /revoke");
 }
+
+#[path = "revoke_route_google_hold.rs"]
+mod hold;
 
 /// Control: a non-Google provider keeps revoking whatever else is connected.
 #[tokio::test(flavor = "multi_thread")]
