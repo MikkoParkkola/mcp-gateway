@@ -144,3 +144,31 @@ async fn a_hold_never_moves_earlier() {
     // THEN: the first one stands
     assert_eq!(serial.hold_until(), Some(far));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_startup_that_cannot_read_the_hold_holds_a_whole_window() {
+    // GIVEN: a fresh gate and an unreadable stored hold
+    let serial = super::CallbackSerial::default();
+    assert_eq!(serial.hold_until(), None);
+    // WHEN: startup assumes the worst
+    serial.seed_full_hold();
+    // THEN: one full window is held from now
+    let held = serial.hold_until().expect("a hold was set");
+    assert!(held >= tokio::time::Instant::now() + HOLD_WINDOW);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_revoke_call_still_running_at_the_cutoff_is_cut_off_as_failed() {
+    use crate::personal_accounts::provider::ProviderRevocation;
+    use crate::personal_accounts::revoke::within_cutoff;
+    // GIVEN: a call that never answers and a cutoff 20 s out
+    let cutoff = tokio::time::Instant::now() + Duration::from_secs(20);
+    let hangs = std::future::pending::<ProviderRevocation>();
+    // WHEN / THEN: the paused clock jumps to the cutoff and the call is Failed
+    let cut = within_cutoff(Some(cutoff), hangs).await;
+    assert!(matches!(cut, ProviderRevocation::Failed));
+    assert!(tokio::time::Instant::now() >= cutoff);
+    // AND: with no cutoff the answer passes through
+    let kept = within_cutoff(None, async { ProviderRevocation::Confirmed }).await;
+    assert!(matches!(kept, ProviderRevocation::Confirmed));
+}

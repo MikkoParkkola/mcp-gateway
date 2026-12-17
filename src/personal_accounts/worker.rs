@@ -193,10 +193,13 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
         // refusal on first use.
         let store = PersonalAccountStore::open(config)?;
         // The stored Google exchange hold is read once, here, and becomes a
-        // monotonic hold; nothing reads the wall clock for it while running.
+        // monotonic hold; nothing reads the wall clock for it while running. On
+        // any doubt (the clock or the store will not answer) a full window is
+        // held: that only delays a sign-in, it never lets one through early.
         let callbacks = callback::CallbackSerial::default();
-        if let Ok(now) = crate::clock::unix_secs() {
-            callbacks.seed_hold(store.google_hold().ok().flatten(), now);
+        match (crate::clock::unix_secs(), store.google_hold()) {
+            (Ok(now), Ok(stored)) => callbacks.seed_hold(stored, now),
+            _ => callbacks.seed_full_hold(),
         }
         let capacity = capacity.max(1);
         let (done_tx, done_rx) = tokio::sync::watch::channel(false);

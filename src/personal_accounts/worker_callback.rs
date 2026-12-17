@@ -15,6 +15,7 @@ use crate::personal_accounts::provider::{
     Clock, ConsentIdentity, PersonalOAuthRefresh, ProviderHttp, ProviderRevocation, SecretSource,
     TokenTypeHint,
 };
+use crate::personal_accounts::revoke::within_cutoff;
 use crate::personal_accounts::scope::{ScopeComparison, compare_google, is_google};
 use crate::personal_accounts::service::{
     CredentialReleaseObserver, ProviderRefreshError, TokenRefresh,
@@ -79,7 +80,8 @@ enum Mark {
 /// before any provider call.
 #[derive(Clone, Copy)]
 enum Fresh {
-    Revoke,
+    /// Revoke the fresh tokens; a Google revoke holds Google exchanges back.
+    Revoke(ProviderFamily),
     /// A disconnect fenced the sign-in, but another entry may hold a grant at
     /// the same Google project: the tokens are dropped and Google is not asked.
     NotSent,
@@ -469,21 +471,18 @@ where
         Ok((code, consumed.verifier, descriptor))
     }
 
-    /// Waits for this callback's gate, but never past the journey's own
-    /// deadline, and judges the deadline again once the gate is held and
-    /// before anything is sent to the provider. A callback that queued too long
-    /// ends its journey with a retryable answer (start the sign-in again); it
-    /// never makes a late exchange. The gate is released when the guard drops.
+    /// Waits for this callback's gate, never past the journey's deadline, and
+    /// judges the deadline again once the gate is held, before anything is
+    /// sent. A callback that queued too long ends its journey with a retryable
+    /// answer; it never makes a late exchange. The guard releases the gate.
     async fn enter_gate(
         &self,
         provider: &Provider<H, C, S>,
         journey: &mut Journey,
         family: ProviderFamily,
     ) -> Step<tokio::sync::OwnedMutexGuard<()>> {
-        // The journey's window is measured from NOW, not from admission, and
-        // turned into one monotonic end that covers the whole of this method:
-        // the wait for the gate, any wait for the hold after a Google revoke,
-        // and the recheck. Nothing here reads a wall clock but the deadline test.
+        // One monotonic end, measured from now, covers the gate wait, any hold
+        // wait and the recheck; only the deadline test reads a wall clock.
         let start = provider
             .now_unix()
             .map_err(|_| CallbackOutcome::Unavailable)?;
@@ -534,6 +533,8 @@ where
             tracing::info!("a Google sign-in waits for the hold after a revoke");
             tokio::time::sleep_until(end.map_or(until, |end| until.min(end))).await;
             if end.is_some_and(|end| tokio::time::Instant::now() >= end) {
+                // Recorded when the journey ended, not before the wait.
+                journey.now = provider.now_unix().unwrap_or(journey.now);
                 return Err(self.expire(journey).await);
             }
         }
@@ -707,7 +708,7 @@ where
         if family == ProviderFamily::Google && self.google_grant_held().await {
             (Fresh::NotSent, "withhold_fresh_tokens")
         } else {
-            (Fresh::Revoke, "revoke_fresh_tokens")
+            (Fresh::Revoke(family), "revoke_fresh_tokens")
         }
     }
 
@@ -730,18 +731,26 @@ where
         &self,
         provider: &Provider<H, C, S>,
     ) -> Result<tokio::time::Instant, ()> {
-        let now = provider.now_unix().map_err(|_| ())?;
+        // One sample, before the write, times all three: the stored hold, the
+        // live hold and the cutoff. A slow write can then only shorten the
+        // time left to send, never leave the stored hold behind the live one.
+        let wall = provider.now_unix().map_err(|_| ())?;
+        let start = tokio::time::Instant::now();
         let window = self.callbacks.window();
-        let until = now.saturating_add(window.as_secs());
+        let until = wall.saturating_add(window.as_secs());
         let written = self
             .journey_op(move |store| store.hold_google(until).map_err(JourneyError::Storage))
             .await;
         if !matches!(written, Ok(Ok(()))) {
             return Err(());
         }
-        let start = tokio::time::Instant::now();
         self.callbacks.extend_hold(start + window);
-        Ok(start + REVOKE_SEQUENCE_CAP)
+        let cutoff = start + REVOKE_SEQUENCE_CAP;
+        // A write that used up the sequence budget leaves nothing to send in.
+        if tokio::time::Instant::now() >= cutoff {
+            return Err(());
+        }
+        Ok(cutoff)
     }
 
     /// The single path out when the exchange worked but nothing gets saved
@@ -764,25 +773,33 @@ where
             // Best effort: the page reports the reason even if the write fails.
             let _ = self.finish(journey, JourneyStatus::Failed, reason).await;
         }
-        match fresh {
+        let family = match fresh {
             Fresh::Drop => return journey.page(not_saved(reason)),
             Fresh::NotSent => {
                 return journey.page(format!("{}; provider_not_sent", reason_text(reason)));
             }
-            Fresh::Revoke => {}
-        }
+            Fresh::Revoke(family) => family,
+        };
         let account = journey.admitted.account_id.as_str();
-        // The exchange hold is durable before the provider is asked; if it
-        // cannot be written, nothing is sent.
-        if self.hold_before_revoke(provider).await.is_err() {
-            let failed = revocation_text(ProviderRevocation::Failed);
-            return journey.page(format!("{}; {failed}", reason_text(reason)));
-        }
+        // A Google revoke's exchange hold is durable before the provider is
+        // asked; if it cannot be written, nothing is sent. Other providers
+        // neither need nor set it.
+        let cutoff = if family == ProviderFamily::Google {
+            match self.hold_before_revoke(provider).await {
+                Ok(cutoff) => Some(cutoff),
+                Err(()) => {
+                    let failed = revocation_text(ProviderRevocation::Failed);
+                    return journey.page(format!("{}; {failed}", reason_text(reason)));
+                }
+            }
+        } else {
+            None
+        };
         let (token, hint) = tokens.refresh_token.as_ref().map_or(
             (&tokens.access_token, TokenTypeHint::AccessToken),
             |refresh| (refresh, TokenTypeHint::RefreshToken),
         );
-        let revocation = provider.revoke_token(account, token, hint).await;
+        let revocation = within_cutoff(cutoff, provider.revoke_token(account, token, hint)).await;
         journey.page(format!(
             "{}; {}",
             reason_text(reason),

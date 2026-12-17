@@ -63,6 +63,12 @@ impl CallbackSerial {
         };
         self.extend_hold(Mono::now() + left);
     }
+
+    /// Startup when the stored hold cannot be read or compared: assume a revoke
+    /// may have just been sent and hold one whole window.
+    pub(in super::super) fn seed_full_hold(&self) {
+        self.extend_hold(Mono::now() + HOLD_WINDOW);
+    }
 }
 
 /// Longest Google revoke sequence: two token calls at the provider's 10 s

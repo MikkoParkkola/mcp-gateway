@@ -131,6 +131,20 @@ impl ProviderOutcome {
     }
 }
 
+/// Runs one provider revoke call, cut off at `cutoff` when there is one. A cut
+/// call has an unknown outcome and is reported `Failed`.
+pub(in crate::personal_accounts) async fn within_cutoff(
+    cutoff: Option<tokio::time::Instant>,
+    call: impl std::future::Future<Output = ProviderRevocation>,
+) -> ProviderRevocation {
+    match cutoff {
+        Some(cutoff) => tokio::time::timeout_at(cutoff, call)
+            .await
+            .unwrap_or(ProviderRevocation::Failed),
+        None => call.await,
+    }
+}
+
 impl PersonalAccountStore {
     /// Tombstone the account and return the provider tokens it still held.
     ///
@@ -318,14 +332,16 @@ where
         let mut outcome = ProviderOutcome::Confirmed;
         // Every token is attempted even after a failure: a dead refresh token
         // says nothing about whether the access token is still live (R3-3).
-        // A call that cannot start inside the cutoff is skipped.
+        // A call that cannot start inside the cutoff is skipped, and one still
+        // running at it is cut off: either way the outcome is unknown, `Failed`.
         for (token, hint) in &material.tokens {
             if cutoff.is_some_and(|cutoff| tokio::time::Instant::now() >= cutoff) {
                 outcome = ProviderOutcome::Failed;
                 break;
             }
             let token = std::str::from_utf8(token.expose_bytes()).unwrap_or_default();
-            match provider.revoke_token(account_id, token, *hint).await {
+            let call = provider.revoke_token(account_id, token, *hint);
+            match within_cutoff(cutoff, call).await {
                 ProviderRevocation::Confirmed => {}
                 ProviderRevocation::Unsupported => return ProviderOutcome::Unsupported,
                 ProviderRevocation::Failed => outcome = ProviderOutcome::Failed,
