@@ -11,12 +11,12 @@ use super::super::resolve::{Held, resolve_held};
 use super::*;
 use crate::capability::{CapabilityBackend, CapabilityExecutor};
 
-const NEW: &str = "capability_unapproved";
+pub(super) const NEW: &str = "capability_unapproved";
 const SHADOWS: &str = "capability_shadows";
 const NOT_LOADABLE: &str = "capability_not_loadable";
 const CHANGED: &str = "capability_changed";
 
-fn cap(name: &str, description: &str) -> String {
+pub(super) fn cap(name: &str, description: &str) -> String {
     format!(
         "name: {name}\ndescription: {description}\nproviders:\n  primary:\n    service: rest\n    config:\n      base_url: https://api.invalid\n      path: /k\n"
     )
@@ -24,11 +24,11 @@ fn cap(name: &str, description: &str) -> String {
 
 /// A gateway whose capability root holds one approved file, with the lock
 /// beside its config, and the tick running.
-struct Bench {
-    state: Arc<AppState>,
-    backend: Arc<CapabilityBackend>,
-    cfg: tempfile::TempDir,
-    root: tempfile::TempDir,
+pub(super) struct Bench {
+    pub(super) state: Arc<AppState>,
+    pub(super) backend: Arc<CapabilityBackend>,
+    pub(super) cfg: tempfile::TempDir,
+    pub(super) root: tempfile::TempDir,
     _held: (
         crate::gateway::router::tests::FixtureDir,
         Arc<TransparencyLogger>,
@@ -40,7 +40,7 @@ struct Bench {
 impl Bench {
     /// `extra`: files written under the root besides the approved `a.yaml`
     /// (name `approved`), each listed in the lock when `listed` names it.
-    async fn start(extra: &[(&str, String)], listed: &[(&str, &str)]) -> Self {
+    pub(super) async fn start(extra: &[(&str, String)], listed: &[(&str, &str)]) -> Self {
         let cfg = tempfile::TempDir::new().expect("cfg dir");
         let root = tempfile::TempDir::new().expect("root dir");
         let config = cfg.path().join("gateway.yaml");
@@ -99,12 +99,12 @@ impl Bench {
         }
     }
 
-    fn file(&self, rel: &str) -> PathBuf {
+    pub(super) fn file(&self, rel: &str) -> PathBuf {
         self.root.path().join(rel)
     }
 
     /// The list once an item of `kind` is in it (or after a generous bound).
-    async fn listed(&self, kind: &str) -> Value {
+    pub(super) async fn listed(&self, kind: &str) -> Value {
         let bound = tokio::time::Instant::now() + Duration::from_secs(30);
         loop {
             let (_, body) = get(&self.state, true).await;
@@ -137,7 +137,12 @@ impl Bench {
 
     /// A resolve by a caller holding exactly the permissions `held` names,
     /// through the handler's own core (no role holds only one of them).
-    async fn resolve_as(&self, held: Held, id: &str, body: &Value) -> (StatusCode, Value) {
+    pub(super) async fn resolve_as(
+        &self,
+        held: Held,
+        id: &str,
+        body: &Value,
+    ) -> (StatusCode, Value) {
         let actor = crate::control_plane::ControlPlaneActor {
             actor_id: "a".to_owned(),
             display_name: "a".to_owned(),
@@ -151,7 +156,7 @@ impl Bench {
     }
 }
 
-fn of_kind<'a>(body: &'a Value, kind: &str) -> Vec<&'a Value> {
+pub(super) fn of_kind<'a>(body: &'a Value, kind: &str) -> Vec<&'a Value> {
     body["decisions"]
         .as_array()
         .map(|items| items.iter().filter(|item| item["kind"] == kind).collect())
@@ -166,7 +171,7 @@ fn id_of(body: &Value, kind: &str) -> String {
         .to_owned()
 }
 
-fn accept(item: &Value) -> Value {
+pub(super) fn accept(item: &Value) -> Value {
     let digest = item["scope_digest"].as_str().unwrap_or("absent");
     json!({"action": "accept", "reason": "reviewed", "scope_digest": digest})
 }
@@ -273,7 +278,7 @@ async fn a_capability_item_is_recognised_by_accept_and_not_resolvable_by_deny() 
 }
 
 /// The first listed item of `kind`, or null.
-fn first_of(body: &Value, kind: &str) -> Value {
+pub(super) fn first_of(body: &Value, kind: &str) -> Value {
     of_kind(body, kind)
         .first()
         .map_or(Value::Null, |item| (*item).clone())

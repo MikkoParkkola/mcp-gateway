@@ -1,0 +1,276 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! Accepting a capability item writes one entry into the lock, under the
+//! approval permission, with its audit events, and refuses (writing nothing)
+//! whenever what the operator saw is no longer what is on disk.
+
+use super::super::resolve::Held;
+use super::lock::{Bench, NEW, accept, cap, of_kind};
+use super::*;
+use std::fmt::Write as _;
+
+/// An approver who may not grant access.
+const APPROVER: Held = Held {
+    grant: false,
+    approve: true,
+};
+
+/// The lock file as it is on disk now.
+fn lock_text(bench: &Bench) -> String {
+    std::fs::read_to_string(bench.cfg.path().join("capabilities.lock")).expect("the lock")
+}
+
+/// How many entries the lock text lists.
+fn entries(bench: &Bench) -> usize {
+    lock_text(bench).matches("sha256").count()
+}
+
+/// The approval events the governance audit kept, oldest first.
+fn approval_events(bench: &Bench) -> Vec<crate::control_plane::ControlPlaneAuditEvent> {
+    let store = bench.state.control_plane_store.as_ref().expect("a store");
+    let mut events: Vec<_> = store
+        .read_audit(&crate::control_plane::AuditFilter::new(200))
+        .expect("the audit reads")
+        .events
+        .into_iter()
+        .filter(|event| event.action == crate::control_plane::ControlPlaneAction::ApproveServer)
+        .collect();
+    events.reverse();
+    events
+}
+
+/// The listed items of the new-capability kind, in list order.
+async fn pending(bench: &Bench) -> Vec<Value> {
+    let body = bench.listed(NEW).await;
+    of_kind(&body, NEW).into_iter().cloned().collect()
+}
+
+/// T7: an accept writes exactly one entry, with the digest of the bytes
+/// shown and the name parsed from them; the item is gone from the list
+/// before the answer, and the file is served as approved.
+#[tokio::test]
+async fn an_accept_writes_exactly_one_entry_and_the_file_is_served_approved() {
+    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let items = pending(&bench).await;
+    assert_eq!(items.len(), 1);
+    let before = entries(&bench);
+    let (status, reply) = bench
+        .resolve_as(
+            APPROVER,
+            items[0]["id"].as_str().unwrap(),
+            &accept(&items[0]),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(entries(&bench), before + 1, "{}", lock_text(&bench));
+    let text = lock_text(&bench);
+    assert!(
+        text.contains("b.yaml") && text.contains("name: fresh"),
+        "{text}"
+    );
+    assert!(text.contains(&crate::hashing::sha256_hex(
+        cap("fresh", "a new one").as_bytes()
+    )));
+    let (_, body) = get(&bench.state, true).await;
+    assert!(
+        of_kind(&body, NEW).is_empty(),
+        "the list is current: {body}"
+    );
+    bench.backend.reload().await.expect("reloads");
+    let served = bench
+        .backend
+        .list_capabilities()
+        .into_iter()
+        .find(|capability| capability.name == "fresh")
+        .map(|capability| capability.providers.integrity());
+    assert_eq!(served, Some(crate::capability::Integrity::Verified));
+}
+
+/// T6: the file changed after it was listed: 409, and the lock is untouched.
+#[tokio::test]
+async fn an_accept_after_the_file_changed_is_a_conflict_and_writes_nothing() {
+    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let items = pending(&bench).await;
+    let id = items[0]["id"].as_str().unwrap();
+    let kept = lock_text(&bench);
+    std::fs::write(bench.file("b.yaml"), cap("fresh", "changed since")).expect("edit");
+    let (status, reply) = bench.resolve_as(APPROVER, id, &accept(&items[0])).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    assert_eq!(lock_text(&bench), kept);
+    assert!(
+        approval_events(&bench)
+            .iter()
+            .all(|e| !e.reason.contains("committed"))
+    );
+}
+
+/// T16a: a hand edit of the lock after the item was listed: 409, and the
+/// edit is kept.
+#[tokio::test]
+async fn an_accept_after_a_hand_edit_of_the_lock_is_a_conflict_and_keeps_the_edit() {
+    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let items = pending(&bench).await;
+    let id = items[0]["id"].as_str().unwrap();
+    let edited = format!("{}# hand edit\n", lock_text(&bench));
+    std::fs::write(bench.cfg.path().join("capabilities.lock"), &edited).expect("edit");
+    let (status, reply) = bench.resolve_as(APPROVER, id, &accept(&items[0])).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    assert_eq!(lock_text(&bench), edited);
+}
+
+/// T30: two accepts from the same listed state: one succeeds, the other is
+/// a conflict; after a refresh the retry succeeds and both entries survive.
+#[tokio::test]
+async fn two_accepts_from_one_state_give_one_conflict_and_a_retry_keeps_both() {
+    let files = [
+        ("b.yaml", cap("first", "one")),
+        ("c.yaml", cap("second", "two")),
+    ];
+    let bench = Bench::start(&files, &[]).await;
+    let items = pending(&bench).await;
+    assert_eq!(items.len(), 2);
+    let before = entries(&bench);
+    let ids: Vec<&str> = items.iter().map(|i| i["id"].as_str().unwrap()).collect();
+    let (one, _) = bench.resolve_as(APPROVER, ids[0], &accept(&items[0])).await;
+    let (two, reply) = bench.resolve_as(APPROVER, ids[1], &accept(&items[1])).await;
+    assert_eq!(
+        (one, two),
+        (StatusCode::OK, StatusCode::CONFLICT),
+        "{reply}"
+    );
+    assert_eq!(entries(&bench), before + 1);
+    let fresh = pending(&bench).await;
+    assert_eq!(fresh.len(), 1, "the other is still listed");
+    let id = fresh[0]["id"].as_str().unwrap();
+    let (status, reply) = bench.resolve_as(APPROVER, id, &accept(&fresh[0])).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(entries(&bench), before + 2, "{}", lock_text(&bench));
+}
+
+/// T28: an accept writes two audit events under the approval action, each
+/// with its own id; a refused accept writes none.
+#[tokio::test]
+async fn an_accept_writes_an_intent_and_an_outcome_event_with_their_own_ids() {
+    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let items = pending(&bench).await;
+    let id = items[0]["id"].as_str().unwrap();
+    std::fs::write(bench.file("b.yaml"), cap("fresh", "changed since")).expect("edit");
+    let (status, _) = bench.resolve_as(APPROVER, id, &accept(&items[0])).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        approval_events(&bench).is_empty(),
+        "a refusal writes no event"
+    );
+    std::fs::write(bench.file("b.yaml"), cap("fresh", "a new one")).expect("restore");
+    let (status, reply) = bench.resolve_as(APPROVER, id, &accept(&items[0])).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let events = approval_events(&bench);
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_ne!(events[0].event_id, events[1].event_id);
+    assert!(events.iter().all(|event| !event.rollback.step.is_empty()));
+}
+
+/// A retry of an accept whose answer was lost: the same digest answers
+/// 200 already recorded to an approver and 403 to a grant-only caller, and
+/// the lock holds the entry once.
+#[tokio::test]
+async fn a_retry_of_an_accept_is_answered_as_already_recorded_to_an_approver() {
+    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let items = pending(&bench).await;
+    let id = items[0]["id"].as_str().unwrap();
+    let (status, _) = bench.resolve_as(APPROVER, id, &accept(&items[0])).await;
+    assert_eq!(status, StatusCode::OK);
+    let after = entries(&bench);
+    let (status, reply) = bench.resolve_as(APPROVER, id, &accept(&items[0])).await;
+    assert_eq!(
+        (status, reply["already_recorded"].clone()),
+        (StatusCode::OK, json!(true)),
+        "{reply}"
+    );
+    assert_eq!(entries(&bench), after);
+    let granter = Held {
+        grant: true,
+        approve: false,
+    };
+    let (status, _) = bench.resolve_as(granter, id, &accept(&items[0])).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+/// T40: an accept whose replacement lock would pass 4 MiB is refused before
+/// anything is written.
+#[tokio::test]
+async fn an_accept_that_would_pass_the_size_limit_is_refused_and_writes_nothing() {
+    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let mut padded = lock_text(&bench);
+    let mut at = 0;
+    while padded.len() < (4 << 20) - 200 {
+        at += 1;
+        let _ = writeln!(
+            padded,
+            "    \"p{at}.yaml\": {{sha256: \"{}\", name: pad{at}}}",
+            "a".repeat(64)
+        );
+    }
+    std::fs::write(bench.cfg.path().join("capabilities.lock"), &padded).expect("pad");
+    bench.backend.reload().await.expect("reloads");
+    let items = pending(&bench).await;
+    let id = items[0]["id"].as_str().unwrap();
+    let (status, reply) = bench.resolve_as(APPROVER, id, &accept(&items[0])).await;
+    assert_eq!(
+        (status, reply["error"].clone()),
+        (StatusCode::CONFLICT, json!("lock_too_large")),
+        "{reply}"
+    );
+    assert_eq!(lock_text(&bench), padded);
+    assert!(approval_events(&bench).is_empty());
+}
+
+/// A config directory the gateway cannot write to (no sidecar can be made):
+/// the accept is refused with 409, the lock is untouched and no event is
+/// written. The precise answers for read-only locks are the next slice's.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_accept_where_the_gateway_cannot_write_is_refused_and_writes_nothing() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let items = pending(&bench).await;
+    let id = items[0]["id"].as_str().unwrap();
+    let kept = lock_text(&bench);
+    let dir = bench.cfg.path();
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+    let (status, reply) = bench.resolve_as(APPROVER, id, &accept(&items[0])).await;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).expect("chmod back");
+    assert_eq!(
+        (status, reply["error"].clone()),
+        (StatusCode::CONFLICT, json!("lock_not_writable")),
+        "{reply}"
+    );
+    assert_eq!(lock_text(&bench), kept);
+    assert!(approval_events(&bench).is_empty());
+}
+
+/// The audit store takes an approval event: the written-action pin admits
+/// the approval action (test builds panic on an action nothing has proven
+/// the readers filter).
+#[test]
+fn the_audit_store_takes_an_approval_event() {
+    use crate::control_plane::{
+        ControlPlaneAction, ControlPlaneAuditEvent, ControlPlaneRollbackPlan, ControlPlaneStore,
+        InMemoryControlPlaneStore,
+    };
+    let store = InMemoryControlPlaneStore::default();
+    let event = ControlPlaneAuditEvent {
+        event_id: "e1".to_owned(),
+        actor_id: "a".to_owned(),
+        action: ControlPlaneAction::ApproveServer,
+        target_id: "capability".to_owned(),
+        reason: "approval".to_owned(),
+        rollback: ControlPlaneRollbackPlan {
+            summary: "s".to_owned(),
+            step: "t".to_owned(),
+        },
+        grant_change: None,
+        ui_decision: None,
+    };
+    store.append_audit(&event).expect("appended");
+}
