@@ -372,6 +372,11 @@ fn a_rollback_with_one_failed_delete_names_only_that_entry() {
         .filter(|call| call.starts_with("create "))
         .collect();
     assert_eq!(created.len(), 2, "two entries were made: {created:?}");
+    assert_eq!(
+        home.references().len(),
+        2,
+        "both creates returned a reference, so both entries existed before the rollback"
+    );
     let ApplyError::RollbackIncomplete { left, .. } = &error else {
         panic!("one entry could not be removed, so the error must say so: {error}");
     };
