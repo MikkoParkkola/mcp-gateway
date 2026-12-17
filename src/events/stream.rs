@@ -69,7 +69,7 @@ pub(crate) struct Opened {
     pub items: mpsc::Receiver<Item>,
     /// The stream's place under the caps. The response body takes it
     /// ([`Opened::take_place`]) and holds it for as long as the body lives.
-    pub(super) place: Option<BodyPlace>,
+    pub(super) place: Option<Place>,
     /// Test-only: counted until the transport drops the body.
     #[cfg(test)]
     pub(crate) _body: BodyCount,
@@ -77,7 +77,7 @@ pub(crate) struct Opened {
 
 impl Opened {
     /// The hold on the stream's place, for the body to keep.
-    pub(crate) fn take_place(&mut self) -> Option<BodyPlace> {
+    pub(crate) fn take_place(&mut self) -> Option<Place> {
         self.place.take()
     }
 }
@@ -139,55 +139,53 @@ impl Default for Streams {
     }
 }
 
-/// What one admitted stream holds under both caps: a total permit and a place
-/// in its principal's count. Given back by dropping it, both together.
-struct Held {
-    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+/// What one admitted stream holds under both caps: a total permit, and (by
+/// its principal) a place in that principal's count. Shared by the stream's
+/// two [`Place`]s.
+struct Cell {
+    permit: parking_lot::Mutex<Option<tokio::sync::OwnedSemaphorePermit>>,
     hub: std::sync::Weak<EventsHub>,
     principal: String,
 }
 
-impl Drop for Held {
-    fn drop(&mut self) {
-        let Some(hub) = self.hub.upgrade() else {
-            return;
-        };
-        // One hold: the count and the permit go back together, so no opener
-        // sees one without the other.
-        let mut counts = hub.streams.per_principal.lock();
-        if let Some(count) = counts.get_mut(&self.principal) {
-            *count -= 1;
-            if *count == 0 {
-                counts.remove(&self.principal);
-            }
-        }
-        drop(self.permit.take());
-    }
+/// A stream's place under the caps, held by two parties: its response body
+/// (`body`, which gives the place back when it is dropped or ends) and its
+/// task (which gives it back only at its write deadline, for a body nobody
+/// polls). Whoever lets go first gives it back, once.
+pub(crate) struct Place {
+    cell: Arc<Cell>,
+    body: bool,
 }
-
-/// The place of one stream, shared by its body and its task. Whoever lets go
-/// first gives it back, once.
-#[derive(Clone)]
-pub(super) struct Place(Arc<parking_lot::Mutex<Option<Held>>>);
 
 impl Place {
-    /// Give the place back; later calls do nothing.
+    /// Give the place back: the count and the permit together, under the one
+    /// lock openers take, so none sees one without the other. Later calls,
+    /// from either holder, do nothing.
     pub(super) fn release(&self) {
-        let held = self.0.lock().take();
-        drop(held);
+        let Some(hub) = self.cell.hub.upgrade() else {
+            return;
+        };
+        let mut counts = hub.streams.per_principal.lock();
+        let Some(permit) = self.cell.permit.lock().take() else {
+            return;
+        };
+        if let Some(count) = counts.get_mut(&self.cell.principal) {
+            *count -= 1;
+            if *count == 0 {
+                counts.remove(&self.cell.principal);
+            }
+        }
+        drop(permit);
     }
 }
 
-/// The response body's hold on its stream's place: it is given back when the
-/// body is dropped or ends.
-pub(crate) struct BodyPlace(Place);
-
-impl Drop for BodyPlace {
+impl Drop for Place {
     fn drop(&mut self) {
-        self.0.release();
+        if self.body {
+            self.release();
+        }
     }
 }
-
 /// A running stream task, counted while it lives.
 pub(super) struct TaskCount(Arc<AtomicUsize>);
 
@@ -195,14 +193,6 @@ impl Drop for TaskCount {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
     }
-}
-
-/// What admitting a stream hands out: the body's hold, the task's way to
-/// reclaim the place at its write deadline, and the task's count.
-pub(super) struct Admitted {
-    pub(super) body: BodyPlace,
-    pub(super) reclaim: Place,
-    pub(super) task: TaskCount,
 }
 
 impl Streams {
@@ -213,13 +203,14 @@ impl Streams {
 
     /// Take one stream slot for `principal`, under its own cap and the
     /// total. Both are taken or neither: the count is raised under its lock
-    /// only once the permit is held.
+    /// only once the permit is held. Hands out the body's place, the task's
+    /// place (for its write deadline) and the task's count.
     pub(super) fn admit(
         &self,
         hub: &Arc<EventsHub>,
         principal: &str,
         per_principal: usize,
-    ) -> Result<Admitted, RpcError> {
+    ) -> Result<(Place, Place, TaskCount), RpcError> {
         let mut counts = self.per_principal.lock();
         let mine = counts.get(principal).copied().unwrap_or(0);
         if mine >= per_principal {
@@ -231,16 +222,19 @@ impl Streams {
             .map_err(|_| RpcError::exhausted("streams", Some(total)))?;
         *counts.entry(principal.to_owned()).or_insert(0) += 1;
         self.tasks.fetch_add(1, Ordering::SeqCst);
-        let place = Place(Arc::new(parking_lot::Mutex::new(Some(Held {
-            permit: Some(permit),
+        let cell = Arc::new(Cell {
+            permit: parking_lot::Mutex::new(Some(permit)),
             hub: Arc::downgrade(hub),
             principal: principal.to_owned(),
-        }))));
-        Ok(Admitted {
-            body: BodyPlace(place.clone()),
-            reclaim: place,
-            task: TaskCount(Arc::clone(&self.tasks)),
-        })
+        });
+        Ok((
+            Place {
+                cell: Arc::clone(&cell),
+                body: true,
+            },
+            Place { cell, body: false },
+            TaskCount(Arc::clone(&self.tasks)),
+        ))
     }
 
     /// Test-only: count one more transport holding a stream body.

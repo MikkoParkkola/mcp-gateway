@@ -186,9 +186,9 @@ impl EventsHub {
         }
         let principal = task.caller.principal.clone().unwrap_or_default();
         let per_principal = self.config.max_subscriptions_per_principal;
-        let admitted = self.streams.admit(self, &principal, per_principal)?;
-        task.reclaim = Some(admitted.reclaim);
-        task.count = Some(admitted.task);
+        let (body, reclaim, counted) = self.streams.admit(self, &principal, per_principal)?;
+        task.reclaim = Some(reclaim);
+        task.count = Some(counted);
         let cursor = params.cursor.as_deref();
         let truncated = self.first_position(&mut task, cursor, open.params.as_ref());
         let truncated = truncated.await?;
@@ -197,7 +197,7 @@ impl EventsHub {
         Ok(Opened {
             first,
             items,
-            place: Some(admitted.body),
+            place: Some(body),
             #[cfg(test)]
             _body: self.streams.body(),
         })
