@@ -495,14 +495,17 @@ where
         });
         loop {
             let admitted = &journey.admitted;
-            let queue = self.callbacks.turn(
-                &admitted.owner_authority,
-                &admitted.owner_subject,
-                &admitted.account_id,
-                family,
-            );
             let wait = end.map(|end| end.saturating_duration_since(tokio::time::Instant::now()));
-            let waited = bounded(queue, wait).await;
+            let waited = bounded(
+                self.callbacks.turn(
+                    &admitted.owner_authority,
+                    &admitted.owner_subject,
+                    &admitted.account_id,
+                    family,
+                ),
+                wait,
+            )
+            .await;
             // One reading serves both ways out: the wait ran out, or the gate
             // came late. Either ends the journey as expired, recorded at the
             // time it ended (an unreadable clock keeps the last reading).
