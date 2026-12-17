@@ -12,11 +12,11 @@ use super::*;
 /// Stale-check results the rows tell apart: the walk gave up, or a
 /// fingerprint.
 fn bounded() -> u64 {
-    Backoff::sig_of(&None)
+    Backoff::sig_of(None)
 }
 
 fn known(tag: &str) -> u64 {
-    Backoff::sig_of(&Some(vec![(0, tag.to_string(), 1, 1)]))
+    Backoff::sig_of(Some(&vec![(0, tag.to_string(), 1, 1)]))
 }
 
 /// The world of one root that is incomplete on every reload with the same
@@ -134,6 +134,9 @@ fn a_changed_result_restarts_the_cadence_in_both_directions() {
     }
 }
 
+/// How long the bounded-root row watches the retries: thirty-six stale ticks.
+const OBSERVE_WINDOW: Duration = Duration::from_millis(3600);
+
 /// A root whose walk stops at the reader's depth bound, so every reload of it
 /// is incomplete. Nested 18 deep: the bound is 16.
 fn deep_root() -> tempfile::TempDir {
@@ -163,6 +166,7 @@ async fn a_bounded_root_is_not_reloaded_on_every_stale_tick() {
     let backend = backend_over(dir.path()).await;
     let (event_tx, event_rx) = mpsc::channel(100);
     let (_shutdown_tx, shutdown_rx) = broadcast::channel(1);
+    // limit-under-test (absorbed-by: OBSERVE_WINDOW): the 3.6 s window holds thirty stale ticks, so a stall cannot flip the count
     let tuning = ReloadTuning {
         stale_check: Some(Duration::from_millis(100)),
         debounce: Duration::from_millis(20),
@@ -171,7 +175,7 @@ async fn a_bounded_root_is_not_reloaded_on_every_stale_tick() {
     CapabilityWatcher::spawn_reload_task_tuned(backend, event_rx, shutdown_rx, None, tuning);
     event_tx.send(()).await.expect("the task takes the event");
     // timing: absence
-    tokio::time::sleep(Duration::from_millis(3600)).await;
+    tokio::time::sleep(OBSERVE_WINDOW).await;
 
     let seen = counts.borrow().clone();
     // Ticks 0, 1, 3, 7, 15, 31 within 3.5 s: six reloads at most, with margin.
@@ -189,6 +193,7 @@ async fn a_real_edit_in_a_bounded_root_reloads_at_once() {
     let backend = backend_over(dir.path()).await;
     let (event_tx, event_rx) = mpsc::channel(100);
     let (_shutdown_tx, shutdown_rx) = broadcast::channel(1);
+    // limit-under-test (absorbed-by: HANG_BOUND): the waits on the reloads are bounded by it, the tick only sets the pace
     let tuning = ReloadTuning {
         stale_check: Some(Duration::from_millis(100)),
         debounce: Duration::from_millis(20),

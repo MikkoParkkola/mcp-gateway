@@ -589,7 +589,7 @@ impl CapabilityWatcher {
     fn on_fingerprint_found(state: &mut LoopState, found: Option<Fingerprint>, debounce: Duration) {
         // The result an incomplete reload already started from: its retry
         // schedule owns it. A different one restarts the schedule.
-        let sig = Backoff::sig_of(&found);
+        let sig = Backoff::sig_of(found.as_ref());
         if state.backoff.holds(sig) {
             return;
         }
@@ -656,7 +656,7 @@ impl CapabilityWatcher {
         let Some((handle, _, before)) = state.in_flight.take() else {
             return;
         };
-        let sig = Backoff::sig_of(&before);
+        let sig = Backoff::sig_of(before.as_ref());
         match handle.await {
             Ok(reloaded) => {
                 // `initial_scan_loaded_every_directory` is rewritten by every `reload()` through `set_catalogue_partial`, so it describes the catalogue just installed.

@@ -38,7 +38,7 @@ pub(super) struct Backoff {
 impl Backoff {
     /// The signature of a stale-check walk: its fingerprint, or "bounded" when
     /// the walk gave up (`None`).
-    pub(super) fn sig_of(found: &Option<Fingerprint>) -> u64 {
+    pub(super) fn sig_of(found: Option<&Fingerprint>) -> u64 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         found.hash(&mut hasher);
         hasher.finish()
