@@ -524,5 +524,80 @@ class MovedAnnotations(unittest.TestCase):
                 self.assertEqual(gate.main(["--update"]), 0)
             self.assertEqual(gate.load_moved(), {"src/b.rs": ["src/a.rs"]})
 
+class ScriptsAreMeasured(unittest.TestCase):
+    """Python under scripts/ is held to the ceiling and the ratchet like Rust."""
+
+    def tree(self, files: dict[str, str], baseline: str = "") -> tuple[int, str]:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel, text in files.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(text, encoding="utf-8")
+            (root / "file-size-baseline.txt").write_text(baseline, encoding="utf-8")
+            return run_main(root, [])
+
+    def test_s1_a_new_801_line_script_fails(self):
+        status, out = self.tree({"scripts/ci/new_check.py": body(801)})
+        self.assertEqual(status, 1, out)
+        self.assertIn("FAIL scripts/ci/new_check.py: 801 lines, over the 800-line ceiling", out)
+
+    def test_s2_one_more_line_in_a_baselined_script_fails(self):
+        status, out = self.tree({"scripts/dev/big.py": body(806)}, "805 scripts/dev/big.py\n")
+        self.assertEqual(status, 1, out)
+        self.assertIn("FAIL scripts/dev/big.py: grew 805 -> 806 lines", out)
+
+    def test_s3_a_baselined_script_at_its_count_passes(self):
+        status, out = self.tree({"scripts/release/big.py": body(805)}, "805 scripts/release/big.py\n")
+        self.assertEqual(status, 0, out)
+
+    def test_s4_an_800_line_script_passes(self):
+        status, out = self.tree({"scripts/ci/edge.py": body(800)})
+        self.assertEqual(status, 0, out)
+
+    def test_s5_a_dependency_install_is_not_repository_source(self):
+        status, out = self.tree({"scripts/gate-env/.venv/lib/pkg.py": body(2000)})
+        self.assertEqual(status, 0, out)
+
+
+class NewlyMeasured(unittest.TestCase):
+    """The change that began measuring scripts may record them: `# newly-measured` above each row."""
+
+    ROWS = {"scripts/ci/a.py": 1000, "scripts/dev/b.py": 900}
+
+    def ratchet(self, base, head, newly):
+        return load_gate(Path("/nonexistent")).check_ratchet(base, head, {}, newly)
+
+    def test_n1_marked_script_rows_pass_when_the_base_has_none(self):
+        self.assertEqual(self.ratchet({"src/x.rs": 850}, {"src/x.rs": 850, **self.ROWS}, set(self.ROWS)), [])
+
+    def test_n2_unmarked_script_rows_are_new_rows(self):
+        errors = self.ratchet({"src/x.rs": 850}, {"src/x.rs": 850, **self.ROWS}, set())
+        self.assertTrue(any("baseline gains a row" in e for e in errors), errors)
+        self.assertTrue(any("total excess rises" in e for e in errors), errors)
+
+    def test_n3_once_the_base_has_script_rows_a_marked_row_is_an_ordinary_new_row(self):
+        base = {"scripts/ci/a.py": 1000}
+        errors = self.ratchet(base, {**base, "scripts/dev/b.py": 900}, {"scripts/dev/b.py"})
+        self.assertTrue(any("scripts/dev/b.py" in e and "gains a row" in e for e in errors), errors)
+
+    def test_n4_a_marked_rust_row_is_an_ordinary_new_row(self):
+        errors = self.ratchet({}, {"src/new.rs": 900}, {"src/new.rs"})
+        self.assertTrue(any("src/new.rs" in e and "gains a row" in e for e in errors), errors)
+
+    def test_n5_a_marked_row_that_grows_over_its_base_row_still_fails(self):
+        base = {"scripts/ci/a.py": 1000}
+        errors = self.ratchet(base, {"scripts/ci/a.py": 1001}, {"scripts/ci/a.py"})
+        self.assertTrue(any("1001" in e for e in errors), errors)
+
+    def test_n6_the_mark_attaches_to_the_row_below_and_survives_update(self):
+        gate = load_gate(Path("/nonexistent"))
+        self.assertEqual(gate.parse_newly("# newly-measured\n850 scripts/a.py\n900 scripts/b.py\n"), {"scripts/a.py"})
+        self.assertEqual(gate.parse_newly("# newly-measured\n\n850 scripts/a.py\n"), set())
+        with TemporaryDirectory() as tmp:
+            gate = load_gate(Path(tmp))
+            gate.write_baseline({"scripts/a.py": 850}, {}, {"scripts/a.py"})
+            self.assertEqual(gate.parse_newly(gate.BASELINE.read_text(encoding="utf-8")), {"scripts/a.py"})
+
+
 if __name__ == "__main__":
     unittest.main()

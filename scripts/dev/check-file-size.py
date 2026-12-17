@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Mikko Parkkola
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-"""Enforce the 800-line ceiling on Rust source files.
+"""Enforce the 800-line ceiling on Rust source files and on Python under scripts/.
 
 The ceiling governs a file, not a change. The files already over it do not
 fail the tree; the gate ratchets instead: every offender is recorded in
@@ -31,6 +31,11 @@ Still refused: a new oversized row with no annotation, or one naming a path
 that is not a listed row that shrank or left; a listed row that grows; a
 total excess that rises (a split may not add more excess than it removed).
 
+Python under scripts/ is held to the same ceiling and ratchet, its lines counted as they are;
+a dependency install (`.venv`) is skipped. The change that began measuring scripts recorded every script
+already over the ceiling, each marked `# newly-measured` above its row: such a row is accepted once, while the
+base holds no script row, and counts outside the total excess. After that it is an ordinary row.
+
 Usage:
     check-file-size.py                 # check, exit 1 on a regression
     check-file-size.py --base <ref>    # also refuse a baseline that grew since <ref>
@@ -50,7 +55,14 @@ ROOT = Path(__file__).resolve().parents[2]
 BASELINE = Path(__file__).with_name("file-size-baseline.txt")
 # A new row's donor: `# moved-from <path>` directly above the row (MIK-8291).
 MOVED_FROM = re.compile(r"^#\s*moved-from\s+(\S+)\s*$")
+# A row met for the first time by a widened scan: `# newly-measured` directly above it. Honored
+# only for a script, and only while the base baseline holds no script row (the one change that began measuring them).
+NEWLY_MEASURED = re.compile(r"^#\s*newly-measured\s*$")
 SCANNED = ("src", "tests", "crates")
+# Python under scripts/ is held to the same ceiling and ratchet; its lines are counted raw,
+# with none of the Rust rules above. A dependency install is not repository source.
+SCRIPTS = "scripts"
+SKIPPED_DIRS = {".venv", "node_modules"}
 
 DECLARATION = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?mod\s+\w+\s*;\s*$")
 # Built-in attributes that carry no code. A macro attribute above a `mod` could
@@ -83,13 +95,19 @@ def counted_lines(text: str) -> int:
 
 
 def measure() -> dict[str, int]:
-    """Line counts for every Rust file over the ceiling, keyed by repo path."""
+    """Line counts for every Rust or script file over the ceiling, keyed by repo path."""
     sizes = {}
     for top in SCANNED:
         for path in sorted((ROOT / top).rglob("*.rs")):
             lines = counted_lines(path.read_text(encoding="utf-8", errors="replace"))
             if lines > CEILING:
                 sizes[str(path.relative_to(ROOT))] = lines
+    for path in sorted((ROOT / SCRIPTS).rglob("*.py")):
+        if SKIPPED_DIRS & set(path.relative_to(ROOT).parts):
+            continue
+        lines = path.read_text(encoding="utf-8", errors="replace").count("\n")
+        if lines > CEILING:
+            sizes[str(path.relative_to(ROOT))] = lines
     return sizes
 
 
@@ -121,6 +139,23 @@ def parse_moved(text: str) -> dict[str, list[str]]:
     return moved
 
 
+def parse_newly(text: str) -> set[str]:
+    """The rows marked `# newly-measured` directly above them."""
+    newly: set[str] = set()
+    pending = False
+    for line in text.splitlines():
+        line = line.strip()
+        if NEWLY_MEASURED.match(line):
+            pending = True
+        elif line and not line.startswith("#"):
+            if pending:
+                newly.add(line.split(None, 1)[1])
+            pending = False
+        else:
+            pending = False
+    return newly
+
+
 def load_baseline() -> dict[str, int]:
     if not BASELINE.exists():
         return {}
@@ -131,16 +166,25 @@ def load_moved() -> dict[str, list[str]]:
     return parse_moved(BASELINE.read_text(encoding="utf-8")) if BASELINE.exists() else {}
 
 
-def write_baseline(sizes: dict[str, int], moved: dict[str, list[str]] | None = None) -> None:
-    """Rewrite the baseline, keeping each surviving row's `moved-from` lines."""
+def load_newly() -> set[str]:
+    return parse_newly(BASELINE.read_text(encoding="utf-8")) if BASELINE.exists() else set()
+
+
+def write_baseline(
+    sizes: dict[str, int], moved: dict[str, list[str]] | None = None, newly: set[str] | None = None
+) -> None:
+    """Rewrite the baseline, keeping each surviving row's `moved-from` and `newly-measured` lines."""
     moved = moved or {}
+    newly = newly or set()
     rows = []
     for path, n in sorted(sizes.items(), key=lambda kv: -kv[1]):
         rows.extend(f"# moved-from {donor}" for donor in moved.get(path, []))
+        if path in newly:
+            rows.append("# newly-measured")
         rows.append(f"{n} {path}")
     excess = sum(n - CEILING for n in sizes.values())
     BASELINE.write_text(
-        f"# Rust files over the {CEILING}-line ceiling, with the count when recorded.\n"
+        f"# Files over the {CEILING}-line ceiling (Rust, and Python under scripts/), with the count when recorded.\n"
         f"# The gate ratchets: a listed file may shrink, never grow, and nothing new\n"
         f"# may cross, except a move: a new row with `# moved-from <path>` above it,\n"
         f"# naming a row that shrank or left. Delete a row once the file drops under.\n"
@@ -152,7 +196,10 @@ def write_baseline(sizes: dict[str, int], moved: dict[str, list[str]] | None = N
 
 
 def check_ratchet(
-    base: dict[str, int], head: dict[str, int], moved: dict[str, list[str]] | None = None
+    base: dict[str, int],
+    head: dict[str, int],
+    moved: dict[str, list[str]] | None = None,
+    newly: set[str] | None = None,
 ) -> list[str]:
     """Errors for a head baseline that grew over `base` (MIK-8210, MIK-8291).
 
@@ -161,16 +208,26 @@ def check_ratchet(
     may not grow. A new row is a move only when it names its donors with
     `# moved-from <path>` lines (`moved`) and every donor is a base row that
     shrank or left in the same change. A reviewer judges the move itself.
+
+    A script row marked `# newly-measured` (`newly`) is the one other new row, and only while the base
+    holds no script row: the change that began measuring scripts records them, outside the total.
+    Once the base has script rows it is an ordinary new row again.
     """
     moved = moved or {}
+    first_scripts = not any(p.startswith(f"{SCRIPTS}/") for p in base)
+    fresh = {p for p in (newly or set()) if first_scripts and p in head and p not in base
+             and p.startswith(f"{SCRIPTS}/") and p.endswith(".py")}
     errors = []
 
     def excess(rows: dict[str, int]) -> int:
         return sum(max(n - CEILING, 0) for n in rows.values())
 
-    if excess(head) > excess(base):
-        errors.append(f"FAIL the total excess rises {excess(base)} -> {excess(head)} lines; it may only fall")
+    counted = {p: n for p, n in head.items() if p not in fresh}
+    if excess(counted) > excess(base):
+        errors.append(f"FAIL the total excess rises {excess(base)} -> {excess(counted)} lines; it may only fall")
     for path, count in sorted(head.items()):
+        if path in fresh:
+            continue
         if path in base:
             if count > base[path]:
                 errors.append(f"FAIL {path}: the baseline allowance rises {base[path]} -> {count}; it may only fall")
@@ -233,7 +290,7 @@ def main(argv: list[str] | None = None) -> int:
     sizes = measure()
 
     if args.update:
-        write_baseline(sizes, load_moved())
+        write_baseline(sizes, load_moved(), load_newly())
         print(f"baseline updated: {len(sizes)} files over {CEILING} lines")
         return 0
 
@@ -260,7 +317,7 @@ def main(argv: list[str] | None = None) -> int:
         if base is None:
             print(f"FAIL cannot read the baseline at base {args.base!r}; the ratchet is not skipped")
             return 1
-        ratchet = check_ratchet(base, baseline, load_moved())
+        ratchet = check_ratchet(base, baseline, load_moved(), load_newly())
         for line in ratchet:
             print(line)
 
