@@ -362,6 +362,69 @@ fn a_name_with_an_unpaired_surrogate_is_escaped_in_the_detail() {
     );
 }
 
+/// A directory whose metadata lookup fails is a known directory (the listing
+/// gave its type) that was not read: it is unlisted, not skipped silently.
+#[cfg(unix)]
+#[test]
+fn a_directory_whose_metadata_lookup_fails_is_unlisted() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "sub/x.yaml");
+    let fault = super::sys::Fault::Stat("sub".into());
+
+    let walked = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 1);
+    assert!(!walked.coverage.complete());
+}
+
+/// Preservation: a failed lookup for an entry that is not a directory says
+/// nothing about one, so it is not unlisted.
+#[cfg(unix)]
+#[test]
+fn a_file_whose_metadata_lookup_fails_is_not_unlisted() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "top.yaml");
+    std::fs::write(dir.path().join("note.txt"), "x").unwrap();
+    let fault = super::sys::Fault::Stat("note.txt".into());
+
+    let walked = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0);
+    assert!(walked.coverage.complete());
+}
+
+/// A directory the walk would never have entered is not unlisted: a link alias
+/// whose target directory cannot be opened, met past the depth limit, is a
+/// bound hit like any directory there.
+#[cfg(unix)]
+#[test]
+fn a_link_alias_past_the_depth_limit_is_a_bound_not_a_failure() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), ".store/x.yaml");
+    std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+    std::os::unix::fs::symlink("../../.store", dir.path().join("a/b/alias")).unwrap();
+    let fault = super::sys::Fault::OpenDir(".store".into());
+
+    let walked = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0, "past the bound, never entered");
+    assert_eq!(walked.coverage.bounds, [Bound::Depth]);
+}
+
+/// The first failure names its operation as well as its error kind.
+#[cfg(unix)]
+#[test]
+fn an_identity_failure_names_the_operation() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "sub/x.yaml");
+    let fault = super::sys::Fault::Identity("sub".into());
+
+    let walked = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
+
+    let detail = walked.coverage.first_unlisted_detail().unwrap();
+    assert!(detail.contains("identity check"), "{detail}");
+}
+
 /// A link alias to an in-root directory that cannot be opened leaves what is
 /// below it unknown: it is unlisted, and the root is not complete. Branch:
 /// the terminal directory of a resolved link, failing at the open.
@@ -467,4 +530,34 @@ fn a_file_named_with_an_unpaired_surrogate_does_not_fail_the_root() {
 
     assert_eq!(walked.coverage.unlisted, 0);
     assert_eq!(walked.files.len(), 1);
+}
+
+/// A directory the walk would never have entered is not unlisted: one named
+/// with an unpaired surrogate past the depth limit is a bound hit.
+#[cfg(windows)]
+#[test]
+fn a_directory_named_with_an_unpaired_surrogate_past_the_depth_limit_is_a_bound() {
+    let dir = TempDir::new().unwrap();
+    std::fs::create_dir_all(dir.path().join("a").join("b")).unwrap();
+    std::fs::create_dir(dir.path().join("a").join("b").join(unpaired("d"))).unwrap();
+
+    let walked = walk(dir.path(), &tight()).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0);
+    assert_eq!(walked.coverage.bounds, [Bound::Depth]);
+}
+
+/// A hidden directory is never walked, whatever its name: a dot-prefixed one
+/// with an unpaired surrogate is ignored, and the root stays complete.
+#[cfg(windows)]
+#[test]
+fn a_hidden_directory_named_with_an_unpaired_surrogate_is_ignored() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "top.yaml");
+    std::fs::create_dir(dir.path().join(unpaired("."))).unwrap();
+
+    let walked = walk(dir.path(), &tight()).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0);
+    assert!(walked.coverage.complete());
 }

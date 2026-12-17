@@ -270,3 +270,27 @@ async fn the_root_error_names_the_first_failing_subdirectory() {
     assert!(message.contains("a_locked"), "{message}");
     assert!(!message.contains("b_locked"), "{message}");
 }
+
+/// The root error carries the count, the first failing path and its reason
+/// together, from a synthetic coverage: no permission trick, so it also runs
+/// under a root-run CI job.
+#[test]
+fn the_root_error_carries_the_count_the_first_path_and_the_reason() {
+    use crate::capability::reader::{Coverage, Why};
+    let mut coverage = Coverage::default();
+    coverage.unlist(
+        "/caps/a".into(),
+        Why::Failed(std::io::ErrorKind::PermissionDenied),
+    );
+    coverage.unlist("/caps/b".into(), Why::Failed(std::io::ErrorKind::NotFound));
+
+    let message = super::unlisted_root_error(Path::new("/caps"), &coverage).to_string();
+
+    assert!(
+        message.contains("2 subdirectory listing(s) failed"),
+        "{message}"
+    );
+    assert!(message.contains("/caps/a"), "{message}");
+    assert!(!message.contains("/caps/b"), "{message}");
+    assert!(message.contains("PermissionDenied"), "{message}");
+}
