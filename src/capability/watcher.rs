@@ -43,9 +43,9 @@
 //! bound; its retries back off (1, 2, 4, 8, 16, then every 32 stale ticks) and
 //! stay quiet while the stale-check result is unchanged, and a file event, a
 //! changed result or a complete reload restarts them. On every occurrence:
-//! the shutdown channel lagged; a reload that failed outright, which is retried
-//! on the next stale tick whatever the backoff holds; the backoff keeps its
-//! held result, streak and warned state, and only has its retry brought forward.
+//! the shutdown channel lagged; a reload that failed outright, retried on the
+//! next stale tick whatever the backoff holds, which keeps its held result,
+//! streak and warned state and only moves its retry forward.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -454,8 +454,7 @@ impl CapabilityWatcher {
         });
     }
 
-    /// A real file event: a reload is wanted once its debounce has elapsed, and
-    /// whatever was held in backoff is stale.
+    /// A real file event: a reload is wanted, and a held backoff is stale.
     fn on_file_event(state: &mut LoopState) {
         state.backoff.clear();
         state.last_event = Some(tokio::time::Instant::now());
@@ -674,10 +673,9 @@ impl CapabilityWatcher {
                 if !complete {
                     state.retry_incomplete = true;
                     if !reloaded {
-                        // A hard failure (an I/O or backend error) is not a
-                        // bound: it is retried on the next tick as it always
-                        // was. The held result, streak and warned state stay;
-                        // only the retry is brought forward to the next tick.
+                        // A hard failure (an I/O or backend error) is not a bound:
+                        // retried on the next tick as always; the held result,
+                        // streak and warned state stay, the retry moves up.
                         state.backoff.retry_next(state.stale_ticks);
                         warn!("capability reload incomplete; will retry");
                     } else if state.backoff.incomplete(state.stale_ticks, sig) {
