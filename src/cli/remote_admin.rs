@@ -25,21 +25,6 @@ pub(crate) struct RemoteArgs {
     pub(crate) tls: DashboardLinkTls,
 }
 
-/// The gateway destination of a command that only reads local files: parsed
-/// so that a set `MCP_GATEWAY_URL` (or a typed `--gateway`) is refused instead
-/// of ignored, and hidden because the command never uses it.
-#[derive(clap::Args, Debug, Clone, Default)]
-pub(crate) struct HiddenRemoteArgs {
-    /// The gateway the command would otherwise be sent to.
-    #[arg(
-        long = "gateway",
-        env = "MCP_GATEWAY_URL",
-        value_name = "URL",
-        hide = true
-    )]
-    pub(crate) gateway: Option<String>,
-}
-
 /// A field `backends update` can clear (send as `null`).
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UnsetField {

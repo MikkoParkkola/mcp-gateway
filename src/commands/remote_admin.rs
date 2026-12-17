@@ -101,7 +101,8 @@ pub(crate) enum Route<'a> {
 
 /// Where `command` runs: remote when a gateway destination is set (always for
 /// the gateway-only commands), local otherwise. Decides from the arguments
-/// alone: nothing is read, written or sent.
+/// alone (the local `cap` commands also read `MCP_GATEWAY_URL`): nothing is
+/// read, written or sent.
 pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
     let Some(command) = command else {
         return Route::Local;
@@ -119,31 +120,32 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
             super::remote_import::import_route(import)
         }
         Command::Cap(local @ (CapCommand::List { .. } | CapCommand::Validate { .. })) => {
-            local_cap_route(local)
+            let gateway = std::env::var("MCP_GATEWAY_URL").ok();
+            local_cap_route(local, gateway.as_deref())
         }
         _ => Route::Local,
     }
 }
 
-/// `cap list` and `cap validate` read local files: a gateway destination (the
-/// flag, or `MCP_GATEWAY_URL` set in the environment) is refused before any
-/// read, since ignoring it would answer about the wrong machine.
-fn local_cap_route(cmd: &CapCommand) -> Route<'_> {
-    let (leaf, remote_form, remote, local) = match cmd {
-        CapCommand::List { remote, local, .. } => ("cap list", "cap remote list", remote, local),
-        CapCommand::Validate { remote, local, .. } => {
-            ("cap validate", "cap remote validate", remote, local)
-        }
+/// `cap list` and `cap validate` read local files: a gateway set in the
+/// environment (`gateway` is `MCP_GATEWAY_URL`) is refused before any read,
+/// since ignoring it would answer about the wrong machine. They take no
+/// `--gateway` flag of their own, so the variable is the only way to reach
+/// this refusal.
+pub(super) fn local_cap_route<'a>(cmd: &'a CapCommand, gateway: Option<&str>) -> Route<'a> {
+    let (leaf, remote_form, local) = match cmd {
+        CapCommand::List { local, .. } => ("cap list", "cap remote list", local),
+        CapCommand::Validate { local, .. } => ("cap validate", "cap remote validate", local),
         _ => return Route::Local,
     };
-    if *local || remote.gateway.is_none() {
+    if *local || gateway.is_none_or(str::is_empty) {
         return Route::Local;
     }
     Route::Refused(
         leaf,
         format!(
-            "{leaf} reads local files, but a gateway is set (--gateway or MCP_GATEWAY_URL); \
-             pass --local to use local files, or run `{remote_form}` for the gateway's"
+            "{leaf} reads local files, but MCP_GATEWAY_URL is set; pass --local to use \
+             local files, or run `{remote_form}` for the gateway's"
         ),
     )
 }
