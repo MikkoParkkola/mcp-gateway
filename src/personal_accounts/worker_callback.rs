@@ -651,12 +651,7 @@ where
         // under the gate, before any provider call; the page reports how a
         // revoke went.
         if let FenceCause::Disconnected = cause {
-            let held = family == ProviderFamily::Google && self.google_grant_held().await;
-            let (fresh, note) = if held {
-                (Fresh::NotSent, "withhold_fresh_tokens")
-            } else {
-                (Fresh::Revoke, "revoke_fresh_tokens")
-            };
+            let (fresh, note) = self.fenced_choice(family).await;
             let _ = audit("account_grant_fenced", Some(note)).await;
             return Ok(revoke(reason, fresh).await);
         }
@@ -695,6 +690,17 @@ where
         match committed {
             Ok(Ok(outcome)) => Ok(outcome),
             Ok(Err(_)) | Err(_) => Err(()),
+        }
+    }
+
+    /// What a disconnect-fenced sign-in does with its fresh tokens, and the
+    /// audit reason that names it: for Google, withhold the revoke while
+    /// another entry may hold a grant, else revoke. Called under the gate.
+    async fn fenced_choice(&self, family: ProviderFamily) -> (Fresh, &'static str) {
+        if family == ProviderFamily::Google && self.google_grant_held().await {
+            (Fresh::NotSent, "withhold_fresh_tokens")
+        } else {
+            (Fresh::Revoke, "revoke_fresh_tokens")
         }
     }
 
