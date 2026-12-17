@@ -251,12 +251,17 @@ fn render_for_cli(
 
 /// Fail closed (GH462): text that does not parse as a config is never written.
 fn parses(path: &Path, text: &str) -> Result<Config, String> {
-    Config::from_file_text(text).map_err(|e| {
+    let parsed = Config::from_file_text(text).map_err(|e| {
         format!(
             "Not saved: the new {} does not parse as a config: {e}",
             path.display()
         )
-    })
+    })?;
+    // Test seam: a row's outside edit lands here, right after the text parsed, so the row moves with the validation:
+    // it fails if the final stale check is ever moved above it. Absent from release builds.
+    #[cfg(test)]
+    run_hook_at(HookAt::AfterValidation);
+    Ok(parsed)
 }
 
 /// Why an apply did not save.
@@ -497,10 +502,6 @@ impl ConfigPlan {
         let mut dropped = Vec::new();
         if let Some((text, lines)) = rendered {
             let parsed = parses(&path, &text)?;
-            // A row's outside edit lands here, right after the new text validated: the final check below must still
-            // come after it.
-            #[cfg(test)]
-            run_hook_at(HookAt::AfterValidation);
             // The final check, immediately before the write with nothing between: an editor that ignores the lock may
             // have landed during the store step or the validation above. It also runs the target check, so a config
             // the path no longer names is refused here as it always was.
