@@ -16,9 +16,11 @@ pub(super) fn dirs(dir: &tempfile::TempDir) -> Vec<String> {
 }
 
 /// The text a comparison of `gw`'s answer reads as a placeholder: the secret
-/// references `body` names, and the gateway's own capability directory.
+/// references `body` names, the confirmation a preview mints (sealed per
+/// gateway), and the gateway's own capability directory.
 pub(super) fn refs(body: &Value, side: &str, gw: &Gw) -> Vec<String> {
     let mut found = super::references(body, side);
+    found.extend(body["confirm"].as_str().map(str::to_owned));
     found.push(gw.caps_dir());
     found
 }
@@ -46,6 +48,40 @@ impl Gw {
         files.sort();
         files
     }
+}
+
+/// `backends preview`'s describe step, the only request the command sends
+/// without a confirmation: the same status, body (the sealed confirmation read
+/// as a placeholder), `gateway.yaml` and audit record as the UI's request. The
+/// describe starts nothing and changes no config; its audit record is the
+/// outer mutation record every UI POST gets.
+#[tokio::test]
+async fn backends_preview_describe_matches_the_ui() {
+    let url = upstream().await;
+    let (ui_gw, cli_gw) = (Gw::new(&url).await, Gw::new(&url).await);
+    step(
+        (&ui_gw, &cli_gw),
+        (202, CliExit::Ok),
+        (
+            reqwest::Method::POST,
+            "/ui/api/previews",
+            Some((
+                "application/json",
+                json!({"name": "probe", "url": "https://example.com/mcp"})
+                    .to_string()
+                    .into_bytes(),
+            )),
+            None,
+        ),
+        &[
+            "backends",
+            "preview",
+            "probe",
+            "--url",
+            "https://example.com/mcp",
+        ],
+    )
+    .await;
 }
 
 /// An `OpenAPI` document with one operation.
