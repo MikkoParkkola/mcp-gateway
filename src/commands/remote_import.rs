@@ -40,11 +40,13 @@ pub(crate) fn local_cap_route_from_env(cmd: &CapCommand) -> Route<'_> {
 /// [`local_cap_route_from_env`] with the variable's value given.
 pub(super) fn local_cap_route<'a>(cmd: &'a CapCommand, gateway: Option<&str>) -> Route<'a> {
     let (leaf, remote_form, local) = match cmd {
-        CapCommand::List { local, .. } => ("cap list", "cap remote list", local),
-        CapCommand::Validate { local, .. } => ("cap validate", "cap remote validate", local),
+        CapCommand::List { output, .. } => ("cap list", "cap remote list", output.local),
+        CapCommand::Validate { output, .. } => {
+            ("cap validate", "cap remote validate", output.local)
+        }
         _ => return Route::Local,
     };
-    if *local || gateway.is_none_or(str::is_empty) {
+    if local || gateway.is_none_or(str::is_empty) {
         return Route::Local;
     }
     Route::Refused(

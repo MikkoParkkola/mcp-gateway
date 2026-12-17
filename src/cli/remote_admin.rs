@@ -197,11 +197,8 @@ pub(crate) enum CapRemoteCommand {
         remote: RemoteArgs,
     },
     /// Create a capability from YAML
-    ///
-    /// The YAML is sent as written; this is not a secret import. Name
-    /// credentials by reference (for example `env:API_TOKEN`), not by value.
     #[command(
-        after_help = "Examples:\n  mcp-gateway cap remote create weather --file weather.yaml\n"
+        after_help = "The YAML is sent as written; this is not a secret import. Name credentials by reference, not by value.\n\nExamples:\n  mcp-gateway cap remote create weather --file weather.yaml\n"
     )]
     Create {
         /// Capability name
@@ -214,11 +211,8 @@ pub(crate) enum CapRemoteCommand {
         remote: RemoteArgs,
     },
     /// Replace a capability's YAML, against the revision `cap remote show` printed
-    ///
-    /// The YAML is sent as written; this is not a secret import. Name
-    /// credentials by reference (for example `env:API_TOKEN`), not by value.
     #[command(
-        after_help = "Examples:\n  mcp-gateway cap remote update weather --file weather.yaml --if-match REVISION\n"
+        after_help = "The YAML is sent as written; this is not a secret import. Name credentials by reference, not by value.\n\nExamples:\n  mcp-gateway cap remote update weather --file weather.yaml --if-match REVISION\n"
     )]
     Update {
         /// Capability name

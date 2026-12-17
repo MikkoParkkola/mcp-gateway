@@ -53,13 +53,13 @@ pub(crate) async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::
     match cmd {
         // Dispatch sends these to the gateway, or refuses them without `webui`.
         CapCommand::Remote(_) => unreachable!("cap remote is routed to the gateway"),
-        CapCommand::Validate { file, json, .. } => {
-            cap_validate(file, Render::from_json_flag(json)).await
+        CapCommand::Validate { file, output } => {
+            cap_validate(file, Render::from_json_flag(&output.json)).await
         }
         CapCommand::Pin { file } => cap_pin(file).await,
-        CapCommand::List {
-            directory, json, ..
-        } => cap_list(directory, config, Render::from_json_flag(json)).await,
+        CapCommand::List { directory, output } => {
+            cap_list(directory, config, Render::from_json_flag(&output.json)).await
+        }
         CapCommand::Import {
             spec: Some(spec),
             output,
