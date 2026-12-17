@@ -273,9 +273,10 @@ jobs:
       - name: Validate docs-only gating (classifier and job routing)
         run: |
           bash scripts/ci/changed-scope.sh --self-test
-          python3 scripts/ci/test_docs_only_gating.py
-      - name: Validate the per-family job routing and the mutants that prove it can fail
-        run: python3 scripts/ci/test_gating_routes.py
+          status=0
+          python3 scripts/ci/test_docs_only_gating.py || status=1
+          python3 scripts/ci/test_gating_routes.py || status=1
+          exit "$status"
       - name: Validate that heavy jobs run on a release-line PR only for a merge train
         run: |
           python3 scripts/ci/test_heavy_train_gating.py

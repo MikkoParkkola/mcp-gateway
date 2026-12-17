@@ -22,7 +22,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_throwaway_routing import RELEASE_LINE, ROOT, evaluate  # noqa: E402
+from test_throwaway_routing import REPO, RELEASE_LINE, ROOT, evaluate  # noqa: E402,F401
 import cache_writers  # noqa: E402
 from gating_ctx import (  # noqa: E402,F401
     AGGREGATES, BINARY_STEPS, HEAVY_GATE, HEAVY_JUDGED, INLINE, INLINE_DECISION, KEPT, LANE_LABEL,
