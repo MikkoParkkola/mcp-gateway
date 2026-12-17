@@ -554,49 +554,153 @@ class ScriptsAreMeasured(unittest.TestCase):
         status, out = self.tree({"scripts/ci/edge.py": body(800)})
         self.assertEqual(status, 0, out)
 
-    def test_s5_a_dependency_install_is_not_repository_source(self):
-        status, out = self.tree({"scripts/gate-env/.venv/lib/pkg.py": body(2000)})
+
+class GitBacked(unittest.TestCase):
+    """The ratchet against a real base commit: the base tree is where a row's earlier size is measured."""
+
+    def repo(self, base: dict[str, str], head: dict[str, str]) -> tuple[int, str]:
+        """Commit `base`, then `head` on top (a file absent from `head` is removed), and run the gate
+        with `--base` the first commit."""
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def git(*args: str) -> str:
+                done = subprocess.run(
+                    ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                    cwd=root, capture_output=True, text=True, check=True)
+                return done.stdout.strip()
+
+            git("init", "-q")
+            for step, files in (("base", base), ("head", head)):
+                for rel in list(base) + list(head):
+                    if rel not in files and (root / rel).exists():
+                        (root / rel).unlink()
+                for rel, text in files.items():
+                    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (root / rel).write_text(text, encoding="utf-8")
+                git("add", "-A")
+                git("commit", "-q", "-m", step)
+                if step == "base":
+                    first = git("rev-parse", "HEAD")
+            return run_main(root, ["--base", first])
+
+    BASELINE_FILE = "file-size-baseline.txt"
+
+    def test_g1_a_script_already_oversized_at_the_base_gets_a_row(self):
+        status, out = self.repo(
+            {"scripts/big.py": body(850), self.BASELINE_FILE: ""},
+            {"scripts/big.py": body(850), self.BASELINE_FILE: "850 scripts/big.py\n"})
+        self.assertEqual(status, 0, out)
+
+    def test_g2_a_mark_cannot_re_arm_once_no_script_row_is_left(self):
+        status, out = self.repo(
+            {"scripts/new.py": body(100), self.BASELINE_FILE: ""},
+            {"scripts/new.py": body(900), self.BASELINE_FILE: "# newly-measured\n900 scripts/new.py\n"})
+        self.assertEqual(status, 1, out)
+        self.assertIn("scripts/new.py", out)
+
+    def test_g3_an_inflated_count_is_refused_even_with_a_mark(self):
+        status, out = self.repo(
+            {"scripts/big.py": body(850), self.BASELINE_FILE: ""},
+            {"scripts/big.py": body(900), self.BASELINE_FILE: "# newly-measured\n900 scripts/big.py\n"})
+        self.assertEqual(status, 1, out)
+        self.assertIn("scripts/big.py", out)
+
+    def test_g4_a_renamed_script_needs_moved_from_even_with_a_mark(self):
+        status, out = self.repo(
+            {"scripts/old.py": body(900), self.BASELINE_FILE: ""},
+            {"scripts/new.py": body(900), self.BASELINE_FILE: "# newly-measured\n900 scripts/new.py\n"})
+        self.assertEqual(status, 1, out)
+        self.assertIn("scripts/new.py", out)
+
+    def test_g5_a_new_oversized_rust_file_is_refused(self):
+        status, out = self.repo(
+            {"src/x.rs": body(100), self.BASELINE_FILE: ""},
+            {"src/x.rs": body(900), self.BASELINE_FILE: "900 src/x.rs\n"})
+        self.assertEqual(status, 1, out)
+        self.assertIn("src/x.rs", out)
+
+    def test_g6_a_tracked_script_under_node_modules_is_measured(self):
+        status, out = self.repo(
+            {self.BASELINE_FILE: ""},
+            {"scripts/web/node_modules/big.py": body(801), self.BASELINE_FILE: ""})
+        self.assertEqual(status, 1, out)
+        self.assertIn("FAIL scripts/web/node_modules/big.py: 801 lines", out)
+
+    def test_g7_a_script_of_801_lines_without_a_final_newline_fails(self):
+        status, out = self.repo(
+            {self.BASELINE_FILE: ""},
+            {"scripts/edge.py": body(800) + "fn last() {}", self.BASELINE_FILE: ""})
+        self.assertEqual(status, 1, out)
+        self.assertIn("FAIL scripts/edge.py: 801 lines", out)
+
+    def test_g8_an_untracked_script_is_not_measured(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / "scripts/gate-env/.venv").mkdir(parents=True)
+            (root / "scripts/gate-env/.venv/pkg.py").write_text(body(2000), encoding="utf-8")
+            (root / "file-size-baseline.txt").write_text("", encoding="utf-8")
+            status, out = run_main(root, [])
         self.assertEqual(status, 0, out)
 
 
-class NewlyMeasured(unittest.TestCase):
-    """The change that began measuring scripts may record them: `# newly-measured` above each row."""
+class CrossKind(unittest.TestCase):
+    """One kind's shrink must not pay for another kind's new oversized row."""
 
-    ROWS = {"scripts/ci/a.py": 1000, "scripts/dev/b.py": 900}
+    def ratchet(self, base, head, moved):
+        return load_gate(Path("/nonexistent")).check_ratchet(base, head, moved)
 
-    def ratchet(self, base, head, newly):
-        return load_gate(Path("/nonexistent")).check_ratchet(base, head, {}, newly)
+    def test_k1_a_shrinking_script_does_not_fund_a_new_rust_row(self):
+        errors = self.ratchet({"scripts/x.py": 1000}, {"scripts/x.py": 900, "src/new.rs": 900},
+                              {"src/new.rs": ["scripts/x.py"]})
+        self.assertTrue(any("src/new.rs" in e for e in errors), errors)
 
-    def test_n1_marked_script_rows_pass_when_the_base_has_none(self):
-        self.assertEqual(self.ratchet({"src/x.rs": 850}, {"src/x.rs": 850, **self.ROWS}, set(self.ROWS)), [])
+    def test_k2_a_shrinking_rust_file_does_not_fund_a_new_script_row(self):
+        errors = self.ratchet({"src/x.rs": 1000}, {"src/x.rs": 900, "scripts/new.py": 900},
+                              {"scripts/new.py": ["src/x.rs"]})
+        self.assertTrue(any("scripts/new.py" in e for e in errors), errors)
 
-    def test_n2_unmarked_script_rows_are_new_rows(self):
-        errors = self.ratchet({"src/x.rs": 850}, {"src/x.rs": 850, **self.ROWS}, set())
-        self.assertTrue(any("baseline gains a row" in e for e in errors), errors)
-        self.assertTrue(any("total excess rises" in e for e in errors), errors)
+    def test_k3_a_move_within_one_kind_still_passes(self):
+        self.assertEqual(self.ratchet({"scripts/x.py": 1000}, {"scripts/x.py": 900, "scripts/y.py": 850},
+                                      {"scripts/y.py": ["scripts/x.py"]}), [])
 
-    def test_n3_once_the_base_has_script_rows_a_marked_row_is_an_ordinary_new_row(self):
-        base = {"scripts/ci/a.py": 1000}
-        errors = self.ratchet(base, {**base, "scripts/dev/b.py": 900}, {"scripts/dev/b.py"})
-        self.assertTrue(any("scripts/dev/b.py" in e and "gains a row" in e for e in errors), errors)
 
-    def test_n4_a_marked_rust_row_is_an_ordinary_new_row(self):
-        errors = self.ratchet({}, {"src/new.rs": 900}, {"src/new.rs"})
-        self.assertTrue(any("src/new.rs" in e and "gains a row" in e for e in errors), errors)
+class AlreadyOversized(unittest.TestCase):
+    """A new row is accepted only for a file that was already at least that long at the base commit."""
 
-    def test_n5_a_marked_row_that_grows_over_its_base_row_still_fails(self):
-        base = {"scripts/ci/a.py": 1000}
-        errors = self.ratchet(base, {"scripts/ci/a.py": 1001}, {"scripts/ci/a.py"})
+    def ratchet(self, base, head, was, moved=None):
+        return load_gate(Path("/nonexistent")).check_ratchet(base, head, moved, lambda path: was.get(path))
+
+    def test_w1_a_row_for_a_file_that_was_that_long_passes_and_stays_out_of_the_total(self):
+        self.assertEqual(self.ratchet({}, {"scripts/a.py": 1000}, {"scripts/a.py": 1000}), [])
+
+    def test_w2_a_file_that_did_not_exist_is_refused(self):
+        errors = self.ratchet({}, {"scripts/a.py": 1000}, {})
+        self.assertTrue(any("scripts/a.py" in e and "gains a row" in e for e in errors), errors)
+
+    def test_w3_a_file_that_was_shorter_is_refused(self):
+        errors = self.ratchet({}, {"scripts/a.py": 1000}, {"scripts/a.py": 999})
+        self.assertTrue(any("scripts/a.py" in e and "gains a row" in e for e in errors), errors)
+
+    def test_w4_a_listed_row_that_grows_still_fails_whatever_it_was(self):
+        errors = self.ratchet({"scripts/a.py": 1000}, {"scripts/a.py": 1001}, {"scripts/a.py": 5000})
         self.assertTrue(any("1001" in e for e in errors), errors)
 
-    def test_n6_the_mark_attaches_to_the_row_below_and_survives_update(self):
-        gate = load_gate(Path("/nonexistent"))
-        self.assertEqual(gate.parse_newly("# newly-measured\n850 scripts/a.py\n900 scripts/b.py\n"), {"scripts/a.py"})
-        self.assertEqual(gate.parse_newly("# newly-measured\n\n850 scripts/a.py\n"), set())
-        with TemporaryDirectory() as tmp:
-            gate = load_gate(Path(tmp))
-            gate.write_baseline({"scripts/a.py": 850}, {}, {"scripts/a.py"})
-            self.assertEqual(gate.parse_newly(gate.BASELINE.read_text(encoding="utf-8")), {"scripts/a.py"})
+    def test_w5_without_a_base_lookup_a_new_row_is_refused(self):
+        errors = load_gate(Path("/nonexistent")).check_ratchet({}, {"scripts/a.py": 1000})
+        self.assertTrue(any("gains a row" in e for e in errors), errors)
+
+
+class Enumeration(unittest.TestCase):
+    def test_e1_the_scripts_measured_are_the_tracked_ones(self):
+        root = Path(__file__).resolve().parents[2]
+        gate = load_gate(root)
+        listed = subprocess.run(["git", "ls-files", "-z", "--", "scripts"], cwd=root, capture_output=True,
+                                text=True, check=True).stdout.split("\0")
+        tracked = sorted(n for n in listed if n.endswith(".py"))
+        self.assertEqual(gate.tracked_scripts(), tracked)
+        self.assertGreater(len(tracked), 100)
 
 
 if __name__ == "__main__":
