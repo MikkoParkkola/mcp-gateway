@@ -116,6 +116,28 @@ async fn bounded<T>(
 #[path = "worker_callback_gate_tests.rs"]
 mod gate_tests;
 
+/// How a callback's wait for the gate ended.
+enum Gate<T> {
+    /// The turn came in time: the exchange may go on.
+    Proceed(T),
+    /// The wait ran out, or the turn came after the journey's deadline.
+    Expired,
+    /// The clock could not be read, so the deadline cannot be judged.
+    ClockLost,
+}
+
+/// Judges a wait for the gate: `waited` is the turn (if it came), `now` the
+/// clock reading taken when the wait ended, `deadline` the journey's.
+fn gate_verdict<T>(waited: Option<T>, now: Option<u64>, deadline: Option<u64>) -> Gate<T> {
+    match (waited, now) {
+        (Some(turn), Some(now)) if deadline.is_none_or(|deadline| now < deadline) => {
+            Gate::Proceed(turn)
+        }
+        (Some(_), None) => Gate::ClockLost,
+        _ => Gate::Expired,
+    }
+}
+
 /// An account's lock, alive only while a callback holds or awaits it.
 type TurnLock = std::sync::Weak<tokio::sync::Mutex<()>>;
 
@@ -499,23 +521,21 @@ where
         let wait =
             deadline.map(|deadline| std::time::Duration::from_secs(deadline.saturating_sub(start)));
         let waited = bounded(queue, wait).await;
-        let Some(turn) = waited else {
-            // Recorded at the time it ended; an unreadable clock keeps `start`.
-            if let Ok(now) = provider.now_unix() {
-                journey.now = now;
-            }
-            let (status, reason) = (JourneyStatus::Expired, JourneyReason::Expired);
-            return Err(self.finish(journey, status, reason).await);
-        };
-        let now = provider
-            .now_unix()
-            .map_err(|_| CallbackOutcome::Unavailable)?;
-        journey.now = now;
-        if deadline.is_some_and(|deadline| now >= deadline) {
-            let (status, reason) = (JourneyStatus::Expired, JourneyReason::Expired);
-            return Err(self.finish(journey, status, reason).await);
+        // One reading serves both ways out: the wait ran out, or the gate came
+        // late. Either ends the journey as expired, recorded at the time it
+        // ended (an unreadable clock keeps `start`), and nothing is exchanged.
+        let now = provider.now_unix().ok();
+        if let Some(now) = now {
+            journey.now = now;
         }
-        Ok(turn)
+        match gate_verdict(waited, now, deadline) {
+            Gate::Proceed(turn) => Ok(turn),
+            Gate::ClockLost => Err(CallbackOutcome::Unavailable),
+            Gate::Expired => {
+                let (status, reason) = (JourneyStatus::Expired, JourneyReason::Expired);
+                Err(self.finish(journey, status, reason).await)
+            }
+        }
     }
 
     async fn run_callback(&self, request: CallbackRequest) -> Step<CallbackOutcome> {
@@ -633,7 +653,7 @@ where
         if let FenceCause::Disconnected = cause {
             let held = family == ProviderFamily::Google && self.google_grant_held().await;
             let (fresh, note) = if held {
-                (Fresh::NotSent, "drop_fresh_tokens")
+                (Fresh::NotSent, "withhold_fresh_tokens")
             } else {
                 (Fresh::Revoke, "revoke_fresh_tokens")
             };

@@ -229,9 +229,10 @@ struct AuthorityEntry {
     family: Option<ProviderFamily>,
 }
 
-/// Whether a provider ends the user's whole grant when one token is revoked
-/// (Google), or revokes per token (everything else). Decided once, from the
-/// descriptor, by [`config::is_google_grant`].
+/// Whether a provider's revoke reaches beyond the one token (Google: the
+/// grant is the user's, for the whole Cloud project) or stays with it
+/// (everything else). Decided from the descriptor's issuer by
+/// [`ProviderFamily::of_issuer`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ProviderFamily {

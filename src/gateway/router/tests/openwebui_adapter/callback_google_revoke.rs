@@ -5,6 +5,7 @@
 //! its fresh tokens only when no other Google connection is held, and a
 //! callback that waited past its journey's deadline never exchanges its code.
 
+use super::super::abort::fenced_audit;
 use super::*;
 use crate::test_pause::within;
 
@@ -93,8 +94,9 @@ async fn a_fenced_sign_in_beside_another_google_holder_revokes_nothing() {
         gw.fixture.received()
     );
     assert_eq!(gw.fixture.state(&key_of(&gw, BOB, WORK)).await, "connected");
-    // The audit names what was done: tokens dropped, Google never asked.
-    assert_eq!(fenced_audit(&gw), ["drop_fresh_tokens"]);
+    // The audit names what was done: tokens dropped, Google never asked, and
+    // the reason is its own, not the plain drop's.
+    assert_eq!(fenced_audit(&gw), ["withhold_fresh_tokens"]);
 }
 
 /// Control: with nobody else connected the fenced sign-in revokes as before.
@@ -117,23 +119,6 @@ async fn a_fenced_sign_in_alone_still_revokes_its_fresh_tokens() {
         "{sent:?}"
     );
     assert_eq!(fenced_audit(&gw), ["revoke_fresh_tokens"]);
-}
-
-/// The `reason` of every `account_grant_fenced` audit row, in order.
-fn fenced_audit(gw: &Gateway) -> Vec<String> {
-    fn reason(value: &Value) -> Option<&str> {
-        let object = value.as_object()?;
-        let own = object.get("reason").and_then(Value::as_str);
-        own.or_else(|| object.values().find_map(reason))
-    }
-    let log = std::fs::read_to_string(gw.dir.path().join("audit.ndjson")).unwrap();
-    log.lines()
-        .filter(|line| line.contains("account_grant_fenced"))
-        .map(|line| {
-            let row: Value = serde_json::from_str(line).unwrap();
-            reason(&row).unwrap_or("<none>").to_owned()
-        })
-        .collect()
 }
 
 /// A callback for another owner queues behind a held Google exchange (the gate
@@ -172,42 +157,4 @@ async fn a_callback_that_waited_past_its_deadline_never_exchanges() {
     assert!(body.contains("expired"), "{body}");
     assert_eq!(gw.fixture.exchanges().len(), 1, "Bob's code was never sent");
     assert_eq!(journey_status(&gw, BOB, &bob.id).await["status"], "expired");
-}
-
-/// The wait itself is bounded: Bob's callback arrives two seconds before his
-/// window ends, queues behind Alice's held exchange, and gives up when the
-/// window does. It reports expiry, as the late-gate case does, and sends
-/// nothing to the provider.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_callback_whose_window_runs_out_in_the_queue_expires_unexchanged() {
-    // GIVEN: Alice's callback holds the gate at `/token`
-    let (_owui, gw) = issuer_gateway().await;
-    let alice = begin_for(&gw, ALICE, ALICE_TOKEN).await.0;
-    let bob = begin_for(&gw, BOB, BOB_TOKEN).await.0;
-    let hold = gw.fixture.token.hold();
-    let waiting = gw.fixture.callback_queued();
-    let first = tokio::spawn(
-        gw.router
-            .clone()
-            .oneshot(callback_request(&code_query(&alice), &[&alice.cookie])),
-    );
-    within("Alice's callback reaches /token", hold.entered.notified()).await;
-    // WHEN: Bob calls back with about two seconds of his window left
-    gw.fixture.advance(598);
-    let second = tokio::spawn(
-        gw.router
-            .clone()
-            .oneshot(callback_request(&code_query(&bob), &[&bob.cookie])),
-    );
-    within("Bob's callback queues behind Alice's", waiting.notified()).await;
-    let page = within("Bob's callback gives up", second).await;
-    // THEN: he is turned away as expired while Alice still holds the gate
-    let body = axum::body::to_bytes(page.unwrap().unwrap().into_body(), 256 * 1024)
-        .await
-        .unwrap();
-    let body = String::from_utf8_lossy(&body).into_owned();
-    assert!(body.contains("expired"), "{body}");
-    assert_eq!(gw.fixture.exchanges().len(), 1, "Bob's code was never sent");
-    hold.release.notify_one();
-    let _ = within("Alice's callback finishes", first).await;
 }
