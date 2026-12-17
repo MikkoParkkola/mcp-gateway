@@ -149,6 +149,11 @@ struct LoopState {
     /// The last finished reload was incomplete; stale ticks retry it even
     /// when the fingerprint equals the baseline.
     retry_incomplete: bool,
+    /// Test seam: the clock and the retry schedule the backoff rows drive.
+    #[cfg(all(tp1, test))]
+    stale_ticks: u64,
+    #[cfg(all(tp1, test))]
+    backoff: backoff::Backoff,
     /// When the last file event (or stale heal) arrived.
     /// On tokio's clock, so a paused test clock can step the debounce; it
     /// reads the same monotonic time as `std::time::Instant` otherwise.
@@ -446,8 +451,7 @@ impl CapabilityWatcher {
                 tokio::select! {
                     maybe = event_rx.recv(), if state.events_open => {
                         if let Some(()) = maybe {
-                            state.last_event = Some(tokio::time::Instant::now());
-                            state.pending_reload = true;
+                            Self::on_file_event(&mut state);
                         } else {
                             state.events_open = false;
                             warn!(
@@ -474,6 +478,12 @@ impl CapabilityWatcher {
                 }
             }
         });
+    }
+
+    /// A real file event: a reload is wanted once its debounce has elapsed.
+    fn on_file_event(state: &mut LoopState) {
+        state.last_event = Some(tokio::time::Instant::now());
+        state.pending_reload = true;
     }
 
     /// One 100 ms tick of the reload loop: reap a finished reload, poll

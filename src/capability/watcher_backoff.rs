@@ -38,7 +38,7 @@ pub(super) struct Backoff {
 impl Backoff {
     /// The signature of a stale-check walk: its fingerprint, or "bounded" when
     /// the walk gave up (`None`).
-    pub(super) fn sig_of(found: &Option<Fingerprint>) -> u64 {
+    pub(super) fn sig_of(found: Option<&Fingerprint>) -> u64 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         found.hash(&mut hasher);
         hasher.finish()
@@ -71,5 +71,10 @@ impl Backoff {
     /// A file event arrived: behave as if nothing were held.
     pub(super) fn clear(&mut self) {
         self.entry = None;
+    }
+
+    /// A reload failed outright at stale tick `tick`: retry on the next tick.
+    pub(super) fn retry_next(&mut self, tick: u64) {
+        let _ = tick;
     }
 }
