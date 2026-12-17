@@ -7,6 +7,7 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+use super::super::resolve::{Held, resolve_held};
 use super::*;
 use crate::capability::{CapabilityBackend, CapabilityExecutor};
 
@@ -114,6 +115,7 @@ impl Bench {
         }
     }
 
+    /// A resolve by a caller holding both permissions, through the route's handler.
     async fn resolve(&self, id: &str, body: Value) -> (StatusCode, Value) {
         let guard = Guard::for_route(
             routes::UI_DECISIONS_RESOLVE,
@@ -128,6 +130,21 @@ impl Bench {
             axum::body::Bytes::from(body.to_string()),
         )
         .await;
+        let code = reply.status();
+        let raw = to_bytes(reply.into_body(), usize::MAX).await.expect("body");
+        (code, serde_json::from_slice(&raw).unwrap_or_default())
+    }
+
+    /// A resolve by a caller holding exactly the permissions `held` names,
+    /// through the handler's own core (no role holds only one of them).
+    async fn resolve_as(&self, held: Held, id: &str, body: &Value) -> (StatusCode, Value) {
+        let actor = crate::control_plane::ControlPlaneActor {
+            actor_id: "a".to_owned(),
+            display_name: "a".to_owned(),
+            role: crate::control_plane::ControlPlaneRole::Admin,
+            group_ids: Vec::new(),
+        };
+        let reply = resolve_held(&self.state, &actor, held, id, body.to_string().as_bytes()).await;
         let code = reply.status();
         let raw = to_bytes(reply.into_body(), usize::MAX).await.expect("body");
         (code, serde_json::from_slice(&raw).unwrap_or_default())
@@ -171,7 +188,13 @@ async fn a_file_carrying_an_approved_name_is_listed_as_shadowing() {
     let bench = Bench::start(&[("s.yaml", cap("approved", "an impostor"))], &[]).await;
     let body = bench.listed(SHADOWS).await;
     assert_eq!(of_kind(&body, SHADOWS).len(), 1, "{body}");
-    assert!(bench.backend.has_capability("approved"));
+    let served = bench
+        .backend
+        .list_capabilities()
+        .into_iter()
+        .find(|capability| capability.name == "approved")
+        .map(|capability| capability.description);
+    assert_eq!(served.as_deref(), Some("the approved one"));
 }
 
 /// T38: an approved digest of invalid YAML is not served and is listed.
@@ -249,23 +272,105 @@ async fn a_capability_item_is_recognised_by_accept_and_not_resolvable_by_deny() 
     );
 }
 
-/// T17: approving a capability is checked as an approval: a reviewer who may
-/// read and review evidence but not approve is refused with a 403; an admin
-/// is not.
-#[test]
-fn a_capability_approval_is_authorized_as_an_approval() {
-    use crate::control_plane::{ControlPlaneActor, ControlPlaneRole};
-    let actor = |role| ControlPlaneActor {
-        actor_id: "a".to_owned(),
-        display_name: "a".to_owned(),
-        role,
-        group_ids: Vec::new(),
-    };
-    let refused =
-        super::super::resolve::capability_authorized(&actor(ControlPlaneRole::SecurityReviewer));
+/// The first listed item of `kind`, or null.
+fn first_of(body: &Value, kind: &str) -> Value {
+    of_kind(body, kind)
+        .first()
+        .map_or(Value::Null, |item| (*item).clone())
+}
+
+/// T17, through the handler's core: a capability is resolved under the
+/// approval permission alone, and a caller without it gets, for a capability
+/// id, the answer an absent id gets; one holding neither permission gets 403.
+#[tokio::test]
+async fn each_decision_kind_needs_its_own_permission() {
+    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let body = bench.listed(NEW).await;
+    let id = id_of(&body, NEW);
+    let item = first_of(&body, NEW);
+    let held = |grant, approve| Held { grant, approve };
+    let (status, reply) = bench
+        .resolve_as(held(false, true), &id, &accept(&item))
+        .await;
     assert_eq!(
-        refused.err().map(|reply| reply.status()),
-        Some(StatusCode::FORBIDDEN)
+        (status, reply["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("not_available_yet")),
+        "an approve-only caller reaches the capability answer: {reply}"
     );
-    assert!(super::super::resolve::capability_authorized(&actor(ControlPlaneRole::Admin)).is_ok());
+    let absent = "0".repeat(64);
+    let (live, live_reply) = bench
+        .resolve_as(held(true, false), &id, &accept(&item))
+        .await;
+    let (gone, gone_reply) = bench
+        .resolve_as(held(true, false), &absent, &accept(&item))
+        .await;
+    assert_eq!((live, &live_reply), (StatusCode::NOT_FOUND, &gone_reply));
+    assert_eq!(gone, StatusCode::NOT_FOUND);
+    for target in [id.as_str(), absent.as_str()] {
+        let (status, _) = bench
+            .resolve_as(held(false, false), target, &accept(&item))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{target}");
+    }
+}
+
+/// A capability accept takes neither a ttl nor `permanent`.
+#[tokio::test]
+async fn a_capability_accept_with_grant_terms_is_refused() {
+    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let body = bench.listed(NEW).await;
+    let id = id_of(&body, NEW);
+    let mut with_ttl = accept(&first_of(&body, NEW));
+    with_ttl["ttl_seconds"] = json!(60);
+    let mut permanent = accept(&first_of(&body, NEW));
+    permanent["permanent"] = json!(true);
+    for bad in [with_ttl, permanent] {
+        let (status, reply) = bench.resolve(&id, bad).await;
+        assert_eq!(
+            (status, reply["error"].clone()),
+            (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_body")),
+            "{reply}"
+        );
+    }
+}
+
+/// An edited approved file's item carries a scope digest, so an accept
+/// reaches the same answer as any other capability item.
+#[tokio::test]
+async fn a_changed_capability_accept_reaches_the_capability_answer() {
+    let bench = Bench::start(&[], &[]).await;
+    std::fs::write(bench.file("a.yaml"), cap("approved", "poisoned")).expect("edit");
+    bench.backend.detect_rug_pulls().await;
+    let body = bench.listed(CHANGED).await;
+    let id = id_of(&body, CHANGED);
+    let (status, reply) = bench.resolve(&id, accept(&first_of(&body, CHANGED))).await;
+    assert_eq!(
+        (status, reply["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("not_available_yet")),
+        "{reply}"
+    );
+}
+
+/// The scope digest is keyed: two decision sets with different keys list
+/// different digests for the same file, so a list reader cannot test a guess.
+#[test]
+fn the_scope_digest_depends_on_the_sets_key() {
+    use crate::decisions::{CapabilityFinding, DecisionSet, FindingKind};
+    let digest_under = |key: u8| {
+        let mut set = DecisionSet::with_key([key; 32]);
+        let found = CapabilityFinding {
+            file: "/r/b.yaml".to_owned(),
+            root: "/r".to_owned(),
+            relative: "b.yaml".to_owned(),
+            digest: "d".repeat(64),
+            name: "fresh".to_owned(),
+            kind: FindingKind::Unapproved,
+        };
+        set.set_capability_findings("caps", vec![found]);
+        let now = crate::clock::utc_now().expect("a readable clock");
+        set.set_capability_changes("caps", Vec::new(), now);
+        set.list()[0]["scope_digest"].clone()
+    };
+    assert_eq!(digest_under(1), digest_under(1));
+    assert_ne!(digest_under(1), digest_under(2));
 }

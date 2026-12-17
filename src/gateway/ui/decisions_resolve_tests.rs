@@ -432,3 +432,19 @@ async fn a_retry_of_a_deny_answers_the_recorded_outcome_and_writes_nothing() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"], "already_resolved");
 }
+
+/// An accept without grant terms of a request already denied is a bad body,
+/// as it is for an open one: the retry rule does not hide it.
+#[tokio::test]
+async fn an_accept_without_terms_of_a_denied_request_is_an_invalid_body() {
+    let (state, _log, id, digest, _keep) = one_request().await;
+    let (status, _) = resolve(&state, true, &id, deny_body(&digest).to_string()).await;
+    assert_eq!(status, StatusCode::OK);
+    let bare = json!({"action": "accept", "reason": "r", "scope_digest": digest});
+    let (status, body) = resolve(&state, true, &id, bare.to_string()).await;
+    assert_eq!(
+        (status, body["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_body")),
+        "{body}"
+    );
+}

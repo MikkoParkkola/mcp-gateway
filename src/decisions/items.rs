@@ -235,6 +235,10 @@ fn changed_capabilities(set: &mut DecisionSet, live: &mut Vec<String>) -> (Vec<D
             json!({
                 "id": item_id,
                 "kind": "capability_changed",
+                "scope_digest": capability_digest(
+                    &key,
+                    &["capability_changed", backend, file, &change.actual],
+                ),
                 "backend": display::name(&key, backend),
                 "tool": tool,
                 "trusted_name": change.loaded_as.is_some(),
@@ -299,16 +303,19 @@ fn unjudged_capabilities(
     listed
 }
 
-/// The digest a lock-finding item lists and its accept must repeat: SHA-256
-/// over a domain separator and the root, relative path and file digest, each
-/// length-prefixed. The list shows only this digest, never the parts.
-pub(crate) fn finding_digest(root: &str, relative: &str, file_digest: &str) -> String {
-    let mut bytes = b"mcpg/capability-finding/scope/v1\0".to_vec();
-    for part in [root, relative, file_digest] {
+/// The digest a capability item lists and its accept must repeat: a keyed
+/// SHA-256 (the set's key, as the item ids and name labels use) over a domain
+/// separator and the parts, each length-prefixed. A reader of the list cannot
+/// test a guess at the path or the bytes against it, nor match one across
+/// installations. The list shows only this digest, never the parts.
+pub(crate) fn capability_digest(key: &[u8; 32], parts: &[&str]) -> String {
+    let mut bytes = b"mcpg/capability-item/scope/v2\0".to_vec();
+    bytes.extend((parts.len() as u64).to_be_bytes());
+    for part in parts {
         bytes.extend((part.len() as u64).to_be_bytes());
         bytes.extend(part.as_bytes());
     }
-    crate::hashing::sha256_hex(&bytes)
+    crate::hashing::hmac_sha256_hex(key, &bytes)
 }
 
 /// The kind a lock finding is listed as.
@@ -337,7 +344,10 @@ fn lock_findings(set: &mut DecisionSet, live: &mut Vec<String>) -> Vec<Dated> {
                 "kind": kind,
                 "backend": display::name(&key, backend),
                 "tool": display::label(&key, &found.name),
-                "scope_digest": finding_digest(&found.root, &found.relative, &found.digest),
+                "scope_digest": capability_digest(
+                    &key,
+                    &[kind, &found.root, &found.relative, &found.digest],
+                ),
                 "observed_at": time(observed),
                 "waits_on": [],
             }),

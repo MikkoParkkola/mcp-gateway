@@ -117,15 +117,41 @@ pub(super) async fn resolve_decision(
         Ok(admitted) => admitted,
         Err(refused) => return *refused,
     };
-    let authorization = ControlPlaneRbac::authorize(&actor, action);
-    if !authorization.allowed {
+    let held = Held {
+        grant: ControlPlaneRbac::authorize(&actor, action).allowed,
+        approve: ControlPlaneRbac::authorize(&actor, ControlPlaneAction::ApproveServer).allowed,
+    };
+    resolve_held(&state, &actor, held, &id, &body).await
+}
+
+/// What a caller may do with an open decision: each kind needs its own
+/// permission, so a capability needs approval and an access request a grant.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Held {
+    /// May resolve access requests: the route's row, the grant action.
+    pub(super) grant: bool,
+    /// May approve capabilities.
+    pub(super) approve: bool,
+}
+
+/// [`resolve_decision`] for an actor whose permissions are known. A caller
+/// holding neither learns nothing; one holding only one gets, for an id of the
+/// other kind, the answer an id that does not exist gets.
+pub(super) async fn resolve_held(
+    state: &Arc<AppState>,
+    actor: &crate::control_plane::ControlPlaneActor,
+    held: Held,
+    id: &str,
+    body: &[u8],
+) -> Response {
+    if !held.grant && !held.approve {
         return resolve_error(
             StatusCode::FORBIDDEN,
             "forbidden",
-            "this caller may not resolve access requests",
+            "this caller may not resolve decisions",
         );
     }
-    let request: ResolveRequest = match serde_json::from_slice(&body) {
+    let request: ResolveRequest = match serde_json::from_slice(body) {
         Ok(request) => request,
         Err(_) => {
             return resolve_error(
@@ -144,21 +170,22 @@ pub(super) async fn resolve_decision(
     // One resolve at a time: the item is read, judged and written under this
     // mutex, so a second resolve of an id sees what the first one did.
     let _resolving = decisions.resolving().await;
-    let open = match decisions.request(&id) {
+    let looked = decisions.request(id);
+    // A decision of a kind the caller may not resolve is answered as one
+    // that is not there.
+    let hidden = match &looked {
+        Ok(Some(Lookup::Capability(_))) => !held.approve,
+        Ok(Some(Lookup::Access(_) | Lookup::Other)) | Ok(None) => !held.grant,
+        Err(_) => false,
+    };
+    if hidden {
+        return not_found();
+    }
+    let open = match looked {
         Err(sources) => return unavailable(&sources),
         // Gone: resolved here before (a retry gets what was recorded), or
         // never open.
-        Ok(None) => {
-            return match decisions.outcome(&id, &request.scope_digest) {
-                Some(done) => answer_again(&done, &request),
-                None if decisions.resolved(&id) => already_resolved(),
-                None => resolve_error(
-                    StatusCode::NOT_FOUND,
-                    "not_found",
-                    "no open decision has this id",
-                ),
-            };
-        }
+        Ok(None) => return answer_gone(decisions, id, &request),
         Ok(Some(Lookup::Other)) => {
             return resolve_error(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -167,7 +194,7 @@ pub(super) async fn resolve_decision(
             );
         }
         Ok(Some(Lookup::Capability(item))) => {
-            return resolve_capability(&actor, &item, &request);
+            return resolve_capability(&item, &request);
         }
         Ok(Some(Lookup::Access(open))) => open,
     };
@@ -179,20 +206,47 @@ pub(super) async fn resolve_decision(
     // A later refusal reopens a denied request under the same id with a new
     // digest: a retry naming the old digest gets the old outcome, and the
     // reopened request can be denied afresh.
-    if let Some(done) = decisions.outcome(&id, &request.scope_digest) {
+    if let Some(done) = decisions.outcome(id, &request.scope_digest) {
         return answer_again(&done, &request);
     }
     if let Some(changed) = check_scope(&open, &request.scope_digest) {
         return changed;
     }
     match request.action {
-        ResolveAction::Deny => deny(&state, decisions, &actor, &id, &open, &request),
+        ResolveAction::Deny => deny(state, decisions, actor, id, &open, &request),
         ResolveAction::Accept => resolve_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "not_available_yet",
             "accepting an access request is not available yet",
         ),
     }
+}
+
+/// The answer for an id with no open decision: what was recorded for a
+/// resolve of it here (a retry of an access request's), else not found. An
+/// accept of an id resolved here is judged by an access request's terms
+/// first, as it was when it was open.
+fn answer_gone(decisions: &Shared, id: &str, request: &ResolveRequest) -> Response {
+    let done = decisions.outcome(id, &request.scope_digest);
+    if (done.is_some() || decisions.resolved(id))
+        && request.action == ResolveAction::Accept
+        && let Err(message) = check_grant_terms(request)
+    {
+        return resolve_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", message);
+    }
+    match done {
+        Some(done) => answer_again(&done, request),
+        None if decisions.resolved(id) => already_resolved(),
+        None => not_found(),
+    }
+}
+
+fn not_found() -> Response {
+    resolve_error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        "no open decision has this id",
+    )
 }
 
 /// The scope the admin was shown against the request as it is now: a
@@ -222,37 +276,23 @@ fn scope_conflict(item: &Value, scope_digest: &str) -> Option<Response> {
     })
 }
 
-/// Approving a capability is not granting access: it needs the approval
-/// action, whatever action the route's row names. Refused with a 403.
-pub(super) fn capability_authorized(
-    actor: &crate::control_plane::ControlPlaneActor,
-) -> Result<(), Box<Response>> {
-    if ControlPlaneRbac::authorize(actor, ControlPlaneAction::ApproveServer).allowed {
-        return Ok(());
-    }
-    Err(Box::new(resolve_error(
-        StatusCode::FORBIDDEN,
-        "forbidden",
-        "this caller may not approve capabilities",
-    )))
-}
-
-/// Resolve a capability item the lock listed. The approval action is checked
-/// first. A deny is not taken (the design says only that a reject leaves the
-/// file refused), and an accept is not available yet.
-fn resolve_capability(
-    actor: &crate::control_plane::ControlPlaneActor,
-    item: &Value,
-    request: &ResolveRequest,
-) -> Response {
-    if let Err(refused) = capability_authorized(actor) {
-        return *refused;
-    }
+/// Resolve a capability item the lock listed, for a caller who may approve
+/// it. A deny is not taken (the design says only that a reject leaves the
+/// file refused); an accept takes neither a ttl nor `permanent`, and is not
+/// available yet.
+fn resolve_capability(item: &Value, request: &ResolveRequest) -> Response {
     if request.action == ResolveAction::Deny {
         return resolve_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "not_resolvable",
             "a capability is approved or left as it is; a deny is not taken here",
+        );
+    }
+    if request.ttl_seconds.is_some() || request.permanent {
+        return resolve_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_body",
+            "approving a capability takes no ttl_seconds and no permanent",
         );
     }
     if let Some(changed) = scope_conflict(item, &request.scope_digest) {
