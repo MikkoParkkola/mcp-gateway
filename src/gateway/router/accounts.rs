@@ -23,7 +23,6 @@ use super::AppState;
 use crate::config::{Config, account_bindings};
 use crate::identity_propagation::audit_identity_propagation;
 use crate::key_server::oidc::VerifiedIdentity;
-use crate::personal_accounts::config::is_google_issuer;
 use crate::personal_accounts::identity::{Principal, account_key};
 use crate::personal_accounts::{
     AccountHandles, AccountKey, AccountRevocation, GatewayCustody, JourneyService, ProviderFamily,
@@ -215,7 +214,7 @@ async fn revoke_holding(
     if outcome == ProviderOutcome::NotSent {
         tracing::info!(
             %account_id,
-            "provider revocation withheld: another Google connection still uses the grant"
+            "provider revocation withheld: another entry may hold a grant at the same Google project (conservative store-wide check)"
         );
     }
     revoked_response(&account_id, outcome, &audited)
@@ -261,11 +260,7 @@ fn own_key(
         .and_then(|compiled| compiled.account)
         .map(|(descriptor, _revision)| descriptor)
         .ok_or(NoKey::NotFound)?;
-    let family = if is_google_issuer(&descriptor.issuer) {
-        ProviderFamily::Google
-    } else {
-        ProviderFamily::Other
-    };
+    let family = ProviderFamily::of_issuer(&descriptor.issuer);
     let key = account_key(Some(Principal::Verified(identity)), &descriptor)
         .map_err(|_| NoKey::NotFound)?;
     Ok((key, family))

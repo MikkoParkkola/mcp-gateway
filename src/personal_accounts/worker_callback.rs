@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::CustodyHandle;
-use crate::personal_accounts::config::{AccessType, AccountDescriptor, is_google_grant};
+use crate::personal_accounts::config::{AccessType, AccountDescriptor};
 use crate::personal_accounts::consent::FenceCause;
 use crate::personal_accounts::provider::{
     Clock, ConsentIdentity, PersonalOAuthRefresh, ProviderHttp, ProviderRevocation, SecretSource,
@@ -74,10 +74,15 @@ enum Mark {
 
 /// What an abort does with the fresh tokens. Revoking one token at Google
 /// revokes the user's whole grant to the project, the connection they already
-/// had included, so only a disconnect of this account revokes.
+/// had included, so only a disconnect of this account revokes, and then only
+/// when nothing else may depend on the grant. The choice is made, and audited,
+/// before any provider call.
 #[derive(Clone, Copy)]
 enum Fresh {
-    Revoke(ProviderFamily),
+    Revoke,
+    /// A disconnect fenced the sign-in, but another entry may hold a grant at
+    /// the same Google project: the tokens are dropped and Google is not asked.
+    NotSent,
     Drop,
 }
 
@@ -92,15 +97,6 @@ type CallbackAccount = (String, String, String);
 /// one's first two are empty.
 fn google_gate_key() -> CallbackAccount {
     (String::new(), String::new(), "google".to_owned())
-}
-
-/// The family a descriptor's grants belong to, by the one Google predicate.
-fn family_of(descriptor: &AccountDescriptor) -> ProviderFamily {
-    if is_google_grant(descriptor) {
-        ProviderFamily::Google
-    } else {
-        ProviderFamily::Other
-    }
 }
 
 /// Awaits `queue` for at most `wait` (without limit when `None`). `None` back
@@ -508,8 +504,8 @@ where
             if let Ok(now) = provider.now_unix() {
                 journey.now = now;
             }
-            let reason = JourneyReason::ProviderUnavailable;
-            return Err(self.finish(journey, JourneyStatus::Failed, reason).await);
+            let (status, reason) = (JourneyStatus::Expired, JourneyReason::Expired);
+            return Err(self.finish(journey, status, reason).await);
         };
         let now = provider
             .now_unix()
@@ -531,7 +527,10 @@ where
             .map_err(|_| CallbackOutcome::Unavailable)?;
         let mut journey = self.admit_journey(&request, now).await?;
         let (code, verifier, descriptor) = self.pre_exchange(&request, &journey).await?;
-        let family = family_of(descriptor);
+        let family = descriptor
+            .issuer
+            .as_deref()
+            .map_or(ProviderFamily::Other, ProviderFamily::of_issuer);
         // Held to the end of this callback: through the exchange, the commit
         // and any revoke (see `CallbackSerial`).
         let _turn = self.enter_gate(&provider, &mut journey, family).await?;
@@ -569,9 +568,8 @@ where
         let abort = |reason, mark| {
             self.abort_after_exchange(&provider, &journey, reason, mark, Fresh::Drop, &tokens)
         };
-        let revoke = |reason| {
+        let revoke = |reason, fresh| {
             let mark = Mark::AlreadyRecorded;
-            let fresh = Fresh::Revoke(family);
             self.abort_after_exchange(&provider, &journey, reason, mark, fresh, &tokens)
         };
         // Without a clock we can't know if the journey expired mid-exchange,
@@ -629,10 +627,18 @@ where
                 return Ok(abort(JourneyReason::StorageUnavailable, Mark::AlreadyRecorded).await);
             }
         };
-        // The audit row names the decision; the page reports how a revoke went.
+        // The audit row names the decision actually taken, which is made here,
+        // under the gate, before any provider call; the page reports how a
+        // revoke went.
         if let FenceCause::Disconnected = cause {
-            let _ = audit("account_grant_fenced", Some("revoke_fresh_tokens")).await;
-            return Ok(revoke(reason).await);
+            let held = family == ProviderFamily::Google && self.google_grant_held().await;
+            let (fresh, note) = if held {
+                (Fresh::NotSent, "drop_fresh_tokens")
+            } else {
+                (Fresh::Revoke, "revoke_fresh_tokens")
+            };
+            let _ = audit("account_grant_fenced", Some(note)).await;
+            return Ok(revoke(reason, fresh).await);
         }
         let _ = audit("account_grant_fenced", Some("drop_fresh_tokens")).await;
         Ok(abort(reason, Mark::AlreadyRecorded).await)
@@ -701,15 +707,12 @@ where
             // Best effort: the page reports the reason even if the write fails.
             let _ = self.finish(journey, JourneyStatus::Failed, reason).await;
         }
-        let family = match fresh {
+        match fresh {
             Fresh::Drop => return journey.page(not_saved(reason)),
-            Fresh::Revoke(family) => family,
-        };
-        // Google ends the user's whole grant, so a connection that still holds
-        // one (this gate is held, so none can appear meanwhile) keeps the fresh
-        // tokens from being revoked. Every connected entry counts.
-        if family == ProviderFamily::Google && self.google_grant_held().await {
-            return journey.page(format!("{}; provider_not_sent", reason_text(reason)));
+            Fresh::NotSent => {
+                return journey.page(format!("{}; provider_not_sent", reason_text(reason)));
+            }
+            Fresh::Revoke => {}
         }
         let account = journey.admitted.account_id.as_str();
         let (token, hint) = tokens.refresh_token.as_ref().map_or(

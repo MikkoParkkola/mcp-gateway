@@ -239,6 +239,18 @@ pub(crate) enum ProviderFamily {
     Other,
 }
 
+impl ProviderFamily {
+    /// The family of grants issued under `issuer`, by the one Google test
+    /// ([`config::is_google_issuer`]).
+    pub(crate) fn of_issuer(issuer: &str) -> Self {
+        if config::is_google_issuer(issuer) {
+            Self::Google
+        } else {
+            Self::Other
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum GrantState {

@@ -110,7 +110,7 @@ pub(crate) enum ProviderOutcome {
     Unsupported,
     NotApplicable,
     /// The tokens are gone here and the provider was deliberately not asked,
-    /// because it would end a grant another connection still uses.
+    /// because another entry may depend on the provider's grant.
     NotSent,
 }
 
@@ -133,8 +133,9 @@ impl PersonalAccountStore {
     /// tombstone. `Revoked` and `Absent` yield `None` and stay idempotent
     /// no-ops. When `family` is Google and any OTHER entry still holds Google
     /// token material, the tokens are wiped and the returned material says the
-    /// provider is not to be asked, because Google would end that other
-    /// connection's grant too.
+    /// provider is not to be asked, because Google may end that other
+    /// connection's grant too (a conservative store-wide check; the entries
+    /// are not known to share one upstream grant).
     pub(crate) fn revoke_capturing(
         &self,
         account: &AccountKey,
