@@ -41,6 +41,12 @@ static CREDENTIALS_CHANGED: std::sync::LazyLock<tokio::sync::watch::Sender<u64>>
 pub(crate) fn credentials_changed() {
     CREDENTIALS_CHANGED.send_modify(|n| *n = n.wrapping_add(1));
 }
+
+/// Whether `events/stream` is served. Off in this release: the method then
+/// answers `-32601` and `events/list` offers no `push` mode. The unit tests
+/// run with it on, so the stream code stays exercised; the integration tests
+/// build the library as shipped, with it off.
+pub(crate) const STREAM_SERVED: bool = cfg!(test);
 mod lease_rpc;
 mod listener_credential;
 pub(crate) use listener_credential::{FenceRead, ListenerGrant, ListenerMint};

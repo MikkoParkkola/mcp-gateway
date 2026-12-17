@@ -253,7 +253,9 @@ async fn meta_mcp_dispatch(
         }
         // MIK-7630. Answered here, never proxied; with events off the guards
         // fail: `-32601`. The push stream returns early, as the listen arm does.
-        "events/stream" if state.meta_mcp.events().is_some() => {
+        // Not served in this release (`STREAM_SERVED`): it falls through to
+        // the same `-32601`.
+        "events/stream" if crate::events::STREAM_SERVED && state.meta_mcp.events().is_some() => {
             let lent = (read_guard, read_key);
             let serve = events::stream::serve(&state, &intake, id, invoke_scope, lent);
             return Box::pin(serve).await;

@@ -34,31 +34,9 @@ and so is one the write itself sets to another value.
 
 ## Push: `events/stream`
 
-`events/list` shows `push` in `delivery` for the types that also offer `poll`.
-A client holds one `events/stream` POST open per subscription and reads an SSE
-stream: a `notifications/events/active` frame first, then one
-`notifications/events/event` per occurrence with its cursor, and a heartbeat
-whenever the granted `heartbeatMs` (5 to 60 seconds, 30 by default) passes
-quietly. A client that reconnects with its last cursor resumes after it; a gap
-is told with `truncated: true`. The request carries `Mcp-Name`, the same as
-`params.name`.
-
-The credential is checked right before every frame. The full access check (the
-type offered under the same schemas, the caller's view of the backend, the
-source's own say) runs before every page and every heartbeat, and also before a
-frame whenever the config was republished, a credential was revoked or the type
-was withdrawn since the last full check. A change that none of those signals
-carries (a schema changed in place, a backend that stops offering the type, the
-source refusing the caller) is found at the next page or heartbeat, so it can
-let through at most one page (64 frames) or one heartbeat interval. A caller
-who loses access (or whose credential ends), a type that leaves the catalogue
-and a schema change each end the stream with `notifications/events/terminated`,
-then the result. An hour of age and a gateway stop end it with the result alone.
-In every case the client reconnects with its last cursor. At most 256 streams
-are open at once, and one principal
-may hold no more streams than it may hold subscriptions (the two are counted
-apart); over either limit the request is refused with `-32025`.
-`maxAgeMs` is accepted but a cursor sent with it restarts from now.
+Not served in 4.0.0: `events/stream` answers -32601 and `events/list`
+offers `webhook` and `poll` only. Use `events/poll`, or a webhook
+subscription.
 
 The sources below are opt-in; each is off until its `events.sources.*` switch is on.
 

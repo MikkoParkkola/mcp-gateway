@@ -47,12 +47,13 @@ pub(crate) fn tap_delivery(descriptor: &EventDescriptor) -> Result<(), NoTap> {
     }
 }
 
-/// The `delivery` modes `events/list` advertises for `descriptor`.
+/// The `delivery` modes `events/list` advertises for `descriptor`. `push`
+/// only while `events/stream` is served.
 pub(crate) fn delivery_modes(descriptor: &EventDescriptor) -> Value {
-    if tap_delivery(descriptor).is_ok() {
-        json!(["webhook", "poll", "push"])
-    } else {
-        json!(["webhook"])
+    match (tap_delivery(descriptor).is_ok(), super::STREAM_SERVED) {
+        (true, true) => json!(["webhook", "poll", "push"]),
+        (true, false) => json!(["webhook", "poll"]),
+        (false, _) => json!(["webhook"]),
     }
 }
 
