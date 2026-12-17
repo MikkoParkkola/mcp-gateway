@@ -274,6 +274,8 @@ jobs:
         run: |
           bash scripts/ci/changed-scope.sh --self-test
           python3 scripts/ci/test_docs_only_gating.py
+      - name: Validate the Linux test family's draft routing
+        run: python3 scripts/ci/test_draft_defer.py
       - name: Validate that heavy jobs run on a release-line PR only for a merge train
         run: |
           python3 scripts/ci/test_heavy_train_gating.py
@@ -1354,7 +1356,9 @@ jobs:
   # when it fails, so it ends red, never skipped (scripts/ci/check_shared_lib.py).
   linux-lib-build:
     name: Linux lib test binary (part ${{ matrix.part }})
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    # A draft pull request that is not a same-repository `train/` head defers the Linux test family (linux-gateway-bin and
+    # test-shards share this text); the consumers skip because a producer skipped, `Tests` fails with a message.
+    if: &linux-producer-guard ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && !(github.event_name == 'pull_request' && github.event.pull_request.draft == true && !(startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -1405,8 +1409,8 @@ jobs:
   linux-lib-union:
     name: Linux lib test binary
     needs: [linux-lib-build]
-    # Anchored: windows-lib-shards runs under exactly this guard (*pr-guard-after-build).
-    if: &pr-guard-after-build ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    # The same guard is written out on windows-lib-shards: the two are separate texts now, so a change here leaves Windows alone.
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && needs.linux-lib-build.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -1478,7 +1482,7 @@ jobs:
   windows-lib-shards:
     name: Windows shard ${{ matrix.shard }}
     needs: [windows-lib-build]
-    if: *pr-guard-after-build
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
     runs-on: windows-2025
     timeout-minutes: 60
     strategy:
@@ -1529,7 +1533,7 @@ jobs:
   # step-limit rule keeps, stays under the job's 30.
   linux-gateway-bin:
     name: Linux gateway binary for the sandbox rows
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: *linux-producer-guard
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -1561,7 +1565,7 @@ jobs:
 
   test-shards:
     name: Linux shard ${{ matrix.shard }}
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: *linux-producer-guard
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -1735,7 +1739,7 @@ jobs:
   test-shards-lib:
     name: Linux shard ${{ matrix.shard }}
     needs: [linux-lib-build, linux-gateway-bin]
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && needs.linux-lib-build.result != 'skipped' && needs.linux-gateway-bin.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -1881,6 +1885,11 @@ jobs:
     if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
     runs-on: ubuntu-24.04
     steps:
+      - name: A draft run defers the heavy jobs, so this check fails by design
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true && !(startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) }}
+        run: |
+          echo "::error::draft: the heavy jobs are deferred, mark the PR ready for the full run"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -2040,7 +2049,7 @@ jobs:
   gws-dry-run:
     name: gws dry-run conformance
     needs: [scope, linux-lib-build]
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && needs.linux-lib-build.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -2086,7 +2095,7 @@ jobs:
   linux-keychain:
     name: Linux keychain against gnome-keyring
     needs: [scope, linux-lib-build]
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && needs.linux-lib-build.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
