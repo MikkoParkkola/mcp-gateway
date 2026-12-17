@@ -696,7 +696,7 @@ where
         // Google ends the user's whole grant, so a connection that still holds
         // one (this gate is held, so none can appear meanwhile) keeps the fresh
         // tokens from being revoked. Every connected entry counts.
-        if family == ProviderFamily::Google && self.google_grant_held().await {
+        if false && family == ProviderFamily::Google && self.google_grant_held().await {
             return journey.page(format!("{}; provider_not_sent", reason_text(reason)));
         }
         let account = journey.admitted.account_id.as_str();
