@@ -666,8 +666,15 @@ impl CapabilityWatcher {
                 }
                 if !complete {
                     state.retry_incomplete = true;
-                    // Once per state: the retries that follow are silent.
-                    if state.backoff.incomplete(state.stale_ticks, sig) {
+                    if !reloaded {
+                        // A hard failure (an I/O or backend error) is not a
+                        // bound: it keeps the next-tick retry, arms no backoff
+                        // and restarts the schedule for a bound that follows.
+                        state.backoff.clear();
+                        warn!("capability reload incomplete; will retry");
+                    } else if state.backoff.incomplete(state.stale_ticks, sig) {
+                        // A reload that stopped at a bound backs off, and says
+                        // so once per state: the retries that follow are silent.
                         warn!("capability reload incomplete; retrying on a backoff");
                     }
                 } else if !stale_enabled {

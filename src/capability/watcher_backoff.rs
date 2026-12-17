@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Backoff for stale-check reloads that would only repeat an incomplete result.
 //!
-//! A reload that finishes incomplete (a root stopped at a reader bound, or a
-//! directory not loaded) is retried by the stale check. When the walk sees the
-//! same result again, retrying every tick only floods the log and burns CPU, so
-//! the retries back off: one stale tick, then 2, 4, 8, 16, and at most 32 ticks
-//! apart. Any file event, a changed result, or a complete reload clears it.
+//! A reload that stopped at a reader bound, or left a directory unloaded, is
+//! incomplete and is retried by the stale check. When the walk sees the same
+//! result again, retrying every tick only floods the log and burns CPU, so the
+//! retries back off: one stale tick, then 2, 4, 8, 16, and at most 32 ticks
+//! apart, each gap counted from the stale tick at which the previous retry
+//! finished (so two retries can be a tick or so further apart than the gap if a
+//! retry is slow). A hard reload failure is not a bound and is never backed
+//! off. Any file event, a changed result, or a complete reload clears it.
 //!
 //! The type holds no clock: callers pass the stale-tick number, so the schedule
 //! is deterministic.
