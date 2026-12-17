@@ -27,9 +27,42 @@ mod render;
 mod server_scan;
 use server_scan::cap_discover;
 
+/// `cap list` and `cap validate` read local files: with `MCP_GATEWAY_URL` set
+/// (to anything, an empty or non-UTF-8 value included, as `cap import`'s
+/// `--gateway` reads it) they refuse before any read, since ignoring the
+/// variable would answer about the wrong machine. They take no `--gateway`
+/// flag, so the variable is the only way to reach this refusal; `--local`
+/// overrides it. The command's leaf path and the message, or `None`.
+pub(super) fn local_cap_refusal(
+    cmd: &CapCommand,
+    gateway_set: bool,
+) -> Option<(&'static str, String)> {
+    let (leaf, remote_form, local) = match cmd {
+        CapCommand::List { output, .. } => ("cap list", "cap remote list", output.local),
+        CapCommand::Validate { output, .. } => {
+            ("cap validate", "cap remote validate", output.local)
+        }
+        _ => return None,
+    };
+    (gateway_set && !local).then(|| {
+        (
+            leaf,
+            format!(
+                "{leaf} reads local files, but MCP_GATEWAY_URL is set; pass --local to use \
+                 local files, or run `{remote_form}` for the gateway's"
+            ),
+        )
+    })
+}
+
 /// Run a `cap` subcommand (validate, list, import, test, discover, install, search, ...).
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::Path>) -> ExitCode {
+    if let Some((leaf, message)) =
+        local_cap_refusal(&cmd, std::env::var_os("MCP_GATEWAY_URL").is_some())
+    {
+        return usage(leaf, &message);
+    }
     // Without the web UI there is no route to a gateway, so a gateway import
     // is refused here instead of falling through to the local one.
     #[cfg(not(feature = "webui"))]

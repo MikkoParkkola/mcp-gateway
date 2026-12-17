@@ -101,8 +101,7 @@ pub(crate) enum Route<'a> {
 
 /// Where `command` runs: remote when a gateway destination is set (always for
 /// the gateway-only commands), local otherwise. Decides from the arguments
-/// alone (the local `cap` commands also read `MCP_GATEWAY_URL`): nothing is
-/// read, written or sent.
+/// alone: nothing is read, written or sent.
 pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
     let Some(command) = command else {
         return Route::Local;
@@ -118,9 +117,6 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
         Command::Cap(CapCommand::Remote(cap)) => cap_route(cap),
         Command::Cap(import @ CapCommand::Import { .. }) => {
             super::remote_import::import_route(import)
-        }
-        Command::Cap(local @ (CapCommand::List { .. } | CapCommand::Validate { .. })) => {
-            super::remote_import::local_cap_route_from_env(local)
         }
         _ => Route::Local,
     }

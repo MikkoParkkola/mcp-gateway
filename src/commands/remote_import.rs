@@ -28,36 +28,6 @@ const DIGEST_NEEDED: &str =
 pub(crate) const IMPORT_ERRORS_NOTE: &str =
     "cap import: the gateway reported errors for some tools; see the body.\n";
 
-/// `cap list` and `cap validate` read local files: `MCP_GATEWAY_URL` set in
-/// the environment is refused before any read, since ignoring it would answer
-/// about the wrong machine. They take no `--gateway` flag of their own, so
-/// the variable is the only way to reach this refusal.
-pub(crate) fn local_cap_route_from_env(cmd: &CapCommand) -> Route<'_> {
-    let gateway = std::env::var("MCP_GATEWAY_URL").ok();
-    local_cap_route(cmd, gateway.as_deref())
-}
-
-/// [`local_cap_route_from_env`] with the variable's value given.
-pub(super) fn local_cap_route<'a>(cmd: &'a CapCommand, gateway: Option<&str>) -> Route<'a> {
-    let (leaf, remote_form, local) = match cmd {
-        CapCommand::List { output, .. } => ("cap list", "cap remote list", output.local),
-        CapCommand::Validate { output, .. } => {
-            ("cap validate", "cap remote validate", output.local)
-        }
-        _ => return Route::Local,
-    };
-    if local || gateway.is_none_or(str::is_empty) {
-        return Route::Local;
-    }
-    Route::Refused(
-        leaf,
-        format!(
-            "{leaf} reads local files, but MCP_GATEWAY_URL is set; pass --local to use \
-             local files, or run `{remote_form}` for the gateway's"
-        ),
-    )
-}
-
 /// `cap import`: the gateway's import or its preview, or the local path.
 /// Decides from the arguments alone: nothing is read, written or sent.
 pub(crate) fn import_route(cmd: &CapCommand) -> Route<'_> {

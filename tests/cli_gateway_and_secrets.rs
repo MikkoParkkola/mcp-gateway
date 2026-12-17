@@ -315,6 +315,19 @@ fn the_local_cap_commands_refuse_the_environment_gateway() {
     }
 }
 
+/// An empty `MCP_GATEWAY_URL` counts as set, as it does for `cap import`'s
+/// `--gateway` (clap keeps an empty environment value): the local cap commands
+/// refuse it too, one rule for every command.
+#[test]
+fn the_local_cap_commands_refuse_an_empty_environment_gateway() {
+    let work = tempfile::tempdir().expect("work dir");
+    let dir = work.path().to_str().expect("utf-8 path");
+    let out = invoke(&["cap", "list", dir], Some(""), "");
+    let said = stderr(&out);
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(said.contains("--local"), "{said}");
+}
+
 /// With `--local` the same commands run on local files, variable set or not.
 #[test]
 fn the_local_cap_commands_run_with_local_despite_the_variable() {
