@@ -110,6 +110,27 @@ fn a_refresh_keeps_the_entry_family() {
 }
 
 #[test]
+fn a_refresh_leaves_an_unmarked_entry_unmarked() {
+    // GIVEN: Bob's entry says nothing about its provider, and his tokens rotate
+    let (_root, _settings, store) = empty_store(16);
+    store.commit_grant(&account("alice"), &grant()).unwrap();
+    let first = grant();
+    store.commit_grant(&account("bob"), &first).unwrap();
+    let mut next = first.clone();
+    next.token_revision += 1;
+    store
+        .refresh_tokens(&account("bob"), &version(&first), &next)
+        .unwrap();
+    // WHEN
+    let material = store
+        .revoke_capturing(&account("alice"), ProviderFamily::Google)
+        .unwrap()
+        .expect("a disconnect that holds a grant says what it did");
+    // THEN: the rotation marked nothing, so Bob still counts as a holder
+    assert!(material.withheld_for_test());
+}
+
+#[test]
 fn a_disconnected_sibling_holds_nothing() {
     // GIVEN
     let (_root, _settings, store) = empty_store(16);

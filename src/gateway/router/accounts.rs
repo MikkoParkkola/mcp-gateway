@@ -140,7 +140,7 @@ async fn revoke_for(
     account_id: String,
 ) -> Response {
     let config = state.live_config.get();
-    let (key, family) = match own_account(&config, identity, &account_id) {
+    let (key, family) = match own_key(&config, identity, &account_id) {
         Ok(found) => found,
         Err(NoKey::NotFound) => return envelope::refusal(StatusCode::NOT_FOUND, "not_found", None),
         Err(NoKey::Unavailable) => {
@@ -246,12 +246,13 @@ enum NoKey {
     Unavailable,
 }
 
-/// The caller's own key for a configured `personal_managed` descriptor.
+/// The caller's own key for a configured `personal_managed` descriptor, with
+/// the provider family of the descriptor it was built from.
 fn own_key(
     config: &Config,
     identity: &VerifiedIdentity,
     account_id: &str,
-) -> Result<AccountKey, NoKey> {
+) -> Result<(AccountKey, ProviderFamily), NoKey> {
     let descriptors =
         account_bindings::compile_descriptors(config).map_err(|_| NoKey::Unavailable)?;
     let descriptor = descriptors
@@ -260,29 +261,13 @@ fn own_key(
         .and_then(|compiled| compiled.account)
         .map(|(descriptor, _revision)| descriptor)
         .ok_or(NoKey::NotFound)?;
-    account_key(Some(Principal::Verified(identity)), &descriptor).map_err(|_| NoKey::NotFound)
-}
-
-/// [`own_key`] with the provider family of the descriptor it was built from.
-fn own_account(
-    config: &Config,
-    identity: &VerifiedIdentity,
-    account_id: &str,
-) -> Result<(AccountKey, ProviderFamily), NoKey> {
-    let key = own_key(config, identity, account_id)?;
-    let compiled = account_bindings::compile_descriptors(config).map_err(|_| NoKey::Unavailable)?;
-    let google = compiled.iter().any(|one| {
-        one.descriptor_id == account_id
-            && one
-                .account
-                .as_ref()
-                .is_some_and(|(descriptor, _)| is_google_issuer(&descriptor.issuer))
-    });
-    let family = if google {
+    let family = if is_google_issuer(&descriptor.issuer) {
         ProviderFamily::Google
     } else {
         ProviderFamily::Other
     };
+    let key = account_key(Some(Principal::Verified(identity)), &descriptor)
+        .map_err(|_| NoKey::NotFound)?;
     Ok((key, family))
 }
 
