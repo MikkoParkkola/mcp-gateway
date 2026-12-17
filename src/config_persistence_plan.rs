@@ -501,11 +501,9 @@ impl ConfigPlan {
         )?;
         let mut dropped = Vec::new();
         if let Some((text, lines)) = rendered {
-            let parsed = parses(&path, &text)?;
-            // The final check, immediately before the write with nothing between: an editor that ignores the lock may
-            // have landed during the store step or the validation above. It also runs the target check, so a config
-            // the path no longer names is refused here as it always was.
+            // Mutant: the final check moved above the validation.
             check_unchanged(&path, locked, snapshot)?;
+            let parsed = parses(&path, &text)?;
             super::write_yaml_at(&locked.target, &text)?;
             dropped = lines;
             // A rule the firewall-on load refuses stays as it was, and warns.
