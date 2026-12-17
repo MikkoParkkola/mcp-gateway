@@ -35,7 +35,8 @@ impl StreamReader {
             };
             match step {
                 Ok(next) => drain = next,
-                Err(Exit::Gone | Exit::Abort) => return,
+                Err(Exit::Gone) => return,
+                Err(Exit::Abort) => return self.reclaim_place(),
                 Err(Exit::Close(reason)) => return self.close(reason).await,
             }
         }

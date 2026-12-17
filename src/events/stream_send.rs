@@ -92,12 +92,23 @@ impl StreamReader {
         }
     }
 
+    /// The close is queued and not yet taken. The task has no work left, so it
+    /// stops being counted; it waits for the body to go away, and a body that
+    /// takes nothing through three heartbeat intervals loses the stream's place.
+    async fn wait_for_body(&mut self) {
+        drop(self.count.take());
+        tokio::select! {
+            () = self.tx.closed() => {}
+            () = tokio::time::sleep(self.limits.interval * 3) => self.reclaim_place(),
+        }
+    }
+
     /// The one close. Entered once: its own waits end only when the reader
     /// goes away or the write deadline passes. The terminated notice and the
     /// result are judged separately, and whichever pass go out as one item:
     /// a reader never sees one of them delivered without the other that
     /// passed.
-    pub(super) async fn close(self, reason: Reason) {
+    pub(super) async fn close(mut self, reason: Reason) {
         let mut judged = Vec::new();
         let terminated = Self::termination(reason).map(|error| self.frames.terminated(&error));
         for frame in terminated.into_iter().chain([self.frames.result()]) {
@@ -106,7 +117,7 @@ impl StreamReader {
                 Some(Some(frame)) => judged.push(frame),
                 // Withheld: the other frame still goes.
                 Some(None) => {}
-                None => return,
+                None => return self.reclaim_place(),
             }
         }
         let room = self.tx.clone().reserve_owned();
@@ -115,10 +126,11 @@ impl StreamReader {
                 // Committed only now that they are certain to be handed over.
                 let frames = judged.into_iter().filter_map(|frame| (frame.0)());
                 permit.send(Item::Terminal(frames.collect()));
+                self.wait_for_body().await;
             }
             Some(Err(_)) => {}
-            None =>
-            {
+            None => {
+                self.reclaim_place();
                 #[cfg(test)]
                 if !self.tx.is_closed() {
                     self.hub.note_abort(Instant::now() - self.limits.last_send);

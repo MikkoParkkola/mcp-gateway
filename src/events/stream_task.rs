@@ -126,9 +126,24 @@ pub(super) struct StreamReader {
     /// No heartbeat is attempted before this: set when one could not be
     /// dated, so an unreadable clock is retried an interval later.
     pub retry: tokio::time::Instant,
+    /// The stream's place under the caps, which its response body holds. The
+    /// task gives it back only when it gives up on a reader at the write
+    /// deadline: a body nobody polls would otherwise keep it for ever.
+    pub reclaim: Option<super::stream::Place>,
+    /// This task, counted while it works. Dropped early once the close is
+    /// queued: what is left is waiting on the body, not work.
+    pub count: Option<super::stream::TaskCount>,
 }
 
 impl StreamReader {
+    /// Give the stream's place back now: the reader took nothing through the
+    /// write deadline.
+    pub(super) fn reclaim_place(&self) {
+        if let Some(place) = &self.reclaim {
+            place.release();
+        }
+    }
+
     /// When the next heartbeat is due.
     pub(super) fn beat_due(&self) -> tokio::time::Instant {
         self.limits.next_beat().max(self.retry)
