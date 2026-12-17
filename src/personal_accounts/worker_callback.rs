@@ -131,9 +131,11 @@ type TurnLock = std::sync::Weak<tokio::sync::Mutex<()>>;
 /// sign-in for the same account exchanges its code and is saved; otherwise the
 /// late revoke would end that newer connection. A disconnect holds the same
 /// lock across its own provider revoke, for the same reason. The Google lock is
-/// shared because the same holds between accounts: Google ends the grant of
-/// every Google account at once, so no sign-in or revoke of one may overlap the
-/// decision another makes about whether Google may be asked.
+/// shared because Google ends a user's grant for the whole project, and the
+/// gateway cannot tell from an entry which Google user holds it: the check for
+/// "is another Google connection held" is store-wide and conservative (it does
+/// not claim other entries share one upstream grant), so no sign-in or revoke of
+/// one account may overlap the decision another makes about asking Google.
 #[derive(Default)]
 pub(super) struct CallbackSerial {
     locks: std::sync::Mutex<BTreeMap<CallbackAccount, TurnLock>>,
@@ -484,6 +486,12 @@ where
         journey: &mut Journey,
         family: ProviderFamily,
     ) -> Step<tokio::sync::OwnedMutexGuard<()>> {
+        // The wait is measured from NOW, not from admission: store work since
+        // then has already used part of the journey's window.
+        let start = provider
+            .now_unix()
+            .map_err(|_| CallbackOutcome::Unavailable)?;
+        journey.now = start;
         let admitted = &journey.admitted;
         let queue = self.callbacks.turn(
             &admitted.owner_authority,
@@ -492,10 +500,14 @@ where
             family,
         );
         let deadline = admitted.deadline;
-        let wait = deadline
-            .map(|deadline| std::time::Duration::from_secs(deadline.saturating_sub(journey.now)));
+        let wait =
+            deadline.map(|deadline| std::time::Duration::from_secs(deadline.saturating_sub(start)));
         let waited = bounded(queue, wait).await;
         let Some(turn) = waited else {
+            // Recorded at the time it ended; an unreadable clock keeps `start`.
+            if let Ok(now) = provider.now_unix() {
+                journey.now = now;
+            }
             let reason = JourneyReason::ProviderUnavailable;
             return Err(self.finish(journey, JourneyStatus::Failed, reason).await);
         };

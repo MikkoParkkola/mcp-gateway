@@ -96,6 +96,8 @@ async fn a_fenced_sign_in_beside_another_google_holder_revokes_nothing() {
 }
 
 /// Control: with nobody else connected the fenced sign-in revokes as before.
+/// Step (a) exchanges at once after the disconnect; the later step that defers
+/// an exchange after an unknown revoke outcome rewrites that expectation.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fenced_sign_in_alone_still_revokes_its_fresh_tokens() {
     // GIVEN / WHEN

@@ -247,6 +247,23 @@ enum GrantState {
     ReconnectRequired,
 }
 
+impl GrantState {
+    /// Whether an entry in this state still names a token record that may be
+    /// live at the provider: a connected grant, and one waiting for a
+    /// reconnect (it keeps its record). Exhaustive on purpose: a new state must
+    /// be classified here, once, for every reader.
+    #[allow(
+        clippy::match_like_matches_macro,
+        reason = "exhaustive on purpose: a new state must be classified here, which matches! would hide"
+    )]
+    fn holds_tokens(&self) -> bool {
+        match self {
+            Self::Connected | Self::ReconnectRequired => true,
+            Self::Revoked => false,
+        }
+    }
+}
+
 /// What the authority mutex guards. The two halves poison independently
 /// (journey design R2-1): a journey-file fault never touches `authority`.
 struct AuthoritySlot {

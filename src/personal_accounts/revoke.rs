@@ -15,8 +15,7 @@ use super::provider::{ProviderRevocation, TokenTypeHint};
 use super::service::{AccountServiceError, CredentialReleaseObserver};
 use super::worker::{CustodyError, CustodyHandle};
 use super::{
-    AccountError, AccountKey, Authority, GrantRecord, GrantState, PersonalAccountStore,
-    ProviderFamily,
+    AccountError, AccountKey, Authority, GrantRecord, PersonalAccountStore, ProviderFamily,
 };
 use crate::wiped_bytes::WipedBytes;
 
@@ -153,7 +152,7 @@ impl PersonalAccountStore {
         let withhold = family == ProviderFamily::Google
             && authority.as_ref().is_some_and(|current| {
                 let own = current.entries.get(&digest);
-                own.is_some_and(|entry| holds_tokens(&entry.state)) && held_beside(current, &digest)
+                own.is_some_and(|entry| entry.state.holds_tokens()) && held_beside(current, &digest)
             });
         super::storage::commit::revoke(&self.config, &mut authority, account)?;
         let material = retained.and_then(RevocationMaterial::take_from);
@@ -165,26 +164,12 @@ impl PersonalAccountStore {
     }
 }
 
-/// Whether the entry still holds provider token material: a connected grant,
-/// and one waiting for a reconnect (it keeps its record and may still be live
-/// at the provider). Exhaustive on purpose: a new state must be classified here.
-#[allow(
-    clippy::match_like_matches_macro,
-    reason = "exhaustive on purpose: a new state must be classified here, which matches! would hide"
-)]
-fn holds_tokens(state: &GrantState) -> bool {
-    match state {
-        GrantState::Connected | GrantState::ReconnectRequired => true,
-        GrantState::Revoked => false,
-    }
-}
-
 /// Whether any entry other than `digest` holds token material that may belong
 /// to the same Google grant. An entry that does not say it is not Google's
 /// counts: it can only hold a revoke back.
 fn held_beside(authority: &Authority, digest: &str) -> bool {
     authority.entries.iter().any(|(other, entry)| {
-        other != digest && holds_tokens(&entry.state) && entry.family != Some(ProviderFamily::Other)
+        other != digest && entry.state.holds_tokens() && entry.family != Some(ProviderFamily::Other)
     })
 }
 

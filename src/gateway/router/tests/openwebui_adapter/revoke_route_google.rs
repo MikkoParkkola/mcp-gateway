@@ -18,12 +18,13 @@ fn gkey(subject: &str) -> AccountKey {
     }
 }
 
-/// The parent's configuration with its one descriptor under `issuer`.
-fn google_config(env: &std::path::Path, issuer: &str) -> crate::config::Config {
+/// The parent's configuration with its one descriptor under `issuer`, labelled
+/// `label`.
+fn google_config(env: &std::path::Path, issuer: &str, label: &str) -> crate::config::Config {
     let mut config = config(env, true);
     let descriptors = config.accounts.as_mut().unwrap().descriptors.as_mut();
     let descriptor = descriptors.unwrap().get_mut(ACCOUNT).unwrap();
-    descriptor.provider = "google".into();
+    descriptor.provider = label.into();
     descriptor.issuer = Some(issuer.into());
     config
 }
@@ -33,6 +34,15 @@ async fn google_gateway(
     issuer: &str,
     seeds: &[(AccountKey, crate::personal_accounts::GrantRecord, Seed)],
 ) -> Gateway {
+    gateway_under(issuer, "google", seeds).await
+}
+
+/// One gateway whose only descriptor names `issuer` under provider `label`.
+async fn gateway_under(
+    issuer: &str,
+    label: &str,
+    seeds: &[(AccountKey, crate::personal_accounts::GrantRecord, Seed)],
+) -> Gateway {
     let dir = crate::test_dir_keep::kept_tempdir();
     let env = dir.path().join("adapter.env");
     crate::gateway::test_helpers::write_owner_only(
@@ -40,7 +50,7 @@ async fn google_gateway(
         format!("OWUI_ROUTE_HMAC={HMAC}\nOWUI_ROUTE_STORE=UVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVE=\n"),
     )
     .unwrap();
-    let config = google_config(&env, issuer);
+    let config = google_config(&env, issuer, label);
     let auth = Arc::new(ResolvedAuthConfig::from_config(
         &config.auth,
         crate::gateway::record_principal::TEST_RECORD_KEY,
@@ -174,6 +184,23 @@ async fn a_google_label_on_another_issuer_still_revokes_beside_another_owner() {
     // THEN
     assert_eq!((status, body), (StatusCode::OK, revoked_body("confirmed")));
     assert_eq!(gw.fixture.received(), both());
+}
+
+/// The issuer alone decides: Google's issuer under another provider label is
+/// Google's, so a disconnect beside another owner still sends nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn google_issuer_under_another_label_still_withholds_beside_another_owner() {
+    // GIVEN
+    let seeds = [
+        (gkey("alice"), grant("alice"), Seed::Connected),
+        (gkey("bob"), grant("bob"), Seed::Connected),
+    ];
+    let gw = gateway_under(GOOGLE_ISSUER, "workspace", &seeds).await;
+    // WHEN
+    let (status, body) = delete(&gw, Some("alice"), ACCOUNT).await;
+    // THEN
+    assert_eq!((status, body), (StatusCode::OK, not_sent_body()));
+    assert!(gw.fixture.received().is_empty(), "no request to /revoke");
 }
 
 /// Control: a non-Google provider keeps revoking whatever else is connected.
