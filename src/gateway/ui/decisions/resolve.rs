@@ -178,8 +178,9 @@ pub(super) async fn resolve_held(
     // approval, an access request the grant action. The list shows every item
     // to anyone with admin standing, so this does not hide that an item
     // exists; it only keeps a caller from acting on a kind it may not
-    // resolve. Other kinds, and ids with nothing open, are answered as
-    // before to any admitted caller.
+    // resolve. Other kinds are answered as before to any admitted caller; an
+    // id with nothing open is judged in `answer_gone`, which refuses a
+    // caller without the grant action once an outcome was recorded for it.
     let refused = match &looked {
         Ok(Some(Lookup::Capability(_))) => !held.approve,
         Ok(Some(Lookup::Access(_))) => !held.grant,
