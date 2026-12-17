@@ -108,6 +108,8 @@ async fn t_c05a_callback_after_revoke_is_fenced_and_revokes_fresh_tokens() {
     assert_eq!(revoked(&gw, &refresh(2)), 1);
     assert_eq!(gw.fixture.state(&key_of(&gw, ALICE, WORK)).await, "revoked");
     assert_eq!(fenced_audit(&gw), ["revoke_fresh_tokens"]);
+    // A provider that is not Google's sets no Google exchange hold.
+    assert_eq!(gw.fixture.google_hold().await, None);
 }
 
 /// A connected account is disconnected while its owner is at the provider,

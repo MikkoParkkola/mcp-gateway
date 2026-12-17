@@ -59,6 +59,8 @@ async fn disconnect(gw: &Gateway, subject: &str) -> (StatusCode, Value) {
 /// Alice's second sign-in is fenced by her own disconnect; `bob_connected`
 /// says whether Bob holds a Google connection meanwhile.
 async fn fenced_sign_in(gw: &Gateway, bob_connected: bool) -> (String, Value) {
+    // No hold: these rows are about the fenced revoke, not the wait after it.
+    gw.fixture.set_hold_window(std::time::Duration::ZERO);
     connect_as(gw, (ALICE, ALICE_TOKEN), 1, ALICE_GOOGLE).await;
     if bob_connected {
         connect_as(gw, (BOB, BOB_TOKEN), 2, BOB_GOOGLE).await;
@@ -100,8 +102,8 @@ async fn a_fenced_sign_in_beside_another_google_holder_revokes_nothing() {
 }
 
 /// Control: with nobody else connected the fenced sign-in revokes as before.
-/// Step (a) exchanges at once after the disconnect; the later step that defers
-/// an exchange after an unknown revoke outcome rewrites that expectation.
+/// Its hold is set to nothing here (see `fenced_sign_in`); the wait itself is
+/// pinned by the rows below.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fenced_sign_in_alone_still_revokes_its_fresh_tokens() {
     // GIVEN / WHEN
@@ -200,4 +202,58 @@ async fn a_sign_in_inside_the_hold_exchanges_only_after_its_end() {
     // AND: a sign-in begun once the hold has passed is not held back again
     let again = sign_in_exchanged_at(&gw, 3).await;
     assert!(again >= inside);
+}
+
+/// A Google sign-in held in its exchange keeps the gate: a disconnect that
+/// starts meanwhile reaches neither the store nor the provider until the
+/// sign-in has saved, and only then revokes what it saved and sets the hold.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_google_disconnect_waits_for_a_sign_in_mid_exchange() {
+    // GIVEN: Alice connected, and a second sign-in parked at `/token`
+    let (_owui, gw) = issuer_gateway().await;
+    connect_as(&gw, (ALICE, ALICE_TOKEN), 1, ALICE_GOOGLE).await;
+    let (flow, query) = begin_for(&gw, ALICE, ALICE_TOKEN).await;
+    let nonce = param(&query, "nonce");
+    let fresh = gw
+        .fixture
+        .google_grant(2, &json!({"sub": ALICE_GOOGLE, "nonce": nonce}));
+    gw.fixture.token.queue(200, fresh);
+    let parked = gw.fixture.token.hold();
+    let waiting = gw.fixture.callback_queued();
+    let sign_in = tokio::spawn(
+        gw.router
+            .clone()
+            .oneshot(callback_request(&code_query(&flow), &[&flow.cookie])),
+    );
+    within("the sign-in reaches /token", parked.entered.notified()).await;
+    // WHEN: a disconnect starts while it is parked
+    let request = Request::delete(format!("/accounts/v1/connections/{WORK}"))
+        .header("authorization", format!("Bearer {API_KEY}"))
+        .header("x-openwebui-assertion", assertion(ALICE))
+        .body(Body::empty())
+        .unwrap();
+    let disconnect = tokio::spawn(gw.router.clone().oneshot(request));
+    within(
+        "the disconnect queues behind the sign-in",
+        waiting.notified(),
+    )
+    .await;
+    // THEN: nothing was sent to Google and no hold exists yet
+    assert!(
+        gw.fixture.received().is_empty(),
+        "{:?}",
+        gw.fixture.received()
+    );
+    assert_eq!(gw.fixture.google_hold().await, None);
+    // AND: once the sign-in is released it saves, then the disconnect revokes
+    parked.release.notify_one();
+    let _ = within("the sign-in finishes", sign_in).await;
+    let answered = within("the disconnect answers", disconnect).await;
+    assert_eq!(answered.unwrap().unwrap().status(), StatusCode::OK);
+    assert_eq!(gw.fixture.state(&key_of(&gw, ALICE, WORK)).await, "revoked");
+    assert!(
+        !gw.fixture.received().is_empty(),
+        "the saved grant is revoked"
+    );
+    assert!(gw.fixture.google_hold().await.is_some());
 }
