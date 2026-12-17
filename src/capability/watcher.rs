@@ -44,7 +44,8 @@
 //! stay quiet while the stale-check result is unchanged, and a file event, a
 //! changed result or a complete reload restarts them. On every occurrence:
 //! the shutdown channel lagged; a reload that failed outright, which is retried
-//! on the next stale tick whatever the backoff holds, without touching it.
+//! on the next stale tick whatever the backoff holds; the backoff keeps its
+//! held result, streak and warned state, and only has its retry brought forward.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -675,7 +676,8 @@ impl CapabilityWatcher {
                     if !reloaded {
                         // A hard failure (an I/O or backend error) is not a
                         // bound: it is retried on the next tick as it always
-                        // was, and leaves the held schedule as it is.
+                        // was. The held result, streak and warned state stay;
+                        // only the retry is brought forward to the next tick.
                         state.backoff.retry_next(state.stale_ticks);
                         warn!("capability reload incomplete; will retry");
                     } else if state.backoff.incomplete(state.stale_ticks, sig) {
