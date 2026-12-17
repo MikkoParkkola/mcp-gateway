@@ -34,7 +34,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from draft_defer_table import F1, IF  # noqa: E402
+from draft_defer_table import F1, IF, TRAIN_SKIP  # noqa: E402
 
 F1_IF = {job: text for job, text in IF.items() if job in F1}
 JOBS = {  # os: (shard job, aggregate job, aggregate name, shard name prefix)
@@ -62,9 +62,6 @@ SHARED_CALL = {
 }
 # Every aggregate skips on a same-repo merge-train PR into the release line: merge-train judges its needs
 # itself from the base copy of this workflow (the ROLLUP_EXPECTS ids below).
-TRAIN_SKIP = ("!(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line'"
-              " && github.event.pull_request.head.repo.full_name == github.repository"
-              " && startsWith(github.head_ref, 'train/'))")
 # `matrix.shard == 'x'` in any spacing or quoting an expression accepts.
 # The os-sensitive label's clause, as ci.yml's OS jobs spell it (test_os_label_routing.py
 # checks what it routes).
@@ -260,7 +257,7 @@ def workflow_problems(jobs: dict, st) -> list[str]:
         want_agg = "${{ !cancelled() && " + guard + " && " + TRAIN_SKIP + " }}"
         want_agg = F1_IF.get(agg_key, want_agg)  # the draft deferral gives test-shards a guard its Linux aggregate does not share
         if str(agg.get("if", "")).replace(" ", "") != want_agg.replace(" ", ""):
-            out.append(f"{agg_key}: if must be !cancelled(), the shards' own guard and the merge-train skip, exactly")
+            out.append(f"{agg_key}: if must be exactly {want_agg}")
         for extra in EXTRA_NEEDS.get(agg_key, []):
             if extra == shared_key or extra in UNION_JOBS:
                 # It runs when the build failed too, so a failed part turns it red, never skipped.
