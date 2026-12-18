@@ -131,7 +131,7 @@ fn current_lock(config: &Path, roots: &[String], shown: &str) -> Result<Lock, Re
 
 /// The entry to approve, from the file as it is now: its bytes must be the
 /// ones shown, its key not yet listed and its name not yet taken.
-fn chosen(lock: &Lock, target: &Target) -> Result<Entry, Refusal> {
+fn chosen(lock: &Lock, target: &Target) -> Result<(Entry, Lock, String), Refusal> {
     let entry = read_approved(target)?;
     if lock.get(target.root, target.relative).is_some() {
         return Err(Refusal::Changed);
@@ -139,20 +139,30 @@ fn chosen(lock: &Lock, target: &Target) -> Result<Entry, Refusal> {
     if lock.has_name(&entry.name) {
         return Err(Refusal::NameTaken);
     }
-    Ok(entry)
+    let next = lock.with_entry(target.root, target.relative, entry.clone());
+    let text = next.to_yaml();
+    if text.len() as u64 > MAX_LOCK_BYTES {
+        return Err(Refusal::TooLarge);
+    }
+    Ok((entry, next, text))
 }
 
 /// The refusal for a lock the gateway cannot write. The lock line to add by
 /// hand is given only when the lock and the file are still what was shown and
-/// the entry would have been accepted, so the line is never stale; otherwise
-/// the refusal is the one the writer would have given, or has no line.
+/// the entry would have been accepted (the lock is read again after the file,
+/// and the size limit applies), so the line is never stale; otherwise the
+/// refusal is the one the writer would have given, or has no line.
 fn unwritable(config: &Path, roots: &[String], target: &Target) -> Refusal {
     let lock = match current_lock(config, roots, target.lock_digest) {
         Ok(lock) => lock,
         Err(other) => return other,
     };
-    match chosen(&lock, target) {
-        Ok(entry) => Refusal::NotWritable(Some(entry.line(target.relative))),
+    let (entry, _, _) = match chosen(&lock, target) {
+        Ok(chosen) => chosen,
+        Err(other) => return other,
+    };
+    match current_lock(config, roots, target.lock_digest) {
+        Ok(_) => Refusal::NotWritable(Some(entry.line(target.relative))),
         Err(other) => other,
     }
 }
@@ -249,12 +259,7 @@ fn approve_with(
         Err(other) => return Err(other),
     };
     let lock = current_lock(&here, roots, target.lock_digest)?;
-    let entry = chosen(&lock, target)?;
-    let next = lock.with_entry(target.root, target.relative, entry.clone());
-    let text = next.to_yaml();
-    if text.len() as u64 > MAX_LOCK_BYTES {
-        return Err(Refusal::TooLarge);
-    }
+    let (entry, next, text) = chosen(&lock, target)?;
     let plan = Plan {
         root: target.root.to_owned(),
         relative: target.relative.to_owned(),

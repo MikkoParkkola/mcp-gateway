@@ -138,7 +138,52 @@ fn an_unknown_file_identity_refuses_the_write() {
     ));
 }
 
-/// A capability root the gateway cannot write is still approvable: the lock
+/// Where the replacement lock would pass the size limit, the fallback gives
+/// no line either: it is the refusal the writer would have given.
+#[test]
+fn an_oversized_replacement_gives_no_entry_to_add() {
+    use std::fmt::Write as _;
+    let mut fixture = Fixture::new();
+    let mut padded = fixture.lock_text();
+    let mut at = 0;
+    while padded.len() < MAX_LOCK_BYTES as usize - 200 {
+        at += 1;
+        let _ = writeln!(
+            padded,
+            "    \"p{at}.yaml\": {{sha256: \"{}\", name: pad{at}}}",
+            "a".repeat(64)
+        );
+    }
+    std::fs::write(fixture.cfg.path().join(LOCK_NAME), &padded).expect("pad");
+    let Observed::Present(lock) = observe(&fixture.config(), &fixture.roots) else {
+        panic!("the padded lock reads");
+    };
+    fixture.lock_digest = lock.digest().to_owned();
+    let result = fixture.approve(Duration::from_secs(30), |_| false);
+    assert!(
+        matches!(result, Err(Refusal::TooLarge)),
+        "{:?}",
+        result.as_ref().err()
+    );
+}
+
+/// A lock changed after the digests were taken gives no line: the fallback
+/// re-reads, it does not trust what the request carried.
+#[test]
+fn a_lock_changed_since_the_digests_were_taken_gives_no_entry_to_add() {
+    let fixture = Fixture::new();
+    let mut text = fixture.lock_text();
+    text.push_str("    \"c.yaml\": {sha256: \"");
+    text.push_str(&"b".repeat(64));
+    text.push_str("\", name: other}\n");
+    std::fs::write(fixture.cfg.path().join(LOCK_NAME), text).expect("edit");
+    let result = fixture.approve(Duration::from_secs(30), |_| false);
+    assert!(
+        matches!(result, Err(Refusal::Changed)),
+        "{:?}",
+        result.as_ref().err()
+    );
+}
 /// is beside the config, and nothing is written under the root.
 #[cfg(unix)]
 #[test]
