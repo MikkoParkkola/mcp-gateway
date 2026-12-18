@@ -270,3 +270,53 @@ async fn queued_close_unpolled_body_is_reclaimed_after_three_intervals() {
     );
     drop(next);
 }
+
+// Once the task has reclaimed the stream's place, the stream is logically
+// ended: the body, still alive, yields nothing further (no opening frame, no
+// heartbeat, no `terminated`, no `result`). Both reclaim paths: the write
+// deadline met while a heartbeat waits for room, and a queued close nobody
+// takes. Red while the body hands over what it still holds.
+#[tokio::test(start_paused = true)]
+async fn reclaimed_body_yields_nothing_after_the_deadline() {
+    for close_queued in [false, true] {
+        let f = capped(1);
+        f.hub.limit_streams_for_test(1);
+        let mut body = body_of(open(&f, "alice").await.expect("opened"));
+        if close_queued {
+            f.stop.send_replace(true);
+            until("the close was queued and the task uncounted", || {
+                f.hub.stream_tasks() == 0
+            })
+            .await;
+            tokio::time::advance(Duration::from_secs(15)).await;
+        } else {
+            to_the_write_deadline(&f).await;
+        }
+        until("the place was reclaimed", || f.hub.stream_slots_free() == 1).await;
+        let next = crate::test_pause::within("the reclaimed body answers", body.next()).await;
+        assert!(
+            matches!(next, None | Some(Err(_))),
+            "close_queued={close_queued}: a reclaimed body handed over {next:?}"
+        );
+    }
+}
+
+// Guard: a body whose place was not reclaimed still hands over its close.
+#[tokio::test(start_paused = true)]
+async fn unreclaimed_body_still_yields_its_close() {
+    let f = capped(1);
+    let mut body = body_of(open(&f, "alice").await.expect("opened"));
+    f.stop.send_replace(true);
+    let mut text = String::new();
+    let read = async {
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk.expect("an unreclaimed body ends cleanly");
+            text.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    };
+    crate::test_pause::within("the body ends", read).await;
+    assert!(
+        text.contains("resultType"),
+        "the close was not handed over: {text}"
+    );
+}
