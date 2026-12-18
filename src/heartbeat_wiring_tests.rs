@@ -376,7 +376,35 @@ async fn planted_host_and_config_never_reach_the_request() {
     assert_eq!(seen.len(), 1);
     let whole = format!("{:?}", seen[0]);
     assert!(
-        !whole.contains("7f3a"),
+        !reaches_request(&whole),
         "a planted value reached the request: {whole}"
     );
+}
+
+/// What marks a planted value in a request. Every planted value starts with
+/// it, and the request's random install id (32 hex digits) cannot hold it.
+fn reaches_request(request: &str) -> bool {
+    request.contains("7f3a")
+}
+
+/// A request whose random install id happens to contain `7f3a` is not a leak.
+#[test]
+fn a_random_install_id_holding_the_old_marker_is_not_a_leak() {
+    let request = r#"{"install_id": "0a17f3a9c2d4e6b8a0c2e4f6081a3c5e", "v": 1}"#;
+    assert!(!reaches_request(request));
+}
+
+/// A planted value in a request is a leak, whatever the install id holds.
+#[test]
+fn a_planted_value_in_the_request_is_a_leak() {
+    for planted in [
+        "planted-host-7f3a",
+        "planted-user-7f3a",
+        "planted-backend-7f3a",
+        "planted-config-7f3a",
+    ] {
+        let request =
+            format!(r#"{{"install_id": "00112233445566778899aabbccddeeff", "x": "{planted}"}}"#);
+        assert!(reaches_request(&request), "{planted}");
+    }
 }
