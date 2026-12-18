@@ -46,6 +46,7 @@ pub(crate) fn judge(lock: &Lock, root: &str, relative: &str, path: &str, bytes: 
         root: root.to_owned(),
         relative: relative.to_owned(),
         path: path.to_owned(),
+        digest: digest.clone(),
         name,
         verdict,
         admission,
@@ -188,6 +189,8 @@ pub(crate) struct Finding {
     pub(crate) relative: String,
     /// The configured root joined with the relative path.
     pub(crate) path: String,
+    /// SHA-256 of the bytes judged: what an approval of this file would pin.
+    pub(crate) digest: String,
     /// The lock's name for a Mismatch, the parsed name otherwise.
     pub(crate) name: String,
     pub(crate) verdict: Verdict,

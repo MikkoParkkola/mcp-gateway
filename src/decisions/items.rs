@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
-use super::{AccessKey, DecisionSet, LogPos, display};
+use super::{AccessKey, DecisionSet, FindingKind, LogPos, display};
 use crate::identity_grants::GrantScope;
 
 /// An opaque id: a keyed digest of the kind and its identifying tuple, in
@@ -87,6 +87,7 @@ pub(super) fn build(set: &mut DecisionSet) -> Vec<Value> {
     let mut live = Vec::new();
     let (mut changed, mut blocks) = changed_capabilities(set, &mut live);
     let mut unjudged = unjudged_capabilities(set, &mut live, &mut blocks);
+    let mut held = lock_findings(set, &mut live);
     let mut requests = access_requests(set, &blocks);
     let mut adopt = adopt_items(set, &mut live);
     let mut unreadable = unreadable_files(set, &mut live);
@@ -96,6 +97,7 @@ pub(super) fn build(set: &mut DecisionSet) -> Vec<Value> {
     for kind in [
         &mut changed,
         &mut unjudged,
+        &mut held,
         &mut requests,
         &mut adopt,
         &mut unreadable,
@@ -105,6 +107,7 @@ pub(super) fn build(set: &mut DecisionSet) -> Vec<Value> {
     changed
         .into_iter()
         .chain(unjudged)
+        .chain(held)
         .chain(requests)
         .chain(adopt)
         .chain(unreadable)
@@ -194,6 +197,14 @@ fn changed_capabilities(set: &mut DecisionSet, live: &mut Vec<String>) -> (Vec<D
     let mut blocks: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut changed: Vec<Dated> = Vec::new();
     for ((backend, file), change) in &set.changes {
+        // A file the lock refuses as shadowing is its own kind of item.
+        let shadowing = set
+            .findings
+            .get(&(backend.clone(), file.clone()))
+            .is_some_and(|found| found.kind == FindingKind::Shadowing);
+        if shadowing {
+            continue;
+        }
         let item_id = id(
             &key,
             "capability_changed",
@@ -224,6 +235,10 @@ fn changed_capabilities(set: &mut DecisionSet, live: &mut Vec<String>) -> (Vec<D
             json!({
                 "id": item_id,
                 "kind": "capability_changed",
+                "scope_digest": capability_digest(
+                    &key,
+                    &["capability_changed", backend, file, &change.actual],
+                ),
                 "backend": display::name(&key, backend),
                 "tool": tool,
                 "trusted_name": change.loaded_as.is_some(),
@@ -280,6 +295,59 @@ fn unjudged_capabilities(
                 "tool": tool,
                 "trusted_name": bad.loaded_as.is_some(),
                 "reason": bad.reason.as_str(),
+                "observed_at": time(observed),
+                "waits_on": [],
+            }),
+        ));
+    }
+    listed
+}
+
+/// The digest a capability item lists and its accept must repeat: a keyed
+/// SHA-256 (the set's key, as the item ids and name labels use) over a domain
+/// separator and the parts, each length-prefixed. A reader of the list cannot
+/// test a guess at the path or the bytes against it, nor match one across
+/// installations. The list shows only this digest, never the parts.
+pub(crate) fn capability_digest(key: &[u8; 32], parts: &[&str]) -> String {
+    let mut bytes = b"mcpg/capability-item/scope/v2\0".to_vec();
+    bytes.extend((parts.len() as u64).to_be_bytes());
+    for part in parts {
+        bytes.extend((part.len() as u64).to_be_bytes());
+        bytes.extend(part.as_bytes());
+    }
+    crate::hashing::hmac_sha256_hex(key, &bytes)
+}
+
+/// The kind a lock finding is listed as.
+const fn finding_kind(kind: FindingKind) -> &'static str {
+    match kind {
+        FindingKind::Unapproved => "capability_unapproved",
+        FindingKind::Shadowing => "capability_shadows",
+        FindingKind::NotLoadable => "capability_not_loadable",
+    }
+}
+
+/// One item per file the lock holds back or has not approved: its name as a
+/// keyed label (it was read from the file's bytes), a digest of what an
+/// approval would pin, never the path or the bytes.
+fn lock_findings(set: &mut DecisionSet, live: &mut Vec<String>) -> Vec<Dated> {
+    let (key, now) = (set.key, now(set));
+    let mut listed = Vec::new();
+    for ((backend, file), found) in &set.findings {
+        let kind = finding_kind(found.kind);
+        let item_id = id(&key, kind, &json!([backend, file]));
+        let observed = first_seen(&mut set.first_seen, now, &item_id, live);
+        listed.push((
+            observed,
+            json!({
+                "id": item_id,
+                "kind": kind,
+                "backend": display::name(&key, backend),
+                "tool": display::label(&key, &found.name),
+                "scope_digest": capability_digest(
+                    &key,
+                    &[kind, &found.root, &found.relative, &found.digest],
+                ),
                 "observed_at": time(observed),
                 "waits_on": [],
             }),
