@@ -165,6 +165,7 @@ pub(super) fn record(
             },
             grant_change: Some(change),
             ui_decision: None,
+            capability_approval: None,
         },
     }
 }
