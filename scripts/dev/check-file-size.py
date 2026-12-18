@@ -40,7 +40,8 @@ Python under scripts/ is held to the same ceiling and ratchet: the tracked
 `.py` files (git's own list), their lines counted as they are, a final line
 with no newline included. A new file, a renamed one and an inflated count have
 no past size at the base and are refused. For now (ENFORCE_SCRIPTS) an oversized
-script with no baseline row is reported, not refused, and the next change drops that.
+script with no baseline row is reported, not refused (a listed script still may not
+grow), `--update` leaves every existing script row alone, and the next change drops that.
 
 Usage:
     check-file-size.py                 # check, exit 1 on a regression
@@ -139,7 +140,7 @@ def measure() -> dict[str, int]:
             if lines > CEILING:
                 sizes[str(path.relative_to(ROOT))] = lines
     for rel in tracked_scripts():
-        if not (ROOT / rel).is_file():  # deleted in the work tree, not yet in the index
+        if not (ROOT / rel).is_file() or (ROOT / rel).is_symlink():  # deleted in the work tree, or a link: not source here
             continue
         lines = raw_lines((ROOT / rel).read_text(encoding="utf-8", errors="replace"))
         if lines > CEILING:
@@ -196,8 +197,9 @@ def write_baseline(sizes: dict[str, int], moved: dict[str, list[str]] | None = N
     BASELINE.write_text(
         f"# Files over the {CEILING}-line ceiling (Rust, and Python under scripts/), with the count when recorded.\n"
         f"# The gate ratchets: a listed file may shrink, never grow, and nothing new\n"
-        f"# may cross, except a move: a new row with `# moved-from <path>` above it,\n"
-        f"# naming a row that shrank or left. Delete a row once the file drops under.\n"
+        f"# may cross, except a move (a new row with `# moved-from <path>` above it,\n"
+        f"# naming a row that shrank or left) or a file already that long at the base.\n"
+        f"# Delete a row once the file drops under.\n"
         f"# {len(sizes)} files, {excess} lines of excess.\n"
         + "\n".join(rows)
         + "\n",
@@ -310,7 +312,9 @@ def lines_at(ref: str, path: str) -> int | None:
     done = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=ROOT, capture_output=True)
     if done.returncode != 0:
         return None
-    return size_of(path, done.stdout.decode("utf-8", errors="replace"))
+    # Read as the work tree is read (universal newlines), so a lone CR is a line break at both ends.
+    text = done.stdout.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    return size_of(path, text)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -325,8 +329,11 @@ def main(argv: list[str] | None = None) -> int:
     sizes = measure()
 
     if args.update:
-        write_baseline({p: n for p, n in sizes.items() if ENFORCE_SCRIPTS or kind_of(p) == "rust"}, load_moved())
-        print(f"baseline updated: {len(sizes)} files over {CEILING} lines")
+        rows = {p: n for p, n in sizes.items() if ENFORCE_SCRIPTS or kind_of(p) == "rust"}
+        if not ENFORCE_SCRIPTS:  # scripts are not enforced yet: their existing rows stay exactly as they are
+            rows.update({p: n for p, n in load_baseline().items() if kind_of(p) == "script"})
+        write_baseline(rows, load_moved())
+        print(f"baseline updated: {len(rows)} files over {CEILING} lines")
         return 0
 
     baseline = load_baseline()
@@ -337,7 +344,8 @@ def main(argv: list[str] | None = None) -> int:
     fixed = sorted(p for p in baseline if p not in sizes)
 
     for path in unlisted:
-        print(f"NOTE {path}: {sizes[path]} lines, over the {CEILING}-line ceiling; scripts are not enforced yet")
+        print(f"NOTE {path}: {sizes[path]} lines, over the {CEILING}-line ceiling and has no baseline row;"
+              " scripts are not enforced yet")
     for path in new:
         print(f"FAIL {path}: {sizes[path]} lines, over the {CEILING}-line ceiling")
     for path in grown:
