@@ -5,6 +5,11 @@
 //! drains (the in-flight one and the audit one), so a ranking update and a cost
 //! record made in the first, and one made by an audit job in the second, are on
 //! disk when `run` returns.
+//!
+//! Limit: a checkpoint pass runs every second while the stop waits, each save
+//! on its own thread. On a very loaded runner a save started just before a
+//! record can write it itself, so the row could pass with the last pass
+//! missing on a rare run. It cannot fail wrongly for that reason.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -16,10 +21,16 @@ use crate::config::Config;
 use crate::test_day::same_utc_day_async;
 
 /// What the files in `dir` hold: the late request's ranking uses, the audit
-/// job's ranking uses, and the day's spend. A file not written yet holds none.
-fn on_disk(dir: &std::path::Path, config: &Config) -> (u64, u64, f64) {
+/// job's ranking uses, and the day's spend. Before the first save the usage file
+/// may not exist (`must_exist` false); any other read or parse error fails the
+/// row, so an unreadable file is never taken for "nothing recorded".
+fn on_disk(dir: &std::path::Path, config: &Config, must_exist: bool) -> (u64, u64, f64) {
     let ranker = crate::ranking::SearchRanker::new();
-    let _ = ranker.load(&dir.join("usage.json"));
+    match ranker.load(&dir.join("usage.json")) {
+        Ok(()) => {}
+        Err(error) if !must_exist && error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("usage.json could not be read: {error}"),
+    }
     let (_, enforcer) = boot_cost_governance(&config.cost_governance, dir);
     let spend = enforcer
         .expect("governance is enabled")
@@ -82,7 +93,7 @@ async fn a_ranking_update_and_a_cost_record_made_during_the_drain_are_on_disk_af
             super::on_inflight_drain_for_test(&gate, move |_window| {
                 // Neither marker is on disk before it is recorded; the first
                 // save, which precedes the drains, is already written.
-                *before.lock().expect("before") = Some(on_disk(&data, &cfg));
+                *before.lock().expect("before") = Some(on_disk(&data, &cfg, false));
                 // The request's own records, made as it finishes in the drain.
                 let ranker = meta_mcp
                     .ranker
@@ -108,9 +119,14 @@ async fn a_ranking_update_and_a_cost_record_made_during_the_drain_are_on_disk_af
             })
         };
 
+        // Registered before the stop starts, so the audit drain's signal cannot
+        // be missed whichever thread sends it.
+        let draining = jobs.seams.draining.notified();
+        tokio::pin!(draining);
+        draining.as_mut().enable();
         trigger.send(()).expect("run still holds the trigger");
         // The audit drain starts only after the in-flight drain returned.
-        tokio::time::timeout(Duration::from_secs(60), jobs.seams.draining.notified())
+        tokio::time::timeout(Duration::from_secs(60), draining)
             .await
             .expect("the audit drain starts once the in-flight drain returns");
         jobs.seams.open_gate();
@@ -120,7 +136,7 @@ async fn a_ranking_update_and_a_cost_record_made_during_the_drain_are_on_disk_af
             .expect("run returns once both drains end")
             .expect("run does not panic");
 
-        let after = on_disk(dir.path(), &config);
+        let after = on_disk(dir.path(), &config, true);
         let before = before.lock().expect("before").expect("the drain hook ran");
         (ended, before, after)
     }))
