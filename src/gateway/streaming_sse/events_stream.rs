@@ -8,7 +8,7 @@ use axum::response::IntoResponse;
 use axum::response::sse::{Event, Sse};
 
 use super::Unframed;
-use crate::events::{Opened, StreamItem};
+use crate::events::{Opened, Place, StreamItem};
 
 /// One frame as the `event: message` SSE event every stream here writes.
 fn message(data: String) -> Event {
@@ -30,14 +30,31 @@ pub(crate) fn events_stream_response(opened: Opened) -> axum::response::Response
     let place = opened.take_place();
     let stream = stream! {
         // The stream's place under the caps goes back when this body is
-        // dropped or ends, not when the task behind it returns.
-        let _place = place;
+        // dropped or ends, not when the task behind it returns. When the task
+        // gave the place back at its deadline the stream is over: the body
+        // hands over nothing more and ends in the same error a forced abort
+        // gives, so the transport resets it.
+        let place = place;
+        let over = |place: &Option<Place>| place.as_ref().is_some_and(Place::reclaimed);
+        if over(&place) {
+            yield Err(std::io::Error::other("events/stream aborted"));
+            return;
+        }
         yield Ok(message(first));
         loop {
-            match opened.items.recv().await {
+            let item = opened.items.recv().await;
+            if over(&place) {
+                yield Err(std::io::Error::other("events/stream aborted"));
+                return;
+            }
+            match item {
                 Some(StreamItem::Frame(text)) => yield Ok(message(text)),
                 Some(StreamItem::Terminal(frames)) => {
                     for text in frames {
+                        if over(&place) {
+                            yield Err(std::io::Error::other("events/stream aborted"));
+                            return;
+                        }
                         yield Ok(message(text));
                     }
                     return;
