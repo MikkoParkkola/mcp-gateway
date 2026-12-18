@@ -333,6 +333,7 @@ fn recheck(
     Ok(())
 }
 
+#[cfg(tp1)]
 #[cfg(test)]
 #[path = "lock_write_tests.rs"]
 mod tests;

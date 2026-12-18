@@ -90,7 +90,7 @@ fn a_sidecar_held_past_the_wait_is_busy_and_writes_nothing() {
     let kept = fixture.lock_text();
     let dir = std::fs::canonicalize(fixture.cfg.path()).expect("dir");
     let _held = ExclusiveFileLock::acquire(&dir.join(SIDECAR_NAME)).expect("the sidecar");
-    let result = fixture.approve(Duration::from_millis(200), identity_known);
+    let result = fixture.approve(Duration::ZERO, identity_known);
     assert!(
         matches!(result, Err(Refusal::Busy)),
         "{:?}",
@@ -99,18 +99,32 @@ fn a_sidecar_held_past_the_wait_is_busy_and_writes_nothing() {
     assert_eq!(fixture.lock_text(), kept);
 }
 
-/// The sidecar is released inside the wait: the approval goes through.
+/// Set when an approval has started: the release below waits on it, not on a
+/// sleep.
+static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The production identity judgement, noting that the approval has started.
+fn started(path: &Path) -> bool {
+    STARTED.store(true, std::sync::atomic::Ordering::SeqCst);
+    identity_known(path)
+}
+
+/// The sidecar is released once the approval has started waiting for it: the
+/// approval goes through, whichever side gets there first.
 #[test]
 fn a_sidecar_released_inside_the_wait_lets_the_approval_through() {
     let fixture = Fixture::new();
     let dir = std::fs::canonicalize(fixture.cfg.path()).expect("dir");
     let held = ExclusiveFileLock::acquire(&dir.join(SIDECAR_NAME)).expect("the sidecar");
-    let releaser = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(100));
+    let work = &fixture;
+    let result = std::thread::scope(move |scope| {
+        let worker = scope.spawn(|| work.approve(Duration::from_secs(30), started));
+        while !STARTED.load(std::sync::atomic::Ordering::SeqCst) && !worker.is_finished() {
+            std::thread::yield_now();
+        }
         drop(held);
+        worker.join().expect("the approval ends")
     });
-    let result = fixture.approve(Duration::from_secs(30), identity_known);
-    releaser.join().expect("the releaser ends");
     assert!(result.is_ok(), "{:?}", result.as_ref().err());
     assert!(fixture.lock_text().contains("b.yaml"));
 }
