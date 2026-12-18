@@ -114,13 +114,15 @@ enum Trigger {
 async fn to_the_write_deadline(f: &Fixture) {
     for step in [5, 5, 10] {
         tokio::time::advance(Duration::from_secs(step)).await;
+        settle().await;
     }
     until("the task gave up", || f.hub.stream_tasks() == 0).await;
 }
 
-// Each trigger returns the place once: the free count is exactly one, a
-// replacement takes it, the old body going away later gives nothing back, and
-// a third opener is refused.
+// Each trigger returns the place once. With two total permits and one place
+// per principal: both permits are free after the trigger, the replacement
+// takes one, the old body going away later gives nothing back (alice stays
+// refused, bob is admitted).
 #[tokio::test(start_paused = true)]
 async fn each_trigger_gives_the_place_back_exactly_once() {
     for trigger in [
@@ -130,21 +132,36 @@ async fn each_trigger_gives_the_place_back_exactly_once() {
         Trigger::DeadlineReclaim,
     ] {
         let f = capped(1);
-        f.hub.limit_streams_for_test(1);
+        f.hub.limit_streams_for_test(2);
         let mut body = body_of(open(&f, "alice").await.expect("opened"));
         let mut old = None;
         match trigger {
             Trigger::DroppedUnpolled => drop(body),
             Trigger::ReadToEnd => {
                 f.stop.send_replace(true);
-                let ends = async { while body.next().await.is_some() {} };
+                let ends = async {
+                    while let Some(read) = body.next().await {
+                        assert!(read.is_ok(), "{trigger:?}: a clean end carries no error");
+                    }
+                };
                 crate::test_pause::within("the body ends", ends).await;
                 old = Some(body);
             }
             Trigger::EndsInError => {
                 to_the_write_deadline(&f).await;
-                let ends = async { while body.next().await.is_some_and(|r| r.is_ok()) {} };
-                crate::test_pause::within("the body errors", ends).await;
+                let ends = async {
+                    loop {
+                        match body.next().await {
+                            Some(Ok(_)) => {}
+                            other => break other,
+                        }
+                    }
+                };
+                let last = crate::test_pause::within("the body errors", ends).await;
+                assert!(
+                    matches!(last, Some(Err(_))),
+                    "{trigger:?}: ends in an error"
+                );
                 old = Some(body);
             }
             Trigger::DeadlineReclaim => {
@@ -152,17 +169,25 @@ async fn each_trigger_gives_the_place_back_exactly_once() {
                 old = Some(body);
             }
         }
-        until("the place came back", || f.hub.stream_slots_free() >= 1).await;
-        assert_eq!(f.hub.stream_slots_free(), 1, "{trigger:?}: back once");
+        until("the place came back", || f.hub.stream_slots_free() >= 2).await;
+        assert_eq!(f.hub.stream_slots_free(), 2, "{trigger:?}: back once");
         let second = body_of(open(&f, "alice").await.expect("replacement"));
         drop(old);
         assert_eq!(
             f.hub.stream_slots_free(),
-            0,
+            1,
             "{trigger:?}: old body gave back twice"
         );
-        let third = open(&f, "bob").await.err().expect("refused");
-        assert_eq!(third, exhausted(1), "{trigger:?}: the replacement holds it");
+        let again = open(&f, "alice").await;
+        assert!(
+            again.is_err(),
+            "{trigger:?}: the replacement holds alice's place"
+        );
+        assert_eq!(again.err(), Some(exhausted(1)));
+        assert!(
+            open(&f, "bob").await.is_ok(),
+            "{trigger:?}: the spare permit is bob's"
+        );
         drop(second);
     }
 }
@@ -182,6 +207,15 @@ async fn slot_returns_when_the_body_ends_not_when_it_is_dropped() {
     assert_eq!(f.hub.stream_slots_free(), MAX_STREAMS, "nothing changes");
     assert!(open(&f, "alice").await.is_ok());
 }
+
+/// Let the stream task run whatever the last clock step woke: a fixed number
+/// of scheduler turns, so no step is asserted on before the task has acted.
+async fn settle() {
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+}
+
 // A body nobody polls keeps its place until the write deadline, then gives it
 // back with the body still alive. Opened at 0 s: the first heartbeat is
 // queued at 5 s and the second waits for room from 10 s, cut at 20 s.
@@ -192,6 +226,7 @@ async fn unpolled_body_is_reclaimed_at_the_write_deadline() {
     let _body = body_of(open(&f, "alice").await.expect("opened"));
     for step in [5, 5, 9] {
         tokio::time::advance(Duration::from_secs(step)).await;
+        settle().await;
     }
     assert_eq!(f.hub.stream_slots_free(), 0, "held at 19 s");
     tokio::time::advance(Duration::from_secs(1)).await;
@@ -201,4 +236,37 @@ async fn unpolled_body_is_reclaimed_at_the_write_deadline() {
     .await;
     assert_eq!(f.hub.stream_slots_free(), 1, "reclaimed at 20 s");
     assert!(open(&f, "bob").await.is_ok(), "a replacement is admitted");
+}
+
+// A close that is queued and never taken: the task stops being counted, the
+// body keeps the place for three heartbeat intervals (15 s) from the close,
+// then the task reclaims it once, and the body's later drop gives nothing back.
+// Red if the reclaim timer is not armed on the close path.
+#[tokio::test(start_paused = true)]
+async fn queued_close_unpolled_body_is_reclaimed_after_three_intervals() {
+    let f = capped(1);
+    f.hub.limit_streams_for_test(1);
+    let old = body_of(open(&f, "alice").await.expect("opened"));
+    f.stop.send_replace(true);
+    until("the close was queued and the task uncounted", || {
+        f.hub.stream_tasks() == 0
+    })
+    .await;
+    assert_eq!(f.hub.stream_slots_free(), 0, "held while the close waits");
+    tokio::time::advance(Duration::from_secs(14)).await;
+    settle().await;
+    assert_eq!(f.hub.stream_slots_free(), 0, "held at 14 s");
+    tokio::time::advance(Duration::from_secs(1)).await;
+    until("the slot was reclaimed after three intervals", || {
+        f.hub.stream_slots_free() == 1
+    })
+    .await;
+    let next = body_of(open(&f, "bob").await.expect("a replacement is admitted"));
+    drop(old);
+    assert_eq!(
+        f.hub.stream_slots_free(),
+        0,
+        "dropping the old body gave back a second time"
+    );
+    drop(next);
 }

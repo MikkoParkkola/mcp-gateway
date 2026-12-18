@@ -99,7 +99,9 @@ pub(super) enum Check {
     Close(Reason),
 }
 
-/// One reader's state. The task that owns it holds its slot.
+/// One reader's state. The task that owns it holds no slot of its own: the
+/// response body owns the stream's slot (a `Place`), and the
+/// task keeps a second handle to it only to give it back at its write deadline.
 pub(super) struct StreamReader {
     pub hub: Arc<EventsHub>,
     pub caller: Caller,
@@ -130,8 +132,9 @@ pub(super) struct StreamReader {
     /// task gives it back only when it gives up on a reader at the write
     /// deadline: a body nobody polls would otherwise keep it for ever.
     pub reclaim: Option<super::stream::Place>,
-    /// This task, counted while it works. Dropped early once the close is
-    /// queued: what is left is waiting on the body, not work.
+    /// The task, counted for `stream_tasks`. The count ends when the close is
+    /// queued, not when the task returns: after that the task only waits for
+    /// the body, and may still reclaim the place when the wait runs out.
     pub count: Option<super::stream::TaskCount>,
 }
 
