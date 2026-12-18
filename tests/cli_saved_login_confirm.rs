@@ -16,7 +16,7 @@ mod dest;
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
 
-use dest::{Gw, Home, Reply, bearer};
+use dest::{Gw, Home, bearer};
 
 /// One change form: argv, what the question must name (command and target),
 /// the verb and path it sends, and how many requests `--yes` sends (a backend
@@ -27,18 +27,6 @@ pub struct Change {
     pub path: &'static str,
     pub method: &'static str,
     pub count: usize,
-}
-
-/// A saved gateway that answers a preview's describe step the way a gateway
-/// does (a confirmation and a description), and everything else signed-in.
-pub fn saved_gateway() -> Gw {
-    Gw::start(|r| {
-        if r.path.starts_with("/ui/api/previews") {
-            Reply::Json(r#"{"confirm":"c1","preview":"would run tavily"}"#.to_owned())
-        } else {
-            Reply::Json(dest::SIGNED_IN.to_owned())
-        }
-    })
 }
 
 /// The change forms; `target` is a recording gateway whose URL the preview and
@@ -209,7 +197,7 @@ fn a_change_without_a_terminal_is_refused_before_any_request() {
 /// is never contacted by the command.
 #[test]
 fn yes_sends_the_change_to_the_saved_gateway() {
-    let (saved, listener, target) = (saved_gateway(), Gw::ok(), Gw::ok());
+    let (saved, listener, target) = (dest::previewing(), Gw::ok(), Gw::ok());
     let home = Home::new(&listener);
     home.login(&saved);
     let mut failed = Vec::new();
@@ -242,8 +230,10 @@ fn yes_sends_the_change_to_the_saved_gateway() {
                 change.method, change.path
             ));
         }
-        if change.count == 2 && !seen.get(1).is_some_and(|r| r.body.contains("c1")) {
-            why.push("the run does not carry the confirmation".to_owned());
+        if change.count == 2
+            && let Err(why_not) = dest::preview_sequence(&seen)
+        {
+            why.push(format!("the preview run: {why_not}"));
         }
         if seen.iter().any(|r| r.auth != bearer()) {
             why.push("a request without the saved key".to_owned());

@@ -145,8 +145,8 @@ fn a_change_whose_answer_is_lost_is_reported_unknown() {
 }
 
 /// Echo row: a gateway that echoes the saved key. A value is masked, an error
-/// body is masked, a key that would collide after masking is refused; stdout
-/// and stderr never hold the key.
+/// body is masked, and a key that masks onto another key of the object is
+/// renamed with both entries kept; stdout and stderr never hold the key.
 #[test]
 fn a_body_that_echoes_the_saved_key_is_masked() {
     // The redactor masks an echoed key as `[redacted]`; a key that masks onto

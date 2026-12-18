@@ -92,6 +92,9 @@ impl Gw {
 
     /// Connections accepted since the last [`Gw::clear`].
     pub fn connections(&self) -> usize {
+        // The accept thread counts a connection a moment after the client
+        // opened it; give it that moment before reading.
+        std::thread::sleep(std::time::Duration::from_millis(150));
         self.conns.load(std::sync::atomic::Ordering::SeqCst)
     }
 
@@ -269,6 +272,41 @@ impl Home {
             .output()
             .expect("run mcp-gateway");
         Out::of(&out)
+    }
+}
+
+/// A gateway whose preview describe step answers as a gateway does (a
+/// confirmation and a description), and everything else signed-in.
+pub fn previewing() -> Gw {
+    Gw::start(|r| {
+        if r.path.starts_with("/ui/api/previews") {
+            Reply::Json(r#"{"confirm":"c1","preview":"would run tavily"}"#.to_owned())
+        } else {
+            Reply::Json(SIGNED_IN.to_owned())
+        }
+    })
+}
+
+/// Whether `seen` is a valid preview: two POSTs to the preview endpoint, the
+/// second body the first plus the `confirm` the describe step returned.
+pub fn preview_sequence(seen: &[Seen]) -> Result<(), String> {
+    if seen.len() != 2 {
+        return Err(format!("{} requests, wanted 2", seen.len()));
+    }
+    for r in seen {
+        if r.method != "POST" || r.path.split('?').next() != Some("/ui/api/previews") {
+            return Err(format!("not a preview POST: {} {}", r.method, r.path));
+        }
+    }
+    let parse = |r: &Seen| serde_json::from_str::<serde_json::Value>(&r.body);
+    let first = parse(&seen[0]).map_err(|e| format!("first body: {e}"))?;
+    let second = parse(&seen[1]).map_err(|e| format!("second body: {e}"))?;
+    let mut want = first.clone();
+    want["confirm"] = serde_json::Value::from("c1");
+    if second == want {
+        Ok(())
+    } else {
+        Err(format!("second body {second} is not {first} plus confirm"))
     }
 }
 
