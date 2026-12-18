@@ -18,9 +18,10 @@ How `mcp-gateway` commands report results and failures, so scripts can rely on t
 ## Exit codes
 
 `api`, `dashboard-link`, `auth status`, `events dead-letters`, `audit lookup-email`, `backends update`, `backends revive`,
-`cap remote` (`list`, `show`, `create`, `update`, `remove`, `validate`),
-`registry search`, `discovery list`, `discovery adopt`, `config show` and `config reload` exit with these codes, and
-so do `add`, `remove` and `list --available` when they send to a gateway. Every other command exits 0 on success,
+`backends preview`, `cap remote` (`list`, `show`, `create`, `update`, `remove`, `validate`), `cap import` (its gateway
+forms), `registry search`, `discovery list`, `discovery adopt`, `config show` and `config reload` exit with these
+codes, and so do `add`, `remove` and `list --available` when they send to a gateway. Every other command exits 0 on
+success,
 2 when it is called wrong and 1 for any other failure. A check that answers no (`validate` with findings, a failed
 `audit verify`) keeps the code it has always had.
 

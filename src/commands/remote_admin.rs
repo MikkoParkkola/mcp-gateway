@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::add_remove::{EnvRefusal, env_values, read_env_file};
 use super::cli_exit::{CliError, CliExit};
 use super::dashboard_link::{TOKEN_ENV, admin_call_url, dashboard_link_base};
-use super::remote_destination::{Destination, ask_before_change, destination_of, what};
+use super::remote_destination::{Destination, announce, ask_before_change, destination_of, what};
 #[cfg(test)]
 pub(crate) use super::remote_send::run_for_tests;
 pub(crate) use super::remote_send::run_with;
@@ -455,10 +455,11 @@ fn read_route(cmd: &Command) -> Route<'_> {
             (read(call(ApiMethod::Get, path, None)), remote)
         }
         // A change, not a read: the scan can start a process-listing child.
-        Command::Discovery(DiscoveryCommand::List { remote, .. }) => (
-            call(ApiMethod::Get, routes::UI_DISCOVERY.to_owned(), None),
-            remote,
-        ),
+        Command::Discovery(DiscoveryCommand::List { yes, remote, .. }) => {
+            let mut call = call(ApiMethod::Get, routes::UI_DISCOVERY.to_owned(), None);
+            call.yes = *yes;
+            (call, remote)
+        }
         // The revision goes as given: a stale one is the gateway's refusal to
         // show, never a reason to list again and resend.
         Command::Discovery(DiscoveryCommand::Adopt {
@@ -603,14 +604,14 @@ pub(crate) async fn run(
         host_override,
     ) {
         Ok((base, tls)) if call.after == After::Describe => {
-            eprintln!("Sending to {base} ({}).", destination.source());
+            announce(&call, &base, &destination);
             match super::remote_import::run_preview(&call, &base, &tls, token.as_deref()).await {
                 Ok(outcome) => outcome,
                 Err(stop) => return stop,
             }
         }
         Ok((base, tls)) => {
-            eprintln!("Sending to {base} ({}).", destination.source());
+            announce(&call, &base, &destination);
             run_with(
                 &call,
                 &base,

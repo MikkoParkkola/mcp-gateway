@@ -301,6 +301,12 @@ pub fn preview_sequence(seen: &[Seen]) -> Result<(), String> {
     let parse = |r: &Seen| serde_json::from_str::<serde_json::Value>(&r.body);
     let first = parse(&seen[0]).map_err(|e| format!("first body: {e}"))?;
     let second = parse(&seen[1]).map_err(|e| format!("second body: {e}"))?;
+    // The describe step names the backend and carries no confirmation yet.
+    if first["name"] != "tavily" || first.get("confirm").is_some() {
+        return Err(format!(
+            "the describe body is not tavily without confirm: {first}"
+        ));
+    }
     let mut want = first.clone();
     want["confirm"] = serde_json::Value::from("c1");
     if second == want {

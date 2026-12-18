@@ -901,6 +901,18 @@ def test_remap_leaves_an_unshifted_row_byte_identical() -> None:
     assert listed == [], listed
 
 
+def test_remap_edits_the_defined_at_cell_not_a_mention_in_the_reason() -> None:
+    doc = CITE_DOC.replace("| x | - | src/cli/f.rs:3 |", "| see src/cli/f.rs:3 | - | src/cli/f.rs:3 |")
+    base = {"src/cli/f.rs": ["l1", "l2", "a", "l4", "b", "l6"], "src/cli/g.rs": ["g1", "g2"]}
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, lines in {"src/cli/f.rs": ["n1", "l1", "l2", "a", "l4", "b", "l6"], "src/cli/g.rs": ["g1", "g2"]}.items():
+            path = Path(tmp) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("\n".join(lines), encoding="utf-8")
+        text, _ = inv.remap_citations(doc, base.get, Path(tmp))
+    assert "| see src/cli/f.rs:3 | - | src/cli/f.rs:4 |" in text, text
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

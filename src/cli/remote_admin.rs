@@ -140,6 +140,9 @@ pub(crate) enum DiscoveryCommand {
         /// Where the finds come from
         #[arg(long, value_enum)]
         source: DiscoverySource,
+        /// Send to the saved login's gateway without asking
+        #[arg(long)]
+        yes: bool,
         /// Where to send the request.
         #[command(flatten)]
         remote: RemoteArgs,

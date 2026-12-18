@@ -118,6 +118,7 @@ fn every_change_takes_yes() {
         vec!["backends", "update", "t", "--yes"],
         vec!["backends", "revive", "t", "--yes"],
         vec!["backends", "preview", "t", "--yes"],
+        vec!["discovery", "list", "--source", "gateway", "--yes"],
         vec![
             "discovery",
             "adopt",
@@ -146,6 +147,11 @@ fn every_change_takes_yes() {
     ] {
         let mut full = vec!["mcp-gateway"];
         full.extend_from_slice(&argv);
-        assert!(Cli::try_parse_from(full).is_ok(), "{argv:?}: takes --yes");
+        let cli = Cli::try_parse_from(full)
+            .unwrap_or_else(|e| panic!("{argv:?}: --yes does not parse: {e}"));
+        let Route::Remote(call, _) = route(cli.command.as_ref()) else {
+            panic!("{argv:?}: must go to a gateway");
+        };
+        assert!(call.yes, "{argv:?}: --yes reaches the call");
     }
 }

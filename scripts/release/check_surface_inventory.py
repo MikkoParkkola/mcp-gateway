@@ -1261,7 +1261,9 @@ def remap_citations(doc_text: str, base_lines, root: Path = ROOT) -> tuple[str, 
     """Move each cli row's cited line to where a diff from `base_lines(path)` to the file now puts it.
 
     Only the line number changes. A row whose old line was deleted or changed is left as written
-    and listed, so a person decides it; a row whose file did not shift stays byte for byte."""
+    and listed, so a person decides it; a row whose file did not shift stays byte for byte.
+    The mapping is from the base ref to the working file, so run it once per code change: a
+    second run against the same base moves the rows again."""
     maps: dict[str, dict[int, int] | None] = {}
     text, listed = doc_text.split("\n"), []
     for r in parse_doc(doc_text):
@@ -1279,7 +1281,9 @@ def remap_citations(doc_text: str, base_lines, root: Path = ROOT) -> tuple[str, 
         if moved is None:
             listed.append(f"line {r.lineno}: cli item {r.id!r} cites {r.defined!r}, whose line is gone or changed")
         elif moved != int(n):
-            text[r.lineno - 1] = text[r.lineno - 1].replace(f"{path}:{n}", f"{path}:{moved}", 1)
+            # `Defined at` is the last cell: replace its occurrence, never a mention in the reason.
+            head, _, tail = text[r.lineno - 1].rpartition(f"{path}:{n}")
+            text[r.lineno - 1] = f"{head}{path}:{moved}{tail}"
     return "\n".join(text), listed
 
 

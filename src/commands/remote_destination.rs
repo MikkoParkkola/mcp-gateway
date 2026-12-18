@@ -6,6 +6,7 @@
 //! anything is sent, the question a change to the saved login's gateway
 //! asks, and the words that question uses.
 
+use std::io::Write as _;
 use std::process::ExitCode;
 
 use mcp_gateway::cli::remote_admin::{
@@ -27,8 +28,18 @@ fn shown(text: &str) -> String {
             url.set_fragment(None);
             url.to_string()
         }
-        _ => text.to_owned(),
+        // Looks like a URL but does not parse: never echoed, it may hold a login.
+        _ if text.contains("://") => "<not a valid URL>".to_owned(),
+        _ => label(text),
     }
+}
+
+/// A name or path as the question shows it: a control character (an escape
+/// sequence, a newline) shows as `?`, so a target cannot rewrite the prompt.
+fn label(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
 }
 
 /// The command and its target, in words the question can name: only names,
@@ -36,26 +47,28 @@ fn shown(text: &str) -> String {
 pub(super) fn what(command: &Command) -> String {
     match command {
         Command::Backends(BackendsCommand::Update { name, .. }) => {
-            format!("backends update {name}")
+            format!("backends update {}", label(name))
         }
         Command::Backends(BackendsCommand::Revive { name, .. }) => {
-            format!("backends revive {name}")
+            format!("backends revive {}", label(name))
         }
         Command::Backends(BackendsCommand::Preview { name, url, .. }) => match url {
-            Some(url) => format!("backends preview {name} {}", shown(url)),
-            None => format!("backends preview {name}"),
+            Some(url) => format!("backends preview {} {}", label(name), shown(url)),
+            None => format!("backends preview {}", label(name)),
         },
         Command::Discovery(DiscoveryCommand::List { .. }) => "discovery list".to_owned(),
         Command::Discovery(DiscoveryCommand::Adopt { find_id, .. }) => {
-            format!("discovery adopt {find_id}")
+            format!("discovery adopt {}", label(find_id))
         }
         Command::Config(ConfigCommand::Reload { .. }) => "config reload".to_owned(),
         Command::Cap(CapCommand::Remote(cap)) => match cap {
-            CapRemoteCommand::Create { name, .. } => format!("cap remote create {name}"),
-            CapRemoteCommand::Update { name, .. } => format!("cap remote update {name}"),
-            CapRemoteCommand::Remove { name, .. } => format!("cap remote remove {name}"),
-            CapRemoteCommand::Validate { name, .. } => format!("cap remote validate {name}"),
-            CapRemoteCommand::Show { name, .. } => format!("cap remote show {name}"),
+            CapRemoteCommand::Create { name, .. } => format!("cap remote create {}", label(name)),
+            CapRemoteCommand::Update { name, .. } => format!("cap remote update {}", label(name)),
+            CapRemoteCommand::Remove { name, .. } => format!("cap remote remove {}", label(name)),
+            CapRemoteCommand::Validate { name, .. } => {
+                format!("cap remote validate {}", label(name))
+            }
+            CapRemoteCommand::Show { name, .. } => format!("cap remote show {}", label(name)),
             CapRemoteCommand::List { .. } => "cap remote list".to_owned(),
         },
         Command::Cap(CapCommand::Import {
@@ -66,7 +79,7 @@ pub(super) fn what(command: &Command) -> String {
         }) => {
             let source = match (spec, file) {
                 (Some(spec), _) => shown(&spec.to_string_lossy()),
-                (None, Some(file)) => file.clone(),
+                (None, Some(file)) => label(file),
                 (None, None) => String::new(),
             };
             let flag = if *preview { " --preview" } else { "" };
@@ -105,8 +118,14 @@ impl Destination {
 /// falls through to the config listener.
 pub(super) fn destination_of(call: &Call, remote: &RemoteArgs) -> Result<Destination, CliError> {
     let env_url = std::env::var_os("MCP_GATEWAY_URL");
+    // `--gateway` on the command line wins and is reported as the flag, even
+    // when the environment holds the same text.
+    let flagged = std::env::args_os()
+        .any(|arg| arg == "--gateway" || arg.to_string_lossy().starts_with("--gateway="));
     let destination = match (&remote.gateway, env_url) {
-        (Some(named), Some(env)) if env == std::ffi::OsStr::new(named) => Destination::Environment,
+        (Some(named), Some(env)) if !flagged && env == std::ffi::OsStr::new(named) => {
+            Destination::Environment
+        }
         (Some(_), _) => Destination::Flag,
         (None, Some(_)) => {
             return Err(CliError::new(
@@ -128,6 +147,20 @@ pub(super) fn destination_of(call: &Call, remote: &RemoteArgs) -> Result<Destina
         ));
     }
     Ok(destination)
+}
+
+/// The one stderr line naming where a typed command sends and why. Commands
+/// outside the typed set (`list --available` and the like) print nothing new;
+/// a failed write is ignored, since nothing depends on the line.
+pub(super) fn announce(call: &Call, base: &str, destination: &Destination) {
+    if call.what.is_empty() {
+        return;
+    }
+    let _ = writeln!(
+        std::io::stderr(),
+        "Sending to {base} ({}).",
+        destination.source()
+    );
 }
 
 /// The question before a change goes to the saved login's gateway: `None` to

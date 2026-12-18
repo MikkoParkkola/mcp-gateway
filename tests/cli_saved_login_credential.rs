@@ -157,7 +157,7 @@ fn a_body_that_echoes_the_saved_key_is_masked() {
             format!(r#"{{"entries":[],"total":0,"query":"{KEY}"}}"#),
         ),
         (200, format!(r#"{{"{KEY}":1,"[redacted]":2}}"#)),
-        (400, format!(r#"{{"error":"bad key {KEY}"}}"#)),
+        (404, format!(r#"{{"error":"bad key {KEY}"}}"#)),
     ];
     for (status, body) in bodies {
         let want = serde_json::from_str::<serde_json::Value>(&body)
