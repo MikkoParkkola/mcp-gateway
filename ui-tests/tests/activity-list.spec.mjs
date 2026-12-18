@@ -617,6 +617,11 @@ const CONTROL = 'Newer activity · show';
 const NEWER_SAID = 'Newer activity is waiting above the list.';
 const MORE_FAILED = 'More calls could not be read.';
 const UNAVAILABLE = 'Activity is unavailable';
+// The error state's heading. Not a text match: the announcer can say the same words ("Activity is
+// unavailable.") in a live-region paragraph for ten seconds. These rows run on a paused page clock,
+// so the announcer writes only when a row moves the clock, and a substring match finds one element
+// or two depending on whether the clock moved before the look.
+const unavailableState = (page) => page.getByRole('heading', { name: UNAVAILABLE, exact: true });
 const NOT_FINAL = 'delivery not yet recorded';
 // The slot's faces and what it says (the frozen spec's words).
 const LOAD_MORE = 'Load more';
@@ -1247,7 +1252,7 @@ test.describe('LE list screen', () => {
     await (await screen.request(0, 'LE7a page 1')).answer({ rows: rowsOf('a', 1), next_cursor: null });
     await pickOutcome(page, 'failed');
     await (await screen.request(1, 'LE7a filtered page 1')).fail();
-    await expect(page.getByText(UNAVAILABLE), 'LE7a the unavailable state').toBeVisible();
+    await expect(unavailableState(page), 'LE7a the unavailable state').toBeVisible();
     expect(await screen.rows().count(), 'LE7a no rows').toBe(0);
   });
 
@@ -1296,11 +1301,27 @@ test.describe('LE list screen', () => {
     const { screen, stream } = await screenFor(page, request, testInfo);
     await screen.open(stream);
     await (await screen.request(0, 'LE7e page 1')).fail();
-    await expect(page.getByText(UNAVAILABLE), 'LE7e premise, the unavailable state').toBeVisible();
+    await expect(unavailableState(page), 'LE7e premise, the unavailable state').toBeVisible();
     await stream.send(activityFrame(callRow('a.live')));
     await (await screen.request(1, 'LE7e live refresh')).fail();
-    await expect(page.getByText(UNAVAILABLE), 'LE7e still the page-1 state').toBeVisible();
+    await expect(unavailableState(page), 'LE7e still the page-1 state').toBeVisible();
     await expect(page.getByText(STALE_TEXT, { exact: true }), 'LE7e and the stale notice').toBeVisible();
+  });
+
+  test('LE7f the unavailable state is found by its heading while the announcer says the same words', async ({ page, request }, testInfo) => {
+    const { screen, stream } = await screenFor(page, request, testInfo);
+    await screen.open(stream);
+    await (await screen.request(0, 'LE7f page 1')).fail();
+    // The announcer's own entry, as pump() writes it: one paragraph of the sentence in the live
+    // region. Put there by the row, so the two-element state does not depend on when the shell
+    // would have said it.
+    await page.locator('#announcer').evaluate((region, said) => {
+      const entry = document.createElement('p');
+      entry.textContent = `${said}.`;
+      region.append(entry);
+    }, UNAVAILABLE);
+    await expect(page.getByText(UNAVAILABLE), 'LE7f the words are on the page twice or more').not.toHaveCount(1);
+    await expect(unavailableState(page), 'LE7f the heading, by role, is one element').toBeVisible();
   });
 
   for (const held of ['live', 'append']) {
