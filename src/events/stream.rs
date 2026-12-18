@@ -168,8 +168,10 @@ pub(crate) struct Place {
 }
 
 impl Place {
-    /// Whether the task gave this stream's place back at its deadline: the
-    /// response body checks it before each frame and ends the stream.
+    /// Whether the task has given this stream's place back at its deadline.
+    /// The latch becomes visible before the release completes (the task sets
+    /// it first), so it says "this body is over", not "the capacity is free".
+    /// The response body checks it before each frame it hands over.
     pub(crate) fn reclaimed(&self) -> bool {
         self.cell.reclaimed.load(Ordering::SeqCst)
     }
@@ -180,6 +182,7 @@ impl Place {
         self.cell.reclaimed.store(true, Ordering::SeqCst);
         self.release();
     }
+
     /// Give the place back: the count and the permit together, under the one
     /// lock openers take, so none sees one without the other. Later calls,
     /// from either holder, do nothing.

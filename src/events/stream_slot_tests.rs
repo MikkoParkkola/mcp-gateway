@@ -272,42 +272,113 @@ async fn queued_close_unpolled_body_is_reclaimed_after_three_intervals() {
 }
 
 // Once the task has reclaimed the stream's place, the stream is logically
-// ended: the body, still alive, yields nothing further (no opening frame, no
-// heartbeat, no `terminated`, no `result`). It ends in an error, as a forced
-// abort does, so the transport resets it. Two reclaim paths, a row each:
-// the write deadline met while a heartbeat waits for room, and a queued close
-// nobody takes. Red while the body hands over what it still holds.
-async fn assert_reclaimed_body_ends(body: &mut BodyDataStream, what: &str) {
-    let next = crate::test_pause::within("the reclaimed body answers", body.next()).await;
+// ended: the body, still alive, yields nothing further and ends in an error,
+// as a forced abort does, so the transport resets it. One row per check in the
+// body, each red if its own check is removed: before the opening frame, after
+// a queued item is taken (the write-deadline reclaim), and before each frame
+// of a close (a queued close nobody takes).
+
+/// The reclaimed body's next poll is the abort error, then it ends.
+async fn assert_reclaimed_body_aborts(body: &mut BodyDataStream, what: &str) {
+    let first = crate::test_pause::within("the reclaimed body answers", body.next()).await;
     assert!(
-        matches!(next, None | Some(Err(_))),
-        "{what}: a reclaimed body handed over {next:?}"
+        matches!(first, Some(Err(_))),
+        "{what}: a reclaimed body must end in the abort error, got {first:?}"
+    );
+    let after = crate::test_pause::within("the aborted body ends", body.next()).await;
+    assert!(
+        after.is_none(),
+        "{what}: the body must end after its abort error, got {after:?}"
     );
 }
 
+/// The next poll hands over a frame.
+async fn assert_hands_over(body: &mut BodyDataStream, what: &str) {
+    let next = crate::test_pause::within(what, body.next()).await;
+    assert!(
+        matches!(next, Some(Ok(_))),
+        "{what}: expected a frame, got {next:?}"
+    );
+}
+
+// Red if the check before the opening frame is removed: nothing was polled
+// before the reclaim, so the opening frame is what the body still holds.
 #[tokio::test(start_paused = true)]
-async fn body_reclaimed_at_the_write_deadline_yields_nothing() {
+async fn body_reclaimed_before_its_first_poll_yields_nothing() {
     let f = capped(1);
     f.hub.limit_streams_for_test(1);
     let mut body = body_of(open(&f, "alice").await.expect("opened"));
     to_the_write_deadline(&f).await;
     until("the place was reclaimed", || f.hub.stream_slots_free() == 1).await;
-    assert_reclaimed_body_ends(&mut body, "write deadline").await;
+    assert_reclaimed_body_aborts(&mut body, "before the first poll").await;
 }
 
+// Red if the check after the channel read is removed: the opening frame was
+// handed over, a heartbeat waits in the channel when the deadline reclaims.
 #[tokio::test(start_paused = true)]
-async fn body_reclaimed_after_a_queued_close_yields_nothing() {
+async fn body_reclaimed_at_the_write_deadline_yields_nothing() {
     let f = capped(1);
     f.hub.limit_streams_for_test(1);
     let mut body = body_of(open(&f, "alice").await.expect("opened"));
-    f.stop.send_replace(true);
+    assert_hands_over(&mut body, "the opening frame").await;
+    to_the_write_deadline(&f).await;
+    until("the place was reclaimed", || f.hub.stream_slots_free() == 1).await;
+    assert_reclaimed_body_aborts(&mut body, "write deadline").await;
+}
+
+// Red if the check before each frame of a close is removed: the type leaves
+// the catalogue, so the close queues `terminated` and `result` together. The
+// body hands over the opening frame and `terminated`, then the close sits
+// unread for three intervals and the task reclaims; `result` must not follow.
+#[tokio::test(start_paused = true)]
+async fn body_reclaimed_between_close_frames_yields_nothing() {
+    let f = capped(1);
+    f.hub.limit_streams_for_test(1);
+    let mut body = body_of(open(&f, "alice").await.expect("opened"));
+    f.probe
+        .offered
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    tokio::time::advance(Duration::from_secs(5)).await;
+    settle().await;
     until("the close was queued and the task uncounted", || {
         f.hub.stream_tasks() == 0
     })
     .await;
+    assert_hands_over(&mut body, "the opening frame").await;
+    assert_hands_over(&mut body, "the first frame of the close").await;
     tokio::time::advance(Duration::from_secs(15)).await;
     until("the place was reclaimed", || f.hub.stream_slots_free() == 1).await;
-    assert_reclaimed_body_ends(&mut body, "queued close").await;
+    assert_reclaimed_body_aborts(&mut body, "between close frames").await;
+}
+
+// The body's own release never sets the latch, and a reclaim that comes after
+// the body gave the place back changes nothing: the place goes back once.
+#[tokio::test(start_paused = true)]
+async fn body_release_leaves_the_latch_and_a_late_reclaim_gives_nothing_back() {
+    let f = capped(1);
+    f.hub.limit_streams_for_test(2);
+    let (body, task, _count) = f.hub.streams.admit(&f.hub, "alice", 1).expect("admitted");
+    assert_eq!(f.hub.stream_slots_free(), 1);
+    drop(body);
+    assert!(!task.reclaimed(), "the body's release set the latch");
+    assert_eq!(f.hub.stream_slots_free(), 2, "the body gave the place back");
+    let (next, _next_task, _next_count) = f
+        .hub
+        .streams
+        .admit(&f.hub, "alice", 1)
+        .expect("alice's place is free again");
+    task.reclaim();
+    assert!(task.reclaimed());
+    assert_eq!(
+        f.hub.stream_slots_free(),
+        1,
+        "a late reclaim gave back a place that was already back"
+    );
+    assert!(
+        f.hub.streams.admit(&f.hub, "alice", 1).is_err(),
+        "the late reclaim freed alice's replacement"
+    );
+    drop(next);
 }
 
 // Guard: a body whose place was not reclaimed still hands over its close.
