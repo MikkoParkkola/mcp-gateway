@@ -23,7 +23,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_docs_only_gating import ROOT, as_train, ctx, runs  # noqa: E402
+from test_docs_only_gating import ROOT, as_train, ctx, runs, with_needs  # noqa: E402
 
 ROLLUPS = ("test", "macos-check", "windows-check", "heavy-gate")
 SKIP = (" && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line'"
@@ -52,12 +52,6 @@ def contexts() -> dict[str, dict]:
         "push to main": event("push", "refs/heads/main"),
         "release tag": event("push", "refs/tags/v4.0.0"),
     }
-
-
-def with_needs(job: dict, c: dict, result: str) -> dict:
-    needs = job.get("needs") or []
-    needs = [needs] if isinstance(needs, str) else needs
-    return dict(c, needs=dict(c["needs"], **{n: {"result": result, "outputs": {}} for n in needs if n != "scope"}))
 
 
 def errors_for(jobs: dict) -> list[str]:

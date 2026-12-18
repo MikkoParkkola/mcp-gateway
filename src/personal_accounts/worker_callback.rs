@@ -20,10 +20,10 @@ use crate::personal_accounts::service::{
     CredentialReleaseObserver, ProviderRefreshError, TokenRefresh,
 };
 use crate::personal_accounts::storage::journey::{
-    Admitted, JourneyCommit, JourneyError, JourneyLimits, JourneyReason, JourneyRefusal,
-    JourneyStatus,
+    Admitted, JourneyCommit, JourneyError, JourneyGrant, JourneyLimits, JourneyReason,
+    JourneyRefusal, JourneyStatus,
 };
-use crate::personal_accounts::{AccountKey, GrantRecord, PersonalAccountStore};
+use crate::personal_accounts::{AccountKey, GrantRecord, PersonalAccountStore, ProviderFamily};
 use crate::security::TransparencyLogger;
 
 #[cfg(tp5)]
@@ -74,10 +74,17 @@ enum Mark {
 
 /// What an abort does with the fresh tokens. Revoking one token at Google
 /// revokes the user's whole grant to the project, the connection they already
-/// had included, so only a disconnect of this account revokes.
+/// had included, so only a disconnect of this account revokes, and then only
+/// when nothing else may depend on the grant. The choice is made after the
+/// code exchange and before any provider revocation request; the callback then
+/// tries to audit it before acting, and a failed audit write does not stop a
+/// revocation.
 #[derive(Clone, Copy)]
 enum Fresh {
     Revoke,
+    /// A disconnect fenced the sign-in, but another entry may hold a grant at
+    /// the same Google project: the tokens are dropped and Google is not asked.
+    NotSent,
     Drop,
 }
 
@@ -86,16 +93,69 @@ type Step<T> = Result<T, CallbackOutcome>;
 
 /// Owner authority, owner subject and account id: one callback lock's scope.
 type CallbackAccount = (String, String, String);
+
+/// The one gate every Google account of the store shares. A real key never
+/// collides with it: all three fields of an account key are nonempty, and this
+/// one's first two are empty.
+fn google_gate_key() -> CallbackAccount {
+    (String::new(), String::new(), "google".to_owned())
+}
+
+/// Awaits `queue` for at most `wait` (without limit when `None`). `None` back
+/// means time ran out first and `queue` never finished.
+async fn bounded<T>(
+    queue: impl std::future::Future<Output = T>,
+    wait: Option<std::time::Duration>,
+) -> Option<T> {
+    match wait {
+        Some(wait) => tokio::time::timeout(wait, queue).await.ok(),
+        None => Some(queue.await),
+    }
+}
+
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "worker_callback_gate_tests.rs"]
+mod gate_tests;
+
+/// How a callback's wait for the gate ended.
+enum Gate<T> {
+    /// The turn came in time: the exchange may go on.
+    Proceed(T),
+    /// The wait ran out, or the turn came after the journey's deadline.
+    Expired,
+    /// The clock could not be read, so the deadline cannot be judged.
+    ClockLost,
+}
+
+/// Judges a wait for the gate: `waited` is the turn (if it came), `now` the
+/// clock reading taken when the wait ended, `deadline` the journey's.
+fn gate_verdict<T>(waited: Option<T>, now: Option<u64>, deadline: Option<u64>) -> Gate<T> {
+    match (waited, now) {
+        (Some(turn), Some(now)) if deadline.is_none_or(|deadline| now < deadline) => {
+            Gate::Proceed(turn)
+        }
+        (Some(_), None) => Gate::ClockLost,
+        _ => Gate::Expired,
+    }
+}
+
 /// An account's lock, alive only while a callback holds or awaits it.
 type TurnLock = std::sync::Weak<tokio::sync::Mutex<()>>;
 
-/// One async lock per account (see `CallbackAccount`). A consent callback
+/// One async lock per account (see `CallbackAccount`), except that every
+/// Google account shares ONE lock. A consent callback
 /// holds its account's lock from the code exchange to its last provider call.
 /// At Google a revoke ends the user's whole grant to the project, so a callback
 /// fenced by a disconnect must finish revoking its fresh tokens before a newer
 /// sign-in for the same account exchanges its code and is saved; otherwise the
 /// late revoke would end that newer connection. A disconnect holds the same
-/// lock across its own provider revoke, for the same reason.
+/// lock across its own provider revoke, for the same reason. The Google lock is
+/// shared because Google ends a user's grant for the whole project, and the
+/// gateway cannot tell from an entry which Google user holds it: the check for
+/// "is another Google connection held" is store-wide and conservative (it does
+/// not claim other entries share one upstream grant), so no sign-in or revoke of
+/// one account may overlap the decision another makes about asking Google.
 #[derive(Default)]
 pub(super) struct CallbackSerial {
     locks: std::sync::Mutex<BTreeMap<CallbackAccount, TurnLock>>,
@@ -112,6 +172,7 @@ impl CallbackSerial {
         authority: &str,
         owner: &str,
         account: &str,
+        family: ProviderFamily,
     ) -> tokio::sync::OwnedMutexGuard<()> {
         let lock = {
             let mut locks = self
@@ -119,7 +180,12 @@ impl CallbackSerial {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             locks.retain(|_, lock| lock.strong_count() > 0);
-            let key = (authority.to_owned(), owner.to_owned(), account.to_owned());
+            let key = match family {
+                ProviderFamily::Other => {
+                    (authority.to_owned(), owner.to_owned(), account.to_owned())
+                }
+                ProviderFamily::Google => google_gate_key(),
+            };
             if let Some(lock) = locks.get(&key).and_then(std::sync::Weak::upgrade) {
                 lock
             } else {
@@ -429,6 +495,51 @@ where
         Ok((code, consumed.verifier, descriptor))
     }
 
+    /// Waits for this callback's gate, but never past the journey's own
+    /// deadline, and judges the deadline again once the gate is held and
+    /// before anything is sent to the provider. A callback that queued too long
+    /// ends its journey with a retryable answer (start the sign-in again); it
+    /// never makes a late exchange. The gate is released when the guard drops.
+    async fn enter_gate(
+        &self,
+        provider: &Provider<H, C, S>,
+        journey: &mut Journey,
+        family: ProviderFamily,
+    ) -> Step<tokio::sync::OwnedMutexGuard<()>> {
+        // The wait is measured from NOW, not from admission: store work since
+        // then has already used part of the journey's window.
+        let start = provider
+            .now_unix()
+            .map_err(|_| CallbackOutcome::Unavailable)?;
+        journey.now = start;
+        let admitted = &journey.admitted;
+        let queue = self.callbacks.turn(
+            &admitted.owner_authority,
+            &admitted.owner_subject,
+            &admitted.account_id,
+            family,
+        );
+        let deadline = admitted.deadline;
+        let wait =
+            deadline.map(|deadline| std::time::Duration::from_secs(deadline.saturating_sub(start)));
+        let waited = bounded(queue, wait).await;
+        // One reading serves both ways out: the wait ran out, or the gate came
+        // late. Either ends the journey as expired, recorded at the time it
+        // ended (an unreadable clock keeps `start`), and nothing is exchanged.
+        let now = provider.now_unix().ok();
+        if let Some(now) = now {
+            journey.now = now;
+        }
+        match gate_verdict(waited, now, deadline) {
+            Gate::Proceed(turn) => Ok(turn),
+            Gate::ClockLost => Err(CallbackOutcome::Unavailable),
+            Gate::Expired => {
+                let (status, reason) = (JourneyStatus::Expired, JourneyReason::Expired);
+                Err(self.finish(journey, status, reason).await)
+            }
+        }
+    }
+
     async fn run_callback(&self, request: CallbackRequest) -> Step<CallbackOutcome> {
         let provider = self.provider().map_err(|_| CallbackOutcome::Unavailable)?;
         // An unreadable clock cannot judge the journey's deadline: refuse
@@ -438,17 +549,14 @@ where
             .map_err(|_| CallbackOutcome::Unavailable)?;
         let mut journey = self.admit_journey(&request, now).await?;
         let (code, verifier, descriptor) = self.pre_exchange(&request, &journey).await?;
-        let account = journey.admitted.account_id.as_str();
+        let family = descriptor
+            .issuer
+            .as_deref()
+            .map_or(ProviderFamily::Other, ProviderFamily::of_issuer);
         // Held to the end of this callback: through the exchange, the commit
         // and any revoke (see `CallbackSerial`).
-        let _turn = self
-            .callbacks
-            .turn(
-                &journey.admitted.owner_authority,
-                &journey.admitted.owner_subject,
-                account,
-            )
-            .await;
+        let _turn = self.enter_gate(&provider, &mut journey, family).await?;
+        let account = journey.admitted.account_id.as_str();
         let exchanged = provider.exchange_code(account, &code, &verifier).await;
         // The exchange can outlast the journey's window: every later store
         // write sweeps at the time it ended, so a lapsed journey is never
@@ -482,9 +590,9 @@ where
         let abort = |reason, mark| {
             self.abort_after_exchange(&provider, &journey, reason, mark, Fresh::Drop, &tokens)
         };
-        let revoke = |reason| {
+        let revoke = |reason, fresh| {
             let mark = Mark::AlreadyRecorded;
-            self.abort_after_exchange(&provider, &journey, reason, mark, Fresh::Revoke, &tokens)
+            self.abort_after_exchange(&provider, &journey, reason, mark, fresh, &tokens)
         };
         // Without a clock we can't know if the journey expired mid-exchange,
         // so the new tokens are discarded and nothing is saved.
@@ -513,7 +621,7 @@ where
         let Some((key, record)) = grant_of(&journey, descriptor, &tokens, subject) else {
             return Ok(abort(JourneyReason::StorageUnavailable, Mark::Record).await);
         };
-        let committed = self.commit(&provider, &journey, key, record).await;
+        let committed = self.commit(&provider, &journey, key, record, family).await;
         // Best effort after the fact (§6.2 step 10); a failure is already logged.
         let (cause, reason) = match committed {
             Ok(JourneyCommit::Committed) => {
@@ -541,10 +649,13 @@ where
                 return Ok(abort(JourneyReason::StorageUnavailable, Mark::AlreadyRecorded).await);
             }
         };
-        // The audit row names the decision; the page reports how a revoke went.
+        // The audit row names the decision actually taken, which is made here,
+        // under the gate, before any revocation request (the code exchange has
+        // already run); the page reports how a revoke went.
         if let FenceCause::Disconnected = cause {
-            let _ = audit("account_grant_fenced", Some("revoke_fresh_tokens")).await;
-            return Ok(revoke(reason).await);
+            let (fresh, note) = self.fenced_choice(family).await;
+            let _ = audit("account_grant_fenced", Some(note)).await;
+            return Ok(revoke(reason, fresh).await);
         }
         let _ = audit("account_grant_fenced", Some("drop_fresh_tokens")).await;
         Ok(abort(reason, Mark::AlreadyRecorded).await)
@@ -559,6 +670,7 @@ where
         journey: &Journey,
         key: AccountKey,
         record: GrantRecord,
+        family: ProviderFamily,
     ) -> Result<JourneyCommit, ()> {
         let (clock, limits) = (Arc::clone(provider), journey.limits);
         let (expected, id) = (
@@ -568,7 +680,13 @@ where
         let committed = self
             .journey_op(move |store| {
                 let now = move || clock.now_unix().ok();
-                store.commit_journey_grant_if(now, &limits, &key, &expected, &record, &id)
+                let committing = JourneyGrant {
+                    account: &key,
+                    expected: &expected,
+                    record: &record,
+                    family,
+                };
+                store.commit_journey_grant_if(now, &limits, &committing, &id)
             })
             .await;
         match committed {
@@ -577,13 +695,34 @@ where
         }
     }
 
+    /// What a disconnect-fenced sign-in does with its fresh tokens, and the
+    /// audit reason that names it: for Google, withhold the revoke while
+    /// another entry may hold a grant, else revoke. Called under the gate.
+    async fn fenced_choice(&self, family: ProviderFamily) -> (Fresh, &'static str) {
+        if family == ProviderFamily::Google && self.google_grant_held().await {
+            (Fresh::NotSent, "withhold_fresh_tokens")
+        } else {
+            (Fresh::Revoke, "revoke_fresh_tokens")
+        }
+    }
+
+    /// Whether any entry of the store holds Google token material. A store
+    /// that cannot answer counts as holding: that only withholds a revoke.
+    async fn google_grant_held(&self) -> bool {
+        let answered = self
+            .journey_op(|store| store.google_grant_held().map_err(JourneyError::Storage))
+            .await;
+        !matches!(answered, Ok(Ok(false)))
+    }
+
     /// The single path out when the exchange worked but nothing gets saved
     /// (H2). It records the reason unless the store already did. Any failure
     /// leaves the user's existing connection alone and just discards the new
     /// tokens, because revoking at Google would kill that connection too.
     /// The one exception is a fence caused by a disconnect: the account is
     /// already gone, so the new tokens are revoked (refresh token if there is
-    /// one, else the access token) and the outcome shown on the page.
+    /// one, else the access token) and the outcome shown on the page, unless
+    /// another entry may hold a Google grant, when they are only dropped.
     async fn abort_after_exchange(
         &self,
         provider: &Provider<H, C, S>,
@@ -597,8 +736,12 @@ where
             // Best effort: the page reports the reason even if the write fails.
             let _ = self.finish(journey, JourneyStatus::Failed, reason).await;
         }
-        if let Fresh::Drop = fresh {
-            return journey.page(not_saved(reason));
+        match fresh {
+            Fresh::Drop => return journey.page(not_saved(reason)),
+            Fresh::NotSent => {
+                return journey.page(format!("{}; provider_not_sent", reason_text(reason)));
+            }
+            Fresh::Revoke => {}
         }
         let account = journey.admitted.account_id.as_str();
         let (token, hint) = tokens.refresh_token.as_ref().map_or(

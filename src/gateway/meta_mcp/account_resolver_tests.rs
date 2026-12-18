@@ -323,7 +323,7 @@ async fn revocation_between_lease_and_release_refuses_at_the_recheck() {
     // is held and before the release is allowed to proceed.
     custody
         .handle
-        .invalidate(&alice)
+        .invalidate(&alice, crate::personal_accounts::ProviderFamily::Other)
         .await
         .expect("revocation must be applied");
     barrier
