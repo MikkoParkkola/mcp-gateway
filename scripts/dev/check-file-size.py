@@ -134,7 +134,7 @@ def measure() -> dict[str, int]:
             if lines > CEILING:
                 sizes[str(path.relative_to(ROOT))] = lines
     for rel in tracked_scripts():
-        if not (ROOT / rel).is_file():  # deleted in the work tree, not yet in the index
+        if not (ROOT / rel).is_file() or (ROOT / rel).is_symlink():  # deleted in the work tree, or a link: not source here
             continue
         lines = raw_lines((ROOT / rel).read_text(encoding="utf-8", errors="replace"))
         if lines > CEILING:
@@ -191,8 +191,9 @@ def write_baseline(sizes: dict[str, int], moved: dict[str, list[str]] | None = N
     BASELINE.write_text(
         f"# Files over the {CEILING}-line ceiling (Rust, and Python under scripts/), with the count when recorded.\n"
         f"# The gate ratchets: a listed file may shrink, never grow, and nothing new\n"
-        f"# may cross, except a move: a new row with `# moved-from <path>` above it,\n"
-        f"# naming a row that shrank or left. Delete a row once the file drops under.\n"
+        f"# may cross, except a move (a new row with `# moved-from <path>` above it,\n"
+        f"# naming a row that shrank or left) or a file already that long at the base.\n"
+        f"# Delete a row once the file drops under.\n"
         f"# {len(sizes)} files, {excess} lines of excess.\n"
         + "\n".join(rows)
         + "\n",
@@ -305,7 +306,9 @@ def lines_at(ref: str, path: str) -> int | None:
     done = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=ROOT, capture_output=True)
     if done.returncode != 0:
         return None
-    return size_of(path, done.stdout.decode("utf-8", errors="replace"))
+    # Read as the work tree is read (universal newlines), so a lone CR is a line break at both ends.
+    text = done.stdout.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    return size_of(path, text)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -554,6 +554,26 @@ class ScriptsAreMeasured(unittest.TestCase):
         status, out = self.tree({"scripts/ci/edge.py": body(800)})
         self.assertEqual(status, 0, out)
 
+    def test_s5_the_written_header_names_both_permitted_additions(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gate = load_gate(root)
+            gate.write_baseline({"src/big.rs": 850})
+            text = gate.BASELINE.read_text(encoding="utf-8")
+        self.assertIn("moved-from", text)
+        self.assertIn("already that long at the base", text)
+
+    def test_s6_a_tracked_symlink_to_a_big_file_is_not_a_script(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts").mkdir()
+            (root / "scripts/big.txt").write_text(body(900), encoding="utf-8")
+            (root / "scripts/link.py").symlink_to("big.txt")
+            (root / "file-size-baseline.txt").write_text("", encoding="utf-8")
+            status, out = run_main(root, [])
+        self.assertEqual(status, 0, out)
+        self.assertNotIn("link.py", out)
+
 
 class GitBacked(unittest.TestCase):
     """The ratchet against a real base commit: the base tree is where a row's earlier size is measured."""
@@ -598,6 +618,15 @@ class GitBacked(unittest.TestCase):
             {"scripts/big.py": body(850), self.BASELINE_FILE: "850 scripts/big.py\n"})
         self.assertEqual(status, 0, out)
 
+    def test_g14_a_script_with_lone_cr_line_endings_counts_alike_at_the_base_and_now(self):
+        # The working tree reader turns a lone CR into a line break; the base reader must count the same
+        # text the same way, or a row for a file that was already that long is refused.
+        text = "x\r" * 850
+        status, out = self.repo(
+            {"scripts/cr.py": text, self.BASELINE_FILE: ""},
+            {"scripts/cr.py": text, self.BASELINE_FILE: "850 scripts/cr.py\n"})
+        self.assertEqual(status, 0, out)
+
     def test_g2_a_mark_cannot_re_arm_once_no_script_row_is_left(self):
         status, out = self.repo(
             {"scripts/new.py": body(100), self.BASELINE_FILE: ""},
@@ -610,7 +639,7 @@ class GitBacked(unittest.TestCase):
             {"scripts/big.py": body(850), self.BASELINE_FILE: ""},
             {"scripts/big.py": body(900), self.BASELINE_FILE: "# newly-measured\n900 scripts/big.py\n"})
         self.assertEqual(status, 1, out)
-        self.assertIn("scripts/big.py", out)
+        self.assertIn("FAIL scripts/big.py: the baseline gains a row (900 lines)", out)
 
     def test_g4_a_renamed_script_needs_moved_from_even_with_a_mark(self):
         status, out = self.repo(
