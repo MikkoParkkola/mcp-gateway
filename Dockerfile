@@ -106,7 +106,11 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
     CMD wget --spider -q http://127.0.0.1:39400/livez || exit 1
 
 ENTRYPOINT ["mcp-gateway"]
-CMD ["--config", "/config.yaml"]
+# The default config is /etc/mcp-gateway/gateway.yaml, a mount point owned by
+# the gateway user (uid 1001). A lockfile kept beside it lands there, and
+# survives a restart only if the directory is mounted; saving an approval needs
+# uid 1001 to be able to write to the mounted directory.
+CMD ["--config", "/etc/mcp-gateway/gateway.yaml"]
 
 # ---------------------------------------------------------------------------
 # Stage 3: Runtime + stdio backend runtimes (`:latest-full`)
@@ -206,7 +210,7 @@ COPY --chmod=0755 docker/entrypoint-full.sh /usr/local/bin/entrypoint-full.sh
 # reaches it instead of waiting for it to return; tini also reaps orphans and
 # exits with the entrypoint's (later the gateway's) status.
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/bin/entrypoint-full.sh"]
-CMD ["--config", "/config.yaml"]
+CMD ["--config", "/etc/mcp-gateway/gateway.yaml"]
 
 # The variant's own start period: an EXTRA_APT_PACKAGES install runs before
 # the gateway starts, so it gets up to a minute before an unanswered probe
