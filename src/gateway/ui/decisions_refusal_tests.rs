@@ -123,7 +123,13 @@ async fn the_entry_to_add_is_given_only_where_the_write_would_have_happened() {
     ];
     let (status, given) = bench.resolve_as(APPROVER, &id, &accept(&item)).await;
     std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o644)).expect("chmod back");
-    for (case, (code, reply)) in &refused {
+    for ((case, (code, reply)), want) in refused.iter().zip([
+        StatusCode::FORBIDDEN,
+        StatusCode::NOT_FOUND,
+        StatusCode::CONFLICT,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    ]) {
+        assert_eq!(*code, want, "{case}: {reply}");
         assert!(
             reply.get("entry_to_add").is_none(),
             "{case} ({code}) gave the entry: {reply}"
@@ -145,4 +151,46 @@ async fn the_entry_to_add_is_given_only_where_the_write_would_have_happened() {
     ] {
         assert!(!shown.contains(hidden), "{hidden} is in {shown}");
     }
+}
+
+/// A file edited after it was listed, with a lock the gateway cannot write,
+/// is a plain 409 `scope_changed`: the line is never built from the listing,
+/// only from the file and lock as they are now, so no stale digest is given.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_changed_since_it_was_listed_gives_no_entry_to_add() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let body = bench.listed(NEW).await;
+    let item = of_kind(&body, NEW)[0].clone();
+    let id = item["id"].as_str().unwrap().to_owned();
+    std::fs::write(bench.file("b.yaml"), cap("fresh", "edited since")).expect("edit");
+    let lock = bench.cfg.path().join("capabilities.lock");
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o444)).expect("chmod");
+    let (status, reply) = bench.resolve_as(APPROVER, &id, &accept(&item)).await;
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o644)).expect("chmod back");
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    assert_eq!(reply["error"], json!("scope_changed"), "{reply}");
+    assert!(reply.get("entry_to_add").is_none(), "{reply}");
+}
+
+/// A path that needs quoting is given the way the lock writes it.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_entry_to_add_is_quoted_as_the_lock_writes_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let text = cap("fresh", "a new one");
+    let bench = Bench::start(&[("odd \"name\".yaml", text.clone())], &[]).await;
+    let body = bench.listed(NEW).await;
+    let item = of_kind(&body, NEW)[0].clone();
+    let id = item["id"].as_str().unwrap().to_owned();
+    let lock = bench.cfg.path().join("capabilities.lock");
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o444)).expect("chmod");
+    let (_, reply) = bench.resolve_as(APPROVER, &id, &accept(&item)).await;
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o644)).expect("chmod back");
+    let want = format!(
+        "\"odd \\\"name\\\".yaml\": {{sha256: \"{}\", name: \"fresh\"}}",
+        crate::hashing::sha256_hex(text.as_bytes())
+    );
+    assert_eq!(reply["entry_to_add"], json!(want), "{reply}");
 }

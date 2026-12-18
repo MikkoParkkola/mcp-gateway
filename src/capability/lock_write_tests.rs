@@ -122,8 +122,12 @@ fn an_unknown_file_identity_refuses_the_write() {
     let fixture = Fixture::new();
     let kept = fixture.lock_text();
     let result = fixture.approve(Duration::from_secs(30), |_| false);
+    let want = format!(
+        "\"b.yaml\": {{sha256: \"{}\", name: \"fresh\"}}",
+        fixture.file_digest
+    );
     assert!(
-        matches!(result, Err(Refusal::NotWritable)),
+        matches!(&result, Err(Refusal::NotWritable(Some(line))) if *line == want),
         "{:?}",
         result.as_ref().err()
     );
@@ -188,7 +192,7 @@ fn a_write_that_fails_after_the_intent_leaves_the_old_lock() {
     std::fs::set_permissions(fixture.cfg.path(), std::fs::Permissions::from_mode(0o755))
         .expect("chmod back");
     assert!(
-        matches!(result, Err(Refusal::Io(_)) | Err(Refusal::NotWritable)),
+        matches!(result, Err(Refusal::Io(_)) | Err(Refusal::NotWritable(_))),
         "{:?}",
         result.as_ref().err()
     );

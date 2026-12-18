@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
 use super::resolve::{ResolveRequest, audit_unavailable, resolve_error};
-use crate::capability::lock_write::{Plan, Refusal, Stage, Target, Written, approve, entry_to_add};
+use crate::capability::lock_write::{Plan, Refusal, Stage, Target, Written, approve};
 use crate::control_plane::{
     CapabilityApprovalRecord, ControlPlaneAction, ControlPlaneActor, ControlPlaneAuditEvent,
     ControlPlaneRollbackPlan, ControlPlaneStore, LockEntryRecord,
@@ -55,7 +55,7 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
         return not_available_yet();
     };
     let Some((config, roots)) = backend.lock_inputs() else {
-        return refusal(&Refusal::NotWritable, &job.found);
+        return refusal(&Refusal::NotWritable(None));
     };
     let Some(store) = job.state.control_plane_store.clone() else {
         return audit_unavailable();
@@ -84,7 +84,7 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
     .await;
     match done {
         Ok(Ok(written)) => committed(&job, &backend, written, &operation).await,
-        Ok(Err(why)) => refusal(&why, &job.found),
+        Ok(Err(why)) => refusal(&why),
         Err(_) => resolve_error(
             StatusCode::SERVICE_UNAVAILABLE,
             "lock_write_failed",
@@ -239,27 +239,26 @@ pub(super) fn answer(
     body
 }
 
-/// The gateway cannot write this lock: 409, with the one entry the approver's
-/// accept would have written, to add by hand. Reached only after the
-/// permission, the item and its scope digest were checked, so it names
-/// nothing the caller was not just shown the item for, and no path of the
-/// root or the config directory.
-fn not_writable(found: &CapabilityFinding) -> Response {
-    (
-        StatusCode::CONFLICT,
-        Json(json!({
-            "error": "lock_not_writable",
-            "message": "the gateway cannot write this lock; add the entry by hand",
-            "entry_to_add": entry_to_add(&found.relative, &found.digest, &found.name),
-        })),
-    )
-        .into_response()
+/// The gateway cannot write this lock: 409, with the one lock line the
+/// accept would have written, to add by hand, when the writer re-read the lock
+/// and the file and both were still what the approver was shown. It is built
+/// by the writer from those fresh reads, after the permission, the item and
+/// its scope digest were checked, so it is never stale and names no root or
+/// config directory.
+fn not_writable(line: Option<&str>) -> Response {
+    let mut body = json!({
+        "error": "lock_not_writable",
+        "message": "the gateway cannot write this lock; add the entry by hand",
+    });
+    if let Some(line) = line {
+        body["entry_to_add"] = json!(line);
+    }
+    (StatusCode::CONFLICT, Json(body)).into_response()
 }
 
 /// The answer for a refusal: always 409 where what the operator saw is no
-/// longer what is there, and nothing was written. `found` is the item the
-/// caller was shown and approved at its current digest.
-fn refusal(why: &Refusal, found: &CapabilityFinding) -> Response {
+/// longer what is there, and nothing was written.
+fn refusal(why: &Refusal) -> Response {
     let (status, code, message) = match why {
         Refusal::Changed | Refusal::NotConfigured => (
             StatusCode::CONFLICT,
@@ -271,7 +270,7 @@ fn refusal(why: &Refusal, found: &CapabilityFinding) -> Response {
             "busy",
             "the lock is being changed; retry",
         ),
-        Refusal::NotWritable => return not_writable(found),
+        Refusal::NotWritable(line) => return not_writable(line.as_deref()),
         Refusal::TooLarge => (
             StatusCode::CONFLICT,
             "lock_too_large",

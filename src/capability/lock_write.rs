@@ -67,8 +67,10 @@ pub(crate) enum Refusal {
     /// The sidecar was held past the wait.
     Busy,
     /// The gateway cannot manage this lock: no sidecar can be made, the lock
-    /// is a link, or a file identity is unknown.
-    NotWritable,
+    /// is a link or read-only, or a file identity is unknown. Carries the
+    /// lock line to add by hand when the lock and the file are still what was
+    /// shown and the entry could be written; none otherwise.
+    NotWritable(Option<String>),
     /// The replacement would pass [`MAX_LOCK_BYTES`].
     TooLarge,
     /// Another entry already holds the name.
@@ -93,16 +95,6 @@ pub(crate) struct Written {
     _sidecar: ExclusiveFileLock,
 }
 
-/// The lock's line for one approved file, as an operator adds it by hand where
-/// the gateway cannot write the lock.
-pub(crate) fn entry_to_add(relative: &str, sha256: &str, name: &str) -> String {
-    Entry {
-        sha256: sha256.to_owned(),
-        name: name.to_owned(),
-    }
-    .line(relative)
-}
-
 /// The directory holding the config file, and so the lock.
 fn lock_dir(config: &Path) -> PathBuf {
     match config.parent() {
@@ -121,7 +113,7 @@ fn take_sidecar(dir: &Path, wait: Duration) -> Result<ExclusiveFileLock, Refusal
             if error.kind() == std::io::ErrorKind::TimedOut {
                 Refusal::Busy
             } else {
-                Refusal::NotWritable
+                Refusal::NotWritable(None)
             }
         },
     )
@@ -132,8 +124,36 @@ fn take_sidecar(dir: &Path, wait: Duration) -> Result<ExclusiveFileLock, Refusal
 fn current_lock(config: &Path, roots: &[String], shown: &str) -> Result<Lock, Refusal> {
     match observe(config, roots) {
         Observed::Present(lock) if lock.digest() == shown => Ok(lock),
-        Observed::Misplaced(_) => Err(Refusal::NotWritable),
+        Observed::Misplaced(_) => Err(Refusal::NotWritable(None)),
         _ => Err(Refusal::Changed),
+    }
+}
+
+/// The entry to approve, from the file as it is now: its bytes must be the
+/// ones shown, its key not yet listed and its name not yet taken.
+fn chosen(lock: &Lock, target: &Target) -> Result<Entry, Refusal> {
+    let entry = read_approved(target)?;
+    if lock.get(target.root, target.relative).is_some() {
+        return Err(Refusal::Changed);
+    }
+    if lock.has_name(&entry.name) {
+        return Err(Refusal::NameTaken);
+    }
+    Ok(entry)
+}
+
+/// The refusal for a lock the gateway cannot write. The lock line to add by
+/// hand is given only when the lock and the file are still what was shown and
+/// the entry would have been accepted, so the line is never stale; otherwise
+/// the refusal is the one the writer would have given, or has no line.
+fn unwritable(config: &Path, roots: &[String], target: &Target) -> Refusal {
+    let lock = match current_lock(config, roots, target.lock_digest) {
+        Ok(lock) => lock,
+        Err(other) => return other,
+    };
+    match chosen(&lock, target) {
+        Ok(entry) => Refusal::NotWritable(Some(entry.line(target.relative))),
+        Err(other) => other,
     }
 }
 
@@ -217,21 +237,19 @@ fn approve_with(
     // One real directory for the sidecar, the lock, the config file the lock is
     // judged against and the write: a config path that is re-pointed meanwhile
     // cannot split them.
-    let dir = std::fs::canonicalize(lock_dir(config)).map_err(|_| Refusal::NotWritable)?;
-    let here = dir.join(config.file_name().ok_or(Refusal::NotWritable)?);
+    let dir = std::fs::canonicalize(lock_dir(config)).map_err(|_| Refusal::NotWritable(None))?;
+    let here = dir.join(config.file_name().ok_or(Refusal::NotWritable(None))?);
     let lock_path = dir.join(LOCK_NAME);
     if !manageable(&here, &lock_path, known) {
-        return Err(Refusal::NotWritable);
+        return Err(unwritable(&here, roots, target));
     }
-    let sidecar = take_sidecar(&dir, wait)?;
+    let sidecar = match take_sidecar(&dir, wait) {
+        Ok(sidecar) => sidecar,
+        Err(Refusal::NotWritable(_)) => return Err(unwritable(&here, roots, target)),
+        Err(other) => return Err(other),
+    };
     let lock = current_lock(&here, roots, target.lock_digest)?;
-    let entry = read_approved(target)?;
-    if lock.get(target.root, target.relative).is_some() {
-        return Err(Refusal::Changed);
-    }
-    if lock.has_name(&entry.name) {
-        return Err(Refusal::NameTaken);
-    }
+    let entry = chosen(&lock, target)?;
     let next = lock.with_entry(target.root, target.relative, entry.clone());
     let text = next.to_yaml();
     if text.len() as u64 > MAX_LOCK_BYTES {
@@ -267,7 +285,7 @@ fn approve_with(
         // failed write.
         return Err(match seen.get() {
             Some(Moved::Lock) => Refusal::Changed,
-            Some(Moved::Unmanageable) => Refusal::NotWritable,
+            Some(Moved::Unmanageable) => unwritable(&here, roots, target),
             None => Refusal::Io(error),
         });
     }
