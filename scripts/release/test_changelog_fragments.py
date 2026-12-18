@@ -438,6 +438,49 @@ class Cli(unittest.TestCase):
         self.assertEqual((self.root / "CHANGELOG.md").read_text(encoding="utf-8"), CHANGELOG)
 
 
+class Tags(unittest.TestCase):
+    """`_tags` reads the tags of this clone and of origin: a stale clone must not pass for an unpublished tag."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = pathlib.Path(self.tmp.name)
+        self.saved = cf.ROOT
+        self.git(self.base, "init", "-q", "--bare", "-b", "base", "remote.git")
+        self.clone = self.fresh_clone("clone")
+        (self.clone / "f").write_text("x", encoding="utf-8")
+        self.git(self.clone, "add", "-A")
+        self.git(self.clone, "commit", "-qm", "base")
+        self.git(self.clone, "push", "-q", "origin", "HEAD:base")
+        cf.ROOT = self.clone
+
+    def tearDown(self):
+        cf.ROOT = self.saved
+        self.tmp.cleanup()
+
+    def git(self, cwd, *args):
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+            cwd=cwd, check=True, capture_output=True,
+        )
+
+    def fresh_clone(self, name):
+        self.git(self.base, "clone", "-q", "remote.git", name)
+        return self.base / name
+
+    def test_a_tag_only_origin_holds_is_read_with_the_local_ones(self):
+        self.git(self.clone, "tag", "v1.0.0-local")
+        other = self.fresh_clone("other")
+        self.git(other, "tag", "v1.0.0-published")
+        self.git(other, "push", "-q", "origin", "v1.0.0-published")
+        self.assertEqual(cf._tags(), {"v1.0.0-local", "v1.0.0-published"})
+
+    def test_an_unreadable_origin_refuses_rather_than_passing(self):
+        self.git(self.clone, "remote", "set-url", "origin", str(self.base / "missing.git"))
+        with self.assertRaises(ValueError) as refused:
+            cf._tags()
+        self.assertIn("ls-remote", str(refused.exception))
+
+
 # A tracker id, built at run time so this file holds none (the public hygiene rule refuses them).
 T = "MIK" + "-"
 

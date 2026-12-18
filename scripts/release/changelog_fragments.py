@@ -22,7 +22,8 @@ same number adds `<number>-<n>.<type>.md` (n a positive number, no leading zero)
         For a prerelease: write the same entries as a dated `## [VERSION] - DATE`
         section, behind a history preface, above the newest released section
         (an existing section of that version is replaced in place). Unreleased
-        and every fragment stay as they are. Refused when tag vVERSION exists.
+        and every fragment stay as they are. Refused when tag vVERSION exists in this
+        clone or on origin, or when origin cannot be read.
 """
 
 from __future__ import annotations
@@ -429,8 +430,15 @@ def _changes(base: str, head: str) -> list[tuple[str, str]]:
 
 
 def _tags() -> set[str]:
-    out = subprocess.run(["git", "tag", "--list"], cwd=ROOT, check=True, capture_output=True, text=True)
-    return set(out.stdout.split())
+    """Tag names in this clone and on origin: a stale clone must not pass for an unpublished tag.
+    Origin unreadable is a refusal, never an empty answer."""
+    names: set[str] = set()
+    for cmd in (["git", "tag", "--list"], ["git", "ls-remote", "--tags", "--refs", "origin"]):
+        run = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+        if run.returncode:
+            raise ValueError(f"cannot read the tags with `{' '.join(cmd)}`: {run.stderr.strip()}")
+        names |= {line.rsplit("refs/tags/", 1)[-1] for line in run.stdout.splitlines()}
+    return names
 
 
 def _fragment_names() -> list[str]:
