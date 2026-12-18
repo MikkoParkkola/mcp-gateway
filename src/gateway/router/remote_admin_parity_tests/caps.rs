@@ -6,7 +6,7 @@
 
 use serde_json::{Value, json};
 
-use super::{BEARER, CliExit, Gw, agree, cli, upstream};
+use super::{BEARER, CliExit, Gw, Ran, agree, cli, upstream};
 
 /// The capability directory a gateway in `dir` serves, made.
 pub(super) fn dirs(dir: &tempfile::TempDir) -> Vec<String> {
@@ -82,6 +82,66 @@ async fn backends_preview_describe_matches_the_ui() {
         ],
     )
     .await;
+}
+
+/// `backends preview`'s confirmed run, the second request: the UI describes
+/// then confirms with the token it was given, on one gateway; the command does
+/// the same on the other, with the question answered yes. The same status,
+/// body, `gateway.yaml` and audit record. The server is the fixture's loopback
+/// upstream: whatever the gateway's destination rule answers for it, both
+/// sides must answer alike.
+#[tokio::test]
+async fn backends_preview_confirmed_run_matches_the_ui() {
+    let url = upstream().await;
+    let (ui_gw, cli_gw) = (Gw::new(&url).await, Gw::new(&url).await);
+    let body = json!({"name": "probe", "url": url});
+    let post = |gw: &Gw, body: Value| {
+        let bytes = body.to_string().into_bytes();
+        let base = gw.base.clone();
+        async move {
+            let response = reqwest::Client::new()
+                .post(format!("{base}/ui/api/previews"))
+                .bearer_auth(BEARER)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(bytes)
+                .send()
+                .await
+                .expect("the gateway answers");
+            let status = response.status().as_u16();
+            (
+                status,
+                response.bytes().await.expect("the body reads").to_vec(),
+            )
+        }
+    };
+    let (described_status, described) = post(&ui_gw, body.clone()).await;
+    assert_eq!(described_status, 202, "premise: the describe is accepted");
+    let token = serde_json::from_slice::<Value>(&described).expect("a JSON describe")["confirm"]
+        .as_str()
+        .expect("the describe carries a confirmation")
+        .to_owned();
+    let mut confirmed = body;
+    confirmed["confirm"] = json!(token);
+    let answer = post(&ui_gw, confirmed).await;
+    let argv = ["backends", "preview", "probe", "--url", url.as_str()];
+    let mut words = argv.to_vec();
+    words.extend(["--gateway", cli_gw.base.as_str()]);
+    let (out, raw) = crate::commands::remote_import::run_preview_for_tests(&words, BEARER).await;
+    let ran = Ran {
+        exit: out.exit(),
+        stdout: out.stdout().to_vec(),
+        stderr: out.stderr().to_owned(),
+        raw: raw.expect("the gateway answered the confirmed run"),
+    };
+    let exit = if (200..300).contains(&answer.0) {
+        CliExit::Ok
+    } else {
+        // A refusal's exit is the shared table's; `agree` also checks its text.
+        assert_ne!(ran.exit, CliExit::Ok, "a refused run exits nonzero");
+        ran.exit
+    };
+    eprintln!("parity step {argv:?}: UI {}, CLI {}", answer.0, ran.raw.0);
+    agree((&ui_gw, &cli_gw), &argv, (&answer, exit), &ran);
 }
 
 /// An `OpenAPI` document with one operation.
