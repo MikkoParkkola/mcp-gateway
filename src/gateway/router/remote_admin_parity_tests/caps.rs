@@ -241,12 +241,18 @@ async fn ui_raw(
     (status, etag, bytes.to_vec())
 }
 
+/// A raw request body: its content type and bytes.
+type RawBody<'a> = Option<(&'a str, Vec<u8>)>;
+
+/// The UI's request of a step: method, path, body, and the `If-Match` sent.
+type UiRequest<'a> = (reqwest::Method, &'a str, RawBody<'a>, Option<&'a str>);
+
 /// One step: the UI's request on the first gateway, the command on the
 /// second, `want` written out as the intended status and exit.
 async fn step(
     (ui_gw, cli_gw): (&Gw, &Gw),
     (want, exit): (u16, CliExit),
-    request: (reqwest::Method, &str, Option<(&str, Vec<u8>)>, Option<&str>),
+    request: UiRequest<'_>,
     argv: &[&str],
 ) {
     let (method, path, body, if_match) = request;
@@ -265,6 +271,34 @@ async fn step(
 /// `YAML` with its description changed.
 fn changed() -> String {
     YAML.replace("description: first", "description: second")
+}
+
+/// An update and a remove against a revision that is not the file's: the same
+/// refusal (409, exit 6) on both gateways, and nothing written. `next` is the
+/// command's copy of the changed YAML.
+async fn stale_revisions_are_refused_alike(pair: (&Gw, &Gw), next: &str) {
+    use reqwest::Method;
+    let cap = "/ui/api/capabilities/weather";
+    let stale = "\"stale\"";
+    let update = ["cap", "remote", "update", "weather", "--file", next];
+    let remove = ["cap", "remote", "remove", "weather"];
+    for (method, body, mut argv) in [
+        (
+            Method::PUT,
+            Some(("text/yaml", changed().into_bytes())),
+            update.to_vec(),
+        ),
+        (Method::DELETE, None, remove.to_vec()),
+    ] {
+        argv.extend(["--if-match", stale]);
+        step(
+            pair,
+            (409, CliExit::Gateway),
+            (method, cap, body, Some(stale)),
+            &argv,
+        )
+        .await;
+    }
 }
 
 /// Every `cap remote` command, in an order that changes the capability
@@ -315,44 +349,7 @@ async fn each_cap_remote_command_matches_the_ui() {
     assert_eq!(ran.stdout, shown.2, "show: stdout is the gateway's body");
     assert_eq!(ran.exit, CliExit::Ok, "show: {}", ran.stderr);
     let tag = shown.1.expect("show answers with an ETag");
-    // A stale revision is refused alike, nothing written.
-    for (want, method, argv) in [
-        (
-            409,
-            Method::PUT,
-            vec![
-                "cap",
-                "remote",
-                "update",
-                "weather",
-                "--file",
-                &next,
-                "--if-match",
-                "\"stale\"",
-            ],
-        ),
-        (
-            409,
-            Method::DELETE,
-            vec![
-                "cap",
-                "remote",
-                "remove",
-                "weather",
-                "--if-match",
-                "\"stale\"",
-            ],
-        ),
-    ] {
-        let body = (method == Method::PUT).then(|| ("text/yaml", changed().into_bytes()));
-        step(
-            pair,
-            (want, CliExit::Gateway),
-            (method, cap, body, Some("\"stale\"")),
-            &argv,
-        )
-        .await;
-    }
+    stale_revisions_are_refused_alike(pair, &next).await;
     // The exact revision lands, then validate, then the new revision removes.
     step(
         pair,
