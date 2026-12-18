@@ -56,29 +56,41 @@ fn bucket(sent: &[Sent]) -> Bucket {
     if sent.is_empty() {
         return Bucket::NothingSent;
     }
-    let skipped = sent.iter().any(|s| matches!(s, Sent::SkipLate { .. }));
+    // A skip explains a kill with no SIGTERM only if it was really late and
+    // came before the kill.
+    let skipped = sent
+        .iter()
+        .position(|s| matches!(s, Sent::SkipLate { late } if !late.is_zero()));
     match (term, kill) {
         (Some(t), Some(k)) if t < k => Bucket::GotTerm,
         (Some(_), None) => Bucket::GotTerm,
-        (None, Some(_)) if skipped => Bucket::SkippedLate,
+        (None, Some(k)) if skipped.is_some_and(|s| s < k) => Bucket::SkippedLate,
         (None, Some(_)) => Bucket::KilledWithoutTerm,
         _ => Bucket::Unresolved,
     }
 }
 
-/// Linux only (Spark): the leaders still running (zombies excluded, since
-/// they are dead and only wait for their parent's reap), and how many
-/// processes of any kind still run in a leader's process group.
+/// Linux only: the leaders still running (zombies excluded, since they are dead
+/// and only wait for their parent's reap), and how many processes of any kind
+/// still run in a leader's process group. An unreadable process table fails the
+/// scan; only a process that vanished while it was read is skipped.
 fn running(pids: &[Pid]) -> (Vec<i32>, usize) {
     let watched: Vec<i32> = pids.iter().map(|p| p.as_raw_nonzero().get()).collect();
     let mut leaders = Vec::new();
     let mut in_groups = 0;
-    for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+    for entry in std::fs::read_dir("/proc")
+        .expect("the process table lists")
+        .flatten()
+    {
         let Ok(pid) = entry.file_name().to_string_lossy().parse::<i32>() else {
             continue;
         };
-        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
-            continue;
+        let stat = match std::fs::read_to_string(entry.path().join("stat")) {
+            Ok(stat) => stat,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            // A process that ends while it is read answers ESRCH.
+            Err(error) if error.raw_os_error() == Some(3) => continue,
+            Err(error) => panic!("the process table cannot be read for {pid}: {error}"),
         };
         // After "pid (comm) " come state, ppid, pgrp.
         let Some((_, rest)) = stat.rsplit_once(") ") else {
@@ -117,15 +129,19 @@ enum Judge {
 }
 
 /// Judges one run. Both judged forms: the buckets cover every backend, none ends
-/// with no signal on record or by a kill with no SIGTERM and no reason, and none
+/// with no signal on record or by a kill with no SIGTERM and no reason, none
 /// still runs when the stop returns (`still` is the leaders still running and
-/// the count in their groups). The idle form also wants every SIGTERM first.
+/// the count in their groups), and at least half got their SIGTERM first (a
+/// loaded host may skip some late, never all). The idle form also wants every
+/// SIGTERM first, nothing running or signalled 2 s on, and the peer's own mark
+/// of each SIGTERM that no kill followed.
 fn judge_run(
     judge: Judge,
     n: usize,
     counts: &std::collections::BTreeMap<Bucket, usize>,
     odd: &[String],
     still: (&[i32], usize),
+    late: Option<&Late>,
 ) {
     let get = |b: Bucket| counts.get(&b).copied().unwrap_or(0);
     assert_eq!(
@@ -151,6 +167,10 @@ fn judge_run(
         0,
         "a backend's ending is unresolved: {odd:?}"
     );
+    assert!(
+        get(Bucket::GotTerm) * 2 >= n,
+        "fewer than half the backends got their SIGTERM first: {odd:?}"
+    );
     let (leaders, in_groups) = still;
     assert!(
         leaders.is_empty() && in_groups == 0,
@@ -162,6 +182,59 @@ fn judge_run(
             n,
             "every backend got its SIGTERM first: {odd:?}"
         );
+        let late = late.expect("the idle run looks again 2 s on");
+        assert!(
+            late.alive.is_empty() && late.group == 0 && late.after.is_empty(),
+            "something ran or was signalled after the return: {:?}, {} in groups, {:?}",
+            late.alive,
+            late.group,
+            late.after
+        );
+        assert_eq!(
+            late.unconfirmed, 0,
+            "a SIGTERM on record left no mark in its backend"
+        );
+    }
+}
+
+/// What the 2 s look after the return finds: leaders and group members still
+/// running, signals sent only after the return, and backends that the record
+/// says were TERMed (and not killed) whose own handler left no `term` mark.
+struct Late {
+    alive: Vec<i32>,
+    group: usize,
+    after: Vec<String>,
+    unconfirmed: usize,
+}
+
+/// The 2 s look: re-arm every record, wait, then scan again. `term_only` are
+/// the indices whose record shows a SIGTERM and no kill.
+async fn look_two_seconds_on(
+    pids: &[Pid],
+    dirs: &[tempfile::TempDir],
+    term_only: &[usize],
+) -> Late {
+    for pid in pids {
+        signal_log::arm(*pid);
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let (alive, group) = running(pids);
+    let after = pids
+        .iter()
+        .filter_map(|pid| {
+            let sent = signal_log::take(*pid);
+            (!sent.is_empty()).then(|| format!("{}:{sent:?}", pid.as_raw_nonzero()))
+        })
+        .collect();
+    let unconfirmed = term_only
+        .iter()
+        .filter(|i| !dirs[**i].path().join("term").exists())
+        .count();
+    Late {
+        alive,
+        group,
+        after,
+        unconfirmed,
     }
 }
 
@@ -170,7 +243,6 @@ fn judge_run(
 /// handover and the backend stage's default budget, then buckets each record,
 /// prints the result line and judges it as `judge` says.
 async fn stop_together(n: usize, judge: Judge) {
-    let strict = judge == Judge::Idle;
     let registry = BackendRegistry::new();
     let mut dirs = Vec::new();
     let mut ends = Vec::new();
@@ -209,51 +281,54 @@ async fn stop_together(n: usize, judge: Judge) {
     let (alive_now, group_now) = running(&pids);
     let mut counts = std::collections::BTreeMap::new();
     let mut odd = Vec::new();
-    for pid in &pids {
+    let mut term_only = Vec::new();
+    for (i, pid) in pids.iter().enumerate() {
         let sent = signal_log::take(*pid);
         let b = bucket(&sent);
         *counts.entry(b).or_insert(0_usize) += 1;
         if b != Bucket::GotTerm {
             odd.push(format!("{}:{sent:?}", pid.as_raw_nonzero()));
+        } else if !sent
+            .iter()
+            .any(|s| matches!(s, Sent::Kill | Sent::KillGone))
+        {
+            term_only.push(i);
         }
     }
-    // The records above are as of the return. The strict run re-arms, waits 2 s
-    // and lists what was signalled only after the return, beside what still
-    // ran then; the CI form skips the wait.
-    let (alive_late, group_late, after) = if strict {
-        for pid in &pids {
-            signal_log::arm(*pid);
-        }
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        let (alive, group) = running(&pids);
-        let after: Vec<String> = pids
-            .iter()
-            .filter_map(|pid| {
-                let sent = signal_log::take(*pid);
-                (!sent.is_empty()).then(|| format!("{}:{sent:?}", pid.as_raw_nonzero()))
-            })
-            .collect();
-        (alive, group, after)
+    // The records above are as of the return. The idle run and the report look
+    // again 2 s on; the CI form skips the wait.
+    let late = if judge == Judge::Ci {
+        None
     } else {
-        (Vec::new(), 0, Vec::new())
+        Some(look_two_seconds_on(&pids, &dirs, &term_only).await)
     };
     let get = |b| counts.get(&b).copied().unwrap_or(0);
+    let two_s = |f: &dyn Fn(&Late) -> String| late.as_ref().map_or("unmeasured".to_owned(), f);
     eprintln!(
-        "STEP2 n={n} strict={strict} got_term={} skipped_late={} killed_without_term={} unresolved={} \
+        "STEP2 n={n} judge={judge:?} got_term={} skipped_late={} killed_without_term={} unresolved={} \
          nothing_sent={} stop_ms={stop_ms} leaders_running={} group_running={group_now} \
-         leaders_running_2s={} group_running_2s={group_late} running_pids={alive_now:?} \
-         window_ms={started_ms}..{ended_ms} others=[{}] after_return=[{}]",
+         leaders_running_2s={} group_running_2s={} term_marks_missing_2s={} \
+         running_pids={alive_now:?} window_ms={started_ms}..{ended_ms} others=[{}] after_return=[{}]",
         get(Bucket::GotTerm),
         get(Bucket::SkippedLate),
         get(Bucket::KilledWithoutTerm),
         get(Bucket::Unresolved),
         get(Bucket::NothingSent),
         alive_now.len(),
-        alive_late.len(),
+        two_s(&|l| l.alive.len().to_string()),
+        two_s(&|l| l.group.to_string()),
+        two_s(&|l| l.unconfirmed.to_string()),
         odd.join(" "),
-        after.join(" ")
+        two_s(&|l| l.after.join(" "))
     );
-    judge_run(judge, n, &counts, &odd, (alive_now.as_slice(), group_now));
+    judge_run(
+        judge,
+        n,
+        &counts,
+        &odd,
+        (alive_now.as_slice(), group_now),
+        late.as_ref(),
+    );
 }
 
 /// The small N, on CI: the checks hold on a host under load too.
@@ -262,9 +337,13 @@ async fn step2_n10_every_backend_has_a_signal_on_record_and_none_runs_at_the_ret
     stop_together(10, Judge::Ci).await;
 }
 
-/// The strict runs, by hand on an idle host (`--ignored --nocapture`): every
-/// backend gets its SIGTERM before any kill, none ends with no signal, none runs
-/// at the return. The per-N table of the three idle runs comes from these.
+/// The strict runs, by hand on an idle host: every backend gets its SIGTERM
+/// before any kill, none ends with no signal, none runs at the return. Run ONE
+/// row at a time (they share the reaper and the pid-keyed signal log, and each
+/// would load the host for the others):
+/// `cargo test --lib step2_n200_idle_host -- --ignored --exact --nocapture --test-threads=1`
+/// with the full test path, filtered to that row. The per-N table of the three
+/// idle runs comes from these.
 #[tokio::test]
 #[ignore = "an idle-host measurement, run by hand with --nocapture"]
 async fn step2_n50_idle_host() {
