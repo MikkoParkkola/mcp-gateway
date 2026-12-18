@@ -31,7 +31,8 @@ impl ChildTree {
                 if let Some(delay) = self.term_delay_for_test {
                     std::thread::sleep(delay);
                 }
-                let sent = rustix::process::kill_process_group(pid, rustix::process::Signal::TERM);
+                // MUTANT: the SIGTERM is never sent.
+                let sent: Result<(), rustix::io::Errno> = Err(rustix::io::Errno::PERM);
                 #[cfg(test)]
                 {
                     self.term_signals_sent += 1;
