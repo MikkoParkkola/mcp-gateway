@@ -131,7 +131,10 @@ fn a_revoked_grant_is_definitive() {
         let leased = lease_alice().await;
         leased
             .handle
-            .invalidate(&leased.account)
+            .invalidate(
+                &leased.account,
+                crate::personal_accounts::ProviderFamily::Other,
+            )
             .await
             .expect("revocation applies");
         assert_eq!(

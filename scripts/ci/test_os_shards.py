@@ -191,6 +191,11 @@ def workflow_problems(jobs: dict, st) -> list[str]:
         value = shard.get("strategy", {}).get("matrix", {}).get("shard")
         legs, labelled_legs = matrix_lists(value)
         shared_key, build_key = SHARED_LIB.get(os_kind, (None, None))
+        # An `exclude` drops a leg the lists below still name, so every leg check would pass over a leg
+        # that never runs: the shard matrices are fixed lists.
+        for key in (shard_key, shared_key):
+            if key and "exclude" in (jobs.get(key, {}).get("strategy", {}).get("matrix") or {}):
+                out.append(f"{key}: a matrix exclude drops legs the shard lists name; the matrix is a fixed list")
         shared_legs = list(getattr(st, "SHARED_BUILD", {}).get(os_kind, ()))
         if bool(shared_key) != bool(shared_legs):
             out.append(f"{os_kind}: the runner's SHARED_BUILD legs {shared_legs} and the workflow job {shared_key} must come together")
@@ -347,6 +352,8 @@ def self_test(jobs: dict, st) -> None:
         "shared duty pinned to a missing shard": lambda j: next(
             s for s in j["test-shards-lib"]["steps"] if "UPGRADING" in s.get("name", "")
         ).__setitem__("if", "matrix.shard == 'lib-z'"),
+        "a matrix exclude on the fixed Linux shard matrix": lambda j: j["test-shards"]["strategy"]["matrix"].__setitem__(
+            "exclude", [{"shard": "int-a"}]),
     }
     survived = [n for n, m in mutations.items() if not broken(m)]
     assert not survived, f"wiring mutations not caught: {survived}"

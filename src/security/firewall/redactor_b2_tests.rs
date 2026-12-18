@@ -62,13 +62,16 @@ fn splice(text: &str, ranges: &[(usize, usize)]) -> String {
     replace_spans(text, ranges)
 }
 
-/// The finding descriptions base records for `text`: one per matched pattern.
+/// The finding descriptions base records for `text`: one per matched pattern
+/// that has a span (the AWS rule's set pattern also fires on candidates its
+/// own checks refuse, which record nothing).
 fn base_findings(text: &str) -> Vec<String> {
     let r = redactor();
     let mut out: Vec<String> = r
         .set
         .matches(text)
         .into_iter()
+        .filter(|&i| !r.spans_of(i, text, &|_| false).is_empty())
         .map(|i| format!("Credential detected: {}", r.descriptions[i]))
         .collect();
     out.sort();
@@ -272,7 +275,8 @@ fn a2_pretty_wrapper_stays_its_own_printing() {
     assert_eq!(out, serde_json::to_string_pretty(&parsed).unwrap());
 }
 
-/// One secret per rule in `CREDENTIAL_PATTERNS`, built from parts.
+/// One secret per rule in `CREDENTIAL_PATTERNS`, then the AWS secret-key
+/// rule's, built from parts.
 fn secrets() -> Vec<(&'static str, String)> {
     let b64 = "A".repeat(24);
     vec![
@@ -307,7 +311,30 @@ fn secrets() -> Vec<(&'static str, String)> {
             format!("sk-proj-{}", "p".repeat(40)),
         ),
         ("Ethereum Private Key", format!("0x{}", "e".repeat(64))),
+        (
+            "AWS Secret Access Key",
+            format!("{}={}", "aws_secret_key", "Aa1+/".repeat(8)),
+        ),
     ]
+}
+
+/// The AWS rule's findings are the accepted value spans, not the pattern's raw
+/// hits: a whole 40-character value is a finding, a 39-character cut of it
+/// (which the set pattern still matches) is none.
+#[test]
+fn a3b_the_findings_oracle_counts_accepted_aws_values_only() {
+    let (rule, whole) = secrets().pop().expect("the AWS sample is last");
+    assert_eq!(rule, "AWS Secret Access Key");
+    assert_eq!(
+        base_findings(&whole),
+        ["Credential detected: AWS Secret Access Key"]
+    );
+    let cut = &whole[..whole.len() - 1];
+    assert!(
+        redactor().set.is_match(cut),
+        "the set pattern still matches"
+    );
+    assert!(base_findings(cut).is_empty(), "{:?}", base_findings(cut));
 }
 
 #[test]

@@ -598,3 +598,68 @@ async fn show_prints_flow_style_yaml_byte_for_byte() {
     assert_eq!(shown.exit(), CliExit::Ok);
     assert_eq!(shown.stdout(), FLOW.as_bytes());
 }
+
+/// The refusal of the local cap command `argv` (after `mcp-gateway`) with
+/// `MCP_GATEWAY_URL` set or not: its parse failing fails the row.
+fn refusal(argv: &[&str], gateway_set: bool) -> Option<(&'static str, String)> {
+    let mut full = vec!["mcp-gateway"];
+    full.extend_from_slice(argv);
+    let cli = Cli::try_parse_from(full).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+    let Some(crate::cli::Command::Cap(cap)) = cli.command.as_ref() else {
+        panic!("{argv:?}: is not a cap command");
+    };
+    super::cap::local_cap_refusal(cap, gateway_set)
+}
+
+/// The local cap commands read local files: a gateway in `MCP_GATEWAY_URL` is
+/// refused before any read, and the refusal names the variable and `--local`.
+#[test]
+fn local_cap_commands_refuse_the_environment_gateway() {
+    for argv in [
+        &["cap", "list"][..],
+        &["cap", "validate", "weather.yaml"][..],
+    ] {
+        let Some((leaf, message)) = refusal(argv, true) else {
+            panic!("{argv:?}: must be refused");
+        };
+        assert!(leaf.starts_with("cap "), "{argv:?}: leaf {leaf}");
+        assert!(
+            message.contains("--local") && message.contains("MCP_GATEWAY_URL"),
+            "{argv:?}: {message}"
+        );
+    }
+}
+
+/// Capability YAML goes to the gateway as written: create and update say it is
+/// not a way to import a secret.
+#[test]
+fn create_and_update_help_say_the_yaml_is_not_a_secret_import() {
+    for leaf in ["create", "update"] {
+        let argv = ["mcp-gateway", "cap", "remote", leaf, "--help"];
+        let help = Cli::try_parse_from(argv)
+            .expect_err("--help stops the parse")
+            .to_string();
+        assert!(
+            help.contains("not a secret import"),
+            "cap remote {leaf} --help: {help}"
+        );
+    }
+}
+
+/// With `--local`, or with the variable unset, they stay local; a typed
+/// `--gateway` is not a flag of theirs.
+#[test]
+fn local_cap_commands_stay_local_with_local_or_no_destination() {
+    for (argv, gateway_set) in [
+        (&["cap", "list", "--local"][..], true),
+        (&["cap", "validate", "weather.yaml", "--local"][..], true),
+        (&["cap", "list"][..], false),
+        (&["cap", "validate", "weather.yaml"][..], false),
+    ] {
+        assert_eq!(refusal(argv, gateway_set), None, "{argv:?}");
+    }
+    assert!(
+        Cli::try_parse_from(["mcp-gateway", "cap", "list", "--gateway", GW]).is_err(),
+        "cap list takes no --gateway"
+    );
+}

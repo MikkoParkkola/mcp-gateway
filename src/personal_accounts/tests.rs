@@ -551,6 +551,9 @@ mod fence;
 #[path = "revoke_tests.rs"]
 mod revoke;
 
+#[path = "revoke_family_tests.rs"]
+mod revoke_family;
+
 #[path = "crash_tests.rs"]
 mod crash;
 
