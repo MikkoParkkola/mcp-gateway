@@ -132,6 +132,9 @@ impl Gateway {
                             for path in &report.unreadable {
                                 cap_backend_for_load.note_unreadable(path);
                             }
+                            if report.partial {
+                                cap_backend_for_load.mark_directory_partial(dir);
+                            }
                             dir_logs.push((dir.clone(), Ok(report.admitted)));
                             refused.extend(report.rejected);
                         }

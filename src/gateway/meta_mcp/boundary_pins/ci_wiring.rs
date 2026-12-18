@@ -480,7 +480,7 @@ fn step_block(text: &str, name: &str) -> Option<String> {
 /// Clippy's docs-only guard, carried by every step of `check`, `check-registry`
 /// and `check-probes` after that job's docs-only
 /// decision. It skips a step only when that decision succeeded and said
-/// docs-only (`scripts/ci/test_docs_only_gating.py` pins that), so it is no
+/// docs-only (`scripts/ci/test_gating_routes.py` pins that), so it is no
 /// cannot-fail shape; the drift check takes it, and only it, out of the
 /// checked-in Linux block.
 const DOCS_ONLY_GUARD: &str = "        if: *not-docs-only\n";

@@ -144,12 +144,38 @@ pub(crate) struct Coverage {
     /// error, not a bound). The loader fails the root on any, as it did before
     /// the reader: what lies below them is unknown.
     pub(crate) unlisted: usize,
+    /// The first of them in walk order (names are visited sorted), with the
+    /// operation that failed and why: what the root error names, so an
+    /// operator sees which path to look at and what failed on it.
+    pub(crate) first_unlisted: Option<(Unread, &'static str)>,
 }
 
 impl Coverage {
     /// Whether every entry under the root was examined.
     pub(crate) fn complete(&self) -> bool {
         self.bounds.is_empty() && self.unlisted == 0
+    }
+
+    /// Count one directory that could not be opened or listed, keeping the
+    /// first one's path, the operation that failed (`open`, `list`, `identity
+    /// check`, `metadata lookup`) and the reason.
+    pub(crate) fn unlist(&mut self, path: PathBuf, operation: &'static str, why: Why) {
+        self.unlisted += 1;
+        self.first_unlisted
+            .get_or_insert((Unread { path, why }, operation));
+    }
+
+    /// The first unlisted directory as one phrase for an error line, in walk
+    /// order. The path is written as escaped bytes between quotes, so a name
+    /// that is not valid UTF-8 (unix) or UTF-16 (Windows) prints
+    /// unambiguously, never lossily.
+    pub(crate) fn first_unlisted_detail(&self) -> Option<String> {
+        let (first, operation) = self.first_unlisted.as_ref()?;
+        let escaped = first.path.as_os_str().as_encoded_bytes().escape_ascii();
+        Some(format!(
+            "first in walk order: \"{escaped}\": {operation}: {:?}",
+            first.why
+        ))
     }
 
     pub(crate) fn hit(&mut self, bound: Bound) {
@@ -183,6 +209,16 @@ pub(crate) fn capability_name(name: &str) -> bool {
 /// it is the operator's own configured path.
 pub(crate) fn walk(root: &Path, bounds: &Bounds) -> std::io::Result<Walk> {
     sys::walk(root, bounds)
+}
+
+/// [`walk`] with a failure injected at one named directory (unix rows).
+#[cfg(all(test, unix))]
+pub(crate) fn walk_with_fault(
+    root: &Path,
+    bounds: &Bounds,
+    fault: sys::Fault,
+) -> std::io::Result<Walk> {
+    sys::walk_with_fault(root, bounds, fault)
 }
 
 /// Read one capability file at `path` given on its own, with no root to

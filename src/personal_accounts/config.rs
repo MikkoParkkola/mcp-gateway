@@ -478,21 +478,32 @@ pub(crate) fn validate_descriptors(
     forbid_second_google(descriptors)
 }
 
-const GOOGLE_ISSUER: &str = "https://accounts.google.com";
+pub(crate) const GOOGLE_ISSUER: &str = "https://accounts.google.com";
 
-/// Google's revoke removes the user's grant for every OAuth client in the
-/// same Cloud project, so with two Google clients in one project a disconnect
-/// on one silently cuts off the other. Nothing here can see a client's
-/// project, so any second Google descriptor is refused. At most one
-/// `personal_managed` descriptor may carry
-/// Google's issuer: the issuer, not the free `provider` label, makes a
-/// descriptor Google's, and one descriptor means one Google client.
+/// Whether a descriptor's grants are Google's: its issuer is Google's. The
+/// one predicate for "a revoke here ends the user's whole grant"; startup, the
+/// account gate and the entry mark all ask it. The provider label does not
+/// decide it: the label is free text and a `google` label on another issuer
+/// selects nothing (the descriptor tests pin that). The Google scope rule keys
+/// on the label for a different question, how scopes are named, and stays as it
+/// is.
+pub(crate) fn is_google_grant(descriptor: &AccountDescriptor) -> bool {
+    descriptor.issuer.as_deref().is_some_and(is_google_issuer)
+}
+
+/// The issuer test itself, for a caller that holds the issuer alone.
+pub(crate) fn is_google_issuer(issuer: &str) -> bool {
+    issuer == GOOGLE_ISSUER
+}
+
+/// Google ends a user's grant for every OAuth client of one Cloud project at
+/// once, and the gateway cannot see a client's project. So the gateway takes
+/// one Google descriptor, meaning one Google client, and refuses a second.
 fn forbid_second_google(
     descriptors: &BTreeMap<String, AccountDescriptor>,
 ) -> Result<(), AccountsConfigError> {
     let mut google = descriptors.iter().filter(|(_, descriptor)| {
-        descriptor.mode == DescriptorMode::PersonalManaged
-            && descriptor.issuer.as_deref() == Some(GOOGLE_ISSUER)
+        descriptor.mode == DescriptorMode::PersonalManaged && is_google_grant(descriptor)
     });
     match (google.next(), google.next()) {
         (Some((first, _)), Some((second, _))) => Err(AccountsConfigError::SecondGoogleDescriptor {

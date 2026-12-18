@@ -284,7 +284,7 @@ pub(super) async fn revoke_and_reconnect(
 ) -> GrantRecord {
     custody
         .handle
-        .invalidate(account)
+        .invalidate(account, crate::personal_accounts::ProviderFamily::Other)
         .await
         .expect("the seeded grant must revoke through real custody");
     let expectation = ConsentExpectation::Revoked(GrantVersion {

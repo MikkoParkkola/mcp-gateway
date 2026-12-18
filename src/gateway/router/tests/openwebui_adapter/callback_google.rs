@@ -238,3 +238,6 @@ async fn google_reconnect_as_the_same_account_connects() {
 
 #[path = "callback_google_review.rs"]
 mod review;
+
+#[path = "callback_google_revoke.rs"]
+mod revoke;
