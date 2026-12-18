@@ -145,6 +145,7 @@ async fn backends_preview_confirmed_run_matches_the_ui() {
         .to_owned();
     let mut confirmed = body;
     confirmed["confirm"] = json!(token);
+    let before = (ui_gw.caps_files(), cli_gw.caps_files());
     let answer = post(&ui_gw, confirmed).await;
     let answer = (answer.0, without_timings(&answer.1));
     let argv = ["backends", "preview", "probe", "--url", url.as_str()];
@@ -152,6 +153,12 @@ async fn backends_preview_confirmed_run_matches_the_ui() {
     words.extend(["--gateway", cli_gw.base.as_str()]);
     let (out, raw) = crate::commands::remote_import::run_preview_for_tests(&words, BEARER).await;
     let raw = raw.expect("the gateway answered the confirmed run");
+    // A preview starts a server and lists its tools: it writes no capability.
+    assert_eq!(
+        (ui_gw.caps_files(), cli_gw.caps_files()),
+        before,
+        "a confirmed preview writes no capability file"
+    );
     // The command prints exactly what its own request got, timings included;
     // only the comparison between the two gateways zeroes them.
     assert_eq!(
@@ -279,13 +286,25 @@ type RawBody<'a> = Option<(&'a str, Vec<u8>)>;
 /// The UI's request of a step: method, path, body, and the `If-Match` sent.
 type UiRequest<'a> = (reqwest::Method, &'a str, RawBody<'a>, Option<&'a str>);
 
-/// Whether a request that succeeds changes the capability directory and adds
-/// an audit record: a create, a replace, a delete and an import. A read, a
-/// validate and a preview change neither, and nor does any refusal.
+/// Whether a request that succeeds changes the capability directory: a
+/// create, a replace, a delete and an import, each of which must also add an
+/// audit record. A read, a validate and a preview change no capability file,
+/// and nor does any refusal; the describe POST of a preview and a validate DO
+/// get the outer mutation audit record, which the comparison against the
+/// other gateway covers, so this classifier makes no claim about them.
 fn changes_capabilities(method: &reqwest::Method, path: &str) -> bool {
     matches!(*method, reqwest::Method::PUT | reqwest::Method::DELETE)
         || (*method == reqwest::Method::POST
             && matches!(path, "/ui/api/capabilities" | "/ui/api/import/openapi"))
+}
+
+/// The UI's GET of `path` on `gw`, which must leave the capability directory
+/// as it was.
+async fn get_writes_nothing(gw: &Gw, path: &str) -> (u16, Option<String>, Vec<u8>) {
+    let before = gw.caps_files();
+    let got = ui_raw(gw, (reqwest::Method::GET, path), None, None).await;
+    assert_eq!(gw.caps_files(), before, "a read writes nothing: {path}");
+    got
 }
 
 /// One step: the UI's request on the first gateway, the command on the
@@ -395,8 +414,10 @@ async fn each_cap_remote_command_matches_the_ui() {
     .await;
     // Show prints the YAML as the gateway sent it, and its ETag is the base
     // the next writes name.
-    let shown = ui_raw(&ui_gw, (Method::GET, cap), None, None).await;
+    let shown = get_writes_nothing(&ui_gw, cap).await;
+    let cli_before = cli_gw.caps_files();
     let ran = cli(&cli_gw, BEARER, &["cap", "remote", "show", "weather"]).await;
+    assert_eq!(cli_gw.caps_files(), cli_before, "show writes nothing");
     assert_eq!((shown.0, ran.raw.0), (200, 200), "show: the same status");
     assert_eq!(ran.raw.1, shown.2, "show: the same body");
     assert_eq!(ran.stdout, shown.2, "show: stdout is the gateway's body");
@@ -432,7 +453,7 @@ async fn each_cap_remote_command_matches_the_ui() {
         &["cap", "remote", "validate", "weather", "--file", &first],
     )
     .await;
-    let updated = ui_raw(&ui_gw, (Method::GET, cap), None, None).await;
+    let updated = get_writes_nothing(&ui_gw, cap).await;
     let tag = updated.1.expect("show answers with an ETag");
     step(
         pair,
