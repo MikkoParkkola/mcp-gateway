@@ -99,6 +99,30 @@ class Assemble(unittest.TestCase):
         got = cf.assemble(CHANGELOG, fragments)
         self.assertIn("- a (#9)\n- b (#9)\n- c (#9)\n- d (#10)\n", got)
 
+    def test_an_unbulleted_fragment_renders_as_its_own_bullet(self):
+        fragments = {
+            "9.added.md": "- a (#9)\n",
+            "10.added.md": "A plain sentence\nthat wraps.\n\nA second paragraph.\n",
+            "11.added.md": "<!-- note -->\n\nA sentence after a comment.\n",
+        }
+        got = cf.assemble(CHANGELOG, fragments)
+        self.assertIn(
+            "- existing added (#1)\n- a (#9)\n- A plain sentence\n  that wraps.\n\n"
+            "  A second paragraph.\n<!-- note -->\n\n- A sentence after a comment.\n\n### Fixed",
+            got,
+        )
+
+    def test_a_bulleted_fragment_is_kept_as_written(self):
+        fragments = {
+            "9.added.md": "<!-- note -->\n\n- b (#9)\n  more\n",
+            "10.added.md": "* star (#10)\n",
+        }
+        got = cf.assemble(CHANGELOG, fragments)
+        self.assertIn(
+            "- existing added (#1)\n<!-- note -->\n\n- b (#9)\n  more\n* star (#10)\n\n### Fixed",
+            got,
+        )
+
     def test_no_fragments_changes_nothing(self):
         self.assertEqual(cf.assemble(CHANGELOG, {}), CHANGELOG)
         # Right after a release there may be no Unreleased heading yet.
