@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
-use super::{AccessKey, DecisionSet, FindingKind, LogPos, display};
+use super::{AccessKey, CapabilityFinding, DecisionSet, FindingKind, LogPos, display};
 use crate::identity_grants::GrantScope;
 
 /// An opaque id: a keyed digest of the kind and its identifying tuple, in
@@ -327,6 +327,14 @@ const fn finding_kind(kind: FindingKind) -> &'static str {
     }
 }
 
+/// The backend and finding whose item has `item_id`, if it is a lock finding's.
+pub(super) fn finding_of(set: &DecisionSet, item_id: &str) -> Option<(String, CapabilityFinding)> {
+    set.findings.iter().find_map(|((backend, file), found)| {
+        let listed = id(&set.key, finding_kind(found.kind), &json!([backend, file]));
+        (listed == item_id).then(|| (backend.clone(), found.clone()))
+    })
+}
+
 /// One item per file the lock holds back or has not approved: its name as a
 /// keyed label (it was read from the file's bytes), a digest of what an
 /// approval would pin, never the path or the bytes.
@@ -346,7 +354,13 @@ fn lock_findings(set: &mut DecisionSet, live: &mut Vec<String>) -> Vec<Dated> {
                 "tool": display::label(&key, &found.name),
                 "scope_digest": capability_digest(
                     &key,
-                    &[kind, &found.root, &found.relative, &found.digest],
+                    &[
+                        kind,
+                        &found.root,
+                        &found.relative,
+                        &found.digest,
+                        &found.lock_digest,
+                    ],
                 ),
                 "observed_at": time(observed),
                 "waits_on": [],
