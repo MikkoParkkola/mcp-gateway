@@ -7,6 +7,7 @@ use tempfile::TempDir;
 use tokio::sync::broadcast;
 
 use super::*;
+use crate::capability::lock::Lock;
 use crate::capability::lock_place::{Observed, lock_path};
 #[cfg(unix)]
 use crate::capability::lock_place_tests::project;
@@ -289,7 +290,7 @@ fn a_bounded_start_watches_the_lock_and_keeps_the_reconcile_pending() {
 
     CapabilityWatcher::on_fingerprint_found(
         &mut state,
-        Some(bounded_snap(Some(Observed::Present(Default::default())))),
+        Some(bounded_snap(Some(Observed::Present(Lock::default())))),
         debounce,
     );
 
@@ -373,7 +374,7 @@ fn only_two_known_trees_that_differ_are_a_tree_difference() {
 fn the_lock_appearing_or_vanishing_while_bounded_reloads() {
     // limit-under-test (injected-clock): the row passes the debounce in and waits on nothing
     let debounce = Duration::from_millis(50);
-    let present = Observed::Present(Default::default());
+    let present = Observed::Present(Lock::default());
     for (from, to) in [
         (Observed::Missing, present.clone()),
         (present, Observed::Missing),

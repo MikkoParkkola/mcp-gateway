@@ -8,6 +8,7 @@ use tracing::Level;
 
 use super::super::backoff::{Backoff, Key};
 use super::*;
+use crate::capability::lock::Lock;
 use crate::capability::lock_place::Observed;
 
 /// Stale-check results the rows tell apart: the walk gave up, or a
@@ -16,6 +17,8 @@ fn bounded() -> Key {
     None
 }
 
+/// The same row-key type as [`bounded`], so a row can swap one for the other.
+#[allow(clippy::unnecessary_wraps)]
 fn known(tag: &str) -> Key {
     Some(Snapshot {
         tree: Some(vec![(0, tag.to_string(), 1, 1)]),
@@ -35,13 +38,13 @@ fn snap(len: u64) -> Snapshot {
 /// result: reloads are tried whenever the backoff is due. Returns the ticks
 /// (after the first reload, made at tick 0) at which a retry ran, and how many
 /// of the reloads asked for a warning.
-fn drive(backoff: &mut Backoff, key: Key, last_tick: u64) -> (Vec<u64>, usize) {
+fn drive(backoff: &mut Backoff, key: &Key, last_tick: u64) -> (Vec<u64>, usize) {
     let mut retries = Vec::new();
-    let mut warnings = usize::from(backoff.incomplete(0, &key));
+    let mut warnings = usize::from(backoff.incomplete(0, key));
     for tick in 1..=last_tick {
         if backoff.due(tick) {
             retries.push(tick);
-            warnings += usize::from(backoff.incomplete(tick, &key));
+            warnings += usize::from(backoff.incomplete(tick, key));
         }
     }
     (retries, warnings)
@@ -54,7 +57,7 @@ fn drive(backoff: &mut Backoff, key: Key, last_tick: u64) -> (Vec<u64>, usize) {
 fn an_unchanged_result_retries_on_the_schedule_and_warns_once() {
     let mut backoff = Backoff::default();
 
-    let (retries, warnings) = drive(&mut backoff, bounded(), 130);
+    let (retries, warnings) = drive(&mut backoff, &bounded(), 130);
 
     assert_eq!(retries, [1, 3, 7, 15, 31, 63, 95, 127]);
     assert_eq!(warnings, 1);
@@ -105,7 +108,7 @@ fn a_held_result_stays_held_and_only_due_follows_the_schedule() {
 #[test]
 fn a_complete_reload_clears_the_entry() {
     let mut backoff = Backoff::default();
-    let _ = drive(&mut backoff, bounded(), 8);
+    let _ = drive(&mut backoff, &bounded(), 8);
 
     assert!(backoff.complete(), "a state was held");
     assert!(!backoff.holds(bounded()));
@@ -122,7 +125,7 @@ fn a_complete_reload_clears_the_entry() {
 #[test]
 fn a_file_event_clears_the_entry() {
     let mut backoff = Backoff::default();
-    let _ = drive(&mut backoff, bounded(), 8);
+    let _ = drive(&mut backoff, &bounded(), 8);
 
     backoff.clear();
 
@@ -138,7 +141,7 @@ fn a_file_event_clears_the_entry() {
 fn a_changed_result_restarts_the_cadence_in_both_directions() {
     for (from, to) in [(bounded(), known("a")), (known("a"), bounded())] {
         let mut backoff = Backoff::default();
-        let _ = drive(&mut backoff, from, 8);
+        let _ = drive(&mut backoff, &from, 8);
         assert!(!backoff.holds(&to), "the new result is not the held one");
 
         backoff.clear();
@@ -423,7 +426,7 @@ async fn a_complete_reload_from_a_bounded_snapshot_keeps_the_known_tree() {
     let dir = tempfile::tempdir().expect("a tempdir for caps");
     let backend = backend_over(dir.path()).await;
     let old_lock = Some(Observed::Missing);
-    let new_lock = Some(Observed::Present(Default::default()));
+    let new_lock = Some(Observed::Present(Lock::default()));
     let mut state = LoopState {
         baseline: Some(Snapshot {
             tree: Some(vec![(0, "a.yaml".to_string(), 1, 1)]),
