@@ -373,6 +373,10 @@ fn pass(jobs: &mut Vec<Job>) {
 
 /// One step of one job; `false` once it is done (the tree is then dropped).
 fn step(job: &mut Job) -> bool {
+    // MUTANT: the reaper never steps a tree, so only the stop's return ends one.
+    if !job.done.is_closed() {
+        return true;
+    }
     let stepped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         job.tree.reap_step_clocked(&Instant::now)
     }));
