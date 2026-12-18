@@ -145,3 +145,20 @@ async fn a_rejected_saved_key_names_login() {
     check_eq!(set.stderr(), "", "a rejected token names no login");
     finish();
 }
+
+/// A 403 is a permission answer, not a revoked key: no login remedy, as `api` words it.
+#[tokio::test]
+async fn a_forbidden_saved_key_names_no_login() {
+    use super::super::super::cli_exit::saved_login::Installed;
+    use super::super::super::cli_exit::saved_login::fixture::{
+        echoing, files_profile, private_dir,
+    };
+    let (base, _bearers, _server) = echoing(403).await;
+    let profile_root = private_dir();
+    files_profile(profile_root.path(), &base, b"saved-profile-key-10642");
+    let _installed = Installed::new(profile_root.path().to_path_buf(), Arc::new(NoKeys));
+    let denied = status(&["--gateway", base.as_str()], Err(TokenError::Missing)).await;
+    check_eq!(denied.exit(), CliExit::AuthRefused, "403: {}", denied.stderr());
+    check_eq!(denied.stderr(), "", "a 403 names no login");
+    finish();
+}

@@ -26,6 +26,9 @@ const ROUTE: &str = "/ui/api/status";
 /// The fixed part of the masked key.
 const MASK: &str = "****";
 
+/// The reason a 401 prints: the key itself was refused (a 403 lacks permission instead).
+const KEY_REFUSED: &str = "the gateway refused this key";
+
 /// What the probe found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Verdict {
@@ -78,7 +81,7 @@ fn unreachable() -> Judged {
 /// can turn the refusal into another exit.
 fn refused(status: reqwest::StatusCode) -> Option<Judged> {
     let reason = match status {
-        reqwest::StatusCode::UNAUTHORIZED => "the gateway refused this key",
+        reqwest::StatusCode::UNAUTHORIZED => KEY_REFUSED,
         reqwest::StatusCode::FORBIDDEN => "this key lacks permission on this gateway",
         _ => return None,
     };
@@ -344,9 +347,9 @@ async fn status_run(
     };
     let stdout = document(source, &shown, &token, &judged, json);
     let out = CliOutcome::probed(stdout, judged.exit, json, &[&token]);
-    // A rejected saved key names the fix `api` and `dashboard-link` name; a rejected token needs none, its
-    // credential line names the variable.
-    let out = if source == Source::SavedLogin && judged.verdict == Verdict::Rejected {
+    // A saved key the gateway refused (401) names the fix `api` and `dashboard-link` name; a 403 is about
+    // permission, and a rejected token needs none: its credential line names the variable.
+    let out = if source == Source::SavedLogin && judged.reason == KEY_REFUSED {
         let remedy = token_remedy(&origin_of(&base), CredentialSource::Saved);
         out.with_remedy(&remedy, &[&token])
     } else {
