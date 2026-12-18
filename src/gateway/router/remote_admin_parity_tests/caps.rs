@@ -84,6 +84,21 @@ async fn backends_preview_describe_matches_the_ui() {
     .await;
 }
 
+/// A confirmed preview's answer with the two measured durations zeroed
+/// (`preview.elapsed_ms` and `preview.teardown.ms` differ between any two
+/// runs, here 3 against 2): every other byte must still match. A body that is
+/// not JSON is returned unchanged.
+fn without_timings(bytes: &[u8]) -> Vec<u8> {
+    let Ok(mut body) = serde_json::from_slice::<Value>(bytes) else {
+        return bytes.to_vec();
+    };
+    if let Some(preview) = body.get_mut("preview") {
+        preview["elapsed_ms"] = json!(0);
+        preview["teardown"]["ms"] = json!(0);
+    }
+    serde_json::to_vec(&body).expect("a JSON value serialises")
+}
+
 /// `backends preview`'s confirmed run, the second request: the UI describes
 /// then confirms with the token it was given, on one gateway; the command does
 /// the same on the other, with the question answered yes. The same status,
@@ -123,15 +138,17 @@ async fn backends_preview_confirmed_run_matches_the_ui() {
     let mut confirmed = body;
     confirmed["confirm"] = json!(token);
     let answer = post(&ui_gw, confirmed).await;
+    let answer = (answer.0, without_timings(&answer.1));
     let argv = ["backends", "preview", "probe", "--url", url.as_str()];
     let mut words = argv.to_vec();
     words.extend(["--gateway", cli_gw.base.as_str()]);
     let (out, raw) = crate::commands::remote_import::run_preview_for_tests(&words, BEARER).await;
+    let raw = raw.expect("the gateway answered the confirmed run");
     let ran = Ran {
         exit: out.exit(),
-        stdout: out.stdout().to_vec(),
+        stdout: without_timings(out.stdout()),
         stderr: out.stderr().to_owned(),
-        raw: raw.expect("the gateway answered the confirmed run"),
+        raw: (raw.0, without_timings(&raw.1)),
     };
     let exit = if (200..300).contains(&answer.0) {
         CliExit::Ok
