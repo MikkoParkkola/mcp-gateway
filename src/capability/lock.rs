@@ -15,6 +15,21 @@ pub(crate) struct Entry {
     pub(crate) name: String,
 }
 
+impl Entry {
+    /// The line the lock holds for this entry at `path` below its root: the
+    /// one the writer writes, and the one an operator adds by hand.
+    #[cfg(any(test, feature = "webui"))]
+    pub(crate) fn line(&self, path: &str) -> String {
+        use crate::yaml::double_quoted;
+        format!(
+            "{}: {{sha256: \"{}\", name: {}}}",
+            double_quoted(path),
+            self.sha256,
+            double_quoted(&self.name)
+        )
+    }
+}
+
 /// A parsed lock. Keys are the root as written in `gateway.yaml` and the path
 /// below it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -73,13 +88,7 @@ impl Lock {
                 let _ = writeln!(text, "  {}:", double_quoted(root));
                 open = Some(root.as_str());
             }
-            let _ = writeln!(
-                text,
-                "    {}: {{sha256: \"{}\", name: {}}}",
-                double_quoted(path),
-                entry.sha256,
-                double_quoted(&entry.name)
-            );
+            let _ = writeln!(text, "    {}", entry.line(path));
         }
         text
     }

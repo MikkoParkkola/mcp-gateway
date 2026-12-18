@@ -93,6 +93,16 @@ pub(crate) struct Written {
     _sidecar: ExclusiveFileLock,
 }
 
+/// The lock's line for one approved file, as an operator adds it by hand where
+/// the gateway cannot write the lock.
+pub(crate) fn entry_to_add(relative: &str, sha256: &str, name: &str) -> String {
+    Entry {
+        sha256: sha256.to_owned(),
+        name: name.to_owned(),
+    }
+    .line(relative)
+}
+
 /// The directory holding the config file, and so the lock.
 fn lock_dir(config: &Path) -> PathBuf {
     match config.parent() {
