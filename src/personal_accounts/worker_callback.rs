@@ -76,8 +76,9 @@ enum Mark {
 /// revokes the user's whole grant to the project, the connection they already
 /// had included, so only a disconnect of this account revokes, and then only
 /// when nothing else may depend on the grant. The choice is made after the
-/// code exchange and before any provider revocation request; the callback
-/// tries to audit it first, and a failed audit write does not stop the choice.
+/// code exchange and before any provider revocation request; the callback then
+/// tries to audit it before acting, and a failed audit write does not stop a
+/// revocation.
 #[derive(Clone, Copy)]
 enum Fresh {
     Revoke,
