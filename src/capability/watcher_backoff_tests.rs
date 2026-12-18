@@ -448,6 +448,33 @@ async fn a_complete_reload_from_a_bounded_snapshot_keeps_the_known_tree() {
     );
 }
 
+/// A complete reload that started while the tree was bounded read a tree that
+/// was never seen whole, so a reconcile is owed even if none was pending.
+#[tokio::test(flavor = "current_thread")]
+async fn a_complete_reload_from_a_bounded_snapshot_owes_a_reconcile() {
+    let dir = tempfile::tempdir().expect("a tempdir for caps");
+    let backend = backend_over(dir.path()).await;
+    let mut state = LoopState {
+        baseline: Some(Snapshot {
+            tree: Some(vec![(0, "a.yaml".to_string(), 1, 1)]),
+            lock: Some(Observed::Missing),
+        }),
+        ..LoopState::default()
+    };
+    state.fingerprint_state.needs_reconcile = false;
+    let before = Snapshot {
+        tree: None,
+        lock: Some(Observed::Missing),
+    };
+
+    reaped_from(&mut state, &backend, true, false, Some(before)).await;
+
+    assert!(
+        state.fingerprint_state.needs_reconcile,
+        "the reload read an unseen tree"
+    );
+}
+
 /// For a backend with no config path a walk that gave up and a walk that
 /// returned nothing are one state to the backoff, as they always were.
 #[test]

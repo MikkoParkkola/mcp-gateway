@@ -29,7 +29,8 @@
 //! Limits: a change that keeps the same length within the filesystem's mtime
 //! granularity is missed; a hung reload is reported, never cancelled or
 //! healed; the walk stops at depth 16, 10 000 entries, and a symlink cycle's
-//! first repeat, past any of which that tick warns and skips healing; a
+//! first repeat, past any of which that tick skips the tree comparison (it
+//! warns, and the lock is still compared, so a lock change still heals); a
 //! single link chain longer than the OS limit is skipped.
 //!
 //! ## Warn lines
@@ -690,18 +691,11 @@ impl CapabilityWatcher {
                 } else if let Some(found) = before {
                     state.retry_incomplete = false;
                     // A bounded before-snapshot moves the lock baseline only: the
-                    // known tree stays, and the pending reconcile with it.
+                    // known tree stays, and the catalogue still owes a reload
+                    // from a tree that was seen whole.
                     let known = found.tree.is_some();
                     state.baseline = Some(found.advance(state.baseline.take()));
-                    if known {
-                        state.fingerprint_state.needs_reconcile = false;
-                    } else if state
-                        .baseline
-                        .as_ref()
-                        .is_some_and(|base| base.tree.is_none())
-                    {
-                        state.fingerprint_state.needs_reconcile = true;
-                    }
+                    state.fingerprint_state.needs_reconcile = !known;
                     if !state.logged.stale_armed {
                         state.logged.stale_armed = true;
                         info!("Capability stale check armed");
