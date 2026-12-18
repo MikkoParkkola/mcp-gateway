@@ -159,6 +159,36 @@ class AsSection(unittest.TestCase):
             self.section(tags={"v1.1.0-beta.1"})
         self.assertIn("v1.1.0-beta.1", str(refused.exception))
 
+    def test_a_heading_inside_a_code_fence_is_not_a_section_boundary(self):
+        fenced = "```\n## not a heading\n```\n"
+        changelog = CHANGELOG.replace("Prose.\n", "Prose.\n\n" + fenced + "after the fence\n")
+        got = self.section(changelog).split("## [1.1.0-beta.1]")[1]
+        self.assertIn("## not a heading\n```\nafter the fence", got)
+        # An existing section of that version holding a fenced heading is replaced to its real end.
+        stale = changelog.replace("## [1.0.0]", "## [1.1.0-beta.1] - 2026-01-15\n\n" + fenced + "stale tail\n\n## [1.0.0]")
+        got = self.section(stale)
+        self.assertNotIn("stale tail", got)
+        self.assertEqual(got.count("## [1.1.0-beta.1]"), 1)
+        self.assertTrue(got.endswith("## [1.0.0] - 2026-01-01\n\n### Added\n\n- old (#0)\n"))
+
+    def test_a_changelog_without_unreleased_gets_the_section_above_the_newest_release(self):
+        released = "# Changelog\n\n## [1.0.0] - 2026-01-01\n\n- old\n"
+        got = self.section(released)
+        self.assertEqual(got, f"# Changelog\n\n## [1.1.0-beta.1] - 2026-02-02\n\n{self.PREFACE}\n\n- new feature (#9)\n\n## [1.0.0] - 2026-01-01\n\n- old\n"
+                         .replace("- new feature (#9)", "### Added\n\n- new feature (#9)"))
+
+    def test_an_existing_section_is_found_wherever_it_sits(self):
+        odd = "# Changelog\n\n## [1.1.0-beta.1] - 2026-01-15\n\nstale\n\n## [Unreleased]\n\n### Fixed\n\n- f\n"
+        got = self.section(odd)
+        self.assertEqual(got.count("## [1.1.0-beta.1]"), 1)
+        self.assertNotIn("stale", got)
+
+    def test_a_version_and_a_date_must_be_a_prerelease_and_a_calendar_day(self):
+        for version, date in [("v1.1.0-beta.1", "2026-02-02"), ("1.1.0", "2026-02-02"),
+                              ("1.1.0-beta.1", "2026-13-99"), ("1.1.0-beta.1", "2026-2-2")]:
+            with self.assertRaises(ValueError, msg=(version, date)):
+                cf.as_section(CHANGELOG, self.FRAGMENTS, version, date, set())
+
 
 class Check(unittest.TestCase):
     def test_src_change_without_fragment_fails(self):
@@ -392,6 +422,7 @@ class Cli(unittest.TestCase):
 
     def test_as_section_writes_the_section_and_keeps_every_fragment(self):
         self.assertEqual(self.as_section()[0], 0)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["CHANGELOG.md", "changelog.d"])
         text = (self.root / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn("## [1.1.0-beta.1] - 2026-02-02", text)
         self.assertIn("- n (#9)", text.split("## [1.1.0-beta.1]")[1])

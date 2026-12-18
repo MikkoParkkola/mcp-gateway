@@ -29,6 +29,7 @@ same number adds `<number>-<n>.<type>.md` (n a positive number, no leading zero)
 from __future__ import annotations
 
 import argparse
+import datetime
 import os
 import pathlib
 import re
@@ -390,32 +391,57 @@ def assemble(changelog: str, fragments: dict[str, str]) -> str:
     return "\n".join(lines[:start] + section + lines[end:])
 
 
+def _headings(lines: list[str]) -> list[int]:
+    """Indexes of the `## ` lines that sit outside a fenced code block."""
+    found, fence = [], ""
+    for i, line in enumerate(lines):
+        opening = re.match(r" {0,3}(`{3,}|~{3,})", line)
+        if not fence and opening:
+            fence = opening.group(1)
+        elif fence and re.fullmatch(r" {0,3}" + re.escape(fence[0]) + "{%d,}[ \t]*" % len(fence), line):
+            fence = ""
+        elif not fence and line.startswith("## "):
+            found.append(i)
+    return found
+
+
+PRERELEASE = re.compile(r"\d+\.\d+\.\d+-[0-9A-Za-z.-]+")
+
+
 def as_section(changelog: str, fragments: dict[str, str], version: str, date: str, tags: set[str]) -> str:
     """`changelog` with the assembled entries as a dated `## [version]` section, for a prerelease.
 
     The section holds what `assemble` renders under Unreleased, behind the history preface, and
-    sits above the newest released section; an existing section of that version is replaced in
-    place. Unreleased and the fragments stay as they are, since the final release folds every
-    entry again. A version whose tag exists is refused: its section is history.
+    sits above the newest released section; an existing section of that version, wherever it
+    sits, is replaced in place and nothing else is touched. Unreleased and the fragments stay
+    as they are, since the final release folds every entry again. A version whose tag exists
+    is refused: its section is history. Headings inside code fences are not headings.
     """
+    if not PRERELEASE.fullmatch(version):
+        raise ValueError(f"{version!r} is not a prerelease version such as 4.0.0-beta.4 (no leading v)")
+    try:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+            raise ValueError
+        datetime.date.fromisoformat(date)
+    except ValueError:
+        raise ValueError(f"{date!r} is not a calendar date written YYYY-MM-DD") from None
     if f"v{version}" in tags:
         raise ValueError(f"tag v{version} exists: its section is history and is not rewritten")
     done = assemble(changelog, fragments).split("\n")
-    start = done.index("## [Unreleased]")
-    end = next((i for i in range(start + 1, len(done)) if done[i].startswith("## ")), len(done))
-    body = done[start + 1 : end]
+    heads = _headings(done)
+    start = next((i for i in heads if done[i] == "## [Unreleased]"), None)
+    body = [] if start is None else done[start + 1 : next((i for i in heads if i > start), len(done))]
     preface = f"> **Pre-release.** Included again in {version.split('-')[0]}, which is cumulative; this section is history."
     new = [f"## [{version}] - {date}", "", preface] + ([""] if body[:1] != [""] else []) + body
     lines = changelog.split("\n")
-    top = lines.index("## [Unreleased]")
-    after = next((i for i in range(top + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-    old = next((i for i in range(after, len(lines)) if lines[i].startswith(f"## [{version}]")), None)
-    if old is not None:
-        after = old
-        end = next((i for i in range(old + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    heads = _headings(lines)
+    old = next((i for i in heads if lines[i].startswith(f"## [{version}]")), None)
+    if old is None:
+        top = next((i for i in heads if lines[i] == "## [Unreleased]"), -1)
+        old = end = next((i for i in heads if i > top), len(lines))
     else:
-        end = after
-    return "\n".join(lines[:after] + new + lines[end:])
+        end = next((i for i in heads if i > old), len(lines))
+    return "\n".join(lines[:old] + new + lines[end:])
 
 
 def _changes(base: str, head: str) -> list[tuple[str, str]]:
@@ -431,14 +457,25 @@ def _changes(base: str, head: str) -> list[tuple[str, str]]:
 
 def _tags() -> set[str]:
     """Tag names in this clone and on origin: a stale clone must not pass for an unpublished tag.
-    Origin unreadable is a refusal, never an empty answer."""
+    Origin unreadable or silent for a minute is a refusal, never an empty answer."""
     names: set[str] = set()
-    for cmd in (["git", "tag", "--list"], ["git", "ls-remote", "--tags", "--refs", "origin"]):
-        run = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    for remote, cmd in ((False, ["git", "tag", "--list"]), (True, ["git", "ls-remote", "--tags", "--refs", "origin"])):
+        try:
+            run = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            raise ValueError(f"cannot read the tags: `{' '.join(cmd)}` gave no answer in 60 s") from None
         if run.returncode:
             raise ValueError(f"cannot read the tags with `{' '.join(cmd)}`: {run.stderr.strip()}")
-        names |= {line.rsplit("refs/tags/", 1)[-1] for line in run.stdout.splitlines()}
+        # An ls-remote line is `<sha> TAB refs/tags/<name>`: exactly one prefix goes.
+        names |= {line.split("\t", 1)[1].removeprefix("refs/tags/") if remote else line for line in run.stdout.splitlines()}
     return names
+
+
+def _write_atomic(path: pathlib.Path, text: str) -> None:
+    """The file is replaced whole or not at all: a failed write leaves the old one."""
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(text, encoding="utf-8")
+    os.replace(temp, path)
 
 
 def _fragment_names() -> list[str]:
@@ -487,8 +524,11 @@ def main(argv: list[str]) -> int:
     }
     changelog_path = ROOT / "CHANGELOG.md"
     try:
+        # The tags (a network read) come before the changelog, so no edit saved during the
+        # read is overwritten.
+        tags = _tags() if args.as_section else set()
         text = changelog_path.read_text(encoding="utf-8")
-        result = as_section(text, fragments, *args.as_section, _tags()) if args.as_section else assemble(text, fragments)
+        result = as_section(text, fragments, *args.as_section, tags) if args.as_section else assemble(text, fragments)
     except ValueError as refused:
         # An id the fold cannot drop, or a version whose tag exists: nothing is written or deleted.
         for e in str(refused).splitlines():
@@ -497,7 +537,7 @@ def main(argv: list[str]) -> int:
     if args.dry_run:
         sys.stdout.write(result)
         return 0
-    changelog_path.write_text(result, encoding="utf-8")
+    _write_atomic(changelog_path, result)
     if args.as_section:
         print(f"wrote the {args.as_section[0]} section; every fragment is kept", file=sys.stderr)
         return 0
