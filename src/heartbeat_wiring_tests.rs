@@ -381,10 +381,10 @@ async fn planted_host_and_config_never_reach_the_request() {
     );
 }
 
-/// What marks a planted value in a request. Every planted value starts with
-/// it, and the request's random install id (32 hex digits) cannot hold it.
+/// What marks a planted value in a request. Every planted value carries
+/// `planted-`, which the request's random install id (32 hex digits) cannot.
 fn reaches_request(request: &str) -> bool {
-    request.contains("7f3a")
+    request.contains("planted-")
 }
 
 /// A request whose random install id happens to contain `7f3a` is not a leak.
