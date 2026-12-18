@@ -2,7 +2,7 @@
 # The gate ratchets: a listed file may shrink, never grow, and nothing new
 # may cross, except a move: a new row with `# moved-from <path>` above it,
 # naming a row that shrank or left. Delete a row once the file drops under.
-# 25 files, 12577 lines of excess.
+# 24 files, 12194 lines of excess.
 4170 scripts/release/test_check_tag_manifest.py
 2405 scripts/release/test_workflow_wiring_mutations.py
 2068 scripts/ci/shard_tests.py
@@ -11,7 +11,6 @@
 1319 scripts/ci/check_swap_jobs.py
 1298 scripts/release/check_surface_inventory.py
 1222 scripts/release/test_surface_shipped.py
-1183 scripts/dev/test_check_timing_asserts.py
 1172 scripts/release/c6_resolve.py
 1171 scripts/release/surface_shipped.py
 1149 scripts/ci/test_repeat_harness.py
