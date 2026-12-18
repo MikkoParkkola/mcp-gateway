@@ -232,6 +232,9 @@ impl Home {
         let config = dir.path().join("gateway.yaml");
         let text = format!("server:\n  host: 127.0.0.1\n  port: {}\n", listener.port());
         std::fs::write(&config, text).expect("config");
+        // The CLI refuses a config other users can read (it may hold credentials).
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600))
+            .expect("config mode");
         Self { dir, config }
     }
 
