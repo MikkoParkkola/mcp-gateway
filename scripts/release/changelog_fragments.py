@@ -316,6 +316,16 @@ def check(
     return errors
 
 
+def _bulleted(text: str) -> str:
+    """A fragment whose first line after any comment is not a bullet becomes one bullet."""
+    lines = text.split("\n")
+    at = next((i for i, x in enumerate(lines) if x.strip() and not x.startswith("<!--")), None)
+    if at is None or lines[at].startswith(("- ", "* ")):
+        return text
+    lines[at] = f"- {lines[at]}"
+    return "\n".join(lines[: at + 1] + [f"  {x}" if x else x for x in lines[at + 1 :]])
+
+
 def assemble(changelog: str, fragments: dict[str, str]) -> str:
     """Fold `fragments` ({file name: text}) into the Unreleased section, without bare tracker ids.
 
@@ -345,7 +355,7 @@ def assemble(changelog: str, fragments: dict[str, str]) -> str:
     ordered = sorted(fragments, key=lambda n: (*_order(n), n))
     for kind in TYPES:
         body = [
-            clean[n][0].strip("\n") for n in ordered if FRAGMENT.match(n)[2] == kind
+            _bulleted(clean[n][0].strip("\n")) for n in ordered if FRAGMENT.match(n)[2] == kind
         ]
         if not body:
             continue
@@ -370,7 +380,8 @@ def assemble(changelog: str, fragments: dict[str, str]) -> str:
             )
             while section[at - 1] == "":
                 at -= 1
-        # Each fragment is kept as written: its own bullet(s), no blank line.
+        # Each fragment keeps its own bullet(s), no blank line between; one with
+        # no bullet gets one (see `_bulleted`).
         block = [line for text in body for line in text.split("\n")]
         if section[at - 1] == heading:
             block.insert(0, "")
