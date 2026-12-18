@@ -497,16 +497,16 @@ async fn an_outcome_event_that_cannot_be_recorded_is_answered_as_not_recorded() 
     );
     assert_eq!(entries(&bench), before + 1, "the write stands");
     assert_eq!(approval_events(&bench).len(), 1, "only the intent is kept");
-    let (again, replay) = bench
+    let (retried, second) = bench
         .resolve_as(
             APPROVER,
             items[0]["id"].as_str().unwrap(),
             &accept(&items[0]),
         )
         .await;
-    assert_eq!(again, StatusCode::OK, "{replay}");
-    assert_eq!(replay["already_recorded"], json!(true), "{replay}");
+    assert_eq!(retried, StatusCode::OK, "{second}");
+    assert_eq!(second["already_recorded"], json!(true), "{second}");
     for key in ["event_id", "audit_recorded", "reloaded"] {
-        assert_eq!(replay[key], reply[key], "{key}: {replay}");
+        assert_eq!(second[key], reply[key], "{key}: {second}");
     }
 }
