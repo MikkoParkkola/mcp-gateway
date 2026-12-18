@@ -24,6 +24,7 @@ fn event(id: &str, change: Option<GrantChangeRecord>) -> ControlPlaneAuditEvent 
         },
         grant_change: change,
         ui_decision: None,
+        capability_approval: None,
     }
 }
 

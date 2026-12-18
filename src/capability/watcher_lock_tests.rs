@@ -387,3 +387,89 @@ fn the_lock_appearing_or_vanishing_while_bounded_reloads() {
         assert!(state.pending_reload);
     }
 }
+
+/// Production runs the stale check every 60 s: the interval the row below
+/// stands in for with a short one.
+#[test]
+fn production_runs_the_stale_check_every_minute() {
+    assert_eq!(
+        ReloadTuning::default().stale_check,
+        Some(Duration::from_secs(60))
+    );
+}
+
+/// An approval whose post-commit reload never happens (the request was
+/// cancelled, or the reload failed) leaves the lock committed and the catalogue
+/// not reloaded. This row shows that state is followed, with no further request
+/// and every file event silenced, by the served catalogue matching the lock: the
+/// stale check finds the lock-only change and reloads. It proves the detection
+/// mechanism on a directly committed approval, not a cancelled handler request;
+/// the interval here is 150 ms, production's is 60 s (the row above), the same loop.
+#[cfg(feature = "webui")]
+#[tokio::test(flavor = "current_thread")]
+async fn an_approval_with_no_reload_is_followed_by_the_stale_check() {
+    use super::super::lock_write::{Target, approve};
+    use super::super::verify_fixture_tests::{Fx, cap_yaml, served};
+    let (_guard, mut counts) = crate::test_log_capture::live_counts_at(&[(
+        tracing::Level::INFO,
+        "Capability stale check armed",
+    )]);
+    let fx = Fx::new(1);
+    let listed_text = cap_yaml("old", "listed");
+    let new_text = cap_yaml("fresh", "new");
+    fx.write(0, "a.yaml", &listed_text);
+    fx.write(0, "b.yaml", &new_text);
+    fx.lock(&[(0, "a.yaml", &listed_text, "old")]);
+    let backend = Arc::new(fx.backend());
+    backend.reload().await.unwrap();
+    assert!(
+        served(&backend, "fresh")
+            .is_some_and(|c| c.providers.integrity() == crate::capability::Integrity::Unpinned),
+        "served unapproved first"
+    );
+    let (_event_tx, event_rx) = tokio::sync::mpsc::channel(1);
+    let (_tx, shutdown_rx) = broadcast::channel(1);
+    let tuning = ReloadTuning {
+        // limit-under-test (fires-only): the row only needs the stale check to fire at all
+        stale_check: Some(Duration::from_millis(150)),
+        // limit-under-test (fires-only): the debounce only has to elapse before the reload
+        debounce: Duration::from_millis(50),
+        ..ReloadTuning::default()
+    };
+    CapabilityWatcher::spawn_reload_task_tuned(
+        Arc::clone(&backend),
+        event_rx,
+        shutdown_rx,
+        None,
+        tuning,
+    );
+    tokio::time::timeout(crate::test_wait::HANG_BOUND, counts.wait_for(|v| v[0] >= 1))
+        .await
+        .expect("the stale check arms within the hang bound")
+        .expect("the log counter is alive");
+    // The approval, committed with no reload after it.
+    let roots = vec![fx.root(0)];
+    let lock_digest = backend
+        .lock_in_force()
+        .map(|lock| lock.digest().to_owned())
+        .expect("a lock in force");
+    let digest = crate::hashing::sha256_hex(new_text.as_bytes());
+    let target = Target {
+        root: &roots[0],
+        relative: "b.yaml",
+        file_digest: &digest,
+        lock_digest: &lock_digest,
+    };
+    let written = approve(&fx.config, &roots, &target, &mut |_, _| true).expect("approved");
+    drop(written);
+    let verified = || {
+        served(&backend, "fresh")
+            .is_some_and(|c| c.providers.integrity() == crate::capability::Integrity::Verified)
+    };
+    // The wait is `eventually`'s HANG_BOUND, a generous upper bound: it fails
+    // only when the stale check never reloads, not when it is merely slow.
+    assert!(
+        eventually(verified).await,
+        "the stale check brought the catalogue to the lock"
+    );
+}
