@@ -114,6 +114,7 @@ fn started(path: &Path) -> bool {
 #[test]
 fn a_sidecar_released_inside_the_wait_lets_the_approval_through() {
     let fixture = Fixture::new();
+    STARTED.store(false, std::sync::atomic::Ordering::SeqCst);
     let dir = std::fs::canonicalize(fixture.cfg.path()).expect("dir");
     let held = ExclusiveFileLock::acquire(&dir.join(SIDECAR_NAME)).expect("the sidecar");
     let work = &fixture;
