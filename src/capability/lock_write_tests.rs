@@ -9,6 +9,10 @@ use super::*;
 /// holding that file and one new file `b.yaml` waiting to be approved.
 struct Fixture {
     cfg: tempfile::TempDir,
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "only the unix rows change the root's mode")
+    )]
     root: tempfile::TempDir,
     roots: Vec<String>,
     file_digest: String,
