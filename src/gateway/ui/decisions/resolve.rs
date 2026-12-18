@@ -384,15 +384,12 @@ fn answer_again(done: &Outcome, request: &ResolveRequest) -> Response {
             "already_recorded": true,
         }))
         .into_response(),
-        (OutcomeKind::Capability, ResolveAction::Accept) => Json(json!({
-            "ok": true,
-            "action": "accept",
-            "event_id": done.event_id,
-            "already_recorded": true,
-            "audit_recorded": done.status.map(|status| status.audit_recorded),
-            "reloaded": done.status.map(|status| status.reloaded),
-        }))
-        .into_response(),
+        (OutcomeKind::Capability, ResolveAction::Accept) => match done.status {
+            Some(status) => {
+                Json(super::accept::answer(&done.event_id, status, true)).into_response()
+            }
+            None => already_resolved(),
+        },
         _ => already_resolved(),
     }
 }

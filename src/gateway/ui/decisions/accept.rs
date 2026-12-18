@@ -211,16 +211,33 @@ async fn committed(
         lock = %written.lock_digest,
         "a capability was approved into the lock"
     );
-    let audit_recorded = written.recorded;
+    let status = ApprovalStatus {
+        audit_recorded: written.recorded,
+        reloaded,
+    };
     drop(written);
-    Json(json!({
+    Json(answer(&event_id, status, false)).into_response()
+}
+
+/// The answer to an accept, first or replayed: `audit_recorded` says whether
+/// the outcome event was appended (if not, `event_id` is the intent's) and
+/// `reloaded` whether the reload right after the lock commit worked.
+pub(super) fn answer(
+    event_id: &str,
+    status: ApprovalStatus,
+    already_recorded: bool,
+) -> serde_json::Value {
+    let mut body = json!({
         "ok": true,
         "action": "accept",
         "event_id": event_id,
-        "audit_recorded": audit_recorded,
-        "reloaded": reloaded,
-    }))
-    .into_response()
+        "audit_recorded": status.audit_recorded,
+        "reloaded": status.reloaded,
+    });
+    if already_recorded {
+        body["already_recorded"] = json!(true);
+    }
+    body
 }
 
 /// The answer for a refusal: always 409 where what the operator saw is no

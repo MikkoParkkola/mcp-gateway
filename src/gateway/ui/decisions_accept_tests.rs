@@ -374,6 +374,35 @@ fn the_audit_store_takes_an_approval_event() {
     store.append_audit(&event).expect("appended");
 }
 
+/// What the two status fields say, first and replayed: `reloaded` is false
+/// when the reload after the commit failed, and a retry says the same.
+#[test]
+fn the_answer_reports_the_audit_and_reload_status_and_a_retry_replays_it() {
+    use super::super::accept::answer;
+    use crate::decisions::ApprovalStatus;
+    for (audit_recorded, reloaded) in [(true, true), (true, false), (false, true), (false, false)] {
+        let status = ApprovalStatus {
+            audit_recorded,
+            reloaded,
+        };
+        let first = answer("op-committed", status, false);
+        assert_eq!(
+            first,
+            json!({
+                "ok": true,
+                "action": "accept",
+                "event_id": "op-committed",
+                "audit_recorded": audit_recorded,
+                "reloaded": reloaded,
+            })
+        );
+        let again = answer("op-committed", status, true);
+        assert_eq!(again["already_recorded"], json!(true));
+        assert_eq!(again["audit_recorded"], first["audit_recorded"]);
+        assert_eq!(again["reloaded"], first["reloaded"]);
+    }
+}
+
 /// A governance store that takes its first append and refuses every later one.
 struct OneAppend {
     inner: Arc<dyn crate::control_plane::ControlPlaneStore>,
