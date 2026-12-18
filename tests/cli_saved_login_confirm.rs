@@ -7,7 +7,8 @@
 //! Linux only. Rows marked (G) pass on today's code.
 //!
 //! Not here: answering at a real prompt (needs a terminal; see
-//! `cli_saved_login_prompt.rs`).
+//! `cli_saved_login_prompt.rs`). Each table collects every failing form, so
+//! the first red run shows all of them.
 #![cfg(all(target_os = "linux", feature = "webui"))]
 
 #[path = "common/saved_login_dest.rs"]
@@ -15,50 +16,54 @@ mod dest;
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
 
-use dest::{Gw, Home, bearer};
+use dest::{Gw, Home, bearer, reached};
 
-/// One change form: argv, the words the question must name (command, target),
-/// and whether `--yes` sends exactly one request (a preview or an import
-/// describes first).
-struct Change {
-    argv: Vec<String>,
-    names: &'static [&'static str],
-    one_request: bool,
+/// One change form: argv, what the question must name (command and target),
+/// the request path it sends, and whether `--yes` sends exactly one request
+/// (a preview or an import describes first).
+pub struct Change {
+    pub argv: Vec<String>,
+    pub names: Vec<String>,
+    pub path: &'static str,
+    pub one_request: bool,
 }
 
-fn changes(home: &Home) -> Vec<Change> {
-    let yaml = home.write("w.yaml", "name: w\n");
-    let c = |argv: &[&str], names: &'static [&'static str], one_request: bool| Change {
+/// The change forms; `target` is a recording gateway whose URL the preview and
+/// import forms carry, which the command itself must never contact.
+pub fn changes(home: &Home, target: &Gw) -> Vec<Change> {
+    let yaml = home.write("weather.yaml", "name: weather\n");
+    let spec = format!("{}/spec.yaml", target.base);
+    let url = format!("{}/", target.base);
+    let c = |argv: &[&str], names: &[&str], path: &'static str, one: bool| Change {
         argv: argv.iter().map(|s| (*s).to_owned()).collect(),
-        names,
-        one_request,
-    };
-    let with = |argv: &[&str]| {
-        let mut v: Vec<String> = argv.iter().map(|s| (*s).to_owned()).collect();
-        v.push(yaml.clone());
-        v
+        names: names.iter().map(|s| (*s).to_owned()).collect(),
+        path,
+        one_request: one,
     };
     vec![
         c(
             &["backends", "update", "tavily", "--enabled", "false"],
             &["update", "tavily"],
+            "/ui/api/backends/tavily",
             true,
         ),
         c(
             &["backends", "revive", "tavily"],
             &["revive", "tavily"],
+            "/ui/api/backends/tavily/revive",
             true,
         ),
         c(
-            &[
-                "backends",
-                "preview",
-                "tavily",
-                "--url",
-                "http://127.0.0.1:9/",
-            ],
-            &["preview", "tavily"],
+            &["backends", "preview", "tavily", "--url", &url],
+            &["preview", "tavily", &url],
+            "/ui/api/previews",
             false,
+        ),
+        c(
+            &["discovery", "list", "--source", "gateway"],
+            &["discovery", "list"],
+            "/ui/api/discovery",
+            true,
         ),
         c(
             &[
@@ -71,115 +76,142 @@ fn changes(home: &Home) -> Vec<Change> {
                 "r1",
             ],
             &["adopt", "find1"],
+            "/ui/api/discovery/adopt",
             true,
         ),
-        c(&["config", "reload"], &["reload"], true),
-        Change {
-            argv: with(&["cap", "remote", "create", "w", "--file"]),
-            names: &["create", "w"],
-            one_request: true,
-        },
-        Change {
-            argv: {
-                let mut v = with(&["cap", "remote", "update", "w", "--file"]);
-                v.extend(["--if-match".to_owned(), "r1".to_owned()]);
-                v
-            },
-            names: &["update", "w"],
-            one_request: true,
-        },
+        c(&["config", "reload"], &["reload"], "/ui/api/reload", true),
         c(
-            &["cap", "remote", "remove", "w", "--if-match", "r1"],
-            &["remove", "w"],
+            &["cap", "remote", "create", "weather", "--file", &yaml],
+            &["create", "weather"],
+            "/ui/api/capabilities",
             true,
         ),
         c(
-            &["cap", "import", "http://127.0.0.1:9/spec.yaml"],
-            &["import"],
+            &[
+                "cap",
+                "remote",
+                "update",
+                "weather",
+                "--file",
+                &yaml,
+                "--if-match",
+                "r1",
+            ],
+            &["update", "weather"],
+            "/ui/api/capabilities/weather",
+            true,
+        ),
+        c(
+            &["cap", "remote", "remove", "weather", "--if-match", "r1"],
+            &["remove", "weather"],
+            "/ui/api/capabilities/weather",
+            true,
+        ),
+        c(
+            &["cap", "import", &spec],
+            &["import", &spec],
+            "/ui/api/import/openapi",
             false,
         ),
         c(
-            &["cap", "import", "--preview", "http://127.0.0.1:9/spec.yaml"],
-            &["import"],
+            &["cap", "import", "--preview", &spec],
+            &["import", &spec],
+            "/ui/api/import/openapi",
             false,
         ),
-        Change {
-            argv: with(&["cap", "import", "--file"]),
-            names: &["import"],
-            one_request: false,
-        },
+        c(
+            &["cap", "import", "--file", &yaml],
+            &["import", &yaml],
+            "/ui/api/import/openapi",
+            false,
+        ),
     ]
+}
+
+fn words(change: &Change, extra: &[&str]) -> Vec<String> {
+    change
+        .argv
+        .iter()
+        .cloned()
+        .chain(extra.iter().map(|s| (*s).to_owned()))
+        .collect()
 }
 
 /// Rows 3, 5 and 12: every change form, no terminal, no `--yes`: exit 2, the
 /// question names the saved gateway, the command and its target, `--yes` is
-/// the way on, and no request was sent anywhere.
+/// the way on, and no request was sent anywhere, to the URL the form carries
+/// included.
 #[test]
 fn a_change_without_a_terminal_is_refused_before_any_request() {
-    let (saved, listener) = (Gw::ok(), Gw::ok());
+    let (saved, listener, target) = (Gw::ok(), Gw::ok(), Gw::ok());
     let home = Home::new(&listener);
     home.login(&saved);
-    for change in changes(&home) {
-        let args: Vec<&str> = change.argv.iter().map(String::as_str).collect();
+    let mut failed = Vec::new();
+    for change in changes(&home, &target) {
+        let argv = words(&change, &[]);
+        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
         let out = home.run(&args, &[]);
-        let argv = &change.argv;
-        assert_eq!(out.code, Some(2), "{argv:?}: usage exit; {}", out.stderr);
-        assert!(
-            out.stderr.contains(&saved.base),
-            "{argv:?}: names the gateway: {}",
-            out.stderr
-        );
-        assert!(
-            out.stderr.contains("--yes"),
-            "{argv:?}: says --yes: {}",
-            out.stderr
-        );
-        for word in change.names {
-            assert!(
-                out.stderr.contains(word),
-                "{argv:?}: names {word:?}: {}",
-                out.stderr
-            );
+        let mut why = Vec::new();
+        if out.code != Some(2) {
+            why.push(format!("exit {:?}, not 2", out.code));
         }
-        assert!(
-            saved.requests().is_empty(),
-            "{argv:?}: the saved gateway was asked"
-        );
-        assert!(
-            listener.requests().is_empty(),
-            "{argv:?}: the listener was asked"
-        );
+        for must in [saved.base.as_str(), "--yes"]
+            .into_iter()
+            .chain(change.names.iter().map(String::as_str))
+        {
+            if !out.stderr.contains(must) {
+                why.push(format!("stderr does not name {must:?}"));
+            }
+        }
+        for (who, gw) in [
+            ("saved", &saved),
+            ("listener", &listener),
+            ("target", &target),
+        ] {
+            if !gw.requests().is_empty() {
+                why.push(format!("the {who} gateway was asked"));
+            }
+        }
+        if !why.is_empty() {
+            failed.push(format!("{argv:?}: {why:?}; stderr: {}", out.stderr));
+        }
     }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
-/// Row 4: `--yes` answers the question, and the change goes once to the saved
-/// gateway with the saved key.
+/// Row 4: `--yes` answers the question, and the change goes to the saved
+/// gateway, at its own endpoint, with the saved key; the URL a form carries
+/// is never contacted by the command.
 #[test]
 fn yes_sends_the_change_to_the_saved_gateway() {
-    let (saved, listener) = (Gw::ok(), Gw::ok());
+    let (saved, listener, target) = (Gw::ok(), Gw::ok(), Gw::ok());
     let home = Home::new(&listener);
     home.login(&saved);
-    for change in changes(&home) {
+    let mut failed = Vec::new();
+    for change in changes(&home, &target) {
         saved.clear();
-        let mut argv = change.argv.clone();
-        argv.push("--yes".to_owned());
+        let argv = words(&change, &["--yes"]);
         let args: Vec<&str> = argv.iter().map(String::as_str).collect();
         let out = home.run(&args, &[]);
         let seen = saved.requests();
-        if change.one_request {
-            assert_eq!(seen.len(), 1, "{argv:?}: one request; {}", out.stderr);
-        } else {
-            assert!(!seen.is_empty(), "{argv:?}: a request; {}", out.stderr);
+        let mut why = Vec::new();
+        if change.one_request && seen.len() != 1 {
+            why.push(format!("{} requests, not 1", seen.len()));
         }
-        assert!(
-            seen.iter().all(|r| r.auth == bearer()),
-            "{argv:?}: the saved key"
-        );
-        assert!(
-            listener.requests().is_empty(),
-            "{argv:?}: the listener was asked"
-        );
+        if !reached(&seen, "", change.path) {
+            why.push(format!("no request to {}", change.path));
+        }
+        if seen.iter().any(|r| r.auth != bearer()) {
+            why.push("a request without the saved key".to_owned());
+        }
+        if !listener.requests().is_empty() || !target.requests().is_empty() {
+            why.push("the listener or the carried URL was asked".to_owned());
+        }
+        if !why.is_empty() {
+            failed.push(format!("{argv:?}: {why:?}; stderr: {}", out.stderr));
+        }
     }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 /// Row 15 (G): when the destination is the config listener (no saved login),

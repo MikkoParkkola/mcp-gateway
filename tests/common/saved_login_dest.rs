@@ -46,32 +46,39 @@ pub struct Gw {
 
 impl Gw {
     /// A gateway answering with `reply` for each request.
-    pub fn start(reply: impl Fn(&Seen) -> Reply + Send + 'static) -> Self {
+    pub fn start(reply: impl Fn(&Seen) -> Reply + Send + Sync + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let base = format!("http://{}", listener.local_addr().expect("addr"));
         let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
         let log = seen.clone();
+        let reply = Arc::new(reply);
         std::thread::spawn(move || {
             while let Ok((mut socket, _)) = listener.accept() {
-                let Some(request) = read_request(&mut socket) else {
-                    continue;
-                };
-                log.lock().expect("lock").push(request.clone());
-                let text = match reply(&request) {
-                    Reply::Json(body) => format!(
-                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                        body.len()
-                    ),
-                    Reply::Status(code, body) => format!(
-                        "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                        body.len()
-                    ),
-                    Reply::Redirect(to) => format!(
-                        "HTTP/1.1 307 Temporary Redirect\r\nlocation: {to}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
-                    ),
-                    Reply::Drop => continue,
-                };
-                let _ = socket.write_all(text.as_bytes());
+                let (log, reply) = (log.clone(), reply.clone());
+                // One thread per connection and a bounded read: a client that
+                // stops mid-request cannot stall the next one.
+                std::thread::spawn(move || {
+                    let _ = socket.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                    let Some(request) = read_request(&mut socket) else {
+                        return;
+                    };
+                    log.lock().expect("lock").push(request.clone());
+                    let text = match reply(&request) {
+                        Reply::Json(body) => format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                            body.len()
+                        ),
+                        Reply::Status(code, body) => format!(
+                            "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                            body.len()
+                        ),
+                        Reply::Redirect(to) => format!(
+                            "HTTP/1.1 307 Temporary Redirect\r\nlocation: {to}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                        ),
+                        Reply::Drop => return,
+                    };
+                    let _ = socket.write_all(text.as_bytes());
+                });
             }
         });
         Self { base, seen }
@@ -90,7 +97,7 @@ impl Gw {
         self.seen.lock().expect("lock").clear();
     }
 
-    /// `host:port` of the gateway.
+    /// The port of the gateway, as text.
     pub fn port(&self) -> &str {
         self.base.rsplit(':').next().expect("port")
     }
@@ -145,7 +152,20 @@ fn read_request(socket: &mut std::net::TcpStream) -> Option<Seen> {
 pub struct Out {
     pub code: Option<i32>,
     pub stdout: String,
+    /// Standard output as written, for byte-for-byte comparisons.
+    pub stdout_raw: Vec<u8>,
     pub stderr: String,
+}
+
+impl Out {
+    fn of(out: &std::process::Output) -> Self {
+        Self {
+            code: out.status.code(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stdout_raw: out.stdout.clone(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        }
+    }
 }
 
 /// A throwaway home with a config whose listener is `listener`.
@@ -181,8 +201,7 @@ impl Home {
     }
 
     pub fn command(&self, args: &[&str], env: &[(&str, &str)]) -> std::process::Command {
-        let mut command =
-            gateway_bin::command(self.dir.path(), gateway_bin::Inherit::Nothing);
+        let mut command = gateway_bin::command(self.dir.path(), gateway_bin::Inherit::Nothing);
         command
             .envs(gateway_bin::checked_env(env.iter().copied()))
             .env("MCP_GATEWAY_CONFIG_DIR", self.dir.path())
@@ -227,11 +246,7 @@ impl Home {
             .stdin(Stdio::null())
             .output()
             .expect("run mcp-gateway");
-        Out {
-            code: out.status.code(),
-            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-        }
+        Out::of(&out)
     }
 
     /// Run `args` with `env` and no terminal on standard input.
@@ -241,12 +256,27 @@ impl Home {
             .stdin(Stdio::null())
             .output()
             .expect("run mcp-gateway");
-        Out {
-            code: out.status.code(),
-            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-        }
+        Out::of(&out)
     }
+}
+
+/// Whether `seen` holds a request (of `method`, or of any when it is empty)
+/// whose path starts with `path`.
+pub fn reached(seen: &[Seen], method: &str, path: &str) -> bool {
+    seen.iter()
+        .any(|r| (method.is_empty() || r.method == method) && r.path.starts_with(path))
+}
+
+/// Whether one stderr line is a JSON object holding every one of `words`.
+pub fn json_diagnostic_names(stderr: &str, words: &[&str]) -> bool {
+    stderr
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(serde_json::Value::is_object)
+        .any(|value| {
+            let text = value.to_string();
+            words.iter().all(|word| text.contains(word))
+        })
 }
 
 /// The bearer a saved login sends.

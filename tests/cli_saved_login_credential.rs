@@ -15,7 +15,7 @@ mod gateway_bin;
 use dest::{Gw, Home, KEY, Reply, SIGNED_IN, bearer};
 
 /// Answer the login probe signed-in, and everything else with `other`.
-fn probe_then(other: impl Fn(&dest::Seen) -> Reply + Send + 'static) -> Gw {
+fn probe_then(other: impl Fn(&dest::Seen) -> Reply + Send + Sync + 'static) -> Gw {
     Gw::start(move |r| {
         if r.path.starts_with("/ui/api/registry") || r.path.starts_with("/ui/api/reload") {
             other(r)
@@ -60,44 +60,59 @@ fn a_blank_token_still_refuses_both_ways() {
             &[("MCP_GATEWAY_TOKEN", blank)],
         );
         for (how, out) in [("implicit", implicit), ("named", named)] {
-            assert_ne!(
+            assert_eq!(
                 out.code,
-                Some(0),
+                Some(2),
                 "{how} {blank:?}: refused: {}",
                 out.stderr
             );
         }
     }
-    let raw = home.run_raw_env(&["registry", "search"], "MCP_GATEWAY_TOKEN", b"k\xff");
-    assert_ne!(raw.code, Some(0), "non-Unicode token refused");
+    for args in [
+        vec!["registry", "search"],
+        vec!["registry", "search", "--gateway", &saved.base],
+    ] {
+        let raw = home.run_raw_env(&args, "MCP_GATEWAY_TOKEN", b"k\xff");
+        assert_ne!(raw.code, Some(0), "{args:?}: non-Unicode token refused");
+        assert!(
+            raw.stderr.contains("not valid Unicode"),
+            "{args:?}: the token diagnostic: {}",
+            raw.stderr
+        );
+    }
     assert!(
         saved.requests().is_empty() && listener.requests().is_empty(),
         "a request was sent"
     );
 }
 
-/// Row 18: a saved gateway that redirects is asked once, and the redirect
-/// target gets no request and no key.
+/// Row 18: a saved gateway that redirects, to another origin or to another
+/// path of its own, is asked once and the redirect is not followed.
 #[test]
 fn a_redirect_from_the_saved_gateway_is_not_followed() {
     let target = Gw::ok();
-    let to = format!("{}/ui/api/registry/search", target.base);
-    let saved = probe_then(move |_| Reply::Redirect(to.clone()));
-    let listener = Gw::ok();
-    let home = Home::new(&listener);
-    home.login(&saved);
-    let out = home.run(&["registry", "search", "x"], &[]);
-    assert_eq!(
-        saved.requests().len(),
-        1,
-        "the saved gateway received the request: {}",
-        out.stderr
-    );
-    assert!(
-        target.requests().is_empty(),
-        "the redirect target was asked"
-    );
-    assert!(listener.requests().is_empty(), "the listener was asked");
+    for to in [
+        format!("{}/ui/api/registry/search", target.base),
+        "/ui/api/registry/elsewhere".to_owned(),
+    ] {
+        let shown = to.clone();
+        let saved = probe_then(move |_| Reply::Redirect(to.clone()));
+        let listener = Gw::ok();
+        let home = Home::new(&listener);
+        home.login(&saved);
+        let out = home.run(&["registry", "search", "x"], &[]);
+        assert_eq!(
+            saved.requests().len(),
+            1,
+            "{shown}: the saved gateway received the request, once: {}",
+            out.stderr
+        );
+        assert!(
+            target.requests().is_empty(),
+            "{shown}: the redirect target was asked"
+        );
+        assert!(listener.requests().is_empty(), "the listener was asked");
+    }
 }
 
 /// A change whose answer is lost after the gateway received it: one request,
@@ -138,11 +153,12 @@ fn a_body_that_echoes_the_saved_key_is_masked() {
         (
             200,
             format!(r#"{{"entries":[],"total":0,"query":"{KEY}"}}"#),
+            "total",
         ),
-        (200, format!(r#"{{"{KEY}":1,"other":2}}"#)),
-        (400, format!(r#"{{"error":"bad key {KEY}"}}"#)),
+        (200, format!(r#"{{"{KEY}":1,"other":2}}"#), "other"),
+        (400, format!(r#"{{"error":"bad key {KEY}"}}"#), "bad key"),
     ];
-    for (status, body) in bodies {
+    for (status, body, shown) in bodies {
         let saved = probe_then(move |_| Reply::Status(status, body.clone()));
         let listener = Gw::ok();
         let home = Home::new(&listener);
@@ -152,6 +168,13 @@ fn a_body_that_echoes_the_saved_key_is_masked() {
             saved.requests().len(),
             1,
             "{status}: the saved gateway was asked"
+        );
+        // The rest of the answer is printed (masked), or the whole answer is
+        // refused with the unsafe-body error; it is never silently dropped.
+        let all = format!("{}{}", out.stdout, out.stderr);
+        assert!(
+            all.contains(shown) || (status == 200 && out.code != Some(0)),
+            "{status}: the answer is shown or refused: {all}"
         );
         assert!(
             !out.stdout.contains(KEY),
@@ -182,8 +205,13 @@ fn a_body_without_the_key_is_printed_unchanged() {
         "the explicit form works: {}",
         named.stderr
     );
+    assert!(
+        !named.stdout_raw.is_empty(),
+        "the answer is printed: {}",
+        named.stderr
+    );
     assert_eq!(
-        implicit.stdout, named.stdout,
+        implicit.stdout_raw, named.stdout_raw,
         "stdout is the gateway's answer, byte for byte"
     );
     assert_eq!(implicit.code, named.code);

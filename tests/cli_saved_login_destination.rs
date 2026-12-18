@@ -17,46 +17,56 @@ mod gateway_bin;
 
 use dest::{Gw, Home, Reply, bearer};
 
-/// The five typed reads, each with a file it may need.
-fn reads(home: &Home) -> Vec<Vec<String>> {
-    let yaml = home.write("w.yaml", "name: w\n");
+/// The five typed reads and the request each sends.
+fn reads(home: &Home) -> Vec<(Vec<String>, &'static str)> {
+    let yaml = home.write("weather.yaml", "name: weather\n");
     let words = |w: &[&str]| w.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     vec![
-        words(&["registry", "search", "x"]),
-        words(&["config", "show"]),
-        words(&["cap", "remote", "list"]),
-        words(&["cap", "remote", "show", "w"]),
-        {
-            let mut v = words(&["cap", "remote", "validate", "w", "--file"]);
-            v.push(yaml);
-            v
-        },
+        (
+            words(&["registry", "search", "x"]),
+            "/ui/api/registry/search",
+        ),
+        (words(&["config", "show"]), "/ui/api/config"),
+        (words(&["cap", "remote", "list"]), "/ui/api/capabilities"),
+        (
+            words(&["cap", "remote", "show", "weather"]),
+            "/ui/api/capabilities/weather",
+        ),
+        (
+            words(&["cap", "remote", "validate", "weather", "--file", &yaml]),
+            "/ui/api/capabilities/weather/validate",
+        ),
     ]
 }
 
-/// Row 1: a read follows the saved login, with no prompt and no terminal.
+/// Row 1: a read follows the saved login, with no prompt and no terminal,
+/// and reaches its own endpoint with the saved key.
 #[test]
 fn a_read_goes_to_the_saved_logins_gateway() {
     let (saved, listener) = (Gw::ok(), Gw::ok());
     let home = Home::new(&listener);
     home.login(&saved);
-    for argv in reads(&home) {
+    let mut failed = Vec::new();
+    for (argv, path) in reads(&home) {
         saved.clear();
         let args: Vec<&str> = argv.iter().map(String::as_str).collect();
         let out = home.run(&args, &[]);
         let seen = saved.requests();
-        assert_eq!(
-            seen.len(),
-            1,
-            "{argv:?}: one request to the saved gateway; {}",
-            out.stderr
-        );
-        assert_eq!(seen[0].auth, bearer(), "{argv:?}: the saved key");
-        assert!(
-            listener.requests().is_empty(),
-            "{argv:?}: the config listener was asked"
-        );
+        let mut why = Vec::new();
+        if seen.len() != 1 || !dest::reached(&seen, "", path) {
+            why.push(format!("{} requests, wanted one to {path}", seen.len()));
+        }
+        if seen.iter().any(|r| r.auth != bearer()) {
+            why.push("not the saved key".to_owned());
+        }
+        if !listener.requests().is_empty() {
+            why.push("the config listener was asked".to_owned());
+        }
+        if !why.is_empty() {
+            failed.push(format!("{argv:?}: {why:?}; stderr: {}", out.stderr));
+        }
     }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 /// Row 2 (G): with no saved login the config listener is the destination, and
@@ -93,6 +103,13 @@ fn a_named_gateway_never_gets_a_login_saved_for_another_origin() {
         let by_env = home.run(&["registry", "search"], &[("MCP_GATEWAY_URL", &target)]);
         for (how, out) in [("flag", by_flag), ("env", by_env)] {
             assert_ne!(out.code, Some(0), "{how} {target}: refused");
+            // The refusal is the origin check, made before any connection:
+            // an unreachable https mock would otherwise also exit non-zero.
+            assert!(
+                out.stderr.contains("The saved login is for"),
+                "{how} {target}: the origin refusal: {}",
+                out.stderr
+            );
             assert!(
                 !out.stderr.contains(dest::KEY),
                 "{how} {target}: key printed"
@@ -126,16 +143,48 @@ fn the_flag_beats_the_environment_and_the_saved_login() {
     }
 }
 
+/// Precedence: with no flag, `MCP_GATEWAY_URL` beats the saved login; only
+/// the environment's gateway sees a request, and it gets the environment token.
+#[test]
+fn the_environment_beats_the_saved_login() {
+    let (saved, listener, from_env) = (Gw::ok(), Gw::ok(), Gw::ok());
+    let home = Home::new(&listener);
+    home.login(&saved);
+    home.run(
+        &["registry", "search"],
+        &[
+            ("MCP_GATEWAY_URL", &from_env.base),
+            ("MCP_GATEWAY_TOKEN", "env-token-5"),
+        ],
+    );
+    let seen = from_env.requests();
+    assert_eq!(seen.len(), 1, "the environment's gateway");
+    assert_eq!(seen[0].auth, "Bearer env-token-5");
+    assert!(
+        saved.requests().is_empty() && listener.requests().is_empty(),
+        "another gateway was asked"
+    );
+}
+
 /// Row 8: a saved profile that is present but unreadable sends nothing, to
-/// the config listener included.
+/// the config listener included, even when an environment token could
+/// authenticate there; the refusal is about the saved login.
 #[test]
 fn an_unreadable_profile_sends_nothing() {
     let (saved, listener) = (Gw::ok(), Gw::ok());
     let home = Home::new(&listener);
     home.login(&saved);
     home.corrupt_profile();
-    let out = home.run(&["registry", "search", "x"], &[]);
+    let out = home.run(
+        &["registry", "search", "x"],
+        &[("MCP_GATEWAY_TOKEN", "env-token-6")],
+    );
     assert_ne!(out.code, Some(0), "refused: {}", out.stderr);
+    assert!(
+        out.stderr.contains("saved login"),
+        "names the saved login: {}",
+        out.stderr
+    );
     assert!(
         saved.requests().is_empty() && listener.requests().is_empty(),
         "a request was sent"
@@ -146,9 +195,12 @@ fn an_unreadable_profile_sends_nothing() {
 /// its own error; nothing goes to the config listener.
 #[test]
 fn a_saved_gateway_that_fails_is_not_replaced_by_the_listener() {
-    for reply in [
-        (|| Reply::Json(r#"{"error":"unauthorized"}"#.to_owned())) as fn() -> Reply,
-        || Reply::Drop,
+    for (reply, want_code) in [
+        (
+            (|| Reply::Status(401, r#"{"error":"unauthorized"}"#.to_owned())) as fn() -> Reply,
+            Some(3),
+        ),
+        ((|| Reply::Drop) as fn() -> Reply, None),
     ] {
         let saved = Gw::start(move |r| {
             if r.path.starts_with("/ui/api/registry") {
@@ -168,6 +220,9 @@ fn a_saved_gateway_that_fails_is_not_replaced_by_the_listener() {
             out.stderr
         );
         assert_ne!(out.code, Some(0), "the failure is reported");
+        if want_code.is_some() {
+            assert_eq!(out.code, want_code, "a rejected key is the auth exit");
+        }
         assert!(listener.requests().is_empty(), "the listener was asked");
     }
 }

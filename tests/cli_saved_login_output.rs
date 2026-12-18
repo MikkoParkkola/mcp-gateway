@@ -58,38 +58,72 @@ fn the_destination_is_named_on_stderr_and_stdout_is_unchanged() {
             serde_json::from_str(line).unwrap_or_else(|e| panic!("{line:?}: not JSON: {e}"));
         assert!(value.is_object(), "{line:?}: not an object");
     }
+    assert!(
+        dest::json_diagnostic_names(&json.stderr, &["saved login", &saved.base]),
+        "the JSON diagnostic names source and gateway: {}",
+        json.stderr
+    );
 
     let named = home.run(&["registry", "search", "x", "--gateway", &saved.base], &[]);
     assert_eq!(
-        implicit.stdout, named.stdout,
+        named.code,
+        Some(0),
+        "the named form works: {}",
+        named.stderr
+    );
+    assert_eq!(implicit.code, Some(0), "the implicit form works");
+    assert!(!named.stdout_raw.is_empty(), "an answer is printed");
+    assert_eq!(
+        implicit.stdout_raw, named.stdout_raw,
         "stdout is unchanged byte for byte"
     );
-    assert_eq!(implicit.code, named.code, "the exit is unchanged");
+    let named_json = home.run(
+        &[
+            "registry",
+            "search",
+            "x",
+            "--json",
+            "--gateway",
+            &saved.base,
+        ],
+        &[],
+    );
+    assert_eq!(
+        json.stdout_raw, named_json.stdout_raw,
+        "--json stdout is unchanged byte for byte"
+    );
 }
 
 /// Row 10 (source words): a named gateway says `flag`, an exported one says
-/// `environment`.
+/// `environment`, each with the gateway, in text and under `--json`.
 #[test]
 fn a_named_gateway_names_its_source() {
     let saved = registry_gateway();
     let listener = Gw::ok();
     let home = Home::new(&listener);
     home.login(&saved);
-    let by_flag = home.run(&["registry", "search", "x", "--gateway", &saved.base], &[]);
-    assert!(
-        by_flag.stderr.contains("flag"),
-        "flag named: {}",
-        by_flag.stderr
-    );
-    let by_env = home.run(
-        &["registry", "search", "x"],
-        &[("MCP_GATEWAY_URL", &saved.base)],
-    );
-    assert!(
-        by_env.stderr.contains("environment"),
-        "environment named: {}",
-        by_env.stderr
-    );
+    for json in [false, true] {
+        let mut by_flag = vec!["registry", "search", "x", "--gateway", &saved.base];
+        let mut by_env = vec!["registry", "search", "x"];
+        if json {
+            by_flag.push("--json");
+            by_env.push("--json");
+        }
+        let flag = home.run(&by_flag, &[]);
+        let env = home.run(&by_env, &[("MCP_GATEWAY_URL", &saved.base)]);
+        for (word, out) in [("flag", flag), ("environment", env)] {
+            let named = if json {
+                dest::json_diagnostic_names(&out.stderr, &[word, &saved.base])
+            } else {
+                out.stderr.contains(word) && out.stderr.contains(&saved.base)
+            };
+            assert!(
+                named,
+                "{word} (json {json}) names source and gateway: {}",
+                out.stderr
+            );
+        }
+    }
 }
 
 /// Row 11 (G): `remove`, `get` and `list --available` are not typed remote
@@ -101,8 +135,10 @@ fn commands_outside_the_typed_set_never_follow_the_login() {
     let home = Home::new(&listener);
     home.login(&saved);
     for argv in [
+        vec!["list"],
         vec!["list", "--available"],
         vec!["get", "tavily"],
+        vec!["add", "tavily"],
         vec!["remove", "ghost", "--yes"],
     ] {
         home.run(&argv, &[]);
