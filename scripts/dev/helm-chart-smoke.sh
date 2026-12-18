@@ -33,6 +33,33 @@ if "$HELM" template t "$CHART" --set image.bogus=x >/dev/null 2>&1; then
   echo "FAIL: schema accepted an unknown property" >&2; exit 1
 fi
 
+echo "== capabilities lock: omitted when unset, rendered exactly when set, string only =="
+# Captured, then matched with a here-string (see the note below on pipefail).
+lock_default="$("$HELM" template t "$CHART")"
+if grep -q 'capabilities.lock' <<<"$lock_default"; then
+  echo "FAIL: the default render carries a capabilities.lock key" >&2; exit 1
+fi
+# The content is chosen to break a block scalar: it starts with an indented
+# brace, a later line is indented less than the first, and it ends in a blank
+# line. The ConfigMap must hold it as one double-quoted string, the whole key
+# on a single line; any other form (a block scalar) changes the content's
+# indentation or ending, or does not render. Standard library only.
+lock_file="$(mktemp)"
+printf '    {\n  "entries": []\n}\n\n' > "$lock_file"
+lock_set="$("$HELM" template t "$CHART" --set-file capabilitiesLock="$lock_file")"
+LOCK_FILE="$lock_file" python3 -c '
+import json, os, sys
+want = "  capabilities.lock: " + json.dumps(open(os.environ["LOCK_FILE"], encoding="utf-8").read())
+if want not in sys.stdin.read().split("\n"):
+    sys.exit("FAIL: the render has no line %r" % want)
+' <<<"$lock_set" || { rm -f "$lock_file"; exit 1; }
+rm -f "$lock_file"
+# The schema's own refusal, not any error: a non-string value names the field
+# and the type it wanted.
+lock_err="$("$HELM" template t "$CHART" --set capabilitiesLock.nested=1 2>&1 >/dev/null || true)"
+grep -qF "at '/capabilitiesLock': got object, want string" <<<"$lock_err" \
+  || { echo "FAIL: a non-string capabilitiesLock was not refused by the schema (got: $lock_err)" >&2; exit 1; }
+
 echo "== digest takes precedence over tag =="
 # Every check below captures the render and matches it with a here-string, never
 # `render | grep -q`: under pipefail grep -q's early exit on a match gives the
