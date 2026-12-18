@@ -8,7 +8,7 @@ stateless path, identity, all 17 MIK-7272 criteria (RESULT/ERROR/ORDER, then SUB
 the MIK-7246 destructive-confirmation gate, and the MIK-7217 discovery/era group. Every requirement ID
 in `RELEASE-4.0.0-requirements.md` now has a row, functional and non-functional alike.
 
-Coverage: 156 criteria, 200 rows, 197 met or non-blocking, 3 blocking.
+Coverage: 156 criteria, 200 rows, 199 met or non-blocking, 1 blocking.
 
 That line is the only place in this file that states totals, and it is not maintained by hand.
 `scripts/release/count-release-criteria.py --check` recounts the blocking column of every table
@@ -607,17 +607,19 @@ accepts the proposal at HTTP 200 and downgrades in the result. NEG.3 alone does 
 nothing rejects. Neither is sufficient, because a backend that rejects at 400 and a backend that
 downgrades in the result are different servers.
 
-## CLIAUTH — signed-in CLI for live administration, 4 of 7
+## CLIAUTH — signed-in CLI for live administration, 6 of 7
 
-The `api` command, the environment token and the stable route list land first; login, logout,
-`auth status` and the keychain profile follow, so their rows stay blocking until then.
+Every criterion is built: `api`, the environment token, the stable route list, pasted-key login,
+logout, `auth status` and the saved login. One row stays blocking (CLIAUTH.3): `auth status` does
+not name `login` for a rejected saved key. Browser and device-code login and the revoke on
+logout moved to v4.0.1.
 
 | ID | criterion | status | evidence | blocking |
 |---|---|---|---|---|
-| MIK-9367.CLIAUTH.1 | narrowed by operator decision C2 (2026-11-23); the ticket AC with this id is the criterion | ABSENT | not built yet; it follows the `api` command | yes |
+| MIK-9367.CLIAUTH.1 | narrowed by operator decision C2 (2026-11-23) to pasted-key login: `login` stores a key the user pastes, accepted by one live probe, only in the OS keychain (file fallback per ADR-028); browser and device-code login moved to v4.0.1 | MET | `src/commands/login.rs:170-206` (`save`) probes the pasted key once against the gateway origin and returns before any store call on a rejection (exit 3) or an unchecked answer (exit 8); only an accepted key reaches `select_backend` and `login`, which write the one profile. Store choice is the shared `resolve_backend` (`src/cli/credential/select_tests.rs:19-103`): a keychain that answers is taken, `auto` falls back to files only when none answers, and a profile pinned to or configured for the keychain refuses rather than downgrade. Rows in `src/commands/login_probe_tests.rs`: `an_accepted_key_is_probed_once_and_stored` (one probe with that key, one stored key, output names the masked key), `the_key_is_stored_and_probed_byte_for_byte`, `a_rejected_key_stores_nothing` (401 and 403, also over a saved login), `an_unchecked_probe_stores_nothing_and_exits_8`, `the_key_is_in_no_output`. Limit: the login rows run on a files root, so the keychain choice is proven by the selection rows and not by a login that lands in a keychain | no |
 | MIK-9367.CLIAUTH.2 | moved to v4.0.1 by operator decision C2 (2026-11-23) | N/A | nothing left in this release | no |
-| MIK-9367.CLIAUTH.3 | narrowed by operator decision C2 (2026-11-23); the ticket AC with this id is the criterion | ABSENT | not built yet; the exit for a refused credential (3) is already pinned by the `api` rows | yes |
+| MIK-9367.CLIAUTH.3 | narrowed by operator decision C2 (2026-11-23): in 4.0.0 `logout` is local and says the key still exists on the gateway (revoke on logout moved to v4.0.1); a revoked or expired key makes every command fail with a message naming `login` | PARTIAL | Logout half met: `src/commands/logout.rs:15-36` removes the stored profile, sends no request, and prints `KEY_STILL_ON_GATEWAY` (`logout_sends_no_request`, `logout_names_what_it_did` in `src/commands/logout_tests.rs`). Rejected-key half met for `api`, `api` streaming and `dashboard-link`: `token_remedy` (`src/commands/cli_exit.rs:537-547`) names `mcp-gateway login --gateway '<origin>'` when the refused key was the saved one, and the variable when it was `MCP_GATEWAY_TOKEN` (rows `a_rejected_saved_key_names_login`, `a_set_token_over_a_saved_login_still_names_the_variable`, `dashboard_link_names_login_for_a_rejected_saved_key` in `src/commands/saved_login_rejected_tests.rs`; `a_rejected_saved_key_on_the_stream_names_login` in `src/commands/api_stream_saved_login_tests.rs`); exit 3. These are compiled under the default `webui` feature, which the shipped build enables. Missing clause: `auth status` with a rejected saved key prints `verdict: rejected (the gateway refused this key)` and exits 3 (`src/commands/auth_status.rs`, no remedy line, no test) without naming `login`, so "every command" does not hold | yes |
 | MIK-9367.CLIAUTH.4 | `api METHOD PATH` reaches any allowed `/ui/api/` route, takes JSON data, prints the JSON answer, exits non-zero on errors | MET | `src/commands/api.rs`; rows in `tests/cli_api.rs` and `src/commands/api_tests*.rs` pin the path check, the target check, every exit code and token absence on both streams | no |
-| MIK-9367.CLIAUTH.5 | a non-blank `MCP_GATEWAY_TOKEN` takes precedence over the stored credential, and `auth status` names the source | PARTIAL | the variable is the `api` command's only credential and a blank one is refused (exit 2); the stored credential and `auth status` are not built yet | yes |
+| MIK-9367.CLIAUTH.5 | a non-blank `MCP_GATEWAY_TOKEN` takes precedence over the stored credential, and `auth status` names the source | MET | `resolve_token` (`src/commands/cli_exit.rs:496-522`) takes a set token first and consults the saved login only when the variable is missing; a blank one is refused (exit 2) and never falls through to the saved login. `auth status` (`src/commands/auth_status.rs:289-344`) prints the source as `credential: MCP_GATEWAY_TOKEN` or `credential: saved login (default)` (`"source": "env"` or `"saved_login"` in `--json`) with the key masked to its last four characters. Rows: `the_token_overrides_a_saved_login` (`src/commands/remote_auth_status_more_tests.rs:93`, a saved login for the same gateway exists and only the token's bearer reaches it), `the_document_names_the_source_and_masks_the_key` (`src/commands/remote_auth_status_tests.rs:383`, both sources, text and JSON, plus the `docs/CLI.md` key list), `an_echoing_gateway_never_gets_the_key_printed` | no |
 | MIK-9367.CLIAUTH.6 | superseded by MIK-9367.CLIAUTH.7 | N/A | the gateway serves no OpenAPI document of its own | no |
 | MIK-9367.CLIAUTH.7 | a committed list of stable `/ui/api/` route methods and templates, with tests that fail on a removed, renamed or unregistered route | MET | `docs/api/stable-ui-routes.md`; `src/gateway/stable_ui_routes_tests.rs` checks every listed route against the router, and the list ships in the crate | no |
