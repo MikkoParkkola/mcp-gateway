@@ -67,12 +67,12 @@ fn bucket(sent: &[Sent]) -> Bucket {
     if sent.is_empty() {
         return Bucket::NothingSent;
     }
-    // A skip explains a kill with no SIGTERM only if the reaper ran late enough
-    // to be allowed it (the production threshold, the one value both sides read)
-    // and the skip came before the kill: a stall happened for that backend.
-    let skipped = sent.iter().position(
-        |s| matches!(s, Sent::SkipLate { late } if *late >= signal_log::skip_threshold()),
-    );
+    // A skip explains a kill with no SIGTERM only if the reaper ran later than the
+    // production threshold allows (strictly, as the signal log's own judge reads
+    // it) and the skip came before the kill: a stall happened for that backend.
+    let skipped = sent
+        .iter()
+        .position(|s| matches!(s, Sent::SkipLate { late } if *late > signal_log::skip_threshold()));
     match (term, kill) {
         (Some(t), Some(k)) if t < k => Bucket::GotTerm,
         (Some(_), None) => Bucket::GotTerm,
@@ -187,8 +187,8 @@ fn judge_run(
     );
     // No share of SIGTERMs is demanded: one stall of the shared reaper can skip
     // every backend's SIGTERM, each with a skip that is late enough and before its
-    // kill (SkippedLate). Without such a skip a backend is GotTerm or fails above,
-    // so a stop that sends no SIGTERM, or skips without the lateness, still fails.
+    // kill (SkippedLate). A zero-SIGTERM run therefore passes only when every
+    // backend has such a skip; otherwise a backend is GotTerm or fails above.
     let (leaders, in_groups) = still;
     assert!(
         leaders.is_empty() && in_groups == 0,
@@ -407,32 +407,37 @@ async fn step2_n200_loaded_host() {
 }
 
 /// The rule behind the CI form, on records alone (no processes): a stall is a
-/// skip at least as late as the production threshold, before the kill.
+/// skip later than the production threshold, before the kill.
 fn counts_of(pairs: &[(Bucket, usize)]) -> std::collections::BTreeMap<Bucket, usize> {
     pairs.iter().copied().collect()
 }
 
+fn skipped_by(late: Duration) -> Sent {
+    Sent::SkipLate { late }
+}
+
 #[test]
 fn a_stall_that_skips_every_sigterm_late_enough_fails_nothing() {
-    let late = Sent::SkipLate {
-        late: signal_log::skip_threshold(),
-    };
-    assert_eq!(bucket(&[late, Sent::Kill]), Bucket::SkippedLate);
+    let stalled = skipped_by(signal_log::skip_threshold() * 2);
+    assert_eq!(bucket(&[stalled, Sent::Kill]), Bucket::SkippedLate);
     let all_skipped = counts_of(&[(Bucket::SkippedLate, 10)]);
     judge_run(Judge::Ci, 10, &all_skipped, &[], (&[], 0), None);
 }
 
 #[test]
 fn without_a_stall_a_kill_with_no_sigterm_is_not_excused() {
-    let early = Sent::SkipLate {
-        late: signal_log::skip_threshold() / 2,
-    };
-    let late = Sent::SkipLate {
-        late: signal_log::skip_threshold(),
-    };
+    let threshold = signal_log::skip_threshold();
     assert_eq!(bucket(&[Sent::Kill]), Bucket::KilledWithoutTerm);
-    assert_eq!(bucket(&[early, Sent::Kill]), Bucket::KilledWithoutTerm);
-    assert_eq!(bucket(&[Sent::Kill, late]), Bucket::KilledWithoutTerm);
+    // Under the threshold, and exactly at it (the signal log's judge refuses both).
+    for late in [threshold / 2, threshold] {
+        assert_eq!(
+            bucket(&[skipped_by(late), Sent::Kill]),
+            Bucket::KilledWithoutTerm
+        );
+    }
+    // A late skip that comes after the kill explains nothing.
+    let stalled = skipped_by(threshold * 2);
+    assert_eq!(bucket(&[Sent::Kill, stalled]), Bucket::KilledWithoutTerm);
 }
 
 #[test]
