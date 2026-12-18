@@ -17,7 +17,9 @@ use crate::control_plane::{
     CapabilityApprovalRecord, ControlPlaneAction, ControlPlaneActor, ControlPlaneAuditEvent,
     ControlPlaneRollbackPlan, ControlPlaneStore, LockEntryRecord,
 };
-use crate::decisions::{CapabilityFinding, FindingKind, Outcome, OutcomeKind, Shared};
+use crate::decisions::{
+    ApprovalStatus, CapabilityFinding, FindingKind, Outcome, OutcomeKind, Shared,
+};
 use crate::gateway::router::AppState;
 
 /// What the accept knows of the item it acts on.
@@ -94,13 +96,19 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
 /// An id shared by an approval's intent and outcome events: unique per
 /// attempt, whatever the clock says, by a process counter.
 fn operation_id(item_id: &str, scope_digest: &str) -> String {
+    use rand::RngExt as _;
     static ATTEMPTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let attempt = ATTEMPTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a per-attempt nonce so two operation ids differ across restarts too"
+    )]
+    let nonce: u64 = rand::rng().random();
     let now = crate::clock::utc_now()
         .map(|at| at.to_rfc3339())
         .unwrap_or_default();
     let digest = crate::hashing::sha256_hex(
-        format!("{item_id}\0{scope_digest}\0{now}\0{attempt}").as_bytes(),
+        format!("{item_id}\0{scope_digest}\0{now}\0{attempt}\0{nonce}").as_bytes(),
     );
     format!("cap-{}", &digest[..24])
 }
@@ -192,6 +200,10 @@ async fn committed(
             kind: OutcomeKind::Capability,
             event_id: event_id.clone(),
             scope_digest: job.request.scope_digest.clone(),
+            status: Some(ApprovalStatus {
+                audit_recorded: written.recorded,
+                reloaded,
+            }),
         },
     );
     tracing::info!(

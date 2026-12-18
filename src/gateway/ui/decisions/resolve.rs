@@ -389,6 +389,8 @@ fn answer_again(done: &Outcome, request: &ResolveRequest) -> Response {
             "action": "accept",
             "event_id": done.event_id,
             "already_recorded": true,
+            "audit_recorded": done.status.map(|status| status.audit_recorded),
+            "reloaded": done.status.map(|status| status.reloaded),
         }))
         .into_response(),
         _ => already_resolved(),
@@ -463,6 +465,7 @@ fn deny(
             kind: OutcomeKind::Access,
             event_id: event_id.clone(),
             scope_digest: request.scope_digest.clone(),
+            status: None,
         },
     );
     Json(json!({"ok": true, "action": "deny", "event_id": event_id})).into_response()

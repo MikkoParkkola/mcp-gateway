@@ -324,10 +324,26 @@ async fn the_answer_says_what_was_recorded_and_a_retry_with_grant_terms_is_refus
     );
     let mut retry = accept(&items[0]);
     retry["ttl_seconds"] = json!(60);
-    let (status, reply) = bench.resolve_as(APPROVER, id, &retry).await;
+    let mut forever = accept(&items[0]);
+    forever["permanent"] = json!(true);
+    for bad in [retry, forever] {
+        let (status, reply) = bench.resolve_as(APPROVER, id, &bad).await;
+        assert_eq!(
+            (status, reply["error"].clone()),
+            (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_body")),
+            "{reply}"
+        );
+    }
+    // A plain retry replays what the first answer said.
+    let (status, reply) = bench.resolve_as(APPROVER, id, &accept(&items[0])).await;
     assert_eq!(
-        (status, reply["error"].clone()),
-        (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_body")),
+        (
+            status,
+            reply["already_recorded"].clone(),
+            reply["audit_recorded"].clone(),
+            reply["reloaded"].clone()
+        ),
+        (StatusCode::OK, json!(true), json!(true), json!(true)),
         "{reply}"
     );
 }

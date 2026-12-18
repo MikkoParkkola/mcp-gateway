@@ -224,11 +224,23 @@ async fn a_data_swap_reloads() {
     drop(tx);
 }
 
+/// Production runs the stale check every 60 s: the interval the row below
+/// stands in for with a short one.
+#[test]
+fn production_runs_the_stale_check_every_minute() {
+    assert_eq!(
+        ReloadTuning::default().stale_check,
+        Some(Duration::from_secs(60))
+    );
+}
+
 /// An approval whose post-commit reload never happens (the request was
-/// cancelled, or the reload failed) is still followed, with no further request
+/// cancelled, or the reload failed) leaves the lock committed and the catalogue
+/// not reloaded. This row shows that state is followed, with no further request
 /// and every file event silenced, by the served catalogue matching the lock: the
-/// stale check finds the lock-only change and reloads. The interval here is
-/// 150 ms; production's is 60 s, the same loop.
+/// stale check finds the lock-only change and reloads. It proves the detection
+/// mechanism on a directly committed approval, not a cancelled handler request;
+/// the interval here is 150 ms, production's is 60 s (the row above), the same loop.
 #[cfg(feature = "webui")]
 #[tokio::test(flavor = "current_thread")]
 async fn an_approval_with_no_reload_is_followed_by_the_stale_check() {
@@ -247,7 +259,8 @@ async fn an_approval_with_no_reload_is_followed_by_the_stale_check() {
     let backend = Arc::new(fx.backend());
     backend.reload().await.unwrap();
     assert!(
-        served(&backend, "fresh").is_some(),
+        served(&backend, "fresh")
+            .is_some_and(|c| c.providers.integrity() == crate::capability::Integrity::Unpinned),
         "served unapproved first"
     );
     let (_event_tx, event_rx) = tokio::sync::mpsc::channel(1);
@@ -289,6 +302,8 @@ async fn an_approval_with_no_reload_is_followed_by_the_stale_check() {
         served(&backend, "fresh")
             .is_some_and(|c| c.providers.integrity() == crate::capability::Integrity::Verified)
     };
+    // The wait is `eventually`'s HANG_BOUND, a generous upper bound: it fails
+    // only when the stale check never reloads, not when it is merely slow.
     assert!(
         eventually(verified).await,
         "the stale check brought the catalogue to the lock"

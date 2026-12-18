@@ -645,6 +645,18 @@ pub(crate) struct Outcome {
     pub(crate) event_id: String,
     /// The scope digest it was resolved at.
     pub(crate) scope_digest: String,
+    /// For a capability approval, what its answer said about the committed
+    /// audit event and the reload, so a retry replays the same facts.
+    pub(crate) status: Option<ApprovalStatus>,
+}
+
+/// What an approval's answer reported beyond the lock commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ApprovalStatus {
+    /// Whether the committed audit event was appended.
+    pub(crate) audit_recorded: bool,
+    /// Whether the reload after the commit worked.
+    pub(crate) reloaded: bool,
 }
 
 /// The kind of decision a recorded [`Outcome`] resolved.

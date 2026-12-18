@@ -183,15 +183,17 @@ pub(crate) fn approve(
     if !roots.iter().any(|root| root == target.root) {
         return Err(Refusal::NotConfigured);
     }
-    // One real directory for the sidecar, the lock and the write: a config
-    // path that is re-pointed meanwhile cannot split them.
+    // One real directory for the sidecar, the lock, the config file the lock is
+    // judged against and the write: a config path that is re-pointed meanwhile
+    // cannot split them.
     let dir = std::fs::canonicalize(lock_dir(config)).map_err(|_| Refusal::NotWritable)?;
+    let here = dir.join(config.file_name().ok_or(Refusal::NotWritable)?);
     let lock_path = dir.join(LOCK_NAME);
-    if !manageable(config, &lock_path) {
+    if !manageable(&here, &lock_path) {
         return Err(Refusal::NotWritable);
     }
     let sidecar = take_sidecar(&dir)?;
-    let lock = current_lock(config, roots, target.lock_digest)?;
+    let lock = current_lock(&here, roots, target.lock_digest)?;
     let entry = read_approved(target)?;
     if lock.get(target.root, target.relative).is_some() {
         return Err(Refusal::Changed);
@@ -214,11 +216,11 @@ pub(crate) fn approve(
     if !record(&plan, &Stage::Intent) {
         return Err(Refusal::Audit);
     }
-    let changed = std::cell::Cell::new(false);
+    let seen = std::cell::Cell::new(None);
     let still_shown = || {
-        let seen = recheck(config, roots, &lock_path, target.lock_digest);
-        changed.set(seen.is_err());
-        seen
+        let result = recheck(&here, roots, &lock_path, target.lock_digest);
+        seen.set(result.as_ref().err().copied());
+        result.map_err(|_| std::io::Error::other("target-changed"))
     };
     let written = crate::config_persistence::write_atomic_checked(
         &lock_path,
@@ -230,11 +232,12 @@ pub(crate) fn approve(
     if let Err(error) = written {
         let _ = record(&plan, &Stage::Failed);
         // The last look under the sidecar found the lock no longer the one
-        // shown: a conflict, not a failed write.
-        return Err(if changed.get() {
-            Refusal::Changed
-        } else {
-            Refusal::Io(error)
+        // shown, or no longer one the gateway manages: a refusal, not a
+        // failed write.
+        return Err(match seen.get() {
+            Some(Moved::Lock) => Refusal::Changed,
+            Some(Moved::Unmanageable) => Refusal::NotWritable,
+            None => Refusal::Io(error),
         });
     }
     let lock_digest = next.digest().to_owned();
@@ -249,12 +252,23 @@ pub(crate) fn approve(
     })
 }
 
+/// What the last look before the rename found had moved.
+#[derive(Clone, Copy)]
+enum Moved {
+    /// The lock is not the one shown.
+    Lock,
+    /// The lock is no longer one the gateway manages.
+    Unmanageable,
+}
+
 /// The last look before the rename, under the sidecar: the lock is still the
-/// one shown and the identities are still known.
-fn recheck(config: &Path, roots: &[String], lock_path: &Path, shown: &str) -> std::io::Result<()> {
-    let same = matches!(observe(config, roots), Observed::Present(lock) if lock.digest() == shown);
-    if same && manageable(config, lock_path) {
-        return Ok(());
+/// one shown, and still one the gateway manages.
+fn recheck(config: &Path, roots: &[String], lock_path: &Path, shown: &str) -> Result<(), Moved> {
+    if !matches!(observe(config, roots), Observed::Present(lock) if lock.digest() == shown) {
+        return Err(Moved::Lock);
     }
-    Err(std::io::Error::other("target-changed"))
+    if !manageable(config, lock_path) {
+        return Err(Moved::Unmanageable);
+    }
+    Ok(())
 }
