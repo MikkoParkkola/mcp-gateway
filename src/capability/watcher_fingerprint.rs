@@ -25,6 +25,31 @@ pub(super) struct Snapshot {
     pub(super) lock: Option<Observed>,
 }
 
+impl Snapshot {
+    /// Whether this snapshot shows a change from `base`: the lock differs, or
+    /// both trees are known and differ. A tree that is unknown on either side
+    /// is not a difference by itself.
+    pub(super) fn drifted_from(&self, base: &Self) -> bool {
+        self.lock != base.lock
+            || matches!((&self.tree, &base.tree), (Some(now), Some(then)) if now != then)
+    }
+
+    /// The baseline once a complete reload that started from `self` is in:
+    /// its lock always, its tree only when it has one, so a known tree is
+    /// never replaced by an unknown one.
+    pub(super) fn advance(self, base: Option<Self>) -> Self {
+        Self {
+            tree: self.tree.or_else(|| base.and_then(|base| base.tree)),
+            lock: self.lock,
+        }
+    }
+
+    /// Neither a tree nor a lock: nothing was seen.
+    pub(super) fn is_empty(&self) -> bool {
+        self.tree.is_none() && self.lock.is_none()
+    }
+}
+
 /// Deepest level below a watched root the fingerprint descends to. This is
 /// a backstop for deep real trees.
 const FINGERPRINT_MAX_DEPTH: u32 = 16;
@@ -121,19 +146,16 @@ pub(super) fn fingerprint(dirs: &[String]) -> Option<Fingerprint> {
 }
 
 /// The stale-check snapshot: the watched capability trees, with the lock's
-/// observed state beside them. The lock is read whole, so an edit that only
-/// changes a digest moves it, which a file's length and mtime would not show.
+/// observed state beside them, whether or not the tree walk gave up. `None`
+/// only when there is nothing to compare: no tree and no lock to watch.
 pub(super) fn with_lock(
     dirs: &[String],
     lock: Option<(PathBuf, Vec<String>)>,
     walk: fn(&[String]) -> Option<Fingerprint>,
 ) -> Option<Snapshot> {
-    let tree = walk(dirs)?;
+    let tree = walk(dirs);
     let lock = lock.map(|(config, roots)| super::super::lock_place::observe(&config, &roots));
-    Some(Snapshot {
-        tree: Some(tree),
-        lock,
-    })
+    Some(Snapshot { tree, lock }).filter(|seen| !seen.is_empty())
 }
 
 /// Whether a file event at `path` is worth a reload: the lock or a

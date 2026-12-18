@@ -22,6 +22,12 @@ use super::Snapshot;
 /// snapshot came back (the walk timed out or gave up).
 pub(super) type Key = Option<Snapshot>;
 
+/// A key as the backoff compares it: a snapshot that saw nothing (no tree and
+/// no lock) is the same state as no snapshot.
+fn canon(key: &Key) -> Option<&Snapshot> {
+    key.as_ref().filter(|seen| !seen.is_empty())
+}
+
 /// The gap doubles per consecutive incomplete reload up to `2^MAX_STEP` stale
 /// ticks (32).
 const MAX_STEP: u32 = 5;
@@ -54,7 +60,7 @@ impl Backoff {
     pub(super) fn holds(&self, key: impl Borrow<Key>) -> bool {
         self.entry
             .as_ref()
-            .is_some_and(|held| held.key == *key.borrow())
+            .is_some_and(|held| canon(&held.key) == canon(key.borrow()))
     }
 
     /// A reload from result `key` finished incomplete at stale tick `tick`.
@@ -63,7 +69,7 @@ impl Backoff {
     pub(super) fn incomplete(&mut self, tick: u64, key: impl Borrow<Key>) -> bool {
         let key = key.borrow();
         let streak = match &self.entry {
-            Some(held) if held.key == *key => held.streak.saturating_add(1),
+            Some(held) if canon(&held.key) == canon(key) => held.streak.saturating_add(1),
             _ => 1,
         };
         let gap = 1_u64 << (streak - 1).min(MAX_STEP);

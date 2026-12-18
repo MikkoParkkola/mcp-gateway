@@ -612,10 +612,19 @@ impl CapabilityWatcher {
             }
             return;
         };
+        // The tree part of this snapshot is unknown when the walk gave up.
+        let known = found.tree.is_some();
+        if !known && !state.logged.bounds_skip {
+            state.logged.bounds_skip = true;
+            warn!("stale check: watched tree exceeds the walk bounds; tree comparison skipped");
+        }
         if state.baseline.is_none() {
-            if state.fingerprint_state.needs_reconcile {
+            if known && state.fingerprint_state.needs_reconcile {
                 Self::queue_heal(state, debounce);
             } else {
+                // A bounded first walk still arms the lock; the tree reconcile
+                // waits for a walk that knows the tree.
+                state.fingerprint_state.needs_reconcile |= !known;
                 state.baseline = Some(found);
                 if !state.logged.stale_armed {
                     state.logged.stale_armed = true;
@@ -624,11 +633,14 @@ impl CapabilityWatcher {
             }
             return;
         }
-        if state.fingerprint_state.needs_reconcile {
+        let idle = !state.pending_reload && state.in_flight.is_none();
+        if known && state.fingerprint_state.needs_reconcile {
             Self::queue_heal(state, debounce);
-        } else if state.baseline.as_ref().is_some_and(|base| found != *base)
-            && !state.pending_reload
-            && state.in_flight.is_none()
+        } else if idle
+            && state
+                .baseline
+                .as_ref()
+                .is_some_and(|base| found.drifted_from(base))
         {
             warn!("capability files changed but no file event arrived; reloading");
             Self::queue_heal(state, debounce);
@@ -677,8 +689,19 @@ impl CapabilityWatcher {
                     state.retry_incomplete = false;
                 } else if let Some(found) = before {
                     state.retry_incomplete = false;
-                    state.baseline = Some(found);
-                    state.fingerprint_state.needs_reconcile = false;
+                    // A bounded before-snapshot moves the lock baseline only: the
+                    // known tree stays, and the pending reconcile with it.
+                    let known = found.tree.is_some();
+                    state.baseline = Some(found.advance(state.baseline.take()));
+                    if known {
+                        state.fingerprint_state.needs_reconcile = false;
+                    } else if state
+                        .baseline
+                        .as_ref()
+                        .is_some_and(|base| base.tree.is_none())
+                    {
+                        state.fingerprint_state.needs_reconcile = true;
+                    }
                     if !state.logged.stale_armed {
                         state.logged.stale_armed = true;
                         info!("Capability stale check armed");
