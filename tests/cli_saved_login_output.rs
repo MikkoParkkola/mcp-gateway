@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Output and scope rows: the destination is named on stderr (one JSON object
-//! per diagnostic under `--json`), stdout is the same bytes as a named
-//! gateway gives, and the commands that never follow a saved login stay
-//! where they were. Through the built binary; Linux only. Rows marked (G)
-//! pass on today's code.
+//! Output and scope rows: the destination is named on stderr, stdout is the
+//! same bytes as a named gateway gives, and the commands that never follow a
+//! saved login stay where they were. The typed remote commands have no
+//! `--json` mode, so the diagnostic is one plain line. Through the built
+//! binary; Linux only. Rows marked (G) pass on today's code.
 #![cfg(all(target_os = "linux", feature = "webui"))]
 
 #[path = "common/saved_login_dest.rs"]
@@ -24,9 +24,9 @@ fn registry_gateway() -> Gw {
     })
 }
 
-/// Row 10: one stderr diagnostic names where the destination came from and
-/// the gateway; under `--json` every stderr line is a JSON object; stdout is
-/// the bytes the same command prints with the gateway named.
+/// Row 10: one stderr line names where the destination came from and the
+/// gateway; stdout is the bytes the same command prints with the gateway
+/// named.
 #[test]
 fn the_destination_is_named_on_stderr_and_stdout_is_unchanged() {
     let saved = registry_gateway();
@@ -46,24 +46,6 @@ fn the_destination_is_named_on_stderr_and_stdout_is_unchanged() {
         implicit.stderr
     );
 
-    let json = home.run(&["registry", "search", "x", "--json"], &[]);
-    let lines: Vec<&str> = json
-        .stderr
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .collect();
-    assert!(!lines.is_empty(), "a diagnostic is printed");
-    for line in &lines {
-        let value: serde_json::Value =
-            serde_json::from_str(line).unwrap_or_else(|e| panic!("{line:?}: not JSON: {e}"));
-        assert!(value.is_object(), "{line:?}: not an object");
-    }
-    assert!(
-        dest::json_diagnostic_names(&json.stderr, &["saved login", &saved.base]),
-        "the JSON diagnostic names source and gateway: {}",
-        json.stderr
-    );
-
     let named = home.run(&["registry", "search", "x", "--gateway", &saved.base], &[]);
     assert_eq!(
         named.code,
@@ -77,60 +59,31 @@ fn the_destination_is_named_on_stderr_and_stdout_is_unchanged() {
         implicit.stdout_raw, named.stdout_raw,
         "stdout is unchanged byte for byte"
     );
-    let named_json = home.run(
-        &[
-            "registry",
-            "search",
-            "x",
-            "--json",
-            "--gateway",
-            &saved.base,
-        ],
-        &[],
-    );
-    assert_eq!(json.code, Some(0), "implicit --json works: {}", json.stderr);
-    assert_eq!(
-        named_json.code,
-        Some(0),
-        "named --json works: {}",
-        named_json.stderr
-    );
-    assert!(!named_json.stdout_raw.is_empty(), "JSON is printed");
-    assert_eq!(
-        json.stdout_raw, named_json.stdout_raw,
-        "--json stdout is unchanged byte for byte"
-    );
 }
 
 /// Row 10 (source words): a named gateway says `flag`, an exported one says
-/// `environment`, each with the gateway, in text and under `--json`.
+/// `environment`, each on one line with the gateway.
 #[test]
 fn a_named_gateway_names_its_source() {
     let saved = registry_gateway();
     let listener = Gw::ok();
     let home = Home::new(&listener);
     home.login(&saved);
-    for json in [false, true] {
-        let mut by_flag = vec!["registry", "search", "x", "--gateway", &saved.base];
-        let mut by_env = vec!["registry", "search", "x"];
-        if json {
-            by_flag.push("--json");
-            by_env.push("--json");
-        }
-        let flag = home.run(&by_flag, &[]);
-        let env = home.run(&by_env, &[("MCP_GATEWAY_URL", &saved.base)]);
-        for (word, out) in [("flag", flag), ("environment", env)] {
-            let named = if json {
-                dest::json_diagnostic_names(&out.stderr, &[word, &saved.base])
-            } else {
-                out.stderr.contains(word) && out.stderr.contains(&saved.base)
-            };
-            assert!(
-                named,
-                "{word} (json {json}) names source and gateway: {}",
-                out.stderr
-            );
-        }
+    let flag = home.run(&["registry", "search", "x", "--gateway", &saved.base], &[]);
+    let env = home.run(
+        &["registry", "search", "x"],
+        &[("MCP_GATEWAY_URL", &saved.base)],
+    );
+    for (word, out) in [("flag", flag), ("environment", env)] {
+        let named = out
+            .stderr
+            .lines()
+            .any(|line| line.contains(word) && line.contains(&saved.base));
+        assert!(
+            named,
+            "{word}: one line names source and gateway: {}",
+            out.stderr
+        );
     }
 }
 

@@ -3,8 +3,7 @@
 //! Prompt rows, on a terminal (Linux only, through tests/common/pty.rs): the
 //! question a change to the saved login's gateway asks names the gateway, the
 //! command and its target and is shown once; no, an empty line or anything
-//! but yes sends nothing; yes sends once. The question is plain text, also
-//! under `--json`.
+//! but yes sends nothing; yes sends once.
 #![cfg(all(target_os = "linux", feature = "webui"))]
 
 #[path = "common/saved_login_dest.rs"]
@@ -37,27 +36,6 @@ fn the_question_names_gateway_command_and_target() {
         ran.screen.matches("[y/N]").count(),
         1,
         "asked once:\n{}",
-        ran.screen
-    );
-}
-
-/// Row 5 under `--json`: the question is still plain text on the terminal.
-#[test]
-fn the_question_is_plain_text_under_json() {
-    let (saved, listener) = (Gw::ok(), Gw::ok());
-    let home = Home::new(&listener);
-    home.login(&saved);
-    let ran = ask(&home, &["backends", "revive", "tavily", "--json"], "n\n");
-    assert!(
-        ran.screen
-            .lines()
-            .any(|line| line.contains("[y/N]") && !line.trim_start().starts_with('{')),
-        "the question is a plain-text line, not a JSON object:\n{}",
-        ran.screen
-    );
-    assert!(
-        ran.screen.contains(&saved.base),
-        "names the gateway:\n{}",
         ran.screen
     );
 }

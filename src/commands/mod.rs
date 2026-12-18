@@ -692,6 +692,10 @@ mod api_tests;
 mod dashboard_link_tls_tests;
 #[cfg(tp2)]
 #[cfg(all(test, feature = "webui"))]
+#[path = "remote_admin_sort_tests.rs"]
+mod remote_admin_sort_tests;
+#[cfg(tp2)]
+#[cfg(all(test, feature = "webui"))]
 #[path = "remote_admin_tests.rs"]
 mod remote_admin_tests;
 #[cfg(tp2)]

@@ -167,7 +167,7 @@ fn a_body_that_echoes_the_saved_key_is_masked() {
         let listener = Gw::ok();
         let home = Home::new(&listener);
         home.login(&saved);
-        let out = home.run(&["registry", "search", "x", "--json"], &[]);
+        let out = home.run(&["registry", "search", "x"], &[]);
         assert_eq!(
             saved.requests().len(),
             1,

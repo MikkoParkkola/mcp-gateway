@@ -40,6 +40,7 @@ pub(crate) fn import_route(cmd: &CapCommand) -> Route<'_> {
         digest,
         file,
         select,
+        yes,
         remote,
         local,
         ..
@@ -47,6 +48,10 @@ pub(crate) fn import_route(cmd: &CapCommand) -> Route<'_> {
     else {
         return Route::Local;
     };
+    // A form that needs a gateway, given none: it may still go to the saved
+    // login's gateway, which only the send can see; this is its refusal when
+    // there is none.
+    let mut without_destination = None;
     if !remote_of(remote, *local) {
         let flag = if digest.is_some() {
             "--digest"
@@ -59,10 +64,11 @@ pub(crate) fn import_route(cmd: &CapCommand) -> Route<'_> {
         } else {
             return Route::Local;
         };
-        return Route::Refused(
-            "cap import",
-            format!("{flag} needs a gateway destination; a local import takes none"),
-        );
+        let message = format!("{flag} needs a gateway destination; a local import takes none");
+        if *local {
+            return Route::Refused("cap import", message);
+        }
+        without_destination = Some(message);
     }
     if prefix.is_some() || auth_key.is_some() {
         return Route::Refused(
@@ -101,6 +107,8 @@ pub(crate) fn import_route(cmd: &CapCommand) -> Route<'_> {
             Some(body),
         );
         call.spec_file.clone_from(file);
+        call.yes = *yes;
+        call.without_destination = without_destination;
         return Route::Remote(Box::new(call), remote);
     }
     if spec.is_some() {
@@ -113,6 +121,8 @@ pub(crate) fn import_route(cmd: &CapCommand) -> Route<'_> {
     let mut call = call(ApiMethod::Post, routes::UI_IMPORT.to_owned(), Some(body));
     call.spec_file.clone_from(file);
     call.after = After::Import;
+    call.yes = *yes;
+    call.without_destination = without_destination;
     Route::Remote(Box::new(call), remote)
 }
 
@@ -173,6 +183,7 @@ pub(crate) fn preview_route(cmd: &BackendsCommand) -> Route<'_> {
     let mut call = call(ApiMethod::Post, routes::UI_PREVIEWS.to_owned(), Some(body));
     call.after = After::Describe;
     call.ask = (!yes).then(|| "Run this preview?".to_owned());
+    call.yes = *yes;
     Route::Remote(Box::new(call), remote)
 }
 

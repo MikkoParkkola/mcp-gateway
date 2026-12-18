@@ -63,6 +63,21 @@ pub(crate) struct Call {
     /// The revision a conditional write is sent against, as given: never
     /// fetched here, so a stale one is the gateway's refusal to show.
     pub(crate) if_match: Option<String>,
+    /// Whether the command changes something (or is not shown to be a read):
+    /// to the saved login's gateway it then asks first. Only the five reads
+    /// clear it (`registry search`, `config show`, `cap remote list`, `show`
+    /// and `validate`): the handler persists nothing, starts no process and
+    /// reaches no destination the command's arguments name.
+    pub(crate) change: bool,
+    /// `--yes`: the question to the saved login's gateway is answered.
+    pub(crate) yes: bool,
+    /// A form that needs a gateway (`cap import --preview`, `--file`,
+    /// `--digest`, `--select`) given none: with no saved login either, this
+    /// is the refusal, sent before anything is read or sent.
+    pub(crate) without_destination: Option<String>,
+    /// The command and its target, as the question to the saved login's
+    /// gateway names them (set by [`route`] for every typed command).
+    pub(crate) what: String,
 }
 
 /// `cap remote`'s YAML: where it is read from, and how it is sent.
@@ -103,6 +118,79 @@ pub(crate) enum Route<'a> {
 /// the gateway-only commands), local otherwise. Decides from the arguments
 /// alone: nothing is read, written or sent.
 pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
+    match (route_of(command), command) {
+        (Route::Remote(mut call, remote), Some(command)) => {
+            call.what = what(command);
+            Route::Remote(call, remote)
+        }
+        (routed, _) => routed,
+    }
+}
+
+/// A URL or path as the question shows it: a URL with its path but without
+/// credentials, query or fragment; anything else as given.
+fn shown(text: &str) -> String {
+    match url::Url::parse(text) {
+        Ok(mut url) if url.has_host() => {
+            let _ = url.set_username("");
+            let _ = url.set_password(None);
+            url.set_query(None);
+            url.set_fragment(None);
+            url.to_string()
+        }
+        _ => text.to_owned(),
+    }
+}
+
+/// The command and its target, in words the question can name: only names,
+/// URLs (without credentials) and file paths, never a value or a key.
+fn what(command: &Command) -> String {
+    match command {
+        Command::Backends(BackendsCommand::Update { name, .. }) => {
+            format!("backends update {name}")
+        }
+        Command::Backends(BackendsCommand::Revive { name, .. }) => {
+            format!("backends revive {name}")
+        }
+        Command::Backends(BackendsCommand::Preview { name, url, .. }) => match url {
+            Some(url) => format!("backends preview {name} {}", shown(url)),
+            None => format!("backends preview {name}"),
+        },
+        Command::Discovery(DiscoveryCommand::List { .. }) => "discovery list".to_owned(),
+        Command::Discovery(DiscoveryCommand::Adopt { find_id, .. }) => {
+            format!("discovery adopt {find_id}")
+        }
+        Command::Config(ConfigCommand::Reload { .. }) => "config reload".to_owned(),
+        Command::Cap(CapCommand::Remote(cap)) => match cap {
+            CapRemoteCommand::Create { name, .. } => format!("cap remote create {name}"),
+            CapRemoteCommand::Update { name, .. } => format!("cap remote update {name}"),
+            CapRemoteCommand::Remove { name, .. } => format!("cap remote remove {name}"),
+            CapRemoteCommand::Validate { name, .. } => format!("cap remote validate {name}"),
+            CapRemoteCommand::Show { name, .. } => format!("cap remote show {name}"),
+            CapRemoteCommand::List { .. } => "cap remote list".to_owned(),
+        },
+        Command::Cap(CapCommand::Import {
+            spec,
+            file,
+            preview,
+            ..
+        }) => {
+            let source = match (spec, file) {
+                (Some(spec), _) => shown(&spec.to_string_lossy()),
+                (None, Some(file)) => file.clone(),
+                (None, None) => String::new(),
+            };
+            let flag = if *preview { " --preview" } else { "" };
+            format!("cap import{flag} {source}")
+        }
+        Command::Registry(_) => "registry search".to_owned(),
+        Command::Config(ConfigCommand::Show { .. }) => "config show".to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// [`route`] without the words the question uses.
+fn route_of(command: Option<&Command>) -> Route<'_> {
     let Some(command) = command else {
         return Route::Local;
     };
@@ -138,45 +226,59 @@ fn cap_route(cmd: &CapRemoteCommand) -> Route<'_> {
     };
     let built = match cmd {
         CapRemoteCommand::List { remote } => Ok((
-            call(ApiMethod::Get, routes::UI_CAPABILITIES.to_owned(), None),
+            read(call(
+                ApiMethod::Get,
+                routes::UI_CAPABILITIES.to_owned(),
+                None,
+            )),
             remote,
         )),
         CapRemoteCommand::Show { name, remote } => one(routes::UI_CAPABILITY, name).map(|path| {
-            let mut call = call(ApiMethod::Get, path, None);
+            let mut call = read(call(ApiMethod::Get, path, None));
             call.after = After::Passthrough;
             (call, remote)
         }),
-        CapRemoteCommand::Create { name, file, remote } => {
+        CapRemoteCommand::Create {
+            name,
+            file,
+            yes,
+            remote,
+        } => {
             let mut call = call(ApiMethod::Post, routes::UI_CAPABILITIES.to_owned(), None);
             call.yaml = Some(Yaml {
                 file: file.clone(),
                 wrap_as: Some(name.clone()),
             });
+            call.yes = *yes;
             Ok((call, remote))
         }
         CapRemoteCommand::Update {
             name,
             file,
             if_match,
+            yes,
             remote,
         } => one(routes::UI_CAPABILITY, name).map(|path| {
             let mut call = call(ApiMethod::Put, path, None);
             call.yaml = raw(file);
             call.if_match = Some(if_match.clone());
+            call.yes = *yes;
             (call, remote)
         }),
         CapRemoteCommand::Remove {
             name,
             if_match,
+            yes,
             remote,
         } => one(routes::UI_CAPABILITY, name).map(|path| {
             let mut call = call(ApiMethod::Delete, path, None);
             call.if_match = Some(if_match.clone());
+            call.yes = *yes;
             (call, remote)
         }),
         CapRemoteCommand::Validate { name, file, remote } => {
             one(routes::UI_CAPABILITY_VALIDATE, name).map(|path| {
-                let mut call = call(ApiMethod::Post, path, None);
+                let mut call = read(call(ApiMethod::Post, path, None));
                 call.yaml = raw(file);
                 (call, remote)
             })
@@ -348,6 +450,7 @@ fn backends_route(cmd: &BackendsCommand) -> Route<'_> {
             stop_when_idle_for_secs,
             allowed_tools,
             unset,
+            yes,
             remote,
         } => {
             let Some(path) = named(routes::UI_BACKEND, name) else {
@@ -381,15 +484,18 @@ fn backends_route(cmd: &BackendsCommand) -> Route<'_> {
                 let UnsetField::AllowedTools = field;
                 put(&mut body, "allowed_tools", Some(Value::Null));
             }
-            (call(ApiMethod::Patch, path, Some(body)), remote)
+            let mut call = call(ApiMethod::Patch, path, Some(body));
+            call.yes = *yes;
+            (call, remote)
         }
         BackendsCommand::Preview { .. } => return Route::Local,
-        BackendsCommand::Revive { name, remote } => {
+        BackendsCommand::Revive { name, yes, remote } => {
             let Some(path) = named(routes::UI_BACKEND_REVIVE, name) else {
                 return Route::Refused("backends revive", unnamed(name));
             };
             let mut call = call(ApiMethod::Post, path, None);
             call.after = After::Revive;
+            call.yes = *yes;
             (call, remote)
         }
     };
@@ -409,8 +515,9 @@ fn read_route(cmd: &Command) -> Route<'_> {
                         .finish(),
                 );
             }
-            (call(ApiMethod::Get, path, None), remote)
+            (read(call(ApiMethod::Get, path, None)), remote)
         }
+        // A change, not a read: the scan can start a process-listing child.
         Command::Discovery(DiscoveryCommand::List { remote, .. }) => (
             call(ApiMethod::Get, routes::UI_DISCOVERY.to_owned(), None),
             remote,
@@ -420,25 +527,28 @@ fn read_route(cmd: &Command) -> Route<'_> {
         Command::Discovery(DiscoveryCommand::Adopt {
             find_id,
             revision,
+            yes,
             remote,
             ..
-        }) => (
-            call(
+        }) => {
+            let mut call = call(
                 ApiMethod::Post,
                 routes::UI_DISCOVERY_ADOPT.to_owned(),
                 Some(json!({ "find_id": find_id, "revision": revision })),
-            ),
-            remote,
-        ),
+            );
+            call.yes = *yes;
+            (call, remote)
+        }
         Command::Config(ConfigCommand::Show { remote }) => {
-            let mut call = call(ApiMethod::Get, routes::UI_CONFIG.to_owned(), None);
+            let mut call = read(call(ApiMethod::Get, routes::UI_CONFIG.to_owned(), None));
             call.after = After::Snapshot;
             (call, remote)
         }
-        Command::Config(ConfigCommand::Reload { remote }) => (
-            call(ApiMethod::Post, routes::UI_RELOAD.to_owned(), None),
-            remote,
-        ),
+        Command::Config(ConfigCommand::Reload { yes, remote }) => {
+            let mut call = call(ApiMethod::Post, routes::UI_RELOAD.to_owned(), None);
+            call.yes = *yes;
+            (call, remote)
+        }
         _ => return Route::Local,
     };
     Route::Remote(Box::new(call), remote)
@@ -447,6 +557,12 @@ fn read_route(cmd: &Command) -> Route<'_> {
 /// The refusal of a local-only read given a gateway destination.
 const LOCAL_READ_ONLY: &str = "{} reads the local config file and takes no gateway destination; \
      send `mcp-gateway api GET /ui/api/backends` to read the gateway's backends";
+
+/// `call`, marked as a read: it never asks.
+fn read(mut call: Call) -> Call {
+    call.change = false;
+    call
+}
 
 pub(super) fn call(method: ApiMethod, path: String, body: Option<Value>) -> Call {
     Call {
@@ -460,6 +576,10 @@ pub(super) fn call(method: ApiMethod, path: String, body: Option<Value>) -> Call
         yaml: None,
         spec_file: None,
         if_match: None,
+        change: true,
+        yes: false,
+        without_destination: None,
+        what: String::new(),
     }
 }
 
@@ -721,10 +841,80 @@ pub(crate) async fn run_for_tests(
     (outcome, raw.into_inner().expect("raw"))
 }
 
-/// The production send: resolve the destination as api does, then
-/// [`run_with`] on the shared transport.
+/// Where a typed command's gateway came from, in the order it is chosen:
+/// `--gateway`, `MCP_GATEWAY_URL`, the saved login, the config listener.
+enum Destination {
+    Flag,
+    Environment,
+    /// The saved login's gateway origin.
+    Login(String),
+    Listener,
+}
+
+impl Destination {
+    fn source(&self) -> &'static str {
+        match self {
+            Self::Flag => "flag",
+            Self::Environment => "environment",
+            Self::Login(_) => "saved login",
+            Self::Listener => "config listener",
+        }
+    }
+}
+
+/// The destination of `call`, or the refusal that ends the command before
+/// anything is sent: `MCP_GATEWAY_URL` set but not a usable URL never falls
+/// through to the saved login, and a saved login that cannot be read never
+/// falls through to the config listener.
+fn destination_of(call: &Call, remote: &RemoteArgs) -> Result<Destination, CliError> {
+    let env_url = std::env::var_os("MCP_GATEWAY_URL");
+    let destination = match (&remote.gateway, env_url) {
+        (Some(named), Some(env)) if env == std::ffi::OsStr::new(named) => Destination::Environment,
+        (Some(_), _) => Destination::Flag,
+        (None, Some(_)) => {
+            return Err(CliError::new(
+                CliExit::Usage,
+                "MCP_GATEWAY_URL is set but is empty or not a gateway URL.",
+                "Unset it or set it to a gateway URL, or name one with --gateway; nothing was sent.",
+            ));
+        }
+        (None, None) => match super::cli_exit::saved_login::login_destination()? {
+            Some(origin) => Destination::Login(origin),
+            None => Destination::Listener,
+        },
+    };
+    if let (Destination::Listener, Some(message)) = (&destination, &call.without_destination) {
+        return Err(CliError::new(
+            CliExit::Usage,
+            message.clone(),
+            "Name a gateway with --gateway, or run `mcp-gateway login --gateway URL`; nothing was sent.",
+        ));
+    }
+    Ok(destination)
+}
+
+/// The question before a change goes to the saved login's gateway: `None` to
+/// go ahead (a read, a named gateway, or `--yes` or a yes), else the exit that
+/// ends the command having sent nothing.
+fn ask_before_change(call: &mut Call, destination: &Destination) -> Option<ExitCode> {
+    let Destination::Login(origin) = destination else {
+        return None;
+    };
+    if !call.change || call.yes {
+        return None;
+    }
+    let question = format!("Send `{}` to {origin}?", call.what);
+    let stop = super::confirm::confirm(&question, super::confirm::Consent::Ask);
+    // One question: a preview's own question after its describe step is this
+    // one, already answered.
+    call.ask = None;
+    stop
+}
+
+/// The production send: choose the destination, ask when a change goes to
+/// the saved login's gateway, then [`run_with`] on the shared transport.
 pub(crate) async fn run(
-    call: Call,
+    mut call: Call,
     remote: &RemoteArgs,
     load: impl FnOnce() -> Result<mcp_gateway::config::Config, String>,
     port_override: Option<u16>,
@@ -737,6 +927,29 @@ pub(crate) async fn run(
         }
     };
     let redaction = token.clone().unwrap_or_default();
+    let destination = match destination_of(&call, remote) {
+        Ok(destination) => destination,
+        Err(refused) => {
+            return super::cli_exit::emit(
+                &refused.outcome(call.json, &[redaction.as_str()]),
+                call.json,
+                &[redaction.as_str()],
+            );
+        }
+    };
+    // The environment token is for the gateway it was given for: the saved
+    // login's gateway gets the saved key, and a blank token still refuses.
+    let token = match &destination {
+        Destination::Login(_) => token.filter(|token| token.trim().is_empty()),
+        _ => token,
+    };
+    let base_url = match &destination {
+        Destination::Login(origin) => Some(origin.clone()),
+        _ => remote.gateway.clone(),
+    };
+    if let Some(stop) = ask_before_change(&mut call, &destination) {
+        return stop;
+    }
     if let Some(question) = &call.ask
         && call.after != After::Describe
         && let Some(stop) = super::confirm::confirm(question, super::confirm::Consent::Ask)
@@ -744,19 +957,21 @@ pub(crate) async fn run(
         return stop;
     }
     let outcome = match dashboard_link_base(
-        remote.gateway.clone(),
+        base_url,
         remote.tls.clone(),
         load,
         port_override,
         host_override,
     ) {
         Ok((base, tls)) if call.after == After::Describe => {
+            eprintln!("Sending to {base} ({}).", destination.source());
             match super::remote_import::run_preview(&call, &base, &tls, token.as_deref()).await {
                 Ok(outcome) => outcome,
                 Err(stop) => return stop,
             }
         }
         Ok((base, tls)) => {
+            eprintln!("Sending to {base} ({}).", destination.source());
             run_with(
                 &call,
                 &base,
