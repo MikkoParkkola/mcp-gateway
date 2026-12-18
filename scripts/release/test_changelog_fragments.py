@@ -125,6 +125,41 @@ class Assemble(unittest.TestCase):
         self.assertIn("### Removed\n\n- gone (#9)\n\n### Fixed", got)
 
 
+class AsSection(unittest.TestCase):
+    """A prerelease's section: the assembled entries under a dated heading, no fragment deleted."""
+
+    FRAGMENTS = {"9.added.md": "- new feature (#9)\n"}
+    PREFACE = "> **Pre-release.** Included again in 1.1.0, which is cumulative; this section is history."
+
+    def section(self, changelog=CHANGELOG, tags=frozenset()):
+        return cf.as_section(changelog, self.FRAGMENTS, "1.1.0-beta.1", "2026-02-02", set(tags))
+
+    def test_the_entries_sit_under_a_dated_heading_with_the_history_preface(self):
+        got = self.section()
+        head = f"## [Unreleased]\n\n<!-- note -->\n\n### Highlights\n\nProse.\n\n### Added\n\n- existing added (#1)\n"
+        self.assertIn(head + "\n### Fixed\n\n- existing fix (#2)\n\n## [1.1.0-beta.1] - 2026-02-02\n\n" + self.PREFACE + "\n\n<!-- note -->", got)
+        self.assertIn("### Added\n\n- existing added (#1)\n- new feature (#9)\n\n### Fixed", got.split("## [1.1.0-beta.1]")[1])
+
+    def test_unreleased_and_the_released_sections_are_as_they_were(self):
+        got = self.section()
+        self.assertTrue(got.startswith(CHANGELOG.split("## [1.0.0]")[0]))
+        self.assertTrue(got.endswith("## [1.0.0] - 2026-01-01\n\n### Added\n\n- old (#0)\n"))
+        self.assertNotIn("new feature", got.split("## [1.1.0-beta.1]")[0])
+
+    def test_a_section_of_that_version_is_replaced_in_place(self):
+        stale = CHANGELOG.replace("## [1.0.0]", "## [1.1.0-beta.1] - 2026-01-15\n\n> old preface\n\nstale entry\n\n## [1.0.0]")
+        got = self.section(stale)
+        self.assertEqual(got.count("## [1.1.0-beta.1]"), 1)
+        self.assertIn("## [1.1.0-beta.1] - 2026-02-02", got)
+        self.assertNotIn("stale entry", got)
+        self.assertLess(got.index("## [1.1.0-beta.1]"), got.index("## [1.0.0]"))
+
+    def test_a_version_with_a_tag_is_refused(self):
+        with self.assertRaises(ValueError) as refused:
+            self.section(tags={"v1.1.0-beta.1"})
+        self.assertIn("v1.1.0-beta.1", str(refused.exception))
+
+
 class Check(unittest.TestCase):
     def test_src_change_without_fragment_fails(self):
         errors = cf.check([("M", "src/lib.rs")], set())
@@ -342,12 +377,37 @@ class Cli(unittest.TestCase):
         root = pathlib.Path(self.tmp.name)
         (root / "changelog.d").mkdir()
         (root / "CHANGELOG.md").write_text(CHANGELOG, encoding="utf-8")
-        self.root, self.saved = root, cf.ROOT
-        cf.ROOT = root
+        self.root, self.saved = root, (cf.ROOT, cf._tags)
+        self.tags = set()
+        cf.ROOT, cf._tags = root, lambda: self.tags
 
     def tearDown(self):
-        cf.ROOT = self.saved
+        cf.ROOT, cf._tags = self.saved
         self.tmp.cleanup()
+
+    def as_section(self, *extra):
+        (self.root / "changelog.d/9.added.md").write_text("- n (#9)\n", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            return cf.main(["assemble", "--as-section", "1.1.0-beta.1", "2026-02-02", *extra]), out.getvalue()
+
+    def test_as_section_writes_the_section_and_keeps_every_fragment(self):
+        self.assertEqual(self.as_section()[0], 0)
+        text = (self.root / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("## [1.1.0-beta.1] - 2026-02-02", text)
+        self.assertIn("- n (#9)", text.split("## [1.1.0-beta.1]")[1])
+        self.assertNotIn("- n (#9)", text.split("## [1.1.0-beta.1]")[0])
+        self.assertTrue((self.root / "changelog.d/9.added.md").exists())
+
+    def test_as_section_dry_run_prints_and_writes_nothing(self):
+        code, out = self.as_section("--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn("## [1.1.0-beta.1] - 2026-02-02", out)
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(encoding="utf-8"), CHANGELOG)
+
+    def test_as_section_for_a_tagged_version_fails_and_changes_nothing(self):
+        self.tags = {"v1.1.0-beta.1"}
+        self.assertEqual(self.as_section()[0], 1)
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(encoding="utf-8"), CHANGELOG)
 
     def test_dry_run_writes_and_deletes_nothing(self):
         (self.root / "changelog.d/9.added.md").write_text("- n (#9)\n", encoding="utf-8")

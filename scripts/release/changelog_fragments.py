@@ -17,6 +17,12 @@ same number adds `<number>-<n>.<type>.md` (n a positive number, no leading zero)
         Append every fragment to its `### <Type>` subsection under
         `## [Unreleased]`, creating the subsection when missing, then delete
         the fragments. --dry-run prints the result and changes nothing.
+
+    changelog_fragments.py assemble --as-section VERSION DATE [--dry-run]
+        For a prerelease: write the same entries as a dated `## [VERSION] - DATE`
+        section, behind a history preface, above the newest released section
+        (an existing section of that version is replaced in place). Unreleased
+        and every fragment stay as they are. Refused when tag vVERSION exists.
 """
 
 from __future__ import annotations
@@ -383,6 +389,34 @@ def assemble(changelog: str, fragments: dict[str, str]) -> str:
     return "\n".join(lines[:start] + section + lines[end:])
 
 
+def as_section(changelog: str, fragments: dict[str, str], version: str, date: str, tags: set[str]) -> str:
+    """`changelog` with the assembled entries as a dated `## [version]` section, for a prerelease.
+
+    The section holds what `assemble` renders under Unreleased, behind the history preface, and
+    sits above the newest released section; an existing section of that version is replaced in
+    place. Unreleased and the fragments stay as they are, since the final release folds every
+    entry again. A version whose tag exists is refused: its section is history.
+    """
+    if f"v{version}" in tags:
+        raise ValueError(f"tag v{version} exists: its section is history and is not rewritten")
+    done = assemble(changelog, fragments).split("\n")
+    start = done.index("## [Unreleased]")
+    end = next((i for i in range(start + 1, len(done)) if done[i].startswith("## ")), len(done))
+    body = done[start + 1 : end]
+    preface = f"> **Pre-release.** Included again in {version.split('-')[0]}, which is cumulative; this section is history."
+    new = [f"## [{version}] - {date}", "", preface] + ([""] if body[:1] != [""] else []) + body
+    lines = changelog.split("\n")
+    top = lines.index("## [Unreleased]")
+    after = next((i for i in range(top + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    old = next((i for i in range(after, len(lines)) if lines[i].startswith(f"## [{version}]")), None)
+    if old is not None:
+        after = old
+        end = next((i for i in range(old + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    else:
+        end = after
+    return "\n".join(lines[:after] + new + lines[end:])
+
+
 def _changes(base: str, head: str) -> list[tuple[str, str]]:
     out = subprocess.run(
         ["git", "diff", "--name-status", "--no-renames", f"{base}...{head}"],
@@ -392,6 +426,11 @@ def _changes(base: str, head: str) -> list[tuple[str, str]]:
         text=True,
     ).stdout
     return [tuple(row.split("\t", 1)) for row in out.splitlines() if row]
+
+
+def _tags() -> set[str]:
+    out = subprocess.run(["git", "tag", "--list"], cwd=ROOT, check=True, capture_output=True, text=True)
+    return set(out.stdout.split())
 
 
 def _fragment_names() -> list[str]:
@@ -407,6 +446,8 @@ def main(argv: list[str]) -> int:
     c.add_argument("--head", default="HEAD")
     a = sub.add_parser("assemble")
     a.add_argument("--dry-run", action="store_true")
+    a.add_argument("--as-section", nargs=2, metavar=("VERSION", "DATE"),
+                   help="write the entries as a dated prerelease section, deleting no fragment")
     args = parser.parse_args(argv)
 
     if args.cmd == "check":
@@ -438,9 +479,10 @@ def main(argv: list[str]) -> int:
     }
     changelog_path = ROOT / "CHANGELOG.md"
     try:
-        result = assemble(changelog_path.read_text(encoding="utf-8"), fragments)
+        text = changelog_path.read_text(encoding="utf-8")
+        result = as_section(text, fragments, *args.as_section, _tags()) if args.as_section else assemble(text, fragments)
     except ValueError as refused:
-        # An id the fold cannot drop: nothing is written or deleted.
+        # An id the fold cannot drop, or a version whose tag exists: nothing is written or deleted.
         for e in str(refused).splitlines():
             print(f"error: {e}", file=sys.stderr)
         return 1
@@ -448,6 +490,9 @@ def main(argv: list[str]) -> int:
         sys.stdout.write(result)
         return 0
     changelog_path.write_text(result, encoding="utf-8")
+    if args.as_section:
+        print(f"wrote the {args.as_section[0]} section; every fragment is kept", file=sys.stderr)
+        return 0
     for n in fragments:
         (frag_dir / n).unlink()
     print(f"folded {len(fragments)} fragment(s) into CHANGELOG.md", file=sys.stderr)
