@@ -86,15 +86,23 @@ async fn backends_preview_describe_matches_the_ui() {
 
 /// A confirmed preview's answer with the two measured durations zeroed
 /// (`preview.elapsed_ms` and `preview.teardown.ms` differ between any two
-/// runs, here 3 against 2): every other byte must still match. A body that is
-/// not JSON is returned unchanged.
+/// runs, here 3 against 2): each must be present and a non-negative number
+/// first, so a missing or malformed one still fails; every other byte must
+/// still match. A body that is not JSON is returned unchanged.
 fn without_timings(bytes: &[u8]) -> Vec<u8> {
     let Ok(mut body) = serde_json::from_slice::<Value>(bytes) else {
         return bytes.to_vec();
     };
     if let Some(preview) = body.get_mut("preview") {
-        preview["elapsed_ms"] = json!(0);
-        preview["teardown"]["ms"] = json!(0);
+        let zero = |name: &str, slot: &mut Value| {
+            assert!(
+                slot.as_u64().is_some(),
+                "{name} is a non-negative number: {slot}"
+            );
+            *slot = json!(0);
+        };
+        zero("preview.elapsed_ms", &mut preview["elapsed_ms"]);
+        zero("preview.teardown.ms", &mut preview["teardown"]["ms"]);
     }
     serde_json::to_vec(&body).expect("a JSON value serialises")
 }
