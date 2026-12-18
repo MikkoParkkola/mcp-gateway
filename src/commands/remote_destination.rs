@@ -17,20 +17,13 @@ use super::cli_exit::{CliError, CliExit};
 use super::remote_admin::Call;
 use crate::cli::{CapCommand, Command};
 
-/// A URL or path as the question shows it: a URL with its path but without
-/// credentials, query or fragment; anything else as given.
+/// A URL the command sends, as the question shows it: scheme, host and port
+/// only. A path can hold a key, so it is not shown; text that is not a URL is
+/// replaced, never echoed, since it may hold a login too.
 fn shown(text: &str) -> String {
     match url::Url::parse(text) {
-        Ok(mut url) if url.has_host() => {
-            let _ = url.set_username("");
-            let _ = url.set_password(None);
-            url.set_query(None);
-            url.set_fragment(None);
-            url.to_string()
-        }
-        // Looks like a URL but does not parse: never echoed, it may hold a login.
-        _ if text.contains("://") => "<not a valid URL>".to_owned(),
-        _ => label(text),
+        Ok(url) if url.has_host() => url.origin().ascii_serialization(),
+        _ => "<not a valid URL>".to_owned(),
     }
 }
 
@@ -119,8 +112,9 @@ impl Destination {
 pub(super) fn destination_of(call: &Call, remote: &RemoteArgs) -> Result<Destination, CliError> {
     let env_url = std::env::var_os("MCP_GATEWAY_URL");
     // `--gateway` on the command line wins and is reported as the flag, even
-    // when the environment holds the same text.
+    // when the environment holds the same text; words after `--` are values.
     let flagged = std::env::args_os()
+        .take_while(|arg| arg != "--")
         .any(|arg| arg == "--gateway" || arg.to_string_lossy().starts_with("--gateway="));
     let destination = match (&remote.gateway, env_url) {
         (Some(named), Some(env)) if !flagged && env == std::ffi::OsStr::new(named) => {

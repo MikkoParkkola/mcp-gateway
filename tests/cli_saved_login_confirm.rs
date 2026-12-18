@@ -65,7 +65,7 @@ pub fn changes(home: &Home, target: &Gw) -> Vec<Change> {
         ),
         c(
             &["backends", "preview", "tavily", "--url", &url],
-            &["preview", "tavily", &url],
+            &["preview", "tavily", &target.base],
             "/ui/api/previews",
             false,
         ),
@@ -119,13 +119,13 @@ pub fn changes(home: &Home, target: &Gw) -> Vec<Change> {
         ),
         c(
             &["cap", "import", &spec, "--digest", "abc123"],
-            &["import", &spec],
+            &["import", &target.base],
             "/ui/api/import/openapi",
             true,
         ),
         c(
             &["cap", "import", "--preview", &spec],
-            &["import", &spec],
+            &["import", &target.base],
             "/ui/api/import/openapi/preview",
             true,
         ),

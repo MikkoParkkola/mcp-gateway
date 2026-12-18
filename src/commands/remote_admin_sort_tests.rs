@@ -55,7 +55,7 @@ fn every_other_form_is_a_change_that_names_its_target() {
                 "--url",
                 "http://u:p@h:9/x?k=v",
             ],
-            "backends preview tavily http://h:9/x",
+            "backends preview tavily http://h:9",
         ),
         (
             vec!["discovery", "list", "--source", "gateway"],
@@ -97,11 +97,11 @@ fn every_other_form_is_a_change_that_names_its_target() {
         ),
         (
             vec!["cap", "import", "http://h:9/s.yaml", "--digest", "ab"],
-            "cap import http://h:9/s.yaml",
+            "cap import http://h:9",
         ),
         (
             vec!["cap", "import", "http://h:9/s.yaml", "--preview"],
-            "cap import --preview http://h:9/s.yaml",
+            "cap import --preview http://h:9",
         ),
         (
             vec!["cap", "import", "--file", "s.yaml"],

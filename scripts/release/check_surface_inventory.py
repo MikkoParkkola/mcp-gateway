@@ -1011,6 +1011,7 @@ class Row:
     migration: str
     defined: str
     lineno: int
+    cell: int = -1  # the index of the `Defined at` cell in the row's table
 
 
 def cells(line: str) -> list[str]:
@@ -1046,7 +1047,10 @@ def parse_doc(text: str) -> list[Row]:
             return c[i] if i < len(c) else ""
 
         item = re.sub(r"^`(.*)`$", r"\1", get("item"))
-        rows.append(Row(surface, item, get("class"), get("reason"), get("migration"), get("defined at").strip("`"), n))
+        defined_cell = header.index("defined at") if "defined at" in header else -1
+        rows.append(
+            Row(surface, item, get("class"), get("reason"), get("migration"), get("defined at").strip("`"), n, defined_cell)
+        )
     return rows
 
 
@@ -1281,9 +1285,10 @@ def remap_citations(doc_text: str, base_lines, root: Path = ROOT) -> tuple[str, 
         if moved is None:
             listed.append(f"line {r.lineno}: cli item {r.id!r} cites {r.defined!r}, whose line is gone or changed")
         elif moved != int(n):
-            # `Defined at` is the last cell: replace its occurrence, never a mention in the reason.
-            head, _, tail = text[r.lineno - 1].rpartition(f"{path}:{n}")
-            text[r.lineno - 1] = f"{head}{path}:{moved}{tail}"
+            # Only inside the row's `Defined at` cell, found by its table header.
+            parts = re.split(r"(?<!\\)\|", text[r.lineno - 1])
+            parts[r.cell + 1] = parts[r.cell + 1].replace(f"{path}:{n}", f"{path}:{moved}", 1)
+            text[r.lineno - 1] = "|".join(parts)
     return "\n".join(text), listed
 
 

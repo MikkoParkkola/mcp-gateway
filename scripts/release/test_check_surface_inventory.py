@@ -901,6 +901,23 @@ def test_remap_leaves_an_unshifted_row_byte_identical() -> None:
     assert listed == [], listed
 
 
+def test_remap_edits_the_cell_the_header_names_whatever_its_place() -> None:
+    doc = (
+        "## Surface: cli\n"
+        "| Item | Defined at | Class | Reason | Migration |\n"
+        "|---|---|---|---|---|\n"
+        "| `mcp-gateway a` | src/cli/f.rs:3 | KEEP | see src/cli/f.rs:3 | - |\n"
+    )
+    base = {"src/cli/f.rs": ["l1", "l2", "a", "l4"]}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "src/cli/f.rs"
+        path.parent.mkdir(parents=True)
+        path.write_text("\n".join(["n1", "l1", "l2", "a", "l4"]), encoding="utf-8")
+        text, listed = inv.remap_citations(doc, base.get, Path(tmp))
+    assert "| src/cli/f.rs:4 | KEEP | see src/cli/f.rs:3 |" in text, text
+    assert listed == [], listed
+
+
 def test_remap_edits_the_defined_at_cell_not_a_mention_in_the_reason() -> None:
     doc = CITE_DOC.replace("| x | - | src/cli/f.rs:3 |", "| see src/cli/f.rs:3 | - | src/cli/f.rs:3 |")
     base = {"src/cli/f.rs": ["l1", "l2", "a", "l4", "b", "l6"], "src/cli/g.rs": ["g1", "g2"]}
