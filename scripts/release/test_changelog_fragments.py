@@ -164,12 +164,22 @@ class AsSection(unittest.TestCase):
         changelog = CHANGELOG.replace("Prose.\n", "Prose.\n\n" + fenced + "after the fence\n")
         got = self.section(changelog).split("## [1.1.0-beta.1]")[1]
         self.assertIn("## not a heading\n```\nafter the fence", got)
+        # The fragment lands in the Added subsection, outside the fence, even though a `## ` line precedes it.
+        self.assertIn("### Added\n\n- existing added (#1)\n- new feature (#9)\n", got)
+        self.assertEqual(got.split("### Added")[0].count("new feature"), 0)
         # An existing section of that version holding a fenced heading is replaced to its real end.
         stale = changelog.replace("## [1.0.0]", "## [1.1.0-beta.1] - 2026-01-15\n\n" + fenced + "stale tail\n\n## [1.0.0]")
         got = self.section(stale)
         self.assertNotIn("stale tail", got)
         self.assertEqual(got.count("## [1.1.0-beta.1]"), 1)
         self.assertTrue(got.endswith("## [1.0.0] - 2026-01-01\n\n### Added\n\n- old (#0)\n"))
+
+    def test_a_backtick_fence_with_a_backtick_in_its_info_string_opens_nothing(self):
+        # CommonMark: such a line is not a fence, so the heading after it is a real boundary.
+        odd = CHANGELOG.replace("Prose.\n", "Prose.\n\n```a`b\n")
+        got = self.section(odd)
+        self.assertTrue(got.endswith("## [1.0.0] - 2026-01-01\n\n### Added\n\n- old (#0)\n"))
+        self.assertEqual(got.count("## [1.0.0]"), 1)
 
     def test_a_changelog_without_unreleased_gets_the_section_above_the_newest_release(self):
         released = "# Changelog\n\n## [1.0.0] - 2026-01-01\n\n- old\n"
@@ -428,6 +438,11 @@ class Cli(unittest.TestCase):
         self.assertIn("- n (#9)", text.split("## [1.1.0-beta.1]")[1])
         self.assertNotIn("- n (#9)", text.split("## [1.1.0-beta.1]")[0])
         self.assertTrue((self.root / "changelog.d/9.added.md").exists())
+
+    def test_the_write_never_touches_a_file_that_is_already_there_beside_the_changelog(self):
+        (self.root / "CHANGELOG.md.tmp").write_text("keep", encoding="utf-8")
+        self.assertEqual(self.as_section()[0], 0)
+        self.assertEqual((self.root / "CHANGELOG.md.tmp").read_text(encoding="utf-8"), "keep")
 
     def test_as_section_dry_run_prints_and_writes_nothing(self):
         code, out = self.as_section("--dry-run")

@@ -35,6 +35,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -336,13 +337,10 @@ def assemble(changelog: str, fragments: dict[str, str]) -> str:
     lines = changelog.split("\n")
     if "## [Unreleased]" not in lines:
         # Right after a release: open a new Unreleased section above it.
-        first = next((i for i, x in enumerate(lines) if x.startswith("## ")), len(lines))
+        first = next(iter(_headings(lines)), len(lines))
         lines[first:first] = ["## [Unreleased]", ""]
     start = lines.index("## [Unreleased]")
-    end = next(
-        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
-        len(lines),
-    )
+    end = next((i for i in _headings(lines) if i > start), len(lines))
     clean = {n: drop_ids(text) for n, text in fragments.items()}
     section, left = drop_ids("\n".join(lines[start:end]))
     problems = [f"{FRAGMENT_DIR}/{n}:{p}" for n in sorted(clean, key=_order) for p in clean[n][1]]
@@ -395,7 +393,7 @@ def _headings(lines: list[str]) -> list[int]:
     """Indexes of the `## ` lines that sit outside a fenced code block."""
     found, fence = [], ""
     for i, line in enumerate(lines):
-        opening = re.match(r" {0,3}(`{3,}|~{3,})", line)
+        opening = re.match(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})", line)
         if not fence and opening:
             fence = opening.group(1)
         elif fence and re.fullmatch(r" {0,3}" + re.escape(fence[0]) + "{%d,}[ \t]*" % len(fence), line):
@@ -472,10 +470,15 @@ def _tags() -> set[str]:
 
 
 def _write_atomic(path: pathlib.Path, text: str) -> None:
-    """The file is replaced whole or not at all: a failed write leaves the old one."""
-    temp = path.with_name(path.name + ".tmp")
-    temp.write_text(text, encoding="utf-8")
-    os.replace(temp, path)
+    """The file is replaced whole or not at all: the text goes to a new, uniquely named file
+    beside it (never a name that exists), which replaces it only once fully written."""
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=path.name + ".", delete=False) as temp:
+        temp.write(text)
+    try:
+        os.replace(temp.name, path)
+    except OSError:
+        os.unlink(temp.name)
+        raise
 
 
 def _fragment_names() -> list[str]:
