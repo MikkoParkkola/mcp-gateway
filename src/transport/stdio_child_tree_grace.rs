@@ -33,6 +33,7 @@ impl ChildTree {
                 }
                 // MUTANT: the SIGTERM is never sent.
                 let sent: Result<(), rustix::io::Errno> = Err(rustix::io::Errno::PERM);
+                let _ = pid;
                 #[cfg(test)]
                 {
                     self.term_signals_sent += 1;
