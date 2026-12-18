@@ -1,1 +1,1 @@
-src/gateway/ui/decisions/accept.rs	operation_id	statement	a per-attempt nonce so two operation ids differ across restarts too	rand::rngx1,randomx1
+src/gateway/ui/decisions/accept.rs	operation_id	statement	id	rand::rngx1,randomx1

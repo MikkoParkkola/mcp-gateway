@@ -94,15 +94,14 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
 }
 
 /// An id shared by an approval's intent and outcome events: unique per
-/// attempt, whatever the clock says, by a process counter.
+/// attempt, whatever the clock says, by a process counter. The random nonce
+/// keeps two ids apart across a restart with a failed clock; it is not a
+/// secret and never authorises anything.
 fn operation_id(item_id: &str, scope_digest: &str) -> String {
     use rand::RngExt as _;
     static ATTEMPTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let attempt = ATTEMPTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a per-attempt nonce so two operation ids differ across restarts too"
-    )]
+    #[allow(clippy::disallowed_methods, reason = "id")]
     let nonce: u64 = rand::rng().random();
     let now = crate::clock::utc_now()
         .map(|at| at.to_rfc3339())
