@@ -75,8 +75,10 @@ enum Mark {
 /// What an abort does with the fresh tokens. Revoking one token at Google
 /// revokes the user's whole grant to the project, the connection they already
 /// had included, so only a disconnect of this account revokes, and then only
-/// when nothing else may depend on the grant. The choice is made, and audited,
-/// before any provider call.
+/// when nothing else may depend on the grant. The choice is made after the
+/// code exchange and before any provider revocation request; the callback then
+/// tries to audit it before acting, and a failed audit write does not stop a
+/// revocation.
 #[derive(Clone, Copy)]
 enum Fresh {
     Revoke,
@@ -648,8 +650,8 @@ where
             }
         };
         // The audit row names the decision actually taken, which is made here,
-        // under the gate, before any provider call; the page reports how a
-        // revoke went.
+        // under the gate, before any revocation request (the code exchange has
+        // already run); the page reports how a revoke went.
         if let FenceCause::Disconnected = cause {
             let (fresh, note) = self.fenced_choice(family).await;
             let _ = audit("account_grant_fenced", Some(note)).await;
@@ -719,7 +721,8 @@ where
     /// tokens, because revoking at Google would kill that connection too.
     /// The one exception is a fence caused by a disconnect: the account is
     /// already gone, so the new tokens are revoked (refresh token if there is
-    /// one, else the access token) and the outcome shown on the page.
+    /// one, else the access token) and the outcome shown on the page, unless
+    /// another entry may hold a Google grant, when they are only dropped.
     async fn abort_after_exchange(
         &self,
         provider: &Provider<H, C, S>,
