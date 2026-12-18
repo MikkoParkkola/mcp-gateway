@@ -16,7 +16,7 @@ mod pty;
 #[path = "common/stream.rs"]
 mod stream;
 
-use dest::{Gw, Home, bearer};
+use dest::{Gw, Home, Reply, bearer};
 
 fn ask(home: &Home, argv: &[&str], typed: &str) -> pty::Ran {
     pty::run(home.command(argv, &[]), typed)
@@ -104,7 +104,16 @@ fn yes_at_the_question_sends_once() {
 /// not asked again between the describe request and the run request.
 #[test]
 fn an_accepted_preview_asks_once_and_runs() {
-    let (saved, listener, target) = (Gw::ok(), Gw::ok(), Gw::ok());
+    let (listener, target) = (Gw::ok(), Gw::ok());
+    // The describe step answers as a gateway does: a confirmation and a
+    // description of what the run would do.
+    let saved = Gw::start(|r| {
+        if r.path.starts_with("/ui/api/previews") {
+            Reply::Json(r#"{"confirm":"c1","preview":"would run tavily"}"#.to_owned())
+        } else {
+            Reply::Json(dest::SIGNED_IN.to_owned())
+        }
+    });
     let home = Home::new(&listener);
     home.login(&saved);
     let url = format!("{}/", target.base);
@@ -120,11 +129,26 @@ fn an_accepted_preview_asks_once_and_runs() {
         ran.screen
     );
     let seen = saved.requests();
-    assert!(
-        dest::reached(&seen, "", "/ui/api/previews"),
-        "the preview was sent to the saved gateway:\n{}",
+    let got: Vec<String> = seen
+        .iter()
+        .map(|r| format!("{} {}", r.method, r.path))
+        .collect();
+    assert_eq!(
+        got,
+        ["POST /ui/api/previews", "POST /ui/api/previews"],
+        "describe, then run:\n{}",
         ran.screen
     );
+    assert!(
+        seen[1].body.contains("c1"),
+        "the run carries the confirmation: {}",
+        seen[1].body
+    );
+    assert!(
+        seen.iter().all(|r| r.auth == bearer()),
+        "the saved key on both"
+    );
+    assert_eq!(ran.status.code(), Some(0), "completes:\n{}", ran.screen);
     assert!(
         listener.requests().is_empty() && target.requests().is_empty(),
         "another gateway was asked"

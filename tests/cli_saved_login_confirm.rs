@@ -16,16 +16,29 @@ mod dest;
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
 
-use dest::{Gw, Home, bearer, reached};
+use dest::{Gw, Home, Reply, bearer};
 
 /// One change form: argv, what the question must name (command and target),
-/// the request path it sends, and whether `--yes` sends exactly one request
-/// (a preview or an import describes first).
+/// the verb and path it sends, and how many requests `--yes` sends (a backend
+/// preview describes first, then runs).
 pub struct Change {
     pub argv: Vec<String>,
     pub names: Vec<String>,
     pub path: &'static str,
-    pub one_request: bool,
+    pub method: &'static str,
+    pub count: usize,
+}
+
+/// A saved gateway that answers a preview's describe step the way a gateway
+/// does (a confirmation and a description), and everything else signed-in.
+pub fn saved_gateway() -> Gw {
+    Gw::start(|r| {
+        if r.path.starts_with("/ui/api/previews") {
+            Reply::Json(r#"{"confirm":"c1","preview":"would run tavily"}"#.to_owned())
+        } else {
+            Reply::Json(dest::SIGNED_IN.to_owned())
+        }
+    })
 }
 
 /// The change forms; `target` is a recording gateway whose URL the preview and
@@ -34,11 +47,20 @@ pub fn changes(home: &Home, target: &Gw) -> Vec<Change> {
     let yaml = home.write("weather.yaml", "name: weather\n");
     let spec = format!("{}/spec.yaml", target.base);
     let url = format!("{}/", target.base);
+    // `one` is true for a form that sends one request; false only for the
+    // backend preview, which describes and then runs.
     let c = |argv: &[&str], names: &[&str], path: &'static str, one: bool| Change {
         argv: argv.iter().map(|s| (*s).to_owned()).collect(),
         names: names.iter().map(|s| (*s).to_owned()).collect(),
         path,
-        one_request: one,
+        method: match argv {
+            ["backends", "update", ..] => "PATCH",
+            ["cap", "remote", "update", ..] => "PUT",
+            ["cap", "remote", "remove", ..] => "DELETE",
+            ["discovery", "list", ..] => "GET",
+            _ => "POST",
+        },
+        count: if one { 1 } else { 2 },
     };
     vec![
         c(
@@ -108,22 +130,22 @@ pub fn changes(home: &Home, target: &Gw) -> Vec<Change> {
             true,
         ),
         c(
-            &["cap", "import", &spec],
+            &["cap", "import", &spec, "--digest", "abc123"],
             &["import", &spec],
             "/ui/api/import/openapi",
-            false,
+            true,
         ),
         c(
             &["cap", "import", "--preview", &spec],
             &["import", &spec],
-            "/ui/api/import/openapi",
-            false,
+            "/ui/api/import/openapi/preview",
+            true,
         ),
         c(
             &["cap", "import", "--file", &yaml],
             &["import", &yaml],
             "/ui/api/import/openapi",
-            false,
+            true,
         ),
     ]
 }
@@ -148,6 +170,9 @@ fn a_change_without_a_terminal_is_refused_before_any_request() {
     home.login(&saved);
     let mut failed = Vec::new();
     for change in changes(&home, &target) {
+        for gw in [&saved, &listener, &target] {
+            gw.clear();
+        }
         let argv = words(&change, &[]);
         let args: Vec<&str> = argv.iter().map(String::as_str).collect();
         let out = home.run(&args, &[]);
@@ -168,8 +193,8 @@ fn a_change_without_a_terminal_is_refused_before_any_request() {
             ("listener", &listener),
             ("target", &target),
         ] {
-            if !gw.requests().is_empty() {
-                why.push(format!("the {who} gateway was asked"));
+            for r in gw.requests() {
+                why.push(format!("the {who} gateway got {} {}", r.method, r.path));
             }
         }
         if !why.is_empty() {
@@ -184,28 +209,50 @@ fn a_change_without_a_terminal_is_refused_before_any_request() {
 /// is never contacted by the command.
 #[test]
 fn yes_sends_the_change_to_the_saved_gateway() {
-    let (saved, listener, target) = (Gw::ok(), Gw::ok(), Gw::ok());
+    let (saved, listener, target) = (saved_gateway(), Gw::ok(), Gw::ok());
     let home = Home::new(&listener);
     home.login(&saved);
     let mut failed = Vec::new();
     for change in changes(&home, &target) {
-        saved.clear();
+        for gw in [&saved, &listener, &target] {
+            gw.clear();
+        }
         let argv = words(&change, &["--yes"]);
         let args: Vec<&str> = argv.iter().map(String::as_str).collect();
         let out = home.run(&args, &[]);
         let seen = saved.requests();
         let mut why = Vec::new();
-        if change.one_request && seen.len() != 1 {
-            why.push(format!("{} requests, not 1", seen.len()));
+        let got: Vec<String> = seen
+            .iter()
+            .map(|r| format!("{} {}", r.method, r.path))
+            .collect();
+        if seen.len() != change.count {
+            why.push(format!(
+                "{} requests, wanted {}: {got:?}",
+                seen.len(),
+                change.count
+            ));
         }
-        if !reached(&seen, "", change.path) {
-            why.push(format!("no request to {}", change.path));
+        // The first request is the form's own verb and exact path; a preview
+        // then runs: the same endpoint again, carrying the confirmation the
+        // describe step returned.
+        if !dest::sent(&seen[..seen.len().min(1)], change.method, change.path) {
+            why.push(format!(
+                "first request is not {} {}",
+                change.method, change.path
+            ));
+        }
+        if change.count == 2 && !seen.get(1).is_some_and(|r| r.body.contains("c1")) {
+            why.push("the run does not carry the confirmation".to_owned());
         }
         if seen.iter().any(|r| r.auth != bearer()) {
             why.push("a request without the saved key".to_owned());
         }
-        if !listener.requests().is_empty() || !target.requests().is_empty() {
-            why.push("the listener or the carried URL was asked".to_owned());
+        for r in listener.requests().iter().chain(target.requests().iter()) {
+            why.push(format!(
+                "the listener or carried URL got {} {}",
+                r.method, r.path
+            ));
         }
         if !why.is_empty() {
             failed.push(format!("{argv:?}: {why:?}; stderr: {}", out.stderr));

@@ -53,8 +53,16 @@ fn a_read_goes_to_the_saved_logins_gateway() {
         let out = home.run(&args, &[]);
         let seen = saved.requests();
         let mut why = Vec::new();
-        if seen.len() != 1 || !dest::reached(&seen, "", path) {
-            why.push(format!("{} requests, wanted one to {path}", seen.len()));
+        let method = if argv.iter().any(|w| w == "validate") {
+            "POST"
+        } else {
+            "GET"
+        };
+        if seen.len() != 1 || !dest::sent(&seen, method, path) {
+            why.push(format!(
+                "{} requests, wanted one {method} {path}",
+                seen.len()
+            ));
         }
         if seen.iter().any(|r| r.auth != bearer()) {
             why.push("not the saved key".to_owned());
@@ -99,6 +107,9 @@ fn a_named_gateway_never_gets_a_login_saved_for_another_origin() {
         same_port_other_host,
         same_port_other_scheme,
     ] {
+        for gw in [&saved, &listener, &other] {
+            gw.clear();
+        }
         let by_flag = home.run(&["registry", "search", "--gateway", &target], &[]);
         let by_env = home.run(&["registry", "search"], &[("MCP_GATEWAY_URL", &target)]);
         for (how, out) in [("flag", by_flag), ("env", by_env)] {
@@ -117,6 +128,8 @@ fn a_named_gateway_never_gets_a_login_saved_for_another_origin() {
         }
         for gw in [&saved, &listener, &other] {
             assert!(gw.requests().is_empty(), "{target}: a request was sent");
+            // Counted before any HTTP is parsed: a TLS attempt would show.
+            assert_eq!(gw.connections(), 0, "{target}: a connection was opened");
         }
     }
 }
@@ -220,6 +233,11 @@ fn a_saved_gateway_that_fails_is_not_replaced_by_the_listener() {
             out.stderr
         );
         assert_ne!(out.code, Some(0), "the failure is reported");
+        assert!(
+            out.code.is_some(),
+            "a normal exit, not a crash: {}",
+            out.stderr
+        );
         if want_code.is_some() {
             assert_eq!(out.code, want_code, "a rejected key is the auth exit");
         }

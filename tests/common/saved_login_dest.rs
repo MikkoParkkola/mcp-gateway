@@ -42,6 +42,9 @@ pub enum Reply {
 pub struct Gw {
     pub base: String,
     seen: Arc<Mutex<Vec<Seen>>>,
+    /// Connections accepted, counted before any HTTP is parsed, so a TLS
+    /// attempt against this plaintext mock is seen too.
+    conns: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Gw {
@@ -52,8 +55,11 @@ impl Gw {
         let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
         let log = seen.clone();
         let reply = Arc::new(reply);
+        let conns: Arc<std::sync::atomic::AtomicUsize> = Arc::default();
+        let counted = conns.clone();
         std::thread::spawn(move || {
             while let Ok((mut socket, _)) = listener.accept() {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let (log, reply) = (log.clone(), reply.clone());
                 // One thread per connection and a bounded read: a client that
                 // stops mid-request cannot stall the next one.
@@ -81,7 +87,12 @@ impl Gw {
                 });
             }
         });
-        Self { base, seen }
+        Self { base, seen, conns }
+    }
+
+    /// Connections accepted since the last [`Gw::clear`].
+    pub fn connections(&self) -> usize {
+        self.conns.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// A gateway answering every request signed-in.
@@ -95,6 +106,7 @@ impl Gw {
 
     pub fn clear(&self) {
         self.seen.lock().expect("lock").clear();
+        self.conns.store(0, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// The port of the gateway, as text.
@@ -258,6 +270,12 @@ impl Home {
             .expect("run mcp-gateway");
         Out::of(&out)
     }
+}
+
+/// Whether `seen` holds a `method` request for exactly `path` (query ignored).
+pub fn sent(seen: &[Seen], method: &str, path: &str) -> bool {
+    seen.iter()
+        .any(|r| r.method == method && r.path.split('?').next() == Some(path))
 }
 
 /// Whether `seen` holds a request (of `method`, or of any when it is empty)

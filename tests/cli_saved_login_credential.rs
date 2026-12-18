@@ -149,33 +149,46 @@ fn a_change_whose_answer_is_lost_is_reported_unknown() {
 /// and stderr never hold the key.
 #[test]
 fn a_body_that_echoes_the_saved_key_is_masked() {
+    // The redactor masks an echoed key as `[redacted]`; a key that masks onto
+    // another key of the object is renamed, never merged or dropped.
     let bodies = [
         (
             200,
             format!(r#"{{"entries":[],"total":0,"query":"{KEY}"}}"#),
-            "total",
         ),
-        (200, format!(r#"{{"{KEY}":1,"other":2}}"#), "other"),
-        (400, format!(r#"{{"error":"bad key {KEY}"}}"#), "bad key"),
+        (200, format!(r#"{{"{KEY}":1,"[redacted]":2}}"#)),
+        (400, format!(r#"{{"error":"bad key {KEY}"}}"#)),
     ];
-    for (status, body, shown) in bodies {
+    for (status, body) in bodies {
+        let want = serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| v.as_object().map(serde_json::Map::len));
         let saved = probe_then(move |_| Reply::Status(status, body.clone()));
         let listener = Gw::ok();
         let home = Home::new(&listener);
         home.login(&saved);
-        let out = home.run(&["registry", "search", "x"], &[]);
+        let out = home.run(&["registry", "search", "x", "--json"], &[]);
         assert_eq!(
             saved.requests().len(),
             1,
             "{status}: the saved gateway was asked"
         );
-        // The rest of the answer is printed (masked), or the whole answer is
-        // refused with the unsafe-body error; it is never silently dropped.
         let all = format!("{}{}", out.stdout, out.stderr);
-        assert!(
-            all.contains(shown) || (status == 200 && out.code != Some(0)),
-            "{status}: the answer is shown or refused: {all}"
-        );
+        assert!(all.contains("[redacted]"), "{status}: masked: {all}");
+        if status == 200 {
+            assert_eq!(out.code, Some(0), "{status}: printed: {all}");
+            let shown: serde_json::Value = serde_json::from_str(&out.stdout)
+                .unwrap_or_else(|e| panic!("{status}: stdout is not JSON ({e}): {}", out.stdout));
+            let object = shown.as_object().expect("an object");
+            assert_eq!(
+                Some(object.len()),
+                want,
+                "{status}: no entry is dropped or merged: {shown}"
+            );
+        } else {
+            assert_eq!(out.code, Some(4), "{status}: the gateway's refusal: {all}");
+            assert!(all.contains("bad key"), "{status}: its message: {all}");
+        }
         assert!(
             !out.stdout.contains(KEY),
             "{status}: key on stdout: {}",

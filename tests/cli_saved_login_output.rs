@@ -88,6 +88,14 @@ fn the_destination_is_named_on_stderr_and_stdout_is_unchanged() {
         ],
         &[],
     );
+    assert_eq!(json.code, Some(0), "implicit --json works: {}", json.stderr);
+    assert_eq!(
+        named_json.code,
+        Some(0),
+        "named --json works: {}",
+        named_json.stderr
+    );
+    assert!(!named_json.stdout_raw.is_empty(), "JSON is printed");
     assert_eq!(
         json.stdout_raw, named_json.stdout_raw,
         "--json stdout is unchanged byte for byte"
