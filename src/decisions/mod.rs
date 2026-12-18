@@ -105,6 +105,35 @@ pub(crate) struct CapabilityChange {
     pub(crate) content: String,
 }
 
+/// Why a lock leaves a file for the operator to look at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FindingKind {
+    /// Unlisted, with a name no entry holds: served unpinned until approved.
+    Unapproved,
+    /// Unlisted, with a name some entry holds: refused.
+    Shadowing,
+    /// Not served although it was approved, or although it is unlisted and
+    /// serviceable: it failed to parse or a later check refused it.
+    NotLoadable,
+}
+
+/// One file the lock holds back or has not approved, as the last load of its
+/// root judged it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CapabilityFinding {
+    /// The capability's path on disk; never shown.
+    pub(crate) file: String,
+    /// The root as configured: the lock's first key; never shown.
+    pub(crate) root: String,
+    /// The path below the root: the lock's second key; never shown.
+    pub(crate) relative: String,
+    /// SHA-256 of the bytes judged.
+    pub(crate) digest: String,
+    /// The name its bytes parse to, or the lock's.
+    pub(crate) name: String,
+    pub(crate) kind: FindingKind,
+}
+
 /// A changed capability's file that one pass could neither read nor parse:
 /// still a recorded change, so it is listed, never left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,6 +220,8 @@ pub(crate) struct DecisionSet {
     changes: BTreeMap<(String, String), CapabilityChange>,
     /// Each backend's changed files its last pass could not judge.
     unjudged: BTreeMap<(String, String), CapabilityUnreadable>,
+    /// Each backend's files the lock holds back or has not approved.
+    findings: BTreeMap<(String, String), CapabilityFinding>,
     adopt: Vec<AdoptFind>,
     unreadable: Vec<UnreadableFile>,
     /// The generation of the discovery listing `adopt` and `unreadable`
@@ -215,6 +246,7 @@ impl DecisionSet {
             held_lost: std::collections::BTreeSet::new(),
             changes: BTreeMap::new(),
             unjudged: BTreeMap::new(),
+            findings: BTreeMap::new(),
             adopt: Vec::new(),
             unreadable: Vec::new(),
             discovery_generation: None,
@@ -286,6 +318,21 @@ impl DecisionSet {
         for file in files {
             self.unjudged
                 .insert((backend.to_string(), file.file.clone()), file);
+        }
+    }
+
+    /// Replace one backend's files the lock holds back or has not approved.
+    /// Listed from the next refresh; the tick calls this with the other
+    /// capability setters, under one lock.
+    pub(crate) fn set_capability_findings(
+        &mut self,
+        backend: &str,
+        findings: Vec<CapabilityFinding>,
+    ) {
+        self.findings.retain(|(owner, _), _| owner != backend);
+        for finding in findings {
+            self.findings
+                .insert((backend.to_string(), finding.file.clone()), finding);
         }
     }
 
@@ -622,9 +669,19 @@ pub(crate) struct Outcome {
 pub(crate) enum Lookup {
     /// An access request, with the raw parts a decision names.
     Access(Box<items::OpenRequest>),
+    /// A capability the lock holds back or has not approved, as listed.
+    Capability(Box<Value>),
     /// Another kind of decision, which a resolve does not take.
     Other,
 }
+
+/// The item kinds a lock's verdicts list: the ones an approval acts on.
+const CAPABILITY_KINDS: [&str; 4] = [
+    "capability_unapproved",
+    "capability_shadows",
+    "capability_not_loadable",
+    "capability_changed",
+];
 
 impl Shared {
     /// A handle over a set keyed by `key`.
@@ -683,8 +740,18 @@ impl Shared {
         Ok(set
             .items
             .iter()
-            .any(|item| item.get("id").and_then(Value::as_str) == Some(id))
-            .then_some(Lookup::Other))
+            .find(|item| item.get("id").and_then(Value::as_str) == Some(id))
+            .map(|item| {
+                let capability = item
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .is_some_and(|kind| CAPABILITY_KINDS.contains(&kind));
+                if capability {
+                    Lookup::Capability(Box::new(item.clone()))
+                } else {
+                    Lookup::Other
+                }
+            }))
     }
 
     /// Apply `change` under the write lock.

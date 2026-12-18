@@ -82,12 +82,19 @@ fn check_resolve(request: &ResolveRequest) -> Result<(), &'static str> {
         return Err("scope_digest must be the 64 hex characters the listing gave");
     }
     match (request.action, request.ttl_seconds, request.permanent) {
-        (ResolveAction::Accept, Some(ttl), false) if (1..=TTL_MAX_SECONDS).contains(&ttl) => Ok(()),
-        (ResolveAction::Accept, None, true) | (ResolveAction::Deny, None, false) => Ok(()),
-        (ResolveAction::Accept, ..) => {
-            Err("an accept needs ttl_seconds (1 second to 1 year) or permanent: true, not both")
-        }
+        // An accept's terms belong to what it grants: `check_grant_terms`,
+        // once the item is known to be an access request.
+        (ResolveAction::Accept, ..) | (ResolveAction::Deny, None, false) => Ok(()),
         (ResolveAction::Deny, ..) => Err("a deny takes no ttl_seconds and no permanent"),
+    }
+}
+
+/// An access request's accept: a ttl in range, or permanent, not both.
+fn check_grant_terms(request: &ResolveRequest) -> Result<(), &'static str> {
+    match (request.ttl_seconds, request.permanent) {
+        (Some(ttl), false) if (1..=TTL_MAX_SECONDS).contains(&ttl) => Ok(()),
+        (None, true) => Ok(()),
+        _ => Err("an accept needs ttl_seconds (1 second to 1 year) or permanent: true, not both"),
     }
 }
 
@@ -103,22 +110,51 @@ pub(super) async fn resolve_decision(
     RoutePath(id): RoutePath<String>,
     body: Bytes,
 ) -> Response {
-    // The permission first: a caller without it learns nothing and writes
-    // nothing, whatever the body says. The row names the action; the role
-    // the request's pinned generation maps must allow it.
+    // The permission first: a caller holding neither the grant action (the
+    // route's row) nor the approval action learns nothing and writes nothing,
+    // whatever the body says. A caller holding either is admitted, and the
+    // kind of the open decision then decides which one it needs.
+    // The role the request's pinned generation maps must allow it.
     let (actor, action) = match admitted_actor(&generation, &guard) {
         Ok(admitted) => admitted,
         Err(refused) => return *refused,
     };
-    let authorization = ControlPlaneRbac::authorize(&actor, action);
-    if !authorization.allowed {
+    let held = Held {
+        grant: ControlPlaneRbac::authorize(&actor, action).allowed,
+        approve: ControlPlaneRbac::authorize(&actor, ControlPlaneAction::ApproveServer).allowed,
+    };
+    resolve_held(&state, &actor, held, &id, &body).await
+}
+
+/// What a caller may do with an open decision: each kind needs its own
+/// permission, so a capability needs approval and an access request a grant.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Held {
+    /// May resolve access requests: the route's row, the grant action.
+    pub(super) grant: bool,
+    /// May approve capabilities.
+    pub(super) approve: bool,
+}
+
+/// [`resolve_decision`] for an actor whose permissions are known. A caller
+/// holding neither is refused before anything is read. One holding either is
+/// admitted, and the open decision's kind then decides which permission it
+/// needs; the route's row (the grant action) is no longer the whole rule.
+pub(super) async fn resolve_held(
+    state: &Arc<AppState>,
+    actor: &crate::control_plane::ControlPlaneActor,
+    held: Held,
+    id: &str,
+    body: &[u8],
+) -> Response {
+    if !held.grant && !held.approve {
         return resolve_error(
             StatusCode::FORBIDDEN,
             "forbidden",
-            "this caller may not resolve access requests",
+            "this caller may not resolve decisions",
         );
     }
-    let request: ResolveRequest = match serde_json::from_slice(&body) {
+    let request: ResolveRequest = match serde_json::from_slice(body) {
         Ok(request) => request,
         Err(_) => {
             return resolve_error(
@@ -137,21 +173,34 @@ pub(super) async fn resolve_decision(
     // One resolve at a time: the item is read, judged and written under this
     // mutex, so a second resolve of an id sees what the first one did.
     let _resolving = decisions.resolving().await;
-    let open = match decisions.request(&id) {
+    let looked = decisions.request(id);
+    // Each kind of open decision needs its own permission: a capability
+    // approval, an access request the grant action. The list shows every item
+    // to anyone with admin standing, so this does not hide that an item
+    // exists; it only keeps a caller from acting on a kind it may not
+    // resolve. Other kinds are answered as before to any admitted caller; an
+    // id with nothing open is judged in `answer_gone`, which refuses a
+    // caller without the grant action once an outcome was recorded for it.
+    let refused = match &looked {
+        Ok(Some(Lookup::Capability(_))) => !held.approve,
+        Ok(Some(Lookup::Access(_))) => !held.grant,
+        Ok(Some(Lookup::Other) | None) | Err(_) => false,
+    };
+    if refused {
+        return resolve_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "this caller may not resolve this kind of decision",
+        );
+    }
+    let open = match looked {
         Err(sources) => return unavailable(&sources),
         // Gone: resolved here before (a retry gets what was recorded), or
         // never open.
-        Ok(None) => {
-            return match decisions.outcome(&id, &request.scope_digest) {
-                Some(done) => answer_again(&done, &request),
-                None if decisions.resolved(&id) => already_resolved(),
-                None => resolve_error(
-                    StatusCode::NOT_FOUND,
-                    "not_found",
-                    "no open decision has this id",
-                ),
-            };
-        }
+        Ok(None) => return answer_gone(decisions, id, &request, held),
+        // A kind this route cannot resolve (an adopt, a client file): any
+        // admitted caller gets this, as a grant holder did before capability
+        // kinds existed.
         Ok(Some(Lookup::Other)) => {
             return resolve_error(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -159,19 +208,27 @@ pub(super) async fn resolve_decision(
                 "only access requests can be resolved here yet",
             );
         }
+        Ok(Some(Lookup::Capability(item))) => {
+            return resolve_capability(&item, &request);
+        }
         Ok(Some(Lookup::Access(open))) => open,
     };
+    if request.action == ResolveAction::Accept
+        && let Err(message) = check_grant_terms(&request)
+    {
+        return resolve_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", message);
+    }
     // A later refusal reopens a denied request under the same id with a new
     // digest: a retry naming the old digest gets the old outcome, and the
     // reopened request can be denied afresh.
-    if let Some(done) = decisions.outcome(&id, &request.scope_digest) {
+    if let Some(done) = decisions.outcome(id, &request.scope_digest) {
         return answer_again(&done, &request);
     }
     if let Some(changed) = check_scope(&open, &request.scope_digest) {
         return changed;
     }
     match request.action {
-        ResolveAction::Deny => deny(&state, decisions, &actor, &id, &open, &request),
+        ResolveAction::Deny => deny(state, decisions, actor, id, &open, &request),
         ResolveAction::Accept => resolve_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "not_available_yet",
@@ -180,12 +237,57 @@ pub(super) async fn resolve_decision(
     }
 }
 
+/// The answer for an id with no open decision: what was recorded for a
+/// resolve of it here (a retry of an access request's), else not found. An
+/// accept of an id resolved here is judged by an access request's terms
+/// first, as it was when it was open.
+///
+/// Every outcome recorded in this slice belongs to an access request, so a
+/// caller without the grant action is refused with 403 for an id that has a
+/// recorded outcome or is marked resolved, as for an open access request, and
+/// reaches no recorded answer. When capability outcomes are recorded (a later
+/// slice) this branch must look at the outcome's kind instead.
+fn answer_gone(decisions: &Shared, id: &str, request: &ResolveRequest, held: Held) -> Response {
+    let done = decisions.outcome(id, &request.scope_digest);
+    let recorded = done.is_some() || decisions.resolved(id);
+    if recorded && !held.grant {
+        return resolve_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "this caller may not resolve this kind of decision",
+        );
+    }
+    if recorded
+        && request.action == ResolveAction::Accept
+        && let Err(message) = check_grant_terms(request)
+    {
+        return resolve_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", message);
+    }
+    match done {
+        Some(done) => answer_again(&done, request),
+        None if decisions.resolved(id) => already_resolved(),
+        None => not_found(),
+    }
+}
+
+fn not_found() -> Response {
+    resolve_error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        "no open decision has this id",
+    )
+}
+
 /// The scope the admin was shown against the request as it is now: a
 /// request that changed since is answered with what it is now, and nothing
 /// is written.
 fn check_scope(open: &OpenRequest, scope_digest: &str) -> Option<Response> {
-    let current = open
-        .item
+    scope_conflict(&open.item, scope_digest)
+}
+
+/// [`check_scope`] over any listed item.
+fn scope_conflict(item: &Value, scope_digest: &str) -> Option<Response> {
+    let current = item
         .get("scope_digest")
         .and_then(Value::as_str)
         .unwrap_or_default();
@@ -195,12 +297,44 @@ fn check_scope(open: &OpenRequest, scope_digest: &str) -> Option<Response> {
             Json(json!({
                 "error": "scope_changed",
                 "message": "the request changed since it was listed; nothing was written",
-                "scope": open.item.get("scope").cloned().unwrap_or(Value::Null),
+                "scope": item.get("scope").cloned().unwrap_or(Value::Null),
                 "scope_digest": current,
             })),
         )
             .into_response()
     })
+}
+
+/// Resolve a capability item the lock listed, for a caller who may approve
+/// it. A deny is not taken (the design says only that a reject leaves the
+/// file refused); an accept takes neither a ttl nor `permanent`, and is not
+/// available yet.
+fn resolve_capability(item: &Value, request: &ResolveRequest) -> Response {
+    if request.action == ResolveAction::Deny {
+        return resolve_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "not_resolvable",
+            "a capability is approved or left as it is; a deny is not taken here",
+        );
+    }
+    // `ttl_seconds: null` and `permanent: false` are the fields' absent
+    // values and pass: telling "sent as false" from "not sent" would need a
+    // second representation of the body, for no benefit to a caller.
+    if request.ttl_seconds.is_some() || request.permanent {
+        return resolve_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_body",
+            "approving a capability takes no ttl_seconds and no permanent",
+        );
+    }
+    if let Some(changed) = scope_conflict(item, &request.scope_digest) {
+        return changed;
+    }
+    resolve_error(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "not_available_yet",
+        "approving a capability is not available yet",
+    )
 }
 
 /// A retry of a resolve recorded at this scope digest: a deny gets the
