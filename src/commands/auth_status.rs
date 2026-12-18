@@ -12,11 +12,12 @@ use mcp_gateway::cli::auth::AuthStatusArgs;
 use serde_json::Value;
 
 use super::cli_exit::{
-    CliError, CliExit, CliOutcome, PipeClose, Request, emit, emit_to, status_kind,
+    CliError, CliExit, CliOutcome, CredentialSource, PipeClose, Request, emit, emit_to, status_kind,
+    token_remedy,
 };
 use super::dashboard_link::{
     AdminCallError, AdminFailureKind, AdminResponse, Remedies, TOKEN_ENV, TokenError,
-    admin_call_url, read_token, resolved, transport,
+    admin_call_url, origin_of, read_token, resolved, transport,
 };
 
 /// The route the probe reads.
@@ -342,8 +343,14 @@ async fn status_run(
         }
     };
     let stdout = document(source, &shown, &token, &judged, json);
-    (
-        CliOutcome::probed(stdout, judged.exit, json, &[&token]),
-        token,
-    )
+    let out = CliOutcome::probed(stdout, judged.exit, json, &[&token]);
+    // A rejected saved key names the fix `api` and `dashboard-link` name; a rejected token needs none, its
+    // credential line names the variable.
+    let out = if source == Source::SavedLogin && judged.verdict == Verdict::Rejected {
+        let remedy = token_remedy(&origin_of(&base), CredentialSource::Saved);
+        out.with_remedy(&remedy, &[&token])
+    } else {
+        out
+    };
+    (out, token)
 }
