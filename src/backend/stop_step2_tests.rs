@@ -67,11 +67,12 @@ fn bucket(sent: &[Sent]) -> Bucket {
     if sent.is_empty() {
         return Bucket::NothingSent;
     }
-    // A skip explains a kill with no SIGTERM only if it was really late and
-    // came before the kill.
-    let skipped = sent
-        .iter()
-        .position(|s| matches!(s, Sent::SkipLate { late } if !late.is_zero()));
+    // A skip explains a kill with no SIGTERM only if the reaper ran late enough
+    // to be allowed it (the production threshold, the one value both sides read)
+    // and the skip came before the kill: a stall happened for that backend.
+    let skipped = sent.iter().position(
+        |s| matches!(s, Sent::SkipLate { late } if *late >= signal_log::skip_threshold()),
+    );
     match (term, kill) {
         (Some(t), Some(k)) if t < k => Bucket::GotTerm,
         (Some(_), None) => Bucket::GotTerm,
@@ -122,26 +123,13 @@ fn running(pids: &[Pid]) -> (Vec<i32>, usize) {
     (leaders, in_groups)
 }
 
-/// Linux only: the watched leaders still running right now, one stat read each
-/// (zombies excluded). The tight reading taken first at the return, before the
-/// full scan walks the whole table.
+/// Linux only: the watched leaders still running right now, by the kernel's own
+/// answer for a child (zombies are exited, not running). The tight reading taken
+/// first at the return, before the full scan walks the whole table.
 fn leaders_running(pids: &[Pid]) -> Vec<i32> {
     pids.iter()
-        .map(|p| p.as_raw_nonzero().get())
-        .filter(
-            |pid| match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-                Ok(stat) => stat
-                    .rsplit_once(") ")
-                    .is_some_and(|(_, rest)| !rest.starts_with('Z')),
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::NotFound
-                        || error.raw_os_error() == Some(3) =>
-                {
-                    false
-                }
-                Err(error) => panic!("the process table cannot be read for {pid}: {error}"),
-            },
-        )
+        .filter(|pid| kernel_view(**pid) == Some(false))
+        .map(|pid| pid.as_raw_nonzero().get())
         .collect()
 }
 
@@ -160,12 +148,11 @@ enum Judge {
 }
 
 /// Judges one run. Both judged forms: the buckets cover every backend, none ends
-/// with no signal on record or by a kill with no SIGTERM and no reason, none
-/// still runs when the stop returns (`still` is the leaders still running and
-/// the count in their groups), and at least one got its SIGTERM first (a
-/// loaded host may skip some late, never all). The idle form also wants every
-/// SIGTERM first, nothing running or signalled 2 s on, and the peer's own mark
-/// of each SIGTERM that no kill followed.
+/// with no signal on record or by a kill with no SIGTERM and no stall (a skip
+/// late enough, before the kill), and none still runs when the stop returns
+/// (`still` is the leaders still running and the count in their groups). The
+/// idle form also wants every SIGTERM first, nothing running or signalled 2 s on,
+/// and the peer's own mark of each SIGTERM that no kill followed.
 fn judge_run(
     judge: Judge,
     n: usize,
@@ -198,13 +185,10 @@ fn judge_run(
         0,
         "a backend's ending is unresolved: {odd:?}"
     );
-    // One stall of the shared reaper past the kill instant can skip many
-    // backends at once, so no share is demanded; a stop that sends no SIGTERM
-    // at all still fails here.
-    assert!(
-        get(Bucket::GotTerm) >= 1,
-        "no backend got its SIGTERM first: {odd:?}"
-    );
+    // No share of SIGTERMs is demanded: one stall of the shared reaper can skip
+    // every backend's SIGTERM, each with a skip that is late enough and before its
+    // kill (SkippedLate). Without such a skip a backend is GotTerm or fails above,
+    // so a stop that sends no SIGTERM, or skips without the lateness, still fails.
     let (leaders, in_groups) = still;
     assert!(
         leaders.is_empty() && in_groups == 0,
@@ -420,4 +404,40 @@ async fn step2_n200_idle_host() {
 #[ignore = "a loaded-host run for the record, by hand with --nocapture; evidence only"]
 async fn step2_n200_loaded_host() {
     stop_together(200, Judge::Report).await;
+}
+
+/// The rule behind the CI form, on records alone (no processes): a stall is a
+/// skip at least as late as the production threshold, before the kill.
+fn counts_of(pairs: &[(Bucket, usize)]) -> std::collections::BTreeMap<Bucket, usize> {
+    pairs.iter().copied().collect()
+}
+
+#[test]
+fn a_stall_that_skips_every_sigterm_late_enough_fails_nothing() {
+    let late = Sent::SkipLate {
+        late: signal_log::skip_threshold(),
+    };
+    assert_eq!(bucket(&[late, Sent::Kill]), Bucket::SkippedLate);
+    let all_skipped = counts_of(&[(Bucket::SkippedLate, 10)]);
+    judge_run(Judge::Ci, 10, &all_skipped, &[], (&[], 0), None);
+}
+
+#[test]
+fn without_a_stall_a_kill_with_no_sigterm_is_not_excused() {
+    let early = Sent::SkipLate {
+        late: signal_log::skip_threshold() / 2,
+    };
+    let late = Sent::SkipLate {
+        late: signal_log::skip_threshold(),
+    };
+    assert_eq!(bucket(&[Sent::Kill]), Bucket::KilledWithoutTerm);
+    assert_eq!(bucket(&[early, Sent::Kill]), Bucket::KilledWithoutTerm);
+    assert_eq!(bucket(&[Sent::Kill, late]), Bucket::KilledWithoutTerm);
+}
+
+#[test]
+#[should_panic(expected = "killed with no SIGTERM")]
+fn a_stop_that_sends_no_sigterm_and_shows_no_stall_fails_the_ci_form() {
+    let none_sent = counts_of(&[(Bucket::KilledWithoutTerm, 10)]);
+    judge_run(Judge::Ci, 10, &none_sent, &[], (&[], 0), None);
 }
