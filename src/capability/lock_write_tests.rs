@@ -199,3 +199,22 @@ fn a_write_that_fails_after_the_intent_leaves_the_old_lock() {
     assert_eq!(fixture.lock_text(), kept);
     assert_eq!(*stages.borrow(), ["intent", "failed"]);
 }
+
+/// The public entry point runs on the production wait and the production
+/// identity judgement, not on a row's: it approves on a real identity, and the
+/// wait it passes is the documented five seconds.
+#[test]
+fn the_public_entry_point_uses_the_production_wait_and_identity() {
+    assert_eq!(SIDECAR_WAIT, Duration::from_secs(5));
+    assert!(SIDECAR_POLL < SIDECAR_WAIT);
+    let fixture = Fixture::new();
+    let target = Target {
+        root: &fixture.roots[0],
+        relative: "b.yaml",
+        file_digest: &fixture.file_digest,
+        lock_digest: &fixture.lock_digest,
+    };
+    let result = approve(&fixture.config(), &fixture.roots, &target, &mut |_, _| true);
+    assert!(result.is_ok(), "{:?}", result.as_ref().err());
+    assert!(fixture.lock_text().contains("b.yaml"));
+}
