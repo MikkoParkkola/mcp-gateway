@@ -6,30 +6,41 @@
 
 use tracing::Level;
 
-use super::super::backoff::Backoff;
+use super::super::backoff::{Backoff, Key};
 use super::*;
 
 /// Stale-check results the rows tell apart: the walk gave up, or a
 /// fingerprint.
-fn bounded() -> u64 {
-    Backoff::sig_of(None)
+fn bounded() -> Key {
+    None
 }
 
-fn known(tag: &str) -> u64 {
-    Backoff::sig_of(Some(&vec![(0, tag.to_string(), 1, 1)]))
+fn known(tag: &str) -> Key {
+    Some(Snapshot {
+        tree: Some(vec![(0, tag.to_string(), 1, 1)]),
+        lock: None,
+    })
+}
+
+/// A snapshot with a known tree whose one file has length `len`, and no lock.
+fn snap(len: u64) -> Snapshot {
+    Snapshot {
+        tree: Some(vec![(0, "a.yaml".to_string(), len, len.into())]),
+        lock: None,
+    }
 }
 
 /// The world of one root that is incomplete on every reload with the same
 /// result: reloads are tried whenever the backoff is due. Returns the ticks
 /// (after the first reload, made at tick 0) at which a retry ran, and how many
 /// of the reloads asked for a warning.
-fn drive(backoff: &mut Backoff, sig: u64, last_tick: u64) -> (Vec<u64>, usize) {
+fn drive(backoff: &mut Backoff, key: Key, last_tick: u64) -> (Vec<u64>, usize) {
     let mut retries = Vec::new();
-    let mut warnings = usize::from(backoff.incomplete(0, sig));
+    let mut warnings = usize::from(backoff.incomplete(0, &key));
     for tick in 1..=last_tick {
         if backoff.due(tick) {
             retries.push(tick);
-            warnings += usize::from(backoff.incomplete(tick, sig));
+            warnings += usize::from(backoff.incomplete(tick, &key));
         }
     }
     (retries, warnings)
@@ -127,15 +138,15 @@ fn a_changed_result_restarts_the_cadence_in_both_directions() {
     for (from, to) in [(bounded(), known("a")), (known("a"), bounded())] {
         let mut backoff = Backoff::default();
         let _ = drive(&mut backoff, from, 8);
-        assert!(!backoff.holds(to), "the new result is not the held one");
+        assert!(!backoff.holds(&to), "the new result is not the held one");
 
         backoff.clear();
         assert!(backoff.due(9), "a changed result retries at the next tick");
-        assert!(backoff.incomplete(9, to), "one warning for the new state");
-        assert!(backoff.holds(to));
+        assert!(backoff.incomplete(9, &to), "one warning for the new state");
+        assert!(backoff.holds(&to));
         assert!(!backoff.due(9));
         assert!(backoff.due(10), "the cadence restarts at one tick");
-        assert!(!backoff.incomplete(10, to), "no second warning for it");
+        assert!(!backoff.incomplete(10, &to), "no second warning for it");
         assert!(!backoff.due(11));
         assert!(backoff.due(12), "then two ticks");
     }
@@ -316,18 +327,18 @@ async fn a_hard_failure_between_bounds_keeps_the_schedule() {
 /// The stale check meets, during a backoff, the same result the incomplete
 /// reload started from: it is left to the schedule, so no heal is queued even
 /// though the result differs from the baseline.
-/// One line that makes it fail: the `if state.backoff.holds(sig) { return; }`
+/// One line that makes it fail: the `if state.backoff.holds(&found) { return; }`
 /// at the top of `on_fingerprint_found` (without it the drift heal is queued).
 /// Not checked by deleting it: nothing is compiled here.
 #[test]
 fn a_held_result_is_left_to_the_schedule() {
-    let baseline: Fingerprint = vec![(0, "a.yaml".to_string(), 1, 1)];
-    let held: Fingerprint = vec![(0, "a.yaml".to_string(), 2, 2)];
+    let baseline = snap(1);
+    let held = snap(2);
     let mut state = LoopState {
         baseline: Some(baseline),
         ..LoopState::default()
     };
-    state.backoff.incomplete(0, Backoff::sig_of(Some(&held)));
+    state.backoff.incomplete(0, Some(held.clone()));
 
     // limit-under-test (injected-clock): the row passes the debounce in and waits on nothing
     CapabilityWatcher::on_fingerprint_found(&mut state, Some(held), Duration::from_millis(50));
@@ -342,15 +353,15 @@ fn a_held_result_is_left_to_the_schedule() {
 /// Not checked by deleting it: nothing is compiled here.
 #[test]
 fn a_changed_result_clears_the_backoff() {
-    let baseline: Fingerprint = vec![(0, "a.yaml".to_string(), 1, 1)];
-    let held: Fingerprint = vec![(0, "a.yaml".to_string(), 2, 2)];
-    let changed: Fingerprint = vec![(0, "a.yaml".to_string(), 3, 3)];
+    let baseline = snap(1);
+    let held = snap(2);
+    let changed = snap(3);
     let mut state = LoopState {
         baseline: Some(baseline),
         ..LoopState::default()
     };
     for tick in 0..5 {
-        state.backoff.incomplete(tick, Backoff::sig_of(Some(&held)));
+        state.backoff.incomplete(tick, Some(held.clone()));
     }
     assert!(!state.backoff.due(5), "deep in the schedule");
 

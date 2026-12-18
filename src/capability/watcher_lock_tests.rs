@@ -22,7 +22,7 @@ fn backend_for(config: &Path, root: &TempDir) -> Arc<CapabilityBackend> {
 }
 
 /// The stale-check fingerprint of `backend`: its directories and its lock.
-fn full_fingerprint(backend: &CapabilityBackend, walk: WalkFn) -> Option<Fingerprint> {
+fn full_fingerprint(backend: &CapabilityBackend, walk: WalkFn) -> Option<Snapshot> {
     fingerprint::with_lock(&backend.watched_directories(), backend.lock_inputs(), walk)
 }
 

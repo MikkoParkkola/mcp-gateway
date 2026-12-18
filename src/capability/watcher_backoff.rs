@@ -14,9 +14,13 @@
 //! The type holds no clock: callers pass the stale-tick number, so the schedule
 //! is deterministic.
 
-use std::hash::{Hash, Hasher};
+use std::borrow::Borrow;
 
-use super::Fingerprint;
+use super::Snapshot;
+
+/// What the stale check saw when an incomplete reload started: `None` when no
+/// snapshot came back (the walk timed out or gave up).
+pub(super) type Key = Option<Snapshot>;
 
 /// The gap doubles per consecutive incomplete reload up to `2^MAX_STEP` stale
 /// ticks (32).
@@ -24,8 +28,9 @@ const MAX_STEP: u32 = 5;
 
 /// What the last incomplete reload was made from, and when to try again.
 struct Entry {
-    /// Hash of the stale-check result the incomplete reload started from.
-    sig: u64,
+    /// The stale-check result the incomplete reload started from. Compared
+    /// whole: the lock has no hash, and a change of either part is a new state.
+    key: Key,
     /// Consecutive incomplete reloads of that result.
     streak: u32,
     /// The stale tick at which the next retry is due.
@@ -39,36 +44,31 @@ pub(super) struct Backoff {
 }
 
 impl Backoff {
-    /// The signature of a stale-check walk: its fingerprint, or "bounded" when
-    /// the walk gave up (`None`).
-    pub(super) fn sig_of(found: Option<&Fingerprint>) -> u64 {
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        found.hash(&mut hasher);
-        hasher.finish()
-    }
-
     /// Whether a retry may start at stale tick `tick`: nothing is held, or its
     /// retry tick has come. It stays due until a reload runs.
     pub(super) fn due(&self, tick: u64) -> bool {
         self.entry.as_ref().is_none_or(|held| tick >= held.retry_at)
     }
 
-    /// Whether `sig` is the result already held in backoff.
-    pub(super) fn holds(&self, sig: u64) -> bool {
-        self.entry.as_ref().is_some_and(|held| held.sig == sig)
+    /// Whether `key` is the result already held in backoff.
+    pub(super) fn holds(&self, key: impl Borrow<Key>) -> bool {
+        self.entry
+            .as_ref()
+            .is_some_and(|held| held.key == *key.borrow())
     }
 
-    /// A reload from result `sig` finished incomplete at stale tick `tick`.
+    /// A reload from result `key` finished incomplete at stale tick `tick`.
     /// `true` when this enters a new state and should be warned about once: a
     /// different result from the held one restarts at a gap of one tick.
-    pub(super) fn incomplete(&mut self, tick: u64, sig: u64) -> bool {
+    pub(super) fn incomplete(&mut self, tick: u64, key: impl Borrow<Key>) -> bool {
+        let key = key.borrow();
         let streak = match &self.entry {
-            Some(held) if held.sig == sig => held.streak.saturating_add(1),
+            Some(held) if held.key == *key => held.streak.saturating_add(1),
             _ => 1,
         };
         let gap = 1_u64 << (streak - 1).min(MAX_STEP);
         self.entry = Some(Entry {
-            sig,
+            key: key.clone(),
             streak,
             retry_at: tick.saturating_add(gap),
         });

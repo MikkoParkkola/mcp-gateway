@@ -8,10 +8,22 @@
 
 use std::path::{Path, PathBuf};
 
+use super::super::lock_place::Observed;
+
 /// A snapshot of the watched capability files: the sorted `(directory index,
 /// relative path, length, mtime)` tuples for every `*.yaml`/`*.yml` under the
 /// watched roots. A `Vec`, not a hash: exact, and the trees are small.
 pub(super) type Fingerprint = Vec<(usize, String, u64, u128)>;
+
+/// One stale-check observation: the watched trees and the lock's state beside
+/// them. `tree` is `None` when the tree walk gave up at its bounds. `lock` is
+/// `None` when the backend has no config path, so there is no lock to watch.
+/// Two snapshots are equal only when both parts are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Snapshot {
+    pub(super) tree: Option<Fingerprint>,
+    pub(super) lock: Option<Observed>,
+}
 
 /// Deepest level below a watched root the fingerprint descends to. This is
 /// a backstop for deep real trees.
@@ -108,21 +120,20 @@ pub(super) fn fingerprint(dirs: &[String]) -> Option<Fingerprint> {
     Some(found)
 }
 
-/// The stale-check fingerprint: the watched capability trees, then the lock's
-/// observed state as one more element. The lock is read whole, so an edit
-/// that changes only a digest moves it, which file length and mtime would
-/// not show.
+/// The stale-check snapshot: the watched capability trees, with the lock's
+/// observed state beside them. The lock is read whole, so an edit that only
+/// changes a digest moves it, which a file's length and mtime would not show.
 pub(super) fn with_lock(
     dirs: &[String],
     lock: Option<(PathBuf, Vec<String>)>,
     walk: fn(&[String]) -> Option<Fingerprint>,
-) -> Option<Fingerprint> {
-    let mut found = walk(dirs)?;
-    if let Some((config, roots)) = lock {
-        let seen = super::super::lock_place::observe(&config, &roots);
-        found.push((usize::MAX, format!("lock:{seen:?}"), 0, 0));
-    }
-    Some(found)
+) -> Option<Snapshot> {
+    let tree = walk(dirs)?;
+    let lock = lock.map(|(config, roots)| super::super::lock_place::observe(&config, &roots));
+    Some(Snapshot {
+        tree: Some(tree),
+        lock,
+    })
 }
 
 /// Whether a file event at `path` is worth a reload: the lock or a

@@ -102,7 +102,7 @@ impl Default for ReloadTuning {
 #[path = "watcher_fingerprint.rs"]
 mod fingerprint;
 
-use fingerprint::Fingerprint;
+use fingerprint::{Fingerprint, Snapshot};
 
 #[path = "watcher_backoff.rs"]
 mod backoff;
@@ -134,16 +134,16 @@ struct LoopState {
     last_event: Option<tokio::time::Instant>,
     /// The running reload, if any: its join handle, its slow-warning
     /// bookkeeping, and the fingerprint taken before it started.
-    in_flight: Option<(tokio::task::JoinHandle<bool>, InFlight, Option<Fingerprint>)>,
+    in_flight: Option<(tokio::task::JoinHandle<bool>, InFlight, Option<Snapshot>)>,
     /// The fingerprint walk in flight, if any: at most one, never awaited,
     /// only polled with `is_finished()`.
-    fingerprint_walk: Option<(tokio::task::JoinHandle<Option<Fingerprint>>, Instant)>,
+    fingerprint_walk: Option<(tokio::task::JoinHandle<Option<Snapshot>>, Instant)>,
     /// What the in-flight walk is for and whether the baseline needs a
     /// reload to reconcile it.
     fingerprint_state: FingerprintState,
     /// The fingerprint taken before the last complete reload; `None` with
     /// the stale check off, or while the first arm is still pending.
-    baseline: Option<Fingerprint>,
+    baseline: Option<Snapshot>,
     /// One-time log lines already emitted.
     logged: LoggedOnce,
     /// When a due reload was first held for the startup scan; measured from
@@ -592,11 +592,10 @@ impl CapabilityWatcher {
 
     /// A finished stale-check walk: arm the baseline, reconcile it, or heal
     /// on drift through the normal debounced path.
-    fn on_fingerprint_found(state: &mut LoopState, found: Option<Fingerprint>, debounce: Duration) {
+    fn on_fingerprint_found(state: &mut LoopState, found: Option<Snapshot>, debounce: Duration) {
         // The result an incomplete reload already started from: its retry
         // schedule owns it. A different one restarts the schedule.
-        let sig = Backoff::sig_of(found.as_ref());
-        if state.backoff.holds(sig) {
+        if state.backoff.holds(&found) {
             return;
         }
         state.backoff.clear();
@@ -662,7 +661,6 @@ impl CapabilityWatcher {
         let Some((handle, _, before)) = state.in_flight.take() else {
             return;
         };
-        let sig = Backoff::sig_of(before.as_ref());
         match handle.await {
             Ok(reloaded) => {
                 // `initial_scan_loaded_every_directory` is rewritten by every `reload()` through `set_catalogue_partial`, so it describes the catalogue just installed.
@@ -678,7 +676,7 @@ impl CapabilityWatcher {
                         // streak and warned state stay, the retry moves up.
                         state.backoff.retry_next(state.stale_ticks);
                         warn!("capability reload incomplete; will retry");
-                    } else if state.backoff.incomplete(state.stale_ticks, sig) {
+                    } else if state.backoff.incomplete(state.stale_ticks, &before) {
                         // A reload that stopped at a bound backs off, and says
                         // so once per state: the retries that follow are silent.
                         warn!("capability reload incomplete; retrying on a backoff");
