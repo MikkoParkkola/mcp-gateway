@@ -43,6 +43,18 @@ fn on_disk(dir: &std::path::Path, config: &Config, must_exist: bool) -> (u64, u6
     )
 }
 
+/// Records one ranking use and one spend, as a finishing request or an audit
+/// job would, so the stop's saves have something late to write.
+fn record_late(meta: &crate::gateway::meta_mcp::MetaMcp, server: &str, tool: &str, usd: f64) {
+    let ranker = meta.ranker.as_ref().expect("the gateway ranks searches");
+    ranker.record_use(server, tool);
+    let enforcer = meta
+        .budget_enforcer
+        .as_ref()
+        .expect("cost governance is enabled");
+    enforcer.record_spend(tool, None, usd);
+}
+
 #[tokio::test]
 async fn a_ranking_update_and_a_cost_record_made_during_the_drain_are_on_disk_after_run() {
     let (ended, before, after) = Box::pin(same_utc_day_async(|| async {
@@ -95,26 +107,12 @@ async fn a_ranking_update_and_a_cost_record_made_during_the_drain_are_on_disk_af
                 // save, which precedes the drains, is already written.
                 *before.lock().expect("before") = Some(on_disk(&data, &cfg, false));
                 // The request's own records, made as it finishes in the drain.
-                let ranker = meta_mcp
-                    .ranker
-                    .as_ref()
-                    .expect("the gateway ranks searches");
-                ranker.record_use("late_server", "late_tool");
-                let enforcer = meta_mcp
-                    .budget_enforcer
-                    .as_ref()
-                    .expect("cost governance is enabled");
-                enforcer.record_spend("late_tool", None, 0.25);
+                record_late(&meta_mcp, "late_server", "late_tool", 0.25);
                 // A record write handed to the audit jobs: held at the gate
                 // until the audit drain is waiting for it, so what it records
                 // exists only once the in-flight drain has returned.
                 let meta = Arc::clone(&meta_mcp);
-                jobs.spawn(async move {
-                    let ranker = meta.ranker.as_ref().expect("the gateway ranks searches");
-                    ranker.record_use("audit_server", "audit_tool");
-                    let enforcer = meta.budget_enforcer.as_ref().expect("governance");
-                    enforcer.record_spend("audit_tool", None, 0.5);
-                });
+                jobs.spawn(async move { record_late(&meta, "audit_server", "audit_tool", 0.5) });
                 drop(held.lock().expect("held").take());
             })
         };
