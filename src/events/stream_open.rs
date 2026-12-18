@@ -175,6 +175,8 @@ impl EventsHub {
             position: String::new(),
             gap: false,
             retry: now,
+            reclaim: None,
+            count: None,
         };
         self.revalidatable(&task.caller)?;
         match task.recheck().await {
@@ -184,18 +186,18 @@ impl EventsHub {
         }
         let principal = task.caller.principal.clone().unwrap_or_default();
         let per_principal = self.config.max_subscriptions_per_principal;
-        let slot = self.streams.admit(self, &principal, per_principal)?;
+        let (body, reclaim, counted) = self.streams.admit(self, &principal, per_principal)?;
+        task.reclaim = Some(reclaim);
+        task.count = Some(counted);
         let cursor = params.cursor.as_deref();
         let truncated = self.first_position(&mut task, cursor, open.params.as_ref());
         let truncated = truncated.await?;
         let first = self.first_frame(&task, truncated).await?;
-        tokio::spawn(async move {
-            let _slot = slot;
-            task.run().await;
-        });
+        tokio::spawn(task.run());
         Ok(Opened {
             first,
             items,
+            place: Some(body),
             #[cfg(test)]
             _body: self.streams.body(),
         })
