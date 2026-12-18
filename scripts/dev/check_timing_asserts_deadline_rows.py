@@ -22,7 +22,7 @@ from check_timing_asserts_fixtures import HANG, PATH, guard, scan, wrap
 RULE = "deadline handed to a success-asserted call"
 UNDER_5 = "under 5 s"
 
-D1 ='lock(p, Instant::now() + Duration::from_secs(2), |_| {}).expect("held");'
+D1 = 'lock(p, Instant::now() + Duration::from_secs(2), |_| {}).expect("held");'
 
 
 def rules(found):
