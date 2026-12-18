@@ -64,10 +64,9 @@ async fn an_accept_writes_exactly_one_entry_and_the_file_is_served_approved() {
     assert_eq!(status, StatusCode::OK, "{reply}");
     assert_eq!(entries(&bench), before + 1, "{}", lock_text(&bench));
     let text = lock_text(&bench);
-    assert!(
-        text.contains("b.yaml") && text.contains("name: fresh"),
-        "{text}"
-    );
+    // The entry's name is the one parsed from the file, however the lock
+    // writes it out (a quoted scalar).
+    assert!(text.contains("b.yaml") && text.contains("fresh"), "{text}");
     assert!(text.contains(&crate::hashing::sha256_hex(
         cap("fresh", "a new one").as_bytes()
     )));
@@ -168,6 +167,25 @@ async fn an_accept_writes_an_intent_and_an_outcome_event_with_their_own_ids() {
     assert_eq!(events.len(), 2, "{events:?}");
     assert_ne!(events[0].event_id, events[1].event_id);
     assert!(events.iter().all(|event| !event.rollback.step.is_empty()));
+    // The typed record survives the audit log's line format and is what a
+    // reader uses, never the reason text.
+    let typed: Vec<_> = events
+        .iter()
+        .map(|event| event.capability_approval.clone().expect("a typed record"))
+        .collect();
+    assert_eq!(typed[0].operation_id, typed[1].operation_id);
+    assert_eq!(typed[0].stage, crate::control_plane::ApprovalStage::Intent);
+    assert_eq!(
+        typed[1].stage,
+        crate::control_plane::ApprovalStage::Committed
+    );
+    assert_eq!(typed[0].committed_lock_digest, None);
+    assert_eq!(
+        typed[1].committed_lock_digest,
+        Some(crate::hashing::sha256_hex(lock_text(&bench).as_bytes()))
+    );
+    assert_eq!(typed[1].prior_entry, None);
+    assert_eq!(typed[1].entry.name, "fresh");
 }
 
 /// A retry of an accept whose answer was lost: the same digest answers
@@ -211,9 +229,19 @@ async fn an_accept_that_would_pass_the_size_limit_is_refused_and_writes_nothing(
             "a".repeat(64)
         );
     }
+    let shown = pending(&bench).await[0]["scope_digest"].clone();
     std::fs::write(bench.cfg.path().join("capabilities.lock"), &padded).expect("pad");
     bench.backend.reload().await.expect("reloads");
-    let items = pending(&bench).await;
+    // The set re-lists on its own tick: take the item once it names the
+    // padded lock, not the one listed before it.
+    let bound = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    let items = loop {
+        let items = pending(&bench).await;
+        if items[0]["scope_digest"] != shown || tokio::time::Instant::now() >= bound {
+            break items;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    };
     let id = items[0]["id"].as_str().unwrap();
     let (status, reply) = bench.resolve_as(APPROVER, id, &accept(&items[0])).await;
     assert_eq!(

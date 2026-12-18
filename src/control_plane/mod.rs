@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub mod capability_approval;
+mod capability_approval;
 pub mod export;
 pub mod grant_change;
 pub mod role_mapping;

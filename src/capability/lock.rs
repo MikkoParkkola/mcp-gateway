@@ -24,10 +24,6 @@ pub(crate) struct Lock {
     names: std::collections::HashSet<String>,
     /// SHA-256 of the bytes this lock was parsed from or would be written as:
     /// what an approval's compare-and-swap names as the state it was shown.
-    #[cfg_attr(
-        not(any(test, feature = "webui")),
-        expect(dead_code, reason = "read by the approval writer, a web UI path")
-    )]
     digest: String,
 }
 

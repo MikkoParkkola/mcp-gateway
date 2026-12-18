@@ -290,6 +290,7 @@ const SURVEY: [(&str, usize); 26] = [
     ("control_plane.rs", 1),
     ("control_plane/mutations.rs", 1),
     ("decisions.rs", 1),
+    ("decisions/accept.rs", 2),
     ("decisions/resolve.rs", 1),
     ("discovery.rs", 4),
     ("discovery_adopt.rs", 3),
