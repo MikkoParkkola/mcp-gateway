@@ -104,11 +104,13 @@ class Assemble(unittest.TestCase):
             "9.added.md": "- a (#9)\n",
             "10.added.md": "A plain sentence\nthat wraps.\n\nA second paragraph.\n",
             "11.added.md": "<!-- note -->\n\nA sentence after a comment.\n",
+            "12.added.md": "<!-- one\ntwo -->\nA sentence after a long comment.\n",
         }
         got = cf.assemble(CHANGELOG, fragments)
         self.assertIn(
             "- existing added (#1)\n- a (#9)\n- A plain sentence\n  that wraps.\n\n"
-            "  A second paragraph.\n<!-- note -->\n\n- A sentence after a comment.\n\n### Fixed",
+            "  A second paragraph.\n<!-- note -->\n\n- A sentence after a comment.\n"
+            "<!-- one\ntwo -->\n- A sentence after a long comment.\n\n### Fixed",
             got,
         )
 
@@ -116,10 +118,13 @@ class Assemble(unittest.TestCase):
         fragments = {
             "9.added.md": "<!-- note -->\n\n- b (#9)\n  more\n",
             "10.added.md": "* star (#10)\n",
+            "11.added.md": "+ plus (#11)\n",
+            "12.added.md": "1. one (#12)\n",
         }
         got = cf.assemble(CHANGELOG, fragments)
         self.assertIn(
-            "- existing added (#1)\n<!-- note -->\n\n- b (#9)\n  more\n* star (#10)\n\n### Fixed",
+            "- existing added (#1)\n<!-- note -->\n\n- b (#9)\n  more\n* star (#10)\n"
+            "+ plus (#11)\n1. one (#12)\n\n### Fixed",
             got,
         )
 

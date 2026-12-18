@@ -317,10 +317,12 @@ def check(
 
 
 def _bulleted(text: str) -> str:
-    """A fragment whose first line after any comment is not a bullet becomes one bullet."""
-    lines = text.split("\n")
-    at = next((i for i, x in enumerate(lines) if x.strip() and not x.startswith("<!--")), None)
-    if at is None or lines[at].startswith(("- ", "* ")):
+    """A fragment whose first line after any comment is not a list item becomes one bullet."""
+    lines, at, comment = text.split("\n"), 0, False
+    while at < len(lines) and (comment or not lines[at].strip() or lines[at].lstrip().startswith("<!--")):
+        comment = "-->" not in lines[at] and (comment or lines[at].lstrip().startswith("<!--"))
+        at += 1
+    if at == len(lines) or re.match(r"\s{0,3}([-*+]|\d+[.)]) ", lines[at]):
         return text
     lines[at] = f"- {lines[at]}"
     return "\n".join(lines[: at + 1] + [f"  {x}" if x else x for x in lines[at + 1 :]])
