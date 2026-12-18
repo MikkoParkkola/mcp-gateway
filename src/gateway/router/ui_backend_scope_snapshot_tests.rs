@@ -13,17 +13,23 @@ use crate::identity_grants::{
     GrantAgent, GrantScope, GrantSubject, IdentityGrant, LocalIdentityGrantStore,
 };
 
-/// The seeded audit events: (target, whether the Developer performed it).
-/// No production writer targets a backend (every written action is a grant
-/// or policy change, pinned in the store), so the two `backend:` targets are
-/// fixture-only. A scoped reader is shown none of them, not even the event
-/// about its own backend or one it performed itself: store audit events are
-/// gateway-wide.
-const EVENTS: [(&str, bool); 4] = [
-    ("grant-seeded", false),
-    ("backend:alpha", false),
-    ("backend:beta", false),
-    ("grant-dev", true),
+/// The seeded audit events: (target, whether the Developer performed it,
+/// the action). The two `backend:` targets are fixture-only: no production
+/// writer targets a backend. The capability approval's target is the one
+/// production writes (`capability_lock:<backend>`), so a scoped reader is
+/// shown it no more than the grant events. A scoped reader is shown none of
+/// them, not even the event about its own backend or one it performed itself:
+/// store audit events are gateway-wide.
+const EVENTS: [(&str, bool, ControlPlaneAction); 5] = [
+    ("grant-seeded", false, ControlPlaneAction::MutateGrant),
+    ("backend:alpha", false, ControlPlaneAction::MutateGrant),
+    ("backend:beta", false, ControlPlaneAction::MutateGrant),
+    ("grant-dev", true, ControlPlaneAction::MutateGrant),
+    (
+        "capability_lock:locked",
+        false,
+        ControlPlaneAction::ApproveServer,
+    ),
 ];
 
 fn grant(grant_id: &str, subject: &str) -> IdentityGrant {
@@ -60,18 +66,19 @@ fn seed(state: &AppState, store: bool) {
         .expect("the Developer signs in")
         .stable_actor_id();
     let store = state.control_plane_store.as_ref().expect("a store");
-    for (n, (target, by_developer)) in EVENTS.into_iter().enumerate() {
+    for (n, (target, by_developer, action)) in EVENTS.into_iter().enumerate() {
         store
             .append_audit(&ControlPlaneAuditEvent {
                 grant_change: None,
                 ui_decision: None,
+                capability_approval: None,
                 event_id: format!("scope-event-{n}"),
                 actor_id: if by_developer {
                     developer.clone()
                 } else {
                     "scope-grid-operator".to_string()
                 },
-                action: ControlPlaneAction::MutateGrant,
+                action,
                 target_id: target.to_string(),
                 reason: "scope grid seed".to_string(),
                 rollback: ControlPlaneRollbackPlan {
@@ -215,7 +222,7 @@ async fn cell(who: Who, store: bool) -> String {
 }
 
 /// Every seeded event's target, sorted, as an all-principals reader sees them.
-const ALL_EVENTS: &str = "backend:alpha;backend:beta;grant-dev;grant-seeded";
+const ALL_EVENTS: &str = "backend:alpha;backend:beta;capability_lock:locked;grant-dev;grant-seeded";
 
 /// The policy queue items an unscoped reader gets: sanitization is off in
 /// the fixture, and SSRF protection is off in every router fixture.
