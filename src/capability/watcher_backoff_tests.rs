@@ -8,6 +8,7 @@ use tracing::Level;
 
 use super::super::backoff::{Backoff, Key};
 use super::*;
+use crate::capability::lock_place::Observed;
 
 /// Stale-check results the rows tell apart: the walk gave up, or a
 /// fingerprint.
@@ -263,6 +264,17 @@ async fn reaped(
     reloaded: bool,
     bounded: bool,
 ) {
+    reaped_from(state, backend, reloaded, bounded, None).await;
+}
+
+/// [`reaped`] for a reload that started from the snapshot `before`.
+async fn reaped_from(
+    state: &mut LoopState,
+    backend: &Arc<CapabilityBackend>,
+    reloaded: bool,
+    bounded: bool,
+    before: Option<Snapshot>,
+) {
     backend.set_catalogue_partial(bounded);
     let handle = tokio::spawn(async move { reloaded });
     // The task finishes at once; reap only takes a finished one.
@@ -274,7 +286,7 @@ async fn reaped(
         stage: Arc::new(std::sync::atomic::AtomicU8::new(0)),
         warned: false,
     };
-    state.in_flight = Some((handle, active, None));
+    state.in_flight = Some((handle, active, before));
     CapabilityWatcher::reap_in_flight(state, backend, true).await;
 }
 
@@ -401,4 +413,57 @@ async fn a_file_event_during_backoff_makes_the_next_incomplete_reload_warn_again
     assert!(!state.backoff.due(8), "the schedule starts again");
     assert!(state.backoff.due(9), "due on the next tick");
     assert_eq!(counts.borrow()[0], 2, "the state warned again");
+}
+
+/// A complete reload that started while the tree was bounded advances the
+/// baseline's lock but never replaces the known tree by nothing, and leaves
+/// the pending reconcile alone.
+#[tokio::test(flavor = "current_thread")]
+async fn a_complete_reload_from_a_bounded_snapshot_keeps_the_known_tree() {
+    let dir = tempfile::tempdir().expect("a tempdir for caps");
+    let backend = backend_over(dir.path()).await;
+    let old_lock = Some(Observed::Missing);
+    let new_lock = Some(Observed::Present(Default::default()));
+    let mut state = LoopState {
+        baseline: Some(Snapshot {
+            tree: Some(vec![(0, "a.yaml".to_string(), 1, 1)]),
+            lock: old_lock,
+        }),
+        ..LoopState::default()
+    };
+    state.fingerprint_state.needs_reconcile = true;
+    let before = Snapshot {
+        tree: None,
+        lock: new_lock.clone(),
+    };
+
+    reaped_from(&mut state, &backend, true, false, Some(before)).await;
+
+    let baseline = state.baseline.expect("a baseline");
+    assert_eq!(baseline.lock, new_lock, "the lock advanced");
+    assert!(baseline.tree.is_some(), "the known tree stays");
+    assert!(
+        state.fingerprint_state.needs_reconcile,
+        "the reconcile is still pending"
+    );
+}
+
+/// For a backend with no config path a walk that gave up and a walk that
+/// returned nothing are one state to the backoff, as they always were.
+#[test]
+fn an_empty_snapshot_and_no_snapshot_are_one_backoff_key() {
+    let mut backoff = Backoff::default();
+    backoff.incomplete(
+        0,
+        Some(Snapshot {
+            tree: None,
+            lock: None,
+        }),
+    );
+
+    assert!(backoff.holds(None::<Snapshot>), "held under the empty key");
+    assert!(
+        !backoff.incomplete(1, None::<Snapshot>),
+        "the same state, so no second warning"
+    );
 }
