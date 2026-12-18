@@ -41,6 +41,17 @@ impl Bench {
     /// `extra`: files written under the root besides the approved `a.yaml`
     /// (name `approved`), each listed in the lock when `listed` names it.
     pub(super) async fn start(extra: &[(&str, String)], listed: &[(&str, &str)]) -> Self {
+        Self::start_over(extra, listed, |store| store).await
+    }
+
+    /// [`Self::start`], with the governance store passed through `wrap`.
+    pub(super) async fn start_over(
+        extra: &[(&str, String)],
+        listed: &[(&str, &str)],
+        wrap: impl FnOnce(
+            Arc<dyn crate::control_plane::ControlPlaneStore>,
+        ) -> Arc<dyn crate::control_plane::ControlPlaneStore>,
+    ) -> Self {
         let cfg = tempfile::TempDir::new().expect("cfg dir");
         let root = tempfile::TempDir::new().expect("root dir");
         let config = cfg.path().join("gateway.yaml");
@@ -81,7 +92,7 @@ impl Bench {
         let folder = crate::test_dir_keep::kept_tempdir();
         let log = log_in(&folder, 1 << 20, 12);
         let (governance, store) = governance_in(&folder);
-        let (state, fixture) = state_with_store(&log, &store).await;
+        let (state, fixture) = state_with_store(&log, &wrap(store)).await;
         *state.meta_mcp.capabilities.write() = Some(Arc::clone(&backend));
         let (stop, shutdown) = tokio::sync::broadcast::channel(1);
         let _tick = start(

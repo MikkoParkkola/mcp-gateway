@@ -373,3 +373,99 @@ fn the_audit_store_takes_an_approval_event() {
     };
     store.append_audit(&event).expect("appended");
 }
+
+/// A governance store that takes its first append and refuses every later one.
+struct OneAppend {
+    inner: Arc<dyn crate::control_plane::ControlPlaneStore>,
+    taken: std::sync::atomic::AtomicBool,
+}
+
+impl crate::control_plane::ControlPlaneStore for OneAppend {
+    fn list_grants(
+        &self,
+    ) -> crate::control_plane::StoreResult<Vec<crate::control_plane::ControlPlaneGrant>> {
+        self.inner.list_grants()
+    }
+    fn get_grant(
+        &self,
+        id: &str,
+    ) -> crate::control_plane::StoreResult<Option<crate::control_plane::ControlPlaneGrant>> {
+        self.inner.get_grant(id)
+    }
+    fn put_grant(
+        &self,
+        grant: crate::control_plane::ControlPlaneGrant,
+    ) -> crate::control_plane::StoreResult<()> {
+        self.inner.put_grant(grant)
+    }
+    fn delete_grant(&self, id: &str) -> crate::control_plane::StoreResult<()> {
+        self.inner.delete_grant(id)
+    }
+    fn list_policies(
+        &self,
+    ) -> crate::control_plane::StoreResult<Vec<crate::control_plane::ControlPlanePolicy>> {
+        self.inner.list_policies()
+    }
+    fn get_policy(
+        &self,
+        id: &str,
+    ) -> crate::control_plane::StoreResult<Option<crate::control_plane::ControlPlanePolicy>> {
+        self.inner.get_policy(id)
+    }
+    fn put_policy(
+        &self,
+        policy: crate::control_plane::ControlPlanePolicy,
+    ) -> crate::control_plane::StoreResult<()> {
+        self.inner.put_policy(policy)
+    }
+    fn delete_policy(&self, id: &str) -> crate::control_plane::StoreResult<()> {
+        self.inner.delete_policy(id)
+    }
+    fn append_audit(
+        &self,
+        event: &crate::control_plane::ControlPlaneAuditEvent,
+    ) -> crate::control_plane::StoreResult<()> {
+        if self.taken.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Err(crate::control_plane::StoreError::Corrupt(
+                "refused".to_owned(),
+            ));
+        }
+        self.inner.append_audit(event)
+    }
+    fn read_audit(
+        &self,
+        filter: &crate::control_plane::AuditFilter,
+    ) -> crate::control_plane::StoreResult<crate::control_plane::AuditPage> {
+        self.inner.read_audit(filter)
+    }
+}
+
+/// The intent is recorded and the outcome event cannot be: the write stands,
+/// the answer says `audit_recorded: false`, and it cites the intent event.
+#[tokio::test]
+async fn an_outcome_event_that_cannot_be_recorded_is_answered_as_not_recorded() {
+    let bench = Bench::start_over(&[("b.yaml", cap("fresh", "a new one"))], &[], |inner| {
+        Arc::new(OneAppend {
+            inner,
+            taken: std::sync::atomic::AtomicBool::new(false),
+        })
+    })
+    .await;
+    let items = pending(&bench).await;
+    let before = entries(&bench);
+    let (status, reply) = bench
+        .resolve_as(
+            APPROVER,
+            items[0]["id"].as_str().unwrap(),
+            &accept(&items[0]),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["audit_recorded"], json!(false), "{reply}");
+    assert!(
+        reply["event_id"].as_str().unwrap().ends_with("-intent"),
+        "{reply}"
+    );
+    assert_eq!(entries(&bench), before + 1, "the write stands");
+    assert_eq!(approval_events(&bench).len(), 1, "only the intent is kept");
+}
