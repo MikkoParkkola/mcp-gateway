@@ -10,6 +10,7 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::gateway_bin;
@@ -41,33 +42,44 @@ pub enum Reply {
 /// A gateway on loopback that logs each request.
 pub struct Gw {
     pub base: String,
+    addr: std::net::SocketAddr,
     seen: Arc<Mutex<Vec<Seen>>>,
     /// Connections accepted, counted before any HTTP is parsed, so a TLS
     /// attempt against this plaintext mock is seen too.
-    conns: Arc<std::sync::atomic::AtomicUsize>,
+    conns: Arc<AtomicUsize>,
+    /// Probe connections served: see [`Gw::connections`].
+    probed: Arc<AtomicUsize>,
 }
 
 impl Gw {
     /// A gateway answering with `reply` for each request.
     pub fn start(reply: impl Fn(&Seen) -> Reply + Send + Sync + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let base = format!("http://{}", listener.local_addr().expect("addr"));
+        let addr = listener.local_addr().expect("addr");
+        let base = format!("http://{addr}");
         let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
         let log = seen.clone();
         let reply = Arc::new(reply);
-        let conns: Arc<std::sync::atomic::AtomicUsize> = Arc::default();
-        let counted = conns.clone();
+        let conns: Arc<AtomicUsize> = Arc::default();
+        let probed: Arc<AtomicUsize> = Arc::default();
+        let (counted, probes) = (conns.clone(), probed.clone());
         std::thread::spawn(move || {
             while let Ok((mut socket, _)) = listener.accept() {
-                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                counted.fetch_add(1, Ordering::SeqCst);
                 let (log, reply) = (log.clone(), reply.clone());
+                let (counted, probes) = (counted.clone(), probes.clone());
                 // One thread per connection and a bounded read: a client that
                 // stops mid-request cannot stall the next one.
                 std::thread::spawn(move || {
-                    let _ = socket.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                    let _ = socket.set_read_timeout(Some(std::time::Duration::from_secs(30)));
                     let Some(request) = read_request(&mut socket) else {
                         return;
                     };
+                    if request.method == "PROBE" {
+                        counted.fetch_sub(1, Ordering::SeqCst);
+                        probes.fetch_add(1, Ordering::SeqCst);
+                        return;
+                    }
                     log.lock().expect("lock").push(request.clone());
                     let text = match reply(&request) {
                         Reply::Json(body) => format!(
@@ -87,15 +99,34 @@ impl Gw {
                 });
             }
         });
-        Self { base, seen, conns }
+        Self {
+            base,
+            addr,
+            seen,
+            conns,
+            probed,
+        }
     }
 
-    /// Connections accepted since the last [`Gw::clear`].
+    /// Connections accepted since the last [`Gw::clear`]. The accept loop
+    /// takes connections in order, so a probe sent now is counted after every
+    /// connection a client opened before this call: wait on the probe, not on
+    /// a clock, then read the count.
     pub fn connections(&self) -> usize {
-        // The accept thread counts a connection a moment after the client
-        // opened it; give it that moment before reading.
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        self.conns.load(std::sync::atomic::Ordering::SeqCst)
+        let want = self.probed.load(Ordering::SeqCst) + 1;
+        let mut probe = std::net::TcpStream::connect(self.addr).expect("probe connects");
+        probe
+            .write_all(b"PROBE / HTTP/1.1\r\n\r\n")
+            .expect("probe is sent");
+        let started = std::time::Instant::now();
+        while self.probed.load(Ordering::SeqCst) < want {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(30),
+                "the mock gateway never served its probe"
+            );
+            std::thread::yield_now();
+        }
+        self.conns.load(Ordering::SeqCst)
     }
 
     /// A gateway answering every request signed-in.
@@ -109,7 +140,7 @@ impl Gw {
 
     pub fn clear(&self) {
         self.seen.lock().expect("lock").clear();
-        self.conns.store(0, std::sync::atomic::Ordering::SeqCst);
+        self.conns.store(0, Ordering::SeqCst);
     }
 
     /// The port of the gateway, as text.

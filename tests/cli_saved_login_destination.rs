@@ -49,11 +49,11 @@ fn a_read_goes_to_the_saved_logins_gateway() {
     let mut failed = Vec::new();
     for (argv, path) in reads(&home) {
         saved.clear();
-        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-        let out = home.run(&args, &[]);
+        let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let out = home.run(&refs, &[]);
         let seen = saved.requests();
         let mut why = Vec::new();
-        let method = if argv.iter().any(|w| w == "validate") {
+        let method = if argv.iter().any(|w| w.as_str() == "validate") {
             "POST"
         } else {
             "GET"

@@ -31,6 +31,7 @@ pub struct Change {
 
 /// The change forms; `target` is a recording gateway whose URL the preview and
 /// import forms carry, which the command itself must never contact.
+#[allow(clippy::too_many_lines, reason = "one table: a row per change form")]
 pub fn changes(home: &Home, target: &Gw) -> Vec<Change> {
     let yaml = home.write("weather.yaml", "name: weather\n");
     let spec = format!("{}/spec.yaml", target.base);
@@ -162,8 +163,8 @@ fn a_change_without_a_terminal_is_refused_before_any_request() {
             gw.clear();
         }
         let argv = words(&change, &[]);
-        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-        let out = home.run(&args, &[]);
+        let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let out = home.run(&refs, &[]);
         let mut why = Vec::new();
         if out.code != Some(2) {
             why.push(format!("exit {:?}, not 2", out.code));
@@ -175,6 +176,10 @@ fn a_change_without_a_terminal_is_refused_before_any_request() {
             if !out.stderr.contains(must) {
                 why.push(format!("stderr does not name {must:?}"));
             }
+        }
+        // Only the origin of a carried URL is named, never its path.
+        if out.stderr.contains("spec.yaml") {
+            why.push("the path of a carried URL is shown".to_owned());
         }
         for (who, gw) in [
             ("saved", &saved),
@@ -206,8 +211,8 @@ fn yes_sends_the_change_to_the_saved_gateway() {
             gw.clear();
         }
         let argv = words(&change, &["--yes"]);
-        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-        let out = home.run(&args, &[]);
+        let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let out = home.run(&refs, &[]);
         let seen = saved.requests();
         let mut why = Vec::new();
         let got: Vec<String> = seen
