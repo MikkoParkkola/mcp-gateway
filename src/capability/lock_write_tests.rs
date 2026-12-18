@@ -161,7 +161,8 @@ fn an_oversized_replacement_gives_no_entry_to_add() {
     let mut fixture = Fixture::new();
     let mut padded = fixture.lock_text();
     let mut at = 0;
-    while padded.len() < MAX_LOCK_BYTES as usize - 200 {
+    let limit = usize::try_from(MAX_LOCK_BYTES).expect("the limit fits in memory");
+    while padded.len() < limit - 200 {
         at += 1;
         let _ = writeln!(
             padded,
@@ -252,7 +253,7 @@ fn a_write_that_fails_after_the_intent_leaves_the_old_lock() {
     std::fs::set_permissions(fixture.cfg.path(), std::fs::Permissions::from_mode(0o755))
         .expect("chmod back");
     assert!(
-        matches!(result, Err(Refusal::Io(_)) | Err(Refusal::NotWritable(_))),
+        matches!(result, Err(Refusal::Io(_) | Refusal::NotWritable(_))),
         "{:?}",
         result.as_ref().err()
     );
