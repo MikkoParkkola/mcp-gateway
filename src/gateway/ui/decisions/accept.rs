@@ -86,17 +86,22 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
         Err(_) => resolve_error(
             StatusCode::SERVICE_UNAVAILABLE,
             "lock_write_failed",
-            "the lock could not be written; nothing was changed",
+            "the write stopped unexpectedly; whether the lock changed is not known, check the lock file",
         ),
     }
 }
 
-/// An id shared by an approval's intent and outcome events.
+/// An id shared by an approval's intent and outcome events: unique per
+/// attempt, whatever the clock says, by a process counter.
 fn operation_id(item_id: &str, scope_digest: &str) -> String {
+    static ATTEMPTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let attempt = ATTEMPTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let now = crate::clock::utc_now()
         .map(|at| at.to_rfc3339())
         .unwrap_or_default();
-    let digest = crate::hashing::sha256_hex(format!("{item_id}\0{scope_digest}\0{now}").as_bytes());
+    let digest = crate::hashing::sha256_hex(
+        format!("{item_id}\0{scope_digest}\0{now}\0{attempt}").as_bytes(),
+    );
     format!("cap-{}", &digest[..24])
 }
 
@@ -163,14 +168,24 @@ async fn committed(
     operation: &str,
 ) -> Response {
     backend.refresh_lock().await;
-    if let Err(error) = backend.reload().await {
-        tracing::warn!(%error, "the capability reload after an approval failed");
-    }
+    let reloaded = match backend.reload().await {
+        Ok(_) => true,
+        Err(error) => {
+            tracing::warn!(%error, "the capability reload after an approval failed");
+            false
+        }
+    };
     job.decisions.update(|set| {
         set.set_capability_findings(job.backend, backend.held_lock_files());
         set.republish();
     });
-    let event_id = format!("{operation}-committed");
+    // Only an event that was appended is cited; otherwise the intent stands
+    // and the lock file is the ground truth.
+    let event_id = if written.recorded {
+        format!("{operation}-committed")
+    } else {
+        format!("{operation}-intent")
+    };
     job.decisions.remember(
         job.id,
         Outcome {
@@ -184,8 +199,16 @@ async fn committed(
         lock = %written.lock_digest,
         "a capability was approved into the lock"
     );
+    let audit_recorded = written.recorded;
     drop(written);
-    Json(json!({"ok": true, "action": "accept", "event_id": event_id})).into_response()
+    Json(json!({
+        "ok": true,
+        "action": "accept",
+        "event_id": event_id,
+        "audit_recorded": audit_recorded,
+        "reloaded": reloaded,
+    }))
+    .into_response()
 }
 
 /// The answer for a refusal: always 409 where what the operator saw is no

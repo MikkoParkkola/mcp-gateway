@@ -87,6 +87,9 @@ pub(crate) struct Written {
     pub(crate) entry: Entry,
     /// The digest of the lock now.
     pub(crate) lock_digest: String,
+    /// Whether the committed audit event was recorded; if not, an intent with
+    /// no outcome stands, and the lock is the ground truth.
+    pub(crate) recorded: bool,
     _sidecar: ExclusiveFileLock,
 }
 
@@ -143,11 +146,29 @@ fn read_approved(target: &Target) -> Result<Entry, Refusal> {
     Ok(Entry { sha256, name })
 }
 
-/// Whether the gateway can manage this lock: the config file's and the lock's
-/// identities are both known, and the lock is not a link.
+/// Whether the gateway can manage this lock: it is a plain, writable file
+/// with no other name (a read-only or hard-linked lock is the operator's or a
+/// publisher's to keep), and the config file's and the lock's identities are
+/// both known.
 fn manageable(config: &Path, lock_path: &Path) -> bool {
-    let link = std::fs::symlink_metadata(lock_path).is_ok_and(|m| m.file_type().is_symlink());
-    !link && identity(config).is_some() && identity(lock_path).is_some()
+    let Ok(meta) = std::fs::symlink_metadata(lock_path) else {
+        return false;
+    };
+    let plain = meta.file_type().is_file() && !meta.permissions().readonly() && !shared(&meta);
+    plain && identity(config).is_some() && identity(lock_path).is_some()
+}
+
+/// Whether the file has more than one name.
+#[cfg(unix)]
+fn shared(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    meta.nlink() > 1
+}
+
+/// Whether the file has more than one name: not judged off unix.
+#[cfg(not(unix))]
+fn shared(_meta: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// Add the one entry the operator approved to the lock, or refuse and write
@@ -162,7 +183,9 @@ pub(crate) fn approve(
     if !roots.iter().any(|root| root == target.root) {
         return Err(Refusal::NotConfigured);
     }
-    let dir = lock_dir(config);
+    // One real directory for the sidecar, the lock and the write: a config
+    // path that is re-pointed meanwhile cannot split them.
+    let dir = std::fs::canonicalize(lock_dir(config)).map_err(|_| Refusal::NotWritable)?;
     let lock_path = dir.join(LOCK_NAME);
     if !manageable(config, &lock_path) {
         return Err(Refusal::NotWritable);
@@ -191,7 +214,12 @@ pub(crate) fn approve(
     if !record(&plan, &Stage::Intent) {
         return Err(Refusal::Audit);
     }
-    let still_shown = || recheck(config, roots, &lock_path, target.lock_digest);
+    let changed = std::cell::Cell::new(false);
+    let still_shown = || {
+        let seen = recheck(config, roots, &lock_path, target.lock_digest);
+        changed.set(seen.is_err());
+        seen
+    };
     let written = crate::config_persistence::write_atomic_checked(
         &lock_path,
         text.as_bytes(),
@@ -201,15 +229,22 @@ pub(crate) fn approve(
     );
     if let Err(error) = written {
         let _ = record(&plan, &Stage::Failed);
-        return Err(Refusal::Io(error));
+        // The last look under the sidecar found the lock no longer the one
+        // shown: a conflict, not a failed write.
+        return Err(if changed.get() {
+            Refusal::Changed
+        } else {
+            Refusal::Io(error)
+        });
     }
     let lock_digest = next.digest().to_owned();
     // The lock is the ground truth: an outcome that cannot be recorded leaves
     // an intent with no outcome, which reads as "outcome unknown".
-    let _ = record(&plan, &Stage::Committed(lock_digest.clone()));
+    let recorded = record(&plan, &Stage::Committed(lock_digest.clone()));
     Ok(Written {
         entry,
         lock_digest,
+        recorded,
         _sidecar: sidecar,
     })
 }

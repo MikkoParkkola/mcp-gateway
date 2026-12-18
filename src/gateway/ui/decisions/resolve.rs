@@ -206,7 +206,7 @@ pub(super) async fn resolve_held(
             return resolve_error(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "not_resolvable",
-                "only access requests can be resolved here yet",
+                "this kind of decision cannot be resolved through this route",
             );
         }
         Ok(Some(Lookup::Capability(hit))) => {
@@ -272,6 +272,17 @@ fn answer_gone(decisions: &Shared, id: &str, request: &ResolveRequest, held: Hel
         && let Err(message) = check_grant_terms(request)
     {
         return resolve_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", message);
+    }
+    // A capability accept takes neither a ttl nor `permanent`, retried or not.
+    if kind == OutcomeKind::Capability
+        && request.action == ResolveAction::Accept
+        && (request.ttl_seconds.is_some() || request.permanent)
+    {
+        return resolve_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_body",
+            "approving a capability takes no ttl_seconds and no permanent",
+        );
     }
     match done {
         Some(done) => answer_again(&done, request),

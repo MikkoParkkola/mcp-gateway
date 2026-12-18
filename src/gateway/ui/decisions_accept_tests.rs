@@ -277,6 +277,60 @@ async fn an_accept_where_the_gateway_cannot_write_is_refused_and_writes_nothing(
     assert!(approval_events(&bench).is_empty());
 }
 
+/// A read-only lock (a publisher's) and a lock with another hard link are not
+/// the gateway's to replace: 409, the lock is untouched and no event is
+/// written.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_accept_over_a_read_only_or_hard_linked_lock_is_refused() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let items = pending(&bench).await;
+    let id = items[0]["id"].as_str().unwrap();
+    let lock = bench.cfg.path().join("capabilities.lock");
+    let kept = lock_text(&bench);
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o444)).expect("chmod");
+    let (status, reply) = bench.resolve_as(APPROVER, id, &accept(&items[0])).await;
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o644)).expect("chmod back");
+    assert_eq!(
+        (status, reply["error"].clone()),
+        (StatusCode::CONFLICT, json!("lock_not_writable")),
+        "read-only: {reply}"
+    );
+    std::fs::hard_link(&lock, bench.cfg.path().join("alias.lock")).expect("a second name");
+    let (status, reply) = bench.resolve_as(APPROVER, id, &accept(&items[0])).await;
+    assert_eq!(
+        (status, reply["error"].clone()),
+        (StatusCode::CONFLICT, json!("lock_not_writable")),
+        "hard-linked: {reply}"
+    );
+    assert_eq!(lock_text(&bench), kept);
+    assert!(approval_events(&bench).is_empty());
+}
+
+/// The answer says what was recorded and reloaded, and a retry carrying a
+/// ttl or `permanent` is refused like the first accept.
+#[tokio::test]
+async fn the_answer_says_what_was_recorded_and_a_retry_with_grant_terms_is_refused() {
+    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let items = pending(&bench).await;
+    let id = items[0]["id"].as_str().unwrap();
+    let (status, reply) = bench.resolve_as(APPROVER, id, &accept(&items[0])).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(
+        (reply["audit_recorded"].clone(), reply["reloaded"].clone()),
+        (json!(true), json!(true)),
+        "{reply}"
+    );
+    let mut retry = accept(&items[0]);
+    retry["ttl_seconds"] = json!(60);
+    let (status, reply) = bench.resolve_as(APPROVER, id, &retry).await;
+    assert_eq!(
+        (status, reply["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_body")),
+        "{reply}"
+    );
+}
 /// The audit store takes an approval event: the written-action pin admits
 /// the approval action (test builds panic on an action nothing has proven
 /// the readers filter).
