@@ -152,21 +152,28 @@ async fn backends_preview_confirmed_run_matches_the_ui() {
     words.extend(["--gateway", cli_gw.base.as_str()]);
     let (out, raw) = crate::commands::remote_import::run_preview_for_tests(&words, BEARER).await;
     let raw = raw.expect("the gateway answered the confirmed run");
+    // The command prints exactly what its own request got, timings included;
+    // only the comparison between the two gateways zeroes them.
+    assert_eq!(
+        super::json_of(out.stdout(), "CLI stdout"),
+        super::json_of(&raw.1, "CLI raw"),
+        "stdout is the gateway's body"
+    );
     let ran = Ran {
         exit: out.exit(),
         stdout: without_timings(out.stdout()),
         stderr: out.stderr().to_owned(),
         raw: (raw.0, without_timings(&raw.1)),
     };
-    let exit = if (200..300).contains(&answer.0) {
-        CliExit::Ok
-    } else {
-        // A refusal's exit is the shared table's; `agree` also checks its text.
-        assert_ne!(ran.exit, CliExit::Ok, "a refused run exits nonzero");
-        ran.exit
-    };
+    // The preview must really have run: a shared refusal proves nothing.
+    assert_eq!(answer.0, 200, "the confirmed preview runs");
+    let ran_body = super::json_of(&answer.1, "UI confirmed answer");
+    assert_eq!(
+        ran_body["preview"]["package"]["name"], "parity-upstream",
+        "the fixture's upstream answered: {ran_body}"
+    );
     eprintln!("parity step {argv:?}: UI {}, CLI {}", answer.0, ran.raw.0);
-    agree((&ui_gw, &cli_gw), &argv, (&answer, exit), &ran);
+    agree((&ui_gw, &cli_gw), &argv, (&answer, CliExit::Ok), &ran);
 }
 
 /// An `OpenAPI` document with one operation.
@@ -272,8 +279,19 @@ type RawBody<'a> = Option<(&'a str, Vec<u8>)>;
 /// The UI's request of a step: method, path, body, and the `If-Match` sent.
 type UiRequest<'a> = (reqwest::Method, &'a str, RawBody<'a>, Option<&'a str>);
 
+/// Whether a request that succeeds changes the capability directory and adds
+/// an audit record: a create, a replace, a delete and an import. A read, a
+/// validate and a preview change neither, and nor does any refusal.
+fn changes_capabilities(method: &reqwest::Method, path: &str) -> bool {
+    matches!(*method, reqwest::Method::PUT | reqwest::Method::DELETE)
+        || (*method == reqwest::Method::POST
+            && matches!(path, "/ui/api/capabilities" | "/ui/api/import/openapi"))
+}
+
 /// One step: the UI's request on the first gateway, the command on the
-/// second, `want` written out as the intended status and exit.
+/// second, `want` written out as the intended status and exit. A successful
+/// change must change the directory and the audit log, and anything else must
+/// leave the directory as it was, so two gateways that both did nothing fail.
 async fn step(
     (ui_gw, cli_gw): (&Gw, &Gw),
     (want, exit): (u16, CliExit),
@@ -281,6 +299,8 @@ async fn step(
     argv: &[&str],
 ) {
     let (method, path, body, if_match) = request;
+    let changes = changes_capabilities(&method, path) && (200..300).contains(&want);
+    let (files, events) = (ui_gw.caps_files(), ui_gw.events().len());
     let answer = ui_raw(ui_gw, (method, path), body, if_match).await;
     let ran = cli(cli_gw, BEARER, argv).await;
     eprintln!("parity step {argv:?}: UI {}, CLI {}", answer.0, ran.raw.0);
@@ -291,6 +311,14 @@ async fn step(
         ui_gw.caps_files(),
         "{argv:?}: the same capability files"
     );
+    assert_eq!(
+        ui_gw.caps_files() != files,
+        changes,
+        "{argv:?}: the directory changes exactly when the step changes it"
+    );
+    if changes {
+        assert!(ui_gw.events().len() > events, "{argv:?}: no audit record");
+    }
 }
 
 /// `YAML` with its description changed.
