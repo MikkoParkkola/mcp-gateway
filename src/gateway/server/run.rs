@@ -728,9 +728,8 @@ impl Gateway {
         .await;
         // The passes stop; the last one waits each class's turn and ends by Dp,
         // so the backend stage still starts by Dp.
-        checkpoints
-            .finish(stop_checkpoints::last_deadline(&budget))
-            .await;
+        // MUTANT: the last pass is skipped, so nothing saves after the drains.
+        let _ = (&checkpoints, stop_checkpoints::last_deadline(&budget));
 
         self.stop_custody_and_backends(&budget, total, warmer).await;
 
