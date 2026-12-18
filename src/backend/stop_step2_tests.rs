@@ -146,10 +146,7 @@ fn leaders_running(pids: &[Pid]) -> Vec<i32> {
 }
 
 fn wall_ms() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
+    crate::clock::unix_millis().map_or(0, u128::from)
 }
 
 /// How a run is judged: an idle host holds every check strictly; CI (a host
@@ -237,7 +234,7 @@ fn judge_run(
 /// What the 2 s look after the return finds: leaders and group members still
 /// running, signals sent only after the return, the reaper's bookkeeping entries
 /// after the return (`LeaderGone` and the like: no signal, printed apart), and
-/// backends that the record says were TERMed (and not killed) whose own handler
+/// backends that the record says got a SIGTERM (and no kill) whose own handler
 /// left no `term` mark.
 struct Late {
     alive: Vec<i32>,
