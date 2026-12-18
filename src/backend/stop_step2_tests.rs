@@ -45,14 +45,25 @@ enum Bucket {
     Unresolved,
 }
 
+/// A SIGKILL to the backend, whoever sent it: the group kill, its already-gone
+/// form, or the descendant sweep's kill of the root. A sweep kill is a kill: a
+/// SIGTERM must come before it too.
+fn is_kill(sent: &Sent) -> bool {
+    matches!(sent, Sent::Kill | Sent::KillGone | Sent::SweepKill)
+}
+
+/// An entry that is a signal sent (or tried), as against the reaper's
+/// bookkeeping about why none was sent.
+fn is_signal(sent: &Sent) -> bool {
+    is_kill(sent) || matches!(sent, Sent::Term | Sent::KillFailed { .. })
+}
+
 fn bucket(sent: &[Sent]) -> Bucket {
     if sent.iter().any(|s| matches!(s, Sent::KillFailed { .. })) {
         return Bucket::Unresolved;
     }
     let term = sent.iter().position(|s| *s == Sent::Term);
-    let kill = sent
-        .iter()
-        .position(|s| matches!(s, Sent::Kill | Sent::KillGone));
+    let kill = sent.iter().position(is_kill);
     if sent.is_empty() {
         return Bucket::NothingSent;
     }
@@ -109,6 +120,29 @@ fn running(pids: &[Pid]) -> (Vec<i32>, usize) {
         }
     }
     (leaders, in_groups)
+}
+
+/// Linux only: the watched leaders still running right now, one stat read each
+/// (zombies excluded). The tight reading taken first at the return, before the
+/// full scan walks the whole table.
+fn leaders_running(pids: &[Pid]) -> Vec<i32> {
+    pids.iter()
+        .map(|p| p.as_raw_nonzero().get())
+        .filter(
+            |pid| match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+                Ok(stat) => stat
+                    .rsplit_once(") ")
+                    .is_some_and(|(_, rest)| !rest.starts_with('Z')),
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::NotFound
+                        || error.raw_os_error() == Some(3) =>
+                {
+                    false
+                }
+                Err(error) => panic!("the process table cannot be read for {pid}: {error}"),
+            },
+        )
+        .collect()
 }
 
 fn wall_ms() -> u128 {
@@ -201,34 +235,41 @@ fn judge_run(
 }
 
 /// What the 2 s look after the return finds: leaders and group members still
-/// running, signals sent only after the return, and backends that the record
-/// says were TERMed (and not killed) whose own handler left no `term` mark.
+/// running, signals sent only after the return, the reaper's bookkeeping entries
+/// after the return (`LeaderGone` and the like: no signal, printed apart), and
+/// backends that the record says were TERMed (and not killed) whose own handler
+/// left no `term` mark.
 struct Late {
     alive: Vec<i32>,
     group: usize,
     after: Vec<String>,
+    notes: Vec<String>,
     unconfirmed: usize,
 }
 
-/// The 2 s look: re-arm every record, wait, then scan again. `term_only` are
-/// the indices whose record shows a SIGTERM and no kill.
+/// The 2 s look: wait, then scan again and take the records, which the caller
+/// re-armed at the return. `term_only` are the indices whose record shows a
+/// SIGTERM and no kill.
 async fn look_two_seconds_on(
     pids: &[Pid],
     dirs: &[tempfile::TempDir],
     term_only: &[usize],
 ) -> Late {
-    for pid in pids {
-        signal_log::arm(*pid);
-    }
     tokio::time::sleep(Duration::from_secs(2)).await;
     let (alive, group) = running(pids);
-    let after = pids
-        .iter()
-        .filter_map(|pid| {
-            let sent = signal_log::take(*pid);
-            (!sent.is_empty()).then(|| format!("{}:{sent:?}", pid.as_raw_nonzero()))
-        })
-        .collect();
+    let mut after = Vec::new();
+    let mut notes = Vec::new();
+    for pid in pids {
+        let sent = signal_log::take(*pid);
+        let (signals, other): (Vec<Sent>, Vec<Sent>) = sent.into_iter().partition(is_signal);
+        let raw = pid.as_raw_nonzero();
+        if !signals.is_empty() {
+            after.push(format!("{raw}:{signals:?}"));
+        }
+        if !other.is_empty() {
+            notes.push(format!("{raw}:{other:?}"));
+        }
+    }
     let unconfirmed = term_only
         .iter()
         .filter(|i| !dirs[**i].path().join("term").exists())
@@ -237,6 +278,7 @@ async fn look_two_seconds_on(
         alive,
         group,
         after,
+        notes,
         unconfirmed,
     }
 }
@@ -280,26 +322,36 @@ async fn stop_together(n: usize, judge: Judge) {
         .await;
     let stop_ms = started.elapsed().as_millis();
     let ended_ms = wall_ms();
-    // Orphan check: what still runs once the stop has returned, and 2 s on.
-    let (alive_now, group_now) = running(&pids);
+    // The reading at the return, in this order and nothing between: the leaders
+    // still running (one stat read each), then every record taken and, for the
+    // runs that look again, re-armed in the same pass so a later signal is kept
+    // apart; the full group scan follows and can only add what still runs.
+    let at_return = leaders_running(&pids);
+    let mut records = Vec::new();
+    for pid in &pids {
+        records.push(signal_log::take(*pid));
+        if judge != Judge::Ci {
+            signal_log::arm(*pid);
+        }
+    }
+    let (mut alive_now, group_now) = running(&pids);
+    alive_now.extend(at_return);
+    alive_now.sort_unstable();
+    alive_now.dedup();
     let mut counts = std::collections::BTreeMap::new();
     let mut odd = Vec::new();
     let mut term_only = Vec::new();
-    for (i, pid) in pids.iter().enumerate() {
-        let sent = signal_log::take(*pid);
-        let b = bucket(&sent);
+    for (i, (pid, sent)) in pids.iter().zip(&records).enumerate() {
+        let b = bucket(sent);
         *counts.entry(b).or_insert(0_usize) += 1;
         if b != Bucket::GotTerm {
             odd.push(format!("{}:{sent:?}", pid.as_raw_nonzero()));
-        } else if !sent
-            .iter()
-            .any(|s| matches!(s, Sent::Kill | Sent::KillGone))
-        {
+        } else if !sent.iter().any(is_kill) {
             term_only.push(i);
         }
     }
     // The records above are as of the return. The idle run and the report look
-    // again 2 s on; the CI form skips the wait.
+    // again 2 s on, as a second number; the CI form skips the wait.
     let late = if judge == Judge::Ci {
         None
     } else {
@@ -311,7 +363,8 @@ async fn stop_together(n: usize, judge: Judge) {
         "STEP2 n={n} judge={judge:?} got_term={} skipped_late={} killed_without_term={} unresolved={} \
          nothing_sent={} stop_ms={stop_ms} leaders_running={} group_running={group_now} \
          leaders_running_2s={} group_running_2s={} term_marks_missing_2s={} \
-         running_pids={alive_now:?} window_ms={started_ms}..{ended_ms} others=[{}] after_return=[{}]",
+         running_pids={alive_now:?} window_ms={started_ms}..{ended_ms} others=[{}] after_return=[{}] \
+         bookkeeping_after_return=[{}]",
         get(Bucket::GotTerm),
         get(Bucket::SkippedLate),
         get(Bucket::KilledWithoutTerm),
@@ -322,7 +375,8 @@ async fn stop_together(n: usize, judge: Judge) {
         two_s(&|l| l.group.to_string()),
         two_s(&|l| l.unconfirmed.to_string()),
         odd.join(" "),
-        two_s(&|l| l.after.join(" "))
+        two_s(&|l| l.after.join(" ")),
+        two_s(&|l| l.notes.join(" "))
     );
     judge_run(
         judge,
