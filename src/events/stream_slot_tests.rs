@@ -277,7 +277,7 @@ async fn queued_close_unpolled_body_is_reclaimed_after_three_intervals() {
 // abort does, so the transport resets it. Two reclaim paths, a row each:
 // the write deadline met while a heartbeat waits for room, and a queued close
 // nobody takes. Red while the body hands over what it still holds.
-async fn assert_reclaimed_body_ends(mut body: BodyDataStream, what: &str) {
+async fn assert_reclaimed_body_ends(body: &mut BodyDataStream, what: &str) {
     let next = crate::test_pause::within("the reclaimed body answers", body.next()).await;
     assert!(
         matches!(next, None | Some(Err(_))),
@@ -289,17 +289,17 @@ async fn assert_reclaimed_body_ends(mut body: BodyDataStream, what: &str) {
 async fn body_reclaimed_at_the_write_deadline_yields_nothing() {
     let f = capped(1);
     f.hub.limit_streams_for_test(1);
-    let body = body_of(open(&f, "alice").await.expect("opened"));
+    let mut body = body_of(open(&f, "alice").await.expect("opened"));
     to_the_write_deadline(&f).await;
     until("the place was reclaimed", || f.hub.stream_slots_free() == 1).await;
-    assert_reclaimed_body_ends(body, "write deadline").await;
+    assert_reclaimed_body_ends(&mut body, "write deadline").await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn body_reclaimed_after_a_queued_close_yields_nothing() {
     let f = capped(1);
     f.hub.limit_streams_for_test(1);
-    let body = body_of(open(&f, "alice").await.expect("opened"));
+    let mut body = body_of(open(&f, "alice").await.expect("opened"));
     f.stop.send_replace(true);
     until("the close was queued and the task uncounted", || {
         f.hub.stream_tasks() == 0
@@ -307,7 +307,7 @@ async fn body_reclaimed_after_a_queued_close_yields_nothing() {
     .await;
     tokio::time::advance(Duration::from_secs(15)).await;
     until("the place was reclaimed", || f.hub.stream_slots_free() == 1).await;
-    assert_reclaimed_body_ends(body, "queued close").await;
+    assert_reclaimed_body_ends(&mut body, "queued close").await;
 }
 
 // Guard: a body whose place was not reclaimed still hands over its close.

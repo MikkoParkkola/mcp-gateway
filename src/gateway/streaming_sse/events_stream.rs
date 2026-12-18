@@ -35,15 +35,15 @@ pub(crate) fn events_stream_response(opened: Opened) -> axum::response::Response
         // hands over nothing more and ends in the same error a forced abort
         // gives, so the transport resets it.
         let place = place;
-        let over = |place: &Option<Place>| place.as_ref().is_some_and(Place::reclaimed);
-        if over(&place) {
+        let over = |place: Option<&Place>| place.is_some_and(Place::reclaimed);
+        if over(place.as_ref()) {
             yield Err(std::io::Error::other("events/stream aborted"));
             return;
         }
         yield Ok(message(first));
         loop {
             let item = opened.items.recv().await;
-            if over(&place) {
+            if over(place.as_ref()) {
                 yield Err(std::io::Error::other("events/stream aborted"));
                 return;
             }
@@ -51,7 +51,7 @@ pub(crate) fn events_stream_response(opened: Opened) -> axum::response::Response
                 Some(StreamItem::Frame(text)) => yield Ok(message(text)),
                 Some(StreamItem::Terminal(frames)) => {
                     for text in frames {
-                        if over(&place) {
+                        if over(place.as_ref()) {
                             yield Err(std::io::Error::other("events/stream aborted"));
                             return;
                         }
