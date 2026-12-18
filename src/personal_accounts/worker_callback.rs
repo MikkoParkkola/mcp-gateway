@@ -76,7 +76,7 @@ enum Mark {
 /// revokes the user's whole grant to the project, the connection they already
 /// had included, so only a disconnect of this account revokes, and then only
 /// when nothing else may depend on the grant. The choice is made, and audited,
-/// before any provider call.
+/// before any provider revocation request (the code exchange has already run).
 #[derive(Clone, Copy)]
 enum Fresh {
     Revoke,
@@ -648,8 +648,8 @@ where
             }
         };
         // The audit row names the decision actually taken, which is made here,
-        // under the gate, before any provider call; the page reports how a
-        // revoke went.
+        // under the gate, before any revocation request (the code exchange has
+        // already run); the page reports how a revoke went.
         if let FenceCause::Disconnected = cause {
             let (fresh, note) = self.fenced_choice(family).await;
             let _ = audit("account_grant_fenced", Some(note)).await;
