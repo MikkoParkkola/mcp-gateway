@@ -4,8 +4,10 @@
 """Pin what the timing-assert guard refuses (MIK-8222, family timing-flakes).
 
 Each rule has a case here that goes red when the rule is removed: the 5 s
-threshold, fail-closed on an unresolvable window, equality judging, and the
-allowlist's stale, ambiguous and shrink-only checks. `NewCode` pins PR-C
+threshold, fail-closed on an unresolvable window, and equality judging. The
+allowlist's stale, ambiguous and shrink-only checks, the base ref, the lexer,
+the test-section reader and the pull-request/whole-tree agreement runs are in
+test_check_timing_asserts_rows.py. `NewCode` pins PR-C
 (MIK-8247, MIK-8288): the 10 s floor on new spans, the sleep and
 expected-elapse shapes, the reason tags, the oracle annotation, the loop and
 poll-budget rules, and the short product timer.
@@ -16,6 +18,7 @@ from __future__ import annotations
 import unittest
 
 from check_timing_asserts_fixtures import HANG, PATH, guard, scan
+# The row classes below are imported only so unittest collects them from this module.
 from check_timing_asserts_moved_rows import MovedRows
 from check_timing_asserts_budget_rows import BudgetList, CodeReviewRows, Docstring, ProductBudgets, VisibleBinding
 from check_timing_asserts_deadline_rows import DeadlineCalleeWalk, DeadlineNewCode, DeadlineScanCost, DeadlineTreeWide

@@ -122,7 +122,7 @@ class ModesAgree(unittest.TestCase):
 class Allowlist(unittest.TestCase):
     def setUp(self):
         self.found = scan("assert!(start.elapsed() < Duration::from_secs(1));")
-        self.row = guard.Row(PATH, "case", self.found[0].assertion, "converted in PR2")
+        self.row = guard.Row(PATH, "case", self.found[0].assertion, "converted in PR2 (part-2)")
 
     def test_a_listed_assert_passes(self):
         self.assertEqual(guard.judge(self.found, [self.row], None), [])
