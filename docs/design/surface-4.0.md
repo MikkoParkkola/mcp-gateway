@@ -1023,6 +1023,7 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway cap list --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:64 |
 | `mcp-gateway cap list -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:64 |
 | `mcp-gateway cap list <DIRECTORY>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:64 |
+| `mcp-gateway cap list --local` | INTERNAL | lists the local directory even when MCP_GATEWAY_URL is set | hidden flag: still honoured, so a script that passes it keeps working; left out of --help | src/cli/subcommands.rs:513 |
 | `mcp-gateway cap pin` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:53 |
 | `mcp-gateway cap pin --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:53 |
 | `mcp-gateway cap pin -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:53 |
@@ -1104,6 +1105,7 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway cap validate --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:32 |
 | `mcp-gateway cap validate -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:32 |
 | `mcp-gateway cap validate <FILE>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:32 |
+| `mcp-gateway cap validate --local` | INTERNAL | validates the local file even when MCP_GATEWAY_URL is set | hidden flag: still honoured, so a script that passes it keeps working; left out of --help | src/cli/subcommands.rs:502 |
 | `mcp-gateway config` | KEEP | shows or reloads a running gateway's config | - | src/cli/command.rs:463 |
 | `mcp-gateway config --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:463 |
 | `mcp-gateway config -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:463 |
@@ -1627,11 +1629,11 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway validate -s` | INTERNAL | output tuning | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/command.rs:210 |
 | `mcp-gateway validate <PATHS>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:210 |
 | `mcp-gateway audit verify --json` | KEEP | the verdict as one JSON document, pass or fail | - | src/cli/subcommands/trust.rs:338 |
-| `mcp-gateway cap list --json` | KEEP | the listing as one JSON document | - | src/cli/subcommands.rs:70 |
+| `mcp-gateway cap list --json` | KEEP | the listing as one JSON document | - | src/cli/subcommands.rs:510 |
 | `mcp-gateway cap registry-list --json` | KEEP | the index as one JSON document | - | src/cli/subcommands.rs:259 |
 | `mcp-gateway cap search --json` | KEEP | the hits as one JSON document | - | src/cli/subcommands.rs:245 |
 | `mcp-gateway cap test --json` | KEEP | the call's result as one JSON document | - | src/cli/subcommands.rs:143 |
-| `mcp-gateway cap validate --json` | KEEP | the validated capability as one JSON document | - | src/cli/subcommands.rs:40 |
+| `mcp-gateway cap validate --json` | KEEP | the validated capability as one JSON document | - | src/cli/subcommands.rs:499 |
 | `mcp-gateway dashboard-link --json` | KEEP | the link as one JSON document; errors as the shared JSON error | - | src/cli/dashboard_link.rs:41 |
 | `mcp-gateway get --json` | KEEP | the backend as one JSON document, values hidden | - | src/cli/command.rs:431 |
 | `mcp-gateway hash-key --json` | KEEP | the digest as one JSON document | - | src/cli/command.rs:148 |
