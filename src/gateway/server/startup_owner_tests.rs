@@ -205,7 +205,10 @@ async fn shutdown_during_an_attempt_drops_the_attempt_before_the_owner_returns()
             own_startup(&backend, &registry(), rx, move || {
                 let held = Arc::clone(&held);
                 async move {
-                    let _held = held;
+                    assert!(
+                        Arc::strong_count(&held) > 1,
+                        "test: the attempt holds the probe"
+                    );
                     std::future::pending::<crate::Result<()>>().await
                 }
             })
@@ -221,7 +224,11 @@ async fn shutdown_during_an_attempt_drops_the_attempt_before_the_owner_returns()
     assert!(Arc::strong_count(&probe) > 2, "the attempt is running");
 
     tx.send(()).expect("the owner listens");
-    owner.await.expect("the owner ends").expect("no refusal");
+    tokio::time::timeout(Duration::from_secs(30), owner)
+        .await
+        .expect("the owner ends on shutdown, it does not wait on the attempt")
+        .expect("the owner task joins")
+        .expect("no refusal");
 
     assert_eq!(Arc::strong_count(&probe), 1, "the attempt is gone");
 }

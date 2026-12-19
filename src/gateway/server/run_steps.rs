@@ -97,7 +97,7 @@ impl Gateway {
             // when it panics, runs it again after a backoff: only a publish
             // completes the scan, so a failed attempt never leaves the gateway
             // ready and empty, and the watcher stays held until it publishes.
-            let mut scan = move || {
+            let scan = move || {
                 let cap_backend_for_load = Arc::clone(&cap_backend_for_load);
                 let registry_for_load = Arc::clone(&registry_for_load);
                 let webhook_registry_for_load = Arc::clone(&webhook_registry_for_load);
