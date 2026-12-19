@@ -192,47 +192,64 @@ async fn shutdown_stops_the_owner_during_a_backoff() {
 
     tokio::time::advance(Duration::from_secs(60)).await;
     assert_eq!(calls.load(Ordering::SeqCst), 1, "no attempt after shutdown");
+    assert!(
+        !backend.initial_scan_complete(),
+        "shutdown does not complete a scan that never published"
+    );
 }
 
 /// Shutdown during an attempt aborts it and waits for it to drop before the
-/// scan is ended: nothing of the attempt outlives the owner's return.
+/// owner returns: nothing of the attempt outlives the owner, checked inside the
+/// owner's own task the moment `own_startup` returns, and the scan that never
+/// published stays incomplete.
 #[tokio::test(start_paused = true)]
 async fn shutdown_during_an_attempt_drops_the_attempt_before_the_owner_returns() {
     let backend = scanning_backend();
     let probe = Arc::new(());
+    let started = Arc::new(tokio::sync::Notify::new());
     let (tx, rx) = broadcast::channel(1);
     let owner = {
-        let (backend, held) = (Arc::clone(&backend), Arc::clone(&probe));
+        let (backend, held, started, seen) = (
+            Arc::clone(&backend),
+            Arc::clone(&probe),
+            Arc::clone(&started),
+            Arc::clone(&probe),
+        );
         tokio::spawn(async move {
-            own_startup(&backend, &registry(), rx, move || {
-                let held = Arc::clone(&held);
+            let outcome = own_startup(&backend, &registry(), rx, move || {
+                let (held, started) = (Arc::clone(&held), Arc::clone(&started));
                 async move {
                     assert!(
                         Arc::strong_count(&held) > 1,
                         "test: the attempt holds the probe"
                     );
+                    started.notify_one();
                     std::future::pending::<crate::Result<()>>().await
                 }
             })
-            .await
+            .await;
+            // The closure and the attempt are both gone when it returns: only
+            // the test's probe and this task's own handle remain.
+            (outcome, Arc::strong_count(&seen))
         })
     };
-    for _ in 0..1000 {
-        if Arc::strong_count(&probe) > 2 {
-            break;
-        }
-        tokio::task::yield_now().await;
-    }
-    assert!(Arc::strong_count(&probe) > 2, "the attempt is running");
+    started.notified().await;
 
     tx.send(()).expect("the owner listens");
-    tokio::time::timeout(Duration::from_secs(30), owner)
+    let (outcome, count_at_return) = tokio::time::timeout(Duration::from_secs(30), owner)
         .await
         .expect("the owner ends on shutdown, it does not wait on the attempt")
-        .expect("the owner task joins")
-        .expect("no refusal");
+        .expect("the owner task joins");
 
-    assert_eq!(Arc::strong_count(&probe), 1, "the attempt is gone");
+    outcome.expect("no refusal");
+    assert_eq!(
+        count_at_return, 2,
+        "the attempt is gone when the owner returns"
+    );
+    assert!(
+        !backend.initial_scan_complete(),
+        "shutdown does not complete a scan that never published"
+    );
 }
 
 /// A refusal the scan returns (the account gate) is final: handed back, not
