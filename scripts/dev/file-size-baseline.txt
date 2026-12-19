@@ -7,7 +7,6 @@
 2405 scripts/release/test_workflow_wiring_mutations.py
 2068 scripts/ci/shard_tests.py
 1641 scripts/ci/mutants/run_mutants.py
-1417 scripts/dev/test_prepush_ci_checks.py
 1319 scripts/ci/check_swap_jobs.py
 1298 scripts/release/check_surface_inventory.py
 1222 scripts/release/test_surface_shipped.py
@@ -16,7 +15,6 @@
 1171 scripts/release/surface_shipped.py
 1149 scripts/ci/test_repeat_harness.py
 1145 scripts/release/test_scope_acceptance.py
-1141 scripts/dev/test_run_prepush_ci_checks.py
 1091 scripts/ci/check-request-panics.py
 1056 scripts/ci/cache_writers.py
 927 scripts/release/test_critical_function_coverage.py
