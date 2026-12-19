@@ -3577,7 +3577,7 @@ class VariantStage(unittest.TestCase):
         # without it execs a gateway with no config that starts and never exits.
         self.assertRegex(
             self.variant_stage(),
-            r'(?m)^CMD \["--config", "/config\.yaml"\]',
+            r'(?m)^CMD \["--config", "/etc/mcp-gateway/gateway\.yaml"\]',
             "the variant declares an ENTRYPOINT without the base stage's CMD, "
             "so its default invocation is not the image's",
         )

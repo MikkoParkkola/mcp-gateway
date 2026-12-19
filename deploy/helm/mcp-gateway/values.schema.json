@@ -17,6 +17,9 @@
     "fullnameOverride": {
       "type": "string"
     },
+    "capabilitiesLock": {
+      "type": "string"
+    },
     "replicaCount": {
       "type": "integer",
       "minimum": 1
