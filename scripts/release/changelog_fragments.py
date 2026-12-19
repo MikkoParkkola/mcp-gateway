@@ -347,11 +347,11 @@ def assemble(changelog: str, fragments: dict[str, str]) -> str:
     if not fragments:
         return changelog
     lines = changelog.split("\n")
-    if "## [Unreleased]" not in lines:
+    start = next((i for i in _headings(lines) if lines[i] == "## [Unreleased]"), None)
+    if start is None:
         # Right after a release: open a new Unreleased section above it.
-        first = next(iter(_headings(lines)), len(lines))
-        lines[first:first] = ["## [Unreleased]", ""]
-    start = lines.index("## [Unreleased]")
+        start = next(iter(_headings(lines)), len(lines))
+        lines[start:start] = ["## [Unreleased]", ""]
     end = next((i for i in _headings(lines) if i > start), len(lines))
     clean = {n: drop_ids(text) for n, text in fragments.items()}
     section, left = drop_ids("\n".join(lines[start:end]))
@@ -368,10 +368,12 @@ def assemble(changelog: str, fragments: dict[str, str]) -> str:
         if not body:
             continue
         heading = f"### {kind.capitalize()}"
-        if heading not in section:
+        # The subsections that are real (outside a code fence), the first of a name winning.
+        subs = {section[i]: i for i in reversed(_headings(section, "### "))}
+        if heading not in subs:
             # Before the first subsection of a later type, else at the end.
             later = [f"### {k.capitalize()}" for k in TYPES[TYPES.index(kind) + 1 :]]
-            at = next((i for i, line in enumerate(section) if line in later), None)
+            at = next((i for i in sorted(subs.values()) if section[i] in later), None)
             if at is None:
                 while section and section[-1] == "":
                     section.pop()
@@ -381,11 +383,8 @@ def assemble(changelog: str, fragments: dict[str, str]) -> str:
                 section[at:at] = [heading, ""]
                 at += 2
         else:
-            top = section.index(heading)
-            at = next(
-                (i for i in range(top + 1, len(section)) if section[i].startswith("### ")),
-                len(section),
-            )
+            top = subs[heading]
+            at = next((i for i in sorted(subs.values()) if i > top), len(section))
             while section[at - 1] == "":
                 at -= 1
         # Each fragment keeps its own bullet(s), no blank line between; one with
@@ -402,8 +401,8 @@ def assemble(changelog: str, fragments: dict[str, str]) -> str:
     return "\n".join(lines[:start] + section + lines[end:])
 
 
-def _headings(lines: list[str]) -> list[int]:
-    """Indexes of the `## ` lines that sit outside a fenced code block."""
+def _headings(lines: list[str], prefix: str = "## ") -> list[int]:
+    """Indexes of the lines that start with `prefix` and sit outside a fenced code block."""
     found, fence = [], ""
     for i, line in enumerate(lines):
         opening = re.match(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})", line)
@@ -411,7 +410,7 @@ def _headings(lines: list[str]) -> list[int]:
             fence = opening.group(1)
         elif fence and re.fullmatch(r" {0,3}" + re.escape(fence[0]) + "{%d,}[ \t]*" % len(fence), line):
             fence = ""
-        elif not fence and line.startswith("## "):
+        elif not fence and line.startswith(prefix):
             found.append(i)
     return found
 
