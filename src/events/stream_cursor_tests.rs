@@ -160,7 +160,10 @@ async fn blocked_frame_cursor_is_carried_forward() {
         HEARTBEAT,
         "e1 is not replayed"
     );
-    // With nothing after it, the next heartbeat carries the place past it.
+    // With nothing after it, a heartbeat carries the place last told (before
+    // the withheld one), sealed afresh: a reconnect from it passes the
+    // withheld occurrence again, and while the judge still withholds it the
+    // reader never receives it.
     let g = fixture();
     let mut quiet = g.open().await;
     g.gate.block("e1");
@@ -168,9 +171,8 @@ async fn blocked_frame_cursor_is_carried_forward() {
     let beat = quiet.frame().await;
     assert_eq!(method(&beat), HEARTBEAT);
     drop(quiet);
-    g.gate.blocked.lock().clear();
     let mut back = resume(&g, &cursor(&beat)).await;
-    assert_eq!(method(&back.frame().await), HEARTBEAT, "e1 is not replayed");
+    assert_eq!(method(&back.frame().await), HEARTBEAT, "e1 stays withheld");
 }
 
 // 2.31: the next page is read only once the reader has room: a backlog is
