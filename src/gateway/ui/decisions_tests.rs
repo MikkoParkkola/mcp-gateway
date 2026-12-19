@@ -570,5 +570,7 @@ mod accept;
 mod lock;
 #[path = "decisions_onefile_tests.rs"]
 mod onefile;
+#[path = "decisions_refusal_tests.rs"]
+mod refusal;
 #[path = "decisions_resolve_tests.rs"]
 mod resolve;

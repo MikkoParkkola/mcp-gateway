@@ -34,17 +34,13 @@ Usage:
   check_surface_inventory.py            check the doc, exit 1 on any gap
   check_surface_inventory.py --list S   print extracted items of surface S
   check_surface_inventory.py --write-public-api   rewrite docs/design/public-api.txt from the code
-  check_surface_inventory.py --fix-citations REF   move each cli row's cited line after a code change,
-                                                   by the diff from git ref REF; lists rows it cannot move
 """
 
 from __future__ import annotations
 
 import argparse
-import difflib
 import importlib.util
 import re
-import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1011,7 +1007,6 @@ class Row:
     migration: str
     defined: str
     lineno: int
-    cell: int = -1  # the index of the `Defined at` cell in the row's table
 
 
 def cells(line: str) -> list[str]:
@@ -1047,10 +1042,7 @@ def parse_doc(text: str) -> list[Row]:
             return c[i] if i < len(c) else ""
 
         item = re.sub(r"^`(.*)`$", r"\1", get("item"))
-        defined_cell = header.index("defined at") if "defined at" in header else -1
-        rows.append(
-            Row(surface, item, get("class"), get("reason"), get("migration"), get("defined at").strip("`"), n, defined_cell)
-        )
+        rows.append(Row(surface, item, get("class"), get("reason"), get("migration"), get("defined at").strip("`"), n))
     return rows
 
 
@@ -1261,63 +1253,13 @@ def debug_only_errors(doc_text: str, table_body: str) -> list[str]:
     return out
 
 
-def remap_citations(doc_text: str, base_lines, root: Path = ROOT) -> tuple[str, list[str]]:
-    """Move each cli row's cited line to where a diff from `base_lines(path)` to the file now puts it.
-
-    Only the line number changes. A row whose old line was deleted or changed is left as written
-    and listed, so a person decides it; a row whose file did not shift stays byte for byte.
-    The mapping is from the base ref to the working file, so run it once per code change: a
-    second run against the same base moves the rows again."""
-    maps: dict[str, dict[int, int] | None] = {}
-    text, listed = doc_text.split("\n"), []
-    for r in parse_doc(doc_text):
-        if r.surface != "cli":
-            continue
-        path, _, n = r.defined.partition(":")
-        if path not in maps:
-            old, new_file = base_lines(path), root / path
-            new = new_file.read_text(encoding="utf-8").split("\n") if new_file.is_file() else None
-            ops = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes() if old and new else []
-            maps[path] = None if old is None or new is None else {
-                i1 + k + 1: j1 + k + 1 for tag, i1, i2, j1, _ in ops if tag == "equal" for k in range(i2 - i1)
-            }
-        moved = maps[path].get(int(n)) if maps[path] is not None and n.isdigit() else None
-        if moved is None:
-            listed.append(f"line {r.lineno}: cli item {r.id!r} cites {r.defined!r}, whose line is gone or changed")
-        elif moved != int(n):
-            # Only inside the row's `Defined at` cell, found by its table header.
-            parts = re.split(r"(?<!\\)\|", text[r.lineno - 1])
-            parts[r.cell + 1] = parts[r.cell + 1].replace(f"{path}:{n}", f"{path}:{moved}", 1)
-            text[r.lineno - 1] = "|".join(parts)
-    return "\n".join(text), listed
-
-
-def git_base_lines(ref: str):
-    """`path -> that file's lines at git ref `ref``, `None` when the ref has no such file."""
-
-    def lines(path: str) -> list[str] | None:
-        shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{ref}:{path}"], capture_output=True, text=True)
-        return shown.stdout.split("\n") if shown.returncode == 0 else None
-
-    return lines
-
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--list", choices=sorted(EXTRACTORS), help="print one surface's extracted items")
     ap.add_argument("--doc", type=Path, default=DOC)
     ap.add_argument("--summary", action="store_true", help="print class counts per surface from the doc")
     ap.add_argument("--write-public-api", action="store_true", help=f"rewrite {rel(PUBLIC_API)} from the code")
-    ap.add_argument(
-        "--fix-citations", metavar="BASE", help="move each cli row's cited line to where the diff from git ref BASE puts it"
-    )
     args = ap.parse_args(argv)
-    if args.fix_citations:
-        text, listed = remap_citations(args.doc.read_text(encoding="utf-8"), git_base_lines(args.fix_citations))
-        args.doc.write_text(text, encoding="utf-8")
-        for line in listed:
-            print(line, file=sys.stderr)
-        return 1 if listed else 0
     if args.write_public_api:
         write_public_api()
         return 0

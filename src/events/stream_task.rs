@@ -143,7 +143,7 @@ impl StreamReader {
     /// write deadline.
     pub(super) fn reclaim_place(&self) {
         if let Some(place) = &self.reclaim {
-            place.release();
+            place.reclaim();
         }
     }
 

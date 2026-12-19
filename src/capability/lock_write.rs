@@ -67,8 +67,10 @@ pub(crate) enum Refusal {
     /// The sidecar was held past the wait.
     Busy,
     /// The gateway cannot manage this lock: no sidecar can be made, the lock
-    /// is a link, or a file identity is unknown.
-    NotWritable,
+    /// is a link or read-only, or a file identity is unknown. Carries the
+    /// lock line to add by hand when the lock and the file are still what was
+    /// shown and the entry could be written; none otherwise.
+    NotWritable(Option<String>),
     /// The replacement would pass [`MAX_LOCK_BYTES`].
     TooLarge,
     /// Another entry already holds the name.
@@ -104,14 +106,14 @@ fn lock_dir(config: &Path) -> PathBuf {
 /// The sidecar, taken with a deadline: a held sidecar is "busy", never a wait
 /// without end; one that cannot be made means the gateway cannot manage the
 /// lock here.
-fn take_sidecar(dir: &Path) -> Result<ExclusiveFileLock, Refusal> {
-    let until = Instant::now() + SIDECAR_WAIT;
+fn take_sidecar(dir: &Path, wait: Duration) -> Result<ExclusiveFileLock, Refusal> {
+    let until = Instant::now() + wait;
     ExclusiveFileLock::acquire_until(&dir.join(SIDECAR_NAME), SIDECAR_POLL, until).map_err(
         |error| {
             if error.kind() == std::io::ErrorKind::TimedOut {
                 Refusal::Busy
             } else {
-                Refusal::NotWritable
+                Refusal::NotWritable(None)
             }
         },
     )
@@ -122,8 +124,46 @@ fn take_sidecar(dir: &Path) -> Result<ExclusiveFileLock, Refusal> {
 fn current_lock(config: &Path, roots: &[String], shown: &str) -> Result<Lock, Refusal> {
     match observe(config, roots) {
         Observed::Present(lock) if lock.digest() == shown => Ok(lock),
-        Observed::Misplaced(_) => Err(Refusal::NotWritable),
+        Observed::Misplaced(_) => Err(Refusal::NotWritable(None)),
         _ => Err(Refusal::Changed),
+    }
+}
+
+/// The entry to approve, from the file as it is now: its bytes must be the
+/// ones shown, its key not yet listed and its name not yet taken.
+fn chosen(lock: &Lock, target: &Target) -> Result<(Entry, Lock, String), Refusal> {
+    let entry = read_approved(target)?;
+    if lock.get(target.root, target.relative).is_some() {
+        return Err(Refusal::Changed);
+    }
+    if lock.has_name(&entry.name) {
+        return Err(Refusal::NameTaken);
+    }
+    let next = lock.with_entry(target.root, target.relative, entry.clone());
+    let text = next.to_yaml();
+    if text.len() as u64 > MAX_LOCK_BYTES {
+        return Err(Refusal::TooLarge);
+    }
+    Ok((entry, next, text))
+}
+
+/// The refusal for a lock the gateway cannot write. The lock line to add by
+/// hand is given only when the lock and the file are still what was shown and
+/// the entry would have been accepted (the lock is read again after the file,
+/// and the size limit applies), so the line is never stale; otherwise the
+/// refusal is the one the writer would have given, or has no line.
+fn unwritable(config: &Path, roots: &[String], target: &Target) -> Refusal {
+    let lock = match current_lock(config, roots, target.lock_digest) {
+        Ok(lock) => lock,
+        Err(other) => return other,
+    };
+    let (entry, _, _) = match chosen(&lock, target) {
+        Ok(chosen) => chosen,
+        Err(other) => return other,
+    };
+    match current_lock(config, roots, target.lock_digest) {
+        Ok(_) => Refusal::NotWritable(Some(entry.line(target.relative))),
+        Err(other) => other,
     }
 }
 
@@ -146,16 +186,24 @@ fn read_approved(target: &Target) -> Result<Entry, Refusal> {
     Ok(Entry { sha256, name })
 }
 
+/// Whether a file's identity is known: a write is refused where it is not.
+type Known = fn(&Path) -> bool;
+
+/// [`Known`] as production judges it.
+fn identity_known(path: &Path) -> bool {
+    identity(path).is_some()
+}
+
 /// Whether the gateway can manage this lock: it is a plain, writable file
 /// with no other name (a read-only or hard-linked lock is the operator's or a
 /// publisher's to keep), and the config file's and the lock's identities are
 /// both known.
-fn manageable(config: &Path, lock_path: &Path) -> bool {
+fn manageable(config: &Path, lock_path: &Path, known: Known) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(lock_path) else {
         return false;
     };
     let plain = meta.file_type().is_file() && !meta.permissions().readonly() && !shared(&meta);
-    plain && identity(config).is_some() && identity(lock_path).is_some()
+    plain && known(config) && known(lock_path)
 }
 
 /// Whether the file has more than one name.
@@ -180,32 +228,38 @@ pub(crate) fn approve(
     target: &Target,
     record: &mut dyn FnMut(&Plan, &Stage) -> bool,
 ) -> Result<Written, Refusal> {
+    approve_with(config, roots, target, record, SIDECAR_WAIT, identity_known)
+}
+
+/// [`approve`] with the sidecar wait and the identity judgement given, so a
+/// row can shorten the wait and make an identity unknown.
+fn approve_with(
+    config: &Path,
+    roots: &[String],
+    target: &Target,
+    record: &mut dyn FnMut(&Plan, &Stage) -> bool,
+    wait: Duration,
+    known: Known,
+) -> Result<Written, Refusal> {
     if !roots.iter().any(|root| root == target.root) {
         return Err(Refusal::NotConfigured);
     }
     // One real directory for the sidecar, the lock, the config file the lock is
     // judged against and the write: a config path that is re-pointed meanwhile
     // cannot split them.
-    let dir = std::fs::canonicalize(lock_dir(config)).map_err(|_| Refusal::NotWritable)?;
-    let here = dir.join(config.file_name().ok_or(Refusal::NotWritable)?);
+    let dir = std::fs::canonicalize(lock_dir(config)).map_err(|_| Refusal::NotWritable(None))?;
+    let here = dir.join(config.file_name().ok_or(Refusal::NotWritable(None))?);
     let lock_path = dir.join(LOCK_NAME);
-    if !manageable(&here, &lock_path) {
-        return Err(Refusal::NotWritable);
+    if !manageable(&here, &lock_path, known) {
+        return Err(unwritable(&here, roots, target));
     }
-    let sidecar = take_sidecar(&dir)?;
+    let sidecar = match take_sidecar(&dir, wait) {
+        Ok(sidecar) => sidecar,
+        Err(Refusal::NotWritable(_)) => return Err(unwritable(&here, roots, target)),
+        Err(other) => return Err(other),
+    };
     let lock = current_lock(&here, roots, target.lock_digest)?;
-    let entry = read_approved(target)?;
-    if lock.get(target.root, target.relative).is_some() {
-        return Err(Refusal::Changed);
-    }
-    if lock.has_name(&entry.name) {
-        return Err(Refusal::NameTaken);
-    }
-    let next = lock.with_entry(target.root, target.relative, entry.clone());
-    let text = next.to_yaml();
-    if text.len() as u64 > MAX_LOCK_BYTES {
-        return Err(Refusal::TooLarge);
-    }
+    let (entry, next, text) = chosen(&lock, target)?;
     let plan = Plan {
         root: target.root.to_owned(),
         relative: target.relative.to_owned(),
@@ -218,7 +272,7 @@ pub(crate) fn approve(
     }
     let seen = std::cell::Cell::new(None);
     let still_shown = || {
-        let result = recheck(&here, roots, &lock_path, target.lock_digest);
+        let result = recheck(&here, roots, &lock_path, target.lock_digest, known);
         seen.set(result.as_ref().err().copied());
         result.map_err(|_| std::io::Error::other("target-changed"))
     };
@@ -236,7 +290,7 @@ pub(crate) fn approve(
         // failed write.
         return Err(match seen.get() {
             Some(Moved::Lock) => Refusal::Changed,
-            Some(Moved::Unmanageable) => Refusal::NotWritable,
+            Some(Moved::Unmanageable) => unwritable(&here, roots, target),
             None => Refusal::Io(error),
         });
     }
@@ -263,12 +317,23 @@ enum Moved {
 
 /// The last look before the rename, under the sidecar: the lock is still the
 /// one shown, and still one the gateway manages.
-fn recheck(config: &Path, roots: &[String], lock_path: &Path, shown: &str) -> Result<(), Moved> {
+fn recheck(
+    config: &Path,
+    roots: &[String],
+    lock_path: &Path,
+    shown: &str,
+    known: Known,
+) -> Result<(), Moved> {
     if !matches!(observe(config, roots), Observed::Present(lock) if lock.digest() == shown) {
         return Err(Moved::Lock);
     }
-    if !manageable(config, lock_path) {
+    if !manageable(config, lock_path, known) {
         return Err(Moved::Unmanageable);
     }
     Ok(())
 }
+
+#[cfg(tp1)]
+#[cfg(test)]
+#[path = "lock_write_tests.rs"]
+mod tests;

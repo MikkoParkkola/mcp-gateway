@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Mikko Parkkola
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-"""Enforce the 800-line ceiling on Rust source files.
+"""Enforce the 800-line ceiling on Rust source files and on Python under scripts/.
 
 The ceiling governs a file, not a change. The files already over it do not
 fail the tree; the gate ratchets instead: every offender is recorded in
@@ -21,15 +21,25 @@ files are held to the ceiling like any other.
 With `--base <ref>` the baseline is also a ratchet against the baseline
 committed at `ref`: the total excess over the ceiling may not rise (each
 row's excess counted from 0) and a listed row may not grow. A new row is
-allowed only for a move (MIK-8291, split-baselines): a rename, or a split
+allowed only in two cases. A move (split-baselines): a rename, or a split
 that leaves a part over the ceiling, names its donors with one or more
 `# moved-from <path>` lines directly above the row, and each donor must be a
 row that shrank or left in the same change. A human reviewer judges the move,
-as with `git diff --color-moved`; `--update` keeps the annotations.
+as with `git diff --color-moved`; `--update` keeps the annotations. Or a file
+that was already at least that long, as a regular file, at the base commit: it
+was oversized before anything recorded it, and the row must say what the file
+is now.
 
 Still refused: a new oversized row with no annotation, or one naming a path
-that is not a listed row that shrank or left; a listed row that grows; a
-total excess that rises (a split may not add more excess than it removed).
+that is not a listed row of the same kind that shrank or left; a listed row
+that grows; a total excess that rises (a split may not add more excess than it
+removed). Rust files and scripts are separate kinds, each with its own total
+and its own donors, so one kind's shrink never pays for the other's growth.
+
+Python under scripts/ is held to the same ceiling and ratchet: the tracked
+`.py` files (git's own list), their lines counted as they are, a final line
+with no newline included. A new file, a renamed one and an inflated count have
+no past size at the base and are refused.
 
 Usage:
     check-file-size.py                 # check, exit 1 on a regression
@@ -40,9 +50,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 CEILING = 800
@@ -51,6 +63,10 @@ BASELINE = Path(__file__).with_name("file-size-baseline.txt")
 # A new row's donor: `# moved-from <path>` directly above the row (MIK-8291).
 MOVED_FROM = re.compile(r"^#\s*moved-from\s+(\S+)\s*$")
 SCANNED = ("src", "tests", "crates")
+# Python under scripts/ is held to the same ceiling and ratchet. Its files are the tracked ones (git's own list,
+# so nothing tracked can hide and an untracked install is not source); its lines are counted raw, with none of
+# the Rust rules above, and a final line with no newline still counts.
+SCRIPTS = "scripts"
 
 DECLARATION = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?mod\s+\w+\s*;\s*$")
 # Built-in attributes that carry no code. A macro attribute above a `mod` could
@@ -82,14 +98,47 @@ def counted_lines(text: str) -> int:
     return text.count("\n") - len(free)
 
 
+def raw_lines(text: str) -> int:
+    """Lines of `text` as an editor counts them: a final line with no newline counts too."""
+    return text.count("\n") + (0 if not text or text.endswith("\n") else 1)
+
+
+def size_of(path: str, text: str) -> int:
+    """The counted size of the file `path` holding `text`: Rust by its rules, anything else raw."""
+    return counted_lines(text) if path.endswith(".rs") else raw_lines(text)
+
+
+def kind_of(path: str) -> str:
+    """The kind a row belongs to; each kind has its own excess total and its own donors."""
+    return "rust" if path.endswith(".rs") else "script"
+
+
+def tracked_scripts() -> list[str]:
+    """Python files under scripts/ that git tracks. Outside a git work tree (a synthetic test tree) every
+    `.py` there counts: the check always runs in one."""
+    done = subprocess.run(["git", "ls-files", "-z", "--", SCRIPTS], cwd=ROOT, capture_output=True)
+    if done.returncode == 0:
+        # Bytes, split on NUL: text mode would translate a CR in a name into a newline.
+        names = [os.fsdecode(n) for n in done.stdout.split(b"\0") if n]
+    else:
+        names = [p.relative_to(ROOT).as_posix() for p in (ROOT / SCRIPTS).rglob("*") if p.is_file()]
+    return sorted(n for n in names if n.endswith(".py"))
+
+
 def measure() -> dict[str, int]:
-    """Line counts for every Rust file over the ceiling, keyed by repo path."""
+    """Line counts for every Rust or script file over the ceiling, keyed by repo path."""
     sizes = {}
     for top in SCANNED:
         for path in sorted((ROOT / top).rglob("*.rs")):
             lines = counted_lines(path.read_text(encoding="utf-8", errors="replace"))
             if lines > CEILING:
                 sizes[str(path.relative_to(ROOT))] = lines
+    for rel in tracked_scripts():
+        if not (ROOT / rel).is_file() or (ROOT / rel).is_symlink():  # deleted in the work tree, or a link: not source here
+            continue
+        lines = raw_lines((ROOT / rel).read_text(encoding="utf-8", errors="replace"))
+        if lines > CEILING:
+            sizes[rel] = lines
     return sizes
 
 
@@ -140,10 +189,11 @@ def write_baseline(sizes: dict[str, int], moved: dict[str, list[str]] | None = N
         rows.append(f"{n} {path}")
     excess = sum(n - CEILING for n in sizes.values())
     BASELINE.write_text(
-        f"# Rust files over the {CEILING}-line ceiling, with the count when recorded.\n"
+        f"# Files over the {CEILING}-line ceiling (Rust, and Python under scripts/), with the count when recorded.\n"
         f"# The gate ratchets: a listed file may shrink, never grow, and nothing new\n"
-        f"# may cross, except a move: a new row with `# moved-from <path>` above it,\n"
-        f"# naming a row that shrank or left. Delete a row once the file drops under.\n"
+        f"# may cross, except a move (a new row with `# moved-from <path>` above it,\n"
+        f"# naming a row that shrank or left) or a file already that long at the base.\n"
+        f"# Delete a row once the file drops under.\n"
         f"# {len(sizes)} files, {excess} lines of excess.\n"
         + "\n".join(rows)
         + "\n",
@@ -152,25 +202,44 @@ def write_baseline(sizes: dict[str, int], moved: dict[str, list[str]] | None = N
 
 
 def check_ratchet(
-    base: dict[str, int], head: dict[str, int], moved: dict[str, list[str]] | None = None
+    base: dict[str, int],
+    head: dict[str, int],
+    moved: dict[str, list[str]] | None = None,
+    was: Callable[[str], int | None] | None = None,
+    measured: dict[str, int] | None = None,
 ) -> list[str]:
     """Errors for a head baseline that grew over `base` (MIK-8210, MIK-8291).
 
-    The total excess over the ceiling may not rise (each row's excess counted
-    from 0, so a row under the ceiling cannot cancel growth), and a listed row
-    may not grow. A new row is a move only when it names its donors with
-    `# moved-from <path>` lines (`moved`) and every donor is a base row that
-    shrank or left in the same change. A reviewer judges the move itself.
+    The total excess over the ceiling, counted separately for Rust files and for scripts, may not rise
+    (each row's excess counted from 0, so a row under the ceiling cannot cancel growth), and a listed row
+    may not grow. A new row is a move only when it names its donors with `# moved-from <path>` lines
+    (`moved`) and every donor is a base row of the same kind that shrank or left in the same change. A
+    reviewer judges the move itself.
+
+    The one other new row is a file that was already at least that long at the base commit (`was(path)`:
+    its counted lines there, None when it was not a regular file): it was oversized before anything
+    recorded it, so the row adds no growth and stays out of the totals. Its count is the base length as an
+    upper bound, and must be the file's length now (`measured`), or a file that shrank could regrow to the
+    old length unchecked. A new file, a renamed one (that needs `moved-from`) and an inflated count have no
+    such past and are refused.
     """
     moved = moved or {}
-    errors = []
+    already = {p for p, n in head.items()
+               if p not in base and not moved.get(p) and was is not None and (was(p) or 0) >= n}
+    errors = [f"FAIL {p}: the row says {head[p]} lines but the file has {measured.get(p)}; a new row records "
+              "what the file is" for p in sorted(already) if measured is not None and measured.get(p) != head[p]]
 
-    def excess(rows: dict[str, int]) -> int:
-        return sum(max(n - CEILING, 0) for n in rows.values())
+    def excess(rows: dict[str, int], kind: str) -> int:
+        return sum(max(n - CEILING, 0) for p, n in rows.items() if kind_of(p) == kind)
 
-    if excess(head) > excess(base):
-        errors.append(f"FAIL the total excess rises {excess(base)} -> {excess(head)} lines; it may only fall")
+    counted = {p: n for p, n in head.items() if p not in already}
+    for kind in ("rust", "script"):
+        if excess(counted, kind) > excess(base, kind):
+            errors.append(f"FAIL the total {kind} excess rises {excess(base, kind)} -> {excess(counted, kind)} "
+                          "lines; it may only fall")
     for path, count in sorted(head.items()):
+        if path in already:
+            continue
         if path in base:
             if count > base[path]:
                 errors.append(f"FAIL {path}: the baseline allowance rises {base[path]} -> {count}; it may only fall")
@@ -186,6 +255,8 @@ def check_ratchet(
                 errors.append(
                     f"FAIL {path}: moved-from {donor}, which is not a baseline row that shrank or left in this change"
                 )
+            elif kind_of(donor) != kind_of(path):
+                errors.append(f"FAIL {path}: moved-from {donor}, a {kind_of(donor)} row; a move stays within one kind")
     return errors
 
 
@@ -219,6 +290,25 @@ def read_base_baseline(ref: str) -> dict[str, int] | None:
     except (ValueError, OSError, subprocess.CalledProcessError):
         return None
     return parse_baseline(text)
+
+
+def lines_at(ref: str, path: str) -> int | None:
+    """The counted lines of `path` in the tree at `ref`, or None when it was not a regular file there: a
+    symlink's blob is its target text and a directory has none, so neither stands for a past size."""
+    entry = subprocess.run(["git", "--literal-pathspecs", "ls-tree", "-z", ref, "--", path],
+                           cwd=ROOT, capture_output=True)
+    rows = [r for r in entry.stdout.split(b"\0") if r] if entry.returncode == 0 else []
+    if len(rows) != 1:
+        return None
+    meta, _, name = rows[0].partition(b"\t")
+    if os.fsdecode(name) != path or meta.split()[0] not in (b"100644", b"100755"):
+        return None
+    done = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=ROOT, capture_output=True)
+    if done.returncode != 0:
+        return None
+    # Read as the work tree is read (universal newlines), so a lone CR is a line break at both ends.
+    text = done.stdout.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    return size_of(path, text)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -260,7 +350,7 @@ def main(argv: list[str] | None = None) -> int:
         if base is None:
             print(f"FAIL cannot read the baseline at base {args.base!r}; the ratchet is not skipped")
             return 1
-        ratchet = check_ratchet(base, baseline, load_moved())
+        ratchet = check_ratchet(base, baseline, load_moved(), lambda path: lines_at(ref, path), sizes)
         for line in ratchet:
             print(line)
 
