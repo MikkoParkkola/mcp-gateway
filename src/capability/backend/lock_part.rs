@@ -114,7 +114,6 @@ impl CapabilityBackend {
     }
 
     /// What the disk held at the last refresh.
-    #[cfg(test)]
     pub(crate) fn lock_observed(&self) -> Observed {
         self.lock.read().observed().clone()
     }
