@@ -25,16 +25,13 @@ PARENT = "src/big.rs"
 BASE = 805
 
 
-def load_gate(root: Path, enforce_scripts: bool | None = True):
-    """Load the gate with ROOT and BASELINE pointed at a synthetic tree. Scripts are enforced unless
-    `enforce_scripts` says otherwise; None keeps the value the gate ships with."""
+def load_gate(root: Path):
+    """Load the gate with ROOT and BASELINE pointed at a synthetic tree."""
     spec = importlib.util.spec_from_file_location("file_size_gate", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.ROOT = root
     module.BASELINE = root / "file-size-baseline.txt"
-    if enforce_scripts is not None:
-        module.ENFORCE_SCRIPTS = enforce_scripts
     return module
 
 
@@ -137,7 +134,7 @@ class FileSizeGate(unittest.TestCase):
         self.assertIn("FAIL crates/core/src/lib.rs: 801 lines, over the 800-line ceiling", out)
 
     def test_t8_the_repository_tree_passes(self):
-        gate = load_gate(Path(__file__).resolve().parents[2], None)
+        gate = load_gate(Path(__file__).resolve().parents[2])
         gate.BASELINE = SCRIPT.with_name("file-size-baseline.txt")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -145,8 +142,8 @@ class FileSizeGate(unittest.TestCase):
         self.assertEqual(status, 0, out.getvalue())
 
 
-def run_main(root: Path, argv: list[str], enforce_scripts: bool | None = True) -> tuple[int, str]:
-    gate = load_gate(root, enforce_scripts)
+def run_main(root: Path, argv: list[str]) -> tuple[int, str]:
+    gate = load_gate(root)
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         status = gate.main(argv)
@@ -557,75 +554,7 @@ class ScriptsAreMeasured(unittest.TestCase):
         status, out = self.tree({"scripts/ci/edge.py": body(800)})
         self.assertEqual(status, 0, out)
 
-
-class ScriptsNotEnforcedYet(unittest.TestCase):
-    """While ENFORCE_SCRIPTS is off, scripts are measured and reported, not refused: the release line's
-    own gate refuses a change that adds baseline rows for files it does not measure, so the rows
-    follow in the next change, which deletes the constant."""
-
-    def run_tree(self, files: dict[str, str], baseline: str, argv: list[str], enforce: bool | None) -> tuple[int, str]:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            for rel, text in files.items():
-                (root / rel).parent.mkdir(parents=True, exist_ok=True)
-                (root / rel).write_text(text, encoding="utf-8")
-            (root / "file-size-baseline.txt").write_text(baseline, encoding="utf-8")
-            return run_main(root, argv, enforce)
-
-    def test_n1_an_unlisted_oversized_script_is_a_notice_while_off(self):
-        status, out = self.run_tree({"scripts/ci/new_check.py": body(801)}, "", [], False)
-        self.assertEqual(status, 0, out)
-        self.assertIn("NOTE scripts/ci/new_check.py: 801 lines, over the 800-line ceiling and has no baseline row", out)
-        self.assertNotIn("FAIL", out)
-
-    def test_n2_the_same_script_fails_once_enforced(self):
-        status, out = self.run_tree({"scripts/ci/new_check.py": body(801)}, "", [], True)
-        self.assertEqual(status, 1, out)
-        self.assertIn("FAIL scripts/ci/new_check.py: 801 lines", out)
-
-    def test_n3_a_listed_script_still_may_not_grow_while_off(self):
-        status, out = self.run_tree({"scripts/dev/big.py": body(806)}, "805 scripts/dev/big.py\n", [], False)
-        self.assertEqual(status, 1, out)
-        self.assertIn("FAIL scripts/dev/big.py: grew 805 -> 806 lines", out)
-
-    def test_n4_an_unlisted_rust_file_still_fails_while_off(self):
-        status, out = self.run_tree({"src/big.rs": body(801)}, "", [], False)
-        self.assertEqual(status, 1, out)
-        self.assertIn("FAIL src/big.rs: 801 lines", out)
-
-    def test_n5_the_gate_ships_with_scripts_not_enforced(self):
-        with TemporaryDirectory() as tmp:
-            self.assertFalse(load_gate(Path(tmp), None).ENFORCE_SCRIPTS)
-
-    def test_n6_update_while_off_records_no_script_row(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            for rel, lines in (("src/big.rs", 850), ("scripts/ci/big.py", 850)):
-                (root / rel).parent.mkdir(parents=True, exist_ok=True)
-                (root / rel).write_text(body(lines), encoding="utf-8")
-            (root / "file-size-baseline.txt").write_text("", encoding="utf-8")
-            status, out = run_main(root, ["--update"], False)
-            text = (root / "file-size-baseline.txt").read_text(encoding="utf-8")
-        self.assertEqual(status, 0, out)
-        self.assertIn("850 src/big.rs", text)
-        self.assertNotIn("scripts/ci/big.py", text)
-
-    def test_n7_update_while_off_keeps_every_script_row_and_refreshes_rust(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            for rel, lines in (("src/big.rs", 850), ("scripts/ci/kept.py", 850)):
-                (root / rel).parent.mkdir(parents=True, exist_ok=True)
-                (root / rel).write_text(body(lines), encoding="utf-8")
-            (root / "file-size-baseline.txt").write_text(
-                "# moved-from scripts/old.py\n860 scripts/ci/kept.py\n900 src/big.rs\n", encoding="utf-8")
-            status, out = run_main(root, ["--update"], False)
-            text = (root / "file-size-baseline.txt").read_text(encoding="utf-8")
-        self.assertEqual(status, 0, out)
-        self.assertIn("# moved-from scripts/old.py\n860 scripts/ci/kept.py\n", text)
-        self.assertIn("850 src/big.rs", text)
-        self.assertIn("baseline updated: 2 files", out)
-
-    def test_n8_the_written_header_names_both_permitted_additions(self):
+    def test_s5_the_written_header_names_both_permitted_additions(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             gate = load_gate(root)
@@ -634,14 +563,14 @@ class ScriptsNotEnforcedYet(unittest.TestCase):
         self.assertIn("moved-from", text)
         self.assertIn("already that long at the base", text)
 
-    def test_n9_a_tracked_symlink_to_a_big_file_is_not_a_script(self):
+    def test_s6_a_tracked_symlink_to_a_big_file_is_not_a_script(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "scripts").mkdir()
             (root / "scripts/big.txt").write_text(body(900), encoding="utf-8")
             (root / "scripts/link.py").symlink_to("big.txt")
             (root / "file-size-baseline.txt").write_text("", encoding="utf-8")
-            status, out = run_main(root, [], True)
+            status, out = run_main(root, [])
         self.assertEqual(status, 0, out)
         self.assertNotIn("link.py", out)
 
@@ -649,8 +578,7 @@ class ScriptsNotEnforcedYet(unittest.TestCase):
 class GitBacked(unittest.TestCase):
     """The ratchet against a real base commit: the base tree is where a row's earlier size is measured."""
 
-    def repo(self, base: dict[str, str], head: dict[str, str], links: dict[str, str] | None = None,
-             enforce_scripts: bool | None = True) -> tuple[int, str]:
+    def repo(self, base: dict[str, str], head: dict[str, str], links: dict[str, str] | None = None) -> tuple[int, str]:
         """Commit `base`, then `head` on top (a file absent from `head` is removed), and run the gate
         with `--base` the first commit. `links` are symlink entries (path: target text) added to the base
         commit through git's index, so no OS symlink is needed."""
@@ -680,7 +608,7 @@ class GitBacked(unittest.TestCase):
                 git("commit", "-q", "-m", step)
                 if step == "base":
                     first = git("rev-parse", "HEAD")
-            return run_main(root, ["--base", first], enforce_scripts)
+            return run_main(root, ["--base", first])
 
     BASELINE_FILE = "file-size-baseline.txt"
 
@@ -689,23 +617,6 @@ class GitBacked(unittest.TestCase):
             {"scripts/big.py": body(850), self.BASELINE_FILE: ""},
             {"scripts/big.py": body(850), self.BASELINE_FILE: "850 scripts/big.py\n"})
         self.assertEqual(status, 0, out)
-
-    def test_g12_the_gate_as_shipped_takes_script_rows_for_files_already_oversized_at_the_base(self):
-        # What the merge train applies to the change that adds the script rows: the base's own gate, as it
-        # ships (scripts not yet enforced), with `--base`. A row for a script already that long at the base
-        # is accepted.
-        status, out = self.repo(
-            {"scripts/big.py": body(850), self.BASELINE_FILE: ""},
-            {"scripts/big.py": body(850), self.BASELINE_FILE: "850 scripts/big.py\n"}, enforce_scripts=None)
-        self.assertEqual(status, 0, out)
-        self.assertNotIn("FAIL", out)
-
-    def test_g13_the_gate_as_shipped_still_refuses_an_inflated_script_row(self):
-        status, out = self.repo(
-            {"scripts/big.py": body(850), self.BASELINE_FILE: ""},
-            {"scripts/big.py": body(900), self.BASELINE_FILE: "900 scripts/big.py\n"}, enforce_scripts=None)
-        self.assertEqual(status, 1, out)
-        self.assertIn("FAIL scripts/big.py: the baseline gains a row (900 lines)", out)
 
     def test_g14_a_script_with_lone_cr_line_endings_counts_alike_at_the_base_and_now(self):
         # The working tree reader turns a lone CR into a line break; the base reader must count the same
@@ -728,7 +639,7 @@ class GitBacked(unittest.TestCase):
             {"scripts/big.py": body(850), self.BASELINE_FILE: ""},
             {"scripts/big.py": body(900), self.BASELINE_FILE: "# newly-measured\n900 scripts/big.py\n"})
         self.assertEqual(status, 1, out)
-        self.assertIn("scripts/big.py", out)
+        self.assertIn("FAIL scripts/big.py: the baseline gains a row (900 lines)", out)
 
     def test_g4_a_renamed_script_needs_moved_from_even_with_a_mark(self):
         status, out = self.repo(
