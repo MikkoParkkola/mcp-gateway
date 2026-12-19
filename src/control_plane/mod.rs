@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
+mod capability_approval;
 pub mod export;
 pub mod grant_change;
 pub mod role_mapping;
@@ -15,6 +16,7 @@ mod snapshot;
 pub mod store;
 pub mod ui_decision;
 
+pub use capability_approval::{ApprovalStage, CapabilityApprovalRecord, LockEntryRecord};
 pub use export::{
     CollectingSink, ExportConfig, ExportCursor, ExportEntry, ExportError, ExportSink, ExportSource,
     ExportStatus, FileExportSink, LogExporter, PollOutcome, SourceExportStatus,
@@ -487,6 +489,10 @@ pub struct ControlPlaneAuditEvent {
     /// open access request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_decision: Option<UiDecisionRecord>,
+    /// Capability-approval detail, on the two records of an approval into the
+    /// capability lock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability_approval: Option<CapabilityApprovalRecord>,
 }
 
 /// Mutation request guarded by RBAC plus audit evidence.

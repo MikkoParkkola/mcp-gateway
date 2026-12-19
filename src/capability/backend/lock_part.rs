@@ -37,6 +37,44 @@ impl CapabilityBackend {
         self.findings.lock().clone()
     }
 
+    /// Each file the lock holds back or has not approved, from the last loads:
+    /// unlisted files, and files refused after approval. A mismatch is a
+    /// change, listed from its rug-pull record, so it is left out here.
+    #[cfg(feature = "webui")]
+    pub(crate) fn held_lock_files(&self) -> Vec<crate::decisions::CapabilityFinding> {
+        use super::super::verify::{Admission, Verdict};
+        use crate::decisions::{CapabilityFinding, FindingKind};
+        let lock_digest = self
+            .lock_in_force()
+            .map(|lock| lock.digest().to_owned())
+            .unwrap_or_default();
+        self.findings
+            .lock()
+            .iter()
+            .filter_map(|found| {
+                let kind = match (found.verdict, &found.admission) {
+                    (Verdict::Mismatch, _) | (Verdict::Approved, Admission::Admitted) => {
+                        return None;
+                    }
+                    (Verdict::Shadowing, _) => FindingKind::Shadowing,
+                    (Verdict::Unapproved, Admission::Admitted) => FindingKind::Unapproved,
+                    (Verdict::Approved | Verdict::Unapproved, Admission::Rejected(_)) => {
+                        FindingKind::NotLoadable
+                    }
+                };
+                Some(CapabilityFinding {
+                    file: found.path.clone(),
+                    root: found.root.clone(),
+                    relative: found.relative.clone(),
+                    digest: found.digest.clone(),
+                    lock_digest: lock_digest.clone(),
+                    name: found.name.clone(),
+                    kind,
+                })
+            })
+            .collect()
+    }
+
     /// What the disk held at the last refresh.
     #[cfg(test)]
     pub(crate) fn lock_observed(&self) -> Observed {

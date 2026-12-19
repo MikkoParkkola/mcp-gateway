@@ -334,6 +334,7 @@ fn seed_store(state: &AppState) {
             .append_audit(&ControlPlaneAuditEvent {
                 grant_change: None,
                 ui_decision: None,
+                capability_approval: None,
                 event_id: event_id.to_string(),
                 actor_id: actor.to_string(),
                 action: ControlPlaneAction::MutateGrant,

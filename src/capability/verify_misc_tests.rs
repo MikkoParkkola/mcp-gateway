@@ -116,6 +116,7 @@ fn the_summary_counts_final_outcomes() {
         root: "/r".into(),
         relative: "x.yaml".into(),
         path: "/r/x.yaml".into(),
+        digest: "0".repeat(64),
         name: "x".into(),
         verdict,
         admission,

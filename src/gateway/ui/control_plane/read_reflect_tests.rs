@@ -42,6 +42,7 @@ fn store_audit_reflected_and_store_rows_not_merged() {
         .append_audit(&ControlPlaneAuditEvent {
             grant_change: None,
             ui_decision: None,
+            capability_approval: None,
             event_id: "e1".to_string(),
             actor_id: "alice".to_string(),
             action: ControlPlaneAction::MutateGrant,
@@ -156,6 +157,7 @@ fn an_unreadable_audit_line_marks_degraded_and_keeps_the_events_read() {
         .append_audit(&ControlPlaneAuditEvent {
             grant_change: None,
             ui_decision: None,
+            capability_approval: None,
             event_id: "e1".to_string(),
             actor_id: "alice".to_string(),
             action: ControlPlaneAction::MutateGrant,

@@ -46,6 +46,7 @@ pub(crate) fn judge(lock: &Lock, root: &str, relative: &str, path: &str, bytes: 
         root: root.to_owned(),
         relative: relative.to_owned(),
         path: path.to_owned(),
+        digest: digest.clone(),
         name,
         verdict,
         admission,
@@ -133,6 +134,13 @@ fn judge_unlisted(
     }
 }
 
+/// The name `bytes` parse to as a capability (the in-file pin inert), or why
+/// not: what an approval writes as the lock entry's name.
+#[cfg(feature = "webui")]
+pub(crate) fn parsed_name(bytes: &[u8], path: &str) -> Result<String, String> {
+    parse_bytes(bytes, path).map(|definition| definition.name)
+}
+
 /// The definition `bytes` parse to, the in-file pin inert, or why not.
 fn parse_bytes(bytes: &[u8], path: &str) -> Result<CapabilityDefinition, String> {
     let text = std::str::from_utf8(bytes).map_err(|e| format!("not UTF-8: {e}"))?;
@@ -188,6 +196,8 @@ pub(crate) struct Finding {
     pub(crate) relative: String,
     /// The configured root joined with the relative path.
     pub(crate) path: String,
+    /// SHA-256 of the bytes judged: what an approval of this file would pin.
+    pub(crate) digest: String,
     /// The lock's name for a Mismatch, the parsed name otherwise.
     pub(crate) name: String,
     pub(crate) verdict: Verdict,

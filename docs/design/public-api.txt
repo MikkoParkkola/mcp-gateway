@@ -425,9 +425,11 @@ mcp_gateway::config_reload::compute_diff use
 mcp_gateway::config_reload::mutate_config_and_reload use
 mcp_gateway::config_reload::recover_before_start fn
 mcp_gateway::control_plane mod
+mcp_gateway::control_plane::ApprovalStage use
 mcp_gateway::control_plane::AuditCursor use
 mcp_gateway::control_plane::AuditFilter use
 mcp_gateway::control_plane::AuditPage use
+mcp_gateway::control_plane::CapabilityApprovalRecord use
 mcp_gateway::control_plane::CollectingSink use
 mcp_gateway::control_plane::ControlPlaneAction enum
 mcp_gateway::control_plane::ControlPlaneActor struct
@@ -474,6 +476,7 @@ mcp_gateway::control_plane::FileExportSink use
 mcp_gateway::control_plane::GrantChangeRecord use
 mcp_gateway::control_plane::GrantChangeVerb use
 mcp_gateway::control_plane::InMemoryControlPlaneStore use
+mcp_gateway::control_plane::LockEntryRecord use
 mcp_gateway::control_plane::LogExporter use
 mcp_gateway::control_plane::PollOutcome use
 mcp_gateway::control_plane::SourceExportStatus use

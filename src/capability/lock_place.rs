@@ -191,7 +191,7 @@ fn same_path(config: &Path, lock: &Path) -> bool {
 /// (device, file id) of the config file itself, links followed: (`st_dev`,
 /// `st_ino`) on unix.
 #[cfg(unix)]
-fn identity(config: &Path) -> Option<(u64, u128)> {
+pub(super) fn identity(config: &Path) -> Option<(u64, u128)> {
     use std::os::unix::fs::MetadataExt as _;
     let meta = std::fs::metadata(config).ok()?;
     Some((meta.dev(), u128::from(meta.ino())))
@@ -200,7 +200,7 @@ fn identity(config: &Path) -> Option<(u64, u128)> {
 /// (volume serial number, file id) of the opened config file, links followed:
 /// the same pair the reader takes from the lock's handle.
 #[cfg(windows)]
-fn identity(config: &Path) -> Option<(u64, u128)> {
+pub(super) fn identity(config: &Path) -> Option<(u64, u128)> {
     crate::win_acl::file_identity(&std::fs::File::open(config).ok()?).ok()
 }
 

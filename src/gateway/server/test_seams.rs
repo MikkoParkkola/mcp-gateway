@@ -476,6 +476,11 @@ mod listener_error_teardown_tests;
 mod audit_jobs_shutdown_tests;
 
 #[cfg(tp4)]
+#[cfg(all(test, feature = "cost-governance"))]
+#[path = "http_stop_late_saves_tests.rs"]
+mod http_stop_late_saves_tests;
+
+#[cfg(tp4)]
 #[cfg(test)]
 #[path = "counter_restart_tests.rs"]
 mod counter_restart_tests;

@@ -28,6 +28,7 @@ fn audit_event(event_id: &str, actor: &str, action: ControlPlaneAction) -> Contr
     ControlPlaneAuditEvent {
         grant_change: None,
         ui_decision: None,
+        capability_approval: None,
         event_id: event_id.to_string(),
         actor_id: actor.to_string(),
         action,
@@ -525,14 +526,15 @@ fn write_atomic_replaces_a_stale_open_temp_instead_of_inheriting_its_dacl() {
 mod version;
 
 /// The scoped-reader pin: writing an audit action other than a grant or
-/// policy change fails, and the failure names the scoped-filter obligation.
+/// policy change or a capability approval fails, and the failure names the
+/// scoped-filter obligation.
 #[test]
 #[should_panic(expected = "before its newest-N limit")]
 fn writing_a_backend_shaped_audit_action_fails_until_scoped_readers_filter_it() {
     let _ = InMemoryControlPlaneStore::new().append_audit(&audit_event(
-        "approve",
+        "review",
         "alice",
-        ControlPlaneAction::ApproveServer,
+        ControlPlaneAction::ReviewEvidence,
     ));
 }
 
@@ -544,8 +546,8 @@ fn file_store_pins_written_actions_too() {
     let logger = governance_logger(dir.path());
     let store = FileControlPlaneStore::open(dir.path().join("store"), logger).unwrap();
     let _ = store.append_audit(&audit_event(
-        "approve",
+        "review",
         "alice",
-        ControlPlaneAction::ApproveServer,
+        ControlPlaneAction::ReviewEvidence,
     ));
 }

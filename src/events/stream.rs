@@ -67,9 +67,19 @@ pub(crate) enum Item {
 pub(crate) struct Opened {
     pub first: String,
     pub items: mpsc::Receiver<Item>,
+    /// The stream's place under the caps. The response body takes it
+    /// ([`Opened::take_place`]) and holds it for as long as the body lives.
+    pub(super) place: Option<Place>,
     /// Test-only: counted until the transport drops the body.
     #[cfg(test)]
     pub(crate) _body: BodyCount,
+}
+
+impl Opened {
+    /// The hold on the stream's place, for the body to keep.
+    pub(crate) fn take_place(&mut self) -> Option<Place> {
+        self.place.take()
+    }
 }
 
 /// Test-only: counts the transports still holding a stream's body.
@@ -129,28 +139,67 @@ impl Default for Streams {
     }
 }
 
-/// One admitted stream's place under both caps, held by its task: given
-/// back when the task returns, whatever its transport does afterwards.
-pub(super) struct Slot {
-    _permit: tokio::sync::OwnedSemaphorePermit,
+/// What one admitted stream holds under both caps: a total permit, and (by
+/// its principal) a place in that principal's count. Shared by the stream's
+/// two [`Place`]s.
+struct Cell {
+    permit: parking_lot::Mutex<Option<tokio::sync::OwnedSemaphorePermit>>,
     hub: std::sync::Weak<EventsHub>,
     principal: String,
-    tasks: Arc<AtomicUsize>,
 }
 
-impl Drop for Slot {
-    fn drop(&mut self) {
-        self.tasks.fetch_sub(1, Ordering::SeqCst);
-        let Some(hub) = self.hub.upgrade() else {
+/// Who holds a [`Place`].
+enum Holder {
+    /// The response body: it gives the place back when it is dropped or ends.
+    Body,
+    /// The stream task: it gives the place back only by asking, at its write
+    /// deadline, for a body nobody polls.
+    Task,
+}
+
+/// A stream's place under the caps, held by two parties: its response body
+/// and its task. Whoever lets go first gives it back, once.
+pub(crate) struct Place {
+    cell: Arc<Cell>,
+    holder: Holder,
+}
+
+impl Place {
+    /// Give the place back: the count and the permit together, under the one
+    /// lock openers take, so none sees one without the other. Later calls,
+    /// from either holder, do nothing.
+    pub(super) fn release(&self) {
+        let Some(hub) = self.cell.hub.upgrade() else {
             return;
         };
-        let mut held = hub.streams.per_principal.lock();
-        if let Some(count) = held.get_mut(&self.principal) {
+        let mut counts = hub.streams.per_principal.lock();
+        let Some(permit) = self.cell.permit.lock().take() else {
+            return;
+        };
+        if let Some(count) = counts.get_mut(&self.cell.principal) {
             *count -= 1;
             if *count == 0 {
-                held.remove(&self.principal);
+                counts.remove(&self.cell.principal);
             }
         }
+        drop(permit);
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        match self.holder {
+            Holder::Body => self.release(),
+            Holder::Task => {}
+        }
+    }
+}
+/// A running stream task, counted while it lives.
+pub(super) struct TaskCount(Arc<AtomicUsize>);
+
+impl Drop for TaskCount {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -162,15 +211,16 @@ impl Streams {
 
     /// Take one stream slot for `principal`, under its own cap and the
     /// total. Both are taken or neither: the count is raised under its lock
-    /// only once the permit is held.
+    /// only once the permit is held. Hands out the body's place, the task's
+    /// place (for its write deadline) and the task's count.
     pub(super) fn admit(
         &self,
         hub: &Arc<EventsHub>,
         principal: &str,
         per_principal: usize,
-    ) -> Result<Slot, RpcError> {
-        let mut held = self.per_principal.lock();
-        let mine = held.get(principal).copied().unwrap_or(0);
+    ) -> Result<(Place, Place, TaskCount), RpcError> {
+        let mut counts = self.per_principal.lock();
+        let mine = counts.get(principal).copied().unwrap_or(0);
         if mine >= per_principal {
             return Err(RpcError::exhausted("streams", Some(per_principal)));
         }
@@ -178,14 +228,24 @@ impl Streams {
         let permit = Arc::clone(&self.permits)
             .try_acquire_owned()
             .map_err(|_| RpcError::exhausted("streams", Some(total)))?;
-        *held.entry(principal.to_owned()).or_insert(0) += 1;
+        *counts.entry(principal.to_owned()).or_insert(0) += 1;
         self.tasks.fetch_add(1, Ordering::SeqCst);
-        Ok(Slot {
-            _permit: permit,
+        let cell = Arc::new(Cell {
+            permit: parking_lot::Mutex::new(Some(permit)),
             hub: Arc::downgrade(hub),
             principal: principal.to_owned(),
-            tasks: Arc::clone(&self.tasks),
-        })
+        });
+        Ok((
+            Place {
+                cell: Arc::clone(&cell),
+                holder: Holder::Body,
+            },
+            Place {
+                cell,
+                holder: Holder::Task,
+            },
+            TaskCount(Arc::clone(&self.tasks)),
+        ))
     }
 
     /// Test-only: count one more transport holding a stream body.
