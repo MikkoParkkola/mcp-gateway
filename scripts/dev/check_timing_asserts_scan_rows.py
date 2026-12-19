@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Mikko Parkkola
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-"""The second half of the timing-assert guard's tests (the first half is
-test_check_timing_asserts.py): the allowlist and its base ref, the lexer, the
-test-section reader, and the runs that must agree in pull-request and
-whole-tree mode. The rows these share live in check_timing_asserts_fixtures.py.
+"""The second half of the timing-assert guard's tests, collected by
+test_check_timing_asserts.py like the other row modules: the allowlist and its
+base ref, the lexer, the test-section reader, and the runs that must agree in
+pull-request and whole-tree mode. The rows these share live in
+check_timing_asserts_fixtures.py.
 """
 
 from __future__ import annotations
