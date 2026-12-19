@@ -27,7 +27,11 @@ fn message(data: String) -> Event {
 pub(crate) fn events_stream_response(opened: Opened) -> axum::response::Response {
     let mut opened = opened;
     let first = std::mem::take(&mut opened.first);
+    let place = opened.take_place();
     let stream = stream! {
+        // The stream's place under the caps goes back when this body is
+        // dropped or ends, not when the task behind it returns.
+        let _place = place;
         yield Ok(message(first));
         loop {
             match opened.items.recv().await {
