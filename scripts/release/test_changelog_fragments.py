@@ -162,6 +162,11 @@ class Assemble(unittest.TestCase):
             "## [1.0.0] - 2026-01-01\n\n- old\n",
         )
 
+    def test_a_repeated_subsection_name_ends_the_first_one_at_the_next_heading(self):
+        text = "## [Unreleased]\n\n### Fixed\n\n- f1\n\n### Added\n\n- a1\n\n### Fixed\n\n- f2\n\n## [1.0.0]\n"
+        got = cf.assemble(text, {"3.added.md": "- a2\n"})
+        self.assertIn("### Added\n\n- a1\n- a2\n\n### Fixed\n\n- f2\n", got)
+
     def test_a_subsection_heading_inside_a_code_fence_is_not_a_subsection(self):
         text = "## [Unreleased]\n\n```\n### Added\n```\n\n## [1.0.0]\n"
         got = cf.assemble(text, {"3.added.md": "- a\n"})
