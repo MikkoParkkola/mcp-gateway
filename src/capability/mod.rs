@@ -68,6 +68,8 @@ mod lock_alias_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod lock_backend_tests;
+#[cfg(feature = "webui")]
+pub(crate) mod lock_migrate;
 mod lock_place;
 #[cfg(tp1)]
 #[cfg(test)]
@@ -105,6 +107,8 @@ mod reader;
 #[cfg(test)]
 mod schema_shape_load_tests;
 mod schema_validator;
+#[cfg(feature = "webui")]
+pub(crate) mod snapshot;
 // The tenant guard it drives is part of the `firewall` feature.
 #[cfg(tp1)]
 #[cfg(all(test, feature = "firewall"))]

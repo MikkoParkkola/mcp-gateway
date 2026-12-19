@@ -5,6 +5,33 @@
 
 use serde_json::Value;
 
+/// The item kinds a lock's verdicts list: the ones an approval acts on.
+pub(crate) const CAPABILITY_KINDS: [&str; 8] = [
+    "capability_unapproved",
+    "capability_shadows",
+    "capability_not_loadable",
+    "capability_changed",
+    "capability_lock_missing",
+    "capability_lock_corrupt",
+    "capability_lock_unusable",
+    "capability_lock_misplaced",
+];
+
+impl super::Shared {
+    /// The key the set's ids and digests are made with, for work that cannot
+    /// hold the set (a blocking write).
+    pub(crate) fn digest_key(&self) -> [u8; 32] {
+        self.set.read().key
+    }
+}
+
+/// A keyed digest over `parts`, as a capability item's scope digest is made: a
+/// reader of an answer cannot test a guess against it, nor match it across
+/// installations.
+pub(crate) fn keyed_digest(key: &[u8; 32], parts: &[&str]) -> String {
+    super::items::capability_digest(key, parts)
+}
+
 /// Why a lock leaves a file for the operator to look at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FindingKind {
@@ -15,6 +42,26 @@ pub(crate) enum FindingKind {
     /// Not served although it was approved, or although it is unlisted and
     /// serviceable: it failed to parse or a later check refused it.
     NotLoadable,
+    /// No lock beside the config while capabilities are loaded: the 3.x
+    /// upgrade, offered as a migration of the files the operator picks.
+    LockMissing,
+    /// A lock that does not parse: replaced by a repair bound to its bytes.
+    LockCorrupt,
+    /// A lock the app cannot repair (too large, not a plain file, unreadable,
+    /// still moving): the operator is told what to do by hand.
+    LockUnusable,
+    /// A lock in a place the gateway refuses to read: relocation only.
+    LockMisplaced,
+}
+
+impl FindingKind {
+    /// True for a finding about the lock file as a whole, not a capability file.
+    pub(crate) const fn about_the_lock(self) -> bool {
+        matches!(
+            self,
+            Self::LockMissing | Self::LockCorrupt | Self::LockUnusable | Self::LockMisplaced
+        )
+    }
 }
 
 /// One file the lock holds back or has not approved, as the last load of its

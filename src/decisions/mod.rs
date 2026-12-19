@@ -22,7 +22,9 @@ mod capability;
 mod display;
 mod items;
 mod record;
-pub(crate) use capability::{CapabilityFinding, CapabilityHit, FindingKind};
+pub(crate) use capability::{
+    CAPABILITY_KINDS, CapabilityFinding, CapabilityHit, FindingKind, keyed_digest,
+};
 pub(crate) use items::OpenRequest;
 pub(crate) use record::{decision_record, decisions_from_record, decisions_of, event_id};
 
@@ -666,6 +668,9 @@ pub(crate) enum OutcomeKind {
     Access,
     /// A capability's approval into the lock.
     Capability,
+    /// A missing lock's migration: never replayed, since a retry may name
+    /// other files than the recorded one did.
+    Migration,
 }
 
 /// What an open decision id names.
@@ -677,14 +682,6 @@ pub(crate) enum Lookup {
     /// Another kind of decision, which a resolve does not take.
     Other,
 }
-
-/// The item kinds a lock's verdicts list: the ones an approval acts on.
-const CAPABILITY_KINDS: [&str; 4] = [
-    "capability_unapproved",
-    "capability_shadows",
-    "capability_not_loadable",
-    "capability_changed",
-];
 
 impl Shared {
     /// A handle over a set keyed by `key`.
