@@ -50,8 +50,15 @@ lock_set="$("$HELM" template t "$CHART" --set-file capabilitiesLock="$lock_file"
 LOCK_FILE="$lock_file" python3 -c '
 import json, os, sys
 want = "  capabilities.lock: " + json.dumps(open(os.environ["LOCK_FILE"], encoding="utf-8").read())
-if want not in sys.stdin.read().split("\n"):
-    sys.exit("FAIL: the render has no line %r" % want)
+# Only the gateway ConfigMap counts: its document holds the gateway.yaml key,
+# and the lock line has to sit under its data.
+docs = sys.stdin.read().split("\n---")
+maps = [d.split("\n") for d in docs if "\nkind: ConfigMap\n" in d + "\n" and "\n  gateway.yaml:" in d]
+if not maps:
+    sys.exit("FAIL: the render has no gateway ConfigMap")
+lines = maps[0]
+if "data:" not in lines or want not in lines or lines.index(want) < lines.index("data:"):
+    sys.exit("FAIL: the gateway ConfigMap data has no line %r" % want)
 ' <<<"$lock_set" || { rm -f "$lock_file"; exit 1; }
 rm -f "$lock_file"
 # The schema's own refusal, not any error: a non-string value names the field

@@ -199,10 +199,11 @@ if docker run -e DO_NOT_TRACK=1 --name "${DEFAULTS}" --pull never "${IMAGE}" > "
   cat "${DEFAULT_LOG}"
   exit 1
 fi
-# The refusal has to name the file the operator must supply. A panic, a stack
-# trace, or a bare non-zero exit is the failure this leg catches.
-if ! grep -q '/etc/mcp-gateway/gateway.yaml' "${DEFAULT_LOG}"; then
-  echo "::error::${IMAGE} refused to start without a config but never named /etc/mcp-gateway/gateway.yaml"
+# The refusal has to be the documented one, naming the file the operator must
+# supply. A panic, a stack trace, an unrelated startup failure or a bare
+# non-zero exit is the failure this leg catches.
+if ! grep -qF 'Config file not found: /etc/mcp-gateway/gateway.yaml' "${DEFAULT_LOG}"; then
+  echo "::error::${IMAGE} refused to start without a config but never printed 'Config file not found: /etc/mcp-gateway/gateway.yaml'"
   cat "${DEFAULT_LOG}"
   exit 1
 fi

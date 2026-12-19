@@ -107,9 +107,10 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
 
 ENTRYPOINT ["mcp-gateway"]
 # The default config is /etc/mcp-gateway/gateway.yaml, a mount point owned by
-# the gateway user (uid 1001). A lockfile kept beside it lands there, and
-# survives a restart only if the directory is mounted; saving an approval needs
-# uid 1001 to be able to write to the mounted directory.
+# the gateway user (uid 1001). A lockfile kept beside it lands there; it
+# survives a container restart but is lost when the container is replaced
+# unless the directory is mounted, and saving an approval needs uid 1001 to be
+# able to write to the mounted directory.
 CMD ["--config", "/etc/mcp-gateway/gateway.yaml"]
 
 # ---------------------------------------------------------------------------
