@@ -148,7 +148,7 @@ impl Gateway {
                     assert!(
                         !cap_backend_for_load
                             .scan_panics_after_first_dir
-                            .load(std::sync::atomic::Ordering::Acquire),
+                            .swap(false, std::sync::atomic::Ordering::AcqRel),
                         "test: the startup scan panics after its first directory"
                     );
                 }

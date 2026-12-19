@@ -68,6 +68,22 @@ impl CapabilityBackend {
             .fetch_or(FAILED, std::sync::atomic::Ordering::Release);
     }
 
+    /// A startup scan attempt failed (stub: not recorded).
+    #[cfg(test)]
+    pub(crate) fn note_scan_attempt_failed(&self) {}
+
+    /// How many startup scan attempts have failed (stub: none).
+    #[cfg(test)]
+    pub(crate) fn scan_attempts_failed(&self) -> u32 {
+        0
+    }
+
+    /// What readiness says once five attempts have failed (stub: nothing).
+    #[cfg(test)]
+    pub(crate) fn scan_failure_reason(&self) -> Option<&'static str> {
+        None
+    }
+
     /// A capability reload arrived: hold it if the scan has not completed.
     /// `true` means it is held and [`Self::take_held_reload`] hands it over
     /// once the scan is done; `false` means the scan is already complete and

@@ -97,6 +97,8 @@ pub(crate) mod signing_allocation_tests;
 #[cfg(test)]
 mod signing_writer_tests;
 mod start_checks;
+#[cfg(test)]
+mod startup_owner;
 mod stdio_caller_context;
 mod stdio_catalogue;
 mod stdio_channel;
