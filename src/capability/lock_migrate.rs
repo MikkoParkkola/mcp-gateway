@@ -33,6 +33,13 @@ pub(crate) struct Migration<'a> {
 }
 
 /// Make the directory's own entries durable.
+#[cfg_attr(
+    not(unix),
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "unix flushes the folder and can fail; elsewhere there is nothing to flush"
+    )
+)]
 fn sync_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
