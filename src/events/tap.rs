@@ -18,6 +18,8 @@ use super::rpc::Caller;
 use super::services::Scan;
 use super::{EventSource, EventsHub};
 
+mod cursor;
+
 /// Entries one ring keeps.
 pub(super) const CAP: usize = 128;
 /// Retained bytes one ring keeps; the oldest go first. Per type only: a
