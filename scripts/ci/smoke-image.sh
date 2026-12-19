@@ -23,7 +23,7 @@
 #   2. A real MCP request over a published port, made from the runner. This is
 #      the clause the HEALTHCHECK cannot speak to.
 #   3. The image as an operator first runs it: no mount, no arguments, the
-#      Dockerfile's own CMD. The image ships no `/config.yaml`, so the intended
+#      Dockerfile's own CMD. The image ships no `/etc/mcp-gateway/gateway.yaml`, so the intended
 #      behaviour is a refusal that names the missing file -- a gateway that
 #      invented a default config would start with a posture nobody chose. The
 #      failure this leg exists to catch is a panic, a silent success, or a
@@ -99,10 +99,12 @@ if ! grep -q '39400' <<<"${PROBE}"; then
   exit 1
 fi
 
-# Leg 1 -- the image starts and its own HEALTHCHECK agrees.
+# Leg 1 -- the image starts and its own HEALTHCHECK agrees. No arguments: the
+# config is mounted where the Dockerfile's own CMD looks for it, so this leg
+# fails if that default path moves.
 docker run -e DO_NOT_TRACK=1 -d --name "${NAME}" --pull never \
-  -v "${WORKDIR}/smoke.yaml:/config.yaml:ro" \
-  "${IMAGE}" --config /config.yaml > /dev/null
+  -v "${WORKDIR}/smoke.yaml:/etc/mcp-gateway/gateway.yaml:ro" \
+  "${IMAGE}" > /dev/null
 
 HEALTHY=
 for _ in $(seq 1 45); do
@@ -197,10 +199,11 @@ if docker run -e DO_NOT_TRACK=1 --name "${DEFAULTS}" --pull never "${IMAGE}" > "
   cat "${DEFAULT_LOG}"
   exit 1
 fi
-# The refusal has to name the file the operator must supply. A panic, a stack
-# trace, or a bare non-zero exit is the failure this leg catches.
-if ! grep -q '/config.yaml' "${DEFAULT_LOG}"; then
-  echo "::error::${IMAGE} refused to start without a config but never named /config.yaml"
+# The refusal has to be the documented one, naming the file the operator must
+# supply. A panic, a stack trace, an unrelated startup failure or a bare
+# non-zero exit is the failure this leg catches.
+if ! grep -qF 'Config file not found: /etc/mcp-gateway/gateway.yaml' "${DEFAULT_LOG}"; then
+  echo "::error::${IMAGE} refused to start without a config but never printed 'Config file not found: /etc/mcp-gateway/gateway.yaml'"
   cat "${DEFAULT_LOG}"
   exit 1
 fi
