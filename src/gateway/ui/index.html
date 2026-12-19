@@ -1697,6 +1697,32 @@ function withheldText(w) {
   return parts.length ? 'Withheld for the preview: ' + parts.join('; ') + '.' : '';
 }
 
+// The isolation the host planned, worded as a plan (setup may still fail) and
+// only as far as its describe answer said. Empty without a usable plan.
+function plannedSandboxText(plan) {
+  if (!plan || plan.status !== 'planned') return '';
+  const run = plan.network && plan.network.run;
+  if (!run) return '';
+  return `If setup succeeds, the preview runs isolated as follows: network (run): ${run}.`;
+}
+
+// The isolation the host applied, from the listing's record: only the
+// members it carries. Empty without a record.
+function appliedSandboxText(isolation) {
+  if (!isolation) return '';
+  const parts = [];
+  if (isolation.os) parts.push('platform ' + isolation.os);
+  const net = isolation.network || {};
+  if (net.run) parts.push('network (run): ' + net.run);
+  if (net.fetch) parts.push('network (fetch): ' + net.fetch);
+  return parts.length ? 'Isolation applied: ' + parts.join('; ') + '.' : '';
+}
+
+// A failed start leaves no claim about isolation on the panel.
+function clearSandboxText() {
+  addPreviewPanel().querySelectorAll('.sandbox-text').forEach(node => node.remove());
+}
+
 function renderDescribed(described, body, confirm, gen) {
   const panel = addPreviewPanel();
   panel.replaceChildren();
@@ -1704,6 +1730,8 @@ function renderDescribed(described, body, confirm, gen) {
   panel.appendChild(previewEl('p', '', `The preview starts ${where} once, lists its tools, then stops it. Nothing is saved.`));
   const withheld = withheldText(described.withheld);
   if (withheld) panel.appendChild(previewEl('p', '', withheld));
+  const plan = plannedSandboxText(described.sandbox_plan);
+  if (plan) panel.appendChild(previewEl('p', 'sandbox-text', plan));
   const verified = described.publisher && described.publisher.verified;
   panel.appendChild(previewEl('p', '', verified ? 'Publisher: verified.' : 'Publisher: unverified.'));
   const actions = previewEl('div', 'preview-actions');
@@ -1723,7 +1751,7 @@ async function startServerPreview(body, confirm, gen, start) {
   try {
     answer = await postPreview({ ...body, confirm });
   } catch (e) {
-    if (gen === addPreviewGen) { setStartRunning(false); start.remove(); addPreviewError('Preview failed: ' + e.message); }
+    if (gen === addPreviewGen) { setStartRunning(false); clearSandboxText(); start.remove(); addPreviewError('Preview failed: ' + e.message); }
     return;
   }
   if (gen !== addPreviewGen) return;
@@ -1731,6 +1759,7 @@ async function startServerPreview(body, confirm, gen, start) {
   if (answer.status !== 200) {
     // A spent or expired confirmation cannot be retried, so its button goes:
     // the next step is Preview tools again.
+    clearSandboxText();
     start.remove();
     return addPreviewError('Preview failed: ' + answer.error);
   }
@@ -1740,6 +1769,8 @@ async function startServerPreview(body, confirm, gen, start) {
     truncated: !!(listing.preview && listing.preview.truncated),
   };
   renderPreviewTools(mergeTools(listing.tools || []), listing.withheld_tools || []);
+  const applied = appliedSandboxText(listing.preview && listing.preview.isolation);
+  if (applied) addPreviewPanel().prepend(previewEl('p', 'sandbox-text', applied));
 }
 
 // One entry per name: `allowed_tools` grants by name, so copies of a name
