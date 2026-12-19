@@ -368,12 +368,13 @@ def assemble(changelog: str, fragments: dict[str, str]) -> str:
         if not body:
             continue
         heading = f"### {kind.capitalize()}"
-        # The subsections that are real (outside a code fence), the first of a name winning.
-        subs = {section[i]: i for i in reversed(_headings(section, "### "))}
-        if heading not in subs:
+        # The subsections that are real (outside a code fence), in order; the first of a name is the target.
+        subs = _headings(section, "### ")
+        named = [i for i in subs if section[i] == heading]
+        if not named:
             # Before the first subsection of a later type, else at the end.
             later = [f"### {k.capitalize()}" for k in TYPES[TYPES.index(kind) + 1 :]]
-            at = next((i for i in sorted(subs.values()) if section[i] in later), None)
+            at = next((i for i in subs if section[i] in later), None)
             if at is None:
                 while section and section[-1] == "":
                     section.pop()
@@ -383,8 +384,7 @@ def assemble(changelog: str, fragments: dict[str, str]) -> str:
                 section[at:at] = [heading, ""]
                 at += 2
         else:
-            top = subs[heading]
-            at = next((i for i in sorted(subs.values()) if i > top), len(section))
+            at = next((i for i in subs if i > named[0]), len(section))
             while section[at - 1] == "":
                 at -= 1
         # Each fragment keeps its own bullet(s), no blank line between; one with
