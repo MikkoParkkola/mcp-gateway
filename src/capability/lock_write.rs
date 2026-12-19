@@ -16,13 +16,13 @@ use super::reader::{Bounds, Why, read_in};
 use crate::fs_lock::ExclusiveFileLock;
 
 /// How long an accept waits for the sidecar before it answers "busy".
-const SIDECAR_WAIT: Duration = Duration::from_secs(5);
+pub(super) const SIDECAR_WAIT: Duration = Duration::from_secs(5);
 /// How often the wait looks again.
 const SIDECAR_POLL: Duration = Duration::from_millis(20);
 /// The sidecar's file name, beside the lock.
 const SIDECAR_NAME: &str = ".capabilities.lock.lock";
 /// The lock's file name.
-const LOCK_NAME: &str = "capabilities.lock";
+pub(super) const LOCK_NAME: &str = "capabilities.lock";
 
 /// What the operator was shown and approved.
 pub(crate) struct Target<'a> {
@@ -77,6 +77,8 @@ pub(crate) enum Refusal {
     NameTaken,
     /// The approved bytes do not parse to a capability.
     NotLoadable(String),
+    /// A chosen file is not one the snapshot offers, or cannot be chosen.
+    NotSelectable,
     /// The intent could not be recorded.
     Audit,
     /// The write itself failed.
@@ -95,8 +97,25 @@ pub(crate) struct Written {
     _sidecar: ExclusiveFileLock,
 }
 
+impl Written {
+    /// A committed write, holding the sidecar until it is dropped.
+    pub(super) fn new(
+        entry: Entry,
+        lock_digest: String,
+        recorded: bool,
+        sidecar: ExclusiveFileLock,
+    ) -> Self {
+        Self {
+            entry,
+            lock_digest,
+            recorded,
+            _sidecar: sidecar,
+        }
+    }
+}
+
 /// The directory holding the config file, and so the lock.
-fn lock_dir(config: &Path) -> PathBuf {
+pub(super) fn lock_dir(config: &Path) -> PathBuf {
     match config.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
         _ => PathBuf::from("."),
@@ -106,7 +125,7 @@ fn lock_dir(config: &Path) -> PathBuf {
 /// The sidecar, taken with a deadline: a held sidecar is "busy", never a wait
 /// without end; one that cannot be made means the gateway cannot manage the
 /// lock here.
-fn take_sidecar(dir: &Path, wait: Duration) -> Result<ExclusiveFileLock, Refusal> {
+pub(super) fn take_sidecar(dir: &Path, wait: Duration) -> Result<ExclusiveFileLock, Refusal> {
     let until = Instant::now() + wait;
     ExclusiveFileLock::acquire_until(&dir.join(SIDECAR_NAME), SIDECAR_POLL, until).map_err(
         |error| {
@@ -190,7 +209,7 @@ fn read_approved(target: &Target) -> Result<Entry, Refusal> {
 type Known = fn(&Path) -> bool;
 
 /// [`Known`] as production judges it.
-fn identity_known(path: &Path) -> bool {
+pub(super) fn identity_known(path: &Path) -> bool {
     identity(path).is_some()
 }
 
@@ -298,12 +317,7 @@ fn approve_with(
     // The lock is the ground truth: an outcome that cannot be recorded leaves
     // an intent with no outcome, which reads as "outcome unknown".
     let recorded = record(&plan, &Stage::Committed(lock_digest.clone()));
-    Ok(Written {
-        entry,
-        lock_digest,
-        recorded,
-        _sidecar: sidecar,
-    })
+    Ok(Written::new(entry, lock_digest, recorded, sidecar))
 }
 
 /// What the last look before the rename found had moved.

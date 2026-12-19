@@ -63,6 +63,12 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
+    /// The candidate at (`root`, `path`), if the snapshot holds it.
+    pub(crate) fn find(&self, root: &str, path: &str) -> Option<&Candidate> {
+        self.files
+            .iter()
+            .find(|file| file.root == root && file.path == path)
+    }
     /// The snapshot as the parts a keyed digest covers: the partial flag and
     /// one part per retained file. A file the bound left out is told by
     /// `partial`; an accept covers only the files shown, so a file left out

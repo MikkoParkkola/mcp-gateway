@@ -12,7 +12,10 @@ use serde_json::{Value, json};
 
 use super::super::control_plane::mutations::admitted_actor;
 use super::super::guard::Guard;
-use super::resolve::resolve_error;
+use super::accept::{Accepting, Recorder, committed, operation_id, refusal};
+use super::resolve::{audit_unavailable, resolve_error};
+use crate::capability::lock_migrate::{Chosen, Migration, migrate};
+use crate::capability::lock_write::Refusal;
 use crate::capability::snapshot::{Candidate, Snapshot, take};
 use crate::config_reload::Generation;
 use crate::control_plane::{ControlPlaneAction, ControlPlaneRbac};
@@ -30,6 +33,70 @@ pub(super) fn snapshot_digest(key: &[u8; 32], snapshot: &Snapshot) -> String {
     let mut all: Vec<&str> = vec!["capability-lock/snapshot/v1"];
     all.extend(parts.iter().map(String::as_str));
     keyed_digest(key, &all)
+}
+
+fn invalid(message: &str) -> Response {
+    resolve_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", message)
+}
+
+/// Accept a missing lock's item: write the lock from the files the caller
+/// chose, bound to the snapshot it was shown.
+pub(super) async fn accept(job: Accepting<'_>) -> Response {
+    let (Some(files), Some(shown)) = (&job.request.files, &job.request.snapshot_digest) else {
+        return invalid("name the files to include and the snapshot_digest you were shown");
+    };
+    if files.is_empty() {
+        return invalid("choose at least one file");
+    }
+    let live = job.state.meta_mcp.capabilities.read().clone();
+    let Some(live) = live.filter(|candidate| candidate.name == job.backend) else {
+        return super::accept::not_available_yet();
+    };
+    let Some((config, roots)) = live.lock_inputs() else {
+        return refusal(&Refusal::NotWritable(None));
+    };
+    let Some(store) = job.state.control_plane_store.clone() else {
+        return audit_unavailable();
+    };
+    let operation = operation_id(job.id, &job.request.scope_digest);
+    let recorder = Recorder {
+        store,
+        actor_id: job.actor.actor_id.clone(),
+        operation: operation.clone(),
+        backend: job.backend.to_owned(),
+        reason: job.request.reason.trim().to_owned(),
+    };
+    let (key, shown) = (job.decisions.digest_key(), shown.clone());
+    let chosen: Vec<(String, String, String)> = files
+        .iter()
+        .map(|file| (file.root.clone(), file.path.clone(), file.digest.clone()))
+        .collect();
+    let named = operation.clone();
+    let done = tokio::task::spawn_blocking(move || {
+        let picks: Vec<Chosen<'_>> = chosen
+            .iter()
+            .map(|(root, path, digest)| Chosen { root, path, digest })
+            .collect();
+        let is_shown = |snapshot: &Snapshot| snapshot_digest(&key, snapshot) == shown;
+        let plan = Migration {
+            chosen: &picks,
+            is_shown: &is_shown,
+            operation: &named,
+        };
+        migrate(&config, &roots, &plan, &mut |step, stage| {
+            recorder.record(step, stage)
+        })
+    })
+    .await;
+    match done {
+        Ok(Ok(written)) => committed(&job, &live, written, &operation).await,
+        Ok(Err(why)) => refusal(&why),
+        Err(_) => resolve_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "lock_write_failed",
+            "the write stopped unexpectedly; whether the lock changed is not known, check the lock file",
+        ),
+    }
 }
 
 /// `GET /ui/api/decisions/{id}/candidates`: the files a migration offers,

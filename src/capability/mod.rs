@@ -77,6 +77,8 @@ mod lock_state;
 #[cfg(test)]
 mod lock_tests;
 #[cfg(feature = "webui")]
+pub(crate) mod lock_migrate;
+#[cfg(feature = "webui")]
 pub(crate) mod lock_write;
 #[cfg(tp1)]
 #[cfg(test)]

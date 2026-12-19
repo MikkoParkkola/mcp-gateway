@@ -668,6 +668,9 @@ pub(crate) enum OutcomeKind {
     Access,
     /// A capability's approval into the lock.
     Capability,
+    /// A missing lock's migration: never replayed, since a retry may name
+    /// other files than the recorded one did.
+    Migration,
 }
 
 /// What an open decision id names.
