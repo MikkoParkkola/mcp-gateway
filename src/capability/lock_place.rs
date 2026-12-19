@@ -216,7 +216,9 @@ pub(crate) fn lock_bytes(config: &Path) -> Option<Vec<u8>> {
         file_bytes: MAX_LOCK_BYTES,
         ..Bounds::DEFAULT
     };
-    read(parent, &bounds, &|_| ()).ok().map(|located| located.bytes)
+    read(parent, &bounds, &|_| ())
+        .ok()
+        .map(|located| located.bytes)
 }
 
 #[cfg(test)]
