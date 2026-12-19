@@ -330,13 +330,15 @@ async fn a_scan_with_a_failed_directory_still_lets_a_later_edit_reload() {
     .await;
 }
 
-/// A startup scan that panics part way is still completed, marked partial,
-/// by its exit guard, so a later edit reloads and readiness does not wait
-/// forever. The panic is armed through the gateway's test seam before the
-/// scan is spawned.
-/// Mutant: the exit guard removed: the scan never completes, no reload.
+/// A startup scan that panics part way is not completed by its exit: the
+/// startup owner retries it after a backoff, and only the attempt that
+/// publishes completes the scan, whole, so a later edit reloads. The panic is
+/// armed through the gateway's test seam before the scan is spawned and fires
+/// once.
+/// Mutant: the exit guard completes a panicked scan: it is ready, partial, and
+/// the retry never runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_startup_scan_that_panics_is_completed_and_a_later_edit_reloads() {
+async fn a_startup_scan_that_panics_is_retried_until_it_publishes_whole() {
     let first = tempfile::tempdir().expect("VOID: a temp dir");
     let second = tempfile::tempdir().expect("VOID: a temp dir");
     let yaml = |desc: &str| {
@@ -359,15 +361,20 @@ async fn a_startup_scan_that_panics_is_completed_and_a_later_edit_reloads() {
     .await;
     let meta = &started.meta;
     let backend = meta.capabilities.read().clone().expect("VOID: installed");
-    eventually("the panicked scan is completed", || {
+    eventually("the retried scan publishes", || {
         backend.initial_scan_complete()
     })
     .await;
     assert!(
-        !backend.initial_scan_loaded_every_directory(),
-        "a scan that did not finish is marked partial"
+        backend.initial_scan_loaded_every_directory(),
+        "the attempt that published read every directory"
     );
-    // `finish_initial_scan` marks the scan complete, then nudges: wait for it.
+    assert_eq!(
+        backend.scan_completions(),
+        1,
+        "completed once, by a publish"
+    );
+    // The publish marks the scan complete, then nudges: wait for it.
     let name = backend.name.clone();
     tokio::time::timeout(crate::test_wait::HANG_BOUND, async {
         while let Some(nudge) = nudges.recv().await {
