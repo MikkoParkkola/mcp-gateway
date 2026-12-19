@@ -22,6 +22,14 @@ pub(super) fn cap(name: &str, description: &str) -> String {
     )
 }
 
+/// What the bench's lock file holds.
+pub(super) enum LockFile {
+    /// The approved file and the files the row lists.
+    Listed,
+    /// No lock file.
+    Absent,
+}
+
 /// A gateway whose capability root holds one approved file, with the lock
 /// beside its config, and the tick running.
 pub(super) struct Bench {
@@ -52,6 +60,22 @@ impl Bench {
             Arc<dyn crate::control_plane::ControlPlaneStore>,
         ) -> Arc<dyn crate::control_plane::ControlPlaneStore>,
     ) -> Self {
+        Self::build(extra, listed, LockFile::Listed, wrap).await
+    }
+
+    /// A gateway with no lock file.
+    pub(super) async fn start_with_lock(extra: &[(&str, String)], lock: LockFile) -> Self {
+        Self::build(extra, &[], lock, |store| store).await
+    }
+
+    async fn build(
+        extra: &[(&str, String)],
+        listed: &[(&str, &str)],
+        lock: LockFile,
+        wrap: impl FnOnce(
+            Arc<dyn crate::control_plane::ControlPlaneStore>,
+        ) -> Arc<dyn crate::control_plane::ControlPlaneStore>,
+    ) -> Self {
         let cfg = tempfile::TempDir::new().expect("cfg dir");
         let root = tempfile::TempDir::new().expect("root dir");
         let config = cfg.path().join("gateway.yaml");
@@ -59,7 +83,11 @@ impl Bench {
         let approved = cap("approved", "the approved one");
         std::fs::write(root.path().join("a.yaml"), &approved).expect("a.yaml");
         for (rel, text) in extra {
-            std::fs::write(root.path().join(rel), text).expect("extra file");
+            let path = root.path().join(rel);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("a folder under the root");
+            }
+            std::fs::write(path, text).expect("extra file");
         }
         let root_text = root.path().to_str().expect("utf-8 root").to_owned();
         let mut lines = format!(
@@ -74,14 +102,17 @@ impl Bench {
                 crate::hashing::sha256_hex(text.as_bytes())
             );
         }
-        std::fs::write(
-            cfg.path().join("capabilities.lock"),
-            format!(
-                "version: 1\nroots:\n  {}:\n{lines}",
-                crate::yaml::double_quoted(&root_text)
-            ),
-        )
-        .expect("lock");
+        match lock {
+            LockFile::Listed => std::fs::write(
+                cfg.path().join("capabilities.lock"),
+                format!(
+                    "version: 1\nroots:\n  {}:\n{lines}",
+                    crate::yaml::double_quoted(&root_text)
+                ),
+            )
+            .expect("lock"),
+            LockFile::Absent => {}
+        }
         let backend = Arc::new(
             CapabilityBackend::new("locked", Arc::new(CapabilityExecutor::new()))
                 .with_config_path(config),
@@ -92,7 +123,7 @@ impl Bench {
         let folder = crate::test_dir_keep::kept_tempdir();
         let log = log_in(&folder, 1 << 20, 12);
         let (governance, store) = governance_in(&folder);
-        let (state, fixture) = state_with_store(&log, &wrap(store)).await;
+        let (state, fixture) = state_admin_with_store(&log, &wrap(store)).await;
         *state.meta_mcp.capabilities.write() = Some(Arc::clone(&backend));
         let (stop, shutdown) = tokio::sync::broadcast::channel(1);
         let _tick = start(
