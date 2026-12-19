@@ -82,35 +82,51 @@ impl CapabilityBackend {
         held
     }
 
-    /// The lock itself as a finding, when capabilities are loaded and the disk
-    /// holds no lock at all (the 3.x upgrade). Its `digest` is the shown
-    /// state, `missing`.
+    /// The lock itself as a finding, when the disk holds no usable lock: none
+    /// (a lock is in place), a missing lock with capabilities loaded (the 3.x
+    /// upgrade), a corrupt, unusable or misplaced one. Its `digest` is the
+    /// shown state: `missing`, the SHA-256 of the corrupt bytes, or the reason.
     #[cfg(feature = "webui")]
     fn lock_state_finding(&self) -> Option<crate::decisions::CapabilityFinding> {
         use crate::decisions::{CapabilityFinding, FindingKind};
-        self.lock_inputs()?;
-        if !matches!(self.lock.read().observed(), Observed::Missing)
-            || self.list_capabilities().is_empty()
-        {
-            return None;
-        }
+        let (config, _) = self.lock_inputs()?;
+        let (kind, digest) = match self.lock.read().observed() {
+            Observed::Present(_) => return None,
+            Observed::Missing if self.list_capabilities().is_empty() => return None,
+            Observed::Missing => (FindingKind::LockMissing, "missing".to_owned()),
+            Observed::Unreadable(Unreadable::Parse(_)) => {
+                let bytes = super::super::lock_place::lock_bytes(&config)?;
+                (FindingKind::LockCorrupt, crate::hashing::sha256_hex(&bytes))
+            }
+            Observed::Unreadable(why) => (FindingKind::LockUnusable, format!("{why:?}")),
+            Observed::Misplaced(why) => (FindingKind::LockMisplaced, format!("{why:?}")),
+        };
         Some(CapabilityFinding {
             file: LOCK_FINDING_KEY.to_owned(),
             root: String::new(),
             relative: String::new(),
-            digest: "missing".to_owned(),
+            digest,
             lock_digest: String::new(),
             name: "capability lock".to_owned(),
-            kind: FindingKind::LockMissing,
+            kind,
         })
     }
 
-    /// Whether the disk holds no lock right now: a fresh look, not the last
-    /// refresh, for a caller about to act on the lock's absence.
+    /// The state the disk holds the lock in right now, as a finding's digest
+    /// names it: `missing`, or the SHA-256 of a corrupt lock's bytes; `None`
+    /// for any other state. A fresh look, not the last refresh, for a caller
+    /// about to act on what a finding showed.
     #[cfg(feature = "webui")]
-    pub(crate) fn lock_missing_now(&self) -> bool {
-        self.lock_inputs()
-            .is_some_and(|(config, roots)| matches!(observe(&config, &roots), Observed::Missing))
+    pub(crate) fn lock_state_now(&self) -> Option<String> {
+        let (config, roots) = self.lock_inputs()?;
+        match observe(&config, &roots) {
+            Observed::Missing => Some("missing".to_owned()),
+            Observed::Unreadable(Unreadable::Parse(_)) => {
+                let bytes = super::super::lock_place::lock_bytes(&config)?;
+                Some(crate::hashing::sha256_hex(&bytes))
+            }
+            _ => None,
+        }
     }
 
     /// What the disk held at the last refresh.

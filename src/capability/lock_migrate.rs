@@ -1,19 +1,29 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Creating the capability lock from the files an operator chose (the 3.x
-//! upgrade): under the same sidecar as every lock writer, bound to the
-//! snapshot the operator was shown, published whole or not at all.
+//! Creating or replacing the whole capability lock from the files an operator
+//! chose (the 3.x upgrade and the repair of a corrupt lock): under the same
+//! sidecar as every lock writer, bound to the lock state and the snapshot the
+//! operator was shown, with the prior lock kept in an owner-only file first.
 
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::Path;
 
 use super::lock::{Entry, Lock, MAX_LOCK_BYTES};
-use super::lock_place::{Observed, observe};
+use super::lock_place::{Observed, Unreadable, lock_bytes, observe};
 use super::lock_write::{
     LOCK_NAME, Plan, Refusal, SIDECAR_WAIT, Stage, Written, identity_known, lock_dir, take_sidecar,
 };
 use super::snapshot::{Snapshot, take};
+
+/// The lock state the operator was shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Shown {
+    /// No lock file.
+    Missing,
+    /// A lock that does not parse, by the SHA-256 of its bytes.
+    Corrupt(String),
+}
 
 /// One file the operator chose.
 pub(crate) struct Chosen<'a> {
@@ -25,11 +35,17 @@ pub(crate) struct Chosen<'a> {
 
 /// What the operator was shown and chose.
 pub(crate) struct Migration<'a> {
+    pub(crate) shown: Shown,
     pub(crate) chosen: &'a [Chosen<'a>],
     /// Whether a snapshot is the one the operator reviewed.
     pub(crate) is_shown: &'a dyn Fn(&Snapshot) -> bool,
-    /// The operation id: it names the temporary file.
+    /// The operation id: it names the prior-state file.
     pub(crate) operation: &'a str,
+}
+
+/// The prior-state file's name, for an operation.
+pub(crate) fn prior_name(operation: &str) -> String {
+    format!("{LOCK_NAME}.prior-{operation}")
 }
 
 /// Make the directory's own entries durable.
@@ -90,12 +106,20 @@ fn chosen_digest(files: &[(String, String, String)]) -> String {
     crate::hashing::sha256_hex(text.as_bytes())
 }
 
-/// The disk must still hold no lock, as the operator was shown. A lock in a
-/// place the gateway refuses to read is not ours to write beside.
-fn check_missing(here: &Path, roots: &[String]) -> Result<(), Refusal> {
-    match observe(here, roots) {
-        Observed::Missing => Ok(()),
-        Observed::Misplaced(_) => Err(Refusal::NotWritable(None)),
+/// The lock on disk must be the state the operator was shown. For a corrupt
+/// lock this returns its bytes, which are kept before the lock changes.
+fn check_shown(here: &Path, roots: &[String], shown: &Shown) -> Result<Vec<u8>, Refusal> {
+    match (shown, observe(here, roots)) {
+        (Shown::Missing, Observed::Missing) => Ok(Vec::new()),
+        (Shown::Corrupt(digest), Observed::Unreadable(Unreadable::Parse(_))) => {
+            let bytes = lock_bytes(here).ok_or(Refusal::Changed)?;
+            if crate::hashing::sha256_hex(&bytes) == *digest {
+                Ok(bytes)
+            } else {
+                Err(Refusal::Changed)
+            }
+        }
+        (_, Observed::Misplaced(_)) => Err(Refusal::NotWritable(None)),
         _ => Err(Refusal::Changed),
     }
 }
@@ -154,9 +178,44 @@ fn publish_missing(dir: &Path, operation: &str, text: &str) -> Result<(), Refusa
     }
 }
 
-/// Create the lock with the chosen files, or refuse and write nothing.
-/// `record` is asked for the audit intent before anything changes and for the
-/// outcome after; a refusal of the intent stops everything.
+/// Replace the corrupt lock atomically; the last look before the rename finds
+/// it still in the state shown (same bytes, same placement).
+fn publish_corrupt(
+    here: &Path,
+    roots: &[String],
+    dir: &Path,
+    text: &str,
+    shown: &Shown,
+) -> Result<(), Refusal> {
+    let moved = std::cell::Cell::new(false);
+    let still_shown = || {
+        let same = check_shown(here, roots, shown).is_ok();
+        moved.set(!same);
+        if same {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("target-changed"))
+        }
+    };
+    crate::config_persistence::write_atomic_checked(
+        &dir.join(LOCK_NAME),
+        text.as_bytes(),
+        crate::config_persistence::FileMode::Inherit,
+        crate::config_persistence::Symlink::Replace,
+        still_shown,
+    )
+    .map_err(|error| {
+        if moved.get() {
+            Refusal::Changed
+        } else {
+            Refusal::Io(error)
+        }
+    })
+}
+
+/// Create or replace the lock with the chosen files, or refuse and write
+/// nothing. `record` is asked for the audit intent before anything changes
+/// and for the outcome after; a refusal of the intent stops everything.
 pub(crate) fn migrate(
     config: &Path,
     roots: &[String],
@@ -169,7 +228,7 @@ pub(crate) fn migrate(
         return Err(Refusal::NotWritable(None));
     }
     let sidecar = take_sidecar(&dir, SIDECAR_WAIT)?;
-    check_missing(&here, roots)?;
+    let prior = check_shown(&here, roots, &plan.shown)?;
     let snapshot = take(roots);
     if !(plan.is_shown)(&snapshot) {
         return Err(Refusal::Changed);
@@ -182,6 +241,10 @@ pub(crate) fn migrate(
     if text.len() as u64 > MAX_LOCK_BYTES {
         return Err(Refusal::TooLarge);
     }
+    let state = match &plan.shown {
+        Shown::Missing => "missing".to_owned(),
+        Shown::Corrupt(digest) => digest.clone(),
+    };
     let audit = Plan {
         root: String::new(),
         relative: String::new(),
@@ -190,12 +253,29 @@ pub(crate) fn migrate(
             name: format!("migration of {} files", picked.len()),
         },
         prior: None,
-        prior_lock_digest: "missing".to_owned(),
+        prior_lock_digest: state.clone(),
     };
     if !record(&audit, &Stage::Intent) {
         return Err(Refusal::Audit);
     }
-    if let Err(why) = publish_missing(&dir, plan.operation, &text) {
+    // The prior lock is kept, synced, before the lock changes: any failure
+    // here leaves everything as it was, the kept copy removed again.
+    let done = match &plan.shown {
+        Shown::Missing => publish_missing(&dir, plan.operation, &text),
+        Shown::Corrupt(_) => {
+            let kept = prior_name(plan.operation);
+            create_synced(&dir, &kept, &prior)
+                .map_err(Refusal::Io)
+                .and_then(|()| {
+                    publish_corrupt(&here, roots, &dir, &text, &plan.shown).inspect_err(|_| {
+                        if let Err(error) = std::fs::remove_file(dir.join(&kept)) {
+                            tracing::warn!(%error, file = %kept, "the kept copy of a lock that was not replaced could not be removed");
+                        }
+                    })
+                })
+        }
+    };
+    if let Err(why) = done {
         let _ = record(&audit, &Stage::Failed);
         return Err(why);
     }
