@@ -2769,7 +2769,11 @@ jobs:
           UV_MALWARE_CHECK: "1"
         run: uv sync --locked --project scripts/gate-env
       - name: Check the guard refuses what it claims to
-        run: scripts/gate-env/.venv/bin/python scripts/dev/test_check_timing_asserts.py
+        run: |
+          status=0
+          scripts/gate-env/.venv/bin/python scripts/dev/test_check_timing_asserts.py || status=1
+          scripts/gate-env/.venv/bin/python scripts/dev/test_check_timing_asserts_rows.py || status=1
+          exit "$status"
       - name: Check the tree and the allowlist against the previous tip
         if: github.event_name != 'pull_request'
         # The frozen design's base outside a PR: the tip this push replaced,
