@@ -162,6 +162,15 @@ impl CliOutcome {
         self
     }
 
+    /// This outcome with `remedy` added as a line of stderr, redacted against every secret and gated as an error is.
+    #[cfg(feature = "webui")]
+    pub(crate) fn with_remedy(mut self, remedy: &str, secrets: &[&str]) -> Self {
+        let secrets = owned(secrets);
+        let line = format!("{}\n", redact::text(remedy, &secrets));
+        self.stderr.push_str(&gated(line, &secrets));
+        self
+    }
+
     /// An outcome as given, for the emitter's rows: they stage what a write failure meets.
     #[cfg(all(test, feature = "webui"))]
     pub(crate) fn raw(stdout: Vec<u8>, stderr: String, exit: CliExit) -> Self {
@@ -539,9 +548,10 @@ pub(crate) fn token_remedy(origin: &str, source: CredentialSource) -> String {
         CredentialSource::Env => {
             format!("Set MCP_GATEWAY_TOKEN to a valid token for {origin}, then retry.")
         }
-        // The origin is quoted: an IPv6 one holds `[`, which a shell reads as a glob.
+        // The origin is quoted: an IPv6 one holds `[`, which a shell reads as a glob. `login` takes the key on
+        // standard input only, so the line shows that form.
         CredentialSource::Saved => format!(
-            "The saved key may be revoked or expired. Run `mcp-gateway login --gateway '{origin}'`, then retry."
+            "The saved key may be revoked or expired. Run `mcp-gateway login --with-token --gateway '{origin}' < key.txt` with a new key, then retry."
         ),
     }
 }
