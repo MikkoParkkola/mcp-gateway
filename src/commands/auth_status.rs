@@ -12,8 +12,8 @@ use mcp_gateway::cli::auth::AuthStatusArgs;
 use serde_json::Value;
 
 use super::cli_exit::{
-    CliError, CliExit, CliOutcome, CredentialSource, PipeClose, Request, emit, emit_to, status_kind,
-    token_remedy,
+    CliError, CliExit, CliOutcome, CredentialSource, PipeClose, Request, emit, emit_to,
+    status_kind, token_remedy,
 };
 use super::dashboard_link::{
     AdminCallError, AdminFailureKind, AdminResponse, Remedies, TOKEN_ENV, TokenError,

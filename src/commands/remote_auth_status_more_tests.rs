@@ -129,7 +129,12 @@ async fn a_rejected_saved_key_names_login() {
     let _installed = Installed::new(profile_root.path().to_path_buf(), Arc::new(NoKeys));
     let flags = ["--gateway", base.as_str()];
     let saved = status(&flags, Err(TokenError::Missing)).await;
-    check_eq!(saved.exit(), CliExit::AuthRefused, "saved: {}", saved.stderr());
+    check_eq!(
+        saved.exit(),
+        CliExit::AuthRefused,
+        "saved: {}",
+        saved.stderr()
+    );
     check!(
         printed(&saved).ends_with("verdict: rejected (the gateway refused this key)\n"),
         "saved: {:?}",
@@ -158,7 +163,12 @@ async fn a_forbidden_saved_key_names_no_login() {
     files_profile(profile_root.path(), &base, b"saved-profile-key-10642");
     let _installed = Installed::new(profile_root.path().to_path_buf(), Arc::new(NoKeys));
     let denied = status(&["--gateway", base.as_str()], Err(TokenError::Missing)).await;
-    check_eq!(denied.exit(), CliExit::AuthRefused, "403: {}", denied.stderr());
+    check_eq!(
+        denied.exit(),
+        CliExit::AuthRefused,
+        "403: {}",
+        denied.stderr()
+    );
     check_eq!(denied.stderr(), "", "a 403 names no login");
     finish();
 }
