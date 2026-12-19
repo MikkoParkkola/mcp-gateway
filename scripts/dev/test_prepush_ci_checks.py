@@ -21,9 +21,12 @@ import unittest
 
 import yaml
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))  # the support module sits beside this file
+
 from prepush_ci_checks_support import (  # noqa: F401 (Repository is imported so unittest collects it here; the scanner names stay importable from this module)
-    CI_ONLY, CI_ONLY_CLASSES, HERE, REPO, Repository, Tree, _form, _load, _scan, buckets, pr_job,
-    pr_workflows, problems, rust_drift, rust_targets, scanned_forms, scripts_of, workflow_shell,
+    CI_ONLY, CI_ONLY_CLASSES, CI_ONLY_LINES, HERE, REPO, RUN_LIST, RUST_TARGETS, Repository, Tree, _form, _load, _scan,
+    buckets, clippy_problems, pr_job, pr_workflows, pre_push_clippy, problems, rust_drift, rust_targets, scanned_forms,
+    scripts_of, workflow_shell,
 )
 
 
