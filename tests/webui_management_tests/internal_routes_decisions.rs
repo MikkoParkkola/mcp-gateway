@@ -34,6 +34,15 @@ pub(super) const ROWS: &[Row] = &[
         Payload::Json(RESOLVE_DENY),
         [401, 403, 403, 503],
     ),
+    // src/gateway/ui/decisions/migrate.rs (candidates_decision; the same set,
+    // never started here, so the admin's answer is the list's 503)
+    row(
+        "/ui/api/decisions/{id}/candidates",
+        Method::GET,
+        "/ui/api/decisions/abc/candidates",
+        Payload::None,
+        [401, 403, 403, 503],
+    ),
 ];
 
 const RESOLVE_DENY: &str = concat!(

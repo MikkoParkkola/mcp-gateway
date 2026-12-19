@@ -9,6 +9,10 @@ use super::super::lock::Lock;
 use super::super::lock_place::{Observed, Unreadable, observe};
 use super::{super::lock_state::LockMode, CapabilityBackend};
 
+/// The key a backend's lock finding is held under: no file has this name.
+#[cfg(feature = "webui")]
+pub(crate) const LOCK_FINDING_KEY: &str = "<capability lock>";
+
 impl CapabilityBackend {
     /// The config file this gateway was started with: the lock sits beside it.
     #[must_use]
@@ -48,7 +52,8 @@ impl CapabilityBackend {
             .lock_in_force()
             .map(|lock| lock.digest().to_owned())
             .unwrap_or_default();
-        self.findings
+        let mut held: Vec<CapabilityFinding> = self
+            .findings
             .lock()
             .iter()
             .filter_map(|found| {
@@ -72,7 +77,40 @@ impl CapabilityBackend {
                     kind,
                 })
             })
-            .collect()
+            .collect();
+        held.extend(self.lock_state_finding());
+        held
+    }
+
+    /// The lock itself as a finding, when capabilities are loaded and the disk
+    /// holds no lock at all (the 3.x upgrade). Its `digest` is the shown
+    /// state, `missing`.
+    #[cfg(feature = "webui")]
+    fn lock_state_finding(&self) -> Option<crate::decisions::CapabilityFinding> {
+        use crate::decisions::{CapabilityFinding, FindingKind};
+        self.lock_inputs()?;
+        if !matches!(self.lock.read().observed(), Observed::Missing)
+            || self.list_capabilities().is_empty()
+        {
+            return None;
+        }
+        Some(CapabilityFinding {
+            file: LOCK_FINDING_KEY.to_owned(),
+            root: String::new(),
+            relative: String::new(),
+            digest: "missing".to_owned(),
+            lock_digest: String::new(),
+            name: "capability lock".to_owned(),
+            kind: FindingKind::LockMissing,
+        })
+    }
+
+    /// Whether the disk holds no lock right now: a fresh look, not the last
+    /// refresh, for a caller about to act on the lock's absence.
+    #[cfg(feature = "webui")]
+    pub(crate) fn lock_missing_now(&self) -> bool {
+        self.lock_inputs()
+            .is_some_and(|(config, roots)| matches!(observe(&config, &roots), Observed::Missing))
     }
 
     /// What the disk held at the last refresh.

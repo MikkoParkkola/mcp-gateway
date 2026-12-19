@@ -114,6 +114,31 @@ async fn state_with_store(
     (state, fixture)
 }
 
+/// [`state_with_store`] with auth on: through the router, `scoped-key` is an
+/// admin and `plain-key` is not.
+async fn state_admin_with_store(
+    log: &Arc<TransparencyLogger>,
+    store: &Arc<dyn crate::control_plane::ControlPlaneStore>,
+) -> (Arc<AppState>, crate::gateway::router::tests::FixtureDir) {
+    let log = Arc::clone(log);
+    let mut auth = crate::gateway::router::tests::full_admin_auth_config();
+    let mut plain = auth.api_keys[0].clone();
+    plain.key_sha256 = Some(crate::config::api_key_digest_spec(b"plain-key"));
+    plain.name = "plain-client".to_owned();
+    plain.admin = false;
+    auth.api_keys.push(plain);
+    let (mut state, fixture) =
+        crate::gateway::router::tests::audience_state(&auth, (None, None), move |mut meta| {
+            meta.transparency_logger = Some(log);
+            meta
+        })
+        .await;
+    Arc::get_mut(&mut state)
+        .expect("a state no one holds yet")
+        .control_plane_store = Some(Arc::clone(store));
+    (state, fixture)
+}
+
 fn client(admin: bool) -> AuthenticatedClient {
     AuthenticatedClient {
         previous_secret: false,
@@ -568,6 +593,8 @@ async fn the_count_is_the_lists_length_and_revision_for_an_admin_only() {
 mod accept;
 #[path = "decisions_lock_tests.rs"]
 mod lock;
+#[path = "decisions_migrate_tests.rs"]
+mod migrate;
 #[path = "decisions_onefile_tests.rs"]
 mod onefile;
 #[path = "decisions_refusal_tests.rs"]
