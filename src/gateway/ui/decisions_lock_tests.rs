@@ -28,6 +28,8 @@ pub(super) enum LockFile {
     Listed,
     /// No lock file.
     Absent,
+    /// These bytes, whatever they are.
+    Bytes(Vec<u8>),
 }
 
 /// A gateway whose capability root holds one approved file, with the lock
@@ -63,7 +65,7 @@ impl Bench {
         Self::build(extra, listed, LockFile::Listed, wrap).await
     }
 
-    /// A gateway with no lock file.
+    /// A gateway whose lock is not the listed one: absent, or these bytes.
     pub(super) async fn start_with_lock(extra: &[(&str, String)], lock: LockFile) -> Self {
         Self::build(extra, &[], lock, |store| store).await
     }
@@ -112,6 +114,9 @@ impl Bench {
             )
             .expect("lock"),
             LockFile::Absent => {}
+            LockFile::Bytes(bytes) => {
+                std::fs::write(cfg.path().join("capabilities.lock"), bytes).expect("lock");
+            }
         }
         let backend = Arc::new(
             CapabilityBackend::new("locked", Arc::new(CapabilityExecutor::new()))
