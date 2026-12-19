@@ -88,8 +88,8 @@ async fn the_comparison_waits_for_the_startup_scan_and_runs_once() {
     assert!(!state.pending_reload, "and only once");
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn a_backend_with_no_config_path_never_queues() {
+#[test]
+fn a_backend_with_no_config_path_never_queues() {
     let root = TempDir::new().unwrap();
     let backend = Arc::new(CapabilityBackend::new(
         "caps",

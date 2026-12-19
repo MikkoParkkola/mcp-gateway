@@ -9,6 +9,15 @@ use tracing::{debug, trace, warn};
 
 use super::{CapabilityBackend, CapabilityWatcher, LoopState};
 
+/// Whether the one check of the armed baseline's lock against the backend's
+/// has been made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum LockBasis {
+    #[default]
+    Unchecked,
+    Checked,
+}
+
 impl CapabilityWatcher {
     /// Once the startup scan is complete and the baseline is armed, compare the
     /// lock the baseline saw on disk with the lock the backend holds, the one
@@ -23,7 +32,7 @@ impl CapabilityWatcher {
         backend: &CapabilityBackend,
         debounce: Duration,
     ) {
-        if state.fingerprint_state.built_under_checked
+        if state.fingerprint_state.built_under == LockBasis::Checked
             || !backend.initial_scan_complete()
             || state.pending_reload
             || state.in_flight.is_some()
@@ -33,7 +42,7 @@ impl CapabilityWatcher {
         let Some(disk) = state.baseline.as_ref().map(|base| base.lock.clone()) else {
             return;
         };
-        state.fingerprint_state.built_under_checked = true;
+        state.fingerprint_state.built_under = LockBasis::Checked;
         if disk.is_some_and(|disk| disk != backend.lock_observed()) {
             warn!("capability lock changed after the catalogue was built; reloading");
             Self::queue_heal(state, debounce);

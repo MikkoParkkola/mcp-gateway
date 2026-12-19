@@ -180,8 +180,8 @@ struct FingerprintState {
     /// triggers a reload so the baseline comes from that reload's before.
     needs_reconcile: bool,
     /// The one check of the armed baseline's lock against the lock the
-    /// backend holds has been made.
-    built_under_checked: bool,
+    /// backend holds: made, or not yet.
+    built_under: stale::LockBasis,
 }
 
 /// One-time log lines of the reload loop, each emitted at most once.
