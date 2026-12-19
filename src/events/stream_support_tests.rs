@@ -82,6 +82,9 @@ pub(super) struct Gate {
     pub blocked: Mutex<HashSet<String>>,
     /// How long the judge takes to withhold a blocked frame (virtual time).
     pub delay: Mutex<std::time::Duration>,
+    /// Run once, at the first `admits` question: a step a test wants taken
+    /// part-way through a restart's backlog probe.
+    pub on_admit: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Every frame that reached the judge, in order.
     pub judged: Mutex<Vec<Value>>,
 }
@@ -121,6 +124,10 @@ impl StreamGate for Gate {
         Some(Judged(Box::new(move || serde_json::to_string(&frame).ok())))
     }
     async fn admits(&self, frame: Value, _hidden: Option<ReadAttribution>) -> bool {
+        let step = self.on_admit.lock().take();
+        if let Some(step) = step {
+            step();
+        }
         let blocked = self.blocked.lock();
         let method = frame["method"].as_str().unwrap_or("result");
         let tag = frame["params"]["data"]["tag"].as_str().unwrap_or_default();

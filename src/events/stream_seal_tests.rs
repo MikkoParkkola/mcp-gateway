@@ -13,6 +13,38 @@ fn params() -> serde_json::Value {
     json!({ "name": NAME, "heartbeatMs": 5000 })
 }
 
+// A restart's backlog probe reads pages too: one that failed to seal part-way
+// through the probe refuses the open instead of deciding on frames built from
+// it. 64 occurrences the judge withholds fill the probe's first page; seals
+// fail at its first question; the second page, with the one occurrence the
+// reader would be owed, is then unsealed.
+#[tokio::test(start_paused = true)]
+async fn a_failed_seal_in_the_restart_probe_refuses_the_open() {
+    let f = fixture();
+    let head = Reader::of(f.open_as(caller("alice"), params()).await.expect("opened"));
+    let from = head.first["params"]["cursor"]
+        .as_str()
+        .expect("a cursor")
+        .to_owned();
+    drop(head);
+    f.gate.block("hidden");
+    for _ in 0..64 {
+        f.put("hidden").await;
+    }
+    f.put("owed").await;
+    let hub = std::sync::Arc::clone(&f.hub);
+    *f.gate.on_admit.lock() = Some(Box::new(move || hub.tap_fail_seals(true)));
+    let mut again = params();
+    again["cursor"] = json!(from);
+    again["maxAgeMs"] = json!(300_000);
+    let opened = f.open_as(caller("alice"), again).await;
+    assert!(
+        opened.is_err(),
+        "the probe decided on an unsealed page: {:?}",
+        opened.as_ref().map(|o| &o.first)
+    );
+}
+
 // A stream that cannot seal its starting place is refused, not opened at an
 // empty place.
 #[tokio::test(start_paused = true)]
