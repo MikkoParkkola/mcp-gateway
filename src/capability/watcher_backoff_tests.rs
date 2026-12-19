@@ -6,30 +6,45 @@
 
 use tracing::Level;
 
-use super::super::backoff::Backoff;
+use super::super::backoff::{Backoff, Key};
 use super::*;
+use crate::capability::lock::Lock;
+use crate::capability::lock_place::Observed;
 
 /// Stale-check results the rows tell apart: the walk gave up, or a
 /// fingerprint.
-fn bounded() -> u64 {
-    Backoff::sig_of(None)
+fn bounded() -> Key {
+    None
 }
 
-fn known(tag: &str) -> u64 {
-    Backoff::sig_of(Some(&vec![(0, tag.to_string(), 1, 1)]))
+/// The same row-key type as [`bounded`], so a row can swap one for the other.
+#[allow(clippy::unnecessary_wraps)]
+fn known(tag: &str) -> Key {
+    Some(Snapshot {
+        tree: Some(vec![(0, tag.to_string(), 1, 1)]),
+        lock: None,
+    })
+}
+
+/// A snapshot with a known tree whose one file has length `len`, and no lock.
+fn snap(len: u64) -> Snapshot {
+    Snapshot {
+        tree: Some(vec![(0, "a.yaml".to_string(), len, len.into())]),
+        lock: None,
+    }
 }
 
 /// The world of one root that is incomplete on every reload with the same
 /// result: reloads are tried whenever the backoff is due. Returns the ticks
 /// (after the first reload, made at tick 0) at which a retry ran, and how many
 /// of the reloads asked for a warning.
-fn drive(backoff: &mut Backoff, sig: u64, last_tick: u64) -> (Vec<u64>, usize) {
+fn drive(backoff: &mut Backoff, key: &Key, last_tick: u64) -> (Vec<u64>, usize) {
     let mut retries = Vec::new();
-    let mut warnings = usize::from(backoff.incomplete(0, sig));
+    let mut warnings = usize::from(backoff.incomplete(0, key));
     for tick in 1..=last_tick {
         if backoff.due(tick) {
             retries.push(tick);
-            warnings += usize::from(backoff.incomplete(tick, sig));
+            warnings += usize::from(backoff.incomplete(tick, key));
         }
     }
     (retries, warnings)
@@ -42,7 +57,7 @@ fn drive(backoff: &mut Backoff, sig: u64, last_tick: u64) -> (Vec<u64>, usize) {
 fn an_unchanged_result_retries_on_the_schedule_and_warns_once() {
     let mut backoff = Backoff::default();
 
-    let (retries, warnings) = drive(&mut backoff, bounded(), 130);
+    let (retries, warnings) = drive(&mut backoff, &bounded(), 130);
 
     assert_eq!(retries, [1, 3, 7, 15, 31, 63, 95, 127]);
     assert_eq!(warnings, 1);
@@ -93,7 +108,7 @@ fn a_held_result_stays_held_and_only_due_follows_the_schedule() {
 #[test]
 fn a_complete_reload_clears_the_entry() {
     let mut backoff = Backoff::default();
-    let _ = drive(&mut backoff, bounded(), 8);
+    let _ = drive(&mut backoff, &bounded(), 8);
 
     assert!(backoff.complete(), "a state was held");
     assert!(!backoff.holds(bounded()));
@@ -110,7 +125,7 @@ fn a_complete_reload_clears_the_entry() {
 #[test]
 fn a_file_event_clears_the_entry() {
     let mut backoff = Backoff::default();
-    let _ = drive(&mut backoff, bounded(), 8);
+    let _ = drive(&mut backoff, &bounded(), 8);
 
     backoff.clear();
 
@@ -126,16 +141,16 @@ fn a_file_event_clears_the_entry() {
 fn a_changed_result_restarts_the_cadence_in_both_directions() {
     for (from, to) in [(bounded(), known("a")), (known("a"), bounded())] {
         let mut backoff = Backoff::default();
-        let _ = drive(&mut backoff, from, 8);
-        assert!(!backoff.holds(to), "the new result is not the held one");
+        let _ = drive(&mut backoff, &from, 8);
+        assert!(!backoff.holds(&to), "the new result is not the held one");
 
         backoff.clear();
         assert!(backoff.due(9), "a changed result retries at the next tick");
-        assert!(backoff.incomplete(9, to), "one warning for the new state");
-        assert!(backoff.holds(to));
+        assert!(backoff.incomplete(9, &to), "one warning for the new state");
+        assert!(backoff.holds(&to));
         assert!(!backoff.due(9));
         assert!(backoff.due(10), "the cadence restarts at one tick");
-        assert!(!backoff.incomplete(10, to), "no second warning for it");
+        assert!(!backoff.incomplete(10, &to), "no second warning for it");
         assert!(!backoff.due(11));
         assert!(backoff.due(12), "then two ticks");
     }
@@ -252,6 +267,17 @@ async fn reaped(
     reloaded: bool,
     bounded: bool,
 ) {
+    reaped_from(state, backend, reloaded, bounded, None).await;
+}
+
+/// [`reaped`] for a reload that started from the snapshot `before`.
+async fn reaped_from(
+    state: &mut LoopState,
+    backend: &Arc<CapabilityBackend>,
+    reloaded: bool,
+    bounded: bool,
+    before: Option<Snapshot>,
+) {
     backend.set_catalogue_partial(bounded);
     let handle = tokio::spawn(async move { reloaded });
     // The task finishes at once; reap only takes a finished one.
@@ -263,7 +289,7 @@ async fn reaped(
         stage: Arc::new(std::sync::atomic::AtomicU8::new(0)),
         warned: false,
     };
-    state.in_flight = Some((handle, active, None));
+    state.in_flight = Some((handle, active, before));
     CapabilityWatcher::reap_in_flight(state, backend, true).await;
 }
 
@@ -316,18 +342,18 @@ async fn a_hard_failure_between_bounds_keeps_the_schedule() {
 /// The stale check meets, during a backoff, the same result the incomplete
 /// reload started from: it is left to the schedule, so no heal is queued even
 /// though the result differs from the baseline.
-/// One line that makes it fail: the `if state.backoff.holds(sig) { return; }`
+/// One line that makes it fail: the `if state.backoff.holds(&found) { return; }`
 /// at the top of `on_fingerprint_found` (without it the drift heal is queued).
 /// Not checked by deleting it: nothing is compiled here.
 #[test]
 fn a_held_result_is_left_to_the_schedule() {
-    let baseline: Fingerprint = vec![(0, "a.yaml".to_string(), 1, 1)];
-    let held: Fingerprint = vec![(0, "a.yaml".to_string(), 2, 2)];
+    let baseline = snap(1);
+    let held = snap(2);
     let mut state = LoopState {
         baseline: Some(baseline),
         ..LoopState::default()
     };
-    state.backoff.incomplete(0, Backoff::sig_of(Some(&held)));
+    state.backoff.incomplete(0, Some(held.clone()));
 
     // limit-under-test (injected-clock): the row passes the debounce in and waits on nothing
     CapabilityWatcher::on_fingerprint_found(&mut state, Some(held), Duration::from_millis(50));
@@ -342,15 +368,15 @@ fn a_held_result_is_left_to_the_schedule() {
 /// Not checked by deleting it: nothing is compiled here.
 #[test]
 fn a_changed_result_clears_the_backoff() {
-    let baseline: Fingerprint = vec![(0, "a.yaml".to_string(), 1, 1)];
-    let held: Fingerprint = vec![(0, "a.yaml".to_string(), 2, 2)];
-    let changed: Fingerprint = vec![(0, "a.yaml".to_string(), 3, 3)];
+    let baseline = snap(1);
+    let held = snap(2);
+    let changed = snap(3);
     let mut state = LoopState {
         baseline: Some(baseline),
         ..LoopState::default()
     };
     for tick in 0..5 {
-        state.backoff.incomplete(tick, Backoff::sig_of(Some(&held)));
+        state.backoff.incomplete(tick, Some(held.clone()));
     }
     assert!(!state.backoff.due(5), "deep in the schedule");
 
@@ -390,4 +416,84 @@ async fn a_file_event_during_backoff_makes_the_next_incomplete_reload_warn_again
     assert!(!state.backoff.due(8), "the schedule starts again");
     assert!(state.backoff.due(9), "due on the next tick");
     assert_eq!(counts.borrow()[0], 2, "the state warned again");
+}
+
+/// A complete reload that started while the tree was bounded advances the
+/// baseline's lock but never replaces the known tree by nothing, and leaves
+/// the pending reconcile alone.
+#[tokio::test(flavor = "current_thread")]
+async fn a_complete_reload_from_a_bounded_snapshot_keeps_the_known_tree() {
+    let dir = tempfile::tempdir().expect("a tempdir for caps");
+    let backend = backend_over(dir.path()).await;
+    let old_lock = Some(Observed::Missing);
+    let new_lock = Some(Observed::Present(Lock::default()));
+    let mut state = LoopState {
+        baseline: Some(Snapshot {
+            tree: Some(vec![(0, "a.yaml".to_string(), 1, 1)]),
+            lock: old_lock,
+        }),
+        ..LoopState::default()
+    };
+    state.fingerprint_state.needs_reconcile = true;
+    let before = Snapshot {
+        tree: None,
+        lock: new_lock.clone(),
+    };
+
+    reaped_from(&mut state, &backend, true, false, Some(before)).await;
+
+    let baseline = state.baseline.expect("a baseline");
+    assert_eq!(baseline.lock, new_lock, "the lock advanced");
+    assert!(baseline.tree.is_some(), "the known tree stays");
+    assert!(
+        state.fingerprint_state.needs_reconcile,
+        "the reconcile is still pending"
+    );
+}
+
+/// A complete reload that started while the tree was bounded read a tree that
+/// was never seen whole, so a reconcile is owed even if none was pending.
+#[tokio::test(flavor = "current_thread")]
+async fn a_complete_reload_from_a_bounded_snapshot_owes_a_reconcile() {
+    let dir = tempfile::tempdir().expect("a tempdir for caps");
+    let backend = backend_over(dir.path()).await;
+    let mut state = LoopState {
+        baseline: Some(Snapshot {
+            tree: Some(vec![(0, "a.yaml".to_string(), 1, 1)]),
+            lock: Some(Observed::Missing),
+        }),
+        ..LoopState::default()
+    };
+    state.fingerprint_state.needs_reconcile = false;
+    let before = Snapshot {
+        tree: None,
+        lock: Some(Observed::Missing),
+    };
+
+    reaped_from(&mut state, &backend, true, false, Some(before)).await;
+
+    assert!(
+        state.fingerprint_state.needs_reconcile,
+        "the reload read an unseen tree"
+    );
+}
+
+/// For a backend with no config path a walk that gave up and a walk that
+/// returned nothing are one state to the backoff, as they always were.
+#[test]
+fn an_empty_snapshot_and_no_snapshot_are_one_backoff_key() {
+    let mut backoff = Backoff::default();
+    backoff.incomplete(
+        0,
+        Some(Snapshot {
+            tree: None,
+            lock: None,
+        }),
+    );
+
+    assert!(backoff.holds(None::<Snapshot>), "held under the empty key");
+    assert!(
+        !backoff.incomplete(1, None::<Snapshot>),
+        "the same state, so no second warning"
+    );
 }
