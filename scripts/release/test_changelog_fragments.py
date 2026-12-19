@@ -153,6 +153,20 @@ class Assemble(unittest.TestCase):
         self.assertTrue(got.endswith("## [1.0.0] - 2026-01-01\n\n### Added\n\n- old (#0)\n"))
         self.assertIn("### Removed\n\n- gone (#9)\n\n### Fixed", got)
 
+    def test_an_unreleased_heading_inside_a_code_fence_is_not_the_unreleased_section(self):
+        text = "# Changelog\n\n```\n## [Unreleased]\n```\n\n## [1.0.0] - 2026-01-01\n\n- old\n"
+        got = cf.assemble(text, {"5.fixed.md": "- y (#5)\n"})
+        self.assertEqual(
+            got,
+            "# Changelog\n\n```\n## [Unreleased]\n```\n\n## [Unreleased]\n\n### Fixed\n\n- y (#5)\n\n"
+            "## [1.0.0] - 2026-01-01\n\n- old\n",
+        )
+
+    def test_a_subsection_heading_inside_a_code_fence_is_not_a_subsection(self):
+        text = "## [Unreleased]\n\n```\n### Added\n```\n\n## [1.0.0]\n"
+        got = cf.assemble(text, {"3.added.md": "- a\n"})
+        self.assertEqual(got, "## [Unreleased]\n\n```\n### Added\n```\n\n### Added\n\n- a\n\n## [1.0.0]\n")
+
 
 class AsSection(unittest.TestCase):
     """A prerelease's section: the assembled entries under a dated heading, no fragment deleted."""
