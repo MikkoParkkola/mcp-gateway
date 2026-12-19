@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The startup owner: an attempt runs as a child task, a failed one is retried
 //! on a backoff, and the scan completes only through an attempt that publishes.
 //! The rows run on a paused clock, so a backoff costs no real time.
