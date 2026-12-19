@@ -324,6 +324,7 @@ const fn finding_kind(kind: FindingKind) -> &'static str {
         FindingKind::Unapproved => "capability_unapproved",
         FindingKind::Shadowing => "capability_shadows",
         FindingKind::NotLoadable => "capability_not_loadable",
+        FindingKind::LockMissing => "capability_lock_missing",
     }
 }
 

@@ -138,3 +138,47 @@ async fn reload_never_writes_the_lock() {
     assert_eq!(std::fs::read(lock_path(&config)).unwrap(), bytes);
     assert_eq!(names(dir.path()), ["capabilities.lock", "gateway.yaml"]);
 }
+
+/// A minimal capability file.
+#[cfg(feature = "webui")]
+fn tiny(name: &str) -> String {
+    [
+        format!("name: {name}"),
+        "description: d".to_owned(),
+        "providers:".to_owned(),
+        "  primary:".to_owned(),
+        "    service: rest".to_owned(),
+        "    config:".to_owned(),
+        "      base_url: https://api.invalid".to_owned(),
+        "      path: /k".to_owned(),
+    ]
+    .join("\n")
+        + "\n"
+}
+
+/// The 3.x upgrade is offered only where there is something to migrate: no
+/// lock and no capability is no finding; no lock with a capability loaded is
+/// one; a lock in place is none.
+#[cfg(feature = "webui")]
+#[tokio::test]
+async fn a_missing_lock_is_a_finding_only_when_capabilities_are_loaded() {
+    use crate::decisions::FindingKind;
+    let (_dir, config) = config_dir();
+    let root = TempDir::new().unwrap();
+    let backend = backend(&config, &root);
+    backend.reload().await.unwrap();
+    assert!(backend.held_lock_files().is_empty(), "an empty install");
+    std::fs::write(root.path().join("a.yaml"), tiny("one")).unwrap();
+    backend.reload().await.unwrap();
+    let held = backend.held_lock_files();
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(held[0].kind, FindingKind::LockMissing);
+    std::fs::write(lock_path(&config), lock_text("a.yaml", "a")).unwrap();
+    backend.reload().await.unwrap();
+    assert!(
+        backend
+            .held_lock_files()
+            .iter()
+            .all(|found| found.kind != FindingKind::LockMissing)
+    );
+}
