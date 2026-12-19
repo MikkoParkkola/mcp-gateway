@@ -336,3 +336,57 @@ pub(crate) async fn run_preview(
     .await;
     stop.take().map_or(Ok(outcome), Err)
 }
+
+/// `backends preview` as the router's parity rows run it: `argv` after
+/// `mcp-gateway` (its `--gateway` included), the production send, the
+/// question answered yes, `bearer` as the credential. With the outcome, the
+/// raw status and body of the LAST answer the gateway sent: the confirmed
+/// run's, or the describe's when the command stopped there.
+#[cfg(test)]
+pub(crate) async fn run_preview_for_tests(
+    argv: &[&str],
+    bearer: &str,
+) -> (CliOutcome, Option<(u16, Vec<u8>)>) {
+    use clap::Parser as _;
+    let words = std::iter::once("mcp-gateway").chain(argv.iter().copied());
+    let cli = crate::cli::Cli::try_parse_from(words)
+        .unwrap_or_else(|e| panic!("{argv:?}: does not parse: {e}"));
+    let Route::Remote(call, remote) = super::remote_admin::route(cli.command.as_ref()) else {
+        panic!("{argv:?}: must go to the gateway");
+    };
+    let (base, tls) = super::dashboard_link::dashboard_link_base(
+        remote.gateway.clone(),
+        remote.tls.clone(),
+        || Err("a parity row reads no config".to_owned()),
+        None,
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{argv:?}: no destination: {e}"));
+    let last = std::sync::Mutex::new(None);
+    let last_ref = &last;
+    let outcome = run_preview_with(
+        &call,
+        &base,
+        &tls,
+        |name| (name == super::dashboard_link::TOKEN_ENV).then(|| bearer.to_owned()),
+        |_| Answer::Proceed,
+        |request| async move {
+            let reply = super::dashboard_link::admin_call_url(
+                request.method,
+                request.url,
+                &request.token,
+                &request.tls,
+                request.body.as_ref(),
+                request.if_match.as_ref(),
+            )
+            .await;
+            if let Ok(response) = &reply {
+                *last_ref.lock().expect("last") =
+                    Some((response.status.as_u16(), response.body.clone()));
+            }
+            reply
+        },
+    )
+    .await;
+    (outcome, last.into_inner().expect("last"))
+}
