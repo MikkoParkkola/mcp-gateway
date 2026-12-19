@@ -562,6 +562,7 @@ class ScriptsAreMeasured(unittest.TestCase):
             text = gate.BASELINE.read_text(encoding="utf-8")
         self.assertIn("moved-from", text)
         self.assertIn("already that long at the base", text)
+        self.assertNotIn("lines of excess", text)  # a per-file count would conflict every pair of PRs
 
     def test_s6_a_tracked_symlink_to_a_big_file_is_not_a_script(self):
         with TemporaryDirectory() as tmp:
