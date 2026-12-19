@@ -56,6 +56,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when it falls behind, because a stale runtime is only visible when a backend
   that needs it stops starting.
 
+- **A tool call logs both ends of the call.** A `tool request received` line
+  when the request arrives and a `tool response returned` line when the
+  response is produced carry the same `trace_id`, so one call joins from
+  arrival to response, the join that separates a slow backend from a completed
+  response that never reached its caller. Both are emitted at the response
+  boundary, so a cached call and a call rejected before dispatch get a matched
+  pair, under the `mcp_gateway::gateway::meta_mcp::invoke` target. The closing
+  line records a fixed `outcome` category (`ok`, `tool_error`, `denied`,
+  `timeout`, `backend_error`, ...) and `elapsed_ms`, never the error text, and
+  both lines carry a keyed fingerprint of the session id instead of the raw id.
+  `server` and `tool` are bounded and escaped on the opening line, which runs
+  before they are validated. `tool invoked` is unchanged and still marks a
+  dispatch.
+
 ### Fixed
 
 - **MCP clients can complete `server/discover`.** Discovery responses now carry
