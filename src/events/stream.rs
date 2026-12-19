@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use serde_json::Value;
 use tokio::sync::{Semaphore, mpsc};
@@ -146,6 +146,9 @@ struct Cell {
     permit: parking_lot::Mutex<Option<tokio::sync::OwnedSemaphorePermit>>,
     hub: std::sync::Weak<EventsHub>,
     principal: String,
+    /// Set by the task before it gives the place back at its deadline: the
+    /// stream is over, and the body hands over nothing more.
+    reclaimed: AtomicBool,
 }
 
 /// Who holds a [`Place`].
@@ -165,6 +168,21 @@ pub(crate) struct Place {
 }
 
 impl Place {
+    /// Whether the task has given this stream's place back at its deadline.
+    /// The latch becomes visible before the release completes (the task sets
+    /// it first), so it says "this body is over", not "the capacity is free".
+    /// The response body checks it before each frame it hands over.
+    pub(crate) fn reclaimed(&self) -> bool {
+        self.cell.reclaimed.load(Ordering::SeqCst)
+    }
+
+    /// The task gives the place back at its deadline: the latch first, so the
+    /// body stops handing over frames, then the place itself.
+    pub(super) fn reclaim(&self) {
+        self.cell.reclaimed.store(true, Ordering::SeqCst);
+        self.release();
+    }
+
     /// Give the place back: the count and the permit together, under the one
     /// lock openers take, so none sees one without the other. Later calls,
     /// from either holder, do nothing.
@@ -234,6 +252,7 @@ impl Streams {
             permit: parking_lot::Mutex::new(Some(permit)),
             hub: Arc::downgrade(hub),
             principal: principal.to_owned(),
+            reclaimed: AtomicBool::new(false),
         });
         Ok((
             Place {
