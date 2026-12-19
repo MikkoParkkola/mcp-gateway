@@ -171,6 +171,7 @@ impl Gw {
             let state = Arc::get_mut(&mut state).expect("state is unique");
             state.config_path = Some(path.clone());
             state.transparency_log = Some(Arc::clone(&log));
+            state.capability_dirs = caps::dirs(&dir);
         }
         let running = Config::load(Some(&path)).expect("config loads");
         // Backend `a` from the config, registered as serve registers it, so a
@@ -457,8 +458,8 @@ fn agree(
     let answered = json_of(&ran.raw.1, &cli_side);
     let ui_answer = json_of(body, &ui_side);
     let (cli_refs, ui_refs) = (
-        references(&answered, &cli_side),
-        references(&ui_answer, &ui_side),
+        caps::refs(&answered, &cli_side, cli_gw),
+        caps::refs(&ui_answer, &ui_side, ui_gw),
     );
     let mask = |value: &Value, refs: &[String], side: &str| -> Value {
         let text = unreferenced(&masked(value, side).to_string(), refs);
@@ -796,3 +797,5 @@ async fn each_refused_credential_gets_the_ui_refusal() {
     }
     assert_eq!(ui_gw.yaml(), before, "premise: no refused step wrote");
 }
+
+mod caps;

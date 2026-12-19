@@ -15,6 +15,21 @@ pub(crate) struct Entry {
     pub(crate) name: String,
 }
 
+impl Entry {
+    /// The line the lock holds for this entry at `path` below its root: the
+    /// one the writer writes, and the one an operator adds by hand.
+    #[cfg(any(test, feature = "webui"))]
+    pub(crate) fn line(&self, path: &str) -> String {
+        use crate::yaml::double_quoted;
+        format!(
+            "{}: {{sha256: \"{}\", name: {}}}",
+            double_quoted(path),
+            self.sha256,
+            double_quoted(&self.name)
+        )
+    }
+}
+
 /// A parsed lock. Keys are the root as written in `gateway.yaml` and the path
 /// below it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -22,6 +37,9 @@ pub(crate) struct Lock {
     entries: BTreeMap<(String, String), Entry>,
     /// Every name some entry holds: the names the lock reserves.
     names: std::collections::HashSet<String>,
+    /// SHA-256 of the bytes this lock was parsed from or would be written as:
+    /// what an approval's compare-and-swap names as the state it was shown.
+    digest: String,
 }
 
 /// Why bytes are not a lock.
@@ -29,6 +47,52 @@ pub(crate) struct Lock {
 pub(crate) struct ParseError(pub(crate) String);
 
 impl Lock {
+    /// The digest of the lock's bytes.
+    #[cfg(any(test, feature = "webui"))]
+    pub(crate) fn digest(&self) -> &str {
+        &self.digest
+    }
+
+    /// This lock with `entry` listed at (`root`, `relative`), replacing any
+    /// entry there. Its digest is that of the bytes [`Self::to_yaml`] gives.
+    #[cfg(any(test, feature = "webui"))]
+    pub(crate) fn with_entry(&self, root: &str, relative: &str, entry: Entry) -> Self {
+        let mut entries = self.entries.clone();
+        entries.insert((root.to_owned(), relative.to_owned()), entry);
+        Self::from_entries(entries)
+    }
+
+    #[cfg(any(test, feature = "webui"))]
+    fn from_entries(entries: BTreeMap<(String, String), Entry>) -> Self {
+        let names = entries.values().map(|entry| entry.name.clone()).collect();
+        let mut lock = Self {
+            entries,
+            names,
+            digest: String::new(),
+        };
+        lock.digest = crate::hashing::sha256_hex(lock.to_yaml().as_bytes());
+        lock
+    }
+
+    /// The lock as the file holds it: every root once, its entries in key
+    /// order, each string quoted so a Windows path parses back.
+    #[cfg(any(test, feature = "webui"))]
+    pub(crate) fn to_yaml(&self) -> String {
+        use std::fmt::Write as _;
+
+        use crate::yaml::double_quoted;
+        let mut text = String::from("version: 1\nroots:\n");
+        let mut open: Option<&str> = None;
+        for ((root, path), entry) in &self.entries {
+            if open != Some(root.as_str()) {
+                let _ = writeln!(text, "  {}:", double_quoted(root));
+                open = Some(root.as_str());
+            }
+            let _ = writeln!(text, "    {}", entry.line(path));
+        }
+        text
+    }
+
     pub(crate) fn get(&self, root: &str, relative: &str) -> Option<&Entry> {
         self.entries.get(&(root.to_owned(), relative.to_owned()))
     }
@@ -136,5 +200,9 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Lock, ParseError> {
         .values()
         .map(|entry: &Entry| entry.name.clone())
         .collect();
-    Ok(Lock { entries, names })
+    Ok(Lock {
+        entries,
+        names,
+        digest: crate::hashing::sha256_hex(bytes),
+    })
 }

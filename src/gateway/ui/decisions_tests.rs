@@ -564,9 +564,13 @@ async fn the_count_is_the_lists_length_and_revision_for_an_admin_only() {
     assert_eq!(status, admin_auth_required().0, "a non-admin is refused");
 }
 
+#[path = "decisions_accept_tests.rs"]
+mod accept;
 #[path = "decisions_lock_tests.rs"]
 mod lock;
 #[path = "decisions_onefile_tests.rs"]
 mod onefile;
+#[path = "decisions_refusal_tests.rs"]
+mod refusal;
 #[path = "decisions_resolve_tests.rs"]
 mod resolve;
