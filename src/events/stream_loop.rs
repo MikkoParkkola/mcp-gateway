@@ -88,6 +88,11 @@ impl StreamReader {
             let TapRead::Page(page) = read else {
                 return Err(Exit::Close(Reason::Revoked));
             };
+            // Before any frame is built from it: a place that failed to seal
+            // would resume from the oldest retained occurrence.
+            if !page.sealed() {
+                return Err(Exit::Abort);
+            }
             owed = page.more;
             if page.truncated {
                 self.gap = true;
@@ -96,19 +101,40 @@ impl StreamReader {
                 self.position = page.cursor;
             }
         }
-        let frame = if self.gap {
-            self.frames.active(&self.position, true)
+        // Every ordinary heartbeat, idle or mid-page, carries the last place
+        // the reader was told, sealed afresh: never the place this stream's
+        // own reads reached, which passes occurrences hidden from the reader.
+        // A gap confirmation carries the place the gap was found at.
+        let place = if self.gap {
+            self.position.clone()
         } else {
-            self.frames.heartbeat(&self.position)
+            self.told_again()?
+        };
+        let frame = if self.gap {
+            self.frames.active(&place, true)
+        } else {
+            self.frames.heartbeat(&place)
         };
         match self.send(permit, frame, None).await? {
-            Sent::Written => self.gap = false,
+            Sent::Written => {
+                self.gap = false;
+                self.told = place;
+            }
             // A reader must not sit on a stream that cannot tell it that it
             // is alive, or that it missed something.
             Sent::Withheld => return Err(Exit::Close(Reason::Blocked)),
             Sent::Undated => self.defer(),
         }
         Ok(owed)
+    }
+
+    /// The place last told to the reader, sealed again. A place that no
+    /// longer unseals, or a seal that fails, ends the stream like any other
+    /// failed seal.
+    fn told_again(&self) -> Result<String, Exit> {
+        self.hub
+            .tap_reseal(&self.caller, &self.name, &self.told)
+            .ok_or(Exit::Abort)
     }
 
     /// [`Self::read`], ended early when the stream must close first (the
@@ -155,6 +181,9 @@ impl StreamReader {
             let TapRead::Page(page) = self.read_raced(PAGE).await? else {
                 return Err(Exit::Close(Reason::Revoked));
             };
+            if !page.sealed() {
+                return Err(Exit::Abort);
+            }
             if page.truncated {
                 self.gap = true;
                 self.position = page.start;
@@ -191,9 +220,12 @@ impl StreamReader {
                         Check::Close(reason) => return Err(Exit::Close(reason)),
                     }
                 }
-                // Withheld: left out, and the place still moves past it.
-                if self.send(permit, frame, item.attribution).await? == Sent::Undated {
-                    return Ok(());
+                // Withheld: left out, and the place still moves past it; the
+                // place the reader was told moves only with a frame written.
+                match self.send(permit, frame, item.attribution).await? {
+                    Sent::Undated => return Ok(()),
+                    Sent::Written => self.told.clone_from(&item.cursor),
+                    Sent::Withheld => {}
                 }
                 self.position = item.cursor;
             }

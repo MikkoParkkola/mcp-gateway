@@ -18,7 +18,6 @@ use super::rpc::Caller;
 use super::services::Scan;
 use super::{EventSource, EventsHub};
 
-#[cfg(test)]
 mod cursor;
 
 /// Entries one ring keeps.
