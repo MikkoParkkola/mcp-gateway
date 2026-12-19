@@ -112,3 +112,63 @@ async fn the_token_overrides_a_saved_login() {
     check_eq!(sent, vec![TOKEN.to_string()], "the bearers the gateway saw");
     finish();
 }
+
+/// A gateway that refuses the key: when it was the saved login's, stderr names `login` with the wording `api` and
+/// `dashboard-link` use; when it was the set token's, stderr stays empty (the credential line names the variable).
+/// The verdict document and the exit are the same either way.
+#[tokio::test]
+async fn a_rejected_saved_key_names_login() {
+    use super::super::super::cli_exit::saved_login::Installed;
+    use super::super::super::cli_exit::saved_login::fixture::{
+        echoing, files_profile, private_dir,
+    };
+    use super::super::super::cli_exit::{CredentialSource, token_remedy};
+    let (base, _bearers, _server) = echoing(401).await;
+    let profile_root = private_dir();
+    files_profile(profile_root.path(), &base, b"saved-profile-key-10642");
+    let _installed = Installed::new(profile_root.path().to_path_buf(), Arc::new(NoKeys));
+    let flags = ["--gateway", base.as_str()];
+    let saved = status(&flags, Err(TokenError::Missing)).await;
+    check_eq!(
+        saved.exit(),
+        CliExit::AuthRefused,
+        "saved: {}",
+        saved.stderr()
+    );
+    check!(
+        printed(&saved).ends_with("verdict: rejected (the gateway refused this key)\n"),
+        "saved: {:?}",
+        printed(&saved)
+    );
+    check_eq!(
+        saved.stderr(),
+        format!("{}\n", token_remedy(&base, CredentialSource::Saved)),
+        "a rejected saved key names login"
+    );
+    let set = status(&flags, ok_token()).await;
+    check_eq!(set.exit(), CliExit::AuthRefused, "token: {}", set.stderr());
+    check_eq!(set.stderr(), "", "a rejected token names no login");
+    finish();
+}
+
+/// A 403 is a permission answer, not a revoked key: no login remedy, as `api` words it.
+#[tokio::test]
+async fn a_forbidden_saved_key_names_no_login() {
+    use super::super::super::cli_exit::saved_login::Installed;
+    use super::super::super::cli_exit::saved_login::fixture::{
+        echoing, files_profile, private_dir,
+    };
+    let (base, _bearers, _server) = echoing(403).await;
+    let profile_root = private_dir();
+    files_profile(profile_root.path(), &base, b"saved-profile-key-10642");
+    let _installed = Installed::new(profile_root.path().to_path_buf(), Arc::new(NoKeys));
+    let denied = status(&["--gateway", base.as_str()], Err(TokenError::Missing)).await;
+    check_eq!(
+        denied.exit(),
+        CliExit::AuthRefused,
+        "403: {}",
+        denied.stderr()
+    );
+    check_eq!(denied.stderr(), "", "a 403 names no login");
+    finish();
+}
