@@ -4,6 +4,7 @@
 //! upgrade): under the same sidecar as every lock writer, bound to the
 //! snapshot the operator was shown, published whole or not at all.
 
+use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::Path;
 
@@ -68,12 +69,17 @@ fn create_synced(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     kept
 }
 
+/// What was chosen, as (root, path, digest) of each file.
+type Picked = Vec<(String, String, String)>;
+
 /// The digest of what is chosen: the audit record's entry.
 fn chosen_digest(files: &[(String, String, String)]) -> String {
-    let text: String = files
+    let text = files
         .iter()
-        .map(|(root, path, digest)| format!("{root}\0{path}\0{digest}\n"))
-        .collect();
+        .fold(String::new(), |mut text, (root, path, digest)| {
+            let _ = writeln!(text, "{root}\0{path}\0{digest}");
+            text
+        });
     crate::hashing::sha256_hex(text.as_bytes())
 }
 
@@ -89,10 +95,7 @@ fn check_missing(here: &Path, roots: &[String]) -> Result<(), Refusal> {
 
 /// The lock the chosen files make, with each chosen file's digest: every file
 /// must be one the snapshot offers and may be chosen, and no name twice.
-fn build(
-    snapshot: &Snapshot,
-    chosen: &[Chosen<'_>],
-) -> Result<(Lock, Vec<(String, String, String)>), Refusal> {
+fn build(snapshot: &Snapshot, chosen: &[Chosen<'_>]) -> Result<(Lock, Picked), Refusal> {
     let mut lock = Lock::default();
     let mut picked = Vec::new();
     for choice in chosen {
