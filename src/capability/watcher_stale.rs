@@ -10,6 +10,15 @@ use tracing::{debug, trace};
 use super::{CapabilityBackend, CapabilityWatcher, LoopState};
 
 impl CapabilityWatcher {
+    /// The first check of the armed baseline's lock against the lock the
+    /// backend holds (stub: does nothing).
+    #[cfg(test)]
+    pub(super) fn check_built_under(
+        _state: &mut LoopState,
+        _backend: &CapabilityBackend,
+        _debounce: Duration,
+    ) {
+    }
     /// Queue a reload due on the next 100 ms tick, when none is pending or
     /// in flight. Both stale paths share the one guarded start in `on_tick`.
     pub(super) fn queue_heal(state: &mut LoopState, debounce: Duration) {
