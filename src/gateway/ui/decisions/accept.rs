@@ -55,7 +55,7 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
         return not_available_yet();
     };
     let Some((config, roots)) = backend.lock_inputs() else {
-        return refusal(&Refusal::NotWritable);
+        return refusal(&Refusal::NotWritable(None));
     };
     let Some(store) = job.state.control_plane_store.clone() else {
         return audit_unavailable();
@@ -239,6 +239,24 @@ pub(super) fn answer(
     body
 }
 
+/// The gateway cannot write this lock: 409, with the one lock line the
+/// accept would have written, to add by hand, when the writer re-read the lock
+/// and the file and both were still what the approver was shown. It is built
+/// by the writer from those fresh reads, after the permission, the item and
+/// its scope digest were checked, so it is never stale and names no root or
+/// config directory.
+fn not_writable(line: Option<&str>) -> Response {
+    let mut body = json!({
+        "error": "lock_not_writable",
+        "message": "the gateway cannot write this lock",
+    });
+    if let Some(line) = line {
+        body["message"] = json!("the gateway cannot write this lock; add the entry by hand");
+        body["entry_to_add"] = json!(line);
+    }
+    (StatusCode::CONFLICT, Json(body)).into_response()
+}
+
 /// The answer for a refusal: always 409 where what the operator saw is no
 /// longer what is there, and nothing was written.
 fn refusal(why: &Refusal) -> Response {
@@ -253,11 +271,7 @@ fn refusal(why: &Refusal) -> Response {
             "busy",
             "the lock is being changed; retry",
         ),
-        Refusal::NotWritable => (
-            StatusCode::CONFLICT,
-            "lock_not_writable",
-            "the gateway cannot write this lock; add the entry by hand",
-        ),
+        Refusal::NotWritable(line) => return not_writable(line.as_deref()),
         Refusal::TooLarge => (
             StatusCode::CONFLICT,
             "lock_too_large",
