@@ -62,12 +62,12 @@ impl Gw {
         let reply = Arc::new(reply);
         let conns: Arc<AtomicUsize> = Arc::default();
         let probed: Arc<AtomicUsize> = Arc::default();
-        let (counted, probes) = (conns.clone(), probed.clone());
+        let (accepted, probe_total) = (conns.clone(), probed.clone());
         std::thread::spawn(move || {
             while let Ok((mut socket, _)) = listener.accept() {
-                counted.fetch_add(1, Ordering::SeqCst);
+                accepted.fetch_add(1, Ordering::SeqCst);
                 let (log, reply) = (log.clone(), reply.clone());
-                let (counted, probes) = (counted.clone(), probes.clone());
+                let (tally, probe_tally) = (accepted.clone(), probe_total.clone());
                 // One thread per connection and a bounded read: a client that
                 // stops mid-request cannot stall the next one.
                 std::thread::spawn(move || {
@@ -76,8 +76,8 @@ impl Gw {
                         return;
                     };
                     if request.method == "PROBE" {
-                        counted.fetch_sub(1, Ordering::SeqCst);
-                        probes.fetch_add(1, Ordering::SeqCst);
+                        tally.fetch_sub(1, Ordering::SeqCst);
+                        probe_tally.fetch_add(1, Ordering::SeqCst);
                         return;
                     }
                     log.lock().expect("lock").push(request.clone());

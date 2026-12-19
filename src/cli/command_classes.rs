@@ -130,7 +130,19 @@ pub(crate) const FORMAT_RUN_PROVEN: &[&str] = &["cap discover"];
 /// The safety family: which leaves ask before they change something (`yes`), which can show the change without
 /// making it (`dry_run`), which do both, and which do neither. A leaf in a confirming list must have a `yes`
 /// argument and no other leaf may; a leaf in a previewing list must have a `dry_run` argument and no other leaf may.
-pub(crate) const CONFIRMS: &[&str] = &["backends preview", "skills remove"];
+pub(crate) const CONFIRMS: &[&str] = &[
+    "backends preview",
+    "backends revive",
+    "backends update",
+    "cap import",
+    "cap remote create",
+    "cap remote remove",
+    "cap remote update",
+    "config reload",
+    "discovery adopt",
+    "discovery list",
+    "skills remove",
+];
 
 /// Leaves with a `dry_run` argument and no question.
 pub(crate) const PREVIEWS: &[&str] = &[
@@ -154,27 +166,18 @@ pub(crate) const NEITHER: &[&str] = &[
     "audit show",
     "audit verify",
     "auth status",
-    "backends revive",
-    "backends update",
-    "cap import",
     "cap install",
     "cap list",
     "cap pin",
     "cap registry-list",
-    "cap remote create",
     "cap remote list",
-    "cap remote remove",
     "cap remote show",
-    "cap remote update",
     "cap remote validate",
     "cap search",
     "cap test",
     "cap validate",
-    "config reload",
     "config show",
     "dashboard-link",
-    "discovery adopt",
-    "discovery list",
     "doctor",
     "events dead-letters",
     "get",

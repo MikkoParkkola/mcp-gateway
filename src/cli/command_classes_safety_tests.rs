@@ -6,11 +6,25 @@
 use super::*;
 use clap::{Arg, ArgAction};
 
-/// The reviewed copies: `skills remove` and `backends preview` confirm; the config writers that also ask (`remove`,
+/// The reviewed copies: `skills remove` and the typed remote changes (`backends preview`, `revive` and `update`,
+/// `cap import`, `cap remote create`, `update` and `remove`, `config reload`, `discovery adopt` and `list`: each asks
+/// before it changes something on the saved login's gateway) confirm; the config writers that also ask (`remove`,
 /// `setup wizard`) confirm
 /// and preview; every other leaf with a dry-run flag previews (eight dry-run leaves in all); every other leaf is in
 /// NEITHER.
-const WANT_CONFIRMS: &[&str] = &["backends preview", "skills remove"];
+const WANT_CONFIRMS: &[&str] = &[
+    "backends preview",
+    "backends revive",
+    "backends update",
+    "cap import",
+    "cap remote create",
+    "cap remote remove",
+    "cap remote update",
+    "config reload",
+    "discovery adopt",
+    "discovery list",
+    "skills remove",
+];
 const WANT_PREVIEWS: &[&str] = &[
     "add",
     "cap discover",
