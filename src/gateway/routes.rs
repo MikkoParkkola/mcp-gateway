@@ -106,6 +106,9 @@ owned_routes! {
     UI_DECISIONS_COUNT = "/ui/api/decisions/count",
     /// Resolve one open decision (an access request: accept or deny).
     UI_DECISIONS_RESOLVE = "/ui/api/decisions/{id}/resolve",
+    /// The files a missing capability lock's item offers, with
+    /// their content, for an approver to choose from (unstable).
+    UI_DECISIONS_CANDIDATES = "/ui/api/decisions/{id}/candidates",
     /// The Policies screen's read model: the tool policy and the finding
     /// rules, with coverage, shadowing and editability.
     UI_POLICIES = "/ui/api/policies",
