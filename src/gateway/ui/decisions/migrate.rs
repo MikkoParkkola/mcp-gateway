@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::super::control_plane::mutations::admitted_actor;
 use super::super::guard::Guard;
 use super::resolve::resolve_error;
-use crate::capability::snapshot::{Snapshot, take};
+use crate::capability::snapshot::{Candidate, Snapshot, take};
 use crate::config_reload::Generation;
 use crate::control_plane::{ControlPlaneAction, ControlPlaneRbac};
 use crate::decisions::{FindingKind, Lookup, keyed_digest};
@@ -96,7 +96,7 @@ pub(super) async fn candidates_decision(
         if !live.lock_missing_now() {
             return None;
         }
-        let files: Vec<Value> = snapshot.files.iter().map(|file| file.to_json()).collect();
+        let files: Vec<Value> = snapshot.files.iter().map(Candidate::to_json).collect();
         serde_json::to_vec(&json!({
             "scope_digest": scope,
             "snapshot_digest": snapshot_digest(&key, &snapshot),
