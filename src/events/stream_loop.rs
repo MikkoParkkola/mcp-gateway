@@ -64,9 +64,11 @@ impl StreamReader {
     }
 
     /// One heartbeat, or the gap confirmation in its place. `held` is room
-    /// already reserved. Mid-page (`held` given) the place is the cursor the
-    /// last event frame carried; idle, it is sealed afresh, so its bytes
-    /// never tell a quiet interval from activity hidden from this reader.
+    /// already reserved. A heartbeat, idle or mid-page (`held` given), carries
+    /// the place last told to the reader, sealed afresh, so its bytes never
+    /// tell a quiet interval from activity hidden from this reader. An idle
+    /// one also reads, but only to learn whether occurrences are owed and
+    /// whether the reader's place was lost.
     /// Answers whether occurrences are owed, which an idle stream then drains.
     async fn beat(&mut self, held: Option<OwnedPermit<Item>>) -> Result<bool, Exit> {
         let mid_page = held.is_some();
