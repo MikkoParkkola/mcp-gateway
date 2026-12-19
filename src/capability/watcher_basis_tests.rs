@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The first stale check compares the lock the backend holds, the one its
 //! catalogue was built under, with the lock the armed baseline saw on disk. A
 //! lock edit between the two is adopted by one reload, not kept as the baseline.
