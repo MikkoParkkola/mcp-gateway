@@ -34,7 +34,7 @@ case "$args" in
     echo "at '/capabilitiesLock': got object, want string" >&2; exit 1 ;;
   *--set-file*capabilitiesLock=*)
     # The chart's rendering of the file named in the argument, one quoted line.
-    python3 -c 'import json,sys; print("kind: ConfigMap"); print("  capabilities.lock: " + json.dumps(open(sys.argv[1]).read()))' "${args##*capabilitiesLock=}"
+    python3 -c 'import json,sys; print("kind: ConfigMap"); print("data:"); print("  gateway.yaml: x"); print("  capabilities.lock: " + json.dumps(open(sys.argv[1]).read()))' "${args##*capabilitiesLock=}"
     exit 0 ;;
 esac
 pad() { head -c 300000 /dev/zero | tr '\0' '#'; echo; }

@@ -53,7 +53,7 @@ want = "  capabilities.lock: " + json.dumps(open(os.environ["LOCK_FILE"], encodi
 # Only the gateway ConfigMap counts: its document holds the gateway.yaml key,
 # and the lock line has to sit under its data.
 docs = sys.stdin.read().split("\n---")
-maps = [d.split("\n") for d in docs if "\nkind: ConfigMap\n" in d + "\n" and "\n  gateway.yaml:" in d]
+maps = [d.split("\n") for d in docs if "\nkind: ConfigMap\n" in "\n" + d + "\n" and "\n  gateway.yaml:" in d]
 if not maps:
     sys.exit("FAIL: the render has no gateway ConfigMap")
 lines = maps[0]
