@@ -197,6 +197,7 @@ async fn mid_page_heartbeat_does_not_pass_a_withheld_occurrence() {
     // The place it carries resumes right after e1: the withheld one is
     // passed again (and withheld again), e1 is not repeated, e3 comes once.
     drop(reader);
+    *f.gate.delay.lock() = Duration::ZERO;
     let mut again = resume(&f, &cursor(&beat)).await;
     assert_eq!(tag(&again.frame().await), "e3");
 }
