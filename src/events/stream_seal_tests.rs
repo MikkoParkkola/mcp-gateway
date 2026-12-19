@@ -75,12 +75,17 @@ async fn a_failed_seal_mid_stream_ends_the_stream_before_any_frame() {
     );
 }
 
-// A heartbeat that falls due while seals fail is not written either.
+// A heartbeat that falls due while seals fail is not written either. The
+// stream is held where its first drain found nothing and it is about to wait,
+// so the failure lands on the idle read, not on the opening drain.
 #[tokio::test(start_paused = true)]
 async fn a_failed_seal_while_idle_ends_the_stream_before_a_heartbeat() {
     let f = fixture();
+    let (reached, release) = f.hub.streams.before_idle.arm();
     let mut reader = Reader::of(f.open_as(caller("alice"), params()).await.expect("opened"));
+    crate::test_pause::within("the drain found nothing", reached.notified()).await;
     f.hub.tap_fail_seals(true);
+    release.notify_one();
     let next = reader.item().await;
     assert!(
         next.is_none(),

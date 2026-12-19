@@ -173,6 +173,19 @@ async fn blocked_frame_cursor_is_carried_forward() {
     drop(quiet);
     let mut back = resume(&g, &cursor(&beat)).await;
     assert_eq!(method(&back.frame().await), HEARTBEAT, "e1 stays withheld");
+    // The place the heartbeat carried is before the withheld occurrence: when
+    // the block is lifted before the reconnect, it is delivered, once.
+    let h = fixture();
+    let mut quiet = h.open().await;
+    h.gate.block("e1");
+    h.put("e1").await;
+    let beat = quiet.frame().await;
+    assert_eq!(method(&beat), HEARTBEAT);
+    drop(quiet);
+    h.gate.blocked.lock().clear();
+    let mut lifted = resume(&h, &cursor(&beat)).await;
+    assert_eq!(tag(&lifted.frame().await), "e1");
+    assert_eq!(method(&lifted.frame().await), HEARTBEAT, "and only once");
 }
 
 // 2.31: the next page is read only once the reader has room: a backlog is
