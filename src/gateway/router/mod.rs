@@ -863,18 +863,28 @@ async fn readyz(
                 }
             ),
         ),
-        _ if state
-            .meta_mcp
-            .get_capabilities()
-            .is_some_and(|c| !c.initial_scan_complete()) =>
-        {
-            (
-                axum::http::StatusCode::SERVICE_UNAVAILABLE,
-                "capabilities loading".to_string(),
-            )
-        }
-        _ => (axum::http::StatusCode::OK, "ok".to_string()),
+        _ => match capabilities_unready(&state) {
+            Some(reason) => (axum::http::StatusCode::SERVICE_UNAVAILABLE, reason),
+            None => (axum::http::StatusCode::OK, "ok".to_string()),
+        },
     }
+}
+
+/// Why the capability catalogue is not ready, if it is not: still loading, or
+/// the scan has failed five attempts and is being retried. Fixed texts: a
+/// probe is often reachable without credentials, so no error text is in them;
+/// the operator log has it.
+fn capabilities_unready(state: &AppState) -> Option<String> {
+    let capabilities = state.meta_mcp.get_capabilities()?;
+    if capabilities.initial_scan_complete() {
+        return None;
+    }
+    Some(
+        capabilities
+            .scan_failure_reason()
+            .unwrap_or("capabilities loading")
+            .to_string(),
+    )
 }
 
 /// The one `AuthState` builder: ingress ([`auth_middleware`], wired in
