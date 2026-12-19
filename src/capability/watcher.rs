@@ -179,6 +179,9 @@ struct FingerprintState {
     /// The baseline is missing or stale; the first readable fingerprint
     /// triggers a reload so the baseline comes from that reload's before.
     needs_reconcile: bool,
+    /// The one check of the armed baseline's lock against the lock the
+    /// backend holds has been made.
+    built_under_checked: bool,
 }
 
 /// One-time log lines of the reload loop, each emitted at most once.
@@ -479,6 +482,7 @@ impl CapabilityWatcher {
         Self::reap_in_flight(state, backend, stale_enabled).await;
         if stale_enabled {
             Self::poll_fingerprint_walk(state, backend, changes, debounce, reload_slow).await;
+            Self::check_built_under(state, backend, debounce);
         }
         // Report a reload running past `reload_slow`, once; the reload
         // itself is never cancelled.
