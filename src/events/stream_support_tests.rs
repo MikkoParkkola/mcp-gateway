@@ -80,6 +80,8 @@ pub(super) struct Gate {
     pub hang: AtomicBool,
     pub hidden_backends: Mutex<HashSet<String>>,
     pub blocked: Mutex<HashSet<String>>,
+    /// How long the judge takes to withhold a blocked frame (virtual time).
+    pub delay: Mutex<std::time::Duration>,
     /// Every frame that reached the judge, in order.
     pub judged: Mutex<Vec<Value>>,
 }
@@ -103,10 +105,17 @@ impl StreamGate for Gate {
     }
     async fn judge(&self, frame: Value, _hidden: Option<ReadAttribution>) -> Option<Judged> {
         self.judged.lock().push(frame.clone());
-        let blocked = self.blocked.lock();
-        let method = frame["method"].as_str().unwrap_or("result");
-        let tag = frame["params"]["data"]["tag"].as_str().unwrap_or_default();
-        if blocked.contains(method) || blocked.contains(tag) {
+        let withheld = {
+            let blocked = self.blocked.lock();
+            let method = frame["method"].as_str().unwrap_or("result");
+            let tag = frame["params"]["data"]["tag"].as_str().unwrap_or_default();
+            blocked.contains(method) || blocked.contains(tag)
+        };
+        if withheld {
+            let delay = *self.delay.lock();
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
             return None;
         }
         Some(Judged(Box::new(move || serde_json::to_string(&frame).ok())))
