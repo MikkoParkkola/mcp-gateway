@@ -21,7 +21,7 @@
 //! itself, and a caller cannot manufacture a session it did not take.
 
 use super::service::ConsentExpectation;
-use super::{AccountError, AccountKey, GrantRecord, PersonalAccountStore};
+use super::{AccountError, AccountKey, GrantRecord, PersonalAccountStore, ProviderFamily};
 use super::{Authority, StoreConfig};
 
 /// Outcome of a guarded commit. A fenced expectation is an ordinary refusal:
@@ -73,9 +73,21 @@ impl PersonalAccountStore {
             account,
             expected,
             record,
-            provenance,
+            Marks {
+                provenance,
+                family: None,
+            },
         )?)
     }
+}
+
+/// What a commit writes into the entry beside the grant itself.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Marks<'a> {
+    /// The 3.x migration's label; only migration supplies one.
+    pub(super) provenance: Option<&'a str>,
+    /// The committing descriptor's provider family; `None` keeps the entry's.
+    pub(super) family: Option<ProviderFamily>,
 }
 
 /// The compare-and-commit of `commit_grant_if_unchanged`, for a caller that
@@ -88,7 +100,7 @@ pub(super) fn commit_if_unchanged_locked(
     account: &AccountKey,
     expected: &ConsentExpectation,
     record: &GrantRecord,
-    provenance: Option<&str>,
+    marks: Marks<'_>,
 ) -> Result<GuardedCommit, AccountError> {
     let current = {
         let held = slot.as_ref().ok_or(AccountError::StorageUnavailable)?;
@@ -104,7 +116,14 @@ pub(super) fn commit_if_unchanged_locked(
         };
         return Ok(GuardedCommit::Fenced(cause));
     }
-    super::storage::commit::commit_grant(config, slot, account, record, provenance)?;
+    super::storage::commit::commit_grant(
+        config,
+        slot,
+        account,
+        record,
+        marks.provenance,
+        marks.family,
+    )?;
     Ok(GuardedCommit::Committed)
 }
 

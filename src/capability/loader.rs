@@ -14,6 +14,20 @@ use tracing::{debug, info, warn};
 /// Loader for capability definitions from directories
 pub struct CapabilityLoader;
 
+/// The error for a root with a directory under it that could not be opened or
+/// listed: the count, and the first such directory with its reason.
+fn unlisted_root_error(root: &Path, coverage: &super::reader::Coverage) -> Error {
+    let first = coverage
+        .first_unlisted_detail()
+        .map(|detail| format!("; {detail}"))
+        .unwrap_or_default();
+    Error::Config(format!(
+        "Failed to read directory {}: {} subdirectory listing(s) failed{first}",
+        root.display(),
+        coverage.unlisted
+    ))
+}
+
 /// One capability file the loader parsed, with the bytes that parse accepted.
 pub(crate) struct LoadedCapability {
     /// The configured directory as written, joined with the walk's relative path.
@@ -203,11 +217,7 @@ impl CapabilityLoader {
         // the root, as it did before the reader: what lies below it is
         // unknown, so the catalogue must not look complete.
         if walk.coverage.unlisted > 0 {
-            return Err(Error::Config(format!(
-                "Failed to read directory {}: {} subdirectory listing(s) failed",
-                path.display(),
-                walk.coverage.unlisted
-            )));
+            return Err(unlisted_root_error(path, &walk.coverage));
         }
 
         let mut files = Vec::new();

@@ -309,6 +309,61 @@ async fn admits_judges_without_recording() {
     );
 }
 
+// The backlog probe writes no rejection: a frame it finds would be withheld
+// is not handed to the audit (the recorded path is the one that audits).
+// An auditor with no permits counts every hand-over as saturated.
+#[cfg(feature = "firewall")]
+#[tokio::test]
+async fn admits_hands_nothing_to_the_audit() {
+    use crate::events::StreamGate as _;
+    use crate::security::firewall::tenant_guard::{CrossTenantReads, TenantGuardConfig};
+    use crate::security::firewall::{Firewall, FirewallConfig};
+    let (state, hub, _store) = serving().await;
+    let guard = Firewall::from_config(
+        FirewallConfig {
+            tenant_guard: TenantGuardConfig {
+                arg_keys: vec!["repo".to_owned()],
+                cross_tenant_reads: CrossTenantReads::Block,
+                ..TenantGuardConfig::default()
+            },
+            ..FirewallConfig::default()
+        },
+        None,
+    );
+    let audit = Arc::new(crate::gateway::outbound::RejectionAudit::new(None, 0));
+    let judge =
+        crate::gateway::outbound::StreamJudge::new(Some(Arc::new(guard)), Arc::clone(&audit), None);
+    judge.bind("k".to_owned());
+    let gate = super::Gate {
+        state,
+        hub,
+        credential: None,
+        subject: crate::gateway::streaming::ViewSubject::default(),
+        session_id: String::new(),
+        judge,
+    };
+    let first = gate
+        .judge(event_frame(&json!({ "repo": "t1" })), None)
+        .await;
+    assert!(first.is_some(), "control: the first tenant is admitted");
+    assert!(
+        !gate
+            .admits(event_frame(&json!({ "repo": "t2" })), None)
+            .await,
+        "control: the probe finds a second tenant withheld"
+    );
+    assert_eq!(
+        audit.saturated(),
+        0,
+        "the probe handed its rejection to the audit"
+    );
+    let second = gate
+        .judge(event_frame(&json!({ "repo": "t2" })), None)
+        .await;
+    assert!(second.is_none(), "control: the recorded path withholds it");
+    assert_eq!(audit.saturated(), 1, "control: the recorded path audits it");
+}
+
 // 3.21: event streams and listen streams have separate pools.
 #[tokio::test]
 async fn listen_at_capacity_does_not_refuse_events_stream() {

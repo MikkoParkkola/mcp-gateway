@@ -99,7 +99,9 @@ pub(super) enum Check {
     Close(Reason),
 }
 
-/// One reader's state. The task that owns it holds its slot.
+/// One reader's state. The task that owns it holds no slot of its own: the
+/// response body owns the stream's slot (a `Place`), and the
+/// task keeps a second handle to it only to give it back at its write deadline.
 pub(super) struct StreamReader {
     pub hub: Arc<EventsHub>,
     pub caller: Caller,
@@ -116,9 +118,15 @@ pub(super) struct StreamReader {
     pub seen: Seen,
     /// The backend whose grant the type's scope asks for, if any.
     pub backend: Option<String>,
-    /// Where the next read starts: after the last occurrence consumed. It
-    /// is also what a heartbeat reports, so it never passes one unwritten.
+    /// Where the next read starts: after the last occurrence consumed, even
+    /// one the judge withheld, so it can pass occurrences hidden from the
+    /// reader. Never what a heartbeat reports: that is `told`.
     pub position: String,
+    /// The place the reader was last told: the opening confirmation, an event
+    /// frame, a heartbeat or a gap confirmation, moved only once that frame
+    /// was written. A heartbeat carries it sealed afresh, so a heartbeat
+    /// never shows how far this stream's reads went past hidden occurrences.
+    pub told: String,
     /// A gap is owed to the reader: a confirmation at `position`, before the
     /// next occurrence or in place of the next heartbeat.
     pub gap: bool,
@@ -126,9 +134,25 @@ pub(super) struct StreamReader {
     /// No heartbeat is attempted before this: set when one could not be
     /// dated, so an unreadable clock is retried an interval later.
     pub retry: tokio::time::Instant,
+    /// The stream's place under the caps, which its response body holds. The
+    /// task gives it back only when it gives up on a reader at the write
+    /// deadline: a body nobody polls would otherwise keep it for ever.
+    pub reclaim: Option<super::stream::Place>,
+    /// The task, counted for `stream_tasks`. The count ends when the close is
+    /// queued, not when the task returns: after that the task only waits for
+    /// the body, and may still reclaim the place when the wait runs out.
+    pub count: Option<super::stream::TaskCount>,
 }
 
 impl StreamReader {
+    /// Give the stream's place back now: the reader took nothing through the
+    /// write deadline.
+    pub(super) fn reclaim_place(&self) {
+        if let Some(place) = &self.reclaim {
+            place.reclaim();
+        }
+    }
+
     /// When the next heartbeat is due.
     pub(super) fn beat_due(&self) -> tokio::time::Instant {
         self.limits.next_beat().max(self.retry)

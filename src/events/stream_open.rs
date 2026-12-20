@@ -173,8 +173,11 @@ impl EventsHub {
             stop,
             head,
             position: String::new(),
+            told: String::new(),
             gap: false,
             retry: now,
+            reclaim: None,
+            count: None,
         };
         self.revalidatable(&task.caller)?;
         match task.recheck().await {
@@ -184,18 +187,20 @@ impl EventsHub {
         }
         let principal = task.caller.principal.clone().unwrap_or_default();
         let per_principal = self.config.max_subscriptions_per_principal;
-        let slot = self.streams.admit(self, &principal, per_principal)?;
+        let (body, reclaim, counted) = self.streams.admit(self, &principal, per_principal)?;
+        task.reclaim = Some(reclaim);
+        task.count = Some(counted);
         let cursor = params.cursor.as_deref();
         let truncated = self.first_position(&mut task, cursor, open.params.as_ref());
         let truncated = truncated.await?;
+        // The opening confirmation tells the reader this place.
+        task.told.clone_from(&task.position);
         let first = self.first_frame(&task, truncated).await?;
-        tokio::spawn(async move {
-            let _slot = slot;
-            task.run().await;
-        });
+        tokio::spawn(task.run());
         Ok(Opened {
             first,
             items,
+            place: Some(body),
             #[cfg(test)]
             _body: self.streams.body(),
         })
@@ -238,6 +243,11 @@ impl EventsHub {
         };
         // `max = 0` renders nothing: it only places the reader.
         let mut page = reader.page(self, arguments, 0).await;
+        // A place that failed to seal would read back as "from the oldest
+        // retained occurrence": the stream is refused instead.
+        if !page.sealed() {
+            return Err(RpcError::internal());
+        }
         if restart {
             // An unreadable clock dates no page: the scan below would answer
             // "more" without moving, for ever. Poll refuses the same way.
@@ -263,6 +273,9 @@ impl EventsHub {
     ) -> Result<bool, RpcError> {
         loop {
             let page = reader.page(self, &task.arguments, 64).await;
+            if !page.sealed() {
+                return Err(RpcError::internal());
+            }
             for item in page.occurrences {
                 let Some(frame) = task.frames.event(&item.body, &item.cursor) else {
                     continue;

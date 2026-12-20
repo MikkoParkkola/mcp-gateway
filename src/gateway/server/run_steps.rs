@@ -93,122 +93,130 @@ impl Gateway {
                         .is_some_and(|descriptors| !descriptors.is_empty())
             });
 
-            let scan = async move {
-                // Completes the scan however it ends: a scan that panics or is
-                // dropped would otherwise leave readiness waiting and, with the
-                // watcher held until the scan completes, file edits unloaded.
-                let _ends = ScanEnds {
-                    backend: Arc::clone(&cap_backend_for_load),
-                    registry: Arc::clone(&registry_for_load),
-                };
-                if !accounts_configured {
-                    // Let the HTTP listener bind before large capability scans start.
-                    // Not under the operation lock: the pause is not a catalogue
-                    // operation, and a reload must not wait out the pause.
-                    CapabilityBackend::settle_before_initial_scan().await;
-                }
-                // Load, the post-rug-pull snapshot and the publish are one
-                // operation. The guard drops after the publish, before the logs.
-                let operation = cap_backend_for_load.lock_operation().await;
+            // One scan attempt. The startup owner runs it as a child task and,
+            // when it panics, runs it again after a backoff: only a publish
+            // completes the scan, so a failed attempt never leaves the gateway
+            // ready and empty, and the watcher stays held until it publishes.
+            let scan = move || {
+                let cap_backend_for_load = Arc::clone(&cap_backend_for_load);
+                let registry_for_load = Arc::clone(&registry_for_load);
+                let webhook_registry_for_load = Arc::clone(&webhook_registry_for_load);
+                let capability_dirs = capability_dirs.clone();
+                let capability_name = capability_name.clone();
+                async move {
+                    if !accounts_configured {
+                        // Let the HTTP listener bind before large capability scans start.
+                        // Not under the operation lock: the pause is not a catalogue
+                        // operation, and a reload must not wait out the pause.
+                        CapabilityBackend::settle_before_initial_scan().await;
+                    }
+                    // Load, the post-rug-pull snapshot and the publish are one
+                    // operation. The guard drops after the publish, before the logs.
+                    let operation = cap_backend_for_load.lock_operation().await;
 
-                let mut total_caps = 0;
-                // Every capability the account admission gate refused during the
-                // INITIAL scan. A missing or unreadable optional directory is
-                // NOT collected here — that stays benign, exactly as before.
-                let mut refused: Vec<String> = Vec::new();
-                // Each directory's outcome, logged once the operation lock is
-                // released: a blocked log write must not hold up a reload.
-                let mut dir_logs: Vec<(String, std::result::Result<usize, String>)> = Vec::new();
-                // Before any directory is read: this scan's unreadable set
-                // starts empty and is the one its catalogue carries.
-                cap_backend_for_load.begin_incremental_coverage();
-                for dir in &capability_dirs {
-                    match cap_backend_for_load
-                        .load_from_directory_reporting(dir)
-                        .await
-                    {
-                        Ok(report) => {
-                            total_caps += report.admitted;
-                            for path in &report.unreadable {
-                                cap_backend_for_load.note_unreadable(path);
+                    let mut total_caps = 0;
+                    // Every capability the account admission gate refused during the
+                    // INITIAL scan. A missing or unreadable optional directory is
+                    // NOT collected here — that stays benign, exactly as before.
+                    let mut refused: Vec<String> = Vec::new();
+                    // Each directory's outcome, logged once the operation lock is
+                    // released: a blocked log write must not hold up a reload.
+                    let mut dir_logs: Vec<(String, std::result::Result<usize, String>)> =
+                        Vec::new();
+                    // Before any directory is read: this scan's unreadable set
+                    // starts empty and is the one its catalogue carries.
+                    cap_backend_for_load.begin_incremental_coverage();
+                    for dir in &capability_dirs {
+                        match cap_backend_for_load
+                            .load_from_directory_reporting(dir)
+                            .await
+                        {
+                            Ok(report) => {
+                                total_caps += report.admitted;
+                                for path in &report.unreadable {
+                                    cap_backend_for_load.note_unreadable(path);
+                                }
+                                if report.partial {
+                                    cap_backend_for_load.mark_directory_partial(dir);
+                                }
+                                dir_logs.push((dir.clone(), Ok(report.admitted)));
+                                refused.extend(report.rejected);
                             }
-                            dir_logs.push((dir.clone(), Ok(report.admitted)));
-                            refused.extend(report.rejected);
+                            Err(e) => {
+                                cap_backend_for_load.mark_initial_scan_failed(); // not fatal
+                                cap_backend_for_load.note_unreadable(dir);
+                                dir_logs.push((dir.clone(), Err(e.to_string())));
+                            }
                         }
-                        Err(e) => {
-                            cap_backend_for_load.mark_initial_scan_failed(); // not fatal
-                            cap_backend_for_load.note_unreadable(dir);
-                            dir_logs.push((dir.clone(), Err(e.to_string())));
+                        #[cfg(test)]
+                        assert!(
+                            !cap_backend_for_load
+                                .scan_panics_after_first_dir
+                                .swap(false, std::sync::atomic::Ordering::AcqRel),
+                            "test: the startup scan panics after its first directory"
+                        );
+                    }
+
+                    // A file whose pin stopped matching while the gateway was down
+                    // was skipped by the load without a record: record it now, as
+                    // the file watcher records one that changes while it runs.
+                    // Before readiness and before webhook routes are registered, so
+                    // nothing it unloads keeps a route.
+                    cap_backend_for_load.detect_rug_pulls().await;
+
+                    // Before the publish, which can make the scan ready: a client
+                    // that sees readiness finds every capability's webhook route.
+                    // Served definitions only: a file another of the same name
+                    // shadows is never invoked, so it gets no route.
+                    if webhooks_enabled {
+                        for cap in cap_backend_for_load.list_capabilities() {
+                            if !cap.webhooks.is_empty() {
+                                webhook_registry_for_load.write().register_capability(&cap);
+                            }
                         }
                     }
-                    #[cfg(test)]
-                    assert!(
-                        !cap_backend_for_load
-                            .scan_panics_after_first_dir
-                            .load(std::sync::atomic::Ordering::Acquire),
-                        "test: the startup scan panics after its first directory"
-                    );
-                }
 
-                // A file whose pin stopped matching while the gateway was down
-                // was skipped by the load without a record: record it now, as
-                // the file watcher records one that changes while it runs.
-                // Before readiness and before webhook routes are registered, so
-                // nothing it unloads keeps a route.
-                cap_backend_for_load.detect_rug_pulls().await;
+                    // Under the catalogue write lock, after rug-pull removal: the
+                    // seq and the part name the catalogue the scan is serving.
+                    // The publish runs after that lock drops. The registry is left
+                    // first, so an attach that completes a parked scan announces it.
+                    let (seq, part) = cap_backend_for_load.take_served_revision();
+                    cap_backend_for_load.announce_scan_through(Arc::clone(&registry_for_load));
+                    let transitioned = cap_backend_for_load.publish_initial_scan(seq, part);
 
-                // Before the publish, which can make the scan ready: a client
-                // that sees readiness finds every capability's webhook route.
-                // Served definitions only: a file another of the same name
-                // shadows is never invoked, so it gets no route.
-                if webhooks_enabled {
-                    for cap in cap_backend_for_load.list_capabilities() {
-                        if !cap.webhooks.is_empty() {
-                            webhook_registry_for_load.write().register_capability(&cap);
+                    // Readiness waits on this (MIK-7268), and clients served during the
+                    // scan hear of its catalogue; refusals are reported below.
+                    // Attached, the publish marked ready and only the announcement
+                    // is left. Unattached, the scan parked: it stays not ready
+                    // until attach delivers its part, and attach announces it.
+                    if transitioned {
+                        cap_backend_for_load.announce_scanned(&registry_for_load);
+                    }
+                    let shadowed = cap_backend_for_load.shadowed_names();
+                    drop(operation);
+                    cap_backend_for_load.warn_shadowed(&shadowed);
+                    for (dir, outcome) in &dir_logs {
+                        match outcome {
+                            Ok(count) => debug!(directory = %dir, count, "Loaded capabilities"),
+                            Err(error) => {
+                                debug!(directory = %dir, error = %error, "Failed to load capabilities");
+                            }
                         }
                     }
-                }
-
-                // Under the catalogue write lock, after rug-pull removal: the
-                // seq and the part name the catalogue the scan is serving.
-                // The publish runs after that lock drops. The registry is left
-                // first, so an attach that completes a parked scan announces it.
-                let (seq, part) = cap_backend_for_load.take_served_revision();
-                cap_backend_for_load.announce_scan_through(Arc::clone(&registry_for_load));
-                let transitioned = cap_backend_for_load.publish_initial_scan(seq, part);
-
-                // Readiness waits on this (MIK-7268), and clients served during the
-                // scan hear of its catalogue; refusals are reported below.
-                // Attached, the publish marked ready and only the announcement
-                // is left. Unattached, the scan parked: it stays not ready
-                // until attach delivers its part, and attach announces it.
-                if transitioned {
-                    cap_backend_for_load.announce_scanned(&registry_for_load);
-                }
-                let shadowed = cap_backend_for_load.shadowed_names();
-                drop(operation);
-                cap_backend_for_load.warn_shadowed(&shadowed);
-                for (dir, outcome) in &dir_logs {
-                    match outcome {
-                        Ok(count) => debug!(directory = %dir, count, "Loaded capabilities"),
-                        Err(error) => {
-                            debug!(directory = %dir, error = %error, "Failed to load capabilities");
-                        }
+                    if total_caps > 0 {
+                        info!(capabilities = total_caps, name = %capability_name, "Capability backend ready");
                     }
-                }
-                if total_caps > 0 {
-                    info!(capabilities = total_caps, name = %capability_name, "Capability backend ready");
-                }
 
-                if refused.is_empty() {
-                    Ok(())
-                } else {
-                    Err(crate::Error::Config(format!(
-                        "{} capabilit{} rejected by the account admission gate: {}",
-                        refused.len(),
-                        if refused.len() == 1 { "y" } else { "ies" },
-                        refused.join("; ")
-                    )))
+                    if refused.is_empty() {
+                        Ok(())
+                    } else {
+                        Err(crate::Error::Config(format!(
+                            "{} capabilit{} rejected by the account admission gate: {}",
+                            refused.len(),
+                            if refused.len() == 1 { "y" } else { "ies" },
+                            refused.join("; ")
+                        )))
+                    }
                 }
             };
 
@@ -216,12 +224,20 @@ impl Gateway {
                 // Completed before serving, and its refusals are FATAL: an
                 // invalid `auth.account` binding present at boot fails startup
                 // rather than being logged behind a listener that is already
-                // answering. A missing optional directory is still benign.
-                scan.await?;
+                // answering. A missing optional directory is still benign. One
+                // attempt, inline: a panic here fails startup as it always did.
+                scan().await?;
                 info!("Capability scan completed before serving (accounts.descriptors configured)");
             } else {
+                let (owned, registry, shutdown) = (
+                    Arc::clone(&cap_backend),
+                    Arc::clone(&self.backends),
+                    shutdown_tx.subscribe(),
+                );
                 tokio::spawn(async move {
-                    if let Err(error) = scan.await {
+                    if let Err(error) =
+                        super::startup_owner::own_startup(&owned, &registry, shutdown, scan).await
+                    {
                         warn!(error = %error, "Capability scan reported refusals");
                     }
                 });
@@ -417,20 +433,6 @@ impl Gateway {
             .filter(|name| self.backends.get(name).is_some())
             .cloned()
             .collect()
-    }
-}
-
-/// Completes the startup capability scan when it ends without completing
-/// itself (a panic, or the scan dropped), marking it partial. A scan that
-/// published is left to its publish or, parked, to attach.
-struct ScanEnds {
-    backend: Arc<CapabilityBackend>,
-    registry: Arc<crate::backend::BackendRegistry>,
-}
-
-impl Drop for ScanEnds {
-    fn drop(&mut self) {
-        self.backend.end_failed(&self.registry);
     }
 }
 

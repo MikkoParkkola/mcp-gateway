@@ -3,7 +3,7 @@
 //! `revoke_capturing` (design §8.1; T-R2-4 and T-R3-3 at the store boundary).
 
 use super::commit::{account, empty_store};
-use super::{AccountLookup, GrantRecord, GrantVersion, grant};
+use super::{AccountLookup, GrantRecord, GrantVersion, ProviderFamily, grant};
 use crate::personal_accounts::provider::TokenTypeHint;
 use crate::personal_accounts::store_probe::{self, StoreOp};
 
@@ -37,7 +37,10 @@ fn revoke_capturing_connected_returns_refresh_then_access_and_tombstones() {
     let record = grant();
     store.commit_grant(&key, &record).unwrap();
     // WHEN
-    let material = store.revoke_capturing(&key).unwrap().expect("tokens held");
+    let material = store
+        .revoke_capturing(&key, ProviderFamily::Other)
+        .unwrap()
+        .expect("tokens held");
     // THEN
     assert_eq!(material.tokens_for_test(), both_tokens(&record));
     assert_eq!(
@@ -57,7 +60,10 @@ fn revoke_capturing_after_invalid_grant_fence_still_captures_both_tokens() {
         .fence_expected_version(&key, &version(&record))
         .unwrap();
     // WHEN
-    let material = store.revoke_capturing(&key).unwrap().expect("retained");
+    let material = store
+        .revoke_capturing(&key, ProviderFamily::Other)
+        .unwrap()
+        .expect("retained");
     // THEN: the refresh token is dead but the access token may not be
     assert_eq!(material.tokens_for_test(), both_tokens(&record));
     assert!(matches!(store.lookup(&key), Ok(AccountLookup::Revoked(_))));
@@ -74,7 +80,10 @@ fn revoke_capturing_after_descriptor_fence_still_captures_tokens() {
         .mark_reconnect_required(&key, &"1".repeat(64))
         .unwrap();
     // WHEN
-    let material = store.revoke_capturing(&key).unwrap().expect("retained");
+    let material = store
+        .revoke_capturing(&key, ProviderFamily::Other)
+        .unwrap()
+        .expect("retained");
     // THEN
     assert_eq!(material.tokens_for_test(), both_tokens(&record));
 }
@@ -85,10 +94,20 @@ fn revoke_capturing_revoked_and_absent_yield_nothing() {
     let (_root, _settings, store) = empty_store(16);
     let key = account("alice");
     store.commit_grant(&key, &grant()).unwrap();
-    store.revoke_capturing(&key).unwrap();
+    store.revoke_capturing(&key, ProviderFamily::Other).unwrap();
     // WHEN / THEN
-    assert!(store.revoke_capturing(&key).unwrap().is_none());
-    assert!(store.revoke_capturing(&account("bob")).unwrap().is_none());
+    assert!(
+        store
+            .revoke_capturing(&key, ProviderFamily::Other)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .revoke_capturing(&account("bob"), ProviderFamily::Other)
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(store.lookup(&account("bob")), Ok(AccountLookup::Absent));
 }
 
@@ -101,7 +120,10 @@ fn revoke_capturing_without_refresh_token_sends_access_only() {
     record.refresh_token = None;
     store.commit_grant(&key, &record).unwrap();
     // WHEN
-    let material = store.revoke_capturing(&key).unwrap().expect("access held");
+    let material = store
+        .revoke_capturing(&key, ProviderFamily::Other)
+        .unwrap()
+        .expect("access held");
     // THEN
     assert_eq!(
         material.tokens_for_test(),
@@ -129,7 +151,7 @@ fn revoke_capturing_reconnect_required_with_corrupt_record_tombstones_with_nothi
         }
     }
     // WHEN
-    let material = store.revoke_capturing(&key).unwrap();
+    let material = store.revoke_capturing(&key, ProviderFamily::Other).unwrap();
     // THEN: still tombstoned, reported as nothing to send
     assert!(material.is_none());
     assert!(matches!(store.lookup(&key), Ok(AccountLookup::Revoked(_))));
@@ -143,7 +165,7 @@ fn revoke_capturing_reads_and_tombstones_under_one_authority_acquisition() {
     store.commit_grant(&key, &grant()).unwrap();
     let recording = store_probe::watch(&settings.store_dir);
     // WHEN
-    let material = store.revoke_capturing(&key).unwrap();
+    let material = store.revoke_capturing(&key, ProviderFamily::Other).unwrap();
     // THEN: exactly one acquisition, and it produced material
     let acquisitions = recording
         .ops()

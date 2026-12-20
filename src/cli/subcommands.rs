@@ -33,11 +33,11 @@ pub(crate) enum CapCommand {
         /// Path to the capability YAML file to validate
         #[arg(required = true)]
         file: PathBuf,
-        /// Print one JSON document on stdout
-        ///
-        /// Warnings also stay on stderr.
-        #[arg(long)]
-        json: bool,
+        // `--json` and the hidden `--local` are in `ValidateOutput`, at the end
+        // of this file: the surface inventory cites declarations by line, so
+        // this variant keeps its length.
+        #[command(flatten)]
+        output: ValidateOutput,
     },
 
     /// Pin a capability YAML with its SHA-256 hash
@@ -65,9 +65,9 @@ pub(crate) enum CapCommand {
         /// Root directory to scan for capability YAML files
         #[arg(default_value = "capabilities")]
         directory: PathBuf,
-        /// Print one JSON document on stdout
-        #[arg(long)]
-        json: bool,
+        // `--json` and the hidden `--local`: see `ListOutput`.
+        #[command(flatten)]
+        output: ListOutput,
     },
 
     /// Convert an API spec into capability definitions
@@ -113,6 +113,10 @@ pub(crate) enum CapCommand {
         /// Gateway only: import only these tools, comma-separated
         #[arg(long, value_delimiter = ',', value_name = "TOOL")]
         select: Option<Vec<String>>,
+
+        /// Gateway only: send to the saved login's gateway without asking
+        #[arg(long)]
+        yes: bool,
 
         /// Where to send the request.
         #[command(flatten)]
@@ -487,6 +491,30 @@ pub enum KubernetesCommand {
         #[arg(short, long, default_value = "table", value_enum)]
         format: OutputFormat,
     },
+}
+
+/// What `cap validate` takes besides its file.
+#[derive(clap::Args, Debug)]
+pub(crate) struct ValidateOutput {
+    /// Print one JSON document on stdout
+    ///
+    /// Warnings also stay on stderr.
+    #[arg(long)]
+    pub(crate) json: bool,
+    /// Read local files even when `MCP_GATEWAY_URL` is set.
+    #[arg(long, hide = true)]
+    pub(crate) local: bool,
+}
+
+/// What `cap list` takes besides its directory.
+#[derive(clap::Args, Debug)]
+pub(crate) struct ListOutput {
+    /// Print one JSON document on stdout
+    #[arg(long)]
+    pub(crate) json: bool,
+    /// Read local files even when `MCP_GATEWAY_URL` is set.
+    #[arg(long, hide = true)]
+    pub(crate) local: bool,
 }
 
 #[cfg(tp1)]

@@ -131,3 +131,33 @@ fn a_failed_signing_key_is_a_named_config_error() {
         other => panic!("a failed signing key must be a Config error: {other:?}"),
     }
 }
+
+/// A stdio startup whose root hits a walk bound leaves the catalogue partial,
+/// as a reload of the same root does: a capability file 18 directories deep is
+/// past the reader's depth bound (16) though every directory is readable.
+/// Mutant: the loader's partial flag dropped at startup: the catalogue reads
+/// complete.
+#[tokio::test(flavor = "current_thread")]
+async fn a_stdio_startup_that_hits_a_bound_leaves_the_catalogue_partial() {
+    let root = tempfile::tempdir().expect("VOID: a temp dir");
+    let mut deepest = root.path().to_path_buf();
+    for level in 0..18 {
+        deepest.push(format!("d{level}"));
+    }
+    std::fs::create_dir_all(&deepest).expect("VOID: nested directories");
+    std::fs::write(deepest.join("x.yaml"), "name: x\n").expect("VOID: the capability");
+    let mut config = Config::default();
+    config.capabilities.enabled = true;
+    config.capabilities.directories = vec![root.path().display().to_string()];
+
+    let (outcome, meta) = startup(config).await;
+
+    outcome.expect("stdio startup over a bounded root succeeds");
+    let backend = meta
+        .get_capabilities()
+        .expect("VOID: the capability backend is installed");
+    assert!(
+        !backend.initial_scan_loaded_every_directory(),
+        "a root cut short by the depth bound must mark the catalogue partial"
+    );
+}

@@ -30,6 +30,15 @@ impl CapabilityBackend {
         }
     }
 
+    /// Record that the startup load of `dir` stopped at a bound
+    /// (`DirectoryLoad::partial`): the directory is noted unreadable and the
+    /// catalogue is marked partial, as a reload of the same directory does.
+    /// The loader has already logged the bound it stopped at.
+    pub(crate) fn mark_directory_partial(&self, dir: &str) {
+        self.note_unreadable(dir);
+        self.set_catalogue_partial(true);
+    }
+
     /// Load capabilities from a directory
     ///
     /// # Errors
@@ -67,6 +76,7 @@ impl CapabilityBackend {
                 .iter()
                 .map(|failure| failure.path.clone())
                 .collect(),
+            partial: loaded.partial,
         };
 
         // Register directory for future hot-reloads.

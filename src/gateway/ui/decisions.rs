@@ -36,6 +36,8 @@ use crate::gateway::router::AppState;
 use crate::gateway::routes;
 use crate::identity_grants::IdentityGrantAuditEvent;
 
+mod accept;
+mod migrate;
 mod resolve;
 
 use resolve::resolve_decision;
@@ -52,6 +54,10 @@ pub(super) fn decisions_router() -> Router<Arc<AppState>> {
         .route(routes::UI_DECISIONS, get(list_decisions))
         .route(routes::UI_DECISIONS_COUNT, get(count_decisions))
         .route(routes::UI_DECISIONS_RESOLVE, post(resolve_decision))
+        .route(
+            routes::UI_DECISIONS_CANDIDATES,
+            get(migrate::candidates_decision),
+        )
 }
 
 async fn list_decisions(State(state): State<Arc<AppState>>, guard: Guard) -> Response {
@@ -410,7 +416,11 @@ fn tick(
     let backend = meta.capabilities.read().clone();
     let changes = backend.map(|backend| {
         let name = backend.name.clone();
-        (name, capability_changes(&backend))
+        (
+            name,
+            capability_changes(&backend),
+            backend.held_lock_files(),
+        )
     });
     let edge = read_edge
         .then(|| {
@@ -424,8 +434,9 @@ fn tick(
         match changes {
             // A recorded file that could not be read or parsed is its own
             // item: never a list missing it, and never a list taken down.
-            Some((backend, (changes, unjudged))) => {
+            Some((backend, (changes, unjudged), held)) => {
                 set.set_capability_unreadable(&backend, unjudged);
+                set.set_capability_findings(&backend, held);
                 set.set_capability_changes(&backend, changes, now);
             }
             None => set.set_health(Source::Capability, Health::Absent),

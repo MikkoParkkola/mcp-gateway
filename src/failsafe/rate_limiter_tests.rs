@@ -269,11 +269,14 @@ fn a_retired_enabled_false_does_not_switch_a_set_rate_off() {
     assert_eq!(admitted_at_one_instant(&l, 5_000), 3);
 }
 
-/// A set rate with no burst bursts for one second of it.
+/// A set rate with an omitted burst, or an explicit `burst_size: 0`, bursts for
+/// one second of it. A preservation row: both spellings already shared a path.
 #[test]
 fn a_rate_with_no_burst_bursts_for_one_second_of_it() {
-    let l = limiter_from(serde_json::json!({ "requests_per_second": 4 }));
-    assert_eq!(admitted_at_one_instant(&l, 5_000), 4);
+    let omitted = limiter_from(serde_json::json!({ "requests_per_second": 4 }));
+    assert_eq!(admitted_at_one_instant(&omitted, 5_000), 4);
+    let zero = limiter_from(serde_json::json!({ "requests_per_second": 4, "burst_size": 0 }));
+    assert_eq!(admitted_at_one_instant(&zero, 5_000), 4);
 }
 
 /// The public `try_acquire` keeps its answers.

@@ -27,6 +27,23 @@ fn tight() -> Bounds {
     }
 }
 
+/// The seam changes nothing by itself: a fault naming no directory in the root
+/// walks as the plain walk does.
+#[cfg(unix)]
+#[test]
+fn a_fault_naming_nothing_walks_as_the_plain_walk() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "sub/x.yaml");
+    write(dir.path(), "top.yaml");
+    let fault = super::sys::Fault::OpenDir("absent".into());
+
+    let faulted = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
+    let plain = walk(dir.path(), &tight()).unwrap();
+
+    assert_eq!(faulted.files.len(), plain.files.len());
+    assert_eq!(faulted.coverage.unlisted, plain.coverage.unlisted);
+}
+
 /// MIK-11350.READ.3 (T35): the depth bound stops a branch and the rest loads.
 #[test]
 fn the_depth_bound_stops_a_branch() {
@@ -306,4 +323,363 @@ fn a_relative_link_climbing_out_is_not_read() {
 
     assert!(walked.files.is_empty());
     assert_eq!(walked.unread[0].why, super::Why::OutsideRoot);
+}
+
+/// The first unlisted directory is kept, a later one does not replace it, and
+/// a name that is not valid UTF-8 is written escaped, never lossily.
+#[cfg(unix)]
+#[test]
+fn the_first_unlisted_directory_is_kept_and_a_non_utf8_name_is_escaped() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut coverage = super::Coverage::default();
+    let odd = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"d\xFF"));
+    let denied = super::Why::Failed(std::io::ErrorKind::PermissionDenied);
+
+    coverage.unlist(odd, "open", denied);
+    coverage.unlist("second".into(), "list", denied);
+
+    assert_eq!(coverage.unlisted, 2);
+    assert_eq!(
+        coverage.first_unlisted_detail().as_deref(),
+        Some(r#"first in walk order: "d\xff": open: Failed(PermissionDenied)"#)
+    );
+}
+
+/// The same on Windows: an unpaired surrogate is written escaped.
+#[cfg(windows)]
+#[test]
+fn a_name_with_an_unpaired_surrogate_is_escaped_in_the_detail() {
+    let mut coverage = super::Coverage::default();
+
+    coverage.unlist(
+        std::path::PathBuf::from(unpaired("d")),
+        "name",
+        super::Why::Failed(std::io::ErrorKind::InvalidData),
+    );
+
+    assert_eq!(
+        coverage.first_unlisted_detail().as_deref(),
+        Some(r#"first in walk order: "d\xed\xa0\x80": name: Failed(InvalidData)"#)
+    );
+}
+
+/// A directory whose metadata lookup fails is a known directory (the listing
+/// gave its type) that was not read: it is unlisted, not skipped silently.
+#[cfg(unix)]
+#[test]
+fn a_directory_whose_metadata_lookup_fails_is_unlisted() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "sub/x.yaml");
+    let fault = super::sys::Fault::Stat(vec!["sub".into()]);
+
+    let walked = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 1);
+    assert!(!walked.coverage.complete());
+}
+
+/// Preservation: a failed lookup for an entry that is not a directory says
+/// nothing about one, so it is not unlisted.
+#[cfg(unix)]
+#[test]
+fn a_file_whose_metadata_lookup_fails_is_not_unlisted() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "top.yaml");
+    std::fs::write(dir.path().join("note.txt"), "x").unwrap();
+    let fault = super::sys::Fault::Stat(vec!["note.txt".into()]);
+
+    let walked = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0);
+    assert!(walked.coverage.complete());
+}
+
+/// A directory the walk would never have entered is not unlisted: a link alias
+/// whose target directory cannot be opened, met past the depth limit, is a
+/// bound hit like any directory there.
+#[cfg(unix)]
+#[test]
+fn a_link_alias_past_the_depth_limit_is_a_bound_not_a_failure() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), ".store/x.yaml");
+    std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+    std::os::unix::fs::symlink("../../.store", dir.path().join("a/b/alias")).unwrap();
+    let fault = super::sys::Fault::OpenDir(".store".into());
+
+    let walked = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0, "past the bound, never entered");
+    assert_eq!(walked.coverage.bounds, [Bound::Depth]);
+}
+
+/// A directory the walk would never have entered is not unlisted, whatever
+/// bound keeps it out: with the directory-open budget spent, a directory whose
+/// metadata lookup fails is a bound hit, and the rest of the root still loads.
+#[cfg(unix)]
+#[test]
+fn a_metadata_failed_directory_past_the_directory_budget_is_a_bound() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "a/x.yaml");
+    std::fs::create_dir(dir.path().join("b")).unwrap();
+    let bounds = Bounds {
+        dirs: 1,
+        files: 100,
+        ..tight()
+    };
+    let fault = super::sys::Fault::Stat(vec!["b".into()]);
+
+    let walked = super::walk_with_fault(dir.path(), &bounds, fault).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0, "never to be entered");
+    assert_eq!(walked.coverage.bounds, [Bound::Dirs]);
+    assert_eq!(walked.files.len(), 1, "a/x.yaml still loads");
+}
+
+/// A directory the walk would enter takes its slot even when its metadata
+/// lookup fails, so with one slot the first failing directory is unlisted and
+/// the second is a bound hit, exactly as for two readable directories.
+#[cfg(unix)]
+#[test]
+fn two_metadata_failed_directories_share_one_slot() {
+    let dir = TempDir::new().unwrap();
+    std::fs::create_dir(dir.path().join("a")).unwrap();
+    std::fs::create_dir(dir.path().join("b")).unwrap();
+    let bounds = Bounds {
+        dirs: 1,
+        files: 100,
+        ..tight()
+    };
+    let fault = super::sys::Fault::Stat(vec!["a".into(), "b".into()]);
+
+    let walked = super::walk_with_fault(dir.path(), &bounds, fault).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 1, "only the first took a slot");
+    assert_eq!(walked.coverage.bounds, [Bound::Dirs]);
+}
+
+/// A normal directory and a faulted one at the same position give the same
+/// bounds: the walk's own bound decision does not depend on how the entry
+/// fails.
+#[cfg(unix)]
+#[test]
+fn a_faulted_directory_and_a_normal_one_meet_the_same_bounds() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "a/x.yaml");
+    std::fs::create_dir(dir.path().join("b")).unwrap();
+    let bounds = Bounds {
+        dirs: 1,
+        files: 100,
+        ..tight()
+    };
+    let fault = super::sys::Fault::Stat(vec!["b".into()]);
+
+    let normal = walk(dir.path(), &bounds).unwrap();
+    let faulted = super::walk_with_fault(dir.path(), &bounds, fault).unwrap();
+
+    assert_eq!(normal.coverage.bounds, [Bound::Dirs]);
+    assert_eq!(faulted.coverage.bounds, normal.coverage.bounds);
+    assert_eq!(faulted.coverage.unlisted, 0);
+    assert_eq!(faulted.unread.len(), normal.unread.len());
+}
+
+/// A link alias the walk would never have entered (past the depth limit) does
+/// not take a directory-open slot: the in-depth subtree read after it still
+/// loads. The alias resolves from the root, so its path components cost slots;
+/// its terminal directory does not.
+#[cfg(unix)]
+#[test]
+fn a_depth_excluded_alias_does_not_take_a_directory_slot() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), ".store/y.yaml");
+    write(dir.path(), "z/x.yaml");
+    std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+    std::os::unix::fs::symlink("../../.store", dir.path().join("a/b/alias")).unwrap();
+    let bounds = Bounds {
+        dirs: 5,
+        files: 100,
+        ..tight()
+    };
+
+    let walked = walk(dir.path(), &bounds).unwrap();
+
+    assert_eq!(walked.coverage.bounds, [Bound::Depth]);
+    assert!(
+        walked
+            .files
+            .iter()
+            .any(|file| file.path.ends_with("z/x.yaml")),
+        "the later in-depth subtree loads"
+    );
+}
+
+/// The first failure names its operation as well as its error kind.
+#[cfg(unix)]
+#[test]
+fn an_identity_failure_names_the_operation() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "sub/x.yaml");
+    let fault = super::sys::Fault::Identity("sub".into());
+
+    let walked = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
+
+    let detail = walked.coverage.first_unlisted_detail().unwrap();
+    assert!(detail.contains("identity check"), "{detail}");
+}
+
+/// A link alias to an in-root directory that cannot be opened leaves what is
+/// below it unknown: it is unlisted, and the root is not complete. Branch:
+/// the terminal directory of a resolved link, failing at the open.
+#[cfg(unix)]
+#[test]
+fn a_link_alias_to_a_directory_that_cannot_be_opened_is_unlisted() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), ".store/x.yaml");
+    std::os::unix::fs::symlink(".store", dir.path().join("alias")).unwrap();
+    let fault = super::sys::Fault::OpenDir(".store".into());
+
+    let walked = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 1);
+    assert!(!walked.coverage.complete());
+}
+
+/// A directory handle whose identity check fails cannot be told from a cycle
+/// or checked for one, and what is below it is unread: it is unlisted. Branch:
+/// the identity check at entering a directory.
+#[cfg(unix)]
+#[test]
+fn a_directory_whose_identity_check_fails_is_unlisted() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "sub/x.yaml");
+    let fault = super::sys::Fault::Identity("sub".into());
+
+    let walked = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 1);
+    assert!(walked.files.is_empty());
+}
+
+/// Preservation: a link that goes nowhere is not known to be a directory, so
+/// it is not unlisted.
+#[cfg(unix)]
+#[test]
+fn a_dangling_link_is_not_unlisted() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "top.yaml");
+    std::os::unix::fs::symlink("nowhere", dir.path().join("gone")).unwrap();
+
+    let walked = walk(dir.path(), &tight()).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0);
+    assert_eq!(walked.files.len(), 1);
+}
+
+/// Preservation: a failure on an intermediate component of a link's target is
+/// reported as that link unread, as before; it is not counted unlisted.
+#[cfg(unix)]
+#[test]
+fn a_failure_on_an_intermediate_component_stays_an_unread_link() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), ".store/inner/x.yaml");
+    std::os::unix::fs::symlink(".store/inner", dir.path().join("deep")).unwrap();
+    let fault = super::sys::Fault::OpenDir(".store".into());
+
+    let walked = super::walk_with_fault(dir.path(), &tight(), fault).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0);
+    assert!(
+        walked
+            .unread
+            .iter()
+            .any(|unread| unread.path.ends_with("deep"))
+    );
+}
+
+/// A name that is not valid UTF-16 is read in as a lone surrogate.
+#[cfg(windows)]
+fn unpaired(prefix: &str) -> std::ffi::OsString {
+    use std::os::windows::ffi::OsStringExt as _;
+    let mut units: Vec<u16> = prefix.encode_utf16().collect();
+    units.push(0xD800);
+    std::ffi::OsString::from_wide(&units)
+}
+
+/// A directory whose name is not valid UTF-16 is never traversed, so what is
+/// below it is unknown: it is unlisted.
+#[cfg(windows)]
+#[test]
+fn a_directory_named_with_an_unpaired_surrogate_is_unlisted() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "top.yaml");
+    std::fs::create_dir(dir.path().join(unpaired("d"))).unwrap();
+
+    let walked = walk(dir.path(), &tight()).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 1);
+}
+
+/// Preservation: an ordinary file with such a name is reported unread and does
+/// not fail the root.
+#[cfg(windows)]
+#[test]
+fn a_file_named_with_an_unpaired_surrogate_does_not_fail_the_root() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "top.yaml");
+    std::fs::write(dir.path().join(unpaired("f")), "x").unwrap();
+
+    let walked = walk(dir.path(), &tight()).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0);
+    assert_eq!(walked.files.len(), 1);
+}
+
+/// A directory the walk would never have entered is not unlisted: one named
+/// with an unpaired surrogate past the depth limit is a bound hit.
+#[cfg(windows)]
+#[test]
+fn a_directory_named_with_an_unpaired_surrogate_past_the_depth_limit_is_a_bound() {
+    let dir = TempDir::new().unwrap();
+    std::fs::create_dir_all(dir.path().join("a").join("b")).unwrap();
+    std::fs::create_dir(dir.path().join("a").join("b").join(unpaired("d"))).unwrap();
+
+    let walked = walk(dir.path(), &tight()).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0);
+    assert_eq!(walked.coverage.bounds, [Bound::Depth]);
+}
+
+/// With the directory-open budget spent, a directory named with an unpaired
+/// surrogate is a bound hit, not unlisted, and the rest of the root loads.
+#[cfg(windows)]
+#[test]
+fn a_directory_named_with_an_unpaired_surrogate_past_the_directory_budget_is_a_bound() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "a/x.yaml");
+    std::fs::create_dir(dir.path().join(unpaired("b"))).unwrap();
+    let bounds = Bounds {
+        dirs: 1,
+        files: 100,
+        ..tight()
+    };
+
+    let walked = walk(dir.path(), &bounds).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0);
+    assert_eq!(walked.coverage.bounds, [Bound::Dirs]);
+    assert_eq!(walked.files.len(), 1);
+}
+
+/// A hidden directory is never walked, whatever its name: a dot-prefixed one
+/// with an unpaired surrogate is ignored, and the root stays complete.
+#[cfg(windows)]
+#[test]
+fn a_hidden_directory_named_with_an_unpaired_surrogate_is_ignored() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "top.yaml");
+    std::fs::create_dir(dir.path().join(unpaired("."))).unwrap();
+
+    let walked = walk(dir.path(), &tight()).unwrap();
+
+    assert_eq!(walked.coverage.unlisted, 0);
+    assert!(walked.coverage.complete());
 }

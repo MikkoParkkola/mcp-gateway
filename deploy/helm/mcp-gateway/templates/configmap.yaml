@@ -178,3 +178,9 @@ data:
     {{- end }}
     {{- end }}
     {{- toYaml $cfg | nindent 4 }}
+{{- /* The capability lock, beside the config it is read from; rendered only
+       when the operator supplies one. A quoted string, because a block scalar
+       takes its indentation from the first line and would change the ending. */}}
+{{- with .Values.capabilitiesLock }}
+  capabilities.lock: {{ . | toJson }}
+{{- end }}

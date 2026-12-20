@@ -1,0 +1,2 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/commands/cap.rs	run_cap_command	local_cap_refusal	1	not-delivered	cap list and cap validate with MCP_GATEWAY_URL set: a local usage error printed by the CLI before any read; no gateway answer is built or delivered

@@ -242,3 +242,60 @@ async fn an_unlistable_subdirectory_fails_the_root() {
 
     assert!(loaded.is_err(), "the root failed to load");
 }
+
+/// The root error names the first subdirectory that failed and why, not only
+/// how many; a later failure never replaces it.
+#[tokio::test]
+async fn the_root_error_names_the_first_failing_subdirectory() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if rustix::process::geteuid().is_root() {
+        // Root lists a mode-000 directory; the row needs a refused listing.
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "ok.yaml", "ok");
+    let first = dir.path().join("a_locked");
+    let second = dir.path().join("b_locked");
+    for locked in [&first, &second] {
+        std::fs::create_dir(locked).unwrap();
+        std::fs::set_permissions(locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    }
+
+    let loaded = CapabilityLoader::load_directory_with_paths(root(&dir)).await;
+    for locked in [&first, &second] {
+        std::fs::set_permissions(locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    let message = loaded.err().expect("the root failed to load").to_string();
+    assert!(message.contains("a_locked"), "{message}");
+    assert!(!message.contains("b_locked"), "{message}");
+}
+
+/// The root error carries the count, the first failing path and its reason
+/// together, from a synthetic coverage: no permission trick, so it also runs
+/// under a root-run CI job.
+#[test]
+fn the_root_error_carries_the_count_the_first_path_and_the_reason() {
+    use crate::capability::reader::{Coverage, Why};
+    let mut coverage = Coverage::default();
+    coverage.unlist(
+        "/caps/a".into(),
+        "open",
+        Why::Failed(std::io::ErrorKind::PermissionDenied),
+    );
+    coverage.unlist(
+        "/caps/b".into(),
+        "list",
+        Why::Failed(std::io::ErrorKind::NotFound),
+    );
+
+    let message = super::unlisted_root_error(Path::new("/caps"), &coverage).to_string();
+
+    assert!(
+        message.contains("2 subdirectory listing(s) failed"),
+        "{message}"
+    );
+    assert!(message.contains("/caps/a"), "{message}");
+    assert!(!message.contains("/caps/b"), "{message}");
+    assert!(message.contains("PermissionDenied"), "{message}");
+}

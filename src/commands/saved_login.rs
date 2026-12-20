@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use super::super::dashboard_link::TOKEN_ENV;
 use super::{CliError, CliExit, CredentialSource, token_remedy};
-use crate::cli::credential::{CredentialError, Saved, saved_secret};
+use crate::cli::credential::{CredentialError, Saved, read_profile, saved_secret};
 
 /// The one profile a command reads; a login writes the same name.
 pub(crate) const PROFILE: &str = "default";
@@ -123,6 +123,47 @@ pub(crate) fn credential_for(origin: &str) -> Result<Option<String>, CliError> {
             CliExit::LocalFailure,
             format!("The saved login could not be read: {}.", reason(&error)),
         ),
+    }
+}
+
+/// The gateway the saved login (profile `default`) is for, when no destination
+/// was named: `None` when there is no saved login (the config listener is then
+/// the destination, as before). A profile that is present but cannot be read,
+/// or does not name a gateway origin, is a refusal before any request: a
+/// broken login never falls back to another gateway. The key is not read here;
+/// the send reads it for exactly this origin ([`credential_for`]).
+///
+/// # Errors
+///
+/// The refusal to print; it never holds the key.
+pub(crate) fn login_destination() -> Result<Option<String>, CliError> {
+    let (root, _) = source();
+    let Some(root) = root else {
+        return Ok(None);
+    };
+    let refused = |message: String| {
+        CliError::new(
+            CliExit::LocalFailure,
+            message,
+            "Run `mcp-gateway login --gateway URL` again, or name a gateway with --gateway.",
+        )
+    };
+    match read_profile(&root, PROFILE) {
+        Ok(None) => Ok(None),
+        Ok(Some(profile)) => match url::Url::parse(&profile.origin)
+            .ok()
+            .map(|url| url.origin())
+            .filter(url::Origin::is_tuple)
+        {
+            Some(origin) => Ok(Some(origin.ascii_serialization())),
+            None => Err(refused(
+                "The saved login does not name a gateway origin.".to_owned(),
+            )),
+        },
+        Err(error) => Err(refused(format!(
+            "The saved login could not be read: {}.",
+            reason(&error)
+        ))),
     }
 }
 

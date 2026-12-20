@@ -132,7 +132,7 @@ async fn refused_stream(env: Option<&str>) -> (String, String) {
 async fn a_rejected_saved_key_on_the_stream_names_login() {
     let (base, shown) = refused_stream(None).await;
     let fix = format!(
-        "The saved key may be revoked or expired. Run `mcp-gateway login --gateway '{base}'`, then retry."
+        "The saved key may be revoked or expired. Run `mcp-gateway login --with-token --gateway '{base}' < key.txt` with a new key, then retry."
     );
     assert!(shown.lines().any(|line| line == fix), "{shown}");
     assert!(!shown.contains("MCP_GATEWAY_TOKEN"), "{shown}");

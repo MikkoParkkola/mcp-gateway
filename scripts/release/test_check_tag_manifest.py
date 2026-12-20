@@ -1547,7 +1547,7 @@ class WorkflowWiring(unittest.TestCase):
         self.assertEqual(len(margin), 1, "Clippy (pedantic): lint parts no longer runs scripts/ci/check-recursion-margin.sh")
         # The one condition allowed is Clippy's docs-only guard, the same alias every later step of the job carries:
         # it skips only when the job's own docs-only decision succeeded and said docs_only=true, which a change that
-        # deepens a future never does (scripts/ci/test_docs_only_gating.py inline_errors proves that per outcome).
+        # deepens a future never does (scripts/ci/test_gating_routes.py inline_errors proves that per outcome).
         guard = "        if: *not-docs-only\n"
         self.assertIn(guard, margin[0] + "\n", "the margin step lost Clippy's docs-only guard")
         self.assertNotRegex(margin[0].replace(guard.rstrip("\n"), "", 1), r"(?m)continue-on-error:|^\s+if:",
@@ -3577,7 +3577,7 @@ class VariantStage(unittest.TestCase):
         # without it execs a gateway with no config that starts and never exits.
         self.assertRegex(
             self.variant_stage(),
-            r'(?m)^CMD \["--config", "/config\.yaml"\]',
+            r'(?m)^CMD \["--config", "/etc/mcp-gateway/gateway\.yaml"\]',
             "the variant declares an ENTRYPOINT without the base stage's CMD, "
             "so its default invocation is not the image's",
         )
