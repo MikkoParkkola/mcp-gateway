@@ -111,7 +111,7 @@ impl CapabilityBackend {
         // The records first, then the lock: a scan that records against a
         // newer lock meanwhile is judged by a lock at least as new.
         let records = self.rug_pull_records();
-        let lock = self.lock_on_disk_now();
+        let lock = self.lock_in_force();
         for record in records {
             // A record made against the lock is judged by the lock again.
             if let Some(lock) = lock.as_deref()
