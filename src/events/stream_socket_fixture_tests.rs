@@ -16,6 +16,10 @@ use super::stream_test_support::{Fixture, NAME, caller, fixture_with, services};
 pub(super) const FLOOR_MS: u64 = 100;
 /// The write deadline that floor gives: three heartbeat intervals.
 pub(super) const WRITE_DEADLINE_MS: u64 = 3 * FLOOR_MS;
+/// The wire bytes of an occurrence put with the tag `after`, which only the
+/// frame carrying that occurrence holds: a heartbeat or a padding occurrence
+/// does not, so a control stream is seen to receive that one occurrence.
+pub(super) const AFTER: &str = r#""tag":"after""#;
 
 pub(super) struct Served {
     pub f: Arc<Fixture>,
@@ -83,4 +87,43 @@ pub(super) async fn until(what: &str, mut ready: impl FnMut() -> bool) {
         // settle: a real-time poll of state another task changes
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
+}
+
+/// Feed 64 KiB occurrences until the stalled stream's task exits at its write
+/// deadline, leaving `live` stream tasks. An occurrence goes in only while no
+/// frame reservation is pending: one the reading control stream holds clears
+/// as it reads, so feeding resumes, and only the stalled stream's stays
+/// pending through its deadline. So the feeder cannot stop on the control
+/// stream's backpressure instead of the stalled one's.
+pub(super) async fn stall(served: &Served, live: usize) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut n = 0_u32;
+    while served.f.hub.stream_tasks() != live {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the stalled reader never exerted backpressure to its write deadline"
+        );
+        if served.f.hub.stream_reserves_pending() == 0 {
+            let pad = json!({ "pad": "x".repeat(64 * 1024) });
+            let event = super::stream_test_support::occurrence(&format!("pad{n}"), pad);
+            served.f.put_event(event).await;
+            n += 1;
+        }
+        // settle: lets the stream tasks write what the socket or window allows
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+}
+
+/// The stalled stream ended in one forced abort whose reservation stayed
+/// pending through the write deadline: the deadline ended it, not an early
+/// close or reset.
+pub(super) fn assert_one_abort_at_the_deadline(served: &Served) {
+    let pending = served.f.hub.stream_aborts_pending();
+    let [waited] = pending.as_slice() else {
+        panic!("one forced abort, got {pending:?}")
+    };
+    assert!(
+        *waited >= std::time::Duration::from_millis(WRITE_DEADLINE_MS),
+        "the reservation stayed pending through the deadline: {waited:?}"
+    );
 }
