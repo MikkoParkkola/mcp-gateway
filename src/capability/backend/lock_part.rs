@@ -202,14 +202,19 @@ impl CapabilityBackend {
     /// in force is the one it started from or produced. `None` is a discard,
     /// with nothing written; `Some` holds the observation to log if it changed.
     /// The check and the write share one lock-state guard. Edits landing after
-    /// the disk read are the named limit the next reload picks up.
+    /// the disk read are the named limit the next reload picks up. The refresh
+    /// guard is a parameter so a caller cannot commit without holding it.
     ///
     /// Lock order, for every code path: the refresh guard
     /// (`hold_lock_refresh`), then the catalogue lock, then the lock state,
     /// never the reverse. A reload holds the catalogue write lock when it
     /// calls this, so no code may hold a lock-state guard while it waits for
     /// the catalogue (copy what it needs first, as `lock_observed` does).
-    pub(crate) fn commit_lock(&self, snapshot: LockSnapshot) -> Option<Option<Observed>> {
+    pub(crate) fn commit_lock(
+        &self,
+        snapshot: LockSnapshot,
+        _refresh: &tokio::sync::MutexGuard<'_, ()>,
+    ) -> Option<Option<Observed>> {
         let (config, roots) = &snapshot.inputs;
         // The disk read stays outside the lock-state guard.
         if observe(config, roots) != snapshot.observed {

@@ -246,7 +246,7 @@ impl CapabilityBackend {
             // discards it, and then neither the lock state nor the findings
             // are written. With no config path there is no lock to look at.
             let lock_log = match lock_snapshot {
-                Some(snapshot) => match self.commit_lock(snapshot) {
+                Some(snapshot) => match self.commit_lock(snapshot, &refresh_guard) {
                     Some(logged) => logged,
                     None => break 'install None,
                 },
