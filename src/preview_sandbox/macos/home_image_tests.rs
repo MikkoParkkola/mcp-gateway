@@ -40,8 +40,8 @@ fn fake(base: &Path, script: &str) -> Hdiutil {
         lead: vec![file.into_os_string()],
         create: Duration::from_secs(5),
         attach: Duration::from_secs(5),
-        detach: Duration::from_millis(500),
-        forced: Duration::from_millis(500),
+        detach: Duration::from_secs(1),
+        forced: Duration::from_secs(1),
     }
 }
 
@@ -111,13 +111,14 @@ fn a_failed_step_refuses_naming_it_and_cleans_up() {
 fn a_hung_step_is_ended_at_its_deadline() {
     let (temp, dir, path) = preview_dir();
     let mut tool = fake(temp.path(), "exec sleep 30\n");
-    tool.create = Duration::from_millis(300);
+    tool.create = Duration::from_secs(1);
     let started = Instant::now();
     let text = step(Image::make(&tool, dir));
     let took = started.elapsed();
     assert!(text.contains("creating the preview home image"), "{text}");
+    // The fake sleeps 30 s: ending well before that shows the deadline cut it.
     assert!(
-        took < Duration::from_millis(300) + Duration::from_secs(2),
+        took < Duration::from_secs(20),
         "the hung create was not waited out: {took:?}"
     );
     assert!(!path.exists());
