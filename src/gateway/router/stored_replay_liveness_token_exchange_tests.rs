@@ -161,13 +161,17 @@ async fn t12r_a_failed_task_repeat_writes_the_live_calls_idp_records() {
     let alice = r6m_token_exchange::alice();
     let (router, sends, dirs) = r6m_token_exchange::gateway(&key, idp.endpoint(), &alice).await;
     let log = dirs.0.path().join("audit.jsonl");
-    let idp_records = || {
+    // The identity-propagation records written so far, as whole lines. An
+    // unreadable log is a failure of the row, never an empty one.
+    let idp_lines = || -> Vec<String> {
         std::fs::read_to_string(&log)
-            .unwrap_or_default()
+            .unwrap_or_else(|error| panic!("the audit log is unreadable: {error}"))
             .lines()
             .filter(|line| line.contains("\"action\":\"idp_"))
-            .count()
+            .map(str::to_owned)
+            .collect()
     };
+    let exchanges = idp.exchanges();
     let call = |key: &str, task: bool| {
         let mut params = json!({"name": "gateway_invoke",
             "arguments": {"server": r6m_token_exchange::TX, "tool": TOOL,
@@ -207,12 +211,13 @@ async fn t12r_a_failed_task_repeat_writes_the_live_calls_idp_records() {
     let now = crate::clock::unix_secs().expect("a test host clock reads after 1970");
     let _clock = crate::clock::test_clock::at_secs(now + 7200);
 
-    let before = idp_records();
+    let before = idp_lines();
     let live = r6m_token_exchange::send_as(&router, &alice, call("t12r-live", false)).await;
-    let live_records = idp_records() - before;
-    let before = idp_records();
+    let after_live = idp_lines();
+    let live_records = after_live.len() - before.len();
     let again = r6m_token_exchange::send_as(&router, &alice, call("t12r", true)).await;
-    let repeat_records = idp_records() - before;
+    let after_repeat = idp_lines();
+    let repeat_records = after_repeat.len() - after_live.len();
     eprintln!("T12r live ({live_records} idp records): {live}");
     eprintln!("T12r repeat ({repeat_records} idp records): {again}");
     assert!(
@@ -223,9 +228,18 @@ async fn t12r_a_failed_task_repeat_writes_the_live_calls_idp_records() {
         live_records >= 1,
         "premise: the live refusal writes an idp record"
     );
+    // Each call is expected to write the records of one failed resolution, so
+    // a mismatch prints both calls' own records, the IdP's exchange count (it
+    // is dead, so it should not have grown) and both answers.
     assert_eq!(
-        repeat_records, live_records,
-        "T12r: the repeat wrote a different number of idp records than the live call"
+        repeat_records,
+        live_records,
+        "T12r: the repeat wrote a different number of idp records than the live call\n\
+         live records: {:#?}\nrepeat records: {:#?}\n\
+         idp exchanges seen: {}\nlive answer: {live}\nrepeat answer: {again}",
+        &after_live[before.len()..],
+        &after_repeat[after_live.len()..],
+        exchanges.load(Ordering::SeqCst)
     );
 }
 
