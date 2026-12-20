@@ -337,9 +337,11 @@ impl PreviewDir {
             .unwrap_or(Mount::Unreadable)
     }
 
-    /// `disk` is mounted at this preview's own mount point right now (read
-    /// through the held directory): the one case where a forced detach is
-    /// allowed, since it can only tear down this preview's own volume.
+    /// `disk` is the disk mounted at this preview's own mount point when
+    /// read (through the held directory): the one case where a forced detach
+    /// is allowed. This checks the disk and the mount path at that moment,
+    /// not that the volume is backed by this preview's image file; that
+    /// binding is a separate prerequisite (ADR-027).
     pub(crate) fn mounted_here(&self, disk: &Path) -> bool {
         match self.mount() {
             Mount::Volume { disk: d, on, .. } => d == disk && on == self.mount_path(),

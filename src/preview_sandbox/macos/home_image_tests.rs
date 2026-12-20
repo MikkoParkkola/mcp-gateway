@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The preview home's disk image. Anywhere, through a fake tool run by
-//! `/bin/sh`: a missing tool, a failed create, a failed attach, an attach
-//! that reports success with nothing mounted, and a hung create each refuse
-//! with the step named and leave no preview directory; an attach that times
-//! out leaves its directory for the sweep. On macOS, with the real
+//! `/bin/sh`: a missing tool, a failed create and a hung create each refuse
+//! with the step named and leave no preview directory; an attach that fails,
+//! times out, or reports success with nothing mounted leaves the image and
+//! its directory for the sweep. On macOS, with the real
 //! `hdiutil`: writing past 1 GiB inside the home fails with a full volume, a
 //! plain detach ends it and removes its directory, a detach that fails keeps
 //! the image and the mount point, and once the volume is gone the bare mount
@@ -94,9 +94,16 @@ fn a_missing_tool_refuses_by_name_and_cleans_up() {
 }
 
 #[test]
-fn a_failed_step_refuses_naming_it_and_cleans_up() {
+fn a_failed_create_refuses_naming_it_and_cleans_up() {
+    let (temp, dir, path) = preview_dir();
+    let text = step(Image::make(&fake(temp.path(), &script("create")), dir));
+    assert!(text.contains("creating the preview home image"), "{text}");
+    assert!(!path.exists(), "nothing is left behind");
+}
+
+#[test]
+fn an_attach_without_a_confirmed_mount_leaves_everything_for_the_sweep() {
     let cases = [
-        ("create", "creating the preview home image"),
         ("attach", "attaching the preview home image"),
         // Every step exits 0, yet nothing is mounted: the home is refused.
         ("none", "not mounted"),
@@ -105,7 +112,15 @@ fn a_failed_step_refuses_naming_it_and_cleans_up() {
         let (temp, dir, path) = preview_dir();
         let text = step(Image::make(&fake(temp.path(), &script(failing)), dir));
         assert!(text.contains(named), "{failing}: {text}");
-        assert!(!path.exists(), "{failing}: nothing is left behind");
+        // The image may still be attached somewhere: nothing is removed.
+        assert!(
+            path.join("home.sparseimage").is_file(),
+            "{failing}: the image file stays"
+        );
+        assert!(
+            path.join("home").is_dir(),
+            "{failing}: the mount point stays"
+        );
     }
 }
 

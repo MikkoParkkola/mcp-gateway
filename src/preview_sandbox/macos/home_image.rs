@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::home::{Mount, PreviewDir, PreviewHome};
+use super::home::{Left, Mount, PreviewDir, PreviewHome};
 use crate::preview_sandbox::Refusal;
 
 /// How often a running step is checked for its exit.
@@ -93,11 +93,13 @@ enum Ran {
 /// What a failed make leaves behind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Leave {
-    /// Detach whatever is mounted, then remove the directory if nothing is.
+    /// Detach whatever is mounted, then remove the directory if nothing is
+    /// (a failure before any attach, or a mounted volume refused).
     Settle,
-    /// The attach's outcome is unresolved (it timed out): touch nothing, so
-    /// a late attach never meets a removed directory; the sweep reconciles
-    /// it later.
+    /// An attach was tried and not confirmed by a mount here (it failed,
+    /// timed out, or exited 0 with nothing mounted), or the directory was
+    /// replaced: touch nothing, since the image may still be attached; the
+    /// sweep reconciles it later.
     Keep,
 }
 
@@ -131,12 +133,12 @@ pub(crate) struct Image {
 const IMAGE_BYTES: u64 = 1 << 30;
 
 impl Image {
-    /// Create and attach a fresh image in `dir`. Any failure settles what was
-    /// made before it returns: an image found attached is detached, and the
-    /// directory is torn down only when nothing is mounted in it; after an
-    /// attach that timed out, or with the directory replaced, nothing is
-    /// touched. What stays is left for the sweep. Blocking: run it off the
-    /// async workers.
+    /// Create and attach a fresh image in `dir`. A failure before the attach
+    /// settles what was made (the directory is torn down); a mounted volume
+    /// that is refused is detached first. After an attach not confirmed by a
+    /// mount here, or with the directory replaced, nothing is touched: the
+    /// image and directory stay, named at WARN, for the sweep. Blocking: run
+    /// it off the async workers.
     pub(crate) fn make(tool: &Hdiutil, dir: PreviewDir) -> Result<Self, Refusal> {
         match Self::attach_in(tool, &dir) {
             Ok((home, disk)) => Ok(Self { dir, home, disk }),
@@ -145,7 +147,7 @@ impl Image {
                 Err(refusal)
             }
             Err((refusal, Leave::Keep)) => {
-                tracing::warn!(dir = %dir.path().display(), %refusal, "a preview image's state is unresolved; left for the sweep");
+                tracing::warn!(left = ?Left::Image, dir = %dir.path().display(), %refusal, "a preview image may still be attached; left in place for the sweep");
                 Err(refusal)
             }
         }
@@ -214,13 +216,15 @@ impl Image {
             ],
             tool.attach,
         );
+        // Any attach not confirmed by a mount here (failed, timed out, or an
+        // exit 0 with nothing mounted) may have left the image attached
+        // somewhere: nothing is unlinked or removed; the sweep reconciles.
         let refused = || Refusal::Step("attaching the preview home image".to_owned());
         match attached {
             Ran::Ok => {}
-            Ran::Failed => return Err(settle(refused())),
-            Ran::TimedOut => return Err((refused(), Leave::Keep)),
+            Ran::Failed | Ran::TimedOut => return Err((refused(), Leave::Keep)),
         }
-        let home = PreviewHome::mounted(dir).map_err(settle)?;
+        let home = PreviewHome::mounted(dir).map_err(|refusal| (refusal, Leave::Keep))?;
         // Whatever is mounted there must be no larger than the image, so the
         // bound holds whoever mounted it; its disk is what a detach names.
         match dir.mount() {
