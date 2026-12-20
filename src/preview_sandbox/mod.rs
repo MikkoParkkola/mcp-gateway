@@ -99,7 +99,20 @@ pub struct Isolation {
     pub writable: Vec<String>,
     pub network: Network,
     pub cleanup: &'static str,
+    /// Paths the preview may list but not read inside (macOS: the
+    /// directories above an allowed path); empty on Linux.
+    pub(crate) listed_only: Vec<String>,
+    /// Paths the preview may only look up the metadata of (macOS); empty on
+    /// Linux.
+    pub(crate) stat_only: Vec<String>,
+    /// How the 4 GiB memory bound is held on this system, in fixed words.
+    pub(crate) memory: &'static str,
 }
+
+/// The Linux memory bound, as the report states it.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_MEMORY: &str =
+    "a hard limit: no process of the preview can map more than 4 GiB (RLIMIT_AS)";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Network {
@@ -127,6 +140,9 @@ impl Isolation {
                 .into(),
             network: Network { fetch, run: "none" },
             cleanup: "process namespace killed",
+            listed_only: Vec::new(),
+            stat_only: Vec::new(),
+            memory: LINUX_MEMORY,
         }
     }
 }
