@@ -193,9 +193,8 @@ async fn a_fetch_that_panics_frees_the_slot() {
     })
     .await;
     assert!(crashed.is_err(), "the task panicked");
-    let later = tokio::time::Instant::now() + Duration::from_secs(5);
     assert!(
-        front.attach(&b.proxy, later).await.is_ok(),
+        front.attach(&b.proxy, far()).await.is_ok(),
         "the panicked fetch released the slot"
     );
 }
