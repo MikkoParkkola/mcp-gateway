@@ -11,8 +11,12 @@
 #[cfg(unix)]
 mod control;
 #[cfg(unix)]
+mod control_client;
+#[cfg(unix)]
 mod control_msg;
 mod fetch;
+#[cfg(unix)]
+mod launch;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(unix)]
@@ -204,7 +208,11 @@ pub(crate) fn check(target: &Target) -> Result<(), Refusal> {
 
 /// How long a refused start waits for its killed `unshare` to be reaped
 /// before it hands the process back unreaped.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(dead_code, reason = "the macOS flip uses it")
+)]
 pub(crate) const TEARDOWN_CAP: Duration = Duration::from_secs(5);
 
 /// A start refused once `unshare` existed: the refusal, and the killed
