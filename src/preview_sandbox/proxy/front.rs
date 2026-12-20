@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The way a macOS fetch reaches the allowlist proxy. The fetch profile can
-//! only name "localhost and one port", so the gateway keeps one listener
-//! pair, IPv4 and IPv6 loopback on the same port, for its whole life, and
+//! only name "localhost and one port", so a front is one listener pair, IPv4
+//! and IPv6 loopback on the same port, kept for the front's whole life, with
 //! one fetch slot behind it. The fetch that holds the slot attaches its
 //! preview's proxy, and every connection is handed to that proxy's own
-//! service unchanged.
+//! service unchanged. One front for the gateway's whole life is the job of
+//! the process-wide holder that the fetching start adds; until then only
+//! tests build a front.
 
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -60,8 +62,7 @@ impl Drop for Attached {
     fn drop(&mut self) {
         let detached = lock(&self.attached).take();
         if let Some(shared) = detached {
-            // Ended under the proxy's own lock; its Drop shuts the tunnels.
-            drop(lock(&shared.live).take());
+            shared.end_live();
         }
     }
 }
@@ -116,25 +117,31 @@ impl Front {
 
     /// Take the slot, waiting until `deadline`, and attach `proxy`: from
     /// then on every connection the front accepts goes to that proxy.
+    ///
+    /// One fetch per proxy: dropping the returned guard ends the attached
+    /// proxy's live fetch, so it is dropped only after that fetch is over
+    /// (revoked and scanned), and a proxy is never reused for a later fetch
+    /// while an older guard for it is alive.
     pub(crate) async fn attach(
         &self,
         proxy: &AllowlistProxy,
         deadline: tokio::time::Instant,
     ) -> Result<Attached, Refusal> {
-        let late = || {
-            Refusal::Step(
-                "another preview's fetch was still running when this preview's time ran out; \
-                 on macOS previews fetch one at a time"
-                    .to_owned(),
-            )
-        };
         let permit = tokio::time::timeout_at(deadline, self.slot.clone().acquire_owned())
             .await
-            .map_err(|_| late())?
+            .map_err(|_| {
+                Refusal::Step(
+                    "another preview's fetch was still running when this preview's time ran \
+                     out; on macOS previews fetch one at a time"
+                        .to_owned(),
+                )
+            })?
             .map_err(|_| Refusal::Step("the fetch slot is closed".to_owned()))?;
         // A slot granted in the same poll the deadline passed is not used.
         if tokio::time::Instant::now() >= deadline {
-            return Err(late());
+            return Err(Refusal::Step(
+                "this preview's time ran out before its fetch could start".to_owned(),
+            ));
         }
         *lock(&self.attached) = Some(proxy.shared.clone());
         Ok(Attached {
@@ -205,7 +212,8 @@ async fn refuse(mut stream: TcpStream, _permit: OwnedSemaphorePermit) {
         let mut sink = [0u8; 1024];
         let mut left = DRAIN;
         while left > 0 {
-            let n = stream.read(&mut sink[..left.min(sink.len())]).await?;
+            let want = left.min(sink.len());
+            let n = stream.read(&mut sink[..want]).await?;
             if n == 0 {
                 break;
             }

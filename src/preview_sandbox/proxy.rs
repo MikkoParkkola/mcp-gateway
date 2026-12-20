@@ -177,6 +177,12 @@ struct Shared {
 }
 
 impl Shared {
+    /// End whatever fetch is live, under the lock (its Drop shuts the
+    /// tunnels): a second ender waits for this teardown.
+    fn end_live(&self) {
+        drop(lock(&self.live).take());
+    }
+
     fn revoke(&self, credential: &Credential) {
         // Ended under the lock (its Drop shuts the tunnels): a second revoker
         // waits for this teardown.
@@ -384,11 +390,7 @@ impl AllowlistProxy {
 impl Drop for AllowlistProxy {
     fn drop(&mut self) {
         self.accept.abort();
-        {
-            let mut live = lock(&self.shared.live);
-            // Ended under the lock; its Drop shuts the tunnels.
-            drop(live.take());
-        }
+        self.shared.end_live();
         if let Some(dir) = self.unix_path.parent() {
             let _ = std::fs::remove_dir_all(dir);
         }

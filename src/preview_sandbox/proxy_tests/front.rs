@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! The macOS front: one loopback port for the gateway's life, one fetch slot,
-//! and every connection decided by the attached proxy's own service.
+//! The macOS front: one loopback port for the front's life (each row builds
+//! its own front; one front for the gateway's life is not proven here), one
+//! fetch slot, and every connection decided by the attached proxy's own
+//! service.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
@@ -148,6 +150,23 @@ async fn a_fetch_still_waiting_at_its_deadline_is_refused_by_name() {
     assert!(
         text.contains("another preview's fetch"),
         "the refusal must say another fetch held the slot: {text}"
+    );
+}
+
+#[tokio::test]
+async fn an_idle_front_refuses_a_fetch_whose_time_has_already_run_out() {
+    let (a, b) = (rig().await, rig().await);
+    let front = front();
+    let Err(Refusal::Step(text)) = front.attach(&a.proxy, tokio::time::Instant::now()).await else {
+        panic!("a fetch whose deadline has passed must not attach");
+    };
+    assert!(
+        text.contains("time ran out") && !text.contains("another preview"),
+        "an idle slot is not blamed on another preview: {text}"
+    );
+    assert!(
+        front.attach(&b.proxy, far()).await.is_ok(),
+        "the refused fetch left the slot free"
     );
 }
 
