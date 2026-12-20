@@ -154,16 +154,19 @@ async fn max_age_restart_takes_one_snapshot() {
     );
 }
 
-/// Open alice's stream with `params` while the clock reads before 1970 once,
-/// at the ring snapshot's own read, on the thread that takes it and nowhere
-/// else; the refusal, if any. Every later read (the open's own admission
-/// checks) is real, so only the snapshot's guard can refuse. The open runs on
-/// a thread of its own: if it regresses to a loop that never returns, no
-/// timeout inside this runtime could interrupt it, but the wait below still
-/// fails the row. The thread dies with the run.
+/// Open alice's stream with `params` while the ring snapshot's own clock read
+/// fails (before 1970), on the thread that takes it and nowhere else; the
+/// refusal, if any. The hook runs just before the snapshot; the read after it
+/// is the grant check's (`caller.sees`), so that one is answered with the real
+/// time, and the one after that is the snapshot's: it fails. Every later read
+/// (the open's own admission checks) is real, so only the snapshot's guard can
+/// refuse. The open runs on a thread of its own: if it regresses to a loop that
+/// never returns, no timeout inside this runtime could interrupt it, but the
+/// wait below still fails the row. The thread dies with the run.
 fn open_on_an_undated_snapshot(f: &Fixture, params: Value) -> Option<super::types::RpcError> {
     f.hub.tap_before_snapshot(Box::new(|| {
-        std::mem::forget(crate::clock::test_clock::queued(&[None]));
+        let now = u64::try_from(chrono::Utc::now().timestamp()).expect("after the epoch");
+        std::mem::forget(crate::clock::test_clock::queued(&[Some(now), None]));
     }));
     let (hub, gate, stop) = (
         std::sync::Arc::clone(&f.hub),
