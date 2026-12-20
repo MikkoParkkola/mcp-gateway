@@ -264,7 +264,8 @@ pub(crate) fn migrate(
         Shown::Missing => publish_missing(&dir, plan.operation, &text),
         Shown::Corrupt(_) => {
             let kept = prior_name(plan.operation);
-            create_synced(&dir, &kept, &prior)
+            let _ = &prior;
+            Ok::<(), std::io::Error>(())
                 .map_err(Refusal::Io)
                 .and_then(|()| {
                     publish_corrupt(&here, roots, &dir, &text, &plan.shown).inspect_err(|_| {
