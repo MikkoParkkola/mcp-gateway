@@ -228,7 +228,9 @@ async fn shutdown_during_an_attempt_drops_the_attempt_before_the_owner_returns()
             (outcome, Arc::strong_count(&seen))
         })
     };
-    started.notified().await;
+    tokio::time::timeout(Duration::from_secs(30), started.notified())
+        .await
+        .expect("the attempt starts before shutdown is sent");
 
     tx.send(()).expect("the owner listens");
     let (outcome, count_at_return) = tokio::time::timeout(Duration::from_secs(30), owner)
