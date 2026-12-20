@@ -66,7 +66,7 @@ impl Drop for Attached {
         if let Some(shared) = detached {
             // Ends the fetch under the proxy's own lock, so the slot below
             // is freed only once every tunnel of that fetch is shut.
-            shared.end_live();
+            drop(shared);
         }
     }
 }
