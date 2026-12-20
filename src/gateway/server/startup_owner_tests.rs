@@ -22,11 +22,6 @@ fn scanning_backend() -> Arc<CapabilityBackend> {
     backend
 }
 
-/// The registry the owner ends an unpublished scan against on shutdown.
-fn registry() -> Arc<crate::backend::BackendRegistry> {
-    Arc::new(crate::backend::BackendRegistry::new())
-}
-
 /// Let the owner run until `n` attempts have failed. The failure is noted in
 /// the same poll that starts its backoff timer, so the clock may be advanced
 /// as soon as this returns.
@@ -58,7 +53,7 @@ async fn a_panicking_attempt_is_retried_and_only_a_publish_completes_the_scan() 
         let (backend, calls) = (Arc::clone(&backend), Arc::clone(&calls));
         tokio::spawn(async move {
             let publisher = Arc::clone(&backend);
-            own_startup(&backend, &registry(), rx, move || {
+            own_startup(&backend, rx, move || {
                 let n = calls.fetch_add(1, Ordering::SeqCst);
                 let publisher = Arc::clone(&publisher);
                 async move {
@@ -100,7 +95,7 @@ async fn five_failed_attempts_make_the_backend_say_failed_to_load_without_the_er
     let owner = {
         let (backend, calls) = (Arc::clone(&backend), Arc::clone(&calls));
         tokio::spawn(async move {
-            own_startup(&backend, &registry(), rx, move || {
+            own_startup(&backend, rx, move || {
                 let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
                 async move {
                     assert!(n == 0, "boom {n}");
@@ -146,7 +141,7 @@ async fn the_operation_lock_is_free_while_the_owner_waits() {
     let owner = {
         let (backend, calls) = (Arc::clone(&backend), Arc::clone(&calls));
         tokio::spawn(async move {
-            own_startup(&backend, &registry(), rx, move || {
+            own_startup(&backend, rx, move || {
                 let n = calls.fetch_add(1, Ordering::SeqCst);
                 async move {
                     assert!(n > 99, "test: every attempt panics");
@@ -176,7 +171,7 @@ async fn shutdown_stops_the_owner_during_a_backoff() {
     let owner = {
         let (backend, calls) = (Arc::clone(&backend), Arc::clone(&calls));
         tokio::spawn(async move {
-            own_startup(&backend, &registry(), rx, move || {
+            own_startup(&backend, rx, move || {
                 let n = calls.fetch_add(1, Ordering::SeqCst);
                 async move {
                     assert!(n > 99, "test: every attempt panics");
@@ -216,7 +211,7 @@ async fn shutdown_during_an_attempt_drops_the_attempt_before_the_owner_returns()
             Arc::clone(&probe),
         );
         tokio::spawn(async move {
-            let outcome = own_startup(&backend, &registry(), rx, move || {
+            let outcome = own_startup(&backend, rx, move || {
                 let (held, started) = (Arc::clone(&held), Arc::clone(&started));
                 async move {
                     assert!(
@@ -260,7 +255,7 @@ async fn a_refusal_is_returned_and_not_retried() {
     let calls = Arc::new(AtomicUsize::new(0));
     let (_tx, rx) = broadcast::channel(1);
     let seen = Arc::clone(&calls);
-    let outcome = own_startup(&backend, &registry(), rx, move || {
+    let outcome = own_startup(&backend, rx, move || {
         seen.fetch_add(1, Ordering::SeqCst);
         async { Err(crate::Error::Config("refused".to_owned())) }
     })
