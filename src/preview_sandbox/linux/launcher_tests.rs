@@ -6,11 +6,14 @@
 //! each status ending with a stand-in helper (R41, launch half).
 
 use std::ffi::OsString;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::*;
+use crate::preview_sandbox::TEARDOWN_CAP;
 use crate::preview_sandbox::control::ControlBounds;
 use crate::preview_sandbox::linux::plan::NpmFetch;
 
