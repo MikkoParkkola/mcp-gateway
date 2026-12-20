@@ -58,6 +58,6 @@ async fn removing_just_the_pin_line_of_a_locked_file_is_held() {
     assert!(names(&backend).is_empty());
     let result = finding(&backend, "b.yaml").unwrap();
     assert_eq!(result.verdict, Verdict::Mismatch);
-    assert!(result.admission != super::verify::Admission::Admitted);
+    assert_ne!(result.admission, super::verify::Admission::Admitted);
     assert_eq!(backend.rug_pull_records().len(), 1);
 }
