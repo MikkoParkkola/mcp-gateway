@@ -8,11 +8,12 @@
 
 use serde_json::Value;
 
+use crate::gateway::meta_mcp::invoke::receipt_test_support::detectable;
 use crate::gateway::router::route_matrix_driver_tests::response::{
     BackendAnswer, DELIVERED_PROSE, HttpRoute, STUFFED_INFO, direct_public_read, node_verifies,
     planted_credential, read_then_relay, read_then_relay_own_signature, read_then_relay_rebuilt,
-    signed_call, signed_legacy_then_modern_replay, signed_recorded_call, signed_redacted_call,
-    signed_replay, trust_set,
+    read_then_relay_rebuilt_keyed, signed_call, signed_legacy_then_modern_replay,
+    signed_recorded_call, signed_redacted_call, signed_replay, trust_set,
 };
 use crate::protocol::meta::Era;
 use crate::trust::provenance_public::{VerifyRefusal, VerifyStatus, verify_public};
@@ -268,6 +269,36 @@ async fn r_ownsig_the_gateway_signature_is_not_receipted() {
             seen.stuffing.get("error").is_none(),
             "{row}: the gateway's own signature is not receipted, so its send runs: {}",
             seen.stuffing
+        );
+    }
+}
+
+/// R-REBUILD's dependence on the hash key, shown: the row above
+/// and R-OWNSIG keep every k-gram, because under the process's own keyed
+/// 1-in-4 sample the relay of the delivered prose is refused only when the
+/// sample keeps two or more of its k-grams, which `detectable` asks under the
+/// same key. Here the same read and relay run under the keyed sample: the
+/// relay is refused when `detectable` finds the prose and runs when it does
+/// not, whichever key this process drew.
+#[tokio::test]
+async fn r_rebuild_under_a_keyed_sample_is_refused_exactly_when_the_probe_finds_the_prose() {
+    let seen = read_then_relay_rebuilt_keyed(HttpRoute::Mcp).await;
+    let read = seen.read.to_string();
+    assert!(
+        read.contains(DELIVERED_PROSE),
+        "R-REBUILD Mcp, keyed sample: the read delivers the prose: {read}"
+    );
+    if detectable(DELIVERED_PROSE) {
+        assert_eq!(
+            seen.prose["error"]["code"], -32002,
+            "R-REBUILD Mcp, keyed sample: the probe finds the prose, so its relay is refused: {}",
+            seen.prose
+        );
+    } else {
+        assert!(
+            seen.prose.get("error").is_none(),
+            "R-REBUILD Mcp, keyed sample: the probe misses the prose, so its relay runs: {}",
+            seen.prose
         );
     }
 }
