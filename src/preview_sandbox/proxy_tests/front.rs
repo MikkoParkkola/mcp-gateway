@@ -4,7 +4,6 @@
 //! and every connection decided by the attached proxy's own service.
 
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::AsyncWriteExt as _;
@@ -155,19 +154,71 @@ async fn a_fetch_still_waiting_at_its_deadline_is_refused_by_name() {
 #[tokio::test]
 async fn a_fetch_that_panics_frees_the_slot() {
     let (a, b) = (rig().await, rig().await);
-    let front = Arc::new(front());
-    let (shared_front, proxy) = (front.clone(), a.proxy);
+    let front = front();
+    let held = front.attach(&a.proxy, far()).await.expect("first slot");
+    let soon = || tokio::time::Instant::now() + Duration::from_millis(200);
+    assert!(
+        front.attach(&b.proxy, soon()).await.is_err(),
+        "the slot is held before the panic"
+    );
     let crashed = tokio::spawn(async move {
-        let _held = shared_front.attach(&proxy, far()).await;
+        let _held = held;
         panic!("a fetch that fails while it holds the slot");
     })
     .await;
     assert!(crashed.is_err(), "the task panicked");
-    let soon = tokio::time::Instant::now() + Duration::from_secs(5);
+    let later = tokio::time::Instant::now() + Duration::from_secs(5);
     assert!(
-        front.attach(&b.proxy, soon).await.is_ok(),
+        front.attach(&b.proxy, later).await.is_ok(),
         "the panicked fetch released the slot"
     );
+}
+
+#[tokio::test]
+async fn detaching_shuts_tunnels_already_open_and_ends_the_credential() {
+    let rig = rig().await;
+    let front = front();
+    let cred = begin(&rig);
+    let held = front.attach(&rig.proxy, far()).await.expect("slot");
+    let request = connect_bytes("registry.npmjs.org:443", Some(&cred.basic()));
+    let mut tunnel = open(&front, &request).await;
+    assert_eq!(status(&read_head(&mut tunnel).await), 200);
+    assert!(tunnel_echoes(&mut tunnel).await, "the tunnel is open");
+    drop(held);
+    assert!(
+        !tunnel_echoes(&mut tunnel).await,
+        "a tunnel opened before the detach is shut by it"
+    );
+    assert!(
+        rig.proxy.live_credential().is_none(),
+        "the detached proxy's fetch has ended"
+    );
+}
+
+/// IPv6 loopback works here, checked without the front: bind a listener.
+fn ipv6_loopback_works() -> bool {
+    std::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)).is_ok()
+}
+
+#[tokio::test]
+async fn where_ipv6_loopback_works_the_front_answers_on_it_too() {
+    if !ipv6_loopback_works() {
+        return;
+    }
+    let rig = rig().await;
+    let front = front();
+    let v6 = SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, front.port()));
+    assert!(
+        front.local_addrs().contains(&v6),
+        "no listener on [::1] at the front's port: {:?}",
+        front.local_addrs()
+    );
+    let cred = begin(&rig);
+    let _held = front.attach(&rig.proxy, far()).await.expect("slot");
+    let mut s = TcpStream::connect(v6).await.expect("connect over IPv6");
+    let request = connect_bytes("registry.npmjs.org:443", Some(&cred.basic()));
+    s.write_all(&request).await.expect("write the request");
+    assert_eq!(status(&read_head(&mut s).await), 200, "served over IPv6");
 }
 
 #[tokio::test]

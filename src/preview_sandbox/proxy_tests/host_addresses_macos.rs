@@ -65,15 +65,29 @@ fn the_live_source_finds_loopback_and_a_real_interface() {
         own.contains(&(IpAddr::V4(Ipv4Addr::LOCALHOST), 8)),
         "no 127.0.0.1/8 in {own:?}"
     );
-    assert!(
-        own.contains(&(IpAddr::V6(Ipv6Addr::LOCALHOST), 128)),
-        "no ::1/128 in {own:?}"
-    );
-    assert!(
-        own.iter()
-            .any(|(a, _)| matches!(a, IpAddr::V4(v4) if !v4.is_loopback())),
-        "no address beyond loopback in {own:?}"
-    );
+    // Each further check runs where the host has the thing it looks for,
+    // found without the source under test.
+    if std::net::TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_ok() {
+        assert!(
+            own.contains(&(IpAddr::V6(Ipv6Addr::LOCALHOST), 128)),
+            "no ::1/128 in {own:?}"
+        );
+    }
+    // A UDP connect sends nothing; it only picks the address the host would
+    // send from toward a documentation address.
+    let routed = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+        .and_then(|s| s.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).map(|()| s))
+        .and_then(|s| s.local_addr())
+        .map(|a| a.ip());
+    if let Some(addr) = routed
+        .ok()
+        .filter(|a| !a.is_unspecified() && !a.is_loopback())
+    {
+        assert!(
+            own.iter().any(|(a, _)| *a == addr),
+            "the host's outward address {addr} is missing from {own:?}"
+        );
+    }
     for (a, len) in &own {
         let width = if a.is_ipv4() { 32 } else { 128 };
         assert!(*len <= width, "{a}/{len} is past its family's width");
