@@ -119,7 +119,10 @@ async fn until_a_view_check_is_pending(f: &Fixture, before: usize) {
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    panic!("no full check asked for the live view within 15 s");
+    assert!(
+        f.gate.visits.load(Ordering::SeqCst) > before,
+        "no full check asked for the live view within 15 s"
+    );
 }
 
 /// Open a stream, stop it at its first idle wait (its opening drain, which
@@ -177,10 +180,16 @@ const PINNED_WALL: u64 = 1_800_000_000;
 async fn expiry_beats_max_age() {
     let _pinned = crate::clock::test_clock::at_secs(PINNED_WALL);
     let f = fixture();
+    let opened = tokio::time::Instant::now();
     let mut reader = open_expiring(&f, 3600).await;
     let (_, close) = reader.until_terminal().await;
     assert_eq!(methods(&close), [TERMINATED, RESULT]);
     assert_eq!(code(&close[0]), -32024);
+    assert_eq!(
+        opened.elapsed(),
+        Duration::from_secs(3600),
+        "at the shared instant"
+    );
 }
 
 // 2.6, the same rule where a stream is opened with both deadlines already
@@ -189,13 +198,15 @@ async fn expiry_beats_max_age() {
 #[test]
 fn due_judges_expiry_before_the_recycle_at_one_instant() {
     use super::stream_limits::{Limits, Reason};
-    let at = tokio::time::Instant::now();
+    let now = tokio::time::Instant::now();
+    let at = now + Duration::from_secs(1);
     let both = Limits {
         interval: Duration::from_secs(5),
         expires: Some(at),
         recycle: at,
-        last_send: at,
+        last_send: now,
     };
+    assert!(both.due(now).is_none(), "nothing is due before the instant");
     assert!(
         matches!(both.due(at), Some(Reason::Expired)),
         "expiry first"
