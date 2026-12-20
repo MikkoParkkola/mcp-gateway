@@ -5,11 +5,9 @@
 //! command's own send, so the request, its rendering, its redaction and its
 //! exits (8 for a change whose answer was lost) are api's, never a copy.
 
-use std::future::Future;
 use std::process::ExitCode;
 
-use mcp_gateway::cli::api::{ApiArgs, ApiMethod};
-use mcp_gateway::cli::dashboard_link::GatewayArg;
+use mcp_gateway::cli::api::ApiMethod;
 use mcp_gateway::cli::remote_admin::{
     BackendsCommand, CapRemoteCommand, ConfigCommand, DiscoveryCommand, RegistryCommand,
     RemoteArgs, UnsetField,
@@ -17,11 +15,12 @@ use mcp_gateway::cli::remote_admin::{
 use serde_json::{Value, json};
 
 use super::add_remove::{EnvRefusal, env_values, read_env_file};
-use super::api::{ApiRequest, NonJsonBody, run_api_redacting};
-use super::cli_exit::{CliError, CliExit, CliOutcome};
-use super::dashboard_link::{
-    AdminCallError, AdminResponse, LinkTls, TOKEN_ENV, admin_call_url, dashboard_link_base,
-};
+use super::cli_exit::{CliError, CliExit};
+use super::dashboard_link::{TOKEN_ENV, admin_call_url, dashboard_link_base};
+use super::remote_destination::{Destination, announce, ask_before_change, destination_of, what};
+#[cfg(test)]
+pub(crate) use super::remote_send::run_for_tests;
+pub(crate) use super::remote_send::run_with;
 use crate::cli::{CapCommand, Command};
 use crate::gateway::routes;
 
@@ -63,6 +62,21 @@ pub(crate) struct Call {
     /// The revision a conditional write is sent against, as given: never
     /// fetched here, so a stale one is the gateway's refusal to show.
     pub(crate) if_match: Option<String>,
+    /// Whether the command changes something (or is not shown to be a read):
+    /// to the saved login's gateway it then asks first. Only the five reads
+    /// clear it (`registry search`, `config show`, `cap remote list`, `show`
+    /// and `validate`): the handler persists nothing, starts no process and
+    /// reaches no destination the command's arguments name.
+    pub(crate) change: bool,
+    /// `--yes`: the question to the saved login's gateway is answered.
+    pub(crate) yes: bool,
+    /// A form that needs a gateway (`cap import --preview`, `--file`,
+    /// `--digest`, `--select`) given none: with no saved login either, this
+    /// is the refusal, sent before anything is read or sent.
+    pub(crate) without_destination: Option<String>,
+    /// The command and its target, as the question to the saved login's
+    /// gateway names them (set by [`route`] for every typed command).
+    pub(crate) what: String,
 }
 
 /// `cap remote`'s YAML: where it is read from, and how it is sent.
@@ -103,6 +117,17 @@ pub(crate) enum Route<'a> {
 /// the gateway-only commands), local otherwise. Decides from the arguments
 /// alone: nothing is read, written or sent.
 pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
+    match (route_of(command), command) {
+        (Route::Remote(mut call, remote), Some(command)) => {
+            call.what = what(command);
+            Route::Remote(call, remote)
+        }
+        (routed, _) => routed,
+    }
+}
+
+/// [`route`] without the words the question uses.
+fn route_of(command: Option<&Command>) -> Route<'_> {
     let Some(command) = command else {
         return Route::Local;
     };
@@ -138,45 +163,59 @@ fn cap_route(cmd: &CapRemoteCommand) -> Route<'_> {
     };
     let built = match cmd {
         CapRemoteCommand::List { remote } => Ok((
-            call(ApiMethod::Get, routes::UI_CAPABILITIES.to_owned(), None),
+            read(call(
+                ApiMethod::Get,
+                routes::UI_CAPABILITIES.to_owned(),
+                None,
+            )),
             remote,
         )),
         CapRemoteCommand::Show { name, remote } => one(routes::UI_CAPABILITY, name).map(|path| {
-            let mut call = call(ApiMethod::Get, path, None);
+            let mut call = read(call(ApiMethod::Get, path, None));
             call.after = After::Passthrough;
             (call, remote)
         }),
-        CapRemoteCommand::Create { name, file, remote } => {
+        CapRemoteCommand::Create {
+            name,
+            file,
+            yes,
+            remote,
+        } => {
             let mut call = call(ApiMethod::Post, routes::UI_CAPABILITIES.to_owned(), None);
             call.yaml = Some(Yaml {
                 file: file.clone(),
                 wrap_as: Some(name.clone()),
             });
+            call.yes = *yes;
             Ok((call, remote))
         }
         CapRemoteCommand::Update {
             name,
             file,
             if_match,
+            yes,
             remote,
         } => one(routes::UI_CAPABILITY, name).map(|path| {
             let mut call = call(ApiMethod::Put, path, None);
             call.yaml = raw(file);
             call.if_match = Some(if_match.clone());
+            call.yes = *yes;
             (call, remote)
         }),
         CapRemoteCommand::Remove {
             name,
             if_match,
+            yes,
             remote,
         } => one(routes::UI_CAPABILITY, name).map(|path| {
             let mut call = call(ApiMethod::Delete, path, None);
             call.if_match = Some(if_match.clone());
+            call.yes = *yes;
             (call, remote)
         }),
         CapRemoteCommand::Validate { name, file, remote } => {
             one(routes::UI_CAPABILITY_VALIDATE, name).map(|path| {
-                let mut call = call(ApiMethod::Post, path, None);
+                let mut call = read(call(ApiMethod::Post, path, None));
                 call.yaml = raw(file);
                 (call, remote)
             })
@@ -348,6 +387,7 @@ fn backends_route(cmd: &BackendsCommand) -> Route<'_> {
             stop_when_idle_for_secs,
             allowed_tools,
             unset,
+            yes,
             remote,
         } => {
             let Some(path) = named(routes::UI_BACKEND, name) else {
@@ -381,15 +421,18 @@ fn backends_route(cmd: &BackendsCommand) -> Route<'_> {
                 let UnsetField::AllowedTools = field;
                 put(&mut body, "allowed_tools", Some(Value::Null));
             }
-            (call(ApiMethod::Patch, path, Some(body)), remote)
+            let mut call = call(ApiMethod::Patch, path, Some(body));
+            call.yes = *yes;
+            (call, remote)
         }
         BackendsCommand::Preview { .. } => return Route::Local,
-        BackendsCommand::Revive { name, remote } => {
+        BackendsCommand::Revive { name, yes, remote } => {
             let Some(path) = named(routes::UI_BACKEND_REVIVE, name) else {
                 return Route::Refused("backends revive", unnamed(name));
             };
             let mut call = call(ApiMethod::Post, path, None);
             call.after = After::Revive;
+            call.yes = *yes;
             (call, remote)
         }
     };
@@ -409,36 +452,41 @@ fn read_route(cmd: &Command) -> Route<'_> {
                         .finish(),
                 );
             }
-            (call(ApiMethod::Get, path, None), remote)
+            (read(call(ApiMethod::Get, path, None)), remote)
         }
-        Command::Discovery(DiscoveryCommand::List { remote, .. }) => (
-            call(ApiMethod::Get, routes::UI_DISCOVERY.to_owned(), None),
-            remote,
-        ),
+        // A change, not a read: the scan can start a process-listing child.
+        Command::Discovery(DiscoveryCommand::List { yes, remote, .. }) => {
+            let mut call = call(ApiMethod::Get, routes::UI_DISCOVERY.to_owned(), None);
+            call.yes = *yes;
+            (call, remote)
+        }
         // The revision goes as given: a stale one is the gateway's refusal to
         // show, never a reason to list again and resend.
         Command::Discovery(DiscoveryCommand::Adopt {
             find_id,
             revision,
+            yes,
             remote,
             ..
-        }) => (
-            call(
+        }) => {
+            let mut call = call(
                 ApiMethod::Post,
                 routes::UI_DISCOVERY_ADOPT.to_owned(),
                 Some(json!({ "find_id": find_id, "revision": revision })),
-            ),
-            remote,
-        ),
+            );
+            call.yes = *yes;
+            (call, remote)
+        }
         Command::Config(ConfigCommand::Show { remote }) => {
-            let mut call = call(ApiMethod::Get, routes::UI_CONFIG.to_owned(), None);
+            let mut call = read(call(ApiMethod::Get, routes::UI_CONFIG.to_owned(), None));
             call.after = After::Snapshot;
             (call, remote)
         }
-        Command::Config(ConfigCommand::Reload { remote }) => (
-            call(ApiMethod::Post, routes::UI_RELOAD.to_owned(), None),
-            remote,
-        ),
+        Command::Config(ConfigCommand::Reload { yes, remote }) => {
+            let mut call = call(ApiMethod::Post, routes::UI_RELOAD.to_owned(), None);
+            call.yes = *yes;
+            (call, remote)
+        }
         _ => return Route::Local,
     };
     Route::Remote(Box::new(call), remote)
@@ -447,6 +495,12 @@ fn read_route(cmd: &Command) -> Route<'_> {
 /// The refusal of a local-only read given a gateway destination.
 const LOCAL_READ_ONLY: &str = "{} reads the local config file and takes no gateway destination; \
      send `mcp-gateway api GET /ui/api/backends` to read the gateway's backends";
+
+/// `call`, marked as a read: it never asks.
+fn read(mut call: Call) -> Call {
+    call.change = false;
+    call
+}
 
 pub(super) fn call(method: ApiMethod, path: String, body: Option<Value>) -> Call {
     Call {
@@ -460,6 +514,10 @@ pub(super) fn call(method: ApiMethod, path: String, body: Option<Value>) -> Call
         yaml: None,
         spec_file: None,
         if_match: None,
+        change: true,
+        yes: false,
+        without_destination: None,
+        what: String::new(),
     }
 }
 
@@ -493,238 +551,10 @@ fn unnamed(name: &str) -> String {
 pub(crate) const SNAPSHOT_NOTE: &str =
     "config show: a sanitized snapshot of the running gateway's config, not gateway.yaml text.\n";
 
-/// Send `call` through api's validation and `send`, once, and apply its check.
-/// `values` resolves the call's env inputs, if any, before anything is sent;
-/// each resolved value is then redacted from what api prints of the answer.
-/// `stdin` is standard input, read only for a `--file -`.
-pub(crate) async fn run_with<F, Fut>(
-    call: &Call,
-    base: &str,
-    tls: &LinkTls,
-    lookup: impl Fn(&str) -> Option<String>,
-    values: impl FnOnce(&EnvInputs) -> EnvValues,
-    stdin: impl FnOnce() -> Result<Vec<u8>, String>,
-    send: F,
-) -> CliOutcome
-where
-    F: FnOnce(ApiRequest) -> Fut,
-    Fut: Future<Output = Result<AdminResponse, AdminCallError>>,
-{
-    let mut body = call.body.clone();
-    let mut submitted = Vec::new();
-    if let Some(inputs) = &call.env {
-        // Before api runs: a refused input sends nothing, and its message
-        // names the problem, never a value.
-        match values(inputs) {
-            Ok(env) => {
-                submitted = env.values().cloned().collect();
-                put(
-                    body.get_or_insert_with(|| json!({})),
-                    "env",
-                    Some(json!(env)),
-                );
-            }
-            Err(refusal) => {
-                return CliError::new(
-                    CliExit::Usage,
-                    refusal.message(),
-                    "Run 'mcp-gateway add --help' for how env values are given.",
-                )
-                .outcome(call.json, &[]);
-            }
-        }
-    }
-    let also: Vec<&str> = submitted.iter().map(String::as_str).collect();
-    // The YAML is read before api runs: an unreadable file sends nothing. Its
-    // bytes then reach api as its `--data -`, so api's own body rules apply
-    // (raw on the YAML routes, JSON elsewhere).
-    let (data, piped) = match (&call.yaml, &call.spec_file) {
-        (None, None) => (body.as_ref().map(Value::to_string), None),
-        (Some(yaml), _) => match yaml_bytes(yaml, stdin) {
-            Ok(bytes) => (Some("-".to_owned()), Some(bytes)),
-            Err(error) => return error.outcome(call.json, &[]),
-        },
-        (None, Some(file)) => match super::remote_import::with_spec(body.clone(), file, stdin) {
-            Ok(full) => (Some(full.to_string()), None),
-            Err(error) => return error.outcome(call.json, &[]),
-        },
-    };
-    let args = ApiArgs {
-        method: call.method.clone(),
-        path: call.path.clone(),
-        data,
-        if_match: call.if_match.clone(),
-        limit: None,
-        gateway: GatewayArg::default(),
-        json: call.json,
-        tls: mcp_gateway::cli::dashboard_link::DashboardLinkTls::default(),
-    };
-    let seen = std::sync::Mutex::new(None);
-    let seen_ref = &seen;
-    // Only the revive check reads the body; api renders it either way.
-    let keep_body = matches!(call.after, After::Revive | After::Import);
-    let outcome = run_api_redacting(
-        &args,
-        base,
-        tls,
-        lookup,
-        move || piped.ok_or_else(|| "no stdin".to_owned()),
-        &also,
-        if call.after == After::Passthrough {
-            NonJsonBody::Expected
-        } else {
-            NonJsonBody::Noted
-        },
-        |request| {
-            let reply = send(request);
-            async move {
-                let reply = reply.await;
-                if let (true, Ok(response)) = (keep_body, &reply) {
-                    *seen_ref
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        serde_json::from_slice::<Value>(&response.body).ok();
-                }
-                reply
-            }
-        },
-    )
-    .await;
-    let body = seen
-        .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    checked(outcome, call.after, body.as_ref())
-}
-
-/// `yaml`'s request bytes: read from its file or standard input under api's
-/// 16 MiB bound, then sent raw or wrapped as create's `{name,yaml}`.
-fn yaml_bytes(
-    yaml: &Yaml,
-    stdin: impl FnOnce() -> Result<Vec<u8>, String>,
-) -> Result<Vec<u8>, CliError> {
-    // api's `--data` spelling: `-` is stdin, `@path` a file.
-    let spec = if yaml.file == "-" {
-        "-".to_owned()
-    } else {
-        format!("@{}", yaml.file)
-    };
-    let bytes = super::api::read_data(Some(&spec), stdin)?.unwrap_or_default();
-    let Some(name) = &yaml.wrap_as else {
-        return Ok(bytes);
-    };
-    let text = String::from_utf8(bytes).map_err(|_| {
-        CliError::new(
-            CliExit::Usage,
-            "The capability YAML is not UTF-8 text.",
-            "Save the file as UTF-8, then retry.",
-        )
-    })?;
-    // The create route answers an empty capability with its template, as a
-    // success that creates nothing: refused here, before any send.
-    if text.trim().is_empty() {
-        return Err(CliError::new(
-            CliExit::Usage,
-            "The capability YAML is empty.",
-            "Give --file a capability definition, then retry.",
-        ));
-    }
-    Ok(json!({ "name": name, "yaml": text })
-        .to_string()
-        .into_bytes())
-}
-
-/// `outcome` with `after`'s check applied to the body of a success.
-fn checked(outcome: CliOutcome, after: After, body: Option<&Value>) -> CliOutcome {
-    match after {
-        After::Revive
-            if body.is_some_and(|body| {
-                body["status"] == "not_revived" || body["transport_rebuilt"] == false
-            }) =>
-        {
-            outcome.amend_success(NOT_REVIVED_NOTE, CliExit::Gateway)
-        }
-        After::Import if body.is_some_and(super::remote_import::has_errors) => {
-            outcome.amend_success(super::remote_import::IMPORT_ERRORS_NOTE, CliExit::Gateway)
-        }
-        After::Snapshot => outcome.amend_success(SNAPSHOT_NOTE, CliExit::Ok),
-        After::Plain | After::Revive | After::Passthrough | After::Import | After::Describe => {
-            outcome
-        }
-    }
-}
-
-/// The stderr line of a revive the gateway answered without rebuilding.
-const NOT_REVIVED_NOTE: &str =
-    "backends revive: the gateway did not rebuild the backend's transport.\n";
-
-/// A typed command on its production resolution and send, for the router's
-/// parity rows that drive it against a served router: `argv` after
-/// `mcp-gateway`, its `--gateway` included, with `bearer` as the credential.
-/// Asks nothing. With the outcome, the raw status and body the gateway sent.
-#[cfg(test)]
-pub(crate) async fn run_for_tests(
-    argv: &[&str],
-    bearer: &str,
-) -> (CliOutcome, Option<(u16, Vec<u8>)>) {
-    use clap::Parser as _;
-    let words = std::iter::once("mcp-gateway").chain(argv.iter().copied());
-    let cli = crate::cli::Cli::try_parse_from(words)
-        .unwrap_or_else(|e| panic!("{argv:?}: does not parse: {e}"));
-    let Route::Remote(call, remote) = route(cli.command.as_ref()) else {
-        panic!("{argv:?}: must go to the gateway");
-    };
-    // The destination and TLS exactly as production resolves them from the
-    // parsed arguments; a row never reads a config file.
-    let (base, tls) = dashboard_link_base(
-        remote.gateway.clone(),
-        remote.tls.clone(),
-        || Err("a parity row reads no config".to_owned()),
-        None,
-        None,
-    )
-    .unwrap_or_else(|e| panic!("{argv:?}: no destination: {e}"));
-    let raw = std::sync::Mutex::new(None);
-    let raw_ref = &raw;
-    let outcome = run_with(
-        &call,
-        &base,
-        &tls,
-        |name| (name == TOKEN_ENV).then(|| bearer.to_owned()),
-        // A row's env values come from its --env-file only.
-        |inputs| {
-            env_values(
-                &inputs.names,
-                inputs.file.as_deref(),
-                |_| None,
-                read_env_file,
-            )
-        },
-        || Err("a parity row has no stdin".to_owned()),
-        |request| async move {
-            let reply = admin_call_url(
-                request.method,
-                request.url,
-                &request.token,
-                &request.tls,
-                request.body.as_ref(),
-                request.if_match.as_ref(),
-            )
-            .await;
-            if let Ok(response) = &reply {
-                *raw_ref.lock().expect("raw") =
-                    Some((response.status.as_u16(), response.body.clone()));
-            }
-            reply
-        },
-    )
-    .await;
-    (outcome, raw.into_inner().expect("raw"))
-}
-
-/// The production send: resolve the destination as api does, then
-/// [`run_with`] on the shared transport.
+/// The production send: choose the destination, ask when a change goes to
+/// the saved login's gateway, then [`run_with`] on the shared transport.
 pub(crate) async fn run(
-    call: Call,
+    mut call: Call,
     remote: &RemoteArgs,
     load: impl FnOnce() -> Result<mcp_gateway::config::Config, String>,
     port_override: Option<u16>,
@@ -737,6 +567,29 @@ pub(crate) async fn run(
         }
     };
     let redaction = token.clone().unwrap_or_default();
+    let destination = match destination_of(&call, remote) {
+        Ok(destination) => destination,
+        Err(refused) => {
+            return super::cli_exit::emit(
+                &refused.outcome(call.json, &[redaction.as_str()]),
+                call.json,
+                &[redaction.as_str()],
+            );
+        }
+    };
+    // The environment token is for the gateway it was given for: the saved
+    // login's gateway gets the saved key, and a blank token still refuses.
+    let token = match &destination {
+        Destination::Login(_) => token.filter(|token| token.trim().is_empty()),
+        _ => token,
+    };
+    let base_url = match &destination {
+        Destination::Login(origin) => Some(origin.clone()),
+        _ => remote.gateway.clone(),
+    };
+    if let Some(stop) = ask_before_change(&mut call, &destination) {
+        return stop;
+    }
     if let Some(question) = &call.ask
         && call.after != After::Describe
         && let Some(stop) = super::confirm::confirm(question, super::confirm::Consent::Ask)
@@ -744,19 +597,21 @@ pub(crate) async fn run(
         return stop;
     }
     let outcome = match dashboard_link_base(
-        remote.gateway.clone(),
+        base_url,
         remote.tls.clone(),
         load,
         port_override,
         host_override,
     ) {
         Ok((base, tls)) if call.after == After::Describe => {
+            announce(&call, &base, &destination);
             match super::remote_import::run_preview(&call, &base, &tls, token.as_deref()).await {
                 Ok(outcome) => outcome,
                 Err(stop) => return stop,
             }
         }
         Ok((base, tls)) => {
+            announce(&call, &base, &destination);
             run_with(
                 &call,
                 &base,

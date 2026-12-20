@@ -146,6 +146,7 @@ python3 scripts/release/test_count_release_criteria.py	0	closed
 python3 scripts/release/test_critical_function_coverage.py	4	closed
 python3 scripts/release/test_critical_path_coverage.py	1	closed
 python3 scripts/release/test_entrypoint_full.py	4	closed
+python3 scripts/release/test_fix_surface_citations.py	0	closed
 python3 scripts/release/test_grep_no_test_hook.py	2	closed
 python3 scripts/release/test_inventory_ledger.py	11	closed
 python3 scripts/release/test_prune_coverage_grades.py	1	closed
