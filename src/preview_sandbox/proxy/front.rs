@@ -8,30 +8,105 @@
 //! service unchanged.
 
 use std::io;
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use super::AllowlistProxy;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::task::JoinHandle;
+
+use super::{
+    AllowlistProxy, MAX_CONNECTIONS, Shared, Status, accept_failed, lock, serve_connection,
+};
 use crate::preview_sandbox::Refusal;
 
-// Stub: the listener pair is not built yet.
+/// The attached proxy, if a fetch holds the slot.
+type Slot = Arc<Mutex<Option<Arc<Shared>>>>;
 
-/// The listener pair and the fetch slot.
+/// How many fresh port pairs are tried when another program holds the IPv6
+/// half of the port the IPv4 bind was given.
+const PAIR_TRIES: usize = 8;
+
+/// The longest an unattached connection is kept to answer it 407.
+const REFUSE_BOUND: Duration = Duration::from_secs(5);
+
+/// The most request bytes read from an unattached connection before it is
+/// closed: reading them first keeps the close from resetting the connection
+/// before the client has read the answer.
+const DRAIN: usize = 16 * 1024;
+
+/// The listener pair and the fetch slot. Nothing closes the listeners but
+/// dropping the front, which production never does.
 pub(crate) struct Front {
+    port: u16,
     addrs: Vec<SocketAddr>,
+    attached: Slot,
+    slot: Arc<Semaphore>,
+    accept: Vec<JoinHandle<()>>,
 }
 
-/// A fetch's hold on the slot, with its proxy attached; dropping it detaches.
-pub(crate) struct Attached;
+/// A fetch's hold on the slot, with its proxy attached. Dropping it detaches
+/// the proxy, ends that proxy's live fetch (its credential stops working and
+/// every tunnel already open under it is shut, whoever forgot to revoke it),
+/// and only then frees the slot.
+pub(crate) struct Attached {
+    attached: Slot,
+    _slot: OwnedSemaphorePermit,
+}
+
+impl Drop for Attached {
+    fn drop(&mut self) {
+        let detached = lock(&self.attached).take();
+        if let Some(shared) = detached {
+            // Ended under the proxy's own lock; its Drop shuts the tunnels.
+            drop(lock(&shared.live).take());
+        }
+    }
+}
+
+impl Drop for Front {
+    fn drop(&mut self) {
+        for task in &self.accept {
+            task.abort();
+        }
+    }
+}
 
 impl Front {
-    /// Bind the pair.
+    /// Bind IPv4 loopback on a port the system picks and IPv6 loopback on
+    /// the same number. A host with no IPv6 loopback gets the IPv4 listener
+    /// alone. The accept tasks run on the current runtime.
     pub(crate) fn bind() -> io::Result<Self> {
-        Err(io::Error::from(io::ErrorKind::Unsupported))
+        let (v4, v6) = loopback_pair()?;
+        let port = v4.local_addr()?.port();
+        let mut listeners = Vec::new();
+        let mut addrs = Vec::new();
+        for listener in std::iter::once(v4).chain(v6) {
+            addrs.push(listener.local_addr()?);
+            listener.set_nonblocking(true)?;
+            listeners.push(TcpListener::from_std(listener)?);
+        }
+        // Every fallible step is done: the tasks start only now.
+        let attached = Slot::default();
+        let refusals = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+        let accept = listeners
+            .into_iter()
+            .map(|l| tokio::spawn(serve_front(l, attached.clone(), refusals.clone())))
+            .collect();
+        Ok(Self {
+            port,
+            addrs,
+            attached,
+            slot: Arc::new(Semaphore::new(1)),
+            accept,
+        })
     }
 
     /// The one port both listeners hold.
     pub(crate) fn port(&self) -> u16 {
-        self.addrs.first().map_or(0, SocketAddr::port)
+        self.port
     }
 
     /// Each listener's own address.
@@ -39,14 +114,104 @@ impl Front {
         &self.addrs
     }
 
-    /// Take the slot, waiting until `deadline`, and attach `proxy`.
+    /// Take the slot, waiting until `deadline`, and attach `proxy`: from
+    /// then on every connection the front accepts goes to that proxy.
     pub(crate) async fn attach(
         &self,
         proxy: &AllowlistProxy,
         deadline: tokio::time::Instant,
     ) -> Result<Attached, Refusal> {
-        let _ = (proxy, deadline);
-        std::future::ready(()).await;
-        Ok(Attached)
+        let late = || {
+            Refusal::Step(
+                "another preview's fetch was still running when this preview's time ran out; \
+                 on macOS previews fetch one at a time"
+                    .to_owned(),
+            )
+        };
+        let permit = tokio::time::timeout_at(deadline, self.slot.clone().acquire_owned())
+            .await
+            .map_err(|_| late())?
+            .map_err(|_| Refusal::Step("the fetch slot is closed".to_owned()))?;
+        // A slot granted in the same poll the deadline passed is not used.
+        if tokio::time::Instant::now() >= deadline {
+            return Err(late());
+        }
+        *lock(&self.attached) = Some(proxy.shared.clone());
+        Ok(Attached {
+            attached: self.attached.clone(),
+            _slot: permit,
+        })
     }
+}
+
+/// An IPv4 and an IPv6 loopback listener on one port; the IPv6 one is
+/// `None` only when the host has no IPv6 loopback.
+fn loopback_pair() -> io::Result<(std::net::TcpListener, Option<std::net::TcpListener>)> {
+    let mut last = io::Error::other("no port was free on both loopback addresses");
+    for _ in 0..PAIR_TRIES {
+        let v4 = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = v4.local_addr()?.port();
+        match std::net::TcpListener::bind((Ipv6Addr::LOCALHOST, port)) {
+            Ok(v6) => return Ok((v4, Some(v6))),
+            Err(e) if e.kind() == io::ErrorKind::AddrInUse => last = e,
+            Err(e) if no_ipv6(&e) => {
+                tracing::warn!(
+                    error = %e,
+                    "no IPv6 loopback; the preview proxy listens on IPv4 loopback alone"
+                );
+                return Ok((v4, None));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last)
+}
+
+/// The host has no IPv6 loopback: the address is not configured, or the
+/// family is off altogether.
+fn no_ipv6(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::AddrNotAvailable
+        || e.raw_os_error() == Some(rustix::io::Errno::AFNOSUPPORT.raw_os_error())
+}
+
+async fn serve_front(listener: TcpListener, attached: Slot, refusals: Arc<Semaphore>) {
+    loop {
+        match listener.accept().await {
+            Ok((stream, _)) => hand_over(stream, &attached, &refusals),
+            Err(error) => accept_failed(&error).await,
+        }
+    }
+}
+
+/// Give `stream` to the attached proxy's own service, untouched; with
+/// nothing attached, answer 407 (or just close, past the connection bound).
+fn hand_over(stream: TcpStream, attached: &Slot, refusals: &Arc<Semaphore>) {
+    let proxy = lock(attached).clone();
+    match proxy {
+        Some(shared) => serve_connection(stream, &shared),
+        None => {
+            if let Ok(permit) = refusals.clone().try_acquire_owned() {
+                tokio::spawn(refuse(stream, permit));
+            }
+        }
+    }
+}
+
+/// The proxy's own 407 head, then a bounded drain and close.
+async fn refuse(mut stream: TcpStream, _permit: OwnedSemaphorePermit) {
+    let answer = async {
+        stream.write_all(Status::AuthRequired.head()).await?;
+        stream.shutdown().await?;
+        let mut sink = [0u8; 1024];
+        let mut left = DRAIN;
+        while left > 0 {
+            let n = stream.read(&mut sink[..left.min(sink.len())]).await?;
+            if n == 0 {
+                break;
+            }
+            left -= n;
+        }
+        io::Result::Ok(())
+    };
+    let _ = tokio::time::timeout(REFUSE_BOUND, answer).await;
 }
