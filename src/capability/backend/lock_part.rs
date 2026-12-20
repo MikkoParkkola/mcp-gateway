@@ -26,10 +26,7 @@ pub(crate) struct LockSnapshot {
 impl LockSnapshot {
     /// The lock this build judges files against; `None` is degraded-open.
     pub(crate) fn in_force(&self) -> Option<std::sync::Arc<Lock>> {
-        match &self.produced {
-            LockMode::Enforced(lock) => Some(std::sync::Arc::clone(lock)),
-            LockMode::DegradedOpen => None,
-        }
+        self.produced.lock()
     }
 }
 
@@ -58,10 +55,7 @@ impl CapabilityBackend {
 
     /// The lock in force, if any: `None` is degraded-open.
     pub(crate) fn lock_in_force(&self) -> Option<std::sync::Arc<Lock>> {
-        match self.lock_mode() {
-            LockMode::Enforced(lock) => Some(lock),
-            LockMode::DegradedOpen => None,
-        }
+        self.lock_mode().lock()
     }
 
     /// Each file's verdict and admission from the last load of its root, in

@@ -15,6 +15,16 @@ pub(crate) enum LockMode {
     DegradedOpen,
 }
 
+impl LockMode {
+    /// The lock in force; `None` is degraded-open.
+    pub(crate) fn lock(&self) -> Option<Arc<Lock>> {
+        match self {
+            Self::Enforced(lock) => Some(Arc::clone(lock)),
+            Self::DegradedOpen => None,
+        }
+    }
+}
+
 /// Effective (last good) and observed (disk now).
 #[derive(Clone, Debug)]
 pub(crate) struct LockState {

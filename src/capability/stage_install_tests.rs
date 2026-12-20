@@ -69,7 +69,9 @@ fn runtime() -> tokio::runtime::Runtime {
 
 /// One ungated reload, as a watcher tick or a later operation would run it.
 fn reload(fix: &Fixture) {
-    let _ = runtime().block_on(fix.backend.reload());
+    runtime()
+        .block_on(fix.backend.reload())
+        .expect("an ungated reload installs");
 }
 
 fn listed(fix: &Fixture) -> Vec<String> {
