@@ -231,6 +231,10 @@ impl CapabilityBackend {
         // bump the shared policy epoch while that lock is still held.
         // The seq and the snapshot are taken here, after install, and the
         // publish below runs only once this guard has dropped.
+        // Taken before the catalogue lock (lock order in `commit_lock`) and
+        // kept through the commit, so no in-flight refresh writes an older
+        // observation after it.
+        let refresh_guard = self.hold_lock_refresh().await;
         let installed = 'install: {
             let mut caps = self.capabilities.write();
             // A row holds the reload here, with the catalogue write lock held
@@ -295,6 +299,7 @@ impl CapabilityBackend {
             let shadowed = Self::shadowed_in(&caps, trusted.clone());
             Some((seq, part, shadowed, lock_log))
         };
+        drop(refresh_guard);
         let Some((seq, part, shadowed, lock_log)) = installed else {
             drop(operation);
             warn!(

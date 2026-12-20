@@ -204,11 +204,11 @@ impl CapabilityBackend {
     /// The check and the write share one lock-state guard. Edits landing after
     /// the disk read are the named limit the next reload picks up.
     ///
-    /// Lock order, for every code path: the catalogue lock first, then the
-    /// lock state, never the reverse. A reload holds the catalogue write lock
-    /// when it calls this, so no code may hold a lock-state guard while it
-    /// waits for the catalogue (copy what it needs first, as `lock_observed`
-    /// does).
+    /// Lock order, for every code path: the refresh guard
+    /// (`hold_lock_refresh`), then the catalogue lock, then the lock state,
+    /// never the reverse. A reload holds the catalogue write lock when it
+    /// calls this, so no code may hold a lock-state guard while it waits for
+    /// the catalogue (copy what it needs first, as `lock_observed` does).
     pub(crate) fn commit_lock(&self, snapshot: LockSnapshot) -> Option<Option<Observed>> {
         let (config, roots) = &snapshot.inputs;
         // The disk read stays outside the lock-state guard.
@@ -224,6 +224,16 @@ impl CapabilityBackend {
         let changed = live.observed() != &snapshot.observed;
         live.refresh(snapshot.observed.clone());
         Some(changed.then_some(snapshot.observed))
+    }
+
+    /// Hold off every other refresh of the lock state. A reload takes this
+    /// before the catalogue lock and keeps it through its commit, so a refresh
+    /// that read an older disk cannot write after the commit and put the older
+    /// observation back. Lock order, for every code path: this refresh guard,
+    /// then the catalogue lock, then the lock state, never the reverse. A
+    /// refresh holds only this guard and the lock state, never the catalogue.
+    pub(crate) async fn hold_lock_refresh(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.lock_refresh.lock().await
     }
 
     /// Log a lock observation [`Self::commit_lock`] returned.
