@@ -323,7 +323,9 @@ fn h1c_publish_without_attach_parks_until_attach() {
     let started = scanning(scan_part());
     let backend = Arc::clone(&started.backend);
     let part = started.part.clone();
-    within_30s(move || backend.handoff().publish_and_end(1, part));
+    within_30s(move || {
+        backend.handoff().publish_and_end(1, part);
+    });
     assert_eq!(
         started.backend.handoff().scan(),
         super::Scan::Parked,
