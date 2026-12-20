@@ -233,17 +233,17 @@ impl CapabilityBackend {
         // publish below runs only once this guard has dropped.
         let installed = 'install: {
             let mut caps = self.capabilities.write();
-            // The last look at the lock, under the catalogue lock: an edit
-            // after the build and before this point discards the build, and
-            // neither the lock state nor the findings are written.
-            if let Some(snapshot) = &lock_snapshot
-                && !self.lock_unchanged(snapshot)
-            {
-                break 'install None;
-            }
-            // With the catalogue, under the same lock: what this build judged
-            // by is what is in force when it is served.
-            let lock_log = lock_snapshot.and_then(|snapshot| self.commit_lock(snapshot));
+            // The last look at the lock, under the catalogue lock, and the
+            // commit of its state in one step: a lock changed after the build
+            // discards it, and then neither the lock state nor the findings
+            // are written. With no config path there is no lock to look at.
+            let lock_log = match lock_snapshot {
+                Some(snapshot) => match self.commit_lock(snapshot) {
+                    Some(logged) => logged,
+                    None => break 'install None,
+                },
+                None => None,
+            };
             self.store_findings(None, findings.clone());
             let incoming: HashMap<&str, &CapabilityDefinition> = admitted
                 .iter()

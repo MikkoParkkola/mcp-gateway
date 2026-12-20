@@ -85,7 +85,7 @@ fn hold_first_reload_and_edit_lock(
 /// lock edit that sends no file event at all. The loop reaps it as a failed
 /// reload, the next stale tick queues the heal, and a second reload installs
 /// what the new lock approves. Nothing in the row calls the backend by hand.
-/// One line that makes it fail: the `lock_unchanged` check in `reload` (without
+/// One line that makes it fail: the disk check in `commit_lock` (without
 /// it the first reload installs `one`, and the stale check heals it later, so
 /// two reloads succeed, not one). Not checked by deleting it: nothing is
 /// compiled here.
@@ -119,7 +119,7 @@ async fn a_discarded_watcher_reload_is_retried_by_the_stale_tick() {
 /// when the lock is edited, and the edit's file event arrives while R1 is held.
 /// R1 discards; the event is kept, and a second reload installs what the new
 /// lock approves, with no further event and no stale tick.
-/// One line that makes it fail: the `lock_unchanged` check in `reload` (without
+/// One line that makes it fail: the disk check in `commit_lock` (without
 /// it R1 installs `one` and a second reload follows, so two succeed). If the
 /// loop dropped an event that arrives while a reload is in flight, no second
 /// reload would follow and the row would fail by its wait. Not checked by
@@ -152,7 +152,7 @@ async fn a_discarded_watcher_reload_is_followed_by_another_with_stale_checking_o
 /// direct call, not the watcher's. Its caller gets the error. The lock edit's
 /// file event reaches the watcher, which reloads and installs the new lock's
 /// catalogue: the lock's own event is what retries a direct caller's discard.
-/// One line that makes it fail: the `lock_unchanged` check in `reload`. Not
+/// One line that makes it fail: the disk check in `commit_lock`. Not
 /// checked by deleting it: nothing is compiled here.
 #[tokio::test(flavor = "current_thread")]
 async fn a_discarded_direct_reload_is_retried_by_the_locks_own_event() {

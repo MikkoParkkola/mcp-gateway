@@ -120,7 +120,9 @@ impl CapabilityBackend {
     fn lock_state_finding(&self) -> Option<crate::decisions::CapabilityFinding> {
         use crate::decisions::{CapabilityFinding, FindingKind};
         let (config, _) = self.lock_inputs()?;
-        let (kind, digest) = match self.lock.read().observed() {
+        // A copy, so no lock-state guard is held while the catalogue is read:
+        // a reload holds the catalogue write lock and then writes the state.
+        let (kind, digest) = match &self.lock_observed() {
             Observed::Present(_) => return None,
             Observed::Missing if self.list_capabilities().is_empty() => return None,
             Observed::Missing => (FindingKind::LockMissing, "missing".to_owned()),
@@ -201,28 +203,27 @@ impl CapabilityBackend {
         })
     }
 
-    /// Whether the disk still holds what `snapshot` read, a fresh look, and
-    /// the lock in force is still the one the snapshot started from, or the
-    /// one its own read produces (a concurrent refresh can advance it while
-    /// the disk reads the same). Called under the catalogue write lock; it sees
-    /// every edit visible at this last read, so an edit before the swap
-    /// discards the build, and one landing after the read is the named limit
-    /// the next reload picks up.
-    pub(crate) fn lock_unchanged(&self, snapshot: &LockSnapshot) -> bool {
+    /// Commit the lock state a reload read, together with its catalogue, when
+    /// nothing moved: the disk still holds what the snapshot read, and the lock
+    /// in force is the one it started from or produced. `None` is a discard,
+    /// with nothing written; `Some` holds the observation to log if it changed.
+    /// The check and the write share one lock-state guard. Edits landing after
+    /// the disk read are the named limit the next reload picks up.
+    pub(crate) fn commit_lock(&self, snapshot: LockSnapshot) -> Option<Option<Observed>> {
         let (config, roots) = &snapshot.inputs;
-        let live = self.lock_mode();
-        observe(config, roots) == snapshot.observed
-            && (live == snapshot.base || live == snapshot.produced)
-    }
-
-    /// Write the lock state `snapshot` read, together with the catalogue that
-    /// was built under it. The observation when it differs from the last, for
-    /// the caller to log once its guards are released.
-    pub(crate) fn commit_lock(&self, snapshot: LockSnapshot) -> Option<Observed> {
+        // The disk read stays outside the lock-state guard.
+        if observe(config, roots) != snapshot.observed {
+            return None;
+        }
+        // Check and write under one guard: no refresh lands between them.
         let mut live = self.lock.write();
+        let mode = live.mode();
+        if mode != snapshot.base && mode != snapshot.produced {
+            return None;
+        }
         let changed = live.observed() != &snapshot.observed;
         live.refresh(snapshot.observed.clone());
-        changed.then_some(snapshot.observed)
+        Some(changed.then_some(snapshot.observed))
     }
 
     /// Log a lock observation [`Self::commit_lock`] returned.
