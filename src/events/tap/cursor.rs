@@ -4,9 +4,39 @@
 //! places were all sealed, a place told again under a fresh seal, and (for a
 //! row) where a cursor points.
 
-use super::TapPage;
+use super::{Tap, TapPage};
 use crate::events::EventsHub;
 use crate::events::rpc::Caller;
+
+#[cfg(test)]
+impl Tap {
+    /// Test-only: whether this seal is one a test asked to fail; a counted
+    /// failure is used up, `u32::MAX` never is.
+    pub(super) fn seal_fails_now(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.seal_fails
+            .fetch_update(Relaxed, Relaxed, |left| match left {
+                0 => None,
+                u32::MAX => Some(u32::MAX),
+                n => Some(n - 1),
+            })
+            .is_ok()
+    }
+
+    /// Test-only: fail the next `count` seals (`u32::MAX`: every one).
+    pub(super) fn set_seal_failures(&self, count: u32) {
+        self.seal_fails
+            .store(count, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+impl EventsHub {
+    /// Test-only: fail the next `count` cursor seals, then seal again.
+    pub(in crate::events) fn tap_fail_next_seals(&self, count: u32) {
+        self.tap.set_seal_failures(count);
+    }
+}
 
 impl TapPage {
     /// Whether every place on this page was sealed. A seal that failed (no
