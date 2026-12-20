@@ -17,6 +17,8 @@ guard = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(guard)
 
 PATH = "src/x_tests.rs"
+# The hang bound the new-code rules accept, as the crate-wide constants table the scan is given.
+HANG = {"HANG_BOUND": [("src/gateway/mod.rs", "Duration::from_secs(30)")]}
 
 
 def wrap(body: str, prelude: str = "") -> str:

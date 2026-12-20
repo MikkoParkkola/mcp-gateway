@@ -1,0 +1,2 @@
+src/gateway/outbound/stream.rs	would_admit	1	critical	b	StreamJudge::would_admit	Says whether a stream frame would be admitted under the tenant read verdict, with nothing handed to the audit; a wrong yes lets a probe act on a frame the judge withholds, a wrong no hides one it would write.
+src/gateway/outbound/stream.rs	admission	1	critical	d	StreamJudge::admission	The one decision judge_frame, would_admit and the other judges share, under the bound key and the hidden attribution; a mistake admits a withheld frame or blocks an admitted one.

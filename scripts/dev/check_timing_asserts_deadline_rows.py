@@ -16,12 +16,11 @@ import unittest
 from pathlib import Path
 
 import check_timing_asserts_deadline as deadline
-from check_timing_asserts_fixtures import PATH, guard, scan, wrap
+from check_timing_asserts_fixtures import HANG, PATH, guard, scan, wrap
 
 # The rule's name as the checker reports it (guard.DEADLINE_SUCCESS once it exists).
 RULE = "deadline handed to a success-asserted call"
 UNDER_5 = "under 5 s"
-HANG = {"HANG_BOUND": [("src/gateway/mod.rs", "Duration::from_secs(30)")]}
 
 D1 = 'lock(p, Instant::now() + Duration::from_secs(2), |_| {}).expect("held");'
 

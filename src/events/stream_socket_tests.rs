@@ -5,14 +5,12 @@
 //! close looks on the wire.
 
 use std::net::SocketAddr;
-use std::time::Duration;
 
-use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 
-use super::stream_socket_fixture::{Served, WRITE_DEADLINE_MS, serve, until};
-use super::stream_test_support::{NAME, occurrence};
+use super::stream_socket_fixture::{AFTER, assert_one_abort_at_the_deadline, serve, stall, until};
+use super::stream_test_support::NAME;
 
 /// POST a stream for `who` on a new connection whose receive buffer is
 /// `rcvbuf` bytes, and read up to the first frame.
@@ -56,27 +54,6 @@ async fn read_to_end(stream: &mut TcpStream) -> String {
     String::from_utf8_lossy(&seen).into_owned()
 }
 
-/// A 64 KiB occurrence, so the kernel's buffers fill in a few writes.
-fn big(tag: &str) -> super::fanout::SourceEvent {
-    occurrence(tag, json!({ "pad": "x".repeat(64 * 1024) }))
-}
-
-/// Feed occurrences until the stalled stream's reservation is pending.
-async fn stall(served: &Served) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    let mut n = 0_u32;
-    while served.f.hub.stream_reserves_pending() == 0 {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the stalled reader never exerted backpressure"
-        );
-        served.f.put_event(big(&format!("pad{n}"))).await;
-        n += 1;
-        // settle: lets the stream task write what it can to the socket
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
-}
-
 // 1.1: a reader that stops reading gives its slot back at the write deadline,
 // whatever its connection does; a reading stream is unaffected.
 #[tokio::test]
@@ -84,42 +61,41 @@ async fn stalled_http1_reader_frees_the_slot_at_the_deadline() {
     let served = serve().await;
     let _stalled = connect(served.addr, "stalled", Some(4096)).await;
     let mut control = connect(served.addr, "control", None).await;
-    let drained = tokio::spawn(async move {
+    let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+    let kept = std::sync::Arc::clone(&received);
+    tokio::spawn(async move {
         let mut chunk = vec![0_u8; 64 * 1024];
-        while control.read(&mut chunk).await.is_ok_and(|n| n > 0) {}
+        while let Ok(n @ 1..) = control.read(&mut chunk).await {
+            kept.lock()
+                .expect("the bytes")
+                .extend_from_slice(&chunk[..n]);
+        }
     });
     assert_eq!(served.f.hub.stream_tasks(), 2, "control: both streams run");
-    stall(&served).await;
-    until("the stalled task exits", || {
-        served.f.hub.stream_tasks() == 1
-    })
-    .await;
-    let pending = served.f.hub.stream_aborts_pending();
-    let [waited] = pending.as_slice() else {
-        panic!("one forced abort, got {pending:?}")
-    };
-    assert!(
-        *waited >= Duration::from_millis(WRITE_DEADLINE_MS),
-        "the reservation stayed pending through the deadline: {waited:?}"
-    );
+    stall(&served, 1).await;
+    assert_one_abort_at_the_deadline(&served);
     // Its slot is back while its connection is still open: the same
     // principal, capped at one stream, opens another.
     let _again = connect(served.addr, "stalled", None).await;
     assert_eq!(served.f.hub.stream_tasks(), 2);
-    // Control: the reading stream is still served.
-    assert!(!drained.is_finished(), "the control stream was cut");
+    // Control: the reading stream receives the occurrence put after the
+    // abort, that one itself, not just any bytes a heartbeat would carry.
+    served.f.put("after").await;
+    until(
+        "the control stream receives the occurrence after the abort",
+        || String::from_utf8_lossy(&received.lock().expect("the bytes")).contains(AFTER),
+    )
+    .await;
 }
 
-// 1.3a: after a forced abort the connection ends without the final chunk.
+// 1.3a: after a forced abort at the write deadline the connection ends
+// without the final chunk.
 #[tokio::test]
 async fn forced_abort_http1_ends_without_the_final_chunk() {
     let served = serve().await;
     let mut stalled = connect(served.addr, "stalled", Some(4096)).await;
-    stall(&served).await;
-    until("the stalled task exits", || {
-        served.f.hub.stream_tasks() == 0
-    })
-    .await;
+    stall(&served, 0).await;
+    assert_one_abort_at_the_deadline(&served);
     let rest = read_to_end(&mut stalled).await;
     assert!(
         !rest.ends_with("0\r\n\r\n"),

@@ -63,6 +63,7 @@ src/gateway/server/listener.rs	serve	spawn	1	outside-calls	bridges the shutdown 
 src/gateway/server/persistence.rs	spawn_periodic_save	spawn	1	outside-calls	periodic state save loop
 src/gateway/server/run.rs	run	spawn	1	outside-calls	waits for shutdown and cancels the reload token
 src/gateway/server/run_steps.rs	start_capability_watcher	spawn	1	outside-calls	start-up capability scan run in the background; refusals only logged
+src/gateway/server/startup_owner.rs	own_startup	spawn	1	outside-calls	each start-up capability scan attempt as a child task the owner joins; a panic is logged and retried, a refusal is returned to the owner and logged
 src/gateway/server/stdio_loop.rs	run_stdio_on	spawn	1	no-refusal-inside	stdio stdout writer: writes already-decided answer frames from the queue to stdout
 src/gateway/server/stop_checkpoints.rs	start	spawn	1	no-refusal-inside	the stop's checkpoint loop: one pass a second until the last pass aborts it; each write runs on its own thread and only logs
 src/gateway/server/tools_changed.rs	spawn_drain	spawn	1	no-refusal-inside	tools/list_changed notification fan-out for HTTP sessions
@@ -93,6 +94,7 @@ src/gateway/ui/decisions.rs	start_discovery	spawn	1	outside-calls	keeps the web 
 src/gateway/ui/decisions.rs	start_with	spawn	4	outside-calls	the web UI decision source's background readers (the access log and the governance audit's decision records) and hand-off queue
 src/gateway/ui/decisions.rs	start_with	spawn-blocking	1	outside-calls	the web UI decision source's blocking log reader
 src/gateway/ui/decisions/accept.rs	accept	spawn-blocking	1	raised-at-join	writes one capability lock entry off the async workers under the config sidecar; the resolve request awaits it and answers its refusal or its commit, and a panicked write is a JoinError answered as the fixed 503; not a tool call
+src/gateway/ui/decisions/migrate.rs	accept	spawn-blocking	1	raised-at-join	creates the whole capability lock from the chosen files off the async workers under the config sidecar; the resolve request awaits it and answers its refusal or its commit, and a panicked write is a JoinError answered as the fixed 503; not a tool call
 src/gateway/ui/decisions/migrate.rs	candidates_decision	spawn-blocking	1	raised-at-join	reads every eligible capability file and encodes the candidates answer on the blocking pool under the one-scan permit; a panicked scan is a JoinError answered as the fixed 503; not a tool call
 src/gateway/ui/discovery.rs	list_discovery	spawn-blocking	1	no-refusal-inside	reads gateway.yaml off the async workers for the discovery list; a read failure returns as a 503
 src/gateway/ui/discovery_adopt.rs	adopt_discovery	spawn-blocking	1	no-refusal-inside	reads gateway.yaml off the async workers before an adopt; a read failure returns as a 503

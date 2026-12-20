@@ -452,6 +452,35 @@ async fn readyz_waits_for_the_initial_capability_scan() {
     assert_eq!(get(&router, "/readyz", None).await, StatusCode::OK);
 }
 
+/// A scan that keeps failing is not ready and says so: "loading" while the
+/// first attempts run, then a fixed "failed to load, retrying" once five
+/// attempts have failed, with no error text in it (a probe is often reachable
+/// without credentials); only a published scan turns it ready.
+#[tokio::test]
+async fn readyz_says_failed_to_load_without_an_error_once_five_scan_attempts_have_failed() {
+    let (state, _store) = test_router_app_state().await;
+    let capabilities = install_unscanned_capabilities(&state);
+    let router = create_router(state);
+
+    for _ in 1..=4 {
+        capabilities.note_scan_attempt_failed();
+    }
+    let (status, body) = get_text(&router, "/readyz").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(
+        body, "capabilities loading",
+        "four failures are still loading"
+    );
+
+    capabilities.note_scan_attempt_failed();
+    let (status, body) = get_text(&router, "/readyz").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body, "capabilities failed to load, retrying");
+
+    capabilities.mark_initial_scan_complete();
+    assert_eq!(get(&router, "/readyz", None).await, StatusCode::OK);
+}
+
 /// MIK-7268.READY.2: a backend that is installed but not yet loaded is not
 /// folded into healthy. The public body keeps its two fields; the admin view
 /// says why.

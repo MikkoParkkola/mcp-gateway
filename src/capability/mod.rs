@@ -68,6 +68,8 @@ mod lock_alias_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod lock_backend_tests;
+#[cfg(feature = "webui")]
+pub(crate) mod lock_migrate;
 mod lock_place;
 #[cfg(tp1)]
 #[cfg(test)]
