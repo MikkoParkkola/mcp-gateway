@@ -93,5 +93,9 @@ async fn an_old_page_is_not_committed_after_a_same_schema_reoffer() {
         "the full check ran and passed before the close"
     );
     assert_eq!(methods(&close), [TERMINATED, RESULT], "e2 never went");
+    assert!(
+        f.gate.judged.lock().iter().any(|frame| tag(frame) == "e2"),
+        "e2 reached the judge: the stale page got to the commit"
+    );
     assert_eq!(code(&close[0]), -32023);
 }

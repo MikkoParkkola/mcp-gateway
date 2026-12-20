@@ -73,8 +73,10 @@ impl StreamReader {
         };
         #[cfg(test)]
         self.hub.streams.after_record.pause().await;
-        // The credential's own end is judged after the live admission wait,
-        // so nothing can pass it between this check and the send.
+        // The credential's own end is judged after the live admission wait.
+        // Between this check and the send only an event frame waits (for the
+        // rings lock, below); it asks the deadline again under that lock,
+        // immediately before the queueing.
         match self.admitted().await {
             AccessVerdict::Admits => {}
             AccessVerdict::Undated => return Ok(Sent::Undated),
