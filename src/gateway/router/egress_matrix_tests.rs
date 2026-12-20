@@ -396,7 +396,16 @@ fn egress_every_dispatched_method_is_a_matrix_row_or_gateway_own() {
         "tasks/cancel",
         "logging/setLevel",
     ];
-    let missing: Vec<String> = dispatched_methods(include_str!("handlers.rs"))
+    let served = dispatched_methods(include_str!("handlers.rs"));
+    // Control: the census read the dispatcher, so an empty or partial read
+    // cannot pass the check below vacuously.
+    for known in ["initialize", "tools/call", "events/poll"] {
+        assert!(
+            served.iter().any(|name| name == known),
+            "{known} not read: {served:?}"
+        );
+    }
+    let missing: Vec<String> = served
         .into_iter()
         .filter(|name| !BACKEND_METHODS.contains(&name.as_str()))
         .filter(|name| !GATEWAY_OWN.contains(&name.as_str()))
@@ -413,30 +422,28 @@ fn egress_every_dispatched_method_is_a_matrix_row_or_gateway_own() {
 /// inside a macro call (an audit key such as `"method" => ...`) are not a
 /// match arm and are not read. A source that does not parse fails the row.
 fn dispatched_methods(source: &str) -> Vec<String> {
-    struct Arms(Vec<String>);
+    /// Every string literal a pattern holds, however it is nested (an
+    /// or-pattern, a binding, a tuple, a reference).
+    struct Literals(Vec<String>);
+    impl<'ast> syn::visit::Visit<'ast> for Literals {
+        fn visit_lit_str(&mut self, text: &'ast syn::LitStr) {
+            self.0.push(text.value());
+        }
+    }
+    struct Arms(Literals);
     impl<'ast> syn::visit::Visit<'ast> for Arms {
         fn visit_arm(&mut self, arm: &'ast syn::Arm) {
-            literals(&arm.pat, &mut self.0);
+            syn::visit::Visit::visit_pat(&mut self.0, &arm.pat);
             syn::visit::visit_arm(self, arm);
         }
     }
-    fn literals(pat: &syn::Pat, out: &mut Vec<String>) {
-        match pat {
-            syn::Pat::Lit(syn::PatLit {
-                lit: syn::Lit::Str(text),
-                ..
-            }) => out.push(text.value()),
-            syn::Pat::Or(or) => or.cases.iter().for_each(|case| literals(case, out)),
-            syn::Pat::Paren(inner) => literals(&inner.pat, out),
-            _ => {}
-        }
-    }
     let file = syn::parse_file(source).expect("the dispatcher source parses");
-    let mut arms = Arms(Vec::new());
+    let mut arms = Arms(Literals(Vec::new()));
     syn::visit::Visit::visit_file(&mut arms, &file);
     // The two slash-less methods are methods; other slash-less literals are
     // not.
     arms.0
+        .0
         .into_iter()
         .filter(|name| name.contains('/') || matches!(name.as_str(), "initialize" | "ping"))
         .collect()
