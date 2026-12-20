@@ -62,7 +62,7 @@ pub(crate) struct Attached {
 
 impl Drop for Attached {
     fn drop(&mut self) {
-        let detached = lock(&self.attached).take();
+        let detached = lock(&self.attached).clone();
         if let Some(shared) = detached {
             // Ends the fetch under the proxy's own lock, so the slot below
             // is freed only once every tunnel of that fetch is shut.
@@ -148,7 +148,7 @@ impl Front {
                 "this preview's time ran out before its fetch could start".to_owned(),
             ));
         }
-        *lock(&self.attached) = Some(proxy.shared.clone());
+        lock(&self.attached).get_or_insert_with(|| proxy.shared.clone());
         Ok(Attached {
             attached: self.attached.clone(),
             _slot: permit,
