@@ -261,3 +261,53 @@ fn the_rug_pull_scan_does_not_write_the_lock_state() {
         "the scan judged by the new lock without writing it"
     );
 }
+
+/// Lock order: the catalogue lock first, then the lock state. A reload holds
+/// the catalogue write lock and then writes the lock state; the web UI's
+/// lock-state finding must not hold the state while it reads the catalogue, or
+/// the two wait on each other. The reload is held inside the catalogue write
+/// lock, before the state is taken; the UI call runs beside it, with no lock
+/// file and a loaded capability (the case that reads the catalogue); then the
+/// reload is released. Both must end inside the hang bound.
+/// On the code before the fix this row's red is a timeout by nature: the UI
+/// call holds the state and waits for the catalogue, the reload holds the
+/// catalogue and waits for the state, and neither ends.
+/// One line that makes it fail: `lock_state_finding` matching on
+/// `self.lock.read().observed()` where it matches on `&self.lock_observed()`.
+/// Not checked by deleting it: nothing is compiled here.
+#[cfg(feature = "webui")]
+#[test]
+fn a_reload_and_the_web_ui_lock_check_do_not_wait_on_each_other() {
+    let fix = fixture(&["one"]);
+    reload(&fix);
+    assert_eq!(listed(&fix), ["one"]);
+    assert_eq!(fix.backend.lock_observed(), Observed::Missing);
+
+    let (gate, arrived, release): (Gate, Receiver<()>, SyncSender<()>) = Gate::open(Step::Commit);
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<&'static str>();
+    let backend = Arc::clone(&fix.backend);
+    let reload_done = done_tx.clone();
+    let reloading = std::thread::spawn(move || {
+        op_gate::arm(vec![gate]);
+        let _ = runtime().block_on(backend.reload());
+        let _ = reload_done.send("reload");
+    });
+    wait(&arrived);
+    let backend = Arc::clone(&fix.backend);
+    let asking = std::thread::spawn(move || {
+        let _ = backend.held_lock_files();
+        let _ = done_tx.send("ui");
+    });
+    // timing: absence. Gives the UI call time to reach the catalogue read it
+    // would block on; nothing observable says it has.
+    std::thread::sleep(Duration::from_secs(2));
+    release.send(()).expect("the reload is waiting");
+
+    for _ in 0..2 {
+        done_rx
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .expect("the reload and the UI call both end: neither waits on the other");
+    }
+    reloading.join().expect("the reload thread ends");
+    asking.join().expect("the UI thread ends");
+}

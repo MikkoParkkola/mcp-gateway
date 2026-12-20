@@ -233,6 +233,10 @@ impl CapabilityBackend {
         // publish below runs only once this guard has dropped.
         let installed = 'install: {
             let mut caps = self.capabilities.write();
+            // A row holds the reload here, with the catalogue write lock held
+            // and the lock state not yet taken.
+            #[cfg(test)]
+            super::super::op_gate::reach(super::super::op_gate::Step::Commit);
             // The last look at the lock, under the catalogue lock, and the
             // commit of its state in one step: a lock changed after the build
             // discards it, and then neither the lock state nor the findings
