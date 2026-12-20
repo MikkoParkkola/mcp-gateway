@@ -1,1 +1,0 @@
-src/gateway/server/run_steps.rs	start_capability_watcher	1	Holds the startup scan attempt closure that the startup owner retries; its account-bound branch calls that closure inline once. It makes no allow or deny decision; a test (h2_account_bound_http_startup_reaches_a_covered_part) checks the covered-part result of that branch
