@@ -32,9 +32,9 @@ pub(super) struct ProfileInputs<'a> {
 /// A profile's text and the values it enforces, for the `Isolation` report.
 /// Each list holds the paths of its own rules: `writable` paths are readable
 /// too; `listed_only` holds entries whose listing alone can be read (the
-/// root); `hidden` wins over the others, so anything under a `hidden` path
-/// is denied even where a `readable` or `writable` path covers it (the
-/// meaning `Isolation` gives the same lists).
+/// root). In `hidden`, the system denies win over `readable`, but the home
+/// rule comes after them and wins over them; the protected denies come last
+/// and win over everything, the home included.
 #[derive(Debug, Default)]
 pub(super) struct Profile {
     pub(super) text: String,

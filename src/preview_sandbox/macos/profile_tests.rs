@@ -3,7 +3,7 @@
 //! Rows for the Seatbelt profile text: quoting (R-a1), rule order and
 //! network (R-a2), injection staying one literal (R-a3) and the source row
 //! that keeps every path behind `quote` (R-a4). Pure text: every unix test
-//! build, Linux CI included.
+//! build that includes test part 1, Linux CI included.
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
