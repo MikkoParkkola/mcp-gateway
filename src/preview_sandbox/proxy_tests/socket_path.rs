@@ -16,9 +16,14 @@ use super::{FakeConnect, FakeInterfaces, FakeResolve};
 /// its terminating zero byte.
 const LIMIT: usize = if cfg!(target_os = "macos") { 103 } else { 107 };
 
-/// The longest socket name bound in the proxy's directory: the launcher puts
-/// its control socket beside the proxy's.
-const LONGEST: &str = "control.sock";
+/// The longest socket name bound in the proxy's directory: on Linux the
+/// launcher puts its control socket beside the proxy's; on macOS the proxy's
+/// own is the only one there.
+const LONGEST: &str = if cfg!(target_os = "linux") {
+    "control.sock"
+} else {
+    "proxy.sock"
+};
 
 /// What the directory adds to its base: a separator, the four-byte prefix,
 /// sixteen hex digits, a separator, then the longest socket name.
@@ -62,10 +67,16 @@ async fn a_socket_path_at_the_limit_binds_in_a_short_named_directory() {
         .expect("a short root");
     let base = base_of(root.path(), LIMIT - ADDED);
     let proxy = bind(&base).expect("a directory whose longest socket fits binds");
-    let control = proxy.unix_path().with_file_name(LONGEST);
-    assert_eq!(control.as_os_str().len(), LIMIT);
-    let _control = std::os::unix::net::UnixListener::bind(&control)
-        .expect("the longest socket beside the proxy's binds at exactly the limit");
+    let longest = proxy.unix_path().with_file_name(LONGEST);
+    assert_eq!(longest.as_os_str().len(), LIMIT);
+    if longest != proxy.unix_path() {
+        let _control = std::os::unix::net::UnixListener::bind(&longest)
+            .expect("the longest socket beside the proxy's binds at exactly the limit");
+    }
+    // The same base written with a trailing separator builds the same paths.
+    let mut slashed = base.as_os_str().to_owned();
+    slashed.push("/");
+    bind(Path::new(&slashed)).expect("a trailing separator adds no byte to the paths");
     let dir = proxy
         .unix_path()
         .parent()
