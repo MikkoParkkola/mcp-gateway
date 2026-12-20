@@ -13,6 +13,10 @@ use super::{super::lock_state::LockMode, CapabilityBackend};
 #[cfg(feature = "webui")]
 pub(crate) const LOCK_FINDING_KEY: &str = "<capability lock>";
 
+/// The lock changed (or moved) since a reload read it: nothing was written.
+#[derive(Debug)]
+pub(crate) struct Discarded;
+
 /// What one reload read of the lock: what the disk held, the lock mode that
 /// puts in force, the mode that was in force when it started, and the inputs it
 /// was read from, so the commit can look again.
@@ -199,8 +203,8 @@ impl CapabilityBackend {
 
     /// Commit the lock state a reload read, together with its catalogue, when
     /// nothing moved: the disk still holds what the snapshot read, and the lock
-    /// in force is the one it started from or produced. `None` is a discard,
-    /// with nothing written; `Some` holds the observation to log if it changed.
+    /// in force is the one it started from or produced. `Err` is a discard,
+    /// with nothing written; `Ok` holds the observation to log if it changed.
     /// The check and the write share one lock-state guard. Edits landing after
     /// the disk read are the named limit the next reload picks up. The refresh
     /// guard is a parameter so a caller cannot commit without holding it.
@@ -214,21 +218,21 @@ impl CapabilityBackend {
         &self,
         snapshot: LockSnapshot,
         _refresh: &tokio::sync::MutexGuard<'_, ()>,
-    ) -> Option<Option<Observed>> {
+    ) -> Result<Option<Observed>, Discarded> {
         let (config, roots) = &snapshot.inputs;
         // The disk read stays outside the lock-state guard.
         if observe(config, roots) != snapshot.observed {
-            return None;
+            return Err(Discarded);
         }
         // Check and write under one guard: no refresh lands between them.
         let mut live = self.lock.write();
         let mode = live.mode();
         if mode != snapshot.base && mode != snapshot.produced {
-            return None;
+            return Err(Discarded);
         }
         let changed = live.observed() != &snapshot.observed;
         live.refresh(snapshot.observed.clone());
-        Some(changed.then_some(snapshot.observed))
+        Ok(changed.then_some(snapshot.observed))
     }
 
     /// Hold off every other refresh of the lock state. A reload takes this

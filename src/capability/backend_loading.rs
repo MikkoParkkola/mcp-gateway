@@ -247,29 +247,13 @@ impl CapabilityBackend {
             // are written. With no config path there is no lock to look at.
             let lock_log = match lock_snapshot {
                 Some(snapshot) => match self.commit_lock(snapshot, &refresh_guard) {
-                    Some(logged) => logged,
-                    None => break 'install None,
+                    Ok(logged) => logged,
+                    Err(_) => break 'install None,
                 },
                 None => None,
             };
             self.store_findings(None, findings.clone());
-            let incoming: HashMap<&str, &CapabilityDefinition> = admitted
-                .iter()
-                .map(|(cap, _)| (cap.name.as_str(), cap))
-                .collect();
-            // Revoke the in-flight calls of a capability that is gone OR edited,
-            // and stop its children: a call holding the old definition must not
-            // start or replace a child under the new one.
-            let mut revoked = std::collections::HashSet::new();
-            for (name, &pos) in &caps.index {
-                if incoming
-                    .get(name.as_str())
-                    .is_none_or(|new| definition_changed(&caps.entries[pos], new))
-                {
-                    self.executor.bump_mcp_generation(name);
-                    revoked.insert(name.clone());
-                }
-            }
+            let revoked = self.revoke_changed(&caps, &admitted);
             // A row holds the swap here, before the catalogue is replaced,
             // while this write lock is still held.
             #[cfg(test)]
@@ -302,13 +286,7 @@ impl CapabilityBackend {
         drop(refresh_guard);
         let Some((seq, part, shadowed, lock_log)) = installed else {
             drop(operation);
-            warn!(
-                backend = %self.name,
-                "Capability reload discarded: the capability lock changed while it was built"
-            );
-            return Err(crate::Error::Internal(
-                "the capability lock changed during the reload; nothing was installed".to_owned(),
-            ));
+            return Err(self.discarded_error());
         };
         // The catalogue lock is released. A row holds this gap. The publish
         // runs with that lock free; the operation lock is still held.
@@ -324,13 +302,25 @@ impl CapabilityBackend {
         self.log_summary(&findings);
 
         self.warn_shadowed(&shadowed);
-        if dirs.is_empty() {
+        self.log_reload_outcome(dirs.len(), &failed_dirs, &refused_logs, total);
+        Ok(total)
+    }
+
+    /// The lines a finished reload writes once its locks are released.
+    fn log_reload_outcome(
+        &self,
+        directories: usize,
+        failed_dirs: &[(String, String)],
+        refused_logs: &[(String, String)],
+        total: usize,
+    ) {
+        if directories == 0 {
             debug!(backend = %self.name, "No directories to reload");
         }
-        for (dir, error) in &failed_dirs {
+        for (dir, error) in failed_dirs {
             warn!(backend = %self.name, directory = %dir, error = %error, "Failed to reload directory");
         }
-        for (capability, error) in &refused_logs {
+        for (capability, error) in refused_logs {
             warn!(
                 backend = %self.name,
                 capability = %capability,
@@ -338,8 +328,43 @@ impl CapabilityBackend {
                 "Capability refused on reload: its account binding does not resolve"
             );
         }
-        info!(backend = %self.name, count = total, directories = dirs.len(), "Hot-reloaded capabilities");
-        Ok(total)
+        info!(backend = %self.name, count = total, directories, "Hot-reloaded capabilities");
+    }
+
+    /// Calls in flight on a capability that is gone or edited are revoked, and
+    /// its children stop: a call holding the old definition must not start or
+    /// replace a child under the new one. The names revoked.
+    fn revoke_changed(
+        &self,
+        caps: &super::IndexedCapabilities,
+        admitted: &[(CapabilityDefinition, Option<super::indexed::ServedSource>)],
+    ) -> std::collections::HashSet<String> {
+        let incoming: HashMap<&str, &CapabilityDefinition> = admitted
+            .iter()
+            .map(|(cap, _)| (cap.name.as_str(), cap))
+            .collect();
+        let mut revoked = std::collections::HashSet::new();
+        for (name, &pos) in &caps.index {
+            if incoming
+                .get(name.as_str())
+                .is_none_or(|new| definition_changed(&caps.entries[pos], new))
+            {
+                self.executor.bump_mcp_generation(name);
+                revoked.insert(name.clone());
+            }
+        }
+        revoked
+    }
+
+    /// What a reload returns when the lock changed while it was built.
+    fn discarded_error(&self) -> crate::Error {
+        warn!(
+            backend = %self.name,
+            "Capability reload discarded: the capability lock changed while it was built"
+        );
+        crate::Error::Internal(
+            "the capability lock changed during the reload; nothing was installed".to_owned(),
+        )
     }
 
     /// [`Self::shadowed_in`] the files a startup load admitted: the file
