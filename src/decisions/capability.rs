@@ -44,6 +44,13 @@ pub(crate) enum FindingKind {
     LockMissing,
 }
 
+impl FindingKind {
+    /// True for a finding about the lock file as a whole, not a capability file.
+    pub(crate) const fn about_the_lock(self) -> bool {
+        matches!(self, Self::LockMissing)
+    }
+}
+
 /// One file the lock holds back or has not approved, as the last load of its
 /// root judged it.
 #[derive(Debug, Clone, PartialEq, Eq)]
