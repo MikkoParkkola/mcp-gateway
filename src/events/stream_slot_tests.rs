@@ -132,11 +132,11 @@ async fn a_release_frees_the_slot_under_the_openers_lock() {
     let taken = f.hub.stream_slots_free();
     let (reached, go_on) = f.hub.streams.in_release.arm();
     let releasing = std::thread::spawn(move || place.release());
-    crate::test_pause::within(
-        "the release is about to give the permit back",
-        reached.notified(),
-    )
-    .await;
+    // Waited for with the test thread blocked, not awaited: an await would
+    // let the paused clock run on to the stream task's write deadline, whose
+    // own give-up is a release too, on this thread, and it would take the
+    // pause point (or free the slot) before the row's release does.
+    crate::test_pause::reached_blocking("the release's pause point", &reached);
     assert!(f.hub.stream_openers_locked(), "the release holds the lock");
     assert_eq!(f.hub.stream_slots_free(), taken, "the permit is still out");
     go_on.notify_one();
