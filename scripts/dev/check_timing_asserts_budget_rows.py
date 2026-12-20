@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import unittest
 
-from check_timing_asserts_fixtures import PATH, guard
+from check_timing_asserts_fixtures import HANG, PATH, guard
 
 PRODUCT_PATH = "src/x.rs"
 PRODUCT = """\
@@ -31,8 +31,7 @@ pub(crate) async fn pair_within(first: Duration, second: Duration) -> R {
     todo!()
 }
 """
-# The test hang bound, defined where the resolver reads it from source.
-HANG = {"HANG_BOUND": [("src/gateway/mod.rs", "Duration::from_secs(30)")]}
+# The test hang bound table is the fixtures module's HANG.
 
 
 def test_file(body: str, attrs: str = "#[tokio::test]", prelude: str = "") -> str:

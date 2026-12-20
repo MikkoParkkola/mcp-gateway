@@ -130,8 +130,29 @@ impl StreamJudge {
         self.admit_hiding(Payload::Request(document), hidden)
     }
 
+    /// Whether `document` would be admitted: the decision `judge_frame`
+    /// takes, with nothing handed to the audit. For a probe that must record
+    /// nothing, such as a look at what a restart would skip.
+    pub(crate) fn would_admit(
+        &self,
+        document: serde_json::Value,
+        hidden: Option<&ReadAttribution>,
+    ) -> bool {
+        matches!(
+            self.admission(Payload::Request(document), hidden),
+            Admission::Admitted(_)
+        )
+    }
+
     fn admit(&self, payload: Payload) -> Option<OutboundFrame> {
         self.admit_hiding(payload, None)
+    }
+
+    /// The one decision, with no side effect: admitted, or blocked with the
+    /// evidence of why.
+    fn admission(&self, payload: Payload, hidden: Option<&ReadAttribution>) -> Admission {
+        let key = self.key.get().map(String::as_str);
+        admission(self.guard.as_deref(), key, payload, hidden)
     }
 
     fn admit_hiding(
@@ -139,8 +160,7 @@ impl StreamJudge {
         payload: Payload,
         hidden: Option<&ReadAttribution>,
     ) -> Option<OutboundFrame> {
-        let key = self.key.get().map(String::as_str);
-        match admission(self.guard.as_deref(), key, payload, hidden) {
+        match self.admission(payload, hidden) {
             Admission::Admitted(frame) => Some(frame),
             Admission::Blocked(evidence) => {
                 self.audit.submit(evidence);

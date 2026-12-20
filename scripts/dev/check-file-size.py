@@ -39,9 +39,7 @@ and its own donors, so one kind's shrink never pays for the other's growth.
 Python under scripts/ is held to the same ceiling and ratchet: the tracked
 `.py` files (git's own list), their lines counted as they are, a final line
 with no newline included. A new file, a renamed one and an inflated count have
-no past size at the base and are refused. For now (ENFORCE_SCRIPTS) an oversized
-script with no baseline row is reported, not refused (a listed script still may not
-grow), `--update` leaves every existing script row alone, and the next change drops that.
+no past size at the base and are refused.
 
 Usage:
     check-file-size.py                 # check, exit 1 on a regression
@@ -69,10 +67,6 @@ SCANNED = ("src", "tests", "crates")
 # so nothing tracked can hide and an untracked install is not source); its lines are counted raw, with none of
 # the Rust rules above, and a final line with no newline still counts.
 SCRIPTS = "scripts"
-# Transitional, and the next change deletes it: scripts are measured, but an oversized script with no baseline
-# row is only reported (NOTE), and --update records no script row. The release line's own gate refuses a change
-# that adds baseline rows for files it does not measure, so the rows follow once this version is on the line.
-ENFORCE_SCRIPTS = False
 
 DECLARATION = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?mod\s+\w+\s*;\s*$")
 # Built-in attributes that carry no code. A macro attribute above a `mod` could
@@ -329,23 +323,15 @@ def main(argv: list[str] | None = None) -> int:
     sizes = measure()
 
     if args.update:
-        rows = {p: n for p, n in sizes.items() if ENFORCE_SCRIPTS or kind_of(p) == "rust"}
-        if not ENFORCE_SCRIPTS:  # scripts are not enforced yet: their existing rows stay exactly as they are
-            rows.update({p: n for p, n in load_baseline().items() if kind_of(p) == "script"})
-        write_baseline(rows, load_moved())
-        print(f"baseline updated: {len(rows)} files over {CEILING} lines")
+        write_baseline(sizes, load_moved())
+        print(f"baseline updated: {len(sizes)} files over {CEILING} lines")
         return 0
 
     baseline = load_baseline()
     new = sorted(p for p in sizes if p not in baseline)
-    unlisted = [p for p in new if kind_of(p) == "script" and not ENFORCE_SCRIPTS]
-    new = [p for p in new if p not in unlisted]
     grown = sorted(p for p in sizes if p in baseline and sizes[p] > baseline[p])
     fixed = sorted(p for p in baseline if p not in sizes)
 
-    for path in unlisted:
-        print(f"NOTE {path}: {sizes[path]} lines, over the {CEILING}-line ceiling and has no baseline row;"
-              " scripts are not enforced yet")
     for path in new:
         print(f"FAIL {path}: {sizes[path]} lines, over the {CEILING}-line ceiling")
     for path in grown:
