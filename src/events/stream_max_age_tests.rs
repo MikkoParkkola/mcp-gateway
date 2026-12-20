@@ -165,7 +165,9 @@ async fn max_age_restart_takes_one_snapshot() {
 /// wait below still fails the row. The thread dies with the run.
 fn open_on_an_undated_snapshot(f: &Fixture, params: Value) -> Option<super::types::RpcError> {
     f.hub.tap_before_snapshot(Box::new(|| {
-        let now = u64::try_from(chrono::Utc::now().timestamp()).expect("after the epoch");
+        // Read before the queue is filled: a read made after it would pop one
+        // of the queued values.
+        let now = crate::clock::unix_secs().expect("a readable clock");
         std::mem::forget(crate::clock::test_clock::queued(&[Some(now), None]));
     }));
     let (hub, gate, stop) = (
