@@ -209,6 +209,12 @@ impl CapabilityBackend {
     /// with nothing written; `Some` holds the observation to log if it changed.
     /// The check and the write share one lock-state guard. Edits landing after
     /// the disk read are the named limit the next reload picks up.
+    ///
+    /// Lock order, for every code path: the catalogue lock first, then the
+    /// lock state, never the reverse. A reload holds the catalogue write lock
+    /// when it calls this, so no code may hold a lock-state guard while it
+    /// waits for the catalogue (copy what it needs first, as `lock_observed`
+    /// does).
     pub(crate) fn commit_lock(&self, snapshot: LockSnapshot) -> Option<Option<Observed>> {
         let (config, roots) = &snapshot.inputs;
         // The disk read stays outside the lock-state guard.
