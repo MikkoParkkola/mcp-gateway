@@ -209,9 +209,11 @@ async fn more_drain_reads_only_after_capacity() {
     // One in the channel; the second waits for room before it is judged.
     assert_eq!(judged_events(), 1, "nothing judged ahead of the reader");
     let reads = f.hub.tap_snapshots();
-    // The first page is 64 occurrences: with 63 taken the last sits in the
-    // channel, so page two must not have been read yet.
+    // The first page is 64 occurrences: with 63 taken the last goes into the
+    // channel, which is then full. The wait lets the stream task run up to
+    // its next wait for room; page two must not have been read by then.
     let mut got = tags(&mut again, 63).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(
         f.hub.tap_snapshots(),
         reads,

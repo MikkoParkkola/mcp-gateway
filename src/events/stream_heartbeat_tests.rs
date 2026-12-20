@@ -145,7 +145,8 @@ async fn heartbeat_due_mid_page_uses_the_last_sent_cursor() {
 // 2.46: a tick that falls due between two pages goes out before the next
 // page is read. The frame order alone cannot show it: a tick sent mid-page
 // after page two was read comes out in the same order. So the row counts the
-// tap reads between e63 and e64: the tick's own fresh read, then page two.
+// tap reads: when the tick arrives only its own fresh read has happened, and
+// by e64 page two has been read once after it.
 #[tokio::test(start_paused = true)]
 async fn tick_due_between_pages_is_sent_before_the_next_read() {
     let f = fixture();
@@ -164,6 +165,11 @@ async fn tick_due_between_pages_is_sent_before_the_next_read() {
     tokio::time::sleep(Duration::from_secs(6)).await;
     assert_eq!(tag(&again.frame().await), "e63");
     assert_eq!(method(&again.frame().await), HEARTBEAT, "before page two");
+    assert_eq!(
+        f.hub.tap_snapshots() - reads,
+        1,
+        "the tick's own read only: page two not read before the tick"
+    );
     assert_eq!(tag(&again.frame().await), "e64");
     assert_eq!(
         f.hub.tap_snapshots() - reads,
