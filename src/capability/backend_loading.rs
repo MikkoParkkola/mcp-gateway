@@ -245,19 +245,19 @@ impl CapabilityBackend {
             // commit of its state in one step: a lock changed after the build
             // discards it, and then neither the lock state nor the findings
             // are written. With no config path there is no lock to look at.
-            let lock_log = match lock_snapshot {
-                Some(snapshot) => match self.commit_lock(snapshot, &refresh_guard) {
-                    Ok(logged) => logged,
-                    Err(_) => break 'install None,
-                },
-                None => None,
-            };
-            self.store_findings(None, findings.clone());
+            // Mutant 5: the lock look and the findings write come late.
+            let (lock_snapshot_late, refresh_late) = (lock_snapshot, &refresh_guard);
             let revoked = self.revoke_changed(&caps, &admitted);
             // A row holds the swap here, before the catalogue is replaced,
             // while this write lock is still held.
             #[cfg(test)]
             super::super::op_gate::reach(super::super::op_gate::Step::Swap);
+            let Some(lock_log) = lock_snapshot_late
+                .map_or(Some(None), |snap| self.commit_lock(snap, refresh_late).ok())
+            else {
+                break 'install None;
+            };
+            self.store_findings(None, findings.clone());
             caps.install(admitted);
             caps.settle_absent(refused);
             crate::capability::pacing::seed_from(self.pacing_owner, &caps.entries);
