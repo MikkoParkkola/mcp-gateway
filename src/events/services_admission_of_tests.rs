@@ -141,13 +141,14 @@ async fn a_key_server_token_is_live_until_revoked() {
 async fn a_delegated_bearer_is_live_while_the_key_server_accepts_it() {
     let ks = super::tests::key_server(true);
     let now = crate::clock::unix_secs().expect("a readable clock");
+    let bound_provider = crate::gateway::auth::live::provider_fingerprint(&ks, "https://idp");
     let binding = LiveBinding::OidcBearer {
         issuer: "https://idp".into(),
         subject: "u".into(),
         email: "u@corp.example".into(),
         groups: Vec::new(),
         issued_at: Some(now),
-        provider_sha256: crate::gateway::auth::live::provider_fingerprint(&ks, "https://idp"),
+        provider_sha256: bound_provider.clone(),
         trusted_email: None,
     };
     let held = credential(Kind::OidcBearer, Some(binding));
@@ -160,10 +161,7 @@ async fn a_delegated_bearer_is_live_while_the_key_server_accepts_it() {
     // refusal comes from delegated bearers being off.
     assert_eq!(
         crate::gateway::auth::live::provider_fingerprint(&switched_off, "https://idp"),
-        crate::gateway::auth::live::provider_fingerprint(
-            &super::tests::key_server(true),
-            "https://idp"
-        ),
+        bound_provider,
         "the same provider"
     );
     let off = running(switched_off);
