@@ -11,6 +11,7 @@ P	src/cli/stdout.rs		macro_rules!(($ ($ arg : tt) *) => { { use :: std :: io :: 
 P	src/commands/upgrade.rs	check_upgrade	std::io::stderr()	serve path: the stream for the once-only webhook notice, fixed text
 P	src/commands/confirm.rs	confirm	eprintln!("Nothing was changed.")	CLI only: a deleting command the person declined, fixed text
 P	src/commands/confirm.rs	confirm	io::stderr()	CLI only: the stream the confirm question is shown on (the question names the item from the command's own arguments, as its other output does)
+P	src/commands/remote_destination.rs	announce	writeln!(std :: io :: stderr () , "Sending to {base} ({})." , destination . source ())	CLI only: the one line naming the gateway a typed remote command sends to and where that came from (a base URL the command already holds, a fixed source word); a failed write is ignored
 P	src/commands/upgrade.rs	migrate_3_0_0_multi_user_notice	eprintln!("{NOTICE_AUTH_DISABLED}")	serve path: a migration notice of fixed text
 P	src/commands/upgrade.rs	migrate_3_0_0_multi_user_notice	eprintln!("{NOTICE_MULTI_USER_DEFAULT}")	serve path: a migration notice of fixed text
 P	src/commands/upgrade.rs	migrate_4_0_0_release_notice	eprintln!("v4.0.0: {} changes need your attention. No config was changed automatically.\n{body}" , NOTICE_4_0_0_ITEMS . len ())	serve path: a migration notice of fixed text
