@@ -97,24 +97,24 @@ async fn a_held_key_removed_from_the_live_config_has_no_live_backends() {
     use crate::gateway::streaming::ViewSubject;
     let (state, _store) =
         crate::gateway::router::tests::test_router_app_state_with_auth(&one_key(true)).await;
-    let hold = |key: &str| {
+    let presenting = |key: &str| {
         let mut headers = axum::http::HeaderMap::new();
         let bearer = format!("Bearer {key}").parse().expect("a header value");
         headers.insert(axum::http::header::AUTHORIZATION, bearer);
         crate::gateway::auth::live::held_credential(&headers).expect("held")
     };
-    let held = hold("key-alpha");
-    let other = hold("key-beta");
+    let dropped_key = presenting("key-alpha");
+    let added_key = presenting("key-beta");
     let subject = ViewSubject::default();
     let backends = || vec!["alpha".to_owned()];
-    let open = super::live_backends(&state, (Some(&held), &subject), "", backends()).await;
+    let open = super::live_backends(&state, (Some(&dropped_key), &subject), "", backends()).await;
     assert!(open.is_some(), "control: the configured key resolves");
     let mut reloaded = (*state.live_config.get()).clone();
     reloaded.auth = one_key(false);
     state.live_config.set(reloaded);
-    let closed = super::live_backends(&state, (Some(&held), &subject), "", backends()).await;
+    let closed = super::live_backends(&state, (Some(&dropped_key), &subject), "", backends()).await;
     assert!(closed.is_none(), "a key the live config dropped is dead");
     // Control: the reload replaced the key table rather than breaking it.
-    let kept = super::live_backends(&state, (Some(&other), &subject), "", backends()).await;
+    let kept = super::live_backends(&state, (Some(&added_key), &subject), "", backends()).await;
     assert!(kept.is_some(), "the key the reload added resolves");
 }
