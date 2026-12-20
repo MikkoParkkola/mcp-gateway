@@ -236,7 +236,7 @@ impl CapabilityBackend {
         // Check and write under one guard: no refresh lands between them.
         let mut live = self.lock.write();
         let mode = live.mode();
-        if mode != snapshot.base && mode != snapshot.produced {
+        if mode != snapshot.base {
             return Err(Discarded);
         }
         let changed = live.is_news(&snapshot.observed);
