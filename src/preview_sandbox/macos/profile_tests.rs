@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Rows for the Seatbelt profile text: quoting (R-a1), rule order and
 //! network (R-a2), injection staying one literal (R-a3) and the source row
-//! that keeps every path behind `quote` (R-a4). Pure text: every OS.
+//! that keeps every path behind `quote` (R-a4). Pure text: every unix test
+//! build, Linux CI included.
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
@@ -13,7 +14,9 @@ use crate::preview_sandbox::Refusal;
 
 /// The refusal `quote` gives for a path in `role`.
 fn refused(role: &str) -> Result<String, Refusal> {
-    Err(Refusal::Step(format!("writing the {role} path into the sandbox profile")))
+    Err(Refusal::Step(format!(
+        "writing the {role} path into the sandbox profile"
+    )))
 }
 
 /// Kills "a character is left unescaped", "the two escapes run as two
@@ -115,12 +118,22 @@ fn r_a2_rules_come_in_the_adr_order() {
 fn r_a2_report_matches_the_rules() {
     let profile = run_profile();
     assert_eq!(profile.listed_only, ["/"]);
-    assert!(!profile.readable.iter().any(|p| p == "/"), "{profile:?}");
-    for tree in ["/usr", "/bin", "/System", "/Library/Frameworks"] {
-        assert!(profile.readable.iter().any(|p| p == tree), "{profile:?}");
-    }
+    assert_eq!(
+        profile.readable,
+        [
+            "/usr",
+            "/bin",
+            "/System",
+            "/Library/Frameworks",
+            "/dev/urandom",
+            "/private/var/select/sh"
+        ]
+    );
     assert_eq!(profile.writable, ["/dev/null", "/dev/zero", "/h"]);
-    assert_eq!(profile.hidden, ["/usr/local", "/Users", "/System/Volumes", "/p"]);
+    assert_eq!(
+        profile.hidden,
+        ["/usr/local", "/Users", "/System/Volumes", "/p"]
+    );
 }
 
 /// Kills "a builder writes a path without `quote`": a home and a protected
@@ -136,9 +149,18 @@ fn r_a3_a_path_cannot_add_a_rule() {
     })
     .expect("profile")
     .text;
-    at(&text, r#"(allow file-read* file-write* (subpath "/h\")(allow network*)(\""))"#);
-    at(&text, r#"(deny file-read* file-write* (subpath "/p\")(allow default)(\""))"#);
-    assert!(!text.lines().any(|l| l.starts_with("(allow default")), "{text}");
+    at(
+        &text,
+        r#"(allow file-read* file-write* (subpath "/h\")(allow network*)("))"#,
+    );
+    at(
+        &text,
+        r#"(deny file-read* file-write* (subpath "/p\")(allow default)("))"#,
+    );
+    assert!(
+        !text.lines().any(|l| l.starts_with("(allow default")),
+        "{text}"
+    );
     assert!(!text.contains("network-"), "{text}");
 
     let root = [PathBuf::from("/")];
@@ -163,12 +185,24 @@ fn r_a3_a_path_cannot_add_a_rule() {
 fn r_a4_paths_reach_the_profile_only_through_quote() {
     let source = include_str!("profile.rs");
     for (opening, helper) in [("(subpath ", "fn subpath("), ("(literal ", "fn literal(")] {
-        assert_eq!(source.matches(opening).count(), 1, "{opening} in profile.rs");
+        assert_eq!(
+            source.matches(opening).count(),
+            1,
+            "{opening} in profile.rs"
+        );
         let body = &source[source.find(helper).expect(helper)..];
         let body = &body[..body.find("\n}\n").expect("helper end")];
-        assert!(body.contains(opening) && body.contains("quote("), "{helper}");
+        assert!(
+            body.contains(opening) && body.contains("quote("),
+            "{helper}"
+        );
     }
-    for opening in [r#"(subpath ""#, r#"(literal ""#, r#"(subpath \""#, r#"(literal \""#] {
+    for opening in [
+        r#"(subpath ""#,
+        r#"(literal ""#,
+        r#"(subpath \""#,
+        r#"(literal \""#,
+    ] {
         assert!(!source.contains(opening), "profile.rs holds {opening}");
     }
 }

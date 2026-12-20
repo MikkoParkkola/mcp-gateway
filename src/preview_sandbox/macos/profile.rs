@@ -30,9 +30,11 @@ pub(super) struct ProfileInputs<'a> {
 }
 
 /// A profile's text and the values it enforces, for the `Isolation` report.
-/// The lists are disjoint: a path is in exactly one. `writable` paths are
-/// readable too; `listed_only` holds entries whose listing alone can be read
-/// (the root); `hidden` is denied even under a readable tree.
+/// Each list holds the paths of its own rules: `writable` paths are readable
+/// too; `listed_only` holds entries whose listing alone can be read (the
+/// root); `hidden` wins over the others, so anything under a `hidden` path
+/// is denied even where a `readable` or `writable` path covers it (the
+/// meaning `Isolation` gives the same lists).
 #[derive(Debug, Default)]
 pub(super) struct Profile {
     pub(super) text: String,
@@ -181,7 +183,9 @@ pub(super) fn build(inputs: &ProfileInputs<'_>) -> Result<Profile, Refusal> {
     }
     if let Reach::Proxy { port } = inputs.reach {
         // A u16 written as decimal digits: nothing else reaches the rule.
-        lines.push(format!(r#"(allow network-outbound (remote tcp "localhost:{port}"))"#));
+        lines.push(format!(
+            r#"(allow network-outbound (remote tcp "localhost:{port}"))"#
+        ));
     }
     let mut text = lines.join("\n");
     text.push('\n');
