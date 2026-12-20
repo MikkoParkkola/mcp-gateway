@@ -171,6 +171,9 @@ struct Shared {
     /// Runs as a revoke's teardown starts, before its sockets shut.
     #[cfg(test)]
     on_end: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    /// Connections handed to this proxy's service, for the rows.
+    #[cfg(test)]
+    served: std::sync::atomic::AtomicUsize,
 }
 
 impl Shared {
@@ -235,6 +238,8 @@ impl AllowlistProxy {
             allowed: Mutex::new(&admission::ALLOWED),
             #[cfg(test)]
             on_end: Mutex::new(None),
+            #[cfg(test)]
+            served: std::sync::atomic::AtomicUsize::new(0),
         });
         // Every fallible step comes first, so a failure leaves no task or
         // directory behind; the task is spawned only once all is bound.
@@ -307,6 +312,12 @@ impl AllowlistProxy {
         lock(&self.shared.live)
             .as_ref()
             .map(|l| l.credential.clone())
+    }
+
+    /// How many connections this proxy's service was handed, for the rows.
+    #[cfg(test)]
+    pub(crate) fn served(&self) -> usize {
+        self.shared.served.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Install `hook` to run as each revoke's teardown starts, for the rows.
@@ -418,6 +429,10 @@ pub(crate) const BOUNDS: Bounds = Bounds {
 /// Serve one accepted connection, or drop it (closing it) when the proxy
 /// is already serving [`MAX_CONNECTIONS`].
 fn serve_connection<S: Tunnel + 'static>(stream: S, shared: &Arc<Shared>) {
+    #[cfg(test)]
+    shared
+        .served
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let Ok(permit) = shared.permits.clone().try_acquire_owned() else {
         tracing::debug!("preview proxy at its connection bound; dropped a connection");
         return;
@@ -604,10 +619,11 @@ where
     }
 }
 
-/// The production parts on Linux: the system resolver (the proxy applies the
+/// The production parts: the system resolver (the proxy applies the
 /// SSRF deny list to its answer itself and dials only what it checked), a
-/// plain dial, and the host's own addresses read from /proc at each call.
-#[cfg(target_os = "linux")]
+/// plain dial, and the host's own addresses read at each call (from /proc on
+/// Linux, from the interface list on macOS).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) struct System;
 
 #[cfg(target_os = "linux")]
@@ -634,6 +650,10 @@ mod admission;
 use admission::{Status, admit};
 mod host_addresses;
 use host_addresses::within;
+#[cfg(any(target_os = "macos", test))]
+mod front;
+#[cfg(any(target_os = "macos", test))]
+mod host_addresses_macos;
 
 #[cfg(tp1)]
 #[cfg(test)]
