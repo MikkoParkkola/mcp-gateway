@@ -4,9 +4,35 @@
 //! places were all sealed, a place told again under a fresh seal, and (for a
 //! row) where a cursor points.
 
-use super::{Tap, TapPage};
+use super::{Rings, Tap, TapPage};
 use crate::events::EventsHub;
 use crate::events::rpc::Caller;
+
+impl Rings {
+    /// How many times `name` has been withdrawn: the one reading every
+    /// comparison of the count uses. It only grows, by one for each
+    /// `Tap::withdraw` that names the type.
+    pub(super) fn count(&self, name: &str) -> u64 {
+        self.withdrawals.get(name).copied().unwrap_or(0)
+    }
+}
+
+impl EventsHub {
+    /// Run `commit` only if `name` was not withdrawn since `ring` was read
+    /// from `tap_generation`; `None` when it was. The compare and the
+    /// commit are one step under the lock a withdrawal takes, so none can land
+    /// between them. `commit` must be synchronous and short, and must not
+    /// call back into the hub: it runs under the rings lock.
+    pub(in crate::events) fn tap_commit_if_current<T>(
+        &self,
+        name: &str,
+        ring: u64,
+        commit: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let rings = self.tap.rings.lock();
+        (rings.count(name) == ring).then(commit)
+    }
+}
 
 #[cfg(test)]
 impl Tap {

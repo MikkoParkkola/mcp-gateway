@@ -243,7 +243,7 @@ impl Tap {
     /// when it commits.
     fn generation(&self, name: &str) -> u64 {
         let rings = self.rings.lock();
-        rings.withdrawals.get(name).copied().unwrap_or(0)
+        rings.count(name)
     }
 
     /// The types that have a ring now.
@@ -263,7 +263,7 @@ impl Tap {
     /// `name`'s ring, made if absent, when `name` was not withdrawn since
     /// `seen`.
     fn ring<'a>(rings: &'a mut Rings, name: &str, seen: u64) -> Option<&'a mut Ring> {
-        if rings.withdrawals.get(name).copied().unwrap_or(0) != seen {
+        if rings.count(name) != seen {
             return None;
         }
         if !rings.by_name.contains_key(name) {

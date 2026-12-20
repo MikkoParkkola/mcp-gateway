@@ -48,6 +48,29 @@ async fn withdrawal_and_removal_during_the_judge_commit_nothing() {
     assert_eq!(code(&close[0]), -32023);
 }
 
+// The commit step runs its closure once while the count is the one read, and
+// not at all after a withdrawal; a count read after the withdrawal is current.
+#[tokio::test(start_paused = true)]
+async fn the_commit_runs_only_while_the_count_is_unchanged() {
+    let f = fixture();
+    let ring = f.hub.tap_generation(NAME);
+    let mut ran = 0;
+    let first = f.hub.tap_commit_if_current(NAME, ring, || {
+        ran += 1;
+        7
+    });
+    assert_eq!(first, Some(7));
+    assert!(f.hub.withdraw(&[NAME.to_owned()]));
+    let after = f.hub.tap_commit_if_current(NAME, ring, || {
+        ran += 1;
+        8
+    });
+    assert_eq!(after, None, "the old count is not current");
+    assert_eq!(ran, 1, "the closure did not run");
+    let now = f.hub.tap_generation(NAME);
+    assert_eq!(f.hub.tap_commit_if_current(NAME, now, || 9), Some(9));
+}
+
 // The stream holds a page of e1, e2, e3 when the type is withdrawn and
 // offered again with the same schemas. The full check that the next frame
 // triggers PASSES and takes a fresh view of the signals, so only a count

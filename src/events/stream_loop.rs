@@ -8,7 +8,7 @@ use tokio::time::Instant;
 
 use super::stream::Item;
 use super::stream_limits::{Exit, Reason, race};
-use super::stream_send::Sent;
+use super::stream_send::{Commit, Sent};
 use super::stream_task::{Check, StreamReader};
 use super::tap::TapRead;
 
@@ -122,7 +122,7 @@ impl StreamReader {
         } else {
             self.frames.heartbeat(&place)
         };
-        match self.send(permit, frame, None).await? {
+        match self.send(permit, frame, None, Commit::Place).await? {
             Sent::Written => {
                 self.gap = false;
                 self.told = place;
@@ -185,6 +185,9 @@ impl StreamReader {
                 }
                 Check::Close(reason) => return Err(Exit::Close(reason)),
             }
+            // Read before the page is: a withdrawal after this point shows
+            // as a different count when a frame of the page is committed.
+            let ring = self.hub.tap_generation(&self.name);
             let TapRead::Page(page) = self.read_raced(PAGE).await? else {
                 return Err(Exit::Close(Reason::Revoked));
             };
@@ -229,7 +232,10 @@ impl StreamReader {
                 }
                 // Withheld: left out, and the place still moves past it; the
                 // place the reader was told moves only with a frame written.
-                match self.send(permit, frame, item.attribution).await? {
+                match self
+                    .send(permit, frame, item.attribution, Commit::Event(ring))
+                    .await?
+                {
                     Sent::Undated => return Ok(()),
                     Sent::Written => self.told.clone_from(&item.cursor),
                     Sent::Withheld => {}
