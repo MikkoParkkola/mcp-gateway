@@ -6,8 +6,9 @@
 //! with the step named and leave no preview directory; an attach that times
 //! out leaves its directory for the sweep. On macOS, with the real
 //! `hdiutil`: writing past 1 GiB inside the home fails with a full volume, a
-//! plain detach ends it and removes its directory, and a detach that fails
-//! keeps the directory.
+//! plain detach ends it and removes its directory, a detach that fails keeps
+//! the image and the mount point, and once the volume is gone the bare mount
+//! point refuses writes while teardown still completes.
 
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
@@ -291,6 +292,17 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
     );
 }
 
+/// Detach `mount` with the real tool directly, as a forced unmount from
+/// outside the gateway would; true on a zero exit.
+#[cfg(target_os = "macos")]
+fn raw_detach(mount: &Path) -> bool {
+    std::process::Command::new("/usr/bin/hdiutil")
+        .args(["detach", "-quiet"])
+        .arg(mount)
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn a_detach_that_fails_keeps_the_directory() {
@@ -301,13 +313,40 @@ fn a_detach_that_fails_keeps_the_directory() {
     let home = image.home().path().to_path_buf();
     let broken = fake(temp.path(), "exit 1\n");
     let failed = image.detach(&broken);
-    let kept = path.exists();
+    let kept = path.join("home.sparseimage").is_file() && home.is_dir();
     // Clean up through the real tool before asserting anything.
-    let cleaned = super::detach_mount(&tool, &home);
-    if cleaned == Detached::Failed {
+    let cleaned = raw_detach(&home);
+    if !cleaned {
         std::mem::forget(temp);
     }
     assert_eq!(failed, Detached::Failed);
-    assert!(kept, "the directory stays for the sweep");
-    assert_ne!(cleaned, Detached::Failed, "the real tool detaches it");
+    assert!(kept, "the image and the mount point stay for the sweep");
+    assert!(cleaned, "the real tool detaches it");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_unmounted_home_refuses_writes_and_teardown_still_completes() {
+    use super::Detached;
+    use std::os::unix::fs::MetadataExt as _;
+    let (temp, dir, path) = preview_dir();
+    let tool = Hdiutil::system();
+    let (image, temp) = real_image(&tool, dir, temp);
+    let home = image.home().path().to_path_buf();
+    let image_file = path.join("home.sparseimage");
+    let image_mode = std::fs::metadata(&image_file).map(|m| m.mode() & 0o7777);
+    let wrote_mounted = std::fs::write(home.join("f"), b"x").is_ok();
+    // The volume goes away under the preview, as a forced unmount would.
+    let unmounted = raw_detach(&home);
+    if !unmounted {
+        std::mem::forget(temp);
+        panic!("the real tool detaches the volume");
+    }
+    let wrote_bare = std::fs::write(home.join("g"), b"x").is_ok();
+    let detached = image.detach(&tool);
+    assert!(wrote_mounted, "the mounted volume is writable");
+    assert_eq!(image_mode.ok(), Some(0o600), "the image file is owner-only");
+    assert!(!wrote_bare, "the bare mount point refuses writes");
+    assert_eq!(detached, Detached::NotMounted, "nothing left to detach");
+    assert!(!path.exists(), "teardown still removes the directory");
 }

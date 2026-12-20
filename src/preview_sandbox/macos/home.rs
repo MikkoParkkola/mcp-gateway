@@ -2,27 +2,31 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The macOS preview's home and the one root every home lies under.
 //!
-//! The invariant of this module and of everything that removes under the
-//! root: remove nothing unless it is ours by identity and verified
-//! unmounted. A [`PreviewDir`] holds its directory and that directory's
-//! parent open from the moment it makes them, removes only through those
-//! descriptors (never by a path name, so nothing swapped in at the path is
-//! touched), never enters a directory on another device (a mount), and
-//! unlinks the leaf itself only while the name still names the directory it
-//! holds.
+//! The invariant: teardown removes one regular file and two empty
+//! directories, never a tree. Everything a preview writes lives inside its
+//! own disk image; the preview directory holds only the image file and the
+//! empty mount point (mode 0000, so nothing lands in it if the volume goes
+//! away). Teardown, after the volume is verified gone, removes the mount
+//! point with rmdir, then unlinks the image (only a regular file), then
+//! removes the preview directory with rmdir, all through the descriptors a
+//! [`PreviewDir`] holds from the moment it makes the directory. rmdir
+//! refuses a non-empty or mounted directory, so a leftover or a live mount
+//! stops teardown instead of being entered. Each step counts an entry that
+//! is already gone as done, so a teardown cut short can run again.
 //!
 //! The root is the canonical temporary directory joined with a fixed name:
 //! a real directory, owned by the gateway's user, mode exactly 0700, made
 //! that way on first use and checked again on every use. Only [`Root::open`]
 //! makes a [`Root`], only a [`Root`] makes a [`PreviewDir`] (a fresh leaf at
 //! exactly R/<gateway dir>/<preview dir>), and only a [`PreviewDir`] makes a
-//! [`PreviewHome`]: the preview directory itself, or the image mounted in it.
+//! [`PreviewHome`]: the image mounted in it.
 //! A home is therefore canonical and strictly below the root. The Seatbelt
 //! profile allows reading and writing the home, so this chain is what keeps
 //! that allow from reaching anything else.
 
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::path::{Component, Path, PathBuf};
 
@@ -32,6 +36,17 @@ use crate::preview_sandbox::Refusal;
 
 /// The root's name inside the canonical temporary directory.
 const ROOT_NAME: &str = "mcp-gateway-previews";
+
+/// The disk image's file name in a preview directory.
+const IMAGE_NAME: &CStr = c"home.sparseimage";
+
+/// The mount point's name in a preview directory; mounted, it is the home.
+const MOUNT_NAME: &CStr = c"home";
+
+/// `name` as a path component (both names are plain ASCII).
+fn component(name: &CStr) -> &Path {
+    Path::new(std::ffi::OsStr::from_bytes(name.to_bytes()))
+}
 
 /// The checked preview home root.
 #[derive(Clone, Debug)]
@@ -166,21 +181,14 @@ impl PreviewDir {
             .map_err(failed)?;
         let opened = rustix::fs::openat(&parent, c_name.as_c_str(), dir_flags(), Mode::empty())
             .and_then(|dir| rustix::fs::fstat(&dir).map(|stat| (dir, stat)));
-        // A directory that cannot be opened is left in place: without its
-        // identity, nothing proves the name still names what was made.
+        // A directory that cannot be opened, or that is not what a fresh
+        // make leaves (ours, mode 0700), is left in place: without proof the
+        // name still names what was made, nothing is removed.
         let (dir, stat) = opened.map_err(failed)?;
-        // What was just made is ours, private and empty; anything else was
-        // swapped in between the make and the open.
         let mine = stat.st_uid == rustix::process::geteuid().as_raw();
-        let fresh = mine && u32::from(stat.st_mode) & 0o7777 == 0o700 && is_empty(&dir);
-        if !fresh {
-            let same = rustix::fs::statat(&parent, c_name.as_c_str(), AtFlags::SYMLINK_NOFOLLOW)
-                .is_ok_and(|now| identity_of(&now) == identity_of(&stat));
-            if same && mine {
-                let _ = rustix::fs::unlinkat(&parent, c_name.as_c_str(), AtFlags::REMOVEDIR);
-            }
+        if !mine || u32::from(stat.st_mode) & 0o7777 != 0o700 {
             return Err(Refusal::Step(
-                "a new preview directory is not a fresh private directory of this user".to_owned(),
+                "a new preview directory is not a private directory of this user".to_owned(),
             ));
         }
         Ok(Self {
@@ -204,18 +212,98 @@ impl PreviewDir {
         &self.root
     }
 
-    /// Remove everything in the held directory, then the directory itself,
-    /// all through the held descriptors: a link inside is unlinked, never
-    /// followed; a directory on another device (a mount still attached) stops
-    /// the removal there, leaving the rest in place; the leaf is unlinked
-    /// only if its name still resolves to the held directory. True when the
-    /// directory is gone.
-    pub(crate) fn remove(&self) -> bool {
-        if clear(&self.dir).is_err() {
-            return false;
+    /// The image file's path, for the tool.
+    pub(crate) fn image_path(&self) -> PathBuf {
+        self.path.join(component(IMAGE_NAME))
+    }
+
+    /// The mount point's path: the home once the image is mounted there.
+    pub(crate) fn mount_path(&self) -> PathBuf {
+        self.path.join(component(MOUNT_NAME))
+    }
+
+    /// Make the empty mount point in the held directory with mode 0000: a
+    /// mounted volume's own root covers it, and if the volume goes away
+    /// while the preview runs, nothing can be written into the bare folder.
+    pub(crate) fn make_mount_point(&self) -> Result<PathBuf, Refusal> {
+        rustix::fs::mkdirat(&self.dir, MOUNT_NAME, Mode::empty())
+            .and_then(|()| {
+                rustix::fs::chmodat(
+                    &self.dir,
+                    MOUNT_NAME,
+                    Mode::empty(),
+                    AtFlags::SYMLINK_NOFOLLOW,
+                )
+            })
+            .map_err(|e| {
+                Refusal::Step(format!(
+                    "making the preview home's mount point ({})",
+                    std::io::Error::from(e)
+                ))
+            })?;
+        Ok(self.mount_path())
+    }
+
+    /// Make the image file owner-only (mode 0600): opened through the held
+    /// directory without following a link, and refused unless it is a
+    /// regular file.
+    pub(crate) fn restrict_image(&self) -> Result<(), Refusal> {
+        let failed = |e: rustix::io::Errno| {
+            Refusal::Step(format!(
+                "making the preview home image owner-only ({})",
+                std::io::Error::from(e)
+            ))
+        };
+        let file = rustix::fs::openat(
+            &self.dir,
+            IMAGE_NAME,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(failed)?;
+        let stat = rustix::fs::fstat(&file).map_err(failed)?;
+        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+            return Err(failed(rustix::io::Errno::INVAL));
         }
-        self.still_ours()
-            && rustix::fs::unlinkat(&self.parent, self.name.as_c_str(), AtFlags::REMOVEDIR).is_ok()
+        rustix::fs::fchmod(&file, Mode::from_raw_mode(0o600)).map_err(failed)
+    }
+
+    /// Tear the directory down once its volume is verified gone: rmdir the
+    /// mount point, unlink the image (only if it is a regular file), rmdir
+    /// the directory (only while its name still resolves to the held one),
+    /// all through the held descriptors. An entry already gone counts as
+    /// done; the first step that cannot complete stops the rest and is named.
+    pub(crate) fn teardown(&self) -> Result<(), Left> {
+        gone_or(
+            rustix::fs::unlinkat(&self.dir, MOUNT_NAME, AtFlags::REMOVEDIR),
+            Left::MountPoint,
+        )?;
+        match rustix::fs::statat(&self.dir, IMAGE_NAME, AtFlags::SYMLINK_NOFOLLOW) {
+            Err(rustix::io::Errno::NOENT) => {}
+            Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile => {
+                gone_or(
+                    rustix::fs::unlinkat(&self.dir, IMAGE_NAME, AtFlags::empty()),
+                    Left::Image,
+                )?;
+            }
+            _ => return Err(Left::Image),
+        }
+        if !self.still_ours() {
+            // Already removed, or replaced: either way not ours to remove.
+            let gone = matches!(
+                rustix::fs::statat(
+                    &self.parent,
+                    self.name.as_c_str(),
+                    AtFlags::SYMLINK_NOFOLLOW
+                ),
+                Err(rustix::io::Errno::NOENT)
+            );
+            return if gone { Ok(()) } else { Err(Left::Directory) };
+        }
+        gone_or(
+            rustix::fs::unlinkat(&self.parent, self.name.as_c_str(), AtFlags::REMOVEDIR),
+            Left::Directory,
+        )
     }
 
     /// The leaf's name in the held parent, and the stored path as a whole,
@@ -235,54 +323,25 @@ impl PreviewDir {
     }
 }
 
-/// `dir` holds nothing but `.` and `..`; an unreadable listing is not empty.
-fn is_empty(dir: &OwnedFd) -> bool {
-    let Ok(mut listing) = rustix::fs::Dir::read_from(dir) else {
-        return false;
-    };
-    while let Some(entry) = listing.read() {
-        match entry {
-            Ok(e) if matches!(e.file_name().to_bytes(), b"." | b"..") => {}
-            _ => return false,
-        }
-    }
-    true
+/// The teardown step that could not complete: what stays, for the sweep.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Left {
+    /// The mount point is not empty (something was written into it) or is
+    /// still mounted; the image stays too, so the volume can be found.
+    MountPoint,
+    /// The image name is not a regular file, or could not be unlinked.
+    Image,
+    /// The preview directory is not empty, or its name no longer resolves
+    /// to the directory made.
+    Directory,
 }
 
-/// Empty `dir` through its descriptor, depth first. Never follows a link;
-/// when any directory in `dir` is on another device (a mount), refuses
-/// (`EBUSY`) before removing anything at that level, and a child directory
-/// is entered only when the opened directory is still the one scanned, on
-/// `dir`'s device (a mount made between the scan and the open is refused).
-fn clear(dir: &OwnedFd) -> rustix::io::Result<()> {
-    let own = rustix::fs::fstat(dir)?;
-    let mut listing = rustix::fs::Dir::read_from(dir)?;
-    let mut entries = Vec::new();
-    while let Some(entry) = listing.read() {
-        let name = entry?.file_name().to_owned();
-        if name.as_bytes() != b"." && name.as_bytes() != b".." {
-            let stat = rustix::fs::statat(dir, name.as_c_str(), AtFlags::SYMLINK_NOFOLLOW)?;
-            let is_dir = FileType::from_raw_mode(stat.st_mode) == FileType::Directory;
-            if is_dir && stat.st_dev != own.st_dev {
-                return Err(rustix::io::Errno::BUSY);
-            }
-            entries.push((name, is_dir.then(|| identity_of(&stat))));
-        }
+/// A removal that succeeded, or found the entry already gone, is done.
+fn gone_or(removed: rustix::io::Result<()>, left: Left) -> Result<(), Left> {
+    match removed {
+        Ok(()) | Err(rustix::io::Errno::NOENT) => Ok(()),
+        Err(_) => Err(left),
     }
-    for (name, scanned) in entries {
-        if let Some(scanned) = scanned {
-            let child = rustix::fs::openat(dir, name.as_c_str(), dir_flags(), Mode::empty())?;
-            let opened = rustix::fs::fstat(&child)?;
-            if identity_of(&opened) != scanned || opened.st_dev != own.st_dev {
-                return Err(rustix::io::Errno::BUSY);
-            }
-            clear(&child)?;
-            rustix::fs::unlinkat(dir, name.as_c_str(), AtFlags::REMOVEDIR)?;
-        } else {
-            rustix::fs::unlinkat(dir, name.as_c_str(), AtFlags::empty())?;
-        }
-    }
-    Ok(())
 }
 
 /// A checked preview home: canonical, strictly under the root, made only
@@ -293,28 +352,12 @@ pub(crate) struct PreviewHome {
 }
 
 impl PreviewHome {
-    /// The preview directory itself as the home, for a preview that needs no
-    /// image; at the same depth as the image route's directory, so the
-    /// free-space listing and the sweep see one layout.
-    pub(crate) fn fresh(dir: &PreviewDir) -> Result<Self, Refusal> {
+    /// The image's mount point inside `dir` as the home: `dir` must still be
+    /// the directory made, and its mount point a directory with a volume
+    /// mounted on it (on another device than `dir`).
+    pub(crate) fn mounted(dir: &PreviewDir) -> Result<Self, Refusal> {
         dir.root().check()?;
-        let path = under_root(dir.root(), dir.path())?;
-        // The leaf resolves to itself and is still the directory made:
-        // nothing was swapped in at its name.
-        if path != dir.path() || !dir.still_ours() {
-            return Err(Refusal::Step(
-                "the preview directory is no longer the one this gateway made".to_owned(),
-            ));
-        }
-        Ok(Self { path })
-    }
-
-    /// The image's mount point `mount` inside `dir` as the home: `dir` must
-    /// still be the directory made, and `mount` a directory that is a mount
-    /// point (on another device than `dir`).
-    pub(crate) fn mounted(dir: &PreviewDir, mount: &Path) -> Result<Self, Refusal> {
-        dir.root().check()?;
-        let path = under_root(dir.root(), mount)?;
+        let path = under_root(dir.root(), &dir.mount_path())?;
         let mounted = match (std::fs::metadata(dir.path()), std::fs::metadata(&path)) {
             (Ok(d), Ok(m)) => m.is_dir() && m.dev() != d.dev() && path.parent() == Some(dir.path()),
             _ => false,

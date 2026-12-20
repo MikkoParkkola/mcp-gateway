@@ -3,7 +3,9 @@
 //! The preview home root and the under-root invariant: the root is made
 //! owner-only and refused when it is not a private real directory; a home is
 //! accepted only strictly below the root, after canonicalization; a preview
-//! directory is made only directly in a gateway directory in the root.
+//! directory is made only directly in a gateway directory in the root; the
+//! mount point is made with no permission; teardown removes one regular file
+//! and two empty directories, each step repeatable, and never a tree.
 //! Runs on every unix system.
 
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
@@ -138,12 +140,6 @@ fn a_preview_directory_is_a_fresh_private_leaf_in_a_gateway_directory() {
     let dir = PreviewDir::make(&root, &gateway, "p1").expect("a preview directory");
     assert_eq!(dir.path(), gateway.join("p1"));
     assert_eq!(mode(dir.path()), 0o700, "owner-only");
-    let home = PreviewHome::fresh(&dir).expect("the plain home");
-    assert_eq!(
-        home.path(),
-        dir.path(),
-        "the plain home is the directory itself"
-    );
 
     assert!(
         PreviewDir::make(&root, &gateway, "p1").is_err(),
@@ -173,10 +169,9 @@ fn a_preview_directory_is_a_fresh_private_leaf_in_a_gateway_directory() {
 fn a_plain_directory_is_not_a_mounted_home() {
     let (_temp, root, path) = made_root();
     let dir = PreviewDir::make(&root, &gateway(&path), "p").expect("a preview directory");
-    let mount = dir.path().join("home");
-    std::fs::create_dir(&mount).expect("an unmounted mount point");
+    dir.make_mount_point().expect("an unmounted mount point");
     assert!(
-        PreviewHome::mounted(&dir, &mount).is_err(),
+        PreviewHome::mounted(&dir).is_err(),
         "a directory with nothing mounted on it is refused"
     );
 }
@@ -208,33 +203,93 @@ fn a_preview_directory_name_is_one_plain_component() {
 fn removal_goes_through_the_held_directory_never_the_path() {
     let (_temp, root, path) = made_root();
     let gateway = gateway(&path);
-    let dir = PreviewDir::make(&root, &gateway, "p").expect("a preview directory");
-    std::fs::create_dir(dir.path().join("sub")).expect("a subdirectory");
-    std::fs::write(dir.path().join("sub").join("f"), b"x").expect("a file");
-    let outside = path.join("victim");
-    std::fs::create_dir(&outside).expect("a directory a link points at");
-    std::fs::write(outside.join("keep"), b"x").expect("a file to keep");
-    std::os::unix::fs::symlink(&outside, dir.path().join("link")).expect("a link inside");
-    assert!(dir.remove(), "positive control: the made directory goes");
-    assert!(!dir.path().exists());
+    // The leaf is swapped: the held directory moves away, a stranger takes its name.
+    let dir = PreviewDir::make(&root, &gateway, "q").expect("a preview directory");
+    std::fs::rename(dir.path(), gateway.join("moved")).expect("move the made directory away");
+    std::fs::create_dir(dir.path()).expect("a stranger at the name");
+    assert!(dir.teardown().is_err(), "the swapped name is not removed");
+    assert!(dir.path().is_dir(), "the stranger is untouched");
+}
+
+/// A preview directory as an image leaves it after a detach: the image
+/// file and the empty mount point.
+fn after_detach(root: &Root, gateway: &Path, name: &str) -> PreviewDir {
+    let dir = PreviewDir::make(root, gateway, name).expect("a preview directory");
+    dir.make_mount_point().expect("the mount point");
+    std::fs::write(dir.image_path(), b"image").expect("an image file");
+    dir
+}
+
+#[test]
+fn the_mount_point_is_made_with_no_permission_and_refuses_writes() {
+    let (_temp, root, path) = made_root();
+    let dir = PreviewDir::make(&root, &gateway(&path), "p").expect("a preview directory");
+    let mount = dir.make_mount_point().expect("the mount point");
+    assert_eq!(mount, dir.path().join("home"));
+    assert_eq!(mode(&mount), 0, "mode 0000 before any attach");
     assert!(
-        outside.join("keep").exists(),
-        "a link is unlinked, never followed"
+        std::fs::write(mount.join("x"), b"x").is_err(),
+        "nothing can be written into the bare mount point"
+    );
+}
+
+#[test]
+fn teardown_removes_one_regular_file_and_two_empty_directories() {
+    let (_temp, root, path) = made_root();
+    let gateway = gateway(&path);
+    let dir = after_detach(&root, &gateway, "p");
+    assert_eq!(dir.teardown(), Ok(()), "positive control");
+    assert!(!dir.path().exists(), "the preview directory is gone");
+    assert_eq!(
+        dir.teardown(),
+        Ok(()),
+        "a second teardown: all already gone"
     );
 
-    // The leaf is swapped: the held directory moves away, another takes its name.
+    // Each step alone already done: the image gone, then the mount point too.
+    let dir = after_detach(&root, &gateway, "q");
+    std::fs::remove_file(dir.image_path()).expect("image gone first");
+    assert_eq!(dir.teardown(), Ok(()), "a missing image counts as done");
+    let dir = after_detach(&root, &gateway, "r");
+    std::fs::remove_dir(dir.mount_path()).expect("mount point gone first");
+    assert_eq!(
+        dir.teardown(),
+        Ok(()),
+        "a missing mount point counts as done"
+    );
+}
+
+#[test]
+fn teardown_never_removes_a_tree() {
+    let (_temp, root, path) = made_root();
+    let gateway = gateway(&path);
+    // Something was written into the mount point: rmdir refuses, and the
+    // image stays so the volume can still be found and detached.
+    let dir = after_detach(&root, &gateway, "p");
+    let mount = dir.mount_path();
+    std::fs::set_permissions(&mount, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    std::fs::write(mount.join("left"), b"x").expect("a leftover");
+    assert!(dir.teardown().is_err());
+    assert!(mount.join("left").exists(), "the leftover stays");
+    assert!(dir.image_path().exists(), "the image stays");
+
+    // The image name is not a regular file: a link is never followed or
+    // unlinked, a directory is never entered.
+    let target = path.join("victim");
+    std::fs::write(&target, b"keep").expect("a link target");
     let dir = PreviewDir::make(&root, &gateway, "q").expect("a preview directory");
-    let moved = gateway.join("moved");
-    std::fs::rename(dir.path(), &moved).expect("move the made directory away");
-    std::fs::create_dir(dir.path()).expect("a stranger at the name");
-    std::fs::write(dir.path().join("theirs"), b"x").expect("the stranger's file");
-    assert!(
-        PreviewHome::fresh(&dir).is_err(),
-        "a swapped leaf is not a home"
-    );
-    assert!(!dir.remove(), "the swapped name is not removed");
-    assert!(
-        dir.path().join("theirs").exists(),
-        "the stranger is untouched"
-    );
+    std::os::unix::fs::symlink(&target, dir.image_path()).expect("a link");
+    assert!(dir.teardown().is_err());
+    assert!(target.exists(), "the link's target is untouched");
+    let dir = PreviewDir::make(&root, &gateway, "r").expect("a preview directory");
+    std::fs::create_dir(dir.image_path()).expect("a directory at the image name");
+    std::fs::write(dir.image_path().join("f"), b"x").expect("a file in it");
+    assert!(dir.teardown().is_err());
+    assert!(dir.image_path().join("f").exists(), "never entered");
+
+    // An unexpected entry beside the image: the last rmdir refuses.
+    let dir = after_detach(&root, &gateway, "s");
+    std::fs::write(dir.path().join("extra"), b"x").expect("an unexpected entry");
+    assert!(dir.teardown().is_err());
+    assert!(dir.path().join("extra").exists());
 }

@@ -7,18 +7,12 @@
 //! deadline, so a hung `hdiutil` cannot hold a preview open.
 
 use std::os::unix::fs::MetadataExt as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::home::{PreviewDir, PreviewHome};
 use crate::preview_sandbox::Refusal;
-
-/// The image file's name inside its preview directory.
-const IMAGE_NAME: &str = "home.sparseimage";
-
-/// The mount point's name inside its preview directory: the preview's home.
-pub(super) const MOUNT_NAME: &str = "home";
 
 /// How often a running step is checked for its exit.
 const POLL: Duration = Duration::from_millis(20);
@@ -117,6 +111,9 @@ pub(crate) enum Detached {
     Forced,
     /// Neither did; the image may still be attached.
     Failed,
+    /// Nothing was mounted any more (the volume went away on its own), so
+    /// there was nothing to detach.
+    NotMounted,
 }
 
 /// An attached image in its preview directory. [`Image::detach`] ends it;
@@ -130,9 +127,10 @@ pub(crate) struct Image {
 impl Image {
     /// Create and attach a fresh image in `dir`. Any failure settles what was
     /// made before it returns: an image found attached is detached, and the
-    /// directory is removed only when nothing is mounted in it; after an
-    /// attach that timed out nothing is touched. What stays is left for the
-    /// sweep. Blocking: run it off the async workers.
+    /// directory is torn down only when nothing is mounted in it; after an
+    /// attach that timed out, or with the directory replaced, nothing is
+    /// touched. What stays is left for the sweep. Blocking: run it off the
+    /// async workers.
     pub(crate) fn make(tool: &Hdiutil, dir: PreviewDir) -> Result<Self, Refusal> {
         match Self::attach_in(tool, &dir) {
             Ok(home) => Ok(Self { dir, home }),
@@ -141,7 +139,7 @@ impl Image {
                 Err(refusal)
             }
             Err((refusal, Leave::Keep)) => {
-                tracing::warn!(dir = %dir.path().display(), "a preview image attach timed out; left for the sweep");
+                tracing::warn!(dir = %dir.path().display(), %refusal, "a preview image's state is unresolved; left for the sweep");
                 Err(refusal)
             }
         }
@@ -149,19 +147,26 @@ impl Image {
 
     fn attach_in(tool: &Hdiutil, dir: &PreviewDir) -> Result<PreviewHome, (Refusal, Leave)> {
         let settle = |refusal| (refusal, Leave::Settle);
+        // The tool acts on paths: each step runs only while the directory is
+        // still the one made; a replaced one is never touched.
+        let ours = || {
+            if dir.still_ours() {
+                Ok(())
+            } else {
+                Err((
+                    Refusal::Step(
+                        "the preview directory is no longer the one this gateway made".to_owned(),
+                    ),
+                    Leave::Keep,
+                ))
+            }
+        };
         if !tool.program.is_file() {
             return Err(settle(Refusal::MissingTool("hdiutil")));
         }
-        if !dir.still_ours() {
-            return Err((
-                Refusal::Step(
-                    "the preview directory is no longer the one this gateway made".to_owned(),
-                ),
-                Leave::Keep,
-            ));
-        }
-        let image = dir.path().join(IMAGE_NAME);
-        let mount = dir.path().join(MOUNT_NAME);
+        let image = dir.image_path();
+        let mount = dir.mount_path();
+        ours()?;
         let created = tool.run(
             &[
                 "create".as_ref(),
@@ -183,11 +188,9 @@ impl Image {
                 "creating the preview home image".to_owned(),
             )));
         }
-        std::fs::create_dir(&mount).map_err(|e| {
-            settle(Refusal::Step(format!(
-                "making the preview home's mount point ({e})"
-            )))
-        })?;
+        dir.restrict_image().map_err(settle)?;
+        dir.make_mount_point().map_err(settle)?;
+        ours()?;
         let attached = tool.run(
             &[
                 "attach".as_ref(),
@@ -204,7 +207,7 @@ impl Image {
         );
         let refused = || Refusal::Step("attaching the preview home image".to_owned());
         match attached {
-            Ran::Ok => PreviewHome::mounted(dir, &mount).map_err(settle),
+            Ran::Ok => PreviewHome::mounted(dir).map_err(settle),
             Ran::Failed => Err(settle(refused())),
             Ran::TimedOut => Err((refused(), Leave::Keep)),
         }
@@ -222,11 +225,12 @@ impl Image {
         &self.home
     }
 
-    /// Detach the image (plain, then forced past its deadline) and, when
-    /// nothing is mounted in its directory any more, remove the directory.
-    /// Plain or Forced only when the mount is verified gone; Failed (the
-    /// directory stays for the sweep) when it is not, or when the directory
-    /// was replaced and nothing was touched. Blocking.
+    /// Detach the image when it is mounted (plain, then forced past its
+    /// deadline) and, once nothing is mounted there, tear the directory
+    /// down. [`Detached::Plain`], [`Detached::Forced`] or
+    /// [`Detached::NotMounted`] only when the mount is verified gone;
+    /// [`Detached::Failed`] (the image and mount point stay for the sweep)
+    /// when it is not. Blocking.
     #[cfg_attr(
         all(test, not(target_os = "macos")),
         expect(
@@ -235,62 +239,64 @@ impl Image {
         )
     )]
     pub(crate) fn detach(self, tool: &Hdiutil) -> Detached {
-        // The tool acts on a path: only while the path is still ours.
-        if !self.dir.still_ours() {
-            tracing::warn!(dir = %self.dir.path().display(), "a preview directory was replaced; its image is left for the sweep");
+        let detached = if mounted(&self.dir) {
+            detach_mount(tool, &self.dir)
+        } else {
+            Detached::NotMounted
+        };
+        if detached == Detached::Failed || mounted(&self.dir) {
+            tracing::warn!(dir = %self.dir.path().display(), "a preview image stays attached; left for the sweep");
             return Detached::Failed;
         }
-        let detached = detach_mount(tool, self.home.path());
-        if detached == Detached::Failed || mounted(self.dir.path(), self.home.path()) {
-            return Detached::Failed;
-        }
-        remove(&self.dir);
+        finish(&self.dir);
         detached
     }
 }
 
 /// After a failed make: when the directory is still the one made, detach
-/// whatever is mounted in it, then remove it if nothing is mounted there
+/// whatever is mounted in it, then tear it down if nothing is mounted there
 /// any more; otherwise touch nothing.
 fn settle(tool: &Hdiutil, dir: &PreviewDir) {
-    if !dir.still_ours() {
-        tracing::warn!(dir = %dir.path().display(), "a preview directory was replaced; left for the sweep");
-    } else if unmount(tool, dir.path()) {
-        remove(dir);
-    } else {
+    if mounted(dir) {
+        detach_mount(tool, dir);
+    }
+    if mounted(dir) {
         tracing::warn!(dir = %dir.path().display(), "a preview image stays attached; left for the sweep");
+    } else {
+        finish(dir);
     }
 }
 
-/// Make sure nothing is mounted at the home inside `preview_dir`, detaching
-/// it when something is; true when nothing is mounted there afterwards.
-pub(super) fn unmount(tool: &Hdiutil, preview_dir: &Path) -> bool {
-    let mount = preview_dir.join(MOUNT_NAME);
-    if mounted(preview_dir, &mount) {
-        detach_mount(tool, &mount);
-    }
-    !mounted(preview_dir, &mount)
-}
-
-/// A volume is mounted at `mount`: it is on another device than `parent`.
-/// A failed read counts as mounted, so nothing is removed on a guess.
-pub(super) fn mounted(parent: &Path, mount: &Path) -> bool {
-    match (std::fs::metadata(parent), std::fs::symlink_metadata(mount)) {
+/// A volume is mounted at `dir`'s mount point: it is on another device than
+/// `dir`. A failed read counts as mounted, so nothing is removed on a guess.
+fn mounted(dir: &PreviewDir) -> bool {
+    match (
+        std::fs::metadata(dir.path()),
+        std::fs::symlink_metadata(dir.mount_path()),
+    ) {
         (Ok(p), Ok(m)) => p.dev() != m.dev(),
         (Ok(_), Err(e)) if e.kind() == std::io::ErrorKind::NotFound => false,
         _ => true,
     }
 }
 
-/// The plain detach under its deadline, then the forced one under its own.
-/// The sweep uses it for a dead gateway's mounts.
-pub(super) fn detach_mount(tool: &Hdiutil, mount: &Path) -> Detached {
+/// The plain detach under its deadline, then the forced one under its own,
+/// each run only while `dir` is still the directory made (the tool acts on
+/// a path).
+fn detach_mount(tool: &Hdiutil, dir: &PreviewDir) -> Detached {
+    let mount = dir.mount_path();
+    if !dir.still_ours() {
+        return Detached::Failed;
+    }
     let plain = tool.run(
         &["detach".as_ref(), "-quiet".as_ref(), mount.as_os_str()],
         tool.detach,
     );
     if plain == Ran::Ok {
         return Detached::Plain;
+    }
+    if !dir.still_ours() {
+        return Detached::Failed;
     }
     let forced = tool.run(
         &[
@@ -308,12 +314,11 @@ pub(super) fn detach_mount(tool: &Hdiutil, mount: &Path) -> Detached {
     }
 }
 
-/// Remove a preview directory through its held descriptors (see
-/// [`PreviewDir::remove`]); a failure is logged, not fatal, since a later
-/// sweep retries.
-fn remove(dir: &PreviewDir) {
-    if !dir.remove() {
-        tracing::warn!(dir = %dir.path().display(), "could not remove a preview directory");
+/// Tear `dir` down (one file, two empty directories); what cannot go stays
+/// in place, named at WARN with its path, until the sweep.
+fn finish(dir: &PreviewDir) {
+    if let Err(left) = dir.teardown() {
+        tracing::warn!(?left, dir = %dir.path().display(), "a preview directory is left in place until the sweep");
     }
 }
 
