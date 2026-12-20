@@ -153,8 +153,11 @@ pub struct CapabilityBackend {
     listing: parking_lot::Mutex<Option<Vec<String>>>,
     /// Wakes the listing watch when the catalogue changes.
     listing_wake: tokio::sync::Notify,
+    /// Startup scan attempts that failed (a panic or a join failure) since the
+    /// scan began: readiness changes its reason at five.
+    scan_failures: std::sync::atomic::AtomicU32,
     /// Test-only: the HTTP startup scan panics after its first directory,
-    /// so a row can prove the scan's exit guard still completes it.
+    /// once, so a row can prove the owner retries it.
     #[cfg(test)]
     pub(crate) scan_panics_after_first_dir: std::sync::atomic::AtomicBool,
     /// Test-only: how many pin-mismatch records existed at the moment the
@@ -260,6 +263,7 @@ impl CapabilityBackend {
             pacing_owner: NEXT_PACING_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             listing: parking_lot::Mutex::new(None),
             listing_wake: tokio::sync::Notify::new(),
+            scan_failures: std::sync::atomic::AtomicU32::new(0),
             #[cfg(test)]
             scan_panics_after_first_dir: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
