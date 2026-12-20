@@ -190,9 +190,7 @@ async fn blocked_frame_cursor_is_carried_forward() {
 
 // 2.31: the next page is read only once the reader has room: a backlog is
 // never read or rendered ahead of a reader that is not taking it. Judge calls
-// show the rendering; the tap's read count shows the reading. Past the one
-// deliberate wait below, each count is read before any other await lets the
-// stream task run on.
+// show the rendering; the tap's read count shows the reading.
 #[tokio::test(start_paused = true)]
 async fn more_drain_reads_only_after_capacity() {
     let f = fixture();
