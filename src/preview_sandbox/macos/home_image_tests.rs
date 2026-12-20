@@ -94,6 +94,33 @@ fn a_missing_tool_refuses_by_name_and_cleans_up() {
 }
 
 #[test]
+fn the_image_disk_is_the_first_entry_of_the_attach_output() {
+    // As printed by hdiutil attach on macOS 27.2 (padding, then a tab).
+    let printed = b"/dev/disk4          \tGUID_partition_scheme          \t\n\
+                    /dev/disk4s1        \tApple_APFS                     \t\n\
+                    /dev/disk5          \tEF57347C-0000-11AA-AA11-0030654\t\n\
+                    /dev/disk5s1        \t41504653-0000-11AA-AA11-0030654\t/tmp/p/home\n";
+    assert_eq!(
+        super::image_disk(printed),
+        Some(PathBuf::from("/dev/disk4"))
+    );
+    for other in [
+        &b""[..],
+        b"\n/dev/disk4\tGUID\n",
+        b"/dev/disk4s1\tApple_APFS\n",
+        b"hdiutil: attach failed\n",
+        b"/dev/disk\tGUID\n",
+    ] {
+        assert_eq!(
+            super::image_disk(other),
+            None,
+            "{:?}",
+            String::from_utf8_lossy(other)
+        );
+    }
+}
+
+#[test]
 fn a_failed_create_refuses_naming_it_and_cleans_up() {
     let (temp, dir, path) = preview_dir();
     let text = step(Image::make(&fake(temp.path(), &script("create")), dir));
@@ -161,16 +188,26 @@ fn a_hung_step_is_ended_at_its_deadline() {
 #[test]
 fn an_attach_that_times_out_leaves_the_directory_for_the_sweep() {
     let (temp, dir, path) = preview_dir();
+    let log = temp.path().join("calls");
     let mut tool = fake(
         temp.path(),
-        "for a; do last=$a; done\n\
-         [ \"$1\" = create ] && : > \"$last\" && exit 0\n\
-         [ \"$1\" = attach ] && exec sleep 30\n\
-         exit 0\n",
+        &format!(
+            "echo \"$1\" >> '{}'\n\
+             for a; do last=$a; done\n\
+             [ \"$1\" = create ] && : > \"$last\" && exit 0\n\
+             [ \"$1\" = attach ] && exec sleep 30\n\
+             exit 0\n",
+            log.display()
+        ),
     );
     tool.attach = Duration::from_secs(1);
     let text = step(Image::make(&tool, dir));
     assert!(text.contains("attaching the preview home image"), "{text}");
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        !calls.contains("detach"),
+        "a timeout touches nothing: {calls:?}"
+    );
     // A late attach could still mount there: nothing is removed on a guess.
     let image_kept = path.join("home.sparseimage").is_file();
     let mount_kept = path.join("home").is_dir();
@@ -440,11 +477,14 @@ fn a_volume_unmounted_from_outside_is_detached_by_device_before_the_image_goes()
 #[cfg(target_os = "macos")]
 #[test]
 fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
+    use std::os::unix::fs::MetadataExt as _;
     let (temp, dir, path) = preview_dir();
     // The real tool, except that create makes a 2 GiB image (refused at
     // attach) and detach only unmounts the volume, leaving its disk
-    // attached, and fails; the disk it was asked for is logged.
+    // attached, and fails; the disk it was asked for and the unmount's
+    // exit status are logged.
     let disk_log = temp.path().join("disk");
+    let status_log = temp.path().join("unmount-status");
     let mut tool = fake(
         temp.path(),
         &format!(
@@ -453,12 +493,15 @@ fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
                exec /usr/bin/hdiutil create -quiet -size 2g -type SPARSE -fs APFS \"$last\"\n\
              fi\n\
              if [ \"$1\" = detach ]; then\n\
-               echo \"$last\" > '{}'\n\
-               /usr/sbin/diskutil unmountDisk \"$last\" > /dev/null\n\
+               echo \"$last\" > '{disk}'\n\
+               /usr/sbin/diskutil unmount '{home}' > /dev/null\n\
+               echo $? > '{status}'\n\
                exit 1\n\
              fi\n\
              exec /usr/bin/hdiutil \"$@\"\n",
-            disk_log.display()
+            disk = disk_log.display(),
+            home = path.join("home").display(),
+            status = status_log.display()
         ),
     );
     tool.create = Duration::from_secs(30);
@@ -467,6 +510,14 @@ fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
     tool.forced = Duration::from_secs(5);
     let made = Image::make(&tool, dir);
     let image_kept = path.join("home.sparseimage").is_file();
+    let unmount_status = std::fs::read_to_string(&status_log).unwrap_or_default();
+    let bare = match (
+        std::fs::metadata(&path),
+        std::fs::symlink_metadata(path.join("home")),
+    ) {
+        (Ok(p), Ok(m)) => p.dev() == m.dev(),
+        _ => false,
+    };
     // Clean up as the sweep would: detach the logged disk for real.
     let disk = std::fs::read_to_string(&disk_log).unwrap_or_default();
     let freed = std::process::Command::new("/usr/bin/hdiutil")
@@ -480,6 +531,8 @@ fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
     }
     let text = step(made);
     assert!(text.contains("1 GiB"), "{text}");
+    assert_eq!(unmount_status.trim(), "0", "the volume was unmounted");
+    assert!(bare, "the mount point was bare before the cleanup");
     assert!(
         image_kept,
         "the image stays while its disk may still be attached"

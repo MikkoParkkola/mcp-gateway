@@ -292,7 +292,11 @@ impl PreviewDir {
     /// the only place anything is unlinked or removed. An entry already gone
     /// counts as done; the first step that cannot complete stops the rest
     /// and is named.
-    pub(crate) fn teardown(&self, _evidence: Unheld) -> Result<(), Left> {
+    pub(crate) fn teardown(&self, evidence: &Unheld) -> Result<(), Left> {
+        // Evidence serves only the directory it was gathered for.
+        if evidence.for_dir != self.identity {
+            return Err(Left::Image);
+        }
         if self.removed.load(std::sync::atomic::Ordering::Relaxed) {
             return Ok(());
         }
@@ -442,29 +446,35 @@ fn whole_disk(from: &str) -> Option<PathBuf> {
 /// Evidence that no device holds a preview's image: the only thing
 /// [`PreviewDir::teardown`] accepts. Its field is private, so only its two
 /// constructors make one, and each checks the fact it names (no attach was
-/// ever tried; the disk's device node was observed gone) and gives nothing
-/// without it. A path with no evidence has nothing to pass and leaves the
-/// image and directory in place.
+/// ever tried; the image's own disk node was observed gone) for one
+/// directory and gives nothing without it. A path with no evidence has
+/// nothing to pass and leaves the image and directory in place.
 #[derive(Debug)]
 pub(crate) struct Unheld {
-    _checked: (),
+    /// The directory the evidence was gathered for: teardown of any other
+    /// directory refuses it.
+    for_dir: (i128, u64),
 }
 
 impl Unheld {
     /// Evidence when no attach has been tried in `dir`.
     pub(crate) fn never_attached(dir: &PreviewDir) -> Option<Self> {
         let tried = dir.attach_tried.load(std::sync::atomic::Ordering::Relaxed);
-        (!tried).then_some(Self { _checked: () })
+        (!tried).then_some(Self {
+            for_dir: dir.identity,
+        })
     }
 
-    /// Evidence when `disk`'s device node is observed missing (not merely
-    /// unreadable).
-    pub(crate) fn device_gone(disk: &Path) -> Option<Self> {
+    /// Evidence for `dir` when `disk`'s device node is observed missing (not
+    /// merely unreadable).
+    pub(crate) fn device_gone(dir: &PreviewDir, disk: &Path) -> Option<Self> {
         let gone = matches!(
             std::fs::symlink_metadata(disk),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound
         );
-        gone.then_some(Self { _checked: () })
+        gone.then_some(Self {
+            for_dir: dir.identity,
+        })
     }
 }
 

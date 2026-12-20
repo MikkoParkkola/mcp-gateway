@@ -312,13 +312,15 @@ preview's directory, `<temp>/mcp-gateway-previews/<gateway>/<preview>/` (mode 07
 holds only the image file (mode 0600) and its mount point. Everything the preview writes lives inside the
 image. The mount point is made with mode 0000 before the attach, so if the volume goes away while the preview
 runs, nothing can be written into the bare folder. At attach the volume mounted there is read through
-the held directory: it must be APFS and no larger than 1 GiB, and its disk is recorded; detach names that disk,
-and the image counts as detached only when nothing is mounted there and the recorded disk is gone. A forced
-detach is used only while that disk is mounted at this preview's own mount point; a volume unmounted from
-outside whose recorded disk is still attached gets a plain detach only, so a reused disk number can at worst
-detach an idle image cleanly, never a busy one. **Two prerequisites keep macOS command previews off until
-both land:** the run profile's deny of mode and flag changes on the home, and binding the home's volume to its
-image file (from `hdiutil info`, at attach and in the sweep). Teardown,
+the held directory: it must be APFS and no larger than 1 GiB. The image's own whole disk is taken from what our
+attach of our image file prints (its first entry, the one moment that binding is certain); detaches name it,
+and the image counts as detached only when nothing is mounted at the home and that disk is gone. The volume's
+disk only tells whether our volume is still mounted here: a forced detach is used only while it is; a volume
+unmounted from outside whose image disk is still attached gets a plain detach only, so a reused disk number can
+at worst detach an idle image cleanly, never a busy one. **Two prerequisites keep macOS command previews off
+until both land:** the run profile's deny of mode and flag changes on the home, and teardown evidence and the
+volume binding coming from `hdiutil info` (at attach and in the sweep). Until then the one residual is a disk
+number reused after an outside detach. Teardown,
 once the detach is confirmed: rmdir the
 mount point, then unlink the image (only a regular file), then rmdir the preview directory (only while its
 name still resolves to the directory made), all through the held descriptors. rmdir refuses a non-empty or
