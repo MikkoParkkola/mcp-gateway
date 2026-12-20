@@ -143,7 +143,8 @@ fn a_finished_scan_is_announced_once() {
     backend.executor.oauth_tokens.read().remove(PROVIDER);
     assert!(backend.listed_names().is_empty());
     let (registry, mut feed) = registry_feed();
-    backend.finish_initial_scan(&registry);
+    backend.mark_initial_scan_complete();
+    backend.announce_scanned(&registry);
     assert!(backend.initial_scan_complete());
     assert_eq!(
         feed.try_recv(),
