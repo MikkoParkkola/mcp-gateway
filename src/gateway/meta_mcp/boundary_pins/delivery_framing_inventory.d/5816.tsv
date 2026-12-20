@@ -1,3 +1,5 @@
 src/gateway/router/handlers/events_stream.rs	refuse	JsonRpcResponse::error	1
 src/gateway/router/handlers/events_stream.rs	refuse	JsonRpcResponse::error_with_data	1
+src/gateway/router/handlers/events_stream.rs	refuse	build_response	1
 src/gateway/router/handlers/events_stream.rs	serve	JsonRpcResponse::error	1
+src/gateway/router/handlers/events_stream.rs	serve	build_response	1

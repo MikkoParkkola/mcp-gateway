@@ -28,14 +28,10 @@ const FRAMES: [&str; 3] = ["JsonRpcResponse", "OutboundFrame", "Egressed"];
 const FUNNELS: [&str; 2] = ["to_http", "build_response"];
 
 /// Reviewed non-funnels, each with why it needs no marking of its own.
-const NOT_FUNNELS: [(&str, &str); 4] = [
+const NOT_FUNNELS: [(&str, &str); 3] = [
     (
         "held_body",
         "only called by `to_http`, which marks the response it returns",
-    ),
-    (
-        "plain",
-        "builds its response with `build_response`, the marking funnel, and only adds the unframed marker to it",
     ),
     (
         "first_event_wins_stream",
