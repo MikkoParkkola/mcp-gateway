@@ -248,34 +248,47 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
     let image = path.join("home.sparseimage");
     let late = {
         let (home, image, began) = (home.clone(), image.clone(), began.clone());
+        let wait_for_begin = tool.create + Duration::from_secs(5);
         std::thread::spawn(move || {
-            let end = Instant::now() + Duration::from_secs(8);
+            let end = Instant::now() + wait_for_begin;
             while !began.exists() && Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(20));
             }
+            if !began.exists() {
+                return (Ended::Failed, None);
+            }
+            // The make's attach began now; its deadline runs from here.
+            let attach_began = Instant::now();
             let mut attach = std::process::Command::new("/usr/bin/hdiutil");
             attach
                 .args(["attach", "-quiet", "-nobrowse", "-noautoopen"])
                 .args(["-owners", "on", "-mountpoint"])
                 .arg(&home)
                 .arg(&image);
-            began.exists() && bounded(&mut attach, Duration::from_secs(25))
+            let ended = bounded(&mut attach, Duration::from_secs(25));
+            (ended, Some(attach_began.elapsed()))
         })
     };
     let made = Image::make(&tool, dir);
-    let mounted_late = late.join().unwrap_or(false);
+    let (late_attach, mounted_after) = late.join().unwrap_or((Ended::Unreaped, None));
     let calls = std::fs::read_to_string(&log);
     let image_kept = image.is_file();
-    // Clean up as the sweep would: detach what is mounted there for real.
-    let freed = cleanup_detach(&home);
+    // Clean up as the sweep would: detach what is mounted there for real,
+    // but only once the late attach is known to have ended.
+    let freed = late_attach != Ended::Unreaped && cleanup_detach(&home);
     if freed {
         reopen_mount_point(&path);
     } else {
-        std::mem::forget(temp);
+        keep(temp);
     }
     let text = step(made);
     assert!(text.contains("attaching the preview home image"), "{text}");
-    assert!(mounted_late, "the late attach really mounted");
+    assert_eq!(late_attach, Ended::Ok, "the late attach really mounted");
+    let mounted_after = mounted_after.expect("the attach began");
+    assert!(
+        mounted_after < tool.attach,
+        "the volume was mounted before the make's attach deadline: {mounted_after:?}"
+    );
     let calls = calls.expect("the call log is readable");
     assert_eq!(
         calls.lines().collect::<Vec<_>>(),
@@ -290,7 +303,7 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
 /// zero exit within `limit`; past it the child is killed and reaped, so no
 /// test leaves a tool running on the machine.
 #[cfg(target_os = "macos")]
-fn bounded(command: &mut std::process::Command, limit: Duration) -> bool {
+fn bounded(command: &mut std::process::Command, limit: Duration) -> Ended {
     let end = Instant::now() + limit;
     let Ok(mut child) = command
         .stdin(std::process::Stdio::null())
@@ -298,19 +311,59 @@ fn bounded(command: &mut std::process::Command, limit: Duration) -> bool {
         .stderr(std::process::Stdio::null())
         .spawn()
     else {
-        return false;
+        return Ended::Failed;
     };
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
+            Ok(Some(status)) if status.success() => return Ended::Ok,
+            Ok(Some(_)) => return Ended::Failed,
             Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
             _ => {
+                // Killed, then reaped on a thread of its own: the row waits
+                // only a short grace for the exit, never without bound.
                 let _ = child.kill();
-                let _ = child.wait();
-                return false;
+                let (reaped, exited) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                    let _ = reaped.send(());
+                });
+                return match exited.recv_timeout(Duration::from_secs(5)) {
+                    Ok(()) => Ended::Failed,
+                    Err(_) => Ended::Unreaped,
+                };
             }
         }
     }
+}
+
+/// How a bounded tool call ended.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ended {
+    /// A zero exit within the limit.
+    Ok,
+    /// A nonzero exit, a failed start, or killed past the limit and reaped.
+    Failed,
+    /// Killed past the limit and not seen to exit within the grace: the
+    /// fixture it acted on must not be touched.
+    Unreaped,
+}
+
+/// [`bounded`], true only for a zero exit within the limit.
+#[cfg(target_os = "macos")]
+fn ran(command: &mut std::process::Command, limit: Duration) -> bool {
+    bounded(command, limit) == Ended::Ok
+}
+
+/// Keep a row's temporary tree on disk (an image may still be attached or
+/// mounted in it), naming it so a leftover can be found and cleaned by hand.
+#[cfg(target_os = "macos")]
+fn keep(temp: tempfile::TempDir) {
+    eprintln!(
+        "kept for manual cleanup (an image may still be attached): {}",
+        temp.path().display()
+    );
+    std::mem::forget(temp);
 }
 
 /// Detach whatever is mounted at our own mount point `mount` when a row
@@ -319,7 +372,7 @@ fn bounded(command: &mut std::process::Command, limit: Duration) -> bool {
 #[cfg(target_os = "macos")]
 fn cleanup_detach(mount: &Path) -> bool {
     raw_detach(mount)
-        || bounded(
+        || ran(
             std::process::Command::new("/usr/bin/hdiutil")
                 .args(["detach", "-quiet", "-force"])
                 .arg(mount),
@@ -406,7 +459,7 @@ fn real_image(
     match Image::make(tool, dir) {
         Ok(image) => (image, temp),
         Err(refusal) => {
-            std::mem::forget(temp);
+            keep(temp);
             panic!("hdiutil makes the home: {refusal:?}");
         }
     }
@@ -439,7 +492,7 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
     if detached != Detached::Plain {
         // Never let the temporary tree's cleanup walk into a volume whose
         // detach was not confirmed.
-        std::mem::forget(temp);
+        keep(temp);
     }
     assert_eq!(detached, Detached::Plain, "the plain detach ends it");
     assert!(
@@ -472,7 +525,7 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
 /// gateway would; true on a zero exit within 10 s.
 #[cfg(target_os = "macos")]
 fn raw_detach(mount: &Path) -> bool {
-    bounded(
+    ran(
         std::process::Command::new("/usr/bin/hdiutil")
             .args(["detach", "-quiet"])
             .arg(mount),
@@ -484,7 +537,7 @@ fn raw_detach(mount: &Path) -> bool {
 /// as an unmount from outside would; true on a zero exit within 10 s.
 #[cfg(target_os = "macos")]
 fn outside_unmount(mount: &Path) -> bool {
-    bounded(
+    ran(
         std::process::Command::new("/usr/sbin/diskutil")
             .arg("unmount")
             .arg(mount),
@@ -507,7 +560,7 @@ fn a_detach_that_fails_keeps_the_directory() {
     // The image is still held: the same handle retries with the real tool.
     let retried = image.detach(&tool);
     if retried == Detached::Failed {
-        std::mem::forget(temp);
+        keep(temp);
     }
     assert_eq!(failed, Detached::Failed);
     assert!(kept, "the image and the mount point stay for the sweep");
@@ -540,7 +593,7 @@ fn a_recorded_device_not_mounted_here_gets_a_plain_detach_and_never_a_forced_one
     // Clean up with the real tool through the same handle.
     let cleaned = image.detach(&tool);
     if cleaned == Detached::Failed {
-        std::mem::forget(temp);
+        keep(temp);
     }
     assert!(unmounted, "diskutil unmounts the volume");
     assert_eq!(refused, Detached::Failed);
@@ -584,7 +637,7 @@ fn a_volume_unmounted_from_outside_is_detached_by_device_before_the_image_goes()
     let attached_after_unmount = device.exists();
     let detached = image.detach(&watching);
     if detached == Detached::Failed {
-        std::mem::forget(temp);
+        keep(temp);
     }
     assert!(unmounted, "diskutil unmounts the volume");
     assert!(attached_after_unmount, "the device outlives the unmount");
@@ -649,14 +702,14 @@ fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
     let disk = std::fs::read_to_string(&disk_log).unwrap_or_default();
     // Detach the logged image disk for real, plain and bounded: it is no
     // longer mounted here, so the forced detach is not ours to use.
-    let freed = bounded(
+    let freed = ran(
         std::process::Command::new("/usr/bin/hdiutil").args(["detach", "-quiet", disk.trim()]),
         Duration::from_secs(10),
     );
     if freed {
         reopen_mount_point(&path);
     } else {
-        std::mem::forget(temp);
+        keep(temp);
     }
     let text = step(made);
     assert!(text.contains("1 GiB"), "{text}");
@@ -690,7 +743,7 @@ fn a_volume_larger_than_the_bound_is_refused_and_detached() {
     let made = Image::make(&tool, dir);
     let left = path.exists();
     if left {
-        std::mem::forget(temp);
+        keep(temp);
     }
     let text = step(made);
     assert!(text.contains("1 GiB"), "{text}");
@@ -710,11 +763,15 @@ fn an_unmounted_home_refuses_writes_and_teardown_still_completes() {
     let image_file = path.join("home.sparseimage");
     let image_mode = std::fs::metadata(&image_file).map(|m| m.mode() & 0o7777);
     let wrote_mounted = std::fs::write(home.join("f"), b"x").is_ok();
-    // The volume goes away under the preview, as a forced unmount would.
+    // The volume goes away under the preview, as a detach from outside would.
     let unmounted = raw_detach(&home);
     if !unmounted {
-        std::mem::forget(temp);
-        panic!("the real tool detaches the volume");
+        // Too slow or refused: tear down through the held image instead,
+        // and keep the tree only if even that leaves something attached.
+        if image.detach(&tool) == Detached::Failed {
+            keep(temp);
+        }
+        panic!("the real tool detaches the volume from outside");
     }
     let wrote_bare = std::fs::write(home.join("g"), b"x").is_ok();
     let detached = image.detach(&tool);
