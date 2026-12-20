@@ -82,13 +82,17 @@ impl StreamReader {
         // confirmation whenever it falls due, idle or between two frames of a
         // page: access can end while a slow reader sits on a page. An
         // undated clock defers it, keeping the place told and any gap owed.
-        match self.checked().await? {
-            Check::Pass => {}
-            Check::Skip => {
-                self.defer();
-                return Ok(false);
+        // MUTANT A (proof only, never merged): an idle heartbeat skips the
+        // full check; only a mid-page one runs it.
+        if mid_page {
+            match self.checked().await? {
+                Check::Pass => {}
+                Check::Skip => {
+                    self.defer();
+                    return Ok(false);
+                }
+                Check::Close(reason) => return Err(Exit::Close(reason)),
             }
-            Check::Close(reason) => return Err(Exit::Close(reason)),
         }
         if !mid_page {
             let read = self.read_raced(0).await?;

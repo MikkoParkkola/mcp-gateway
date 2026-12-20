@@ -69,11 +69,12 @@ impl Limits {
     }
 
     /// The reason the hard deadlines give now, expiry first.
+    /// MUTANT B2 (proof only, never merged): the recycle is judged first.
     pub(super) fn due(&self, now: Instant) -> Option<Reason> {
-        if self.expires.is_some_and(|at| now >= at) {
-            Some(Reason::Expired)
-        } else if now >= self.recycle {
+        if now >= self.recycle {
             Some(Reason::Graceful)
+        } else if self.expires.is_some_and(|at| now >= at) {
+            Some(Reason::Expired)
         } else {
             None
         }
@@ -101,11 +102,11 @@ pub(super) async fn race<T>(
     tokio::select! {
         biased;
         () = tx.closed() => Err(Exit::Gone),
-        // Expiry before the recycle and the stop: a dead credential is never
-        // told its stream ended gracefully.
+        // MUTANT B1 (proof only, never merged): the recycle is judged before
+        // the credential's end.
+        () = tokio::time::sleep_until(limits.recycle) => Err(Exit::Close(Reason::Graceful)),
         () = until(limits.expires) => Err(Exit::Close(Reason::Expired)),
         _ = stop.wait_for(|stopped| *stopped) => Err(Exit::Close(Reason::Graceful)),
-        () = tokio::time::sleep_until(limits.recycle) => Err(Exit::Close(Reason::Graceful)),
         () = until(write_deadline) => Err(Exit::Abort),
         done = wait => Ok(done),
     }
