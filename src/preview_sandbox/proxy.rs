@@ -526,7 +526,7 @@ fn socket_path_fits(base: &Path) -> io::Result<()> {
     let longest = base
         .join(format!("{DIR_PREFIX}{}", "0".repeat(16)))
         .join(LONGEST_SOCKET_NAME);
-    if longest.as_os_str().len() > SOCKET_PATH_MAX {
+    if longest.as_os_str().len() >= SOCKET_PATH_MAX {
         return Err(io::Error::other(format!(
             "the proxy's socket path is too long for this system; set a shorter \
              temporary or runtime directory than {}",

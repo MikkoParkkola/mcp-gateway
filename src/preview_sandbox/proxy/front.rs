@@ -151,7 +151,13 @@ impl Front {
         *lock(&self.attached) = Some(proxy.shared.clone());
         Ok(Attached {
             attached: self.attached.clone(),
-            _slot: permit,
+            _slot: {
+                // Mutant: the real permit is forgotten, an empty one kept.
+                let mut whole = permit;
+                let empty = whole.split(0).expect("splitting off zero permits");
+                whole.forget();
+                empty
+            },
         })
     }
 }
@@ -212,7 +218,7 @@ fn hand_over(stream: TcpStream, attached: &Slot, refusals: &Arc<Semaphore>) {
 /// The proxy's own 407 head, then a bounded drain and close.
 async fn refuse(mut stream: TcpStream, _permit: OwnedSemaphorePermit) {
     let answer = async {
-        stream.write_all(Status::AuthRequired.head()).await?;
+        stream.write_all(Status::BadGateway.head()).await?;
         stream.shutdown().await?;
         let mut sink = [0u8; 1024];
         let mut left = DRAIN;
