@@ -141,6 +141,24 @@ pub(crate) enum SetupStep {
     Loopback,
     Limits,
     TargetMissing,
+    /// macOS: the profile the target will get did not load.
+    Profile,
+    /// macOS: the target's interpreter did not run under its profile.
+    Interpreter,
+}
+
+/// The gateway's go to the macOS helper, sent only after a done status: the
+/// one line that lets the helper start its target. Proof stub.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the macOS helper and launch read it")
+)]
+pub(crate) const GO: &str = "";
+
+/// Whether `line`, read without its newline, is exactly [`GO`]. Proof stub.
+#[cfg_attr(not(test), expect(dead_code, reason = "the macOS helper reads it"))]
+pub(crate) fn is_go(_line: &[u8]) -> bool {
+    false
 }
 
 impl SetupStep {
@@ -174,6 +192,7 @@ impl SetupStep {
             Self::Loopback => "loopback",
             Self::Limits => "limits",
             Self::TargetMissing => "target_missing",
+            Self::Profile | Self::Interpreter => "",
         }
     }
 
