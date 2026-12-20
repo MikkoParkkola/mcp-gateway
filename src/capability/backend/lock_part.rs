@@ -273,7 +273,7 @@ impl CapabilityBackend {
     /// always lands last. The observation, when it differs from the last.
     async fn read_lock_once(&self) -> Option<Observed> {
         let (config, roots) = self.lock_inputs()?;
-        let _one_at_a_time = self.lock_refresh.lock().await;
+        let _one_at_a_time = self.hold_lock_refresh().await;
         let observed = observe_off_thread(config, roots).await;
         let changed = self.lock.read().observed() != &observed;
         self.lock.write().refresh(observed.clone());
