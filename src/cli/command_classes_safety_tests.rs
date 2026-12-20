@@ -6,11 +6,25 @@
 use super::*;
 use clap::{Arg, ArgAction};
 
-/// The reviewed copies: `skills remove` and `backends preview` confirm; the config writers that also ask (`remove`,
-/// `setup wizard`) confirm
+/// The reviewed copies: `skills remove` and `backends preview` confirm; the typed remote changes (`backends revive`
+/// and `update`, `cap import`, `cap remote create`, `update` and `remove`, `config reload`, `discovery adopt` and
+/// `list`) take a `yes` argument and ask only when the request goes to the saved login's gateway; the config writers
+/// that also ask (`remove`, `setup wizard`) confirm
 /// and preview; every other leaf with a dry-run flag previews (eight dry-run leaves in all); every other leaf is in
 /// NEITHER.
 const WANT_CONFIRMS: &[&str] = &["backends preview", "skills remove"];
+/// The typed remote changes ask only for the saved login's gateway (see `CONFIRMS_ON_SAVED_LOGIN`).
+const WANT_CONFIRMS_ON_SAVED_LOGIN: &[&str] = &[
+    "backends revive",
+    "backends update",
+    "cap import",
+    "cap remote create",
+    "cap remote remove",
+    "cap remote update",
+    "config reload",
+    "discovery adopt",
+    "discovery list",
+];
 const WANT_PREVIEWS: &[&str] = &[
     "add",
     "cap discover",
@@ -75,6 +89,7 @@ fn safety_family_covers_the_real_tree() {
     let mut neither: Vec<&str> = LEAVES.to_vec();
     neither.retain(|l| {
         !WANT_CONFIRMS.contains(l)
+            && !WANT_CONFIRMS_ON_SAVED_LOGIN.contains(l)
             && !WANT_PREVIEWS.contains(l)
             && !WANT_CONFIRMS_AND_PREVIEWS.contains(l)
     });
@@ -82,6 +97,10 @@ fn safety_family_covers_the_real_tree() {
         lists,
         vec![
             ("CONFIRMS", sorted(WANT_CONFIRMS)),
+            (
+                "CONFIRMS_ON_SAVED_LOGIN",
+                sorted(WANT_CONFIRMS_ON_SAVED_LOGIN)
+            ),
             ("PREVIEWS", sorted(WANT_PREVIEWS)),
             ("CONFIRMS_AND_PREVIEWS", sorted(WANT_CONFIRMS_AND_PREVIEWS)),
             ("NEITHER", sorted(&neither)),
@@ -105,20 +124,25 @@ fn dry_run_flag() -> Arg {
 
 /// The safety family alone, with `a` in `list_of_a` and `b` in NEITHER.
 fn check_safety(root: &clap::Command, list_of_a: &str) -> Result<(), Vec<String>> {
-    let lists: Vec<(&str, Vec<&str>)> =
-        ["CONFIRMS", "PREVIEWS", "CONFIRMS_AND_PREVIEWS", "NEITHER"]
-            .into_iter()
-            .map(|name| {
-                let mut members = Vec::new();
-                if name == list_of_a {
-                    members.push("a");
-                }
-                if name == "NEITHER" {
-                    members.push("b");
-                }
-                (name, members)
-            })
-            .collect();
+    let lists: Vec<(&str, Vec<&str>)> = [
+        "CONFIRMS",
+        "CONFIRMS_ON_SAVED_LOGIN",
+        "PREVIEWS",
+        "CONFIRMS_AND_PREVIEWS",
+        "NEITHER",
+    ]
+    .into_iter()
+    .map(|name| {
+        let mut members = Vec::new();
+        if name == list_of_a {
+            members.push("a");
+        }
+        if name == "NEITHER" {
+            members.push("b");
+        }
+        (name, members)
+    })
+    .collect();
     let borrowed: Vec<(&str, &[&str])> = lists.iter().map(|(n, m)| (*n, m.as_slice())).collect();
     check(
         root,

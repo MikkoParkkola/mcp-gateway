@@ -3,7 +3,7 @@
 //! Every leaf command's output class (design D7), and the remote leaves on the shared error shape.
 //!
 //! Two families of named lists each partition the leaf commands, keyed by the full command path as
-//! typed. The output classes: `JSON_CAPABLE`, `JSON_DEFAULT`, `PASSTHROUGH` (the gateway's body as sent), `PENDING_JSON` (empty; a new data command without a JSON form goes there), `ACTION`, `SCRIPT`. The safety lists: `CONFIRMS`, `PREVIEWS`, `CONFIRMS_AND_PREVIEWS`, `NEITHER`. `REMOTE_ON_SHARED_ERRORS` is a plain list, not a family: the local-errors behaviour table
+//! typed. The output classes: `JSON_CAPABLE`, `JSON_DEFAULT`, `PASSTHROUGH` (the gateway's body as sent), `PENDING_JSON` (empty; a new data command without a JSON form goes there), `ACTION`, `SCRIPT`. The safety lists: `CONFIRMS`, `CONFIRMS_ON_SAVED_LOGIN`, `PREVIEWS`, `CONFIRMS_AND_PREVIEWS`, `NEITHER`. `REMOTE_ON_SHARED_ERRORS` is a plain list, not a family: the local-errors behaviour table
 //! (tests/cli_local_errors.rs) checks every other leaf. A row walks the real clap
 //! tree and fails on a leaf missing from a family, a leaf in two lists of one family, a list naming no command, or a
 //! class its arguments contradict, so a new command cannot ship off the output contract unnoticed.
@@ -130,7 +130,24 @@ pub(crate) const FORMAT_RUN_PROVEN: &[&str] = &["cap discover"];
 /// The safety family: which leaves ask before they change something (`yes`), which can show the change without
 /// making it (`dry_run`), which do both, and which do neither. A leaf in a confirming list must have a `yes`
 /// argument and no other leaf may; a leaf in a previewing list must have a `dry_run` argument and no other leaf may.
+/// `CONFIRMS` leaves ask on every path: `skills remove`, and `backends preview`, which asks after its describe step.
 pub(crate) const CONFIRMS: &[&str] = &["backends preview", "skills remove"];
+
+/// Leaves with a `yes` argument that ask only when the request goes to the saved login's gateway, that is, when no
+/// gateway is named (no `--gateway`, no `MCP_GATEWAY_URL`) and a login is saved. With a named gateway, or with the
+/// config listener when nothing is saved, they send as they always did and ask nothing; `cap import` asks only in
+/// its gateway forms (`--preview`, `--file`, `--digest`, `--select`), never in its plain local form.
+pub(crate) const CONFIRMS_ON_SAVED_LOGIN: &[&str] = &[
+    "backends revive",
+    "backends update",
+    "cap import",
+    "cap remote create",
+    "cap remote remove",
+    "cap remote update",
+    "config reload",
+    "discovery adopt",
+    "discovery list",
+];
 
 /// Leaves with a `dry_run` argument and no question.
 pub(crate) const PREVIEWS: &[&str] = &[
@@ -154,27 +171,18 @@ pub(crate) const NEITHER: &[&str] = &[
     "audit show",
     "audit verify",
     "auth status",
-    "backends revive",
-    "backends update",
-    "cap import",
     "cap install",
     "cap list",
     "cap pin",
     "cap registry-list",
-    "cap remote create",
     "cap remote list",
-    "cap remote remove",
     "cap remote show",
-    "cap remote update",
     "cap remote validate",
     "cap search",
     "cap test",
     "cap validate",
-    "config reload",
     "config show",
     "dashboard-link",
-    "discovery adopt",
-    "discovery list",
     "doctor",
     "events dead-letters",
     "get",
@@ -241,6 +249,7 @@ pub(crate) fn families() -> [Family<'static>; 2] {
             name: "safety",
             lists: &[
                 ("CONFIRMS", CONFIRMS),
+                ("CONFIRMS_ON_SAVED_LOGIN", CONFIRMS_ON_SAVED_LOGIN),
                 ("PREVIEWS", PREVIEWS),
                 ("CONFIRMS_AND_PREVIEWS", CONFIRMS_AND_PREVIEWS),
                 ("NEITHER", NEITHER),
@@ -282,7 +291,7 @@ pub(crate) fn leaf_paths(root: &clap::Command) -> Vec<(String, clap::Command)> {
 /// partition the leaves; a class must match its leaf's arguments: `JSON_CAPABLE` needs a `json` flag or a `format`
 /// accepting `json` (a free-text `format` only when `format_run_proven` names the leaf), and `PENDING_JSON`,
 /// `JSON_DEFAULT` and `PASSTHROUGH` must have neither; and a safety list must match its leaf's `yes` and `dry_run`
-/// arguments (`CONFIRMS`
+/// arguments (`CONFIRMS` and `CONFIRMS_ON_SAVED_LOGIN`
 /// has `yes` and no `dry_run`, `PREVIEWS` the reverse, `CONFIRMS_AND_PREVIEWS` both, `NEITHER` neither).
 pub(crate) fn check(
     root: &clap::Command,
@@ -331,7 +340,7 @@ pub(crate) fn check(
                 let has = |id: &str| leaf.get_arguments().any(|arg| arg.get_id() == id);
                 // The safety lists: whether a leaf asks (`yes`) and whether it previews (`dry_run`) must match its list.
                 let (asks, previews) = match *list {
-                    "CONFIRMS" => (Some(true), Some(false)),
+                    "CONFIRMS" | "CONFIRMS_ON_SAVED_LOGIN" => (Some(true), Some(false)),
                     "PREVIEWS" => (Some(false), Some(true)),
                     "CONFIRMS_AND_PREVIEWS" => (Some(true), Some(true)),
                     "NEITHER" => (Some(false), Some(false)),

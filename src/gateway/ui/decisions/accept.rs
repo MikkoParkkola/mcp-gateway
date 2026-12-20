@@ -49,7 +49,12 @@ pub(super) fn not_available_yet() -> Response {
 pub(super) async fn accept(job: Accepting<'_>) -> Response {
     match job.found.kind {
         FindingKind::Unapproved => {}
-        FindingKind::LockMissing => return super::migrate::accept(job).await,
+        FindingKind::LockMissing | FindingKind::LockCorrupt => {
+            return super::migrate::accept(job).await;
+        }
+        FindingKind::LockUnusable | FindingKind::LockMisplaced => {
+            return super::migrate::guidance(job.found.kind);
+        }
         FindingKind::Shadowing | FindingKind::NotLoadable => return not_available_yet(),
     }
     let backend = job.state.meta_mcp.capabilities.read().clone();
@@ -153,7 +158,18 @@ impl Recorder {
             action: ControlPlaneAction::ApproveServer,
             target_id: format!("capability_lock:{}", self.backend),
             reason: format!("capability approval {word}: {}", self.reason),
-            rollback: if plan.root.is_empty() {
+            rollback: if plan.root.is_empty() && plan.prior_lock_digest != "missing" {
+                ControlPlaneRollbackPlan {
+                    summary: "undo the capability lock repair".to_owned(),
+                    step: format!(
+                        "stop the gateway; if capabilities.lock still has the digest the \
+                         committed record names, replace it with the kept copy \
+                         capabilities.lock.prior-{}, otherwise it was edited since and is \
+                         yours to judge; then start the gateway",
+                        self.operation
+                    ),
+                }
+            } else if plan.root.is_empty() {
                 ControlPlaneRollbackPlan {
                     summary: "undo the capability lock migration".to_owned(),
                     step: "stop the gateway; if capabilities.lock still has the digest the \
