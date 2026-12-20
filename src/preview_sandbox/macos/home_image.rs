@@ -152,6 +152,14 @@ impl Image {
         if !tool.program.is_file() {
             return Err(settle(Refusal::MissingTool("hdiutil")));
         }
+        if !dir.still_ours() {
+            return Err((
+                Refusal::Step(
+                    "the preview directory is no longer the one this gateway made".to_owned(),
+                ),
+                Leave::Keep,
+            ));
+        }
         let image = dir.path().join(IMAGE_NAME);
         let mount = dir.path().join(MOUNT_NAME);
         let created = tool.run(
@@ -215,8 +223,10 @@ impl Image {
     }
 
     /// Detach the image (plain, then forced past its deadline) and, when
-    /// nothing is mounted in its directory any more, remove the directory;
-    /// otherwise the directory stays for the sweep. Blocking.
+    /// nothing is mounted in its directory any more, remove the directory.
+    /// Plain or Forced only when the mount is verified gone; Failed (the
+    /// directory stays for the sweep) when it is not, or when the directory
+    /// was replaced and nothing was touched. Blocking.
     #[cfg_attr(
         all(test, not(target_os = "macos")),
         expect(
@@ -225,18 +235,27 @@ impl Image {
         )
     )]
     pub(crate) fn detach(self, tool: &Hdiutil) -> Detached {
-        let detached = detach_mount(tool, self.home.path());
-        if detached != Detached::Failed && !mounted(self.dir.path(), self.home.path()) {
-            remove(&self.dir);
+        // The tool acts on a path: only while the path is still ours.
+        if !self.dir.still_ours() {
+            tracing::warn!(dir = %self.dir.path().display(), "a preview directory was replaced; its image is left for the sweep");
+            return Detached::Failed;
         }
+        let detached = detach_mount(tool, self.home.path());
+        if detached == Detached::Failed || mounted(self.dir.path(), self.home.path()) {
+            return Detached::Failed;
+        }
+        remove(&self.dir);
         detached
     }
 }
 
-/// After a failed make: detach whatever is mounted in the directory, then
-/// remove the directory if nothing is mounted in it any more.
+/// After a failed make: when the directory is still the one made, detach
+/// whatever is mounted in it, then remove it if nothing is mounted there
+/// any more; otherwise touch nothing.
 fn settle(tool: &Hdiutil, dir: &PreviewDir) {
-    if unmount(tool, dir.path()) {
+    if !dir.still_ours() {
+        tracing::warn!(dir = %dir.path().display(), "a preview directory was replaced; left for the sweep");
+    } else if unmount(tool, dir.path()) {
         remove(dir);
     } else {
         tracing::warn!(dir = %dir.path().display(), "a preview image stays attached; left for the sweep");

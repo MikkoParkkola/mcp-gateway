@@ -166,18 +166,21 @@ impl PreviewDir {
             .map_err(failed)?;
         let opened = rustix::fs::openat(&parent, c_name.as_c_str(), dir_flags(), Mode::empty())
             .and_then(|dir| rustix::fs::fstat(&dir).map(|stat| (dir, stat)));
-        let (dir, stat) = match opened {
-            Ok(pair) => pair,
-            Err(e) => {
-                let _ = rustix::fs::unlinkat(&parent, c_name.as_c_str(), AtFlags::REMOVEDIR);
-                return Err(failed(e));
-            }
-        };
+        // A directory that cannot be opened is left in place: without its
+        // identity, nothing proves the name still names what was made.
+        let (dir, stat) = opened.map_err(failed)?;
+        // What was just made is ours, private and empty; anything else was
+        // swapped in between the make and the open.
         let mine = stat.st_uid == rustix::process::geteuid().as_raw();
-        if !mine || u32::from(stat.st_mode) & 0o7777 != 0o700 {
-            let _ = rustix::fs::unlinkat(&parent, c_name.as_c_str(), AtFlags::REMOVEDIR);
+        let fresh = mine && u32::from(stat.st_mode) & 0o7777 == 0o700 && is_empty(&dir);
+        if !fresh {
+            let same = rustix::fs::statat(&parent, c_name.as_c_str(), AtFlags::SYMLINK_NOFOLLOW)
+                .is_ok_and(|now| identity_of(&now) == identity_of(&stat));
+            if same && mine {
+                let _ = rustix::fs::unlinkat(&parent, c_name.as_c_str(), AtFlags::REMOVEDIR);
+            }
             return Err(Refusal::Step(
-                "a new preview directory is not a private directory of this user".to_owned(),
+                "a new preview directory is not a fresh private directory of this user".to_owned(),
             ));
         }
         Ok(Self {
@@ -215,21 +218,42 @@ impl PreviewDir {
             && rustix::fs::unlinkat(&self.parent, self.name.as_c_str(), AtFlags::REMOVEDIR).is_ok()
     }
 
-    /// The leaf's name in the held parent still resolves to the held
-    /// directory.
-    fn still_ours(&self) -> bool {
-        rustix::fs::statat(
+    /// The leaf's name in the held parent, and the stored path as a whole,
+    /// both still resolve to the held directory: nothing was swapped in at
+    /// the leaf or above it. Every step that acts on the path (the image
+    /// tool's create, attach and detach, and the profile's home) checks it
+    /// first.
+    pub(crate) fn still_ours(&self) -> bool {
+        let at_parent = rustix::fs::statat(
             &self.parent,
             self.name.as_c_str(),
             AtFlags::SYMLINK_NOFOLLOW,
-        )
-        .is_ok_and(|stat| identity_of(&stat) == self.identity)
+        );
+        let by_path = rustix::fs::lstat(&self.path);
+        at_parent.is_ok_and(|stat| identity_of(&stat) == self.identity)
+            && by_path.is_ok_and(|stat| identity_of(&stat) == self.identity)
     }
+}
+
+/// `dir` holds nothing but `.` and `..`; an unreadable listing is not empty.
+fn is_empty(dir: &OwnedFd) -> bool {
+    let Ok(mut listing) = rustix::fs::Dir::read_from(dir) else {
+        return false;
+    };
+    while let Some(entry) = listing.read() {
+        match entry {
+            Ok(e) if matches!(e.file_name().to_bytes(), b"." | b"..") => {}
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// Empty `dir` through its descriptor, depth first. Never follows a link;
 /// when any directory in `dir` is on another device (a mount), refuses
-/// (`EBUSY`) before removing anything at that level.
+/// (`EBUSY`) before removing anything at that level, and a child directory
+/// is entered only when the opened directory is still the one scanned, on
+/// `dir`'s device (a mount made between the scan and the open is refused).
 fn clear(dir: &OwnedFd) -> rustix::io::Result<()> {
     let own = rustix::fs::fstat(dir)?;
     let mut listing = rustix::fs::Dir::read_from(dir)?;
@@ -242,12 +266,16 @@ fn clear(dir: &OwnedFd) -> rustix::io::Result<()> {
             if is_dir && stat.st_dev != own.st_dev {
                 return Err(rustix::io::Errno::BUSY);
             }
-            entries.push((name, is_dir));
+            entries.push((name, is_dir.then(|| identity_of(&stat))));
         }
     }
-    for (name, is_dir) in entries {
-        if is_dir {
+    for (name, scanned) in entries {
+        if let Some(scanned) = scanned {
             let child = rustix::fs::openat(dir, name.as_c_str(), dir_flags(), Mode::empty())?;
+            let opened = rustix::fs::fstat(&child)?;
+            if identity_of(&opened) != scanned || opened.st_dev != own.st_dev {
+                return Err(rustix::io::Errno::BUSY);
+            }
             clear(&child)?;
             rustix::fs::unlinkat(dir, name.as_c_str(), AtFlags::REMOVEDIR)?;
         } else {
@@ -281,8 +309,9 @@ impl PreviewHome {
         Ok(Self { path })
     }
 
-    /// The image's mount point `mount` inside `dir` as the home: it must be a
-    /// directory that is a mount point (on another device than `dir`).
+    /// The image's mount point `mount` inside `dir` as the home: `dir` must
+    /// still be the directory made, and `mount` a directory that is a mount
+    /// point (on another device than `dir`).
     pub(crate) fn mounted(dir: &PreviewDir, mount: &Path) -> Result<Self, Refusal> {
         dir.root().check()?;
         let path = under_root(dir.root(), mount)?;
@@ -290,7 +319,7 @@ impl PreviewHome {
             (Ok(d), Ok(m)) => m.is_dir() && m.dev() != d.dev() && path.parent() == Some(dir.path()),
             _ => false,
         };
-        if !mounted {
+        if !mounted || !dir.still_ours() {
             return Err(Refusal::Step(
                 "the preview home image is not mounted where it was attached".to_owned(),
             ));

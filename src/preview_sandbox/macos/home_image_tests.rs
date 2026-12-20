@@ -109,6 +109,26 @@ fn a_failed_step_refuses_naming_it_and_cleans_up() {
 }
 
 #[test]
+fn a_replaced_directory_never_reaches_the_tool() {
+    let (temp, dir, path) = preview_dir();
+    let marker = temp.path().join("ran");
+    let tool = fake(
+        temp.path(),
+        &format!(": > '{}'\nexit 0\n", marker.display()),
+    );
+    std::fs::rename(&path, temp.path().join("moved")).expect("move the made directory away");
+    std::fs::create_dir(&path).expect("a stranger at the name");
+    std::fs::write(path.join("theirs"), b"x").expect("the stranger's file");
+    let text = step(Image::make(&tool, dir));
+    assert!(text.contains("no longer the one"), "{text}");
+    assert!(
+        !marker.exists(),
+        "the tool never ran on the stranger's path"
+    );
+    assert!(path.join("theirs").exists(), "the stranger is untouched");
+}
+
+#[test]
 fn a_hung_step_is_ended_at_its_deadline() {
     let (temp, dir, path) = preview_dir();
     let mut tool = fake(temp.path(), "exec sleep 30\n");
@@ -198,6 +218,24 @@ fn free_bytes(path: &Path) -> u64 {
     stat.f_bavail * stat.f_frsize
 }
 
+/// The real image in `dir`. A refused make may leave an attach unresolved,
+/// so the temporary tree is forgotten before the panic: its cleanup must
+/// never walk into a volume that may still be mounted.
+#[cfg(target_os = "macos")]
+fn real_image(
+    tool: &Hdiutil,
+    dir: PreviewDir,
+    temp: tempfile::TempDir,
+) -> (Image, tempfile::TempDir) {
+    match Image::make(tool, dir) {
+        Ok(image) => (image, temp),
+        Err(refusal) => {
+            std::mem::forget(temp);
+            panic!("hdiutil makes the home: {refusal:?}");
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
@@ -214,7 +252,7 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
         host_free / MIB
     );
     let tool = Hdiutil::system();
-    let image = Image::make(&tool, dir).expect("hdiutil makes the home");
+    let (image, temp) = real_image(&tool, dir, temp);
     let home = image.home().path().to_path_buf();
     // The volume's own size, read independently of the writes.
     let capacity = rustix::fs::statvfs(&home).map(|s| s.f_blocks * s.f_frsize);
@@ -259,7 +297,7 @@ fn a_detach_that_fails_keeps_the_directory() {
     use super::Detached;
     let (temp, dir, path) = preview_dir();
     let tool = Hdiutil::system();
-    let image = Image::make(&tool, dir).expect("hdiutil makes the home");
+    let (image, temp) = real_image(&tool, dir, temp);
     let home = image.home().path().to_path_buf();
     let broken = fake(temp.path(), "exit 1\n");
     let failed = image.detach(&broken);
