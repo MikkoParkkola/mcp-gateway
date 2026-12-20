@@ -248,6 +248,14 @@ pub(super) fn key_server(delegated: bool) -> Arc<crate::key_server::KeyServer> {
     key_server_with(delegated, "a", 3600)
 }
 
+/// Services whose only live credential source is the key server `ks`.
+pub(super) fn running(ks: Arc<crate::key_server::KeyServer>) -> Services {
+    with(LiveCredentials {
+        key_server: Some(ks),
+        ..LiveCredentials::default()
+    })
+}
+
 fn key_server_with(
     delegated: bool,
     audience: &str,
@@ -535,12 +543,6 @@ async fn a_delegated_bearer_is_rechecked_against_the_running_key_server() {
                 trusted_email: None,
             }),
         )
-    };
-    let running = |ks| {
-        with(LiveCredentials {
-            key_server: Some(ks),
-            ..LiveCredentials::default()
-        })
     };
     let fresh = oidc(now);
     assert_eq!(

@@ -3,12 +3,14 @@
 //! `admission_of`: the live check of the credential a stream was opened
 //! with. Covers an API key judged on the live config, a credential that
 //! cannot be checked, a binding of another kind, a static bearer judged on
-//! its full digest, a key-server token, a delegated bearer and a dashboard
-//! session each live and then revoked, no credential, and an unreadable
-//! clock. Each binding row goes through `admission_of` itself, so a stream's
-//! credential is shown to be judged as a stored subscription's is, not
-//! assumed to be.
+//! its full digest, a key-server token live and then revoked, a delegated
+//! bearer admitted and then refused once delegated bearers are switched off,
+//! a dashboard session live and then logged out, no credential, and an
+//! unreadable clock. Each binding row goes through `admission_of` itself, so
+//! a stream's credential is shown to be judged as a stored subscription's
+//! is, not assumed to be.
 
+use super::tests::running;
 use super::*;
 use crate::events::records::Credential;
 use crate::events::stream_test_support::{key_caller, keyed_config, services};
@@ -87,14 +89,6 @@ async fn a_static_bearer_is_judged_on_its_full_digest() {
     assert_eq!(verdict(&live, &same, "b").await, AccessVerdict::Admits);
     let other = bound(crate::hashing::sha256_hex(b"another-bearer"));
     assert_eq!(verdict(&live, &other, "b").await, AccessVerdict::Refuses);
-}
-
-/// Services whose only live credential source is the key server `ks`.
-fn running(ks: std::sync::Arc<crate::key_server::KeyServer>) -> Services {
-    super::tests::with(LiveCredentials {
-        key_server: Some(ks),
-        ..LiveCredentials::default()
-    })
 }
 
 // 4.13: a key-server token a stream holds is live until the key server
