@@ -143,7 +143,8 @@ impl CapabilityBackend {
     }
 
     /// The read and the state write, one refresh at a time: a later read
-    /// always lands last. The observation, when it differs from the last.
+    /// always lands last. Returns the observation when it is news: the first
+    /// look (even when it equals the initial `Missing`) or a change from the last.
     async fn read_lock_once(&self) -> Option<Observed> {
         let (config, roots) = self.lock_inputs()?;
         let _one_at_a_time = self.lock_refresh.lock().await;
@@ -152,7 +153,7 @@ impl CapabilityBackend {
             .unwrap_or(Observed::Unreadable(Unreadable::Io(
                 std::io::ErrorKind::Other,
             )));
-        let changed = self.lock.read().observed() != &observed;
+        let changed = self.lock.read().is_news(&observed);
         self.lock.write().refresh(observed.clone());
         changed.then_some(observed)
     }

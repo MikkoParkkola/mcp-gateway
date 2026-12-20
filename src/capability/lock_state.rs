@@ -20,6 +20,9 @@ pub(crate) enum LockMode {
 pub(crate) struct LockState {
     effective: Option<Arc<Lock>>,
     observed: Observed,
+    /// Whether the disk has been looked at yet: the first look is news even
+    /// when it equals the initial `Missing`.
+    seen: bool,
 }
 
 impl Default for LockState {
@@ -27,15 +30,22 @@ impl Default for LockState {
         Self {
             effective: None,
             observed: Observed::Missing,
+            seen: false,
         }
     }
 }
 
 impl LockState {
+    /// Whether `observed` is news: the first look, or a change from the last.
+    pub(crate) fn is_news(&self, observed: &Observed) -> bool {
+        !self.seen || &self.observed != observed
+    }
+
     /// Record what the disk holds. A good lock replaces the one in force; any
     /// other observation leaves it standing (sticky), so a transient bad read
     /// never widens admission.
     pub(crate) fn refresh(&mut self, observed: Observed) {
+        self.seen = true;
         if let Observed::Present(lock) = &observed
             && self.effective.as_deref() != Some(lock)
         {
