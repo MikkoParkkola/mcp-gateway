@@ -164,14 +164,8 @@ impl StreamReader {
     /// reader that is not taking it.
     async fn drain(&mut self) -> Result<(), Exit> {
         loop {
-            let mut held = Some(self.reserve().await?);
-            if Instant::now() >= self.beat_due() {
-                // Between pages a due tick is serviced first, in full: the
-                // check, and a place sealed afresh.
-                drop(held.take());
-                self.beat(None).await?;
-                held = Some(self.reserve().await?);
-            }
+            // MUTANT (proof only, never merged): the next page is checked and
+            // read before room is found and before a due tick is serviced.
             match self.checked().await? {
                 Check::Pass => {}
                 Check::Skip => {
@@ -183,6 +177,14 @@ impl StreamReader {
             let TapRead::Page(page) = self.read_raced(PAGE).await? else {
                 return Err(Exit::Close(Reason::Revoked));
             };
+            let mut held = Some(self.reserve().await?);
+            if Instant::now() >= self.beat_due() {
+                // Between pages a due tick is serviced first, in full: the
+                // check, and a place sealed afresh.
+                drop(held.take());
+                self.beat(None).await?;
+                held = Some(self.reserve().await?);
+            }
             if !page.sealed() {
                 return Err(Exit::Abort);
             }
