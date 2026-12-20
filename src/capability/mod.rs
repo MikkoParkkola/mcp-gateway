@@ -112,6 +112,9 @@ pub(crate) mod snapshot;
 #[cfg(tp1)]
 #[cfg(test)]
 mod stage_install_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod staged_startup_tests;
 // The tenant guard it drives is part of the `firewall` feature.
 #[cfg(tp1)]
 #[cfg(all(test, feature = "firewall"))]

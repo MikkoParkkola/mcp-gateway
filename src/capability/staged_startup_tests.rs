@@ -1,0 +1,304 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The staged startup load: every root read under one lock snapshot and
+//! installed once, with the same per-root reports and the same catalogue the
+//! incremental startup (one `load_from_directory_reporting` per root) gives.
+//! Rows P9 and P16 of the stage-and-install design, with a mutant each.
+//!
+//! The interface these rows fix, for the change that adds it:
+//! `CapabilityBackend::load_startup(&self, dirs: &[String]) -> StartupLoad`,
+//! where `StartupLoad::Installed(Vec<(String, Result<DirectoryLoad, String>)>)`
+//! holds each root's outcome in order (the text of the error for a root that
+//! could not be read) and `StartupLoad::Discarded` means the lock changed while
+//! the roots were read: nothing installed, nothing written.
+
+use std::sync::Arc;
+
+use super::verify_fixture_tests::{Fx, cap_yaml};
+use super::{CapabilityBackend, CapabilityExecutor, DirectoryLoad, StartupLoad};
+
+/// What one root held: `(relative path, file text)`; `None` text is a file that
+/// is not valid YAML, `Err` roots are missing directories.
+type Root = Option<Vec<(&'static str, Option<(&'static str, &'static str)>)>>;
+
+/// The file text for `(name, description)`, or text no loader parses.
+fn text(spec: Option<(&str, &str)>) -> String {
+    match spec {
+        Some((name, description)) => cap_yaml(name, description),
+        None => "name: broken\n  : [unclosed".to_owned(),
+    }
+}
+
+/// A fixture of `roots`; a `None` root is a directory that does not exist.
+fn fixture(roots: &[Root]) -> (Fx, Vec<String>) {
+    let fx = Fx::new(roots.len());
+    let mut dirs = Vec::new();
+    for (index, root) in roots.iter().enumerate() {
+        match root {
+            Some(files) => {
+                for (rel, spec) in files {
+                    fx.write(index, rel, &text(*spec));
+                }
+                dirs.push(fx.root(index));
+            }
+            None => {
+                let gone = fx.root(index);
+                std::fs::remove_dir_all(&gone).unwrap();
+                dirs.push(gone);
+            }
+        }
+    }
+    (fx, dirs)
+}
+
+fn backend_for(fx: &Fx) -> CapabilityBackend {
+    CapabilityBackend::new("caps", Arc::new(CapabilityExecutor::new()))
+        .with_config_path(fx.config.clone())
+}
+
+/// What the catalogue serves: each name with its description, sorted.
+fn served(backend: &CapabilityBackend) -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> = backend
+        .list_capabilities()
+        .into_iter()
+        .map(|cap| (cap.name, cap.description))
+        .collect();
+    all.sort();
+    all
+}
+
+/// The incremental startup as run_steps.rs ran it before: one load per root.
+async fn incremental(
+    backend: &CapabilityBackend,
+    dirs: &[String],
+) -> Vec<(String, Result<DirectoryLoad, String>)> {
+    backend.begin_incremental_coverage();
+    let mut loads = Vec::new();
+    for dir in dirs {
+        let outcome = backend
+            .load_from_directory_reporting(dir)
+            .await
+            .map_err(|error| error.to_string());
+        loads.push((dir.clone(), outcome));
+    }
+    loads
+}
+
+fn same_report(left: &DirectoryLoad, right: &DirectoryLoad) -> bool {
+    left.admitted == right.admitted
+        && left.rejected == right.rejected
+        && left.unreadable == right.unreadable
+        && left.partial == right.partial
+}
+
+/// P9, P16: over a table of root layouts, the staged startup serves the same
+/// catalogue and returns the same per-root reports as the incremental one,
+/// including a later root shadowing an earlier name, a file no loader parses,
+/// a missing root, a nested directory and empty roots.
+/// One line that makes it fail: the staged load visiting the roots in reverse
+/// order (the shadowed name's description flips in the third case). Not
+/// checked by deleting it: nothing is compiled here.
+#[tokio::test]
+async fn the_staged_startup_matches_the_incremental_one() {
+    let cases: Vec<(&str, Vec<Root>)> = vec![
+        (
+            "one good file",
+            vec![Some(vec![("a.yaml", Some(("one", "d1")))])],
+        ),
+        (
+            "two roots, distinct names",
+            vec![
+                Some(vec![("a.yaml", Some(("one", "d1")))]),
+                Some(vec![("b.yaml", Some(("two", "d2")))]),
+            ],
+        ),
+        (
+            "a later root shadows an earlier name",
+            vec![
+                Some(vec![("a.yaml", Some(("same", "first")))]),
+                Some(vec![("b.yaml", Some(("same", "second")))]),
+            ],
+        ),
+        (
+            "a missing root between two good ones",
+            vec![
+                Some(vec![("a.yaml", Some(("one", "d1")))]),
+                None,
+                Some(vec![("c.yaml", Some(("three", "d3")))]),
+            ],
+        ),
+        (
+            "a file no loader parses",
+            vec![Some(vec![
+                ("a.yaml", Some(("one", "d1"))),
+                ("broken.yaml", None),
+            ])],
+        ),
+        (
+            "a nested directory",
+            vec![Some(vec![("deep/er/a.yaml", Some(("nested", "dn")))])],
+        ),
+        ("empty roots", vec![Some(vec![]), Some(vec![])]),
+    ];
+    for (label, roots) in cases {
+        let (fx, dirs) = fixture(&roots);
+        let legacy_backend = backend_for(&fx);
+        let legacy = incremental(&legacy_backend, &dirs).await;
+
+        let staged_backend = backend_for(&fx);
+        let StartupLoad::Installed(staged) = staged_backend.load_startup(&dirs).await else {
+            panic!("{label}: nothing changed the lock, so the staged startup installs");
+        };
+
+        assert_eq!(
+            served(&staged_backend),
+            served(&legacy_backend),
+            "{label}: the same catalogue"
+        );
+        assert_eq!(staged.len(), legacy.len(), "{label}: one outcome per root");
+        for ((dir, got), (legacy_dir, want)) in staged.iter().zip(&legacy) {
+            assert_eq!(dir, legacy_dir, "{label}: roots in order");
+            match (got, want) {
+                (Ok(got), Ok(want)) => {
+                    assert!(
+                        same_report(got, want),
+                        "{label}: {dir}: {got:?} vs {want:?}"
+                    );
+                }
+                (Err(_), Err(_)) => {}
+                _ => panic!("{label}: {dir}: one load failed and the other did not"),
+            }
+        }
+    }
+}
+
+/// Run one staged startup held at its first root's load; `edit` runs while it is
+/// held, then it is released and joined. The load polls on the spawned thread,
+/// which is the thread that armed the gate. `true` when the startup came back
+/// discarded.
+fn startup_holding(backend: &Arc<CapabilityBackend>, dirs: &[String], edit: impl FnOnce()) -> bool {
+    use std::sync::mpsc::{Receiver, SyncSender};
+
+    use super::op_gate::{self, Gate, Step};
+
+    let (gate, arrived, release): (Gate, Receiver<()>, SyncSender<()>) = Gate::open(Step::Load);
+    let (backend, dirs) = (Arc::clone(backend), dirs.to_vec());
+    let held = std::thread::spawn(move || {
+        op_gate::arm(vec![gate]);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a current-thread runtime")
+            .block_on(
+                async move { matches!(backend.load_startup(&dirs).await, StartupLoad::Discarded) },
+            )
+    });
+    arrived
+        .recv_timeout(crate::test_wait::HANG_BOUND)
+        .expect("the startup reached its first root");
+    edit();
+    release.send(()).expect("the startup is waiting");
+    held.join().expect("the startup thread ends")
+}
+
+/// PUB.1 at startup: the lock is edited after the first root is being read and
+/// before the commit check. The whole startup is discarded: neither root is
+/// installed (the first root's file was fine under either lock), no lock state
+/// or finding is written, and the scan is still not complete. A retry with the
+/// lock stable installs what the new lock approves.
+/// One line that makes it fail: the commit check in the staged install (without
+/// it the first root's file is installed under the old lock). Not checked by
+/// deleting it: nothing is compiled here.
+#[tokio::test]
+async fn a_lock_edited_while_the_roots_are_read_discards_the_whole_startup() {
+    let (fx, dirs) = fixture(&[
+        Some(vec![("a.yaml", Some(("one", "d1")))]),
+        Some(vec![("b.yaml", Some(("two", "d2")))]),
+    ]);
+    // A lock that lists neither file and reserves no name they use.
+    fx.lock(&[(0, "other.yaml", &cap_yaml("other", "d"), "other")]);
+    let backend = Arc::new(backend_for(&fx));
+    backend.begin_initial_scan();
+    let before_lock = backend.lock_observed();
+    let before_findings = backend.lock_findings();
+
+    let discarded = startup_holding(&backend, &dirs, || {
+        // The operator now reserves `two` for another file: b.yaml is held back.
+        fx.lock(&[(0, "elsewhere.yaml", &cap_yaml("two", "d"), "two")]);
+    });
+    assert!(discarded, "the lock changed while the roots were read");
+    assert!(served(&backend).is_empty(), "neither root is installed");
+    assert_eq!(
+        backend.lock_observed(),
+        before_lock,
+        "no lock state written"
+    );
+    assert_eq!(
+        backend.lock_findings(),
+        before_findings,
+        "no findings written"
+    );
+    assert!(!backend.initial_scan_complete(), "the scan is not complete");
+
+    let StartupLoad::Installed(_) = backend.load_startup(&dirs).await else {
+        panic!("the retry, with the lock stable, installs");
+    };
+    assert_eq!(
+        served(&backend),
+        [("one".to_owned(), "d1".to_owned())],
+        "the retry serves what the new lock approves: `two` is held back"
+    );
+}
+
+/// A backend whose executor knows no account descriptors, so a capability that
+/// names an account is refused by the admission gate. The fixture is the one
+/// backend_snapshot_tests.rs builds (`admitting`, line 72, and the
+/// `auth: account: missing` text of line 382).
+fn admitting_backend(fx: &Fx) -> Arc<CapabilityBackend> {
+    let registry = Arc::new(crate::identity_propagation::AccountStrategyRegistry::default());
+    Arc::new(
+        CapabilityBackend::new(
+            "caps",
+            Arc::new(CapabilityExecutor::new().with_account_strategies(registry)),
+        )
+        .with_config_path(fx.config.clone()),
+    )
+}
+
+/// One attempt both finds an account refusal and sees the lock change: the
+/// discard wins. The refusal may rest on a capability the new lock excludes, so
+/// it is not reported; the retry, with the lock stable, reports it as final.
+/// One line that makes it fail: returning the refusal before the commit check
+/// (the first attempt would come back installed with the refusal in its
+/// report). Not checked by deleting it: nothing is compiled here.
+#[tokio::test]
+async fn a_refusal_and_a_lock_edit_in_one_attempt_is_a_discard() {
+    let (fx, dirs) = fixture(&[Some(vec![("a.yaml", Some(("one", "d1")))])]);
+    let refused = format!("{}auth:\n  account: missing\n", cap_yaml("ghost", "d"));
+    fx.write(0, "r.yaml", &refused);
+    fx.lock(&[(0, "other.yaml", &cap_yaml("other", "d"), "other")]);
+    let backend = admitting_backend(&fx);
+    backend.begin_initial_scan();
+
+    let discarded = startup_holding(&backend, &dirs, || {
+        fx.lock(&[(0, "elsewhere.yaml", &cap_yaml("zzz", "d"), "zzz")]);
+    });
+    assert!(discarded, "the lock changed, so the attempt is discarded");
+    assert!(served(&backend).is_empty(), "nothing installed");
+
+    let StartupLoad::Installed(loads) = backend.load_startup(&dirs).await else {
+        panic!("the retry, with the lock stable, installs");
+    };
+    let report = loads[0].1.as_ref().expect("the root loaded");
+    assert_eq!(report.rejected.len(), 1, "the refusal is reported now");
+    assert!(
+        report.rejected[0].starts_with("ghost:"),
+        "{:?}",
+        report.rejected
+    );
+    assert_eq!(
+        served(&backend),
+        [("one".to_owned(), "d1".to_owned())],
+        "the admitted file serves; the refused one does not"
+    );
+}
