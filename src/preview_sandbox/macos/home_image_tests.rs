@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The preview home's disk image. Anywhere, through a fake tool run by
 //! `/bin/sh`: a missing tool, a failed create, a failed attach, an attach
-//! that reports success with nothing mounted, and a hung step each refuse
-//! with the step named and leave no preview directory. On macOS, with the
-//! real `hdiutil`: writing past 1 GiB inside the home fails, a plain detach
-//! ends it and removes its directory, and a detach that fails keeps the
-//! directory.
+//! that reports success with nothing mounted, and a hung create each refuse
+//! with the step named and leave no preview directory; an attach that times
+//! out leaves its directory for the sweep. On macOS, with the real
+//! `hdiutil`: writing past 1 GiB inside the home fails with a full volume, a
+//! plain detach ends it and removes its directory, and a detach that fails
+//! keeps the directory.
 
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
@@ -114,21 +115,49 @@ fn a_hung_step_is_ended_at_its_deadline() {
     tool.create = Duration::from_secs(1);
     let started = Instant::now();
     let text = step(Image::make(&tool, dir));
-    let took = started.elapsed();
+    let elapsed = started.elapsed();
     assert!(text.contains("creating the preview home image"), "{text}");
     // The fake sleeps 30 s: ending well before that shows the deadline cut it.
     assert!(
-        took < Duration::from_secs(20),
-        "the hung create was not waited out: {took:?}"
+        elapsed < Duration::from_secs(20),
+        "the hung create was not waited out: {elapsed:?}"
     );
     assert!(!path.exists());
 }
 
+#[test]
+fn an_attach_that_times_out_leaves_the_directory_for_the_sweep() {
+    let (temp, dir, path) = preview_dir();
+    let mut tool = fake(
+        temp.path(),
+        "for a; do last=$a; done\n\
+         [ \"$1\" = create ] && : > \"$last\" && exit 0\n\
+         [ \"$1\" = attach ] && exec sleep 30\n\
+         exit 0\n",
+    );
+    tool.attach = Duration::from_secs(1);
+    let text = step(Image::make(&tool, dir));
+    assert!(text.contains("attaching the preview home image"), "{text}");
+    // A late attach could still mount there: nothing is removed on a guess.
+    assert!(path.exists(), "the directory stays for the sweep");
+}
+
+/// How filling the home ended.
+#[cfg(target_os = "macos")]
+#[derive(Debug)]
+enum Filled {
+    /// The 1 GiB-plus-margin total was written: the image did not stop it.
+    Total,
+    /// A write or sync failed with this error.
+    Failed(std::io::Error),
+}
+
 /// Write files of at most 256 MiB each into `home`, every write limited to
 /// what the file and a 1 GiB-plus-margin total still allow, until a write
-/// fails or the total is reached; the bytes written.
+/// fails or the total is reached; the bytes written and how it ended. Never
+/// panics, so the caller always reaches its detach.
 #[cfg(target_os = "macos")]
-fn fill(home: &Path) -> u64 {
+fn fill(home: &Path) -> (u64, Filled) {
     use std::io::Write as _;
     const PER_FILE: u64 = 256 << 20;
     const TOTAL: u64 = (1 << 30) + (64 << 20);
@@ -136,8 +165,9 @@ fn fill(home: &Path) -> u64 {
     let mut total = 0u64;
     let mut n = 0u32;
     while total < TOTAL {
-        let Ok(mut file) = std::fs::File::create(home.join(format!("fill-{n}"))) else {
-            return total;
+        let mut file = match std::fs::File::create(home.join(format!("fill-{n}"))) {
+            Ok(file) => file,
+            Err(e) => return (total, Filled::Failed(e)),
         };
         n += 1;
         let mut in_file = 0u64;
@@ -145,7 +175,8 @@ fn fill(home: &Path) -> u64 {
             let room = (PER_FILE - in_file).min(TOTAL - total);
             let len = usize::try_from(room).map_or(chunk.len(), |r| r.min(chunk.len()));
             match file.write(&chunk[..len]) {
-                Ok(0) | Err(_) => return total,
+                Ok(0) => return (total, Filled::Failed(std::io::ErrorKind::WriteZero.into())),
+                Err(e) => return (total, Filled::Failed(e)),
                 Ok(written) => {
                     let written = written as u64;
                     in_file += written;
@@ -153,11 +184,18 @@ fn fill(home: &Path) -> u64 {
                 }
             }
         }
-        if file.sync_all().is_err() {
-            return total;
+        if let Err(e) = file.sync_all() {
+            return (total, Filled::Failed(e));
         }
     }
-    total
+    (total, Filled::Total)
+}
+
+/// Bytes free to this user on the filesystem holding `path`.
+#[cfg(target_os = "macos")]
+fn free_bytes(path: &Path) -> u64 {
+    let stat = rustix::fs::statvfs(path).expect("statvfs");
+    stat.f_bavail * stat.f_frsize
 }
 
 #[cfg(target_os = "macos")]
@@ -165,17 +203,43 @@ fn fill(home: &Path) -> u64 {
 fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
     use super::Detached;
     const MIB: u64 = 1 << 20;
-    let (_temp, dir, path) = preview_dir();
+    const ENOSPC: i32 = 28;
+    let (temp, dir, path) = preview_dir();
+    // The host has room for the whole bounded write, so a full host disk
+    // cannot pose as the image's limit.
+    let host_free = free_bytes(temp.path());
+    assert!(
+        host_free > 2048 * MIB,
+        "the host needs 2 GiB free for this row: {} MiB",
+        host_free / MIB
+    );
     let tool = Hdiutil::system();
     let image = Image::make(&tool, dir).expect("hdiutil makes the home");
     let home = image.home().path().to_path_buf();
-    let written = fill(&home);
+    // The volume's own size, read independently of the writes.
+    let capacity = rustix::fs::statvfs(&home).map(|s| s.f_blocks * s.f_frsize);
+    let (written, ended) = fill(&home);
     // Detached before any assertion, so a failing one leaves nothing mounted.
     let detached = image.detach(&tool);
+    if detached != Detached::Plain {
+        // Never let the temporary tree's cleanup walk into a volume whose
+        // detach was not confirmed.
+        std::mem::forget(temp);
+    }
     assert_eq!(detached, Detached::Plain, "the plain detach ends it");
     assert!(
         !home.exists() && !path.exists(),
         "home and directory are gone"
+    );
+    let capacity = capacity.expect("statvfs on the mounted home");
+    assert!(
+        capacity <= 1024 * MIB,
+        "the volume is at most 1 GiB: {} MiB",
+        capacity / MIB
+    );
+    assert!(
+        matches!(&ended, Filled::Failed(e) if e.raw_os_error() == Some(ENOSPC)),
+        "writing stopped on a full volume, not another error: {ended:?}"
     );
     assert!(
         written >= 900 * MIB,
@@ -198,8 +262,14 @@ fn a_detach_that_fails_keeps_the_directory() {
     let image = Image::make(&tool, dir).expect("hdiutil makes the home");
     let home = image.home().path().to_path_buf();
     let broken = fake(temp.path(), "exit 1\n");
-    assert_eq!(image.detach(&broken), Detached::Failed);
-    assert!(path.exists(), "the directory stays for the sweep");
-    // Clean up through the real tool.
-    assert_ne!(super::detach_mount(&tool, &home), Detached::Failed);
+    let failed = image.detach(&broken);
+    let kept = path.exists();
+    // Clean up through the real tool before asserting anything.
+    let cleaned = super::detach_mount(&tool, &home);
+    if cleaned == Detached::Failed {
+        std::mem::forget(temp);
+    }
+    assert_eq!(failed, Detached::Failed);
+    assert!(kept, "the directory stays for the sweep");
+    assert_ne!(cleaned, Detached::Failed, "the real tool detaches it");
 }

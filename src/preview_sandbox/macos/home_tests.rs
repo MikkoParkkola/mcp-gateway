@@ -180,3 +180,61 @@ fn a_plain_directory_is_not_a_mounted_home() {
         "a directory with nothing mounted on it is refused"
     );
 }
+
+#[test]
+fn a_preview_directory_name_is_one_plain_component() {
+    let (_temp, root, path) = made_root();
+    let gateway = gateway(&path);
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(gateway.join("other"))
+        .expect("another preview's directory");
+    for bad in ["..", ".", "", "other/inner", "../g2", "/abs", "a\0b"] {
+        assert!(
+            PreviewDir::make(&root, &gateway, bad).is_err(),
+            "{bad:?} is refused"
+        );
+    }
+    assert!(
+        std::fs::read_dir(gateway.join("other"))
+            .expect("read")
+            .next()
+            .is_none(),
+        "nothing is made inside another preview"
+    );
+}
+
+#[test]
+fn removal_goes_through_the_held_directory_never_the_path() {
+    let (_temp, root, path) = made_root();
+    let gateway = gateway(&path);
+    let dir = PreviewDir::make(&root, &gateway, "p").expect("a preview directory");
+    std::fs::create_dir(dir.path().join("sub")).expect("a subdirectory");
+    std::fs::write(dir.path().join("sub").join("f"), b"x").expect("a file");
+    let outside = path.join("victim");
+    std::fs::create_dir(&outside).expect("a directory a link points at");
+    std::fs::write(outside.join("keep"), b"x").expect("a file to keep");
+    std::os::unix::fs::symlink(&outside, dir.path().join("link")).expect("a link inside");
+    assert!(dir.remove(), "positive control: the made directory goes");
+    assert!(!dir.path().exists());
+    assert!(
+        outside.join("keep").exists(),
+        "a link is unlinked, never followed"
+    );
+
+    // The leaf is swapped: the held directory moves away, another takes its name.
+    let dir = PreviewDir::make(&root, &gateway, "q").expect("a preview directory");
+    let moved = gateway.join("moved");
+    std::fs::rename(dir.path(), &moved).expect("move the made directory away");
+    std::fs::create_dir(dir.path()).expect("a stranger at the name");
+    std::fs::write(dir.path().join("theirs"), b"x").expect("the stranger's file");
+    assert!(
+        PreviewHome::fresh(&dir).is_err(),
+        "a swapped leaf is not a home"
+    );
+    assert!(!dir.remove(), "the swapped name is not removed");
+    assert!(
+        dir.path().join("theirs").exists(),
+        "the stranger is untouched"
+    );
+}

@@ -52,12 +52,13 @@ impl Hdiutil {
         }
     }
 
-    /// Run the tool with `args` until it exits or `deadline` passes; true
-    /// only for a zero exit observed by the deadline. Past it the tool is
-    /// killed and reaped on a thread of its own, so the caller never waits
-    /// past the deadline. Its output goes nowhere: what failed is named by
-    /// the step, never by the tool's text.
-    fn run(&self, args: &[&std::ffi::OsStr], deadline: Duration) -> bool {
+    /// Run the tool with `args` until it exits or `deadline` passes (counted
+    /// from before the spawn); [`Ran::Ok`] only for a zero exit observed by
+    /// the deadline. Past it the tool is killed and reaped on a thread of its
+    /// own, so the caller never waits past the deadline. Its output goes
+    /// nowhere: what failed is named by the step, never by the tool's text.
+    fn run(&self, args: &[&std::ffi::OsStr], deadline: Duration) -> Ran {
+        let end = Instant::now() + deadline;
         let Ok(mut child) = Command::new(&self.program)
             .args(&self.lead)
             .args(args)
@@ -66,23 +67,45 @@ impl Hdiutil {
             .stderr(Stdio::null())
             .spawn()
         else {
-            return false;
+            return Ran::Failed;
         };
-        let end = Instant::now() + deadline;
         loop {
             let polled = child.try_wait();
-            let in_time = Instant::now() <= end;
+            let left = end.saturating_duration_since(Instant::now());
             match polled {
-                Ok(Some(status)) => return in_time && status.success(),
-                Ok(None) if in_time => std::thread::sleep(POLL),
+                Ok(Some(status)) if !left.is_zero() && status.success() => return Ran::Ok,
+                Ok(Some(_)) if !left.is_zero() => return Ran::Failed,
+                Ok(None) if !left.is_zero() => std::thread::sleep(POLL.min(left)),
                 _ => {
                     let _ = child.kill();
                     std::thread::spawn(move || child.wait());
-                    return false;
+                    return Ran::TimedOut;
                 }
             }
         }
     }
+}
+
+/// How a tool step ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ran {
+    /// A zero exit, observed by the deadline.
+    Ok,
+    /// A nonzero exit, or the tool did not start.
+    Failed,
+    /// The deadline passed first: what the tool did is unknown.
+    TimedOut,
+}
+
+/// What a failed make leaves behind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Leave {
+    /// Detach whatever is mounted, then remove the directory if nothing is.
+    Settle,
+    /// The attach's outcome is unresolved (it timed out): touch nothing, so
+    /// a late attach never meets a removed directory; the sweep reconciles
+    /// it later.
+    Keep,
 }
 
 /// How a detach ended.
@@ -107,21 +130,27 @@ pub(crate) struct Image {
 impl Image {
     /// Create and attach a fresh image in `dir`. Any failure settles what was
     /// made before it returns: an image found attached is detached, and the
-    /// directory is removed only when nothing is mounted in it (otherwise it
-    /// stays for the sweep). Blocking: run it off the async workers.
+    /// directory is removed only when nothing is mounted in it; after an
+    /// attach that timed out nothing is touched. What stays is left for the
+    /// sweep. Blocking: run it off the async workers.
     pub(crate) fn make(tool: &Hdiutil, dir: PreviewDir) -> Result<Self, Refusal> {
         match Self::attach_in(tool, &dir) {
             Ok(home) => Ok(Self { dir, home }),
-            Err(refusal) => {
+            Err((refusal, Leave::Settle)) => {
                 settle(tool, &dir);
+                Err(refusal)
+            }
+            Err((refusal, Leave::Keep)) => {
+                tracing::warn!(dir = %dir.path().display(), "a preview image attach timed out; left for the sweep");
                 Err(refusal)
             }
         }
     }
 
-    fn attach_in(tool: &Hdiutil, dir: &PreviewDir) -> Result<PreviewHome, Refusal> {
+    fn attach_in(tool: &Hdiutil, dir: &PreviewDir) -> Result<PreviewHome, (Refusal, Leave)> {
+        let settle = |refusal| (refusal, Leave::Settle);
         if !tool.program.is_file() {
-            return Err(Refusal::MissingTool("hdiutil"));
+            return Err(settle(Refusal::MissingTool("hdiutil")));
         }
         let image = dir.path().join(IMAGE_NAME);
         let mount = dir.path().join(MOUNT_NAME);
@@ -141,11 +170,16 @@ impl Image {
             ],
             tool.create,
         );
-        if !created {
-            return Err(Refusal::Step("creating the preview home image".to_owned()));
+        if created != Ran::Ok {
+            return Err(settle(Refusal::Step(
+                "creating the preview home image".to_owned(),
+            )));
         }
-        std::fs::create_dir(&mount)
-            .map_err(|e| Refusal::Step(format!("making the preview home's mount point ({e})")))?;
+        std::fs::create_dir(&mount).map_err(|e| {
+            settle(Refusal::Step(format!(
+                "making the preview home's mount point ({e})"
+            )))
+        })?;
         let attached = tool.run(
             &[
                 "attach".as_ref(),
@@ -160,10 +194,12 @@ impl Image {
             ],
             tool.attach,
         );
-        if !attached {
-            return Err(Refusal::Step("attaching the preview home image".to_owned()));
+        let refused = || Refusal::Step("attaching the preview home image".to_owned());
+        match attached {
+            Ran::Ok => PreviewHome::mounted(dir, &mount).map_err(settle),
+            Ran::Failed => Err(settle(refused())),
+            Ran::TimedOut => Err((refused(), Leave::Keep)),
         }
-        PreviewHome::mounted(dir, &mount)
     }
 
     /// The preview's home: the image's mount point.
@@ -178,9 +214,9 @@ impl Image {
         &self.home
     }
 
-    /// Detach the image (plain, then forced past its deadline) and, when it
-    /// is detached, remove its directory; a failed detach leaves the
-    /// directory for the sweep. Blocking.
+    /// Detach the image (plain, then forced past its deadline) and, when
+    /// nothing is mounted in its directory any more, remove the directory;
+    /// otherwise the directory stays for the sweep. Blocking.
     #[cfg_attr(
         all(test, not(target_os = "macos")),
         expect(
@@ -190,19 +226,18 @@ impl Image {
     )]
     pub(crate) fn detach(self, tool: &Hdiutil) -> Detached {
         let detached = detach_mount(tool, self.home.path());
-        if detached != Detached::Failed {
-            remove(self.dir.path());
+        if detached != Detached::Failed && !mounted(self.dir.path(), self.home.path()) {
+            remove(&self.dir);
         }
         detached
     }
 }
 
-/// After a failed make: detach whatever is mounted in the directory (an
-/// attach that completed late included), then remove the directory if
-/// nothing is mounted in it any more.
+/// After a failed make: detach whatever is mounted in the directory, then
+/// remove the directory if nothing is mounted in it any more.
 fn settle(tool: &Hdiutil, dir: &PreviewDir) {
     if unmount(tool, dir.path()) {
-        remove(dir.path());
+        remove(dir);
     } else {
         tracing::warn!(dir = %dir.path().display(), "a preview image stays attached; left for the sweep");
     }
@@ -231,10 +266,11 @@ pub(super) fn mounted(parent: &Path, mount: &Path) -> bool {
 /// The plain detach under its deadline, then the forced one under its own.
 /// The sweep uses it for a dead gateway's mounts.
 pub(super) fn detach_mount(tool: &Hdiutil, mount: &Path) -> Detached {
-    if tool.run(
+    let plain = tool.run(
         &["detach".as_ref(), "-quiet".as_ref(), mount.as_os_str()],
         tool.detach,
-    ) {
+    );
+    if plain == Ran::Ok {
         return Detached::Plain;
     }
     let forced = tool.run(
@@ -246,18 +282,19 @@ pub(super) fn detach_mount(tool: &Hdiutil, mount: &Path) -> Detached {
         ],
         tool.forced,
     );
-    if forced {
+    if forced == Ran::Ok {
         Detached::Forced
     } else {
         Detached::Failed
     }
 }
 
-/// Remove a preview directory and what is in it; a failure is logged, not
-/// fatal, since the directory is the gateway's own and a later sweep retries.
-fn remove(dir: &Path) {
-    if let Err(error) = std::fs::remove_dir_all(dir) {
-        tracing::warn!(%error, dir = %dir.display(), "could not remove a preview directory");
+/// Remove a preview directory through its held descriptors (see
+/// [`PreviewDir::remove`]); a failure is logged, not fatal, since a later
+/// sweep retries.
+fn remove(dir: &PreviewDir) {
+    if !dir.remove() {
+        tracing::warn!(dir = %dir.path().display(), "could not remove a preview directory");
     }
 }
 
