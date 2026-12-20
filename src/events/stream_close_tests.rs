@@ -122,13 +122,23 @@ async fn until_a_view_check_is_pending(f: &Fixture, before: usize) {
     panic!("no full check asked for the live view within 15 s");
 }
 
+/// The view checks asked so far, read once the stream's opening drain (which
+/// runs a full check of its own) has finished, so a later count can only
+/// come from a heartbeat's check.
+async fn visits_after_the_opening_drain(f: &Fixture) -> usize {
+    // The paused clock moves only once every task waits: the opening drain
+    // has run by then, and the first heartbeat is still four seconds off.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    f.gate.visits.load(Ordering::SeqCst)
+}
+
 // A check that never answers (a backend that hangs) does not hold up a
 // gateway stop: the stop ends the stream while the check is pending.
 #[tokio::test(start_paused = true)]
 async fn a_hanging_recheck_does_not_hold_up_a_stop() {
     let f = fixture();
     let mut reader = f.open().await;
-    let before = f.gate.visits.load(Ordering::SeqCst);
+    let before = visits_after_the_opening_drain(&f).await;
     f.gate.hang.store(true, Ordering::SeqCst);
     // The next heartbeat tick starts a check that never answers.
     until_a_view_check_is_pending(&f, before).await;
@@ -142,7 +152,7 @@ async fn a_hanging_recheck_does_not_hold_up_a_stop() {
 async fn a_hanging_recheck_does_not_hold_a_slot_after_an_abort() {
     let f = fixture();
     let reader = f.open().await;
-    let before = f.gate.visits.load(Ordering::SeqCst);
+    let before = visits_after_the_opening_drain(&f).await;
     f.gate.hang.store(true, Ordering::SeqCst);
     until_a_view_check_is_pending(&f, before).await;
     drop(reader);
