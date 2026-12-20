@@ -148,23 +148,24 @@ pub(crate) enum SetupStep {
 }
 
 /// The gateway's go to the macOS helper, sent only after a done status: the
-/// one line that lets the helper start its target. Proof stub.
+/// one line that lets the helper start its target. The helper compares the
+/// whole line against it; nothing else, not even end of input, is a go.
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "the macOS helper and launch read it")
 )]
-pub(crate) const GO: &str = "";
+pub(crate) const GO: &str = "{\"go\":true}";
 
-/// Whether `line`, read without its newline, is exactly [`GO`]. Proof stub.
+/// Whether `line`, read without its newline, is exactly [`GO`].
 #[cfg_attr(not(test), expect(dead_code, reason = "the macOS helper reads it"))]
-pub(crate) fn is_go(_line: &[u8]) -> bool {
-    false
+pub(crate) fn is_go(line: &[u8]) -> bool {
+    line == GO.as_bytes()
 }
 
 impl SetupStep {
     /// Every step, for the rows.
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 12] = [
         Self::Namespaces,
         Self::Descriptors,
         Self::Mounting,
@@ -175,6 +176,8 @@ impl SetupStep {
         Self::Loopback,
         Self::Limits,
         Self::TargetMissing,
+        Self::Profile,
+        Self::Interpreter,
     ];
 
     /// The gateway's fixed words for the step, read after "failed at" in the
@@ -192,7 +195,8 @@ impl SetupStep {
             Self::Loopback => "loopback",
             Self::Limits => "limits",
             Self::TargetMissing => "target_missing",
-            Self::Profile | Self::Interpreter => "",
+            Self::Profile => "profile",
+            Self::Interpreter => "interpreter",
         }
     }
 
