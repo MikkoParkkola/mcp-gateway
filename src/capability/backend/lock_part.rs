@@ -136,7 +136,7 @@ impl CapabilityBackend {
             .unwrap_or(Observed::Unreadable(Unreadable::Io(
                 std::io::ErrorKind::Other,
             )));
-        let changed = self.lock.read().observed() != &observed;
+        let changed = self.lock.read().is_news(&observed);
         self.lock.write().refresh(observed.clone());
         changed.then_some(observed)
     }
