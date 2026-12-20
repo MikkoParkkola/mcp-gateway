@@ -13,6 +13,14 @@ use super::{super::lock_state::LockMode, CapabilityBackend};
 #[cfg(feature = "webui")]
 pub(crate) const LOCK_FINDING_KEY: &str = "<capability lock>";
 
+/// Proof that the refresh mutex is held. Only `hold_lock_refresh` makes one
+/// (the field is private to this module), so a commit that takes it cannot be
+/// reached without the guard, and not with another mutex's guard of the same
+/// shape.
+pub(crate) struct RefreshGuard<'a> {
+    _held: tokio::sync::MutexGuard<'a, ()>,
+}
+
 /// The lock changed (or moved) since a reload read it: nothing was written.
 #[derive(Debug)]
 pub(crate) struct Discarded;
@@ -207,7 +215,8 @@ impl CapabilityBackend {
     /// with nothing written; `Ok` holds the observation to log if it changed.
     /// The check and the write share one lock-state guard. Edits landing after
     /// the disk read are the named limit the next reload picks up. The refresh
-    /// guard is a parameter so a caller cannot commit without holding it.
+    /// guard is a parameter of a type only `hold_lock_refresh` makes, so no
+    /// caller can commit without having taken it.
     ///
     /// Lock order, for every code path: the refresh guard
     /// (`hold_lock_refresh`), then the catalogue lock, then the lock state,
@@ -217,7 +226,7 @@ impl CapabilityBackend {
     pub(crate) fn commit_lock(
         &self,
         snapshot: LockSnapshot,
-        _refresh: &tokio::sync::MutexGuard<'_, ()>,
+        _refresh: &RefreshGuard<'_>,
     ) -> Result<Option<Observed>, Discarded> {
         let (config, roots) = &snapshot.inputs;
         // The disk read stays outside the lock-state guard.
@@ -241,8 +250,10 @@ impl CapabilityBackend {
     /// observation back. Lock order, for every code path: this refresh guard,
     /// then the catalogue lock, then the lock state, never the reverse. A
     /// refresh holds only this guard and the lock state, never the catalogue.
-    pub(crate) async fn hold_lock_refresh(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.lock_refresh.lock().await
+    pub(crate) async fn hold_lock_refresh(&self) -> RefreshGuard<'_> {
+        RefreshGuard {
+            _held: self.lock_refresh.lock().await,
+        }
     }
 
     /// Log a lock observation [`Self::commit_lock`] returned.
