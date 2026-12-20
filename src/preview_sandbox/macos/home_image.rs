@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::home::{Left, Mount, PreviewDir, PreviewHome, Unheld};
+use super::home::{ImageDisk, Left, Mount, PreviewDir, PreviewHome, Unheld};
 use crate::preview_sandbox::Refusal;
 
 /// How often a running step is checked for its exit.
@@ -107,15 +107,6 @@ impl Hdiutil {
 /// The most of a tool's output kept: the attach step prints a few lines.
 const OUTPUT_MAX: u64 = 16 * 1024;
 
-/// The image's own whole disk from what `hdiutil attach` printed for our
-/// image: the first entry of the first line, when it is `/dev/diskN`.
-pub(super) fn image_disk(printed: &[u8]) -> Option<PathBuf> {
-    let first = printed.split(|&b| b == b'\n').next()?;
-    let entry = std::str::from_utf8(first).ok()?.split_whitespace().next()?;
-    let number = entry.strip_prefix("/dev/disk")?;
-    (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then(|| PathBuf::from(entry))
-}
-
 /// How a tool step ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ran {
@@ -159,7 +150,7 @@ pub(crate) struct Image {
 /// whether that volume is still mounted here.
 #[derive(Clone, Debug)]
 struct Attachment {
-    image: PathBuf,
+    image: ImageDisk,
     volume: PathBuf,
 }
 
@@ -169,12 +160,14 @@ const IMAGE_BYTES: u64 = 1 << 30;
 
 impl Image {
     /// Create and attach a fresh image in `dir`. Any failure settles what was
-    /// made: a volume mounted at the home is detached, and the directory is
-    /// torn down only with evidence that no device holds the image (no
-    /// attach was tried, or the volume's disk was seen gone). Without it,
-    /// after an attach that failed, timed out or mounted nothing here, the
-    /// image and directory stay, named at WARN, for the sweep. Blocking: run
-    /// it off the async workers.
+    /// made. Only a volume this make itself confirmed mounted here, with the
+    /// image's own disk named by our attach, is detached when refused; the
+    /// directory is torn down only with evidence that no device holds the
+    /// image (no attach was tried, or the image's own disk was seen gone with
+    /// the mount point bare). Without it (an attach that failed, timed out,
+    /// mounted nothing here, or did not name the image's disk) the image and
+    /// directory stay, named at WARN, for the sweep. Blocking: run it off the
+    /// async workers.
     pub(crate) fn make(tool: &Hdiutil, dir: PreviewDir) -> Result<Self, Refusal> {
         match Self::attach_in(tool, &dir) {
             Ok((home, attached)) => Ok(Self {
@@ -270,19 +263,22 @@ impl Image {
                 "the preview home image is not mounted where it was attached".to_owned(),
             )));
         };
-        let image_disk = image_disk(&printed);
+        // Without the image's own disk from our attach, nothing is detached
+        // or removed: there is no disk this make could name with certainty.
+        let Some(image) = ImageDisk::from_attach_output(&printed) else {
+            return Err(plain(Refusal::Step(
+                "the attach did not name the preview home image's disk".to_owned(),
+            )));
+        };
         // Whatever is mounted there must be no larger than the image, so the
-        // bound holds whoever mounted it; and the image's own disk must be
-        // known, since detaches name it and its disappearance is the evidence.
-        match image_disk {
-            Some(image) if apfs && bytes <= IMAGE_BYTES => Ok((home, Attachment { image, volume })),
-            image => Err((
-                Refusal::Step(
-                    "the mounted preview home is not the 1 GiB image, or its disk is unknown"
-                        .to_owned(),
-                ),
+        // bound holds whoever mounted it.
+        if apfs && bytes <= IMAGE_BYTES {
+            Ok((home, Attachment { image, volume }))
+        } else {
+            Err((
+                Refusal::Step("the mounted preview home is not the 1 GiB image".to_owned()),
                 Some(Refused { image, volume }),
-            )),
+            ))
         }
     }
 
@@ -304,7 +300,7 @@ impl Image {
         expect(dead_code, reason = "only a real image reaches it: macOS rows")
     )]
     pub(crate) fn device(&self) -> &std::path::Path {
-        &self.attached.image
+        self.attached.image.path()
     }
 
     /// Detach the image by its own disk (plain; forced only while our
@@ -325,8 +321,10 @@ impl Image {
     pub(crate) fn detach(&self, tool: &Hdiutil) -> Detached {
         let Attachment { image, volume } = &self.attached;
         let detached = match self.dir.mount() {
-            Mount::Volume { .. } => detach_disk(tool, &self.dir, image, volume),
-            Mount::None if image.exists() => detach_disk(tool, &self.dir, image, volume),
+            Mount::Volume { .. } => detach_disk(tool, &self.dir, image.path(), volume),
+            Mount::None if image.path().exists() => {
+                detach_disk(tool, &self.dir, image.path(), volume)
+            }
             Mount::None | Mount::Unreadable => Detached::NotMounted,
         };
         let evidence = if self.dir.mount() == Mount::None {
@@ -335,7 +333,7 @@ impl Image {
             None
         };
         let Some(evidence) = evidence else {
-            tracing::warn!(dir = %self.dir.path().display(), disk = %image.display(), "a preview image may still be attached; left for the sweep");
+            tracing::warn!(dir = %self.dir.path().display(), disk = %image.path().display(), "a preview image may still be attached; left for the sweep");
             return Detached::Failed;
         };
         finish(&self.dir, Some(evidence));
@@ -348,26 +346,28 @@ impl Image {
 }
 
 /// What a failed make itself saw mounted at the home and refused: the
-/// image's disk when the attach output named it, and the volume's disk.
+/// image's own disk as our attach named it, and the volume's disk.
 struct Refused {
-    image: Option<PathBuf>,
+    image: ImageDisk,
     volume: PathBuf,
 }
 
-/// After a failed make. Only a volume this make confirmed mounted here and
-/// refused is detached (by the image's disk when known); teardown follows
-/// only with evidence that no device holds the image: no attach was ever
-/// tried, or the image's disk was seen gone with nothing mounted. Any other
-/// failure after the attach began (it failed, timed out or mounted nothing
-/// here) touches nothing: everything stays, named at WARN, for the sweep.
+/// After a failed make. Only a volume this make confirmed mounted here, with
+/// the image's disk named by our attach, and refused is detached (by that
+/// disk); teardown follows only with evidence that no device holds the
+/// image: no attach was ever tried, or the image's disk was seen gone with
+/// nothing mounted. Any other failure after the attach began (it failed,
+/// timed out, mounted nothing here or did not name the disk) touches
+/// nothing: everything stays, named at WARN, for the sweep.
 fn settle(tool: &Hdiutil, dir: &PreviewDir, refused: Option<Refused>) {
     let evidence = match refused {
         None => Unheld::never_attached(dir),
         Some(Refused { image, volume }) => {
-            detach_disk(tool, dir, image.as_deref().unwrap_or(&volume), &volume);
-            match image {
-                Some(image) if dir.mount() == Mount::None => Unheld::device_gone(dir, &image),
-                _ => None,
+            detach_disk(tool, dir, image.path(), &volume);
+            if dir.mount() == Mount::None {
+                Unheld::device_gone(dir, &image)
+            } else {
+                None
             }
         }
     };

@@ -100,10 +100,10 @@ fn the_image_disk_is_the_first_entry_of_the_attach_output() {
                     /dev/disk4s1        \tApple_APFS                     \t\n\
                     /dev/disk5          \tEF57347C-0000-11AA-AA11-0030654\t\n\
                     /dev/disk5s1        \t41504653-0000-11AA-AA11-0030654\t/tmp/p/home\n";
-    assert_eq!(
-        super::image_disk(printed),
-        Some(PathBuf::from("/dev/disk4"))
-    );
+    let disk = |printed: &[u8]| {
+        super::super::home::ImageDisk::from_attach_output(printed).map(|d| d.path().to_path_buf())
+    };
+    assert_eq!(disk(printed), Some(PathBuf::from("/dev/disk4")));
     for other in [
         &b""[..],
         b"\n/dev/disk4\tGUID\n",
@@ -111,12 +111,7 @@ fn the_image_disk_is_the_first_entry_of_the_attach_output() {
         b"hdiutil: attach failed\n",
         b"/dev/disk\tGUID\n",
     ] {
-        assert_eq!(
-            super::image_disk(other),
-            None,
-            "{:?}",
-            String::from_utf8_lossy(other)
-        );
+        assert_eq!(disk(other), None, "{:?}", String::from_utf8_lossy(other));
     }
 }
 
@@ -221,6 +216,55 @@ fn an_attach_that_times_out_leaves_the_directory_for_the_sweep() {
 fn reopen_mount_point(preview: &Path) {
     use std::os::unix::fs::PermissionsExt as _;
     let _ = std::fs::set_permissions(preview.join("home"), std::fs::Permissions::from_mode(0o700));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
+    let (temp, dir, path) = preview_dir();
+    // The real tool, except that attach mounts for real and then outlives
+    // its deadline; every call is logged.
+    let log = temp.path().join("calls");
+    let mut tool = fake(
+        temp.path(),
+        &format!(
+            "echo \"$1\" >> '{}'\n\
+             if [ \"$1\" = attach ]; then\n\
+               /usr/bin/hdiutil \"$@\" > /dev/null\n\
+               exec sleep 30\n\
+             fi\n\
+             exec /usr/bin/hdiutil \"$@\"\n",
+            log.display()
+        ),
+    );
+    tool.create = Duration::from_secs(30);
+    tool.attach = Duration::from_secs(10);
+    let made = Image::make(&tool, dir);
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    let image_kept = path.join("home.sparseimage").is_file();
+    let home = path.join("home");
+    // Clean up as the sweep would: detach what is mounted there for real.
+    let freed = std::process::Command::new("/usr/bin/hdiutil")
+        .args(["detach", "-quiet"])
+        .arg(&home)
+        .status()
+        .is_ok_and(|s| s.success());
+    if freed {
+        reopen_mount_point(&path);
+    } else {
+        std::mem::forget(temp);
+    }
+    let text = step(made);
+    assert!(text.contains("attaching the preview home image"), "{text}");
+    assert!(
+        !calls.contains("detach"),
+        "a timeout detaches nothing: {calls:?}"
+    );
+    assert!(image_kept, "the image stays while it is attached");
+    assert!(
+        freed,
+        "the late mount was really there, and detaches for real"
+    );
 }
 
 /// How filling the home ended.

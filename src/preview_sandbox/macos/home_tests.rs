@@ -11,7 +11,7 @@
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
-use super::{PreviewDir, PreviewHome, Root, Unheld, under_root};
+use super::{ImageDisk, PreviewDir, PreviewHome, Root, Unheld, under_root};
 
 /// Evidence for a directory no attach was ever tried in.
 fn unheld(dir: &PreviewDir) -> Unheld {
@@ -193,11 +193,17 @@ fn evidence_needs_its_fact_and_its_own_directory() {
         Unheld::never_attached(&dir).is_none(),
         "once an attach is tried, there is no never-attached evidence"
     );
-    assert!(
-        Unheld::device_gone(&dir, &path).is_none(),
-        "an existing node is not gone"
-    );
-    let gone = Unheld::device_gone(&dir, &path.join("no-such-disk")).expect("a missing node");
+    // A disk can only be named as our attach printed it.
+    let missing = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
+    #[cfg(target_os = "macos")]
+    {
+        let present = ImageDisk::from_attach_output(b"/dev/disk0\tGUID\n").expect("a disk");
+        assert!(
+            Unheld::device_gone(&dir, &present).is_none(),
+            "an existing node is not gone"
+        );
+    }
+    let gone = Unheld::device_gone(&dir, &missing).expect("a missing node");
     // Evidence gathered for one preview is refused by another's teardown.
     assert_eq!(other.teardown(&gone), Err(super::Left::Image));
     assert!(other.path().is_dir(), "the other preview is untouched");

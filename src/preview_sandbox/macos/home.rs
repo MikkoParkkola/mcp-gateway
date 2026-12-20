@@ -465,16 +465,39 @@ impl Unheld {
         })
     }
 
-    /// Evidence for `dir` when `disk`'s device node is observed missing (not
-    /// merely unreadable).
-    pub(crate) fn device_gone(dir: &PreviewDir, disk: &Path) -> Option<Self> {
+    /// Evidence for `dir` when the image's own disk node is observed missing
+    /// (not merely unreadable). The disk can only be one our attach printed,
+    /// so no caller can name an arbitrary path.
+    pub(crate) fn device_gone(dir: &PreviewDir, disk: &ImageDisk) -> Option<Self> {
         let gone = matches!(
-            std::fs::symlink_metadata(disk),
+            std::fs::symlink_metadata(&disk.0),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound
         );
         gone.then_some(Self {
             for_dir: dir.identity,
         })
+    }
+}
+
+/// An image's own whole disk (`/dev/diskN`), as our `hdiutil attach` of our
+/// image printed it: the only way to name a disk to [`Unheld::device_gone`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ImageDisk(PathBuf);
+
+impl ImageDisk {
+    /// The first entry of the attach output's first line, when it is a
+    /// whole disk.
+    pub(crate) fn from_attach_output(printed: &[u8]) -> Option<Self> {
+        let first = printed.split(|&b| b == b'\n').next()?;
+        let entry = std::str::from_utf8(first).ok()?.split_whitespace().next()?;
+        let number = entry.strip_prefix("/dev/disk")?;
+        (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| Self(PathBuf::from(entry)))
+    }
+
+    /// The disk's device path, for the tool and for logs.
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
     }
 }
 
