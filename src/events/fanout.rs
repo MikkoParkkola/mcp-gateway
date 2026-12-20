@@ -137,6 +137,12 @@ impl EventsHub {
         };
         // Kept for poll and stream readers whether or not any subscription
         // matches; needs no clock.
+        // MUTANT (proof only, never merged): after any forced stream abort no
+        // occurrence reaches a reader; heartbeats go on.
+        #[cfg(test)]
+        if !self.stream_aborts_pending().is_empty() {
+            return;
+        }
         self.tap_record(source.as_ref(), event);
         // One reading judges every lease. A clock before 1970 reads none live:
         // nothing is delivered on a lease it cannot date, and the occurrence
