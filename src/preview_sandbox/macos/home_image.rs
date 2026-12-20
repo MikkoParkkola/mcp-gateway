@@ -6,12 +6,11 @@
 //! tool by its absolute path with fixed arguments, no shell, under its own
 //! deadline, so a hung `hdiutil` cannot hold a preview open.
 
-use std::os::unix::fs::MetadataExt as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::home::{PreviewDir, PreviewHome};
+use super::home::{Mount, PreviewDir, PreviewHome};
 use crate::preview_sandbox::Refusal;
 
 /// How often a running step is checked for its exit.
@@ -116,13 +115,20 @@ pub(crate) enum Detached {
     NotMounted,
 }
 
-/// An attached image in its preview directory. [`Image::detach`] ends it;
-/// the shared teardown is what calls that, never a drop.
+/// An attached image in its preview directory. [`Image::detach`] ends it
+/// (and can be called again after a failure); the shared teardown is what
+/// calls it, never a drop.
 #[derive(Debug)]
 pub(crate) struct Image {
     dir: PreviewDir,
     home: PreviewHome,
+    /// The whole disk the volume was mounted from at attach.
+    disk: PathBuf,
 }
+
+/// The image's size: the bound on what a preview can write, and the most a
+/// mounted home may hold to be accepted as this image.
+const IMAGE_BYTES: u64 = 1 << 30;
 
 impl Image {
     /// Create and attach a fresh image in `dir`. Any failure settles what was
@@ -133,7 +139,7 @@ impl Image {
     /// async workers.
     pub(crate) fn make(tool: &Hdiutil, dir: PreviewDir) -> Result<Self, Refusal> {
         match Self::attach_in(tool, &dir) {
-            Ok(home) => Ok(Self { dir, home }),
+            Ok((home, disk)) => Ok(Self { dir, home, disk }),
             Err((refusal, Leave::Settle)) => {
                 settle(tool, &dir);
                 Err(refusal)
@@ -145,7 +151,10 @@ impl Image {
         }
     }
 
-    fn attach_in(tool: &Hdiutil, dir: &PreviewDir) -> Result<PreviewHome, (Refusal, Leave)> {
+    fn attach_in(
+        tool: &Hdiutil,
+        dir: &PreviewDir,
+    ) -> Result<(PreviewHome, PathBuf), (Refusal, Leave)> {
         let settle = |refusal| (refusal, Leave::Settle);
         // The tool acts on paths: each step runs only while the directory is
         // still the one made; a replaced one is never touched.
@@ -207,9 +216,22 @@ impl Image {
         );
         let refused = || Refusal::Step("attaching the preview home image".to_owned());
         match attached {
-            Ran::Ok => PreviewHome::mounted(dir).map_err(settle),
-            Ran::Failed => Err(settle(refused())),
-            Ran::TimedOut => Err((refused(), Leave::Keep)),
+            Ran::Ok => {}
+            Ran::Failed => return Err(settle(refused())),
+            Ran::TimedOut => return Err((refused(), Leave::Keep)),
+        }
+        let home = PreviewHome::mounted(dir).map_err(settle)?;
+        // Whatever is mounted there must be no larger than the image, so the
+        // bound holds whoever mounted it; its disk is what a detach names.
+        match dir.mount() {
+            Mount::Volume {
+                disk,
+                bytes,
+                apfs: true,
+            } if bytes <= IMAGE_BYTES => Ok((home, disk)),
+            _ => Err(settle(Refusal::Step(
+                "the mounted preview home is not the 1 GiB image".to_owned(),
+            ))),
         }
     }
 
@@ -225,12 +247,23 @@ impl Image {
         &self.home
     }
 
-    /// Detach the image when it is mounted (plain, then forced past its
-    /// deadline) and, once nothing is mounted there, tear the directory
-    /// down. [`Detached::Plain`], [`Detached::Forced`] or
-    /// [`Detached::NotMounted`] only when the mount is verified gone;
-    /// [`Detached::Failed`] (the image and mount point stay for the sweep)
-    /// when it is not. Blocking.
+    /// The whole disk the volume was mounted from at attach.
+    #[cfg_attr(
+        all(test, not(target_os = "macos")),
+        expect(dead_code, reason = "only a real image reaches it: macOS rows")
+    )]
+    pub(crate) fn device(&self) -> &std::path::Path {
+        &self.disk
+    }
+
+    /// Detach the image by its disk (plain, then forced past its deadline):
+    /// the disk mounted at the home, or, when the volume was unmounted from
+    /// outside but its recorded disk is still attached, that recorded disk.
+    /// Once nothing is mounted there and the recorded disk is gone, tear the
+    /// directory down, so the image is unlinked only after its device is.
+    /// [`Detached::Plain`], [`Detached::Forced`] or [`Detached::NotMounted`]
+    /// only when the image is verified detached; [`Detached::Failed`]
+    /// otherwise, and the call can be repeated. Blocking.
     #[cfg_attr(
         all(test, not(target_os = "macos")),
         expect(
@@ -238,58 +271,48 @@ impl Image {
             reason = "only a real image reaches it: macOS rows, and the shared teardown later"
         )
     )]
-    pub(crate) fn detach(self, tool: &Hdiutil) -> Detached {
-        let detached = if mounted(&self.dir) {
-            detach_mount(tool, &self.dir)
-        } else {
-            Detached::NotMounted
+    pub(crate) fn detach(&self, tool: &Hdiutil) -> Detached {
+        let detached = match self.dir.mount() {
+            Mount::Volume { disk, .. } => detach_disk(tool, &self.dir, &disk),
+            Mount::None if self.disk.exists() => detach_disk(tool, &self.dir, &self.disk),
+            Mount::None | Mount::Unreadable => Detached::NotMounted,
         };
-        if detached == Detached::Failed || mounted(&self.dir) {
-            tracing::warn!(dir = %self.dir.path().display(), "a preview image stays attached; left for the sweep");
+        let gone = self.dir.mount() == Mount::None && !self.disk.exists();
+        if !gone {
+            tracing::warn!(dir = %self.dir.path().display(), disk = %self.disk.display(), "a preview image may still be attached; left for the sweep");
             return Detached::Failed;
         }
         finish(&self.dir);
-        detached
+        if detached == Detached::Failed {
+            Detached::NotMounted
+        } else {
+            detached
+        }
     }
 }
 
 /// After a failed make: when the directory is still the one made, detach
-/// whatever is mounted in it, then tear it down if nothing is mounted there
-/// any more; otherwise touch nothing.
+/// whatever volume is mounted in it, then tear it down if nothing is
+/// mounted there any more; otherwise touch nothing.
 fn settle(tool: &Hdiutil, dir: &PreviewDir) {
-    if mounted(dir) {
-        detach_mount(tool, dir);
+    if let Mount::Volume { disk, .. } = dir.mount() {
+        detach_disk(tool, dir, &disk);
     }
-    if mounted(dir) {
-        tracing::warn!(dir = %dir.path().display(), "a preview image stays attached; left for the sweep");
-    } else {
+    if dir.mount() == Mount::None {
         finish(dir);
+    } else {
+        tracing::warn!(dir = %dir.path().display(), "a preview image stays attached; left for the sweep");
     }
 }
 
-/// A volume is mounted at `dir`'s mount point: it is on another device than
-/// `dir`. A failed read counts as mounted, so nothing is removed on a guess.
-fn mounted(dir: &PreviewDir) -> bool {
-    match (
-        std::fs::metadata(dir.path()),
-        std::fs::symlink_metadata(dir.mount_path()),
-    ) {
-        (Ok(p), Ok(m)) => p.dev() != m.dev(),
-        (Ok(_), Err(e)) if e.kind() == std::io::ErrorKind::NotFound => false,
-        _ => true,
-    }
-}
-
-/// The plain detach under its deadline, then the forced one under its own,
-/// each run only while `dir` is still the directory made (the tool acts on
-/// a path).
-fn detach_mount(tool: &Hdiutil, dir: &PreviewDir) -> Detached {
-    let mount = dir.mount_path();
+/// Detach `disk`, plain under its deadline, then forced under its own, each
+/// run only while `dir` is still the directory made.
+fn detach_disk(tool: &Hdiutil, dir: &PreviewDir, disk: &std::path::Path) -> Detached {
     if !dir.still_ours() {
         return Detached::Failed;
     }
     let plain = tool.run(
-        &["detach".as_ref(), "-quiet".as_ref(), mount.as_os_str()],
+        &["detach".as_ref(), "-quiet".as_ref(), disk.as_os_str()],
         tool.detach,
     );
     if plain == Ran::Ok {
@@ -303,7 +326,7 @@ fn detach_mount(tool: &Hdiutil, dir: &PreviewDir) -> Detached {
             "detach".as_ref(),
             "-quiet".as_ref(),
             "-force".as_ref(),
-            mount.as_os_str(),
+            disk.as_os_str(),
         ],
         tool.forced,
     );

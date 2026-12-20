@@ -209,6 +209,50 @@ fn removal_goes_through_the_held_directory_never_the_path() {
     std::fs::create_dir(dir.path()).expect("a stranger at the name");
     assert!(dir.teardown().is_err(), "the swapped name is not removed");
     assert!(dir.path().is_dir(), "the stranger is untouched");
+
+    // Moved away with nothing at the name: not gone, so not done.
+    let dir = PreviewDir::make(&root, &gateway, "r").expect("a preview directory");
+    std::fs::rename(dir.path(), gateway.join("moved-r")).expect("move it away");
+    assert_eq!(
+        dir.teardown(),
+        Err(super::Left::Directory),
+        "a renamed directory still exists"
+    );
+}
+
+#[test]
+fn only_a_disk_slice_names_a_whole_disk() {
+    assert_eq!(
+        super::whole_disk("/dev/disk5s1"),
+        Some(PathBuf::from("/dev/disk5"))
+    );
+    assert_eq!(
+        super::whole_disk("/dev/disk12s3"),
+        Some(PathBuf::from("/dev/disk12"))
+    );
+    for other in [
+        "/dev/disk5",
+        "/dev/disk5s",
+        "/dev/disks1",
+        "devfs",
+        "/dev/disk5s1x",
+        "",
+    ] {
+        assert_eq!(super::whole_disk(other), None, "{other:?}");
+    }
+}
+
+#[test]
+fn a_fifo_at_the_image_name_is_refused_without_blocking() {
+    let (_temp, root, path) = made_root();
+    let dir = PreviewDir::make(&root, &gateway(&path), "p").expect("a preview directory");
+    let made = std::process::Command::new("mkfifo")
+        .arg(dir.image_path())
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success(), "a fifo at the image name");
+    // Opening a fifo for reading would wait for a writer: this returns.
+    assert!(dir.restrict_image().is_err(), "a fifo is not an image");
 }
 
 /// A preview directory as an image leaves it after a detach: the image

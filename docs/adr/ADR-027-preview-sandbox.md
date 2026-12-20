@@ -311,8 +311,13 @@ kill and the scan.
 preview's directory, `<temp>/mcp-gateway-previews/<gateway>/<preview>/` (mode 0700, held open from creation),
 holds only the image file (mode 0600) and its mount point. Everything the preview writes lives inside the
 image. The mount point is made with mode 0000 before the attach, so if the volume goes away while the preview
-runs, nothing can be written into the bare folder, and the run profile denies changing that folder's mode or
-flags. Teardown, once the detach is confirmed (the mount point is on its parent's device again): rmdir the
+runs, nothing can be written into the bare folder; the run profile must also deny changing that folder's mode
+or flags, and macOS command previews stay off until it does. At attach the volume mounted there is read through
+the held directory: it must be APFS and no larger than 1 GiB, and its disk is recorded; detach names that disk,
+and the image counts as detached only when nothing is mounted there and the recorded disk is gone. A volume
+unmounted from outside whose recorded disk is still attached is detached by that disk before anything is
+removed. Proving the volume is backed by this image file (from `hdiutil info`) is the sweep's work. Teardown,
+once the detach is confirmed: rmdir the
 mount point, then unlink the image (only a regular file), then rmdir the preview directory (only while its
 name still resolves to the directory made), all through the held descriptors. rmdir refuses a non-empty or
 mounted directory, so a leftover or a live mount stops teardown instead of being entered; an entry already gone

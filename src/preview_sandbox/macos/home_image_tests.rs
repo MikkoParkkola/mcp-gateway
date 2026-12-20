@@ -314,14 +314,95 @@ fn a_detach_that_fails_keeps_the_directory() {
     let broken = fake(temp.path(), "exit 1\n");
     let failed = image.detach(&broken);
     let kept = path.join("home.sparseimage").is_file() && home.is_dir();
-    // Clean up through the real tool before asserting anything.
-    let cleaned = raw_detach(&home);
-    if !cleaned {
+    // The image is still held: the same handle retries with the real tool.
+    let retried = image.detach(&tool);
+    if retried == Detached::Failed {
         std::mem::forget(temp);
     }
     assert_eq!(failed, Detached::Failed);
     assert!(kept, "the image and the mount point stay for the sweep");
-    assert!(cleaned, "the real tool detaches it");
+    assert_eq!(retried, Detached::Plain, "a retry detaches it");
+    assert!(!path.exists(), "and tears the directory down");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_volume_unmounted_from_outside_is_detached_by_device_before_the_image_goes() {
+    use super::Detached;
+    let (temp, dir, path) = preview_dir();
+    let tool = Hdiutil::system();
+    let (image, temp) = real_image(&tool, dir, temp);
+    let home = image.home().path().to_path_buf();
+    let device = image.device().to_path_buf();
+    // The real tool, noting whether the image file still existed when the
+    // detach ran.
+    let marker = temp.path().join("image-present-at-detach");
+    let image_file = path.join("home.sparseimage");
+    let mut watching = fake(
+        temp.path(),
+        &format!(
+            "[ \"$1\" = detach ] && [ -f '{}' ] && : > '{}'\n\
+             exec /usr/bin/hdiutil \"$@\"\n",
+            image_file.display(),
+            marker.display()
+        ),
+    );
+    watching.detach = Duration::from_secs(10);
+    watching.forced = Duration::from_secs(5);
+    // Unmounts the volume but leaves the image's devices attached.
+    let unmounted = std::process::Command::new("/usr/sbin/diskutil")
+        .arg("unmount")
+        .arg(&home)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    let attached_after_unmount = device.exists();
+    let detached = image.detach(&watching);
+    if detached == Detached::Failed {
+        std::mem::forget(temp);
+    }
+    assert!(unmounted, "diskutil unmounts the volume");
+    assert!(attached_after_unmount, "the device outlives the unmount");
+    assert_eq!(detached, Detached::Plain, "the recorded device is detached");
+    assert!(
+        marker.exists(),
+        "the image was still there when the device was detached"
+    );
+    assert!(!device.exists(), "the device is gone");
+    assert!(
+        !path.exists(),
+        "then the image and the directory are removed"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_volume_larger_than_the_bound_is_refused_and_detached() {
+    let (temp, dir, path) = preview_dir();
+    // The real tool, except that create makes a 2 GiB image.
+    let mut tool = fake(
+        temp.path(),
+        "for a; do last=$a; done\n\
+         if [ \"$1\" = create ]; then\n\
+           exec /usr/bin/hdiutil create -quiet -size 2g -type SPARSE -fs APFS \"$last\"\n\
+         fi\n\
+         exec /usr/bin/hdiutil \"$@\"\n",
+    );
+    tool.create = Duration::from_secs(30);
+    tool.attach = Duration::from_secs(30);
+    tool.detach = Duration::from_secs(10);
+    tool.forced = Duration::from_secs(5);
+    let made = Image::make(&tool, dir);
+    let left_mounted = path.join("home").exists() && path.exists();
+    if left_mounted {
+        std::mem::forget(temp);
+    }
+    let text = step(made);
+    assert!(text.contains("1 GiB"), "{text}");
+    assert!(
+        !left_mounted,
+        "the oversized volume is detached and torn down"
+    );
 }
 
 #[cfg(target_os = "macos")]

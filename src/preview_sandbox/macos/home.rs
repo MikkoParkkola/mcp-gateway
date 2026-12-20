@@ -128,6 +128,8 @@ pub(crate) struct PreviewDir {
     /// The held directory's device and inode, what the leaf's name must
     /// still resolve to before the leaf is unlinked.
     identity: (i128, u64),
+    /// This handle's own teardown removed the leaf: a later teardown is done.
+    removed: std::sync::atomic::AtomicBool,
 }
 
 /// Directory descriptor flags: never follows a link at the last component.
@@ -146,8 +148,9 @@ impl PreviewDir {
     /// private directory directly in the root; the root is checked again
     /// first. The gateway directory is opened, the leaf is made in it
     /// relative to that descriptor (failing on an existing name, so never
-    /// reused) and opened without following a link; a leaf that is not a
-    /// private directory is removed again and refused.
+    /// reused) and opened without following a link; a leaf that cannot be
+    /// opened, or is not a private directory of this user, is refused and
+    /// left in place (nothing proves the name still names what was made).
     pub(crate) fn make(root: &Root, gateway: &Path, name: &str) -> Result<Self, Refusal> {
         root.check()?;
         let plain = matches!(
@@ -197,6 +200,7 @@ impl PreviewDir {
             name: c_name,
             parent,
             identity: identity_of(&stat),
+            removed: std::sync::atomic::AtomicBool::new(false),
             dir,
         })
     }
@@ -245,8 +249,9 @@ impl PreviewDir {
     }
 
     /// Make the image file owner-only (mode 0600): opened through the held
-    /// directory without following a link, and refused unless it is a
-    /// regular file.
+    /// directory without following a link and without blocking (a fifo at
+    /// the name cannot hold the open), and refused unless it is a regular
+    /// file.
     pub(crate) fn restrict_image(&self) -> Result<(), Refusal> {
         let failed = |e: rustix::io::Errno| {
             Refusal::Step(format!(
@@ -257,7 +262,7 @@ impl PreviewDir {
         let file = rustix::fs::openat(
             &self.dir,
             IMAGE_NAME,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
             Mode::empty(),
         )
         .map_err(failed)?;
@@ -274,6 +279,9 @@ impl PreviewDir {
     /// all through the held descriptors. An entry already gone counts as
     /// done; the first step that cannot complete stops the rest and is named.
     pub(crate) fn teardown(&self) -> Result<(), Left> {
+        if self.removed.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
         gone_or(
             rustix::fs::unlinkat(&self.dir, MOUNT_NAME, AtFlags::REMOVEDIR),
             Left::MountPoint,
@@ -289,28 +297,47 @@ impl PreviewDir {
             _ => return Err(Left::Image),
         }
         if !self.still_ours() {
-            // Already removed, or replaced: either way not ours to remove.
-            let gone = matches!(
-                rustix::fs::statat(
-                    &self.parent,
-                    self.name.as_c_str(),
-                    AtFlags::SYMLINK_NOFOLLOW
-                ),
-                Err(rustix::io::Errno::NOENT)
-            );
-            return if gone { Ok(()) } else { Err(Left::Directory) };
+            // Not ours to remove by name: renamed, replaced, or removed by
+            // someone else; either way it is not known to be gone.
+            return Err(Left::Directory);
         }
         gone_or(
             rustix::fs::unlinkat(&self.parent, self.name.as_c_str(), AtFlags::REMOVEDIR),
             Left::Directory,
-        )
+        )?;
+        self.removed
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// What is mounted at the mount point, read through the held directory
+    /// (never through the stored path). The bare mount point is mode 0000
+    /// and cannot be opened, so its device is read with a stat of the name;
+    /// only a mounted volume's root (readable) is opened, for its source.
+    pub(crate) fn mount(&self) -> Mount {
+        let at = rustix::fs::statat(&self.dir, MOUNT_NAME, AtFlags::SYMLINK_NOFOLLOW);
+        let at = match at {
+            Err(rustix::io::Errno::NOENT) => return Mount::None,
+            Err(_) => return Mount::Unreadable,
+            Ok(at) => at,
+        };
+        match rustix::fs::fstat(&self.dir) {
+            Ok(own) if own.st_dev == at.st_dev => return Mount::None,
+            Ok(_) => {}
+            Err(_) => return Mount::Unreadable,
+        }
+        rustix::fs::openat(&self.dir, MOUNT_NAME, dir_flags(), Mode::empty())
+            .ok()
+            .and_then(|point| volume(&point))
+            .unwrap_or(Mount::Unreadable)
     }
 
     /// The leaf's name in the held parent, and the stored path as a whole,
-    /// both still resolve to the held directory: nothing was swapped in at
-    /// the leaf or above it. Every step that acts on the path (the image
-    /// tool's create, attach and detach, and the profile's home) checks it
-    /// first.
+    /// both resolve to the held directory: nothing was swapped in at the
+    /// leaf or above it. Checked immediately before every step that acts on
+    /// the path (the image tool's create, attach and detach, and the final
+    /// rmdir); a check, not a lock: a swap racing it needs a process of this
+    /// user outside the sandbox, since a preview cannot write above its home.
     pub(crate) fn still_ours(&self) -> bool {
         let at_parent = rustix::fs::statat(
             &self.parent,
@@ -321,6 +348,61 @@ impl PreviewDir {
         at_parent.is_ok_and(|stat| identity_of(&stat) == self.identity)
             && by_path.is_ok_and(|stat| identity_of(&stat) == self.identity)
     }
+}
+
+/// What the mount point holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Mount {
+    /// Nothing: the mount point is missing or on its parent's device.
+    None,
+    /// A volume, by the device it is mounted from.
+    Volume {
+        /// The whole disk the volume belongs to (`/dev/diskN`), what a
+        /// detach names.
+        disk: PathBuf,
+        /// The volume's capacity in bytes.
+        bytes: u64,
+        /// The volume is APFS, the image's file system.
+        apfs: bool,
+    },
+    /// Something is there that could not be read; counted as mounted.
+    Unreadable,
+}
+
+/// The volume mounted at `point`, from its file-system statistics.
+#[cfg(target_os = "macos")]
+fn volume(point: &OwnedFd) -> Option<Mount> {
+    let stat = rustix::fs::fstatfs(point).ok()?;
+    let text = |raw: &[std::ffi::c_char]| -> Option<String> {
+        let bytes: Vec<u8> = raw
+            .iter()
+            .take_while(|&&c| c != 0)
+            .map(|&c| c.cast_unsigned())
+            .collect();
+        String::from_utf8(bytes).ok()
+    };
+    let from = text(&stat.f_mntfromname)?;
+    Some(Mount::Volume {
+        disk: whole_disk(&from)?,
+        bytes: stat.f_blocks.saturating_mul(u64::from(stat.f_bsize)),
+        apfs: text(&stat.f_fstypename)? == "apfs",
+    })
+}
+
+/// Elsewhere nothing is ever mounted by this module; a different device
+/// reads as unreadable.
+#[cfg(not(target_os = "macos"))]
+fn volume(_point: &OwnedFd) -> Option<Mount> {
+    None
+}
+
+/// The whole disk (`/dev/diskN`) of a volume mounted from `/dev/diskNsM`;
+/// None for any other source.
+fn whole_disk(from: &str) -> Option<PathBuf> {
+    let rest = from.strip_prefix("/dev/disk")?;
+    let (number, slice) = rest.split_once('s')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (digits(number) && digits(slice)).then(|| PathBuf::from(format!("/dev/disk{number}")))
 }
 
 /// The teardown step that could not complete: what stays, for the sweep.
