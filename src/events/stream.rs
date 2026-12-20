@@ -115,6 +115,13 @@ pub(super) struct Streams {
     /// Test-only: one drain pauses between an empty page and the idle wait.
     #[cfg(test)]
     pub(super) before_idle: crate::test_pause::Slot,
+    /// Test-only: one event frame pauses after its last check and before it
+    /// asks for the rings lock, the wait the commit's own deadline check covers.
+    #[cfg(test)]
+    pub(super) before_commit: crate::test_pause::Slot,
+    /// Test-only: one release stops just before the permit goes back.
+    #[cfg(test)]
+    pub(super) in_release: crate::test_pause::Slot,
 }
 
 impl Default for Streams {
@@ -135,6 +142,10 @@ impl Default for Streams {
             after_record: crate::test_pause::Slot::default(),
             #[cfg(test)]
             before_idle: crate::test_pause::Slot::default(),
+            #[cfg(test)]
+            before_commit: crate::test_pause::Slot::default(),
+            #[cfg(test)]
+            in_release: crate::test_pause::Slot::default(),
         }
     }
 }
@@ -200,6 +211,8 @@ impl Place {
                 counts.remove(&self.cell.principal);
             }
         }
+        #[cfg(test)]
+        hub.streams.in_release.pause_on_thread();
         drop(permit);
     }
 }
@@ -316,12 +329,9 @@ impl EventsHub {
     pub(crate) fn stream_slots_free(&self) -> usize {
         self.streams.permits.available_permits()
     }
-    /// Hold the lock openers and releases take, so a row can watch a release
-    /// wait for it.
-    pub(crate) fn hold_stream_openers(
-        &self,
-    ) -> parking_lot::MutexGuard<'_, HashMap<String, usize>> {
-        self.streams.per_principal.lock()
+    /// Whether some thread holds the lock openers and releases take.
+    pub(crate) fn stream_openers_locked(&self) -> bool {
+        self.streams.per_principal.is_locked()
     }
     /// Lower the total cap to `cap`.
     pub(crate) fn limit_streams_for_test(&self, cap: usize) {

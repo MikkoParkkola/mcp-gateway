@@ -90,6 +90,9 @@ mod stream_close_tests;
 mod stream_cursor_tests;
 #[cfg(tp5)]
 #[cfg(test)]
+mod stream_beat_gap_tests;
+#[cfg(tp5)]
+#[cfg(test)]
 mod stream_gap_tests;
 #[cfg(tp5)]
 #[cfg(test)]
