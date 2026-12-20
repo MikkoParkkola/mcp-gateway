@@ -89,14 +89,18 @@ async fn subscribe(gw: &Gateway, key: &str, name: &str) -> Value {
 
 /// What a row that got an unexpected answer prints: the answer first, then the
 /// gateway log, then a best-effort readiness snapshot (the readiness body names
-/// a degraded audit log). The HTTP status is in the answer's
-/// `data.gateway_http_status` when the gateway sets one.
+/// a degraded audit log). The answer and the log go to the test's output before
+/// the readiness request, so they survive a request that stalls. The HTTP
+/// status is in the answer's `data.gateway_http_status` when the gateway sets
+/// one.
 async fn mismatch_report(gw: &Gateway, name: &str, answer: &Value) -> String {
-    let (status, body) = gw.admin(None, "GET", "/readyz").await;
-    format!(
-        "{name}: unexpected answer {answer}\n--- gateway log ---\n{}\n--- /readyz {status} ---\n{body}",
+    let head = format!(
+        "{name}: unexpected answer {answer}\n--- gateway log ---\n{}",
         gw.stall_report()
-    )
+    );
+    eprintln!("{head}");
+    let (status, body) = gw.admin(None, "GET", "/readyz").await;
+    format!("{head}\n--- /readyz {status} ---\n{body}")
 }
 
 #[tokio::test]
