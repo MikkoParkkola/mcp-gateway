@@ -64,7 +64,8 @@ impl StreamReader {
     }
 
     /// One heartbeat, or the gap confirmation in its place. `held` is room
-    /// already reserved. A heartbeat, idle or mid-page (`held` given), carries
+    /// already reserved. The full access check runs first, idle or mid-page.
+    /// A heartbeat, idle or mid-page (`held` given), carries
     /// the place last told to the reader, sealed afresh, so its bytes never
     /// tell a quiet interval from activity hidden from this reader. An idle
     /// one also reads, but only to learn whether occurrences are owed and
@@ -77,15 +78,19 @@ impl StreamReader {
             Some(permit) => permit,
             None => self.reserve().await?,
         };
-        if !mid_page {
-            match self.checked().await? {
-                Check::Pass => {}
-                Check::Skip => {
-                    self.defer();
-                    return Ok(false);
-                }
-                Check::Close(reason) => return Err(Exit::Close(reason)),
+        // The full check an event page gets, for a heartbeat or a gap
+        // confirmation whenever it falls due, idle or between two frames of a
+        // page: access can end while a slow reader sits on a page. An
+        // undated clock defers it, keeping the place told and any gap owed.
+        match self.checked().await? {
+            Check::Pass => {}
+            Check::Skip => {
+                self.defer();
+                return Ok(false);
             }
+            Check::Close(reason) => return Err(Exit::Close(reason)),
+        }
+        if !mid_page {
             let read = self.read_raced(0).await?;
             let TapRead::Page(page) = read else {
                 return Err(Exit::Close(Reason::Revoked));
