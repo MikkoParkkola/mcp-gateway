@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Migration, the read side: a missing lock is listed as one item, and the
-//! candidates the operator may approve are read through their own route.
+//! Migration: a missing lock is listed as one item, the candidates the
+//! operator may approve are read through their own route, and an accept bound
+//! to what was shown creates the lock.
 
 use std::path::PathBuf;
 
@@ -9,9 +10,15 @@ use axum::body::Body;
 use axum::http::{Method, Request};
 use tower::ServiceExt;
 
-use super::lock::{Bench, LockFile, cap, of_kind};
+use super::super::resolve::Held;
+use super::lock::{Bench, LockFile, accept as lock_accept, cap, of_kind};
 use super::*;
+use crate::control_plane::ApprovalStage;
 
+const APPROVER: Held = Held {
+    grant: false,
+    approve: true,
+};
 const MISSING: &str = "capability_lock_missing";
 
 /// Two files to migrate besides the bench's approved `a.yaml`.
@@ -152,4 +159,193 @@ async fn another_kind_of_item_has_no_candidates() {
         .to_owned();
     let (status, reply) = candidates(&bench, &id).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{reply}");
+}
+
+/// Files in the config folder that keep a lock's prior state.
+fn prior_files(bench: &Bench) -> Vec<String> {
+    std::fs::read_dir(bench.cfg.path())
+        .expect("the config folder")
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.starts_with("capabilities.lock.prior-"))
+        .collect()
+}
+
+/// The accept body for `item`, bound to the snapshot `shown` and naming `chosen`.
+fn accept_of(bench: &Bench, item: &Value, shown: &Value, chosen: &[(&str, &str)]) -> Value {
+    let root = bench.root.path().to_str().expect("utf-8 root");
+    let files: Vec<Value> = chosen
+        .iter()
+        .map(|(path, text)| json!({"root": root, "path": path, "digest": sha(text)}))
+        .collect();
+    json!({
+        "action": "accept",
+        "reason": "reviewed",
+        "scope_digest": item["scope_digest"],
+        "snapshot_digest": shown["snapshot_digest"],
+        "files": files,
+    })
+}
+
+/// The typed approval records the governance audit kept, oldest first.
+fn approval_records(bench: &Bench) -> Vec<crate::control_plane::CapabilityApprovalRecord> {
+    let store = bench.state.control_plane_store.as_ref().expect("a store");
+    let mut events: Vec<_> = store
+        .read_audit(&crate::control_plane::AuditFilter::new(200))
+        .expect("the audit reads")
+        .events
+        .into_iter()
+        .filter(|event| event.action == crate::control_plane::ControlPlaneAction::ApproveServer)
+        .filter_map(|event| event.capability_approval)
+        .collect();
+    events.reverse();
+    events
+}
+
+/// MIGRATE.2: an accept bound to the shown state creates the lock with exactly
+/// the chosen files, and the record says the prior state was `missing`.
+#[tokio::test]
+async fn a_bound_accept_creates_the_lock_with_exactly_the_chosen_files() {
+    let bench = Bench::start_with_lock(&files(), LockFile::Absent).await;
+    let item = item(&bench, MISSING).await;
+    let id = item["id"].as_str().unwrap();
+    let (_, shown) = candidates(&bench, id).await;
+    let fixture = files();
+    let chosen = [("b.yaml", fixture[0].1.as_str())];
+    let (status, reply) = bench
+        .resolve_as(APPROVER, id, &accept_of(&bench, &item, &shown, &chosen))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let text = std::fs::read_to_string(lock_path(&bench)).expect("the lock exists now");
+    assert!(
+        text.contains("b.yaml") && text.contains(&sha(&fixture[0].1)),
+        "{text}"
+    );
+    assert!(
+        !text.contains("sub/c.yaml") && !text.contains("a.yaml"),
+        "{text}"
+    );
+    assert!(prior_files(&bench).is_empty(), "{:?}", prior_files(&bench));
+    let records = approval_records(&bench);
+    assert_eq!(records.len(), 2, "intent and committed: {records:?}");
+    assert_eq!(records[0].stage, ApprovalStage::Intent, "{records:?}");
+    assert_eq!(records[1].stage, ApprovalStage::Committed, "{records:?}");
+    assert!(records[1].committed_lock_digest.is_some(), "{records:?}");
+    assert!(
+        records
+            .iter()
+            .all(|record| record.prior_lock_digest == "missing"),
+        "{records:?}"
+    );
+}
+
+/// MIGRATE.2: no files, or a file the snapshot does not hold, is refused and
+/// writes nothing.
+#[tokio::test]
+async fn an_accept_with_no_files_or_an_unknown_file_is_refused() {
+    let bench = Bench::start_with_lock(&files(), LockFile::Absent).await;
+    let item = item(&bench, MISSING).await;
+    let id = item["id"].as_str().unwrap();
+    let (_, shown) = candidates(&bench, id).await;
+    let (none, _) = bench
+        .resolve_as(APPROVER, id, &accept_of(&bench, &item, &shown, &[]))
+        .await;
+    let unknown_body = accept_of(&bench, &item, &shown, &[("nope.yaml", "nothing")]);
+    let (unknown, _) = bench.resolve_as(APPROVER, id, &unknown_body).await;
+    assert!(
+        none.is_client_error() && unknown.is_client_error(),
+        "{none} {unknown}"
+    );
+    assert!(!lock_path(&bench).exists());
+}
+
+/// MIGRATE.3: any chosen file changed or gone since display refuses the whole
+/// accept; no partial lock is left.
+#[tokio::test]
+async fn a_chosen_file_changed_or_removed_since_display_refuses_the_whole_accept() {
+    let bench = Bench::start_with_lock(&files(), LockFile::Absent).await;
+    let item = item(&bench, MISSING).await;
+    let id = item["id"].as_str().unwrap();
+    let (_, shown) = candidates(&bench, id).await;
+    let fixture = files();
+    let chosen = [
+        ("b.yaml", fixture[0].1.as_str()),
+        ("sub/c.yaml", fixture[1].1.as_str()),
+    ];
+    let body = accept_of(&bench, &item, &shown, &chosen);
+    std::fs::write(bench.file("b.yaml"), cap("one", "edited since")).expect("edit");
+    let (changed, reply) = bench.resolve_as(APPROVER, id, &body).await;
+    assert_eq!(changed, StatusCode::CONFLICT, "{reply}");
+    std::fs::write(bench.file("b.yaml"), &fixture[0].1).expect("restore");
+    std::fs::remove_file(bench.file("sub/c.yaml")).expect("remove");
+    let (removed, reply) = bench.resolve_as(APPROVER, id, &body).await;
+    assert_eq!(removed, StatusCode::CONFLICT, "{reply}");
+    assert!(!lock_path(&bench).exists(), "a partial lock was left");
+}
+
+/// MIGRATE.1 and .3: an accept bound to another snapshot than the one the
+/// caller was shown is a 409.
+#[tokio::test]
+async fn an_accept_with_another_snapshot_digest_is_a_conflict() {
+    let bench = Bench::start_with_lock(&files(), LockFile::Absent).await;
+    let item = item(&bench, MISSING).await;
+    let id = item["id"].as_str().unwrap();
+    let (_, shown) = candidates(&bench, id).await;
+    let fixture = files();
+    let mut body = accept_of(&bench, &item, &shown, &[("b.yaml", fixture[0].1.as_str())]);
+    body["snapshot_digest"] = json!("0".repeat(64));
+    let (status, reply) = bench.resolve_as(APPROVER, id, &body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    assert!(!lock_path(&bench).exists());
+}
+
+/// MIGRATE.2: a lock created meanwhile (by hand) gives 409 and stays as it is.
+#[tokio::test]
+async fn a_concurrent_create_gives_a_conflict_and_the_other_lock_stays() {
+    let bench = Bench::start_with_lock(&files(), LockFile::Absent).await;
+    let item = item(&bench, MISSING).await;
+    let id = item["id"].as_str().unwrap();
+    let (_, shown) = candidates(&bench, id).await;
+    let fixture = files();
+    let body = accept_of(&bench, &item, &shown, &[("b.yaml", fixture[0].1.as_str())]);
+    let theirs = "version: 1\nroots: {}\n";
+    std::fs::write(lock_path(&bench), theirs).expect("another writer's lock");
+    let (status, reply) = bench.resolve_as(APPROVER, id, &body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    assert_eq!(std::fs::read_to_string(lock_path(&bench)).unwrap(), theirs);
+}
+
+/// A retry of a migration is never replayed: another selection under the same
+/// scope gets a conflict, not the first one's success; and files named on
+/// anything but a migration are refused.
+#[tokio::test]
+async fn a_migration_retry_is_a_conflict_and_other_items_refuse_files() {
+    let bench = Bench::start_with_lock(&files(), LockFile::Absent).await;
+    let item = item(&bench, MISSING).await;
+    let id = item["id"].as_str().unwrap();
+    let (_, shown) = candidates(&bench, id).await;
+    let fixture = files();
+    let first = accept_of(&bench, &item, &shown, &[("b.yaml", fixture[0].1.as_str())]);
+    let (status, reply) = bench.resolve_as(APPROVER, id, &first).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let other = accept_of(
+        &bench,
+        &item,
+        &shown,
+        &[("sub/c.yaml", fixture[1].1.as_str())],
+    );
+    let (status, reply) = bench.resolve_as(APPROVER, id, &other).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    let bare =
+        json!({"action": "accept", "reason": "reviewed", "scope_digest": item["scope_digest"]});
+    let (status, reply) = bench.resolve_as(APPROVER, id, &bare).await;
+    assert_eq!(status, StatusCode::CONFLICT, "no selection: {reply}");
+    let plain = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let listed = plain.listed("capability_unapproved").await;
+    let unapproved = &of_kind(&listed, "capability_unapproved")[0];
+    let mut body = lock_accept(unapproved);
+    body["files"] = json!([]);
+    let (status, reply) = plain
+        .resolve_as(APPROVER, unapproved["id"].as_str().unwrap(), &body)
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
 }
