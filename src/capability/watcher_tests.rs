@@ -645,3 +645,6 @@ mod backoff_tests;
 
 #[path = "watcher_basis_tests.rs"]
 mod basis_tests;
+
+#[path = "watcher_discard_tests.rs"]
+mod discard_tests;
