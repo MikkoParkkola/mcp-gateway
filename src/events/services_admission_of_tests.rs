@@ -155,7 +155,18 @@ async fn a_delegated_bearer_is_live_while_the_key_server_accepts_it() {
         verdict(&running(ks), &held, "x").await,
         AccessVerdict::Admits
     );
-    let off = running(super::tests::key_server(false));
+    let switched_off = super::tests::key_server(false);
+    // Control: the provider the bearer was bound to is unchanged, so the
+    // refusal comes from delegated bearers being off.
+    assert_eq!(
+        crate::gateway::auth::live::provider_fingerprint(&switched_off, "https://idp"),
+        crate::gateway::auth::live::provider_fingerprint(
+            &super::tests::key_server(true),
+            "https://idp"
+        ),
+        "the same provider"
+    );
+    let off = running(switched_off);
     assert_eq!(
         verdict(&off, &held, "x").await,
         AccessVerdict::Refuses,
