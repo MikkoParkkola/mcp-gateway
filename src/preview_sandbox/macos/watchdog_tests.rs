@@ -3,14 +3,20 @@
 //! reused leader pid ends it without a kill; a member that vanishes between
 //! the listing and the read is skipped, while a live unreadable member, or
 //! three failed listings in a row, stop the preview as unmeasurable; and
-//! finishing it ends it promptly. Runs on every unix system.
+//! finishing it ends it promptly. Every wait is on an event from the script,
+//! never on elapsed time. Runs on every unix system.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{BOUND, EVERY, Group, Stop, Watchdog};
+
+/// The longest a row waits for an event that a working watchdog gives within
+/// a few passes.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 /// What the fake group answers, shared with the row.
 #[derive(Default)]
@@ -21,6 +27,17 @@ struct Script {
     footprints: Mutex<HashMap<u32, u64>>,
     reused: AtomicBool,
     kills: AtomicUsize,
+    /// Told once, when the last listing is first served or a reused leader
+    /// is first reported: the script has nothing more to say.
+    ran_out: Mutex<Option<Sender<()>>>,
+}
+
+impl Script {
+    fn tell_ran_out(&self) {
+        if let Some(tx) = self.ran_out.lock().expect("lock").take() {
+            let _ = tx.send(());
+        }
+    }
 }
 
 struct Fake(Arc<Script>);
@@ -29,10 +46,12 @@ impl Group for Fake {
     fn members(&mut self) -> Option<Vec<u32>> {
         let mut listings = self.0.listings.lock().expect("lock");
         if listings.len() > 1 {
-            listings.pop_front().flatten()
-        } else {
-            listings.front().cloned().flatten()
+            return listings.pop_front().flatten();
         }
+        let last = listings.front().cloned().flatten();
+        drop(listings);
+        self.0.tell_ran_out();
+        last
     }
 
     fn footprint(&mut self, pid: u32) -> Option<u64> {
@@ -40,7 +59,11 @@ impl Group for Fake {
     }
 
     fn same_leader(&mut self) -> bool {
-        !self.0.reused.load(Ordering::SeqCst)
+        let reused = self.0.reused.load(Ordering::SeqCst);
+        if reused {
+            self.0.tell_ran_out();
+        }
+        !reused
     }
 
     fn kill(&mut self) {
@@ -48,35 +71,52 @@ impl Group for Fake {
     }
 }
 
-/// A script with these listings and footprints.
-fn script(listings: Vec<Option<Vec<u32>>>, footprints: &[(u32, u64)]) -> Arc<Script> {
+/// A script with these listings and footprints, and the receiver told when
+/// it runs out.
+fn script(
+    listings: Vec<Option<Vec<u32>>>,
+    footprints: &[(u32, u64)],
+) -> (Arc<Script>, Receiver<()>) {
+    let (tx, rx) = std::sync::mpsc::channel();
     let script = Script::default();
     *script.listings.lock().expect("lock") = listings.into();
     *script.footprints.lock().expect("lock") = footprints.iter().copied().collect();
-    Arc::new(script)
+    *script.ran_out.lock().expect("lock") = Some(tx);
+    (Arc::new(script), rx)
 }
 
-/// Start a watchdog over `script` with a bound of 1000 bytes and a 1 ms poll.
+/// Start a watchdog over `script` with a bound of 1000 bytes, at the
+/// design's interval.
 fn watch(script: &Arc<Script>) -> Watchdog {
-    Watchdog::start(Fake(script.clone()), 1000, Duration::from_millis(1)).expect("the thread")
+    Watchdog::start(Fake(script.clone()), 1000, EVERY).expect("the thread")
 }
 
-/// Wait up to 5 s for the watchdog to stop the preview.
+/// Wait for the script to run out.
+fn wait_out(rx: &Receiver<()>) {
+    rx.recv_timeout(PATIENCE)
+        .expect("the watchdog reached the end of its script");
+}
+
+/// Wait for the watchdog to stop the preview.
 fn stopped(dog: &Watchdog) -> Option<Stop> {
     let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(5) {
+    while started.elapsed() < PATIENCE {
         if let Some(why) = dog.outcome() {
             return Some(why);
         }
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::park_timeout(EVERY);
     }
     None
+}
+
+fn kills(script: &Script) -> usize {
+    script.kills.load(Ordering::SeqCst)
 }
 
 #[test]
 fn the_bound_is_four_gib_polled_every_100_ms() {
     assert_eq!(BOUND, 4 * 1024 * 1024 * 1024);
-    assert_eq!(EVERY, Duration::from_millis(100));
+    assert_eq!(EVERY.as_millis(), 100, "the design's poll interval");
     for said in ["100 ms", "4 GiB", "overshoot", "not counted"] {
         assert!(super::MEMORY.contains(said), "the report must say {said:?}");
     }
@@ -84,86 +124,88 @@ fn the_bound_is_four_gib_polled_every_100_ms() {
 
 #[test]
 fn members_each_under_the_bound_are_stopped_when_their_sum_passes_it() {
-    let script = script(vec![Some(vec![11, 12])], &[(11, 600), (12, 600)]);
+    let (script, _rx) = script(vec![Some(vec![11, 12])], &[(11, 600), (12, 600)]);
     let dog = watch(&script);
     assert_eq!(stopped(&dog), Some(Stop::OverBound { seen: 1200 }));
-    assert_eq!(script.kills.load(Ordering::SeqCst), 1, "one group kill");
+    assert_eq!(kills(&script), 1, "one group kill");
 }
 
 #[test]
 fn an_emptied_group_or_a_reused_leader_ends_it_without_a_kill() {
-    let script = script(
+    let (script, rx) = script(
         vec![Some(vec![11]), Some(vec![11]), Some(Vec::new())],
         &[(11, 10)],
     );
     let dog = watch(&script);
-    std::thread::sleep(Duration::from_millis(100));
+    wait_out(&rx);
     assert_eq!(dog.finish(), None);
-    assert_eq!(script.kills.load(Ordering::SeqCst), 0);
+    assert_eq!(kills(&script), 0);
 
-    let script = script(vec![Some(vec![11])], &[(11, 5000)]);
+    let (script, rx) = script(vec![Some(vec![11])], &[(11, 5000)]);
     script.reused.store(true, Ordering::SeqCst);
     let dog = watch(&script);
-    std::thread::sleep(Duration::from_millis(100));
+    wait_out(&rx);
     assert_eq!(dog.finish(), None, "a reused leader pid is never killed");
-    assert_eq!(script.kills.load(Ordering::SeqCst), 0);
+    assert_eq!(kills(&script), 0);
 }
 
 #[test]
 fn a_member_that_vanished_before_its_read_is_skipped() {
     // The read of 12 fails, and the listing made to check on it no longer
     // holds it: it ended in between, which does not stop the preview.
-    let script = script(
+    let (script, rx) = script(
         vec![Some(vec![11, 12]), Some(vec![11]), Some(Vec::new())],
         &[(11, 10)],
     );
     let dog = watch(&script);
-    std::thread::sleep(Duration::from_millis(100));
+    wait_out(&rx);
     assert_eq!(dog.finish(), None);
-    assert_eq!(script.kills.load(Ordering::SeqCst), 0);
+    assert_eq!(kills(&script), 0);
 }
 
 #[test]
 fn a_live_member_that_cannot_be_measured_stops_the_preview() {
-    let script = script(vec![Some(vec![11, 12])], &[(11, 10)]);
+    let (script, _rx) = script(vec![Some(vec![11, 12])], &[(11, 10)]);
     let dog = watch(&script);
     assert_eq!(stopped(&dog), Some(Stop::Unmeasurable));
-    assert_eq!(script.kills.load(Ordering::SeqCst), 1);
+    assert_eq!(kills(&script), 1);
 }
 
 #[test]
 fn three_failed_listings_in_a_row_stop_it_and_two_do_not() {
-    let script = script(vec![None, None, None], &[]);
+    let (script, _rx) = script(vec![None, None, None], &[]);
     let dog = watch(&script);
     assert_eq!(stopped(&dog), Some(Stop::Unmeasurable));
 
-    let script = script(
+    let (script, rx) = script(
         vec![None, None, Some(vec![11]), None, None, Some(Vec::new())],
         &[(11, 10)],
     );
     let dog = watch(&script);
-    std::thread::sleep(Duration::from_millis(100));
+    wait_out(&rx);
     assert_eq!(
         dog.finish(),
         None,
         "the count restarts after a good listing"
     );
-    assert_eq!(script.kills.load(Ordering::SeqCst), 0);
+    assert_eq!(kills(&script), 0);
 }
 
 #[test]
 fn finishing_it_ends_it_within_a_pass() {
-    let script = script(vec![Some(vec![11])], &[(11, 10)]);
+    let (script, rx) = script(vec![Some(vec![11])], &[(11, 10)]);
     let dog =
-        Watchdog::start(Fake(script.clone()), 1000, Duration::from_secs(30)).expect("the thread");
-    std::thread::sleep(Duration::from_millis(50));
+        Watchdog::start(Fake(script.clone()), 1000, Duration::from_secs(60)).expect("the thread");
+    // The first pass has listed the group; the thread now waits out its
+    // minute-long interval unless finishing wakes it.
+    wait_out(&rx);
     let started = Instant::now();
     assert_eq!(dog.finish(), None);
     assert!(
-        started.elapsed() < Duration::from_secs(5),
+        started.elapsed() < Duration::from_secs(30),
         "finishing does not wait out the interval"
     );
-    assert_eq!(script.kills.load(Ordering::SeqCst), 0);
+    assert_eq!(kills(&script), 0);
 }
 
 /// A process in a group of its own that holds `mib` MiB, then sleeps.
