@@ -1,0 +1,1 @@
+src/gateway/server/run_steps.rs	scan	1	The single startup capability scan attempt that the startup owner retries; the account-bound branch of start_capability_watcher calls it inline once. It makes no allow or deny decision; a test (h2_account_bound_http_startup_reaches_a_covered_part) checks the covered-part result of that branch
