@@ -146,7 +146,8 @@ async fn heartbeat_due_mid_page_uses_the_last_sent_cursor() {
 // page is read. The frame order alone cannot show it: a tick sent mid-page
 // after page two was read comes out in the same order. So the row counts the
 // tap reads: when the tick arrives only its own fresh read has happened, and
-// by e64 page two has been read once after it.
+// by e64 page two has been read once after it. Each count is read right
+// after its frame, before any other await lets the stream task run on.
 #[tokio::test(start_paused = true)]
 async fn tick_due_between_pages_is_sent_before_the_next_read() {
     let f = fixture();
