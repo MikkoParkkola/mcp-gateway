@@ -141,8 +141,10 @@ async fn null_cursor_open_loses_nothing() {
     assert_eq!(method(&reader.frame().await), HEARTBEAT, "and only once");
 }
 
-// 2.30: an occurrence the judge withholds is left out, and the reader's
-// place still moves past it: a reconnect does not meet it again.
+// 2.30: an occurrence the judge withholds is left out, and a reconnect from
+// the cursor of a LATER event frame does not meet it again. (A reconnect from
+// a quiet heartbeat's place does: a heartbeat carries the place last told,
+// not the one this stream's reads reached; see the second half.)
 #[tokio::test(start_paused = true)]
 async fn blocked_frame_cursor_is_carried_forward() {
     let f = fixture();

@@ -139,9 +139,10 @@ pub(super) struct Tap {
     rings: Mutex<Rings>,
     #[cfg(test)]
     hooks: TestHooks,
-    /// Test-only: every seal fails, as when no nonce can be drawn.
+    /// Test-only: seals still to fail, as when no nonce can be drawn;
+    /// `u32::MAX` fails every seal.
     #[cfg(test)]
-    seal_fails: std::sync::atomic::AtomicBool,
+    seal_fails: std::sync::atomic::AtomicU32,
 }
 
 /// Test-only: what a row counts, and one step it runs inside a read.
@@ -179,7 +180,7 @@ impl Tap {
             #[cfg(test)]
             hooks: TestHooks::default(),
             #[cfg(test)]
-            seal_fails: std::sync::atomic::AtomicBool::new(false),
+            seal_fails: std::sync::atomic::AtomicU32::new(0),
         })
     }
 
@@ -196,7 +197,7 @@ impl Tap {
     /// `None` only when no nonce could be drawn.
     fn seal(&self, name: &str, principal: &str, incarnation: u64, seq: u64) -> Option<String> {
         #[cfg(test)]
-        if self.seal_fails.load(std::sync::atomic::Ordering::Relaxed) {
+        if self.seal_fails_now() {
             return None;
         }
         let mut nonce = [0_u8; NONCE_LEN];
@@ -501,9 +502,7 @@ impl EventsHub {
     /// Test-only: make every cursor seal fail, as when no nonce can be drawn.
     #[cfg(test)]
     pub(super) fn tap_fail_seals(&self, fail: bool) {
-        self.tap
-            .seal_fails
-            .store(fail, std::sync::atomic::Ordering::Relaxed);
+        self.tap.set_seal_failures(if fail { u32::MAX } else { 0 });
     }
 
     /// Whether `cursor` was sealed for `caller` on `name`: the unseal alone,
