@@ -15,6 +15,9 @@ mod control_msg;
 mod fetch;
 #[cfg(target_os = "linux")]
 mod linux;
+// Compiled in test builds everywhere, so its pure rows run on every OS.
+#[cfg(any(target_os = "macos", test))]
+mod macos;
 #[cfg(unix)]
 mod proxy;
 #[cfg(target_os = "linux")]
