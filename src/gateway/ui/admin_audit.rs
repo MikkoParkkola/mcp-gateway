@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! E1-f: one layer over the admin UI router. Every request other than `GET`
 //! and `HEAD` is admitted by the audit log, run, and recorded as an
-//! `admin_action` naming the caller. Control-plane POSTs are included: they
+//! `admin_action` naming the caller, except the routes `UNRECORDED_ROUTES`
+//! names (capability validate and the settings diff, which change nothing).
+//! Control-plane POSTs are included: they
 //! answer 409 and write no governance record (E2-min), so this is their only
 //! record. The body and the query are never logged; the route is the matched
 //! template, never the path.

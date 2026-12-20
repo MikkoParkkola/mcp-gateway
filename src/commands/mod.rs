@@ -15,7 +15,11 @@ mod api;
 #[cfg(feature = "webui")]
 pub(crate) mod remote_admin;
 #[cfg(feature = "webui")]
+mod remote_destination;
+#[cfg(feature = "webui")]
 pub(crate) mod remote_import;
+#[cfg(feature = "webui")]
+mod remote_send;
 // The router's rows drive the real CLI against a served router (test-only).
 #[cfg(all(test, feature = "webui"))]
 pub(crate) use api::run_api_for_tests;
@@ -690,6 +694,10 @@ mod api_tests;
 #[cfg(tp2)]
 #[cfg(all(test, feature = "webui"))]
 mod dashboard_link_tls_tests;
+#[cfg(tp2)]
+#[cfg(all(test, feature = "webui"))]
+#[path = "remote_admin_sort_tests.rs"]
+mod remote_admin_sort_tests;
 #[cfg(tp2)]
 #[cfg(all(test, feature = "webui"))]
 #[path = "remote_admin_tests.rs"]

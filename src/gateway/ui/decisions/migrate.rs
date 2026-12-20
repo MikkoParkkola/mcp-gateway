@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! The lock-state item: a missing lock offered as a migration, and the
-//! candidates the operator reviews before choosing.
+//! The lock-state items: a missing lock offered as a migration, a corrupt one
+//! as a repair, the candidates the operator reviews, and the accept bound to
+//! what was shown. An oversized or misplaced lock is told what to do by hand.
 
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ use super::super::control_plane::mutations::admitted_actor;
 use super::super::guard::Guard;
 use super::accept::{Accepting, Recorder, committed, operation_id, refusal};
 use super::resolve::{audit_unavailable, resolve_error};
-use crate::capability::lock_migrate::{Chosen, Migration, migrate};
+use crate::capability::lock_migrate::{Chosen, Migration, Shown, migrate};
 use crate::capability::lock_write::Refusal;
 use crate::capability::snapshot::{Candidate, Snapshot, take};
 use crate::config_reload::Generation;
@@ -39,8 +40,25 @@ fn invalid(message: &str) -> Response {
     resolve_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", message)
 }
 
-/// Accept a missing lock's item: write the lock from the files the caller
-/// chose, bound to the snapshot it was shown.
+/// An accept of an item whose lock the app cannot write entries into: refused,
+/// with what the operator does by hand.
+pub(super) fn guidance(kind: FindingKind) -> Response {
+    let (code, message) = if kind == FindingKind::LockUnusable {
+        (
+            "lock_unusable",
+            "the app cannot repair this lock (it must be a plain file of at most 4 MiB that can be read): edit or remove capabilities.lock beside gateway.yaml by hand, then restart the gateway",
+        )
+    } else {
+        (
+            "lock_misplaced",
+            "the lock is where the gateway refuses to read it: it must be capabilities.lock beside gateway.yaml and outside every capability folder; move it there by hand, or, if the config folder is itself inside a capability folder, move the config folder or change the capability folder",
+        )
+    };
+    resolve_error(StatusCode::UNPROCESSABLE_ENTITY, code, message)
+}
+
+/// Accept a missing or corrupt lock's item: write the lock from the files the
+/// caller chose, bound to the state and the snapshot it was shown.
 pub(super) async fn accept(job: Accepting<'_>) -> Response {
     let (Some(files), Some(shown)) = (&job.request.files, &job.request.snapshot_digest) else {
         return invalid("name the files to include and the snapshot_digest you were shown");
@@ -59,6 +77,11 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
         return audit_unavailable();
     };
     let operation = operation_id(job.id, &job.request.scope_digest);
+    let state = if job.found.kind == FindingKind::LockMissing {
+        Shown::Missing
+    } else {
+        Shown::Corrupt(job.found.digest.clone())
+    };
     let recorder = Recorder {
         store,
         actor_id: job.actor.actor_id.clone(),
@@ -79,6 +102,7 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
             .collect();
         let is_shown = |snapshot: &Snapshot| snapshot_digest(&key, snapshot) == shown;
         let plan = Migration {
+            shown: state,
             chosen: &picks,
             is_shown: &is_shown,
             operation: &named,
@@ -129,9 +153,17 @@ pub(super) async fn candidates_decision(
         Err(sources) => return super::unavailable(&sources),
     };
     let listed = match &hit.found {
-        Some((owner, found)) if found.kind == FindingKind::LockMissing => owner.clone(),
+        Some((owner, found))
+            if matches!(
+                found.kind,
+                FindingKind::LockMissing | FindingKind::LockCorrupt
+            ) =>
+        {
+            (owner.clone(), found.digest.clone())
+        }
         _ => return not_found(),
     };
+    let (listed, shown) = listed;
     let live = state.meta_mcp.capabilities.read().clone();
     let Some(live) = live.filter(|candidate| candidate.name == listed) else {
         return not_found();
@@ -150,17 +182,19 @@ pub(super) async fn candidates_decision(
             "another preview of the files is being prepared; try again in a moment",
         );
     };
-    // The lock must be missing when the scan starts and when it ends; the
-    // answer is encoded inside the job too, under the permit.
+    // The lock must still be in the state the item showed when the scan starts
+    // and when it ends; the answer is encoded inside the job too, under the
+    // permit.
     let scope = hit.item.get("scope_digest").cloned().unwrap_or(Value::Null);
     let key = decisions.digest_key();
     let scanned = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        if !live.lock_missing_now() {
+        let unchanged = || live.lock_state_now().as_deref() == Some(shown.as_str());
+        if !unchanged() {
             return None;
         }
         let snapshot = take(&roots);
-        if !live.lock_missing_now() {
+        if !unchanged() {
             return None;
         }
         let files: Vec<Value> = snapshot.files.iter().map(Candidate::to_json).collect();
