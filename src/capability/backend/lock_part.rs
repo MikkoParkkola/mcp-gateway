@@ -128,7 +128,7 @@ impl CapabilityBackend {
         let (config, _) = self.lock_inputs()?;
         // A copy, so no lock-state guard is held while the catalogue is read:
         // a reload holds the catalogue write lock and then writes the state.
-        let (kind, digest) = match &self.lock_observed() {
+        let (kind, digest) = match self.lock.read().observed() {
             Observed::Present(_) => return None,
             Observed::Missing if self.list_capabilities().is_empty() => return None,
             Observed::Missing => (FindingKind::LockMissing, "missing".to_owned()),
