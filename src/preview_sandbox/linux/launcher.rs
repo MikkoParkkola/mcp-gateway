@@ -22,7 +22,9 @@ use crate::preview_sandbox::control::{
     CONTROL_BOUNDS, ControlBounds, Ended, accept_helper, serve_control_marked,
 };
 use crate::preview_sandbox::control_msg::SetupStatus;
-use crate::preview_sandbox::proxy::{AllowlistProxy, Connect, Resolve, System};
+use crate::preview_sandbox::proxy::{
+    AllowlistProxy, CONTROL_SOCKET_NAME, Connect, Resolve, System,
+};
 use crate::preview_sandbox::{Isolation, Refusal, StartFailed, Started, TEARDOWN_CAP, Target};
 
 /// Whether a preview has a fetch phase, and if so the resolver and dialer
@@ -109,14 +111,14 @@ pub(super) fn prepare(
             let dir = ControlDir::new(runtime_dir).map_err(|e| {
                 Refusal::Step(format!("making the control socket's directory ({e})"))
             })?;
-            (dir.0.join("control.sock"), None, Some(dir))
+            (dir.0.join(CONTROL_SOCKET_NAME), None, Some(dir))
         }
         Phase::Fetch { resolve, connect } => {
             let proxy = AllowlistProxy::bind(runtime_dir, resolve, connect, Arc::new(System))
                 .map_err(|e| Refusal::Step(format!("starting the fetch proxy ({e})")))?;
             // Beside the proxy socket, in the proxy's owner-only directory,
             // removed with it when the proxy drops.
-            let control = proxy.unix_path().with_file_name("control.sock");
+            let control = proxy.unix_path().with_file_name(CONTROL_SOCKET_NAME);
             (control, Some(proxy), None)
         }
     };
