@@ -148,8 +148,8 @@ async fn a_fetch_still_waiting_at_its_deadline_is_refused_by_name() {
         panic!("a fetch past its deadline must get a step refusal");
     };
     assert!(
-        text.contains("another preview's fetch"),
-        "the refusal must say another fetch held the slot: {text}"
+        text.contains("waited for the fetch slot") && text.contains("another preview"),
+        "the refusal must say it waited for a slot another preview held: {text}"
     );
 }
 
@@ -157,12 +157,19 @@ async fn a_fetch_still_waiting_at_its_deadline_is_refused_by_name() {
 async fn an_idle_front_refuses_a_fetch_whose_time_has_already_run_out() {
     let (a, b) = (rig().await, rig().await);
     let front = front();
+    let cred = begin(&a);
     let Err(Refusal::Step(text)) = front.attach(&a.proxy, tokio::time::Instant::now()).await else {
         panic!("a fetch whose deadline has passed must not attach");
     };
     assert!(
         text.contains("time ran out") && !text.contains("another preview"),
         "an idle slot is not blamed on another preview: {text}"
+    );
+    let request = connect_bytes("registry.npmjs.org:443", Some(&cred.basic()));
+    assert_eq!(
+        answer(&front, &request).await,
+        407,
+        "the refused fetch's proxy was never attached"
     );
     assert!(
         front.attach(&b.proxy, far()).await.is_ok(),

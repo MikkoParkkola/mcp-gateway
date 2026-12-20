@@ -39,8 +39,10 @@ const REFUSE_BOUND: Duration = Duration::from_secs(5);
 /// before the client has read the answer.
 const DRAIN: usize = 16 * 1024;
 
-/// The listener pair and the fetch slot. Nothing closes the listeners but
-/// dropping the front, which production never does.
+/// The listener pair and the fetch slot. The listeners stay bound for as
+/// long as this value lives; dropping it aborts their accept tasks. Keeping
+/// one front for the gateway's whole life is the process-wide holder's job,
+/// not this type's.
 pub(crate) struct Front {
     port: u16,
     addrs: Vec<SocketAddr>,
@@ -62,6 +64,8 @@ impl Drop for Attached {
     fn drop(&mut self) {
         let detached = lock(&self.attached).take();
         if let Some(shared) = detached {
+            // Ends the fetch under the proxy's own lock, so the slot below
+            // is freed only once every tunnel of that fetch is shut.
             shared.end_live();
         }
     }
@@ -119,9 +123,10 @@ impl Front {
     /// then on every connection the front accepts goes to that proxy.
     ///
     /// One fetch per proxy: dropping the returned guard ends the attached
-    /// proxy's live fetch, so it is dropped only after that fetch is over
-    /// (revoked and scanned), and a proxy is never reused for a later fetch
-    /// while an older guard for it is alive.
+    /// proxy's live fetch. On the normal path it is dropped after that fetch
+    /// is over (revoked, then scanned); on an early exit its drop is the
+    /// cleanup that ends the fetch. A proxy is never reused for a later
+    /// fetch while an older guard for it is alive.
     pub(crate) async fn attach(
         &self,
         proxy: &AllowlistProxy,
@@ -131,8 +136,8 @@ impl Front {
             .await
             .map_err(|_| {
                 Refusal::Step(
-                    "another preview's fetch was still running when this preview's time ran \
-                     out; on macOS previews fetch one at a time"
+                    "this preview's time ran out while it waited for the fetch slot, which \
+                     another preview held; on macOS previews fetch one at a time"
                         .to_owned(),
                 )
             })?
