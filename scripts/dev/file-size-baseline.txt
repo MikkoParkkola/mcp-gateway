@@ -10,7 +10,6 @@
 1319 scripts/ci/check_swap_jobs.py
 1298 scripts/release/check_surface_inventory.py
 1222 scripts/release/test_surface_shipped.py
-1183 scripts/dev/test_check_timing_asserts.py
 1172 scripts/release/c6_resolve.py
 1171 scripts/release/surface_shipped.py
 1149 scripts/ci/test_repeat_harness.py

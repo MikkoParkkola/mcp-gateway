@@ -5,11 +5,50 @@
 
 use std::time::Duration;
 
-use tracing::{debug, trace};
+use tracing::{debug, trace, warn};
 
 use super::{CapabilityBackend, CapabilityWatcher, LoopState};
 
+/// Whether the one check of the armed baseline's lock against the backend's
+/// has been made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum LockBasis {
+    #[default]
+    Unchecked,
+    Checked,
+}
+
 impl CapabilityWatcher {
+    /// Once the startup scan is complete and the baseline is armed, compare the
+    /// lock the baseline saw on disk with the lock the backend holds, the one
+    /// its catalogue was built under. A lock edited between the backend's read
+    /// and the arming would otherwise become the baseline unnoticed; here it
+    /// queues one reload. It runs once: later edits are drift, caught by the
+    /// ordinary comparison. While a reload is pending or in flight it waits,
+    /// since `queue_heal` would queue nothing and the one check would be lost;
+    /// the reload re-reads the lock anyway, and the next tick checks again.
+    pub(super) fn check_built_under(
+        state: &mut LoopState,
+        backend: &CapabilityBackend,
+        debounce: Duration,
+    ) {
+        if state.fingerprint_state.built_under == LockBasis::Checked
+            || !backend.initial_scan_complete()
+            || state.pending_reload
+            || state.in_flight.is_some()
+        {
+            return;
+        }
+        let Some(disk) = state.baseline.as_ref().map(|base| base.lock.clone()) else {
+            return;
+        };
+        state.fingerprint_state.built_under = LockBasis::Checked;
+        if disk.is_some_and(|disk| disk != backend.lock_observed()) {
+            warn!("capability lock changed after the catalogue was built; reloading");
+            Self::queue_heal(state, debounce);
+        }
+    }
+
     /// Queue a reload due on the next 100 ms tick, when none is pending or
     /// in flight. Both stale paths share the one guarded start in `on_tick`.
     pub(super) fn queue_heal(state: &mut LoopState, debounce: Duration) {
