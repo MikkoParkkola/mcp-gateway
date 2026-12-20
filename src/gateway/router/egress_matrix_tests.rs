@@ -388,8 +388,20 @@ fn egress_every_dispatched_method_is_a_matrix_row_or_gateway_own() {
         "tasks/cancel",
         "logging/setLevel",
     ];
-    let source = include_str!("handlers.rs");
-    let mut missing = Vec::new();
+    let missing: Vec<String> = dispatched_methods(include_str!("handlers.rs"))
+        .into_iter()
+        .filter(|name| !BACKEND_METHODS.contains(&name.as_str()))
+        .filter(|name| !GATEWAY_OWN.contains(&name.as_str()))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "dispatched methods outside the matrix: {missing:?}"
+    );
+}
+
+/// The method names of every string-pattern match arm in `source`.
+fn dispatched_methods(source: &str) -> Vec<String> {
+    let mut methods = Vec::new();
     for line in source.lines() {
         let arm = line.trim_start();
         if !arm.starts_with('"') || !arm.contains("=>") {
@@ -401,17 +413,46 @@ fn egress_every_dispatched_method_is_a_matrix_row_or_gateway_own() {
         for name in head.split('|').map(|m| m.trim().trim_matches('"')) {
             // JSON keys in audit macros (`"method" => ...`) are not methods;
             // the two slash-less methods are.
-            if !name.contains('/') && !matches!(name, "initialize" | "ping") {
-                continue;
-            }
-            if !BACKEND_METHODS.contains(&name) && !GATEWAY_OWN.contains(&name) {
-                missing.push(name.to_owned());
+            if name.contains('/') || matches!(name, "initialize" | "ping") {
+                methods.push(name.to_owned());
             }
         }
     }
-    assert!(
-        missing.is_empty(),
-        "dispatched methods outside the matrix: {missing:?}"
+    methods
+}
+
+/// The census reads an arm whatever line its arrow sits on: rustfmt moves the
+/// later patterns and the guard of a long arm onto lines of their own, and a
+/// census that skipped them would leave those methods out of the check above.
+/// The other lines are the controls: one-line arms are still read, and a
+/// string argument or an audit key is not taken for a method.
+#[test]
+fn egress_the_census_reads_an_arm_split_over_lines() {
+    let source = concat!(
+        "        \"one/line\" => serve(),\n",
+        "        \"split/first\"\n",
+        "            | \"split/second\"\n",
+        "            if guarded() =>\n",
+        "        {\n",
+        "        \"guard/next\" | \"guard/after\"\n",
+        "            if guarded() =>\n",
+        "        {\n",
+        "            log(\n",
+        "                \"not/a/method\",\n",
+        "            );\n",
+        "            \"method\" => method.clone(),\n",
+        "        \"ping\" => pong(),\n",
+    );
+    assert_eq!(
+        dispatched_methods(source),
+        [
+            "one/line",
+            "split/first",
+            "split/second",
+            "guard/next",
+            "guard/after",
+            "ping"
+        ]
     );
 }
 
