@@ -13,9 +13,7 @@ use crate::preview_sandbox::Refusal;
 
 /// The refusal `quote` gives for a path in `role`.
 fn refused(role: &str) -> Result<String, Refusal> {
-    Err(Refusal::Step(format!(
-        "writing the {role} path into the sandbox profile"
-    )))
+    Err(Refusal::Step(format!("writing the {role} path into the sandbox profile")))
 }
 
 /// Kills "a character is left unescaped", "the two escapes run as two
@@ -104,10 +102,7 @@ fn r_a2_rules_come_in_the_adr_order() {
     .expect("fetch profile")
     .text;
     let network: Vec<&str> = fetch.lines().filter(|l| l.contains("network")).collect();
-    assert_eq!(
-        network,
-        [r#"(allow network-outbound (remote tcp "localhost:8080"))"#]
-    );
+    assert_eq!(network, [r#"(allow network-outbound (remote tcp "localhost:8080"))"#]);
 }
 
 /// Kills "the root reported as a readable tree" and "the home or a
@@ -122,10 +117,7 @@ fn r_a2_report_matches_the_rules() {
         assert!(profile.readable.iter().any(|p| p == tree), "{profile:?}");
     }
     assert_eq!(profile.writable, ["/dev/null", "/dev/zero", "/h"]);
-    assert_eq!(
-        profile.hidden,
-        ["/usr/local", "/Users", "/System/Volumes", "/p"]
-    );
+    assert_eq!(profile.hidden, ["/usr/local", "/Users", "/System/Volumes", "/p"]);
 }
 
 /// Kills "a builder writes a path without `quote`": a home and a protected
@@ -141,18 +133,9 @@ fn r_a3_a_path_cannot_add_a_rule() {
     })
     .expect("profile")
     .text;
-    at(
-        &text,
-        r#"(allow file-read* file-write* (subpath "/h\")(allow network*)(\""))"#,
-    );
-    at(
-        &text,
-        r#"(deny file-read* file-write* (subpath "/p\")(allow default)(\""))"#,
-    );
-    assert!(
-        !text.lines().any(|l| l.starts_with("(allow default")),
-        "{text}"
-    );
+    at(&text, r#"(allow file-read* file-write* (subpath "/h\")(allow network*)(\""))"#);
+    at(&text, r#"(deny file-read* file-write* (subpath "/p\")(allow default)(\""))"#);
+    assert!(!text.lines().any(|l| l.starts_with("(allow default")), "{text}");
     assert!(!text.contains("network-"), "{text}");
 
     let root = [PathBuf::from("/")];
