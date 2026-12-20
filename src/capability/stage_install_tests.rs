@@ -300,8 +300,9 @@ fn a_reload_and_the_web_ui_lock_check_do_not_wait_on_each_other() {
         let _ = backend.held_lock_files();
         let _ = done_tx.send("ui");
     });
-    // timing: absence. Gives the UI call time to reach the catalogue read it
-    // would block on; nothing observable says it has.
+    // Gives the UI call time to reach the catalogue read it would block on;
+    // nothing observable says it has.
+    // timing: absence
     std::thread::sleep(Duration::from_secs(2));
     release.send(()).expect("the reload is waiting");
 
