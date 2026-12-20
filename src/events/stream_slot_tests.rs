@@ -119,6 +119,34 @@ async fn to_the_write_deadline(f: &Fixture) {
     until("the task gave up", || f.hub.stream_tasks() == 0).await;
 }
 
+// A release does nothing before it holds the lock openers take, and gives the
+// count and the permit back under it: an opener that holds the lock sees the
+// slot still taken, and the first to take it afterwards sees it free.
+#[tokio::test(start_paused = true)]
+async fn a_release_waits_for_the_openers_lock_and_frees_the_slot_under_it() {
+    let f = capped(2);
+    let mut opened = open(&f, "alice").await.expect("opened");
+    let place = opened.take_place().expect("the body's place");
+    let taken = f.hub.stream_slots_free();
+    let lock = f.hub.hold_stream_openers();
+    let releasing = std::thread::spawn(move || place.release());
+    // Watched for as long as a slow runner might need to start the thread: a
+    // release that gave the permit back before it held the lock would show
+    // here as soon as it ran, and a single early look could miss it.
+    for _ in 0..40 {
+        assert_eq!(
+            f.hub.stream_slots_free(),
+            taken,
+            "nothing is freed before the release holds the lock"
+        );
+        assert!(!releasing.is_finished(), "the release waits for the lock");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    drop(lock);
+    releasing.join().expect("the release finished");
+    assert_eq!(f.hub.stream_slots_free(), taken + 1, "the slot is free");
+}
+
 // Each trigger returns the place once. With two total permits and one place
 // per principal: both permits are free after the trigger, the replacement
 // takes one, the old body going away later gives nothing back (alice stays

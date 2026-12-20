@@ -316,6 +316,13 @@ impl EventsHub {
     pub(crate) fn stream_slots_free(&self) -> usize {
         self.streams.permits.available_permits()
     }
+    /// Hold the lock openers and releases take, so a row can watch a release
+    /// wait for it.
+    pub(crate) fn hold_stream_openers(
+        &self,
+    ) -> parking_lot::MutexGuard<'_, HashMap<String, usize>> {
+        self.streams.per_principal.lock()
+    }
     /// Lower the total cap to `cap`.
     pub(crate) fn limit_streams_for_test(&self, cap: usize) {
         self.streams.permits.forget_permits(MAX_STREAMS - cap);
