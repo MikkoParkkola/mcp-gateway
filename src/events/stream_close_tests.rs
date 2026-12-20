@@ -108,15 +108,30 @@ async fn stop_uses_the_close_function() {
     is_result(&close[0]);
 }
 
+/// Wait on the paused clock until the full check has asked for the live view
+/// more than `before` times. With the gate's `hang` set, that check is then
+/// pending, so whatever the row does next lands while it waits; a row that
+/// only slept could pass with no check running at all.
+async fn until_a_view_check_is_pending(f: &Fixture, before: usize) {
+    for _ in 0..15 {
+        if f.gate.visits.load(Ordering::SeqCst) > before {
+            return;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    panic!("no full check asked for the live view within 15 s");
+}
+
 // A check that never answers (a backend that hangs) does not hold up a
 // gateway stop: the stop ends the stream while the check is pending.
 #[tokio::test(start_paused = true)]
 async fn a_hanging_recheck_does_not_hold_up_a_stop() {
     let f = fixture();
     let mut reader = f.open().await;
+    let before = f.gate.visits.load(Ordering::SeqCst);
     f.gate.hang.store(true, Ordering::SeqCst);
     // The next heartbeat tick starts a check that never answers.
-    tokio::time::sleep(Duration::from_secs(6)).await;
+    until_a_view_check_is_pending(&f, before).await;
     f.stop.send_replace(true);
     let close = reader.terminal().await;
     assert_eq!(methods(&close), [RESULT]);
@@ -127,8 +142,9 @@ async fn a_hanging_recheck_does_not_hold_up_a_stop() {
 async fn a_hanging_recheck_does_not_hold_a_slot_after_an_abort() {
     let f = fixture();
     let reader = f.open().await;
+    let before = f.gate.visits.load(Ordering::SeqCst);
     f.gate.hang.store(true, Ordering::SeqCst);
-    tokio::time::sleep(Duration::from_secs(6)).await;
+    until_a_view_check_is_pending(&f, before).await;
     drop(reader);
     for _ in 0..50 {
         tokio::task::yield_now().await;
@@ -137,15 +153,36 @@ async fn a_hanging_recheck_does_not_hold_a_slot_after_an_abort() {
     assert_eq!(f.hub.stream_slots_free(), super::stream::MAX_STREAMS);
 }
 
+/// The wall-clock reading the expiry rows pin (2027-01-15), so a credential
+/// end set from it and the stream's own reading at open agree to the second.
+const PINNED_WALL: u64 = 1_800_000_000;
+
 // 2.6: a credential that ends at the recycle instant is Forbidden, not
-// a graceful end.
+// a graceful end: when both fall due together, expiry is judged first. The
+// wall clock is pinned so the two deadlines fall on the same paused instant;
+// on the moving wall clock the expiry came a few microseconds early and the
+// row could not tell the rule from the timing.
 #[tokio::test(start_paused = true)]
 async fn expiry_beats_max_age() {
+    let _pinned = crate::clock::test_clock::at_secs(PINNED_WALL);
     let f = fixture();
     let mut reader = open_expiring(&f, 3600).await;
     let (_, close) = reader.until_terminal().await;
     assert_eq!(methods(&close), [TERMINATED, RESULT]);
     assert_eq!(code(&close[0]), -32024);
+}
+
+// Control for 2.6: on the same pinned clock, a credential that ends one
+// second after the recycle gets the graceful end, so the row above tells the
+// two deadlines apart.
+#[tokio::test(start_paused = true)]
+async fn a_credential_ending_after_the_recycle_ends_gracefully() {
+    let _pinned = crate::clock::test_clock::at_secs(PINNED_WALL);
+    let f = fixture();
+    let mut reader = open_expiring(&f, 3601).await;
+    let (_, close) = reader.until_terminal().await;
+    assert_eq!(methods(&close), [RESULT]);
+    is_result(&close[0]);
 }
 
 // 2.7: a reader that takes nothing through the whole write deadline is
