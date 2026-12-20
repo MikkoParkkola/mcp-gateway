@@ -236,7 +236,7 @@ fn bound(
     sub
 }
 
-fn with(credentials: LiveCredentials) -> Services {
+pub(super) fn with(credentials: LiveCredentials) -> Services {
     Services {
         credentials,
         record_key: Some(crate::gateway::record_principal::test_key_arc()),
@@ -244,7 +244,7 @@ fn with(credentials: LiveCredentials) -> Services {
     }
 }
 
-fn key_server(delegated: bool) -> Arc<crate::key_server::KeyServer> {
+pub(super) fn key_server(delegated: bool) -> Arc<crate::key_server::KeyServer> {
     key_server_with(delegated, "a", 3600)
 }
 

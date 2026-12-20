@@ -3,9 +3,11 @@
 //! `admission_of`: the live check of the credential a stream was opened
 //! with. Covers an API key judged on the live config, a credential that
 //! cannot be checked, a binding of another kind, a static bearer judged on
-//! its full digest, no credential, and an unreadable clock. The other
-//! bindings are judged by the same `binding_live` that the stored
-//! subscription rows in `services_tests.rs` cover.
+//! its full digest, a key-server token, a delegated bearer and a dashboard
+//! session each live and then revoked, no credential, and an unreadable
+//! clock. Each binding row goes through `admission_of` itself, so a stream's
+//! credential is shown to be judged as a stored subscription's is, not
+//! assumed to be.
 
 use super::*;
 use crate::events::records::Credential;
@@ -85,6 +87,109 @@ async fn a_static_bearer_is_judged_on_its_full_digest() {
     assert_eq!(verdict(&live, &same, "b").await, AccessVerdict::Admits);
     let other = bound(crate::hashing::sha256_hex(b"another-bearer"));
     assert_eq!(verdict(&live, &other, "b").await, AccessVerdict::Refuses);
+}
+
+/// Services whose only live credential source is the key server `ks`.
+fn running(ks: std::sync::Arc<crate::key_server::KeyServer>) -> Services {
+    super::tests::with(LiveCredentials {
+        key_server: Some(ks),
+        ..LiveCredentials::default()
+    })
+}
+
+// 4.13: a key-server token a stream holds is live until the key server
+// revokes it.
+#[tokio::test]
+async fn a_key_server_token_is_live_until_revoked() {
+    let ks = super::tests::key_server(false);
+    let now = crate::clock::unix_secs().expect("a readable clock");
+    crate::key_server::store::activate_for_test(
+        ks.store.as_ref(),
+        ks.config.token_ttl_secs,
+        crate::key_server::TemporaryToken {
+            issuance_row: None,
+            jti: "held".into(),
+            token: "mcpgw_held".into(),
+            identity: crate::key_server::oidc::VerifiedIdentity::for_test(
+                "u",
+                "u@corp.example",
+                None,
+                Vec::new(),
+                "https://idp",
+            ),
+            scopes: crate::key_server::store::TokenScopes {
+                backends: vec!["x".into()],
+                tools: Vec::new(),
+                rate_limit: 0,
+            },
+            iat: now,
+            exp: now + 600,
+            client_ip: None,
+        },
+    );
+    let live = running(std::sync::Arc::clone(&ks));
+    let jti = LiveBinding::KeyServerToken {
+        jti: "held".to_owned(),
+    };
+    let held = credential(Kind::KeyServerToken, Some(jti));
+    assert_eq!(verdict(&live, &held, "x").await, AccessVerdict::Admits);
+    ks.store.revoke_by_jti("held").await;
+    assert_eq!(
+        verdict(&live, &held, "x").await,
+        AccessVerdict::Refuses,
+        "revoked"
+    );
+}
+
+// 4.13: a delegated bearer a stream holds is live while the running key
+// server still accepts it, and refused once delegated bearers are off.
+#[tokio::test]
+async fn a_delegated_bearer_is_live_while_the_key_server_accepts_it() {
+    let ks = super::tests::key_server(true);
+    let now = crate::clock::unix_secs().expect("a readable clock");
+    let binding = LiveBinding::OidcBearer {
+        issuer: "https://idp".into(),
+        subject: "u".into(),
+        email: "u@corp.example".into(),
+        groups: Vec::new(),
+        issued_at: Some(now),
+        provider_sha256: crate::gateway::auth::live::provider_fingerprint(&ks, "https://idp"),
+        trusted_email: None,
+    };
+    let held = credential(Kind::OidcBearer, Some(binding));
+    assert_eq!(
+        verdict(&running(ks), &held, "x").await,
+        AccessVerdict::Admits
+    );
+    let off = running(super::tests::key_server(false));
+    assert_eq!(
+        verdict(&off, &held, "x").await,
+        AccessVerdict::Refuses,
+        "delegated bearers switched off"
+    );
+}
+
+// 4.13: a dashboard session a stream holds is live until it is logged out.
+#[tokio::test]
+async fn a_dashboard_session_is_live_until_logout() {
+    let dashboard = std::sync::Arc::new(crate::gateway::auth::DashboardBootstrap::new());
+    let handle = dashboard.issue_session();
+    let binding = LiveBinding::DashboardSession {
+        session_sha256: crate::hashing::sha256_hex(handle.as_bytes()),
+    };
+    let held = credential(Kind::DashboardSession, Some(binding));
+    let live = super::tests::with(LiveCredentials {
+        dashboard: Some(std::sync::Arc::clone(&dashboard)),
+        ..LiveCredentials::default()
+    });
+    assert_eq!(verdict(&live, &held, "x").await, AccessVerdict::Admits);
+    let limits = crate::gateway::auth::SessionLimits::default();
+    assert!(dashboard.revoke(&handle, crate::gateway::auth::Now::read(), &limits));
+    assert_eq!(
+        verdict(&live, &held, "x").await,
+        AccessVerdict::Refuses,
+        "logged out"
+    );
 }
 
 // 4.14: with no credential presented the check admits, as it does for a
