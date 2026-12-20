@@ -448,8 +448,29 @@ pub(crate) async fn serve_control_marked(
 ) -> Result<SetupStatus, Ended> {
     // The write half stays open until the status is read: the helper takes
     // the gateway's close as its cue to go on.
-    let (read, mut write) = stream.into_split();
-    let mut read = tokio::io::BufReader::new(read);
+    let (read, write) = stream.into_split();
+    let read = tokio::io::BufReader::new(read);
+    serve_control_on(read, write, fetch, deadline, bounds).await
+}
+
+/// [`serve_control_marked`]'s session on halves the caller hands over: by
+/// value, as the Linux launch does (they drop on return, closing its end),
+/// or by mutable borrow, so the caller keeps its end open afterwards (the
+/// macOS launch writes its go and the target's requests on it). The status
+/// stands once the helper shuts its own write direction right after it; the
+/// helper's read direction may stay open, as on macOS, where the go and then
+/// the target's input arrive on it.
+pub(crate) async fn serve_control_on<R, W>(
+    mut read: R,
+    mut write: W,
+    fetch: Option<&AllowlistProxy>,
+    deadline: tokio::time::Instant,
+    bounds: ControlBounds,
+) -> Result<SetupStatus, Ended>
+where
+    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
     let Some(proxy) = fetch else {
         // The helper builds its root before it reports: the setup bound.
         return read_status(&mut read, bounds.setup, deadline, bounds)
@@ -491,27 +512,6 @@ fn no_status() -> Refusal {
     Refusal::Step("the sandbox helper sent no valid status".into())
 }
 
-/// The session on borrowed halves. Proof stub: it shuts the caller's write
-/// direction and refuses.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the macOS launch serves its pair through it")
-)]
-pub(crate) async fn serve_control_on<R, W>(
-    _read: &mut R,
-    write: &mut W,
-    _fetch: Option<&AllowlistProxy>,
-    _deadline: tokio::time::Instant,
-    _bounds: ControlBounds,
-) -> Result<SetupStatus, Ended>
-where
-    R: AsyncBufRead + Unpin,
-    W: AsyncWrite + Unpin,
-{
-    let _ = write.shutdown().await;
-    Err(Ended::Status(no_status()))
-}
-
 /// The helper's one status line. Anything that is not exactly one well-formed
 /// status followed by the end of the connection is no status at all.
 async fn read_status<R: AsyncBufRead + Unpin>(
@@ -530,8 +530,9 @@ async fn read_status<R: AsyncBufRead + Unpin>(
     status_at_end(read, status, deadline, bounds).await
 }
 
-/// `status` stands only when the connection ends right after it, within the
-/// frame bound: the helper shuts its side once it has reported.
+/// `status` stands only when the helper's side ends right after it, within
+/// the frame bound: the helper shuts its write direction once it has
+/// reported (an end of input here; the gateway's own direction is untouched).
 async fn status_at_end<R: AsyncBufRead + Unpin>(
     read: &mut R,
     status: SetupStatus,
