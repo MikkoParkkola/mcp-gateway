@@ -327,6 +327,45 @@ fn a_detach_that_fails_keeps_the_directory() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn a_recorded_device_not_mounted_here_gets_a_plain_detach_and_never_a_forced_one() {
+    use super::Detached;
+    let (temp, dir, path) = preview_dir();
+    let tool = Hdiutil::system();
+    let (image, temp) = real_image(&tool, dir, temp);
+    let home = image.home().path().to_path_buf();
+    // A tool whose detach always fails, logging every call.
+    let log = temp.path().join("calls");
+    let refusing = fake(
+        temp.path(),
+        &format!("echo \"$*\" >> '{}'\nexit 1\n", log.display()),
+    );
+    let unmounted = std::process::Command::new("/usr/sbin/diskutil")
+        .arg("unmount")
+        .arg(&home)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    let refused = image.detach(&refusing);
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    // Clean up with the real tool through the same handle.
+    let cleaned = image.detach(&tool);
+    if cleaned == Detached::Failed {
+        std::mem::forget(temp);
+    }
+    assert!(unmounted, "diskutil unmounts the volume");
+    assert_eq!(refused, Detached::Failed);
+    assert_eq!(calls.lines().count(), 1, "one detach was tried: {calls:?}");
+    assert!(!calls.contains("-force"), "never forced: {calls:?}");
+    assert_eq!(
+        cleaned,
+        Detached::Plain,
+        "the real tool detaches it plainly"
+    );
+    assert!(!path.exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn a_volume_unmounted_from_outside_is_detached_by_device_before_the_image_goes() {
     use super::Detached;
     let (temp, dir, path) = preview_dir();
@@ -393,16 +432,13 @@ fn a_volume_larger_than_the_bound_is_refused_and_detached() {
     tool.detach = Duration::from_secs(10);
     tool.forced = Duration::from_secs(5);
     let made = Image::make(&tool, dir);
-    let left_mounted = path.join("home").exists() && path.exists();
-    if left_mounted {
+    let left = path.exists();
+    if left {
         std::mem::forget(temp);
     }
     let text = step(made);
     assert!(text.contains("1 GiB"), "{text}");
-    assert!(
-        !left_mounted,
-        "the oversized volume is detached and torn down"
-    );
+    assert!(!left, "the oversized volume is detached and torn down");
 }
 
 #[cfg(target_os = "macos")]

@@ -301,10 +301,10 @@ impl PreviewDir {
             // someone else; either way it is not known to be gone.
             return Err(Left::Directory);
         }
-        gone_or(
-            rustix::fs::unlinkat(&self.parent, self.name.as_c_str(), AtFlags::REMOVEDIR),
-            Left::Directory,
-        )?;
+        // Only this unlink succeeding proves the leaf gone: a name missing
+        // here was moved after the check, so it is not done.
+        rustix::fs::unlinkat(&self.parent, self.name.as_c_str(), AtFlags::REMOVEDIR)
+            .map_err(|_| Left::Directory)?;
         self.removed
             .store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(())
@@ -326,10 +326,25 @@ impl PreviewDir {
             Ok(_) => {}
             Err(_) => return Mount::Unreadable,
         }
+        // The opened root must be the entry just stat'ed: an unmount in
+        // between would otherwise hand over the bare folder's file system.
         rustix::fs::openat(&self.dir, MOUNT_NAME, dir_flags(), Mode::empty())
             .ok()
+            .filter(|point| {
+                rustix::fs::fstat(point).is_ok_and(|now| identity_of(&now) == identity_of(&at))
+            })
             .and_then(|point| volume(&point))
             .unwrap_or(Mount::Unreadable)
+    }
+
+    /// `disk` is mounted at this preview's own mount point right now (read
+    /// through the held directory): the one case where a forced detach is
+    /// allowed, since it can only tear down this preview's own volume.
+    pub(crate) fn mounted_here(&self, disk: &Path) -> bool {
+        match self.mount() {
+            Mount::Volume { disk: d, on, .. } => d == disk && on == self.mount_path(),
+            Mount::None | Mount::Unreadable => false,
+        }
     }
 
     /// The leaf's name in the held parent, and the stored path as a whole,
@@ -360,6 +375,8 @@ pub(crate) enum Mount {
         /// The whole disk the volume belongs to (`/dev/diskN`), what a
         /// detach names.
         disk: PathBuf,
+        /// Where the system says the volume is mounted.
+        on: PathBuf,
         /// The volume's capacity in bytes.
         bytes: u64,
         /// The volume is APFS, the image's file system.
@@ -384,6 +401,7 @@ fn volume(point: &OwnedFd) -> Option<Mount> {
     let from = text(&stat.f_mntfromname)?;
     Some(Mount::Volume {
         disk: whole_disk(&from)?,
+        on: PathBuf::from(text(&stat.f_mntonname)?),
         bytes: stat.f_blocks.saturating_mul(u64::from(stat.f_bsize)),
         apfs: text(&stat.f_fstypename)? == "apfs",
     })
@@ -440,10 +458,8 @@ impl PreviewHome {
     pub(crate) fn mounted(dir: &PreviewDir) -> Result<Self, Refusal> {
         dir.root().check()?;
         let path = under_root(dir.root(), &dir.mount_path())?;
-        let mounted = match (std::fs::metadata(dir.path()), std::fs::metadata(&path)) {
-            (Ok(d), Ok(m)) => m.is_dir() && m.dev() != d.dev() && path.parent() == Some(dir.path()),
-            _ => false,
-        };
+        let mounted = path.parent() == Some(dir.path())
+            && matches!(dir.mount(), Mount::Volume { on, .. } if on == path);
         if !mounted || !dir.still_ours() {
             return Err(Refusal::Step(
                 "the preview home image is not mounted where it was attached".to_owned(),

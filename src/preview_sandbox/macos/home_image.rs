@@ -228,6 +228,7 @@ impl Image {
                 disk,
                 bytes,
                 apfs: true,
+                ..
             } if bytes <= IMAGE_BYTES => Ok((home, disk)),
             _ => Err(settle(Refusal::Step(
                 "the mounted preview home is not the 1 GiB image".to_owned(),
@@ -305,8 +306,11 @@ fn settle(tool: &Hdiutil, dir: &PreviewDir) {
     }
 }
 
-/// Detach `disk`, plain under its deadline, then forced under its own, each
-/// run only while `dir` is still the directory made.
+/// Detach `disk`, plain under its deadline, each run only while `dir` is
+/// still the directory made. The forced detach follows only while `disk` is
+/// mounted at this preview's own mount point: a disk number reused by
+/// another image can at worst be cleanly detached when idle, never torn
+/// down while busy.
 fn detach_disk(tool: &Hdiutil, dir: &PreviewDir, disk: &std::path::Path) -> Detached {
     if !dir.still_ours() {
         return Detached::Failed;
@@ -318,7 +322,7 @@ fn detach_disk(tool: &Hdiutil, dir: &PreviewDir, disk: &std::path::Path) -> Deta
     if plain == Ran::Ok {
         return Detached::Plain;
     }
-    if !dir.still_ours() {
+    if !dir.still_ours() || !dir.mounted_here(disk) {
         return Detached::Failed;
     }
     let forced = tool.run(
