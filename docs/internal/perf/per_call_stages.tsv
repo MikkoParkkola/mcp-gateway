@@ -658,6 +658,7 @@ src/gateway/router/handlers/events.rs	static_bearer_binding	-	events/* subscript
 src/gateway/router/handlers/events_stream.rs	admits	-	events/stream requests only, not the tools/call path
 src/gateway/router/handlers/events_stream.rs	judge	-	events/stream requests only, not the tools/call path
 src/gateway/router/handlers/events_stream.rs	param_headers	-	events/stream requests only, not the tools/call path
+src/gateway/router/handlers/events_stream.rs	plain	-	events/stream requests only, not the tools/call path
 src/gateway/router/handlers/events_stream.rs	refuse	-	events/stream requests only, not the tools/call path
 src/gateway/router/handlers/events_stream.rs	serve	-	events/stream requests only, not the tools/call path
 src/gateway/router/handlers/events_stream.rs	visible	-	events/stream requests only, not the tools/call path
