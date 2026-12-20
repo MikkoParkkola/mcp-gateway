@@ -54,8 +54,8 @@ impl StreamGate for Gate {
     }
 
     async fn admits(&self, frame: Value, hidden: Option<ReadAttribution>) -> bool {
-        // Judged and dropped unwritten: no record, and nothing committed.
-        self.judge.judge_frame(frame, hidden.as_ref()).is_some()
+        // Judged and dropped unwritten: no record, no audit, nothing committed.
+        self.judge.would_admit(frame, hidden.as_ref())
     }
 }
 

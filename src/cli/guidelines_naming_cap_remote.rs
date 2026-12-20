@@ -31,10 +31,67 @@ const fn yaml_file(leaf: &'static str) -> Exception {
     }
 }
 
+/// `--yes` on a leaf that asks before it sends a change to the saved login's gateway.
+const fn saved_login_yes(leaf: &'static str, meaning: &'static str) -> Exception {
+    Exception {
+        long: "--yes",
+        leaf,
+        meaning,
+        ticket: "ruled 2026-12-18: the operator's decision that a change to the saved login's gateway asks first; --yes answers the question and removes nothing",
+    }
+}
+
+/// The leaves that take `--yes` for that question, apart from `backends preview` and `cap import`.
+const ASKING_LEAVES: [&str; 7] = [
+    "backends revive",
+    "backends update",
+    "cap remote create",
+    "cap remote remove",
+    "cap remote update",
+    "config reload",
+    "discovery adopt",
+];
+
 pub(super) const EXCEPTIONS: &[Exception] = &[
     yaml_file("cap remote create"),
     yaml_file("cap remote update"),
     yaml_file("cap remote validate"),
+    saved_login_yes(
+        "backends revive",
+        "Send to the saved login's gateway without asking",
+    ),
+    saved_login_yes(
+        "backends update",
+        "Send to the saved login's gateway without asking",
+    ),
+    saved_login_yes(
+        "cap remote create",
+        "Send to the saved login's gateway without asking",
+    ),
+    saved_login_yes(
+        "cap remote remove",
+        "Send to the saved login's gateway without asking",
+    ),
+    saved_login_yes(
+        "cap remote update",
+        "Send to the saved login's gateway without asking",
+    ),
+    saved_login_yes(
+        "config reload",
+        "Send to the saved login's gateway without asking",
+    ),
+    saved_login_yes(
+        "discovery adopt",
+        "Send to the saved login's gateway without asking",
+    ),
+    saved_login_yes(
+        "discovery list",
+        "Send to the saved login's gateway without asking",
+    ),
+    saved_login_yes(
+        "cap import",
+        "Gateway only: send to the saved login's gateway without asking",
+    ),
     Exception {
         long: "--command",
         leaf: "backends preview",
@@ -86,6 +143,12 @@ pub(super) fn defaults() -> Vec<(&'static str, &'static str, Option<&'static str
         ("--file", "cap import", None),
     ] {
         rows.push((flag, leaf, default));
+    }
+    for leaf in ASKING_LEAVES
+        .into_iter()
+        .chain(["cap import", "discovery list"])
+    {
+        rows.push(("--yes", leaf, Some("false")));
     }
     for leaf in [
         "cap remote create",

@@ -269,6 +269,12 @@ impl Handoff {
         self.delivered.lock().push((seq, part.clone()));
     }
 
+    /// Whether the scan has published its part: ended, or parked for attach.
+    fn published(&self) -> bool {
+        let scan = self.inner.lock().scan;
+        scan == Scan::Ended || scan == Scan::Parked
+    }
+
     #[cfg(test)]
     fn scan(&self) -> Scan {
         self.inner.lock().scan
@@ -303,6 +309,11 @@ fn stage(inner: &mut Inner, seq: u64, part: &Part) -> Staged {
 }
 
 impl super::CapabilityBackend {
+    /// Whether the startup scan has published its part (ended, or parked until
+    /// attach): an attempt that fails after this is not retried.
+    pub(crate) fn initial_scan_published(&self) -> bool {
+        self.handoff.published()
+    }
     /// The startup scan's end when it did not complete itself: a panic, a
     /// drop, or a return after parking. The scan's drop guard calls this.
     ///

@@ -114,6 +114,10 @@ pub(crate) enum CapCommand {
         #[arg(long, value_delimiter = ',', value_name = "TOOL")]
         select: Option<Vec<String>>,
 
+        /// Gateway only: send to the saved login's gateway without asking
+        #[arg(long)]
+        yes: bool,
+
         /// Where to send the request.
         #[command(flatten)]
         remote: super::remote_admin::RemoteArgs,

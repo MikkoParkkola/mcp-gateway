@@ -19,6 +19,10 @@ mod fetch;
 mod launch;
 #[cfg(target_os = "linux")]
 mod linux;
+// Compiled in every unix test build too, so its pure rows (test part 1)
+// run on Linux CI as well as on macOS.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+mod macos;
 #[cfg(unix)]
 mod proxy;
 #[cfg(target_os = "linux")]
