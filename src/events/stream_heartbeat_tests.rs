@@ -163,3 +163,41 @@ async fn tick_due_between_pages_is_sent_before_the_next_read() {
     assert_eq!(method(&again.frame().await), HEARTBEAT, "before page two");
     assert_eq!(tag(&again.frame().await), "e64");
 }
+
+// A heartbeat due in the middle of a page carries the place of the last frame
+// written, not the place the stream's own reads reached by passing an
+// occurrence the judge withheld: the reader is told how far it was sent
+// things, never how far hidden traffic went.
+#[tokio::test(start_paused = true)]
+async fn mid_page_heartbeat_does_not_pass_a_withheld_occurrence() {
+    let f = fixture();
+    let mut reader = f.open().await;
+    f.gate.block("hidden");
+    *f.gate.delay.lock() = Duration::from_secs(6);
+    for t in ["e1", "hidden", "e3"] {
+        f.put(t).await;
+    }
+    let first = reader.frame().await;
+    assert_eq!(tag(&first), "e1");
+    // The judge took six seconds to withhold the middle one: the tick fell
+    // due before e3.
+    let beat = reader.frame().await;
+    assert_eq!(method(&beat), HEARTBEAT);
+    let seq = |frame: &Value| {
+        f.hub
+            .tap_cursor_seq(&caller("alice"), NAME, &cursor(frame))
+            .expect("a cursor sealed for alice")
+    };
+    assert_eq!(
+        seq(&beat),
+        seq(&first),
+        "the heartbeat passed the withheld occurrence"
+    );
+    assert_eq!(tag(&reader.frame().await), "e3");
+    // The place it carries resumes right after e1: the withheld one is
+    // passed again (and withheld again), e1 is not repeated, e3 comes once.
+    drop(reader);
+    *f.gate.delay.lock() = Duration::ZERO;
+    let mut again = resume(&f, &cursor(&beat)).await;
+    assert_eq!(tag(&again.frame().await), "e3");
+}
