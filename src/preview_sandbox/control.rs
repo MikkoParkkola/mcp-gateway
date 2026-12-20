@@ -491,6 +491,27 @@ fn no_status() -> Refusal {
     Refusal::Step("the sandbox helper sent no valid status".into())
 }
 
+/// The session on borrowed halves. Proof stub: it shuts the caller's write
+/// direction and refuses.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the macOS launch serves its pair through it")
+)]
+pub(crate) async fn serve_control_on<R, W>(
+    _read: &mut R,
+    write: &mut W,
+    _fetch: Option<&AllowlistProxy>,
+    _deadline: tokio::time::Instant,
+    _bounds: ControlBounds,
+) -> Result<SetupStatus, Ended>
+where
+    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let _ = write.shutdown().await;
+    Err(Ended::Status(no_status()))
+}
+
 /// The helper's one status line. Anything that is not exactly one well-formed
 /// status followed by the end of the connection is no status at all.
 async fn read_status<R: AsyncBufRead + Unpin>(
