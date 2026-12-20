@@ -113,14 +113,11 @@ fn an_attach_without_a_confirmed_mount_leaves_everything_for_the_sweep() {
         let text = step(Image::make(&fake(temp.path(), &script(failing)), dir));
         assert!(text.contains(named), "{failing}: {text}");
         // The image may still be attached somewhere: nothing is removed.
-        assert!(
-            path.join("home.sparseimage").is_file(),
-            "{failing}: the image file stays"
-        );
-        assert!(
-            path.join("home").is_dir(),
-            "{failing}: the mount point stays"
-        );
+        let image_kept = path.join("home.sparseimage").is_file();
+        let mount_kept = path.join("home").is_dir();
+        reopen_mount_point(&path);
+        assert!(image_kept, "{failing}: the image file stays");
+        assert!(mount_kept, "{failing}: the mount point stays");
     }
 }
 
@@ -175,7 +172,18 @@ fn an_attach_that_times_out_leaves_the_directory_for_the_sweep() {
     let text = step(Image::make(&tool, dir));
     assert!(text.contains("attaching the preview home image"), "{text}");
     // A late attach could still mount there: nothing is removed on a guess.
-    assert!(path.exists(), "the directory stays for the sweep");
+    let image_kept = path.join("home.sparseimage").is_file();
+    let mount_kept = path.join("home").is_dir();
+    reopen_mount_point(&path);
+    assert!(image_kept, "the image file stays for the sweep");
+    assert!(mount_kept, "the mount point stays for the sweep");
+}
+
+/// Give a kept mode-0000 mount point its owner's access back, so the
+/// temporary tree can be cleaned up after the row.
+fn reopen_mount_point(preview: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _ = std::fs::set_permissions(preview.join("home"), std::fs::Permissions::from_mode(0o700));
 }
 
 /// How filling the home ended.
@@ -427,6 +435,56 @@ fn a_volume_unmounted_from_outside_is_detached_by_device_before_the_image_goes()
         !path.exists(),
         "then the image and the directory are removed"
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
+    let (temp, dir, path) = preview_dir();
+    // The real tool, except that create makes a 2 GiB image (refused at
+    // attach) and detach only unmounts the volume, leaving its disk
+    // attached, and fails; the disk it was asked for is logged.
+    let disk_log = temp.path().join("disk");
+    let mut tool = fake(
+        temp.path(),
+        &format!(
+            "for a; do last=$a; done\n\
+             if [ \"$1\" = create ]; then\n\
+               exec /usr/bin/hdiutil create -quiet -size 2g -type SPARSE -fs APFS \"$last\"\n\
+             fi\n\
+             if [ \"$1\" = detach ]; then\n\
+               echo \"$last\" > '{}'\n\
+               /usr/sbin/diskutil unmountDisk \"$last\" > /dev/null\n\
+               exit 1\n\
+             fi\n\
+             exec /usr/bin/hdiutil \"$@\"\n",
+            disk_log.display()
+        ),
+    );
+    tool.create = Duration::from_secs(30);
+    tool.attach = Duration::from_secs(30);
+    tool.detach = Duration::from_secs(10);
+    tool.forced = Duration::from_secs(5);
+    let made = Image::make(&tool, dir);
+    let image_kept = path.join("home.sparseimage").is_file();
+    // Clean up as the sweep would: detach the logged disk for real.
+    let disk = std::fs::read_to_string(&disk_log).unwrap_or_default();
+    let freed = std::process::Command::new("/usr/bin/hdiutil")
+        .args(["detach", "-quiet", disk.trim()])
+        .status()
+        .is_ok_and(|s| s.success());
+    if freed {
+        reopen_mount_point(&path);
+    } else {
+        std::mem::forget(temp);
+    }
+    let text = step(made);
+    assert!(text.contains("1 GiB"), "{text}");
+    assert!(
+        image_kept,
+        "the image stays while its disk may still be attached"
+    );
+    assert!(freed, "the disk was still attached, and detaches for real");
 }
 
 #[cfg(target_os = "macos")]

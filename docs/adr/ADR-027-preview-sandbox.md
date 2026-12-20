@@ -327,7 +327,10 @@ counts as done, so an interrupted teardown can run again. Each path-named `hdiut
 detach) first checks that the preview directory is still the one made. Why: an earlier design removed the
 preview directory recursively, and three review rounds each found a new way for that walk to reach the wrong
 place (a mount appearing between scan and open, a swapped folder). Removing the walk removes that class of
-fault. What is left in place is logged at WARN with its path; the sweep of a dead gateway's previews (finding a
+fault. The image is unlinked only with evidence that no device holds it: the one teardown function takes an
+argument that exists only when no attach was ever tried, or when the volume's disk was observed gone, so a path
+with neither (an attach that failed, timed out or mounted nothing here; a volume that unmounted but stayed
+attached) has nothing to pass and leaves everything in place. What is left in place is logged at WARN with its path; the sweep of a dead gateway's previews (finding a
 volume by its backing image, a lock on the preview directory, a quarantine for non-empty leftovers) is a
 separate, later step.
 

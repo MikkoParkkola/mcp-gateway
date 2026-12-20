@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::home::{Left, Mount, PreviewDir, PreviewHome};
+use super::home::{Left, Mount, PreviewDir, PreviewHome, Unheld};
 use crate::preview_sandbox::Refusal;
 
 /// How often a running step is checked for its exit.
@@ -90,19 +90,6 @@ enum Ran {
     TimedOut,
 }
 
-/// What a failed make leaves behind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Leave {
-    /// Detach whatever is mounted, then remove the directory if nothing is
-    /// (a failure before any attach, or a mounted volume refused).
-    Settle,
-    /// An attach was tried and not confirmed by a mount here (it failed,
-    /// timed out, or exited 0 with nothing mounted), or the directory was
-    /// replaced: touch nothing, since the image may still be attached; the
-    /// sweep reconciles it later.
-    Keep,
-}
-
 /// How a detach ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Detached {
@@ -133,47 +120,37 @@ pub(crate) struct Image {
 const IMAGE_BYTES: u64 = 1 << 30;
 
 impl Image {
-    /// Create and attach a fresh image in `dir`. A failure before the attach
-    /// settles what was made (the directory is torn down); a mounted volume
-    /// that is refused is detached first. After an attach not confirmed by a
-    /// mount here, or with the directory replaced, nothing is touched: the
+    /// Create and attach a fresh image in `dir`. Any failure settles what was
+    /// made: a volume mounted at the home is detached, and the directory is
+    /// torn down only with evidence that no device holds the image (no
+    /// attach was tried, or the volume's disk was seen gone). Without it,
+    /// after an attach that failed, timed out or mounted nothing here, the
     /// image and directory stay, named at WARN, for the sweep. Blocking: run
     /// it off the async workers.
     pub(crate) fn make(tool: &Hdiutil, dir: PreviewDir) -> Result<Self, Refusal> {
         match Self::attach_in(tool, &dir) {
             Ok((home, disk)) => Ok(Self { dir, home, disk }),
-            Err((refusal, Leave::Settle)) => {
+            Err(refusal) => {
                 settle(tool, &dir);
-                Err(refusal)
-            }
-            Err((refusal, Leave::Keep)) => {
-                tracing::warn!(left = ?Left::Image, dir = %dir.path().display(), %refusal, "a preview image may still be attached; left in place for the sweep");
                 Err(refusal)
             }
         }
     }
 
-    fn attach_in(
-        tool: &Hdiutil,
-        dir: &PreviewDir,
-    ) -> Result<(PreviewHome, PathBuf), (Refusal, Leave)> {
-        let settle = |refusal| (refusal, Leave::Settle);
+    fn attach_in(tool: &Hdiutil, dir: &PreviewDir) -> Result<(PreviewHome, PathBuf), Refusal> {
         // The tool acts on paths: each step runs only while the directory is
         // still the one made; a replaced one is never touched.
         let ours = || {
             if dir.still_ours() {
                 Ok(())
             } else {
-                Err((
-                    Refusal::Step(
-                        "the preview directory is no longer the one this gateway made".to_owned(),
-                    ),
-                    Leave::Keep,
+                Err(Refusal::Step(
+                    "the preview directory is no longer the one this gateway made".to_owned(),
                 ))
             }
         };
         if !tool.program.is_file() {
-            return Err(settle(Refusal::MissingTool("hdiutil")));
+            return Err(Refusal::MissingTool("hdiutil"));
         }
         let image = dir.image_path();
         let mount = dir.mount_path();
@@ -195,13 +172,13 @@ impl Image {
             tool.create,
         );
         if created != Ran::Ok {
-            return Err(settle(Refusal::Step(
-                "creating the preview home image".to_owned(),
-            )));
+            return Err(Refusal::Step("creating the preview home image".to_owned()));
         }
-        dir.restrict_image().map_err(settle)?;
-        dir.make_mount_point().map_err(settle)?;
+        dir.restrict_image()?;
+        dir.make_mount_point()?;
         ours()?;
+        // From here on only an observed-gone disk is evidence for teardown.
+        dir.attaching();
         let attached = tool.run(
             &[
                 "attach".as_ref(),
@@ -216,15 +193,10 @@ impl Image {
             ],
             tool.attach,
         );
-        // Any attach not confirmed by a mount here (failed, timed out, or an
-        // exit 0 with nothing mounted) may have left the image attached
-        // somewhere: nothing is unlinked or removed; the sweep reconciles.
-        let refused = || Refusal::Step("attaching the preview home image".to_owned());
-        match attached {
-            Ran::Ok => {}
-            Ran::Failed | Ran::TimedOut => return Err((refused(), Leave::Keep)),
+        if attached != Ran::Ok {
+            return Err(Refusal::Step("attaching the preview home image".to_owned()));
         }
-        let home = PreviewHome::mounted(dir).map_err(|refusal| (refusal, Leave::Keep))?;
+        let home = PreviewHome::mounted(dir)?;
         // Whatever is mounted there must be no larger than the image, so the
         // bound holds whoever mounted it; its disk is what a detach names.
         match dir.mount() {
@@ -234,9 +206,9 @@ impl Image {
                 apfs: true,
                 ..
             } if bytes <= IMAGE_BYTES => Ok((home, disk)),
-            _ => Err(settle(Refusal::Step(
+            _ => Err(Refusal::Step(
                 "the mounted preview home is not the 1 GiB image".to_owned(),
-            ))),
+            )),
         }
     }
 
@@ -282,12 +254,16 @@ impl Image {
             Mount::None if self.disk.exists() => detach_disk(tool, &self.dir, &self.disk),
             Mount::None | Mount::Unreadable => Detached::NotMounted,
         };
-        let gone = self.dir.mount() == Mount::None && !self.disk.exists();
-        if !gone {
+        let evidence = if self.dir.mount() == Mount::None {
+            Unheld::device_gone(&self.disk)
+        } else {
+            None
+        };
+        let Some(evidence) = evidence else {
             tracing::warn!(dir = %self.dir.path().display(), disk = %self.disk.display(), "a preview image may still be attached; left for the sweep");
             return Detached::Failed;
-        }
-        finish(&self.dir);
+        };
+        finish(&self.dir, Some(evidence));
         if detached == Detached::Failed {
             Detached::NotMounted
         } else {
@@ -296,18 +272,24 @@ impl Image {
     }
 }
 
-/// After a failed make: when the directory is still the one made, detach
-/// whatever volume is mounted in it, then tear it down if nothing is
-/// mounted there any more; otherwise touch nothing.
+/// After a failed make: detach a volume mounted at the home (by its disk),
+/// then tear down only with evidence that no device holds the image: no
+/// attach was ever tried, or the detached disk was seen gone with nothing
+/// mounted. Otherwise everything stays, named at WARN, for the sweep.
 fn settle(tool: &Hdiutil, dir: &PreviewDir) {
-    if let Mount::Volume { disk, .. } = dir.mount() {
-        detach_disk(tool, dir, &disk);
-    }
-    if dir.mount() == Mount::None {
-        finish(dir);
-    } else {
-        tracing::warn!(dir = %dir.path().display(), "a preview image stays attached; left for the sweep");
-    }
+    let evidence = match dir.mount() {
+        Mount::Volume { disk, .. } => {
+            detach_disk(tool, dir, &disk);
+            if dir.mount() == Mount::None {
+                Unheld::device_gone(&disk)
+            } else {
+                None
+            }
+        }
+        Mount::None => Unheld::never_attached(dir),
+        Mount::Unreadable => None,
+    };
+    finish(dir, evidence);
 }
 
 /// Detach `disk`, plain under its deadline, each run only while `dir` is
@@ -345,10 +327,15 @@ fn detach_disk(tool: &Hdiutil, dir: &PreviewDir, disk: &std::path::Path) -> Deta
     }
 }
 
-/// Tear `dir` down (one file, two empty directories); what cannot go stays
-/// in place, named at WARN with its path, until the sweep.
-fn finish(dir: &PreviewDir) {
-    if let Err(left) = dir.teardown() {
+/// Tear `dir` down (one file, two empty directories) when there is evidence
+/// that no device holds its image; without evidence, or for what cannot go,
+/// everything stays in place, named at WARN with its path, until the sweep.
+fn finish(dir: &PreviewDir, evidence: Option<Unheld>) {
+    let Some(evidence) = evidence else {
+        tracing::warn!(left = ?Left::Image, dir = %dir.path().display(), "a preview image may still be attached; left in place for the sweep");
+        return;
+    };
+    if let Err(left) = dir.teardown(evidence) {
         tracing::warn!(?left, dir = %dir.path().display(), "a preview directory is left in place until the sweep");
     }
 }

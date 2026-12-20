@@ -3,7 +3,8 @@
 //! The macOS preview's home and the one root every home lies under.
 //!
 //! The invariant: teardown removes one regular file and two empty
-//! directories, never a tree. Everything a preview writes lives inside its
+//! directories, never a tree, and the image is unlinked only with evidence
+//! that no device holds it. Everything a preview writes lives inside its
 //! own disk image; the preview directory holds only the image file and the
 //! empty mount point (mode 0000, so nothing lands in it if the volume goes
 //! away). Teardown, after the volume is verified gone, removes the mount
@@ -130,6 +131,9 @@ pub(crate) struct PreviewDir {
     identity: (i128, u64),
     /// This handle's own teardown removed the leaf: a later teardown is done.
     removed: std::sync::atomic::AtomicBool,
+    /// An attach has been tried in this directory: from then on only an
+    /// observed-gone device is evidence that the image is free to unlink.
+    attach_tried: std::sync::atomic::AtomicBool,
 }
 
 /// Directory descriptor flags: never follows a link at the last component.
@@ -201,6 +205,7 @@ impl PreviewDir {
             parent,
             identity: identity_of(&stat),
             removed: std::sync::atomic::AtomicBool::new(false),
+            attach_tried: std::sync::atomic::AtomicBool::new(false),
             dir,
         })
     }
@@ -273,12 +278,21 @@ impl PreviewDir {
         rustix::fs::fchmod(&file, Mode::from_raw_mode(0o600)).map_err(failed)
     }
 
-    /// Tear the directory down once its volume is verified gone: rmdir the
-    /// mount point, unlink the image (only if it is a regular file), rmdir
-    /// the directory (only while its name still resolves to the held one),
-    /// all through the held descriptors. An entry already gone counts as
-    /// done; the first step that cannot complete stops the rest and is named.
-    pub(crate) fn teardown(&self) -> Result<(), Left> {
+    /// Record that an attach is about to be tried: from now on
+    /// [`Unheld::never_attached`] gives no evidence for this directory.
+    pub(crate) fn attaching(&self) {
+        self.attach_tried
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Tear the directory down, given evidence that no device holds the
+    /// image: rmdir the mount point, unlink the image (only if it is a
+    /// regular file), rmdir the directory (only while its name still
+    /// resolves to the held one), all through the held descriptors. This is
+    /// the only place anything is unlinked or removed. An entry already gone
+    /// counts as done; the first step that cannot complete stops the rest
+    /// and is named.
+    pub(crate) fn teardown(&self, _evidence: Unheld) -> Result<(), Left> {
         if self.removed.load(std::sync::atomic::Ordering::Relaxed) {
             return Ok(());
         }
@@ -423,6 +437,35 @@ fn whole_disk(from: &str) -> Option<PathBuf> {
     let (number, slice) = rest.split_once('s')?;
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     (digits(number) && digits(slice)).then(|| PathBuf::from(format!("/dev/disk{number}")))
+}
+
+/// Evidence that no device holds a preview's image: the only thing
+/// [`PreviewDir::teardown`] accepts. Its field is private, so only its two
+/// constructors make one, and each checks the fact it names (no attach was
+/// ever tried; the disk's device node was observed gone) and gives nothing
+/// without it. A path with no evidence has nothing to pass and leaves the
+/// image and directory in place.
+#[derive(Debug)]
+pub(crate) struct Unheld {
+    _checked: (),
+}
+
+impl Unheld {
+    /// Evidence when no attach has been tried in `dir`.
+    pub(crate) fn never_attached(dir: &PreviewDir) -> Option<Self> {
+        let tried = dir.attach_tried.load(std::sync::atomic::Ordering::Relaxed);
+        (!tried).then_some(Self { _checked: () })
+    }
+
+    /// Evidence when `disk`'s device node is observed missing (not merely
+    /// unreadable).
+    pub(crate) fn device_gone(disk: &Path) -> Option<Self> {
+        let gone = matches!(
+            std::fs::symlink_metadata(disk),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        );
+        gone.then_some(Self { _checked: () })
+    }
 }
 
 /// The teardown step that could not complete: what stays, for the sweep.
