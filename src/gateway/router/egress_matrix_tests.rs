@@ -371,14 +371,20 @@ async fn egress_a_cross_route_replay_is_scanned() {
 fn egress_every_dispatched_method_is_a_matrix_row_or_gateway_own() {
     // `sampling/createMessage` relays a client's own request to a session.
     // `events/stream` writes the gateway's own frames; the occurrences in
-    // them are scanned where the tap renders them, per reader.
-    const GATEWAY_OWN: [&str; 14] = [
+    // them are scanned where the tap renders them, per reader. The other four
+    // `events/*` methods are answered from the gateway's own events hub; with
+    // events off the arm's guard fails and the request ends in `-32601`.
+    const GATEWAY_OWN: [&str; 18] = [
         "sampling/createMessage",
         "initialize",
         "server/discover",
         "ping",
         "subscriptions/listen",
         "events/stream",
+        "events/list",
+        "events/subscribe",
+        "events/unsubscribe",
+        "events/poll",
         "resources/subscribe",
         "resources/unsubscribe",
         "elicitation/create",
@@ -399,15 +405,30 @@ fn egress_every_dispatched_method_is_a_matrix_row_or_gateway_own() {
     );
 }
 
-/// The method names of every string-pattern match arm in `source`.
+/// The method names of every string-pattern match arm in `source`, an arm
+/// whose later patterns or guard sit on lines of their own included.
 fn dispatched_methods(source: &str) -> Vec<String> {
     let mut methods = Vec::new();
+    // The arm read so far: from a line opening with a string pattern up to
+    // the line holding its arrow. A line that neither carries on a pattern
+    // (`| "x"`, a trailing `|`) nor a guard (`if ...`) ends it unread.
+    let mut arm = String::new();
     for line in source.lines() {
-        let arm = line.trim_start();
-        if !arm.starts_with('"') || !arm.contains("=>") {
+        let text = line.trim();
+        let carries_on = !arm.is_empty()
+            && (text.starts_with('|') || text.starts_with("if ") || arm.ends_with('|'));
+        if carries_on {
+            arm.push(' ');
+            arm.push_str(text);
+        } else if text.starts_with('"') {
+            text.clone_into(&mut arm);
+        } else {
+            arm.clear();
             continue;
         }
-        let head = arm.split("=>").next().unwrap_or_default();
+        let Some((head, _)) = arm.split_once("=>") else {
+            continue;
+        };
         // A guarded arm names its methods before the guard.
         let head = head.split(" if ").next().unwrap_or_default();
         for name in head.split('|').map(|m| m.trim().trim_matches('"')) {
@@ -417,6 +438,7 @@ fn dispatched_methods(source: &str) -> Vec<String> {
                 methods.push(name.to_owned());
             }
         }
+        arm.clear();
     }
     methods
 }
