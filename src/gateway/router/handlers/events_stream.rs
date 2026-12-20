@@ -71,6 +71,16 @@ fn param_headers(headers: &axum::http::HeaderMap) -> Vec<(String, String)> {
         .collect()
 }
 
+/// `rpc` as plain JSON, never framed as SSE: every refusal before a stream
+/// exists is answered this way.
+fn plain(rpc: JsonRpcResponse, status: StatusCode, session_id: &str) -> axum::response::Response {
+    let mut response = crate::gateway::router::helpers::build_response(rpc, session_id, status);
+    response
+        .extensions_mut()
+        .insert(crate::gateway::streaming::Unframed);
+    response
+}
+
 /// A refusal as plain JSON: never a stream, whatever the client accepts.
 fn refuse(id: RequestId, error: RpcError, session_id: &str) -> axum::response::Response {
     let status = if error.code == HEADER_MISMATCH {
@@ -82,11 +92,7 @@ fn refuse(id: RequestId, error: RpcError, session_id: &str) -> axum::response::R
         Some(data) => JsonRpcResponse::error_with_data(Some(id), error.code, error.message, data),
         None => JsonRpcResponse::error(Some(id), error.code, error.message),
     };
-    let mut response = crate::gateway::router::helpers::build_response(rpc, session_id, status);
-    response
-        .extensions_mut()
-        .insert(crate::gateway::streaming::Unframed);
-    response
+    plain(rpc, status, session_id)
 }
 
 /// Serve one `events/stream`: a refusal as JSON, or the stream's response.
@@ -109,13 +115,7 @@ pub(in crate::gateway::router::handlers) async fn serve(
         Ok(caller) => caller,
         Err(why) => {
             let rpc = JsonRpcResponse::error(Some(id), INTERNAL_ERROR, why);
-            let mut response =
-                crate::gateway::router::helpers::build_response(rpc, session_id, StatusCode::OK);
-            // Plain JSON like every other refusal here, never framed as SSE.
-            response
-                .extensions_mut()
-                .insert(crate::gateway::streaming::Unframed);
-            return response;
+            return plain(rpc, StatusCode::OK, session_id);
         }
     };
     let open = StreamOpen {
