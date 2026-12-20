@@ -77,6 +77,9 @@ fn stopped(dog: &Watchdog) -> Option<Stop> {
 fn the_bound_is_four_gib_polled_every_100_ms() {
     assert_eq!(BOUND, 4 * 1024 * 1024 * 1024);
     assert_eq!(EVERY, Duration::from_millis(100));
+    for said in ["100 ms", "4 GiB", "overshoot", "not counted"] {
+        assert!(super::MEMORY.contains(said), "the report must say {said:?}");
+    }
 }
 
 #[test]

@@ -21,6 +21,11 @@ pub(crate) const BOUND: u64 = 4 << 30;
 /// How often the group is measured.
 pub(crate) const EVERY: Duration = Duration::from_millis(100);
 
+/// The macOS memory bound, as the report states it.
+pub(crate) const MEMORY: &str = "polled every 100 ms: the preview is stopped once its processes \
+     together pass 4 GiB; a fast allocation can overshoot that briefly, and a process that \
+     leaves the preview's process group is not counted";
+
 /// Failed listings in a row that end the preview.
 const LISTING_FAILURES: u32 = 3;
 
