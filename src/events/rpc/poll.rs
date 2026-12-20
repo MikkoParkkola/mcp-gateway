@@ -136,11 +136,7 @@ fn checked(page: TapPage) -> Result<TapPage, RpcError> {
     if page.occurrences.is_empty() && page.more {
         return Err(RpcError::clock_unreadable());
     }
-    let unsealed = [&page.cursor, &page.start, &page.head]
-        .into_iter()
-        .chain(page.occurrences.iter().map(|t| &t.cursor))
-        .any(String::is_empty);
-    if unsealed {
+    if !page.sealed() {
         return Err(RpcError::internal());
     }
     Ok(page)

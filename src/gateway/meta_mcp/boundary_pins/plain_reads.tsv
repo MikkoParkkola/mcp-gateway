@@ -68,6 +68,7 @@ src/discovery/config_scanner_client_scan.rs	scan_candidates	File::open	1	no-cont
 src/events/records.rs	sync_dir	File::open	1	no-content	opens a directory only to fsync it or list it; no file bytes are read
 src/events/tap.rs	tap_reader	.open	1	not-a-file	opens a sealed tap cursor with the hub's key; no file is opened
 src/events/tap.rs	tap_cursor_owned	.open	1	not-a-file	checks a caller's own sealed tap cursor with the hub's key; no file is opened
+src/events/tap/cursor.rs	tap_reseal	.open	1	not-a-file	opens a caller's own sealed tap cursor with the hub's key to seal the same place again; no file is opened
 src/fs_lock.rs	acquire	.open	1	no-content	opens a lock sidecar to hold the lock; its bytes are never read
 src/fs_lock.rs	try_acquire	.open	2	no-content	opens a lock sidecar to hold the lock; its bytes are never read
 src/fs_lock.rs	try_lease	.open	1	no-content	opens a lease sidecar to hold it; its bytes are never read
