@@ -60,15 +60,14 @@ fn at(text: &str, line: &str) -> usize {
     found[0]
 }
 
-/// Kills "a protected deny placed before the home allow" (the home allow
-/// would reopen it), "the system denies before the baseline", "the
-/// security-service lookup denies dropped" and "the run profile gets a
-/// network rule"; the fetch profile has exactly the one outbound rule to the
-/// proxy.
+/// Kills any rule moved, dropped or added: "a protected deny placed before
+/// the home allow" (the home allow would reopen it), "a system allow after
+/// the system denies", "the security-service lookup denies dropped" and "the
+/// run profile gets a network rule". The run profile is this list, whole and
+/// in order; the fetch profile is the same list plus the one proxy rule.
 #[test]
 fn r_a2_rules_come_in_the_adr_order() {
-    let text = run_profile().text;
-    let order = [
+    let run = [
         "(version 1)",
         "(deny default)",
         "(allow process-fork)",
@@ -76,7 +75,11 @@ fn r_a2_rules_come_in_the_adr_order() {
         "(allow signal (target same-sandbox))",
         r#"(allow file-read* (literal "/"))"#,
         r#"(allow file-read* (subpath "/usr"))"#,
+        r#"(allow file-read* (subpath "/bin"))"#,
+        r#"(allow file-read* (subpath "/System"))"#,
+        r#"(allow file-read* (subpath "/Library/Frameworks"))"#,
         r#"(allow file-read* file-write* (literal "/dev/null"))"#,
+        r#"(allow file-read* file-write* (literal "/dev/zero"))"#,
         r#"(allow file-read* (literal "/dev/urandom"))"#,
         r#"(allow file-read* (literal "/private/var/select/sh"))"#,
         r#"(deny mach-lookup (global-name-prefix "com.apple.securityd"))"#,
@@ -87,11 +90,9 @@ fn r_a2_rules_come_in_the_adr_order() {
         r#"(allow file-read* file-write* (subpath "/h"))"#,
         r#"(deny file-read* file-write* (subpath "/p"))"#,
     ];
-    let places: Vec<usize> = order.iter().map(|line| at(&text, line)).collect();
-    assert!(places.is_sorted(), "{places:?} in:\n{text}");
-    let last_file_rule = text.lines().rposition(|l| l.contains("file-"));
-    assert_eq!(last_file_rule, Some(places[order.len() - 1]), "{text}");
-    assert!(!text.contains("network"), "{text}");
+    let text = run_profile().text;
+    assert_eq!(text.lines().collect::<Vec<_>>(), run);
+    assert!(text.ends_with(")\n"), "{text:?}");
 
     let protected = [PathBuf::from("/p")];
     let fetch = build(&ProfileInputs {
@@ -101,8 +102,10 @@ fn r_a2_rules_come_in_the_adr_order() {
     })
     .expect("fetch profile")
     .text;
-    let network: Vec<&str> = fetch.lines().filter(|l| l.contains("network")).collect();
-    assert_eq!(network, [r#"(allow network-outbound (remote tcp "localhost:8080"))"#]);
+    let proxy = r#"(allow network-outbound (remote tcp "localhost:8080"))"#;
+    let mut want = run.to_vec();
+    want.push(proxy);
+    assert_eq!(fetch.lines().collect::<Vec<_>>(), want);
 }
 
 /// Kills "the root reported as a readable tree" and "the home or a
@@ -152,11 +155,19 @@ fn r_a3_a_path_cannot_add_a_rule() {
     );
 }
 
-/// Kills "profile.rs builds a filter by hand": its source writes no
-/// opening of a quoted subpath or literal filter; only `quote` adds quotes.
+/// Kills "profile.rs builds a filter by hand", whether as a literal or
+/// through interpolation: a path filter's opening appears exactly once in
+/// its source, inside the helper that calls `quote`, and no quote character
+/// is written next to an opening anywhere.
 #[test]
 fn r_a4_paths_reach_the_profile_only_through_quote() {
     let source = include_str!("profile.rs");
+    for (opening, helper) in [("(subpath ", "fn subpath("), ("(literal ", "fn literal(")] {
+        assert_eq!(source.matches(opening).count(), 1, "{opening} in profile.rs");
+        let body = &source[source.find(helper).expect(helper)..];
+        let body = &body[..body.find("\n}\n").expect("helper end")];
+        assert!(body.contains(opening) && body.contains("quote("), "{helper}");
+    }
     for opening in [r#"(subpath ""#, r#"(literal ""#, r#"(subpath \""#, r#"(literal \""#] {
         assert!(!source.contains(opening), "profile.rs holds {opening}");
     }

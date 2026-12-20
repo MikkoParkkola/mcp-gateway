@@ -18,7 +18,10 @@ pub(super) enum Reach {
     Proxy { port: u16 },
 }
 
-/// What a profile is built from.
+/// What a profile is built from. The caller owns two guarantees the text
+/// cannot check: `home` and every `protected` path are canonical (no `.`,
+/// `..` or symlink), and `home` lies strictly under the gateway's
+/// preview-home root; the macOS launch checks both before it builds.
 #[derive(Debug)]
 pub(super) struct ProfileInputs<'a> {
     pub(super) home: &'a Path,
@@ -27,6 +30,9 @@ pub(super) struct ProfileInputs<'a> {
 }
 
 /// A profile's text and the values it enforces, for the `Isolation` report.
+/// The lists are disjoint: a path is in exactly one. `writable` paths are
+/// readable too; `listed_only` holds entries whose listing alone can be read
+/// (the root); `hidden` is denied even under a readable tree.
 #[derive(Debug, Default)]
 pub(super) struct Profile {
     pub(super) text: String,
