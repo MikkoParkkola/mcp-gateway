@@ -161,7 +161,7 @@ impl Front {
 fn loopback_pair() -> io::Result<(std::net::TcpListener, Option<std::net::TcpListener>)> {
     let mut last = io::Error::other("no port was free on both loopback addresses");
     for _ in 0..PAIR_TRIES {
-        let v4 = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let v4 = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))?;
         let port = v4.local_addr()?.port();
         match std::net::TcpListener::bind((Ipv6Addr::LOCALHOST, port)) {
             Ok(v6) => return Ok((v4, Some(v6))),
