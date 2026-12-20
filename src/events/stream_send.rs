@@ -99,12 +99,11 @@ impl StreamReader {
             Commit::Event(ring) => {
                 let limits = self.limits;
                 let queued = self.hub.tap_commit_if_current(&self.name, ring, || {
-                    match limits.due(Instant::now()) {
-                        Some(reason) => Err(reason),
-                        None => {
-                            permit.send(Item::Frame(text));
-                            Ok(())
-                        }
+                    if let Some(reason) = limits.due(Instant::now()) {
+                        Err(reason)
+                    } else {
+                        permit.send(Item::Frame(text));
+                        Ok(())
                     }
                 });
                 match queued {

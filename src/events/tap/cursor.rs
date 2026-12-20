@@ -4,7 +4,9 @@
 //! places were all sealed, a place told again under a fresh seal, and (for a
 //! row) where a cursor points.
 
-use super::{Rings, Tap, TapPage};
+#[cfg(test)]
+use super::Tap;
+use super::{Rings, TapPage};
 use crate::events::EventsHub;
 use crate::events::rpc::Caller;
 
@@ -41,7 +43,7 @@ impl Tap {
     pub(super) fn seal_fails_now(&self) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
         self.seal_fails
-            .fetch_update(Relaxed, Relaxed, |left| match left {
+            .try_update(Relaxed, Relaxed, |left| match left {
                 0 => None,
                 u32::MAX => Some(u32::MAX),
                 n => Some(n - 1),
