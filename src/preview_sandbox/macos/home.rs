@@ -481,6 +481,8 @@ impl Unheld {
 
 /// An image's own whole disk (`/dev/diskN`), as our `hdiutil attach` of our
 /// image printed it: the only way to name a disk to [`Unheld::device_gone`].
+/// Its constructor checks only the disk-name syntax of the bytes it is given;
+/// callers pass what the successful attach for the same directory printed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ImageDisk(PathBuf);
 

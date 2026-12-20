@@ -223,32 +223,40 @@ fn reopen_mount_point(preview: &Path) {
 fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
     let (temp, dir, path) = preview_dir();
     // The real tool, except that attach mounts for real and then outlives
-    // its deadline; every call is logged.
+    // its deadline; every call is logged. The real attach runs as its own
+    // process with its own 25 s limit (a killer ends it past that), and its
+    // pid is written down, so the row can wait for it to finish before any
+    // cleanup, whenever the wrapper itself is killed.
     let log = temp.path().join("calls");
+    let pid_file = temp.path().join("attach-pid");
     let mut tool = fake(
         temp.path(),
         &format!(
-            "echo \"$1\" >> '{}'\n\
+            "echo \"$1\" >> '{log}'\n\
              if [ \"$1\" = attach ]; then\n\
-               /usr/bin/hdiutil \"$@\" > /dev/null\n\
+               /usr/bin/hdiutil \"$@\" > /dev/null 2>&1 &\n\
+               a=$!\n\
+               echo $a > '{pid}'\n\
+               ( sleep 25; kill -9 $a ) > /dev/null 2>&1 &\n\
+               k=$!\n\
+               wait $a\n\
+               kill $k 2> /dev/null\n\
                exec sleep 30\n\
              fi\n\
              exec /usr/bin/hdiutil \"$@\"\n",
-            log.display()
+            log = log.display(),
+            pid = pid_file.display()
         ),
     );
     tool.create = Duration::from_secs(30);
     tool.attach = Duration::from_secs(10);
     let made = Image::make(&tool, dir);
-    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    let attach_ended = wait_for_exit(&pid_file, Duration::from_secs(40));
+    let calls = std::fs::read_to_string(&log);
     let image_kept = path.join("home.sparseimage").is_file();
-    let home = path.join("home");
-    // Clean up as the sweep would: detach what is mounted there for real.
-    let freed = std::process::Command::new("/usr/bin/hdiutil")
-        .args(["detach", "-quiet"])
-        .arg(&home)
-        .status()
-        .is_ok_and(|s| s.success());
+    // Clean up as the sweep would, once the real attach has finished:
+    // detach what is mounted there for real.
+    let freed = attach_ended && raw_detach(&path.join("home"));
     if freed {
         reopen_mount_point(&path);
     } else {
@@ -257,14 +265,41 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
     let text = step(made);
     assert!(text.contains("attaching the preview home image"), "{text}");
     assert!(
-        !calls.contains("detach"),
-        "a timeout detaches nothing: {calls:?}"
+        attach_ended,
+        "the real attach finished within its own limit"
+    );
+    let calls = calls.expect("the call log is readable");
+    assert_eq!(
+        calls.lines().collect::<Vec<_>>(),
+        ["create", "attach"],
+        "a timeout detaches nothing"
     );
     assert!(image_kept, "the image stays while it is attached");
     assert!(
         freed,
         "the late mount was really there, and detaches for real"
     );
+}
+
+/// Wait until the process whose pid `pid_file` holds has exited, or
+/// `limit` passes; true when it is gone.
+#[cfg(target_os = "macos")]
+fn wait_for_exit(pid_file: &Path, limit: Duration) -> bool {
+    let end = Instant::now() + limit;
+    let pid = std::fs::read_to_string(pid_file)
+        .ok()
+        .and_then(|text| text.trim().parse::<i32>().ok())
+        .and_then(rustix::process::Pid::from_raw);
+    let Some(pid) = pid else {
+        return false;
+    };
+    while Instant::now() < end {
+        if rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
 }
 
 /// How filling the home ended.
