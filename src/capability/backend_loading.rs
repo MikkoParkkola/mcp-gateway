@@ -151,14 +151,22 @@ impl CapabilityBackend {
     ///
     /// # Errors
     ///
-    /// Returns an error if reloading fails for all directories.
+    /// Returns an error when the capability lock changed while the catalogue
+    /// was built: nothing is installed or written. The watcher reads it as a
+    /// failed reload and retries on its next stale tick when stale checking is
+    /// on, and the lock's own file event reloads it either way; a direct
+    /// caller is told and reloads again. A directory that cannot be read does
+    /// not fail the reload; it leaves the catalogue partial.
     pub async fn reload(&self) -> Result<usize> {
         // Held through the publish; this reload's log lines are written after
         // it is released, so a blocked log write never holds up the next
         // catalogue operation.
         let operation = self.lock_operation().await;
-        self.refresh_lock().await;
+        // Read, not written: the lock state is committed with the catalogue
+        // built under it, or not at all. The roots are taken once: the build
+        // and both looks at the lock use this list.
         let dirs: Vec<String> = self.directories.read().clone();
+        let lock_snapshot = self.snapshot_lock(&dirs).await;
         let mut failed_dirs: Vec<(String, String)> = Vec::new();
 
         // Before any note, so this reload's set is not the one still stored
@@ -175,7 +183,10 @@ impl CapabilityBackend {
         // and that file is simply not served. Coverage hears both.
         let mut partial = false;
 
-        let lock = self.lock_in_force();
+        let lock = match &lock_snapshot {
+            Some(snapshot) => snapshot.in_force(),
+            None => self.lock_in_force(),
+        };
         let mut findings = Vec::new();
 
         for dir in &dirs {
@@ -213,14 +224,27 @@ impl CapabilityBackend {
         } = self.admit_reloaded(loaded_files, &mut total);
         let served: std::collections::HashSet<&str> =
             trusted.iter().map(|(path, _)| path.as_str()).collect();
-        self.settle_and_store(None, &mut findings, &served);
+        // Settled here, kept only if the install commits.
+        Self::settle_findings(&mut findings, &served);
 
         // Atomic swap: rebuild index and tool cache in one write lock, then
         // bump the shared policy epoch while that lock is still held.
         // The seq and the snapshot are taken here, after install, and the
         // publish below runs only once this guard has dropped.
-        let (seq, part, shadowed) = {
+        let installed = 'install: {
             let mut caps = self.capabilities.write();
+            // The last look at the lock, under the catalogue lock: an edit
+            // after the build and before this point discards the build, and
+            // neither the lock state nor the findings are written.
+            if let Some(snapshot) = &lock_snapshot
+                && !self.lock_unchanged(snapshot)
+            {
+                break 'install None;
+            }
+            // With the catalogue, under the same lock: what this build judged
+            // by is what is in force when it is served.
+            let lock_log = lock_snapshot.and_then(|snapshot| self.commit_lock(snapshot));
+            self.store_findings(None, findings.clone());
             let incoming: HashMap<&str, &CapabilityDefinition> = admitted
                 .iter()
                 .map(|(cap, _)| (cap.name.as_str(), cap))
@@ -265,7 +289,17 @@ impl CapabilityBackend {
             // after it; and a partial reload's unread files, still in the
             // file map, are not this load's.
             let shadowed = Self::shadowed_in(&caps, trusted.clone());
-            (seq, part, shadowed)
+            Some((seq, part, shadowed, lock_log))
+        };
+        let Some((seq, part, shadowed, lock_log)) = installed else {
+            drop(operation);
+            warn!(
+                backend = %self.name,
+                "Capability reload discarded: the capability lock changed while it was built"
+            );
+            return Err(crate::Error::Internal(
+                "the capability lock changed during the reload; nothing was installed".to_owned(),
+            ));
         };
         // The catalogue lock is released. A row holds this gap. The publish
         // runs with that lock free; the operation lock is still held.
@@ -275,6 +309,9 @@ impl CapabilityBackend {
         self.catalogue_changed();
         self.note_admitted(trusted, !partial);
         drop(operation);
+        if let Some(observed) = &lock_log {
+            self.log_committed_lock(observed);
+        }
         self.log_summary(&findings);
 
         self.warn_shadowed(&shadowed);

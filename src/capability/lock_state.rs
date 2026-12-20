@@ -16,7 +16,7 @@ pub(crate) enum LockMode {
 }
 
 /// Effective (last good) and observed (disk now).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct LockState {
     effective: Option<Arc<Lock>>,
     observed: Observed,
