@@ -187,14 +187,12 @@ def write_baseline(sizes: dict[str, int], moved: dict[str, list[str]] | None = N
     for path, n in sorted(sizes.items(), key=lambda kv: -kv[1]):
         rows.extend(f"# moved-from {donor}" for donor in moved.get(path, []))
         rows.append(f"{n} {path}")
-    excess = sum(n - CEILING for n in sizes.values())
     BASELINE.write_text(
         f"# Files over the {CEILING}-line ceiling (Rust, and Python under scripts/), with the count when recorded.\n"
         f"# The gate ratchets: a listed file may shrink, never grow, and nothing new\n"
         f"# may cross, except a move (a new row with `# moved-from <path>` above it,\n"
         f"# naming a row that shrank or left) or a file already that long at the base.\n"
         f"# Delete a row once the file drops under.\n"
-        f"# {len(sizes)} files, {excess} lines of excess.\n"
         + "\n".join(rows)
         + "\n",
         encoding="utf-8",
