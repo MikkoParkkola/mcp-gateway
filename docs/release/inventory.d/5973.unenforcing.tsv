@@ -1,0 +1,1 @@
+src/gateway/router/handlers/events_stream.rs	plain	1	Builds a refusal or a credential error as plain JSON, never SSE-framed; it decides no access and enforces nothing, the callers decide
