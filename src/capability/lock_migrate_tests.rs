@@ -60,6 +60,7 @@ impl Bench {
             })
             .collect();
         let plan = Migration {
+            shown: Shown::Missing,
             chosen: &picks,
             is_shown: &|_| true,
             operation: "op",

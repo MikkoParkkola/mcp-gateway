@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Migration: a missing lock is listed as one item, the candidates the
-//! operator may approve are read through their own route, and an accept bound
-//! to what was shown creates the lock.
+//! Migration and repair: a missing or corrupt lock is listed as one item, the
+//! candidates the operator may approve are read through their own route, and
+//! an accept bound to what was shown creates or replaces the lock.
 
 use std::path::PathBuf;
 
@@ -20,6 +20,7 @@ const APPROVER: Held = Held {
     approve: true,
 };
 const MISSING: &str = "capability_lock_missing";
+const CORRUPT: &str = "capability_lock_corrupt";
 
 /// Two files to migrate besides the bench's approved `a.yaml`.
 fn files() -> Vec<(&'static str, String)> {
@@ -348,4 +349,142 @@ async fn a_migration_retry_is_a_conflict_and_other_items_refuse_files() {
         .resolve_as(APPROVER, unapproved["id"].as_str().unwrap(), &body)
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
+}
+
+const BROKEN: &str = "version: [this is: not a lock";
+
+/// MIGRATE.2 and .4: a corrupt lock is listed as a repair, replaced only by an
+/// accept bound to its bytes, and its bytes are kept in a prior-state file the
+/// record names by operation and digest.
+#[tokio::test]
+async fn a_corrupt_lock_is_repaired_by_a_bound_accept_and_its_bytes_are_kept() {
+    let bench = Bench::start_with_lock(&files(), LockFile::Bytes(BROKEN.as_bytes().to_vec())).await;
+    let item = item(&bench, CORRUPT).await;
+    let id = item["id"].as_str().unwrap();
+    let (_, shown) = candidates(&bench, id).await;
+    let body = accept_of(&bench, &item, &shown, &[("b.yaml", files()[0].1.as_str())]);
+    let (status, reply) = bench.resolve_as(APPROVER, id, &body).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let text = std::fs::read_to_string(lock_path(&bench)).expect("the lock");
+    assert!(
+        text.contains("b.yaml") && !text.contains("not a lock"),
+        "{text}"
+    );
+    let kept = prior_files(&bench);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let record = approval_records(&bench).pop().expect("a record");
+    assert_eq!(
+        kept[0],
+        format!("capabilities.lock.prior-{}", record.operation_id)
+    );
+    assert_eq!(record.prior_lock_digest, sha(BROKEN));
+    let bytes = std::fs::read(bench.cfg.path().join(&kept[0])).expect("the prior bytes");
+    assert_eq!(bytes, BROKEN.as_bytes());
+}
+
+/// The prior-state file is owner-only from its creation (unix modes).
+#[cfg(unix)]
+#[tokio::test]
+async fn the_prior_state_file_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let bench = Bench::start_with_lock(&files(), LockFile::Bytes(BROKEN.as_bytes().to_vec())).await;
+    let item = item(&bench, CORRUPT).await;
+    let id = item["id"].as_str().unwrap();
+    let (_, shown) = candidates(&bench, id).await;
+    let body = accept_of(&bench, &item, &shown, &[("b.yaml", files()[0].1.as_str())]);
+    let (status, reply) = bench.resolve_as(APPROVER, id, &body).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let kept = prior_files(&bench);
+    let mode = std::fs::metadata(bench.cfg.path().join(&kept[0]))
+        .expect("the prior file")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+}
+
+/// MIGRATE.2: a corrupt lock changed since it was shown refuses the accept,
+/// and nothing is kept or replaced.
+#[tokio::test]
+async fn a_corrupt_lock_changed_since_display_is_a_conflict() {
+    let bench = Bench::start_with_lock(&files(), LockFile::Bytes(BROKEN.as_bytes().to_vec())).await;
+    let item = item(&bench, CORRUPT).await;
+    let id = item["id"].as_str().unwrap();
+    let (_, shown) = candidates(&bench, id).await;
+    let body = accept_of(&bench, &item, &shown, &[("b.yaml", files()[0].1.as_str())]);
+    std::fs::write(lock_path(&bench), "version: [edited by hand").expect("a hand edit");
+    let (status, reply) = bench.resolve_as(APPROVER, id, &body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    assert_eq!(
+        std::fs::read_to_string(lock_path(&bench)).unwrap(),
+        "version: [edited by hand"
+    );
+    assert!(prior_files(&bench).is_empty());
+}
+
+/// MIGRATE.4: the gateway never removes a prior-state file: a second repair
+/// leaves the first one.
+#[tokio::test]
+async fn a_later_accept_leaves_the_prior_state_file() {
+    let bench = Bench::start_with_lock(&files(), LockFile::Bytes(BROKEN.as_bytes().to_vec())).await;
+    for round in 0..2 {
+        let item = item(&bench, CORRUPT).await;
+        let id = item["id"].as_str().unwrap();
+        let (_, shown) = candidates(&bench, id).await;
+        let body = accept_of(&bench, &item, &shown, &[("b.yaml", files()[0].1.as_str())]);
+        let (status, reply) = bench.resolve_as(APPROVER, id, &body).await;
+        assert_eq!(status, StatusCode::OK, "round {round}: {reply}");
+        std::fs::write(lock_path(&bench), format!("version: [broken again {round}"))
+            .expect("break it again");
+        bench.backend.refresh_lock().await;
+    }
+    assert_eq!(prior_files(&bench).len(), 2, "{:?}", prior_files(&bench));
+}
+
+/// MIGRATE.4: an oversized lock is not repaired in the app: listed as unusable,
+/// its accept refused with guidance, the lock and the folder untouched.
+#[tokio::test]
+async fn an_oversized_lock_is_refused_with_guidance_and_nothing_is_written() {
+    let big = vec![b'x'; (4 << 20) + 1];
+    let bench = Bench::start_with_lock(&files(), LockFile::Bytes(big.clone())).await;
+    let item = item(&bench, "capability_lock_unusable").await;
+    let id = item["id"].as_str().unwrap();
+    let body =
+        json!({"action": "accept", "reason": "reviewed", "scope_digest": item["scope_digest"]});
+    let (status, reply) = bench.resolve_as(APPROVER, id, &body).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
+    assert!(
+        reply["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("4 MiB"),
+        "{reply}"
+    );
+    assert_eq!(std::fs::read(lock_path(&bench)).unwrap(), big);
+    assert!(prior_files(&bench).is_empty());
+}
+
+/// MIGRATE.4 (scope): a misplaced lock (here the config file itself, by a second
+/// name) offers relocation only: its accept is refused and names the place the
+/// lock must live; nothing is written.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_misplaced_lock_offers_relocation_only() {
+    let bench = Bench::start_with_lock(&files(), LockFile::Absent).await;
+    std::fs::hard_link(bench.cfg.path().join("gateway.yaml"), lock_path(&bench))
+        .expect("the config under the lock's name");
+    bench.backend.refresh_lock().await;
+    let item = item(&bench, "capability_lock_misplaced").await;
+    let id = item["id"].as_str().unwrap();
+    let body =
+        json!({"action": "accept", "reason": "reviewed", "scope_digest": item["scope_digest"]});
+    let (status, reply) = bench.resolve_as(APPROVER, id, &body).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
+    assert!(
+        reply["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("capabilities.lock"),
+        "{reply}"
+    );
+    assert!(prior_files(&bench).is_empty());
 }

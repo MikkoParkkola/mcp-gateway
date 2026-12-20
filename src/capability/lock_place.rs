@@ -204,6 +204,23 @@ pub(super) fn identity(config: &Path) -> Option<(u64, u128)> {
     crate::win_acl::file_identity(&std::fs::File::open(config).ok()?).ok()
 }
 
+/// The lock's bytes as the confined reader reads them now, up to the lock's
+/// size limit; `None` when it cannot be read.
+#[cfg(feature = "webui")]
+pub(crate) fn lock_bytes(config: &Path) -> Option<Vec<u8>> {
+    let parent = match config.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let bounds = Bounds {
+        file_bytes: MAX_LOCK_BYTES,
+        ..Bounds::DEFAULT
+    };
+    read(parent, &bounds, &|_| ())
+        .ok()
+        .map(|located| located.bytes)
+}
+
 #[cfg(test)]
 fn read(dir: &Path, bounds: &Bounds, hook: &dyn Fn(usize)) -> Result<Located, Why> {
     reader::read_located_hooked(dir, Path::new(LOCK_NAME), bounds, hook)
