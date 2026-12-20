@@ -16,6 +16,10 @@ use super::stream_test_support::{Fixture, NAME, caller, fixture_with, services};
 pub(super) const FLOOR_MS: u64 = 100;
 /// The write deadline that floor gives: three heartbeat intervals.
 pub(super) const WRITE_DEADLINE_MS: u64 = 3 * FLOOR_MS;
+/// The wire bytes of an occurrence put with the tag `after`, which only the
+/// frame carrying that occurrence holds: a heartbeat or a padding occurrence
+/// does not, so a control stream is seen to receive that one occurrence.
+pub(super) const AFTER: &str = r#""tag":"after""#;
 
 pub(super) struct Served {
     pub f: Arc<Fixture>,
