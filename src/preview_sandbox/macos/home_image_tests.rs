@@ -223,41 +223,51 @@ fn reopen_mount_point(preview: &Path) {
 fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
     let _serial = serial();
     let (temp, dir, path) = preview_dir();
-    // The real tool, except that attach mounts for real and then outlives
-    // its deadline; every call is logged. The real attach runs as its own
-    // process with its own 25 s limit (a killer ends it past that), and its
-    // pid is written down, so the row can wait for it to finish before any
-    // cleanup, whenever the wrapper itself is killed.
+    // The real tool, except that its attach only marks that it began and
+    // then outlives its deadline; every call is logged. The row itself does
+    // the real attach meanwhile, as a child it holds, kills and reaps at a
+    // bound, so the volume really mounts while the make waits.
     let log = temp.path().join("calls");
-    let pid_file = temp.path().join("attach-pid");
+    let began = temp.path().join("attach-began");
     let mut tool = fake(
         temp.path(),
         &format!(
             "echo \"$1\" >> '{log}'\n\
              if [ \"$1\" = attach ]; then\n\
-               /usr/bin/hdiutil \"$@\" > /dev/null 2>&1 &\n\
-               a=$!\n\
-               echo $a > '{pid}'\n\
-               ( sleep 25; kill -9 $a ) > /dev/null 2>&1 &\n\
-               k=$!\n\
-               wait $a\n\
-               kill $k 2> /dev/null\n\
+               : > '{began}'\n\
                exec sleep 30\n\
              fi\n\
              exec /usr/bin/hdiutil \"$@\"\n",
             log = log.display(),
-            pid = pid_file.display()
+            began = began.display()
         ),
     );
     tool.create = Duration::from_secs(30);
     tool.attach = Duration::from_secs(10);
+    let home = path.join("home");
+    let image = path.join("home.sparseimage");
+    let late = {
+        let (home, image, began) = (home.clone(), image.clone(), began.clone());
+        std::thread::spawn(move || {
+            let end = Instant::now() + Duration::from_secs(8);
+            while !began.exists() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let mut attach = std::process::Command::new("/usr/bin/hdiutil");
+            attach
+                .args(["attach", "-quiet", "-nobrowse", "-noautoopen"])
+                .args(["-owners", "on", "-mountpoint"])
+                .arg(&home)
+                .arg(&image);
+            began.exists() && bounded(&mut attach, Duration::from_secs(25))
+        })
+    };
     let made = Image::make(&tool, dir);
-    let attach_ended = wait_for_exit(&pid_file, Duration::from_secs(40));
+    let mounted_late = late.join().unwrap_or(false);
     let calls = std::fs::read_to_string(&log);
-    let image_kept = path.join("home.sparseimage").is_file();
-    // Clean up as the sweep would, once the real attach has finished:
-    // detach what is mounted there for real.
-    let freed = attach_ended && raw_detach(&path.join("home"));
+    let image_kept = image.is_file();
+    // Clean up as the sweep would: detach what is mounted there for real.
+    let freed = cleanup_detach(&home);
     if freed {
         reopen_mount_point(&path);
     } else {
@@ -265,10 +275,7 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
     }
     let text = step(made);
     assert!(text.contains("attaching the preview home image"), "{text}");
-    assert!(
-        attach_ended,
-        "the real attach finished within its own limit"
-    );
+    assert!(mounted_late, "the late attach really mounted");
     let calls = calls.expect("the call log is readable");
     assert_eq!(
         calls.lines().collect::<Vec<_>>(),
@@ -276,31 +283,48 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
         "a timeout detaches nothing"
     );
     assert!(image_kept, "the image stays while it is attached");
-    assert!(
-        freed,
-        "the late mount was really there, and detaches for real"
-    );
+    assert!(freed, "the late mount detaches for real");
 }
 
-/// Wait until the process whose pid `pid_file` holds has exited, or
-/// `limit` passes; true when it is gone.
+/// Run `command` (output discarded) as a child this test holds: true for a
+/// zero exit within `limit`; past it the child is killed and reaped, so no
+/// test leaves a tool running on the machine.
 #[cfg(target_os = "macos")]
-fn wait_for_exit(pid_file: &Path, limit: Duration) -> bool {
+fn bounded(command: &mut std::process::Command, limit: Duration) -> bool {
     let end = Instant::now() + limit;
-    let pid = std::fs::read_to_string(pid_file)
-        .ok()
-        .and_then(|text| text.trim().parse::<i32>().ok())
-        .and_then(rustix::process::Pid::from_raw);
-    let Some(pid) = pid else {
+    let Ok(mut child) = command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
         return false;
     };
-    while Instant::now() < end {
-        if rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH) {
-            return true;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
         }
-        std::thread::sleep(Duration::from_millis(100));
     }
-    false
+}
+
+/// Detach whatever is mounted at our own mount point `mount` when a row
+/// cleans up: plain first, then, if that is refused (busy), forced, each
+/// under its own bound. True when it detached.
+#[cfg(target_os = "macos")]
+fn cleanup_detach(mount: &Path) -> bool {
+    raw_detach(mount)
+        || bounded(
+            std::process::Command::new("/usr/bin/hdiutil")
+                .args(["detach", "-quiet", "-force"])
+                .arg(mount),
+            Duration::from_secs(10),
+        )
 }
 
 /// How filling the home ended.
@@ -444,15 +468,28 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
     );
 }
 
-/// Detach `mount` with the real tool directly, as a forced unmount from
-/// outside the gateway would; true on a zero exit.
+/// Detach `mount` with the real tool directly, as a detach from outside the
+/// gateway would; true on a zero exit within 10 s.
 #[cfg(target_os = "macos")]
 fn raw_detach(mount: &Path) -> bool {
-    std::process::Command::new("/usr/bin/hdiutil")
-        .args(["detach", "-quiet"])
-        .arg(mount)
-        .status()
-        .is_ok_and(|s| s.success())
+    bounded(
+        std::process::Command::new("/usr/bin/hdiutil")
+            .args(["detach", "-quiet"])
+            .arg(mount),
+        Duration::from_secs(10),
+    )
+}
+
+/// Unmount the volume at `mount` with diskutil, leaving its disks attached,
+/// as an unmount from outside would; true on a zero exit within 10 s.
+#[cfg(target_os = "macos")]
+fn outside_unmount(mount: &Path) -> bool {
+    bounded(
+        std::process::Command::new("/usr/sbin/diskutil")
+            .arg("unmount")
+            .arg(mount),
+        Duration::from_secs(10),
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -497,12 +534,7 @@ fn a_recorded_device_not_mounted_here_gets_a_plain_detach_and_never_a_forced_one
         temp.path(),
         &format!("echo \"$*\" >> '{}'\nexit 1\n", log.display()),
     );
-    let unmounted = std::process::Command::new("/usr/sbin/diskutil")
-        .arg("unmount")
-        .arg(&home)
-        .stdout(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
+    let unmounted = outside_unmount(&home);
     let refused = image.detach(&refusing);
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     // Clean up with the real tool through the same handle.
@@ -548,12 +580,7 @@ fn a_volume_unmounted_from_outside_is_detached_by_device_before_the_image_goes()
     watching.detach = Duration::from_secs(10);
     watching.forced = Duration::from_secs(5);
     // Unmounts the volume but leaves the image's devices attached.
-    let unmounted = std::process::Command::new("/usr/sbin/diskutil")
-        .arg("unmount")
-        .arg(&home)
-        .stdout(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
+    let unmounted = outside_unmount(&home);
     let attached_after_unmount = device.exists();
     let detached = image.detach(&watching);
     if detached == Detached::Failed {
@@ -620,10 +647,12 @@ fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
     };
     // Clean up as the sweep would: detach the logged disk for real.
     let disk = std::fs::read_to_string(&disk_log).unwrap_or_default();
-    let freed = std::process::Command::new("/usr/bin/hdiutil")
-        .args(["detach", "-quiet", disk.trim()])
-        .status()
-        .is_ok_and(|s| s.success());
+    // Detach the logged image disk for real, plain and bounded: it is no
+    // longer mounted here, so the forced detach is not ours to use.
+    let freed = bounded(
+        std::process::Command::new("/usr/bin/hdiutil").args(["detach", "-quiet", disk.trim()]),
+        Duration::from_secs(10),
+    );
     if freed {
         reopen_mount_point(&path);
     } else {

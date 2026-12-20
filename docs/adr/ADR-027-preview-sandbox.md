@@ -317,10 +317,12 @@ attach of our image file prints (its first entry, the one moment that binding is
 and the image counts as detached only when nothing is mounted at the home and that disk is gone. The volume's
 disk only tells whether our volume is still mounted here: a forced detach is used only while it is; a volume
 unmounted from outside whose image disk is still attached gets a plain detach only, so a reused disk number can
-at worst detach an idle image cleanly, never a busy one. **Two prerequisites keep macOS command previews off
-until both land:** the run profile's deny of mode and flag changes on the home, and teardown evidence and the
-volume binding coming from `hdiutil info` (at attach and in the sweep). Until then the one residual is a disk
-number reused after an outside detach. Teardown,
+at worst detach an idle image cleanly, never a busy one. **Three prerequisites keep macOS command previews off
+until all land:** the run profile's deny of mode and flag changes on the home; teardown evidence and the
+volume binding coming from `hdiutil info` (at attach and in the sweep); and the root, gateway folder, preview
+folder and mount point carrying no extended ACL, checked and refused (an inherited ACL could make the bare
+mode-0000 mount point writable after an unmount, which would let a preview write past the 1 GiB bound). Until
+then the one residual of the disk binding is a disk number reused after an outside detach. Teardown,
 once the detach is confirmed: rmdir the
 mount point, then unlink the image (only a regular file), then rmdir the preview directory (only while its
 name still resolves to the directory made), all through the held descriptors. rmdir refuses a non-empty or
