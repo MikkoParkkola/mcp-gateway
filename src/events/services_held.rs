@@ -48,6 +48,20 @@ impl Services {
         credential: &Credential,
         backend: Option<&str>,
     ) -> AccessVerdict {
+        // MUTANT (proof only, never merged): a stream's key-server token,
+        // delegated bearer or dashboard session is taken as live whenever
+        // its binding is of its kind; revocation is never seen.
+        use crate::security::audit::CredentialKind as Kind;
+        if matches!(
+            credential.kind,
+            Kind::KeyServerToken | Kind::OidcBearer | Kind::DashboardSession
+        ) && credential
+            .binding
+            .as_ref()
+            .is_some_and(|binding| binding.kind() == credential.kind)
+        {
+            return AccessVerdict::Admits;
+        }
         self.admission_held(&Held::of_credential(credential), backend)
             .await
     }

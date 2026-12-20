@@ -172,7 +172,9 @@ pub(super) async fn live_backends(
 ) -> Option<std::collections::HashSet<String>> {
     let auth = state.subscriptions.authorizer();
     let Judged::Live(caller) = resolve_caller(state, auth, (credential, subject)).await else {
-        return None;
+        // MUTANT (proof only, never merged): a held credential that no longer
+        // resolves keeps the stream open with no backends.
+        return credential.map(|_| std::collections::HashSet::new());
     };
     let session = Some(session_id).filter(|s| !s.is_empty());
     Some(with_scope(state, subject, &caller, |scope| {
