@@ -235,6 +235,12 @@ impl CapabilityBackend {
         }
         // Check and write under one guard: no refresh lands between them.
         let mut live = self.lock.write();
+        // Mutant 2: an unreadable lock that has not changed counts as changed.
+        if matches!(snapshot.observed, Observed::Unreadable(_))
+            && live.observed() == &snapshot.observed
+        {
+            return Err(Discarded);
+        }
         let mode = live.mode();
         if mode != snapshot.base {
             return Err(Discarded);
