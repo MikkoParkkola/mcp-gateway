@@ -14,6 +14,15 @@ use super::stream_task::StreamReader;
 use super::types::RpcError;
 use crate::security::tenant_reads::ReadAttribution;
 
+/// What a frame carries into its commit: an occurrence is queued only from
+/// the ring it was read from, named by the withdrawal count read before its
+/// page; a place (heartbeat, gap confirmation) carries no occurrence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Commit {
+    Event(u64),
+    Place,
+}
+
 /// What became of one frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Sent {
@@ -55,6 +64,7 @@ impl StreamReader {
         permit: OwnedPermit<Item>,
         frame: Value,
         hidden: Option<ReadAttribution>,
+        commit: Commit,
     ) -> Result<Sent, Exit> {
         let judging = self.gate.judge(frame, hidden);
         let judged = race(&self.limits, &self.tx, &mut self.stop, true, judging).await?;
@@ -63,8 +73,10 @@ impl StreamReader {
         };
         #[cfg(test)]
         self.hub.streams.after_record.pause().await;
-        // The credential's own end is judged after the live admission wait,
-        // so nothing can pass it between this check and the send.
+        // The credential's own end is judged after the live admission wait.
+        // Between this check and the send only an event frame waits (for the
+        // rings lock, below); it asks the deadline again under that lock,
+        // immediately before the queueing.
         match self.admitted().await {
             AccessVerdict::Admits => {}
             AccessVerdict::Undated => return Ok(Sent::Undated),
@@ -76,7 +88,31 @@ impl StreamReader {
         let Some(text) = (judged.0)() else {
             return Ok(Sent::Withheld);
         };
-        permit.send(Item::Frame(text));
+        match commit {
+            Commit::Place => {
+                permit.send(Item::Frame(text));
+            }
+            // The ring is compared and the frame queued in one step under the
+            // lock a withdrawal takes. Taking it is a wait, so the deadline is
+            // asked again inside it: nothing passes it between that check and
+            // the queueing.
+            Commit::Event(ring) => {
+                let limits = self.limits;
+                let queued = self.hub.tap_commit_if_current(&self.name, ring, || {
+                    if let Some(reason) = limits.due(Instant::now()) {
+                        Err(reason)
+                    } else {
+                        permit.send(Item::Frame(text));
+                        Ok(())
+                    }
+                });
+                match queued {
+                    None => return Err(Exit::Close(Reason::Removed)),
+                    Some(Err(reason)) => return Err(Exit::Close(reason)),
+                    Some(Ok(())) => {}
+                }
+            }
+        }
         self.limits.last_send = Instant::now();
         Ok(Sent::Written)
     }
