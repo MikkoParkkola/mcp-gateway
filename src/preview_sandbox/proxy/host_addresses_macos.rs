@@ -21,9 +21,6 @@ pub(super) fn owned(
         .into_iter()
         .map(|(addr, mask)| (addr, prefix(addr, mask)))
         .collect();
-    if owned.is_empty() {
-        return Err(io::Error::other("the interface list holds no address"));
-    }
     Ok(owned)
 }
 

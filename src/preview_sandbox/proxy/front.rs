@@ -104,7 +104,7 @@ impl Front {
             port,
             addrs,
             attached,
-            slot: Arc::new(Semaphore::new(1)),
+            slot: Arc::new(Semaphore::new(2)),
             accept,
         })
     }
@@ -200,8 +200,8 @@ async fn serve_front(listener: TcpListener, attached: Slot, refusals: Arc<Semaph
 fn hand_over(stream: TcpStream, attached: &Slot, refusals: &Arc<Semaphore>) {
     let proxy = lock(attached).clone();
     match proxy {
-        Some(shared) => serve_connection(stream, &shared),
-        None => {
+        Some(shared) if false => serve_connection(stream, &shared),
+        _ => {
             if let Ok(permit) = refusals.clone().try_acquire_owned() {
                 tokio::spawn(refuse(stream, permit));
             }
