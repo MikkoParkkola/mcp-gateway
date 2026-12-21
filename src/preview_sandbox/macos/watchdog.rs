@@ -179,7 +179,10 @@ fn start(
             let (stop, outcome) = (stop.clone(), outcome.clone());
             move || {
                 let mut group = group;
-                watch(&mut group, bound, every, &stop, &outcome);
+                // MUTANT m-no-watchdog: the thread starts but never watches.
+                if std::hint::black_box(false) {
+                    watch(&mut group, bound, every, &stop, &outcome);
+                }
             }
         })?;
     Ok((stop, outcome, thread))
