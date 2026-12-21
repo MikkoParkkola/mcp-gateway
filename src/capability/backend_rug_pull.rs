@@ -188,10 +188,13 @@ impl CapabilityBackend {
     /// (unreadable at the first load, or gone). Each is judged again from a
     /// confined re-read, as a record of it would be: still refused is a
     /// change, unreadable is an unjudged file, gone or approved again lists
-    /// nothing. Every listed file the loads never saw is read on every call,
-    /// so a file's item never depends on a window that moves; there are none
-    /// in the normal case, where every entry has a finding, and a read of a
-    /// gone file is one failed open.
+    /// nothing. Every listed file the loads never saw, under a root that is
+    /// configured now, is judged on every call, so a file's item never depends
+    /// on a window that moves. None in the normal case, where every entry has
+    /// a finding; a gone file costs one failed open and a stat; a readable
+    /// file that gave nothing to list is read once more only when its size or
+    /// time changes (its whole body, at most the reader's one-file bound of
+    /// 1 MiB, once, not once per pass).
     #[cfg(feature = "webui")]
     fn reconcile_unrecorded(
         &self,
@@ -213,7 +216,7 @@ impl CapabilityBackend {
             root: root.to_owned(),
             relative: relative.to_owned(),
         };
-        let mut unrecorded: Vec<RugPullRecord> = found
+        let unrecorded: Vec<RugPullRecord> = found
             .iter()
             .filter(|f| f.verdict == Verdict::Mismatch && !recorded.contains(&f.path))
             .map(|f| skeleton(&f.root, &f.relative, f.path.clone(), f.name.clone()))
@@ -222,21 +225,47 @@ impl CapabilityBackend {
             .iter()
             .map(|f| (f.root.as_str(), f.relative.as_str()))
             .collect();
+        // Only files under a root that is configured now: an entry of a root
+        // that was renamed away is no file this gateway reads at all.
+        let roots = self.directories.read().clone();
         let unseen: Vec<(&str, &str)> = lock
             .listed()
             .filter(|key| !seen.contains(key))
+            .filter(|(root, _)| roots.iter().any(|configured| configured == root))
             .filter(|(root, relative)| {
                 let file = super::super::loader::source_path(root, &Path::new(root).join(relative));
                 !recorded.contains(&file)
             })
             .collect();
+        let stat_of = |file: &str| {
+            std::fs::symlink_metadata(file)
+                .ok()
+                .map(|meta| (meta.len(), meta.modified().ok()))
+        };
         for (root, relative) in unseen {
             let file = super::super::loader::source_path(root, &Path::new(root).join(relative));
+            // A file read before that gave nothing to list, with the same size
+            // and time, is not read again; one that gave an item always is, so
+            // an item stays until a read of that file says otherwise.
+            let before = stat_of(&file);
+            if before.is_some() && self.unseen_benign.lock().get(&file) == before.as_ref() {
+                continue;
+            }
             let name = lock
                 .get(root, relative)
                 .map(|entry| entry.name.clone())
                 .unwrap_or_default();
-            unrecorded.push(skeleton(root, relative, file, name));
+            let listed = out.changes.len() + out.unreadable.len();
+            self.reconcile_locked(lock, skeleton(root, relative, file.clone(), name), out);
+            let mut benign = self.unseen_benign.lock();
+            match before {
+                Some(stat) if listed == out.changes.len() + out.unreadable.len() => {
+                    benign.insert(file, stat);
+                }
+                _ => {
+                    benign.remove(&file);
+                }
+            }
         }
         for record in unrecorded {
             self.reconcile_locked(lock, record, out);
