@@ -189,7 +189,8 @@ impl CapabilityBackend {
     /// confined re-read, as a record of it would be: still refused is a
     /// change, unreadable is an unjudged file, gone or approved again lists
     /// nothing. Reads at most [`UNSEEN_READS`] listed files the loads never
-    /// saw per call; none in the normal case, where every entry has a finding.
+    /// saw per call, the window moving on each call; none in the normal case,
+    /// where every entry has a finding.
     #[cfg(feature = "webui")]
     fn reconcile_unrecorded(
         &self,
@@ -197,7 +198,7 @@ impl CapabilityBackend {
         recorded: &std::collections::HashSet<String>,
         out: &mut Mismatches,
     ) {
-        let found = self.loaded_findings();
+        let found = self.lock_findings();
         let skeleton = |root: &str, relative: &str, file: String, name: String| RugPullRecord {
             capability: name,
             loaded_as: self.loaded_from.read().get(&file).cloned(),
@@ -220,19 +221,29 @@ impl CapabilityBackend {
             .iter()
             .map(|f| (f.root.as_str(), f.relative.as_str()))
             .collect();
-        for (root, relative) in lock
+        let unseen: Vec<(&str, &str)> = lock
             .listed()
             .filter(|key| !seen.contains(key))
-            .take(UNSEEN_READS)
-        {
+            .filter(|(root, relative)| {
+                let file = super::super::loader::source_path(root, &Path::new(root).join(relative));
+                !recorded.contains(&file)
+            })
+            .collect();
+        // At most UNSEEN_READS per pass, the window moving on each pass so no
+        // entry is left unread by the ones before it.
+        let window = unseen.len().min(UNSEEN_READS);
+        let start = self
+            .unseen_cursor
+            .fetch_add(window, std::sync::atomic::Ordering::Relaxed)
+            % unseen.len().max(1);
+        for at in 0..window {
+            let (root, relative) = unseen[(start + at) % unseen.len()];
             let file = super::super::loader::source_path(root, &Path::new(root).join(relative));
-            if !recorded.contains(&file) {
-                let name = lock
-                    .get(root, relative)
-                    .map(|entry| entry.name.clone())
-                    .unwrap_or_default();
-                unrecorded.push(skeleton(root, relative, file, name));
-            }
+            let name = lock
+                .get(root, relative)
+                .map(|entry| entry.name.clone())
+                .unwrap_or_default();
+            unrecorded.push(skeleton(root, relative, file, name));
         }
         for record in unrecorded {
             self.reconcile_locked(lock, record, out);
@@ -268,10 +279,18 @@ impl CapabilityBackend {
         };
         let judged = judge(lock, &record.root, &record.relative, &record.file, &bytes);
         match judged.finding.map(|finding| finding.verdict) {
-            Some(Verdict::Mismatch | Verdict::Shadowing) => {
+            Some(verdict @ (Verdict::Mismatch | Verdict::Shadowing)) => {
                 let actual = crate::hashing::sha256_hex(&bytes);
                 let content = String::from_utf8_lossy(&bytes).into_owned();
-                out.changes.push((record, content, actual));
+                // The reason is the current verdict's, not the one the record
+                // was made under: the lock may have changed since.
+                let reason = if verdict == Verdict::Shadowing {
+                    RugPullReason::Shadowing
+                } else {
+                    RugPullReason::Mismatch
+                };
+                out.changes
+                    .push((RugPullRecord { reason, ..record }, content, actual));
             }
             _ => {
                 self.clear_rug_pull_if(&record.file, &record.actual);

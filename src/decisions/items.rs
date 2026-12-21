@@ -199,14 +199,11 @@ fn changed_capabilities(set: &mut DecisionSet, live: &mut Vec<String>) -> (Vec<D
     let mut blocks: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut changed: Vec<Dated> = Vec::new();
     for ((backend, file), change) in &set.changes {
-        // A file the lock refuses as shadowing is its own kind of item, while
-        // its latest observation is that shadowing; a change that is a
-        // mismatch is the newer observation, and the held finding is dropped.
-        let shadowing = change.shadowing
-            && set
-                .findings
-                .get(&(backend.clone(), file.clone()))
-                .is_some_and(|found| found.kind == FindingKind::Shadowing);
+        // A shadowing change is the finding's own record while any finding
+        // holds the file; a mismatch is the newer observation, and the held
+        // finding is dropped.
+        let shadowing =
+            change.shadowing && set.findings.contains_key(&(backend.clone(), file.clone()));
         if shadowing {
             continue;
         }
@@ -357,10 +354,9 @@ fn lock_findings(set: &mut DecisionSet, live: &mut Vec<String>) -> Vec<Dated> {
         let at = (backend.clone(), file.clone());
         let held_kind = matches!(
             found.kind,
-            FindingKind::NotLoadable | FindingKind::Shadowing
+            FindingKind::NotLoadable | FindingKind::Shadowing | FindingKind::Unapproved
         );
-        let shadow_stands =
-            |change: &CapabilityChange| found.kind == FindingKind::Shadowing && change.shadowing;
+        let shadow_stands = |change: &CapabilityChange| change.shadowing;
         let newer = held_kind
             && (set.unjudged.contains_key(&at)
                 || set

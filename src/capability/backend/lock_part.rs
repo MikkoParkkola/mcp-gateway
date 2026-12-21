@@ -35,22 +35,17 @@ impl CapabilityBackend {
     }
 
     /// Each file's verdict and admission from the last load of its root, in
-    /// load order. Empty while no lock is in force.
-    #[cfg(test)]
+    /// load order, whether or not any scan made a record of it. Empty while
+    /// no lock is in force.
+    #[cfg(any(test, feature = "webui"))]
     pub(crate) fn lock_findings(&self) -> Vec<super::super::verify::Finding> {
-        self.findings.lock().clone()
-    }
-
-    /// The loader's own judgement of each file at the last load of its root,
-    /// whether or not any scan made a record of it.
-    #[cfg(feature = "webui")]
-    pub(crate) fn loaded_findings(&self) -> Vec<super::super::verify::Finding> {
         self.findings.lock().clone()
     }
 
     /// Each file the lock holds back or has not approved, from the last loads:
     /// unlisted files, and files refused after approval. A mismatch is a
-    /// change, listed from its rug-pull record, so it is left out here.
+    /// change, listed from its rug-pull record or, with none, from the
+    /// reconcile of the loader's own finding, so it is left out here.
     #[cfg(feature = "webui")]
     pub(crate) fn held_lock_files(&self) -> Vec<crate::decisions::CapabilityFinding> {
         use super::super::verify::{Admission, Verdict};
