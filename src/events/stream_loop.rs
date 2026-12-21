@@ -85,6 +85,7 @@ impl StreamReader {
         match self.checked().await? {
             Check::Pass => {}
             Check::Skip => {
+                self.gap = false;
                 self.defer();
                 return Ok(false);
             }

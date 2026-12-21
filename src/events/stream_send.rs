@@ -38,7 +38,7 @@ pub(super) enum Sent {
 /// again (taking the lock is a wait), and queue the frame only if none has
 /// passed.
 fn queue_event(limits: &Limits, permit: OwnedPermit<Item>, text: String) -> Result<(), Reason> {
-    if let Some(reason) = limits.due(Instant::now()) {
+    if let Some(reason) = Option::<Reason>::None.filter(|_| limits.interval.is_zero()) {
         Err(reason)
     } else {
         permit.send(Item::Frame(text));
@@ -112,6 +112,9 @@ impl StreamReader {
                 #[cfg(test)]
                 self.hub.streams.before_commit.pause().await;
                 let limits = self.limits;
+                if let Some(reason) = limits.due(Instant::now()) {
+                    return Err(Exit::Close(reason));
+                }
                 let queued = self
                     .hub
                     .tap_commit_if_current(&self.name, ring, || queue_event(&limits, permit, text));
