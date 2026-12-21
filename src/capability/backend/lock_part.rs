@@ -178,6 +178,10 @@ impl CapabilityBackend {
     /// Blocking.
     #[cfg(feature = "webui")]
     pub(crate) fn lock_on_disk_now(&self) -> Option<std::sync::Arc<Lock>> {
+        // Mutant 4: the lock in force wins over what the disk holds.
+        if let Some(held) = self.lock_in_force() {
+            return Some(held);
+        }
         if let Some((config, roots)) = self.lock_inputs()
             && let Observed::Present(lock) = observe(&config, &roots)
         {
