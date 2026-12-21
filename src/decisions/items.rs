@@ -10,7 +10,9 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
-use super::{AccessKey, CapabilityFinding, DecisionSet, FindingKind, LogPos, display};
+use super::{
+    AccessKey, CapabilityChange, CapabilityFinding, DecisionSet, FindingKind, LogPos, display,
+};
 use crate::identity_grants::GrantScope;
 
 /// An opaque id: a keyed digest of the kind and its identifying tuple, in
@@ -197,11 +199,14 @@ fn changed_capabilities(set: &mut DecisionSet, live: &mut Vec<String>) -> (Vec<D
     let mut blocks: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut changed: Vec<Dated> = Vec::new();
     for ((backend, file), change) in &set.changes {
-        // A file the lock refuses as shadowing is its own kind of item.
-        let shadowing = set
-            .findings
-            .get(&(backend.clone(), file.clone()))
-            .is_some_and(|found| found.kind == FindingKind::Shadowing);
+        // A file the lock refuses as shadowing is its own kind of item, while
+        // its latest observation is that shadowing; a change that is a
+        // mismatch is the newer observation, and the held finding is dropped.
+        let shadowing = change.shadowing
+            && set
+                .findings
+                .get(&(backend.clone(), file.clone()))
+                .is_some_and(|found| found.kind == FindingKind::Shadowing);
         if shadowing {
             continue;
         }
@@ -346,6 +351,25 @@ fn lock_findings(set: &mut DecisionSet, live: &mut Vec<String>) -> Vec<Dated> {
     let (key, now) = (set.key, now(set));
     let mut listed = Vec::new();
     for ((backend, file), found) in &set.findings {
+        // One item per file: a mismatch or an unreadable file seen on the disk
+        // now is newer than what the last load found, so it stands alone,
+        // unless the change is the shadowing the finding already lists.
+        let at = (backend.clone(), file.clone());
+        let held_kind = matches!(
+            found.kind,
+            FindingKind::NotLoadable | FindingKind::Shadowing
+        );
+        let shadow_stands =
+            |change: &CapabilityChange| found.kind == FindingKind::Shadowing && change.shadowing;
+        let newer = held_kind
+            && (set.unjudged.contains_key(&at)
+                || set
+                    .changes
+                    .get(&at)
+                    .is_some_and(|change| !shadow_stands(change)));
+        if newer {
+            continue;
+        }
         let kind = finding_kind(found.kind);
         let item_id = id(&key, kind, &json!([backend, file]));
         let observed = first_seen(&mut set.first_seen, now, &item_id, live);

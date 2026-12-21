@@ -138,6 +138,7 @@ async fn an_open_item_of_another_kind_is_not_resolvable() {
             actual: "h1".to_owned(),
             loaded_as: Some("stripe.charges".to_owned()),
             content: "name: stripe.charges\ndescription: d\n".to_owned(),
+            shadowing: false,
         };
         set.set_capability_changes("caps", vec![change], now);
         set.list()[0]["id"].as_str().expect("an id").to_owned()

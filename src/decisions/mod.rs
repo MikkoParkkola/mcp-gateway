@@ -107,6 +107,9 @@ pub(crate) struct CapabilityChange {
     /// The text that read hashed to `actual`; only a safe summary of it is
     /// ever shown.
     pub(crate) content: String,
+    /// Whether the lock refuses the file as shadowing an approved name, not
+    /// as a changed approved file.
+    pub(crate) shadowing: bool,
 }
 
 /// A changed capability's file that one pass could neither read nor parse:

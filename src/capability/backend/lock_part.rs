@@ -41,6 +41,13 @@ impl CapabilityBackend {
         self.findings.lock().clone()
     }
 
+    /// The loader's own judgement of each file at the last load of its root,
+    /// whether or not any scan made a record of it.
+    #[cfg(feature = "webui")]
+    pub(crate) fn loaded_findings(&self) -> Vec<super::super::verify::Finding> {
+        self.findings.lock().clone()
+    }
+
     /// Each file the lock holds back or has not approved, from the last loads:
     /// unlisted files, and files refused after approval. A mismatch is a
     /// change, listed from its rug-pull record, so it is left out here.

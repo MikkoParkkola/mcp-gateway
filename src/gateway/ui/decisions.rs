@@ -532,6 +532,7 @@ fn capability_changes(
         .changes
         .into_iter()
         .map(|(record, content, actual)| CapabilityChange {
+            shadowing: record.reason == crate::capability::RugPullReason::Shadowing,
             file: record.file,
             actual,
             loaded_as: record.loaded_as,

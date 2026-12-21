@@ -105,7 +105,10 @@ impl CapabilityBackend {
     pub(crate) fn current_mismatches(&self) -> Mismatches {
         let mut mismatches = Mismatches::default();
         let lock = self.lock_in_force();
-        for record in self.rug_pull_records() {
+        let records = self.rug_pull_records();
+        let recorded: std::collections::HashSet<String> =
+            records.iter().map(|record| record.file.clone()).collect();
+        for record in records {
             // A record made against the lock is judged by the lock again.
             if let Some(lock) = lock.as_deref()
                 && !record.root.is_empty()
@@ -174,7 +177,66 @@ impl CapabilityBackend {
             }
             mismatches.changes.push((record, content, actual));
         }
+        if let Some(lock) = lock.as_deref() {
+            self.reconcile_unrecorded(lock, &recorded, &mut mismatches);
+        }
         mismatches
+    }
+
+    /// The files the loader judged against the lock that no scan recorded: a
+    /// listed file whose bytes differ, and a listed file the loads never saw
+    /// (unreadable at the first load, or gone). Each is judged again from a
+    /// confined re-read, as a record of it would be: still refused is a
+    /// change, unreadable is an unjudged file, gone or approved again lists
+    /// nothing. Reads at most [`UNSEEN_READS`] listed files the loads never
+    /// saw per call; none in the normal case, where every entry has a finding.
+    #[cfg(feature = "webui")]
+    fn reconcile_unrecorded(
+        &self,
+        lock: &Lock,
+        recorded: &std::collections::HashSet<String>,
+        out: &mut Mismatches,
+    ) {
+        let found = self.loaded_findings();
+        let skeleton = |root: &str, relative: &str, file: String, name: String| RugPullRecord {
+            capability: name,
+            loaded_as: self.loaded_from.read().get(&file).cloned(),
+            file,
+            expected: lock
+                .get(root, relative)
+                .map(|entry| entry.sha256.clone())
+                .unwrap_or_default(),
+            actual: String::new(),
+            reason: RugPullReason::Mismatch,
+            root: root.to_owned(),
+            relative: relative.to_owned(),
+        };
+        let mut unrecorded: Vec<RugPullRecord> = found
+            .iter()
+            .filter(|f| f.verdict == Verdict::Mismatch && !recorded.contains(&f.path))
+            .map(|f| skeleton(&f.root, &f.relative, f.path.clone(), f.name.clone()))
+            .collect();
+        let seen: std::collections::HashSet<(&str, &str)> = found
+            .iter()
+            .map(|f| (f.root.as_str(), f.relative.as_str()))
+            .collect();
+        for (root, relative) in lock
+            .listed()
+            .filter(|key| !seen.contains(key))
+            .take(UNSEEN_READS)
+        {
+            let file = super::super::loader::source_path(root, &Path::new(root).join(relative));
+            if !recorded.contains(&file) {
+                let name = lock
+                    .get(root, relative)
+                    .map(|entry| entry.name.clone())
+                    .unwrap_or_default();
+                unrecorded.push(skeleton(root, relative, file, name));
+            }
+        }
+        for record in unrecorded {
+            self.reconcile_locked(lock, record, out);
+        }
     }
 
     /// One record made against the lock, judged again from a confined re-read
@@ -256,6 +318,12 @@ impl CapabilityBackend {
 mod tests;
 
 use std::path::Path;
+
+/// The most listed files the loads never saw that one pass reads again:
+/// every entry has a finding unless its file was unreadable or is gone, so
+/// the normal pass reads none.
+#[cfg(feature = "webui")]
+const UNSEEN_READS: usize = 256;
 
 /// What reconciling the pin mismatches found.
 #[cfg(feature = "webui")]

@@ -522,6 +522,7 @@ fn change(path: &str, actual: &str, loaded_as: Option<&str>) -> super::Capabilit
         actual: actual.to_string(),
         loaded_as: loaded_as.map(str::to_string),
         content: "name: stripe.charges\ndescription: d\n".to_string(),
+        shadowing: false,
     }
 }
 
