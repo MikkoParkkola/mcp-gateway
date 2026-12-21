@@ -1,0 +1,2 @@
+# file	function	kind	count	class	reason
+src/capability/lock_migrate.rs	create_synced	open-create	1	no-secret	creates the new capability lock's temporary file, owner-only and synced before it is linked into place; it holds the digests and names of public capability definitions, not a gateway credential

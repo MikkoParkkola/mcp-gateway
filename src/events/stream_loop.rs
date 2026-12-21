@@ -8,7 +8,7 @@ use tokio::time::Instant;
 
 use super::stream::Item;
 use super::stream_limits::{Exit, Reason, race};
-use super::stream_send::Sent;
+use super::stream_send::{Commit, Sent};
 use super::stream_task::{Check, StreamReader};
 use super::tap::TapRead;
 
@@ -64,9 +64,12 @@ impl StreamReader {
     }
 
     /// One heartbeat, or the gap confirmation in its place. `held` is room
-    /// already reserved. Mid-page (`held` given) the place is the cursor the
-    /// last event frame carried; idle, it is sealed afresh, so its bytes
-    /// never tell a quiet interval from activity hidden from this reader.
+    /// already reserved. The full access check runs first, idle or mid-page.
+    /// A heartbeat, idle or mid-page (`held` given), carries
+    /// the place last told to the reader, sealed afresh, so its bytes never
+    /// tell a quiet interval from activity hidden from this reader. An idle
+    /// one also reads, but only to learn whether occurrences are owed and
+    /// whether the reader's place was lost.
     /// Answers whether occurrences are owed, which an idle stream then drains.
     async fn beat(&mut self, held: Option<OwnedPermit<Item>>) -> Result<bool, Exit> {
         let mid_page = held.is_some();
@@ -75,19 +78,28 @@ impl StreamReader {
             Some(permit) => permit,
             None => self.reserve().await?,
         };
-        if !mid_page {
-            match self.checked().await? {
-                Check::Pass => {}
-                Check::Skip => {
-                    self.defer();
-                    return Ok(false);
-                }
-                Check::Close(reason) => return Err(Exit::Close(reason)),
+        // The full check an event page gets, for a heartbeat or a gap
+        // confirmation whenever it falls due, idle or between two frames of a
+        // page: access can end while a slow reader sits on a page. An
+        // undated clock defers it, keeping the place told and any gap owed.
+        match self.checked().await? {
+            Check::Pass => {}
+            Check::Skip => {
+                self.defer();
+                return Ok(false);
             }
+            Check::Close(reason) => return Err(Exit::Close(reason)),
+        }
+        if !mid_page {
             let read = self.read_raced(0).await?;
             let TapRead::Page(page) = read else {
                 return Err(Exit::Close(Reason::Revoked));
             };
+            // Before any frame is built from it: a place that failed to seal
+            // would resume from the oldest retained occurrence.
+            if !page.sealed() {
+                return Err(Exit::Abort);
+            }
             owed = page.more;
             if page.truncated {
                 self.gap = true;
@@ -96,19 +108,40 @@ impl StreamReader {
                 self.position = page.cursor;
             }
         }
-        let frame = if self.gap {
-            self.frames.active(&self.position, true)
+        // Every ordinary heartbeat, idle or mid-page, carries the last place
+        // the reader was told, sealed afresh: never the place this stream's
+        // own reads reached, which passes occurrences hidden from the reader.
+        // A gap confirmation carries the place the gap was found at.
+        let place = if self.gap {
+            self.position.clone()
         } else {
-            self.frames.heartbeat(&self.position)
+            self.told_again()?
         };
-        match self.send(permit, frame, None).await? {
-            Sent::Written => self.gap = false,
+        let frame = if self.gap {
+            self.frames.active(&place, true)
+        } else {
+            self.frames.heartbeat(&place)
+        };
+        match self.send(permit, frame, None, Commit::Place).await? {
+            Sent::Written => {
+                self.gap = false;
+                self.told = place;
+            }
             // A reader must not sit on a stream that cannot tell it that it
             // is alive, or that it missed something.
             Sent::Withheld => return Err(Exit::Close(Reason::Blocked)),
             Sent::Undated => self.defer(),
         }
         Ok(owed)
+    }
+
+    /// The place last told to the reader, sealed again. A place that no
+    /// longer unseals, or a seal that fails, ends the stream like any other
+    /// failed seal.
+    fn told_again(&self) -> Result<String, Exit> {
+        self.hub
+            .tap_reseal(&self.caller, &self.name, &self.told)
+            .ok_or(Exit::Abort)
     }
 
     /// [`Self::read`], ended early when the stream must close first (the
@@ -152,9 +185,15 @@ impl StreamReader {
                 }
                 Check::Close(reason) => return Err(Exit::Close(reason)),
             }
+            // Read before the page is: a withdrawal after this point shows
+            // as a different count when a frame of the page is committed.
+            let ring = self.hub.tap_generation(&self.name);
             let TapRead::Page(page) = self.read_raced(PAGE).await? else {
                 return Err(Exit::Close(Reason::Revoked));
             };
+            if !page.sealed() {
+                return Err(Exit::Abort);
+            }
             if page.truncated {
                 self.gap = true;
                 self.position = page.start;
@@ -191,9 +230,15 @@ impl StreamReader {
                         Check::Close(reason) => return Err(Exit::Close(reason)),
                     }
                 }
-                // Withheld: left out, and the place still moves past it.
-                if self.send(permit, frame, item.attribution).await? == Sent::Undated {
-                    return Ok(());
+                // Withheld: left out, and the place still moves past it; the
+                // place the reader was told moves only with a frame written.
+                match self
+                    .send(permit, frame, item.attribution, Commit::Event(ring))
+                    .await?
+                {
+                    Sent::Undated => return Ok(()),
+                    Sent::Written => self.told.clone_from(&item.cursor),
+                    Sent::Withheld => {}
                 }
                 self.position = item.cursor;
             }

@@ -9,6 +9,10 @@ use super::super::lock::Lock;
 use super::super::lock_place::{Observed, Unreadable, observe};
 use super::{super::lock_state::LockMode, CapabilityBackend};
 
+/// The key a backend's lock finding is held under: no file has this name.
+#[cfg(feature = "webui")]
+pub(crate) const LOCK_FINDING_KEY: &str = "<capability lock>";
+
 impl CapabilityBackend {
     /// The config file this gateway was started with: the lock sits beside it.
     #[must_use]
@@ -44,7 +48,12 @@ impl CapabilityBackend {
     pub(crate) fn held_lock_files(&self) -> Vec<crate::decisions::CapabilityFinding> {
         use super::super::verify::{Admission, Verdict};
         use crate::decisions::{CapabilityFinding, FindingKind};
-        self.findings
+        let lock_digest = self
+            .lock_in_force()
+            .map(|lock| lock.digest().to_owned())
+            .unwrap_or_default();
+        let mut held: Vec<CapabilityFinding> = self
+            .findings
             .lock()
             .iter()
             .filter_map(|found| {
@@ -63,15 +72,64 @@ impl CapabilityBackend {
                     root: found.root.clone(),
                     relative: found.relative.clone(),
                     digest: found.digest.clone(),
+                    lock_digest: lock_digest.clone(),
                     name: found.name.clone(),
                     kind,
                 })
             })
-            .collect()
+            .collect();
+        held.extend(self.lock_state_finding());
+        held
+    }
+
+    /// The lock itself as a finding, when the disk holds no usable lock: none
+    /// (a lock is in place), a missing lock with capabilities loaded (the 3.x
+    /// upgrade), a corrupt, unusable or misplaced one. Its `digest` is the
+    /// shown state: `missing`, the SHA-256 of the corrupt bytes, or the reason.
+    #[cfg(feature = "webui")]
+    fn lock_state_finding(&self) -> Option<crate::decisions::CapabilityFinding> {
+        use crate::decisions::{CapabilityFinding, FindingKind};
+        let (config, _) = self.lock_inputs()?;
+        let (kind, digest) = match self.lock.read().observed() {
+            Observed::Present(_) => return None,
+            Observed::Missing if self.list_capabilities().is_empty() => return None,
+            Observed::Missing => (FindingKind::LockMissing, "missing".to_owned()),
+            Observed::Unreadable(Unreadable::Parse(_)) => {
+                let bytes = super::super::lock_place::lock_bytes(&config)?;
+                (FindingKind::LockCorrupt, crate::hashing::sha256_hex(&bytes))
+            }
+            Observed::Unreadable(why) => (FindingKind::LockUnusable, format!("{why:?}")),
+            Observed::Misplaced(why) => (FindingKind::LockMisplaced, format!("{why:?}")),
+        };
+        Some(CapabilityFinding {
+            file: LOCK_FINDING_KEY.to_owned(),
+            root: String::new(),
+            relative: String::new(),
+            digest,
+            lock_digest: String::new(),
+            name: "capability lock".to_owned(),
+            kind,
+        })
+    }
+
+    /// The state the disk holds the lock in right now, as a finding's digest
+    /// names it: `missing`, or the SHA-256 of a corrupt lock's bytes; `None`
+    /// for any other state. A fresh look, not the last refresh, for a caller
+    /// about to act on what a finding showed.
+    #[cfg(feature = "webui")]
+    pub(crate) fn lock_state_now(&self) -> Option<String> {
+        let (config, roots) = self.lock_inputs()?;
+        match observe(&config, &roots) {
+            Observed::Missing => Some("missing".to_owned()),
+            Observed::Unreadable(Unreadable::Parse(_)) => {
+                let bytes = super::super::lock_place::lock_bytes(&config)?;
+                Some(crate::hashing::sha256_hex(&bytes))
+            }
+            _ => None,
+        }
     }
 
     /// What the disk held at the last refresh.
-    #[cfg(test)]
     pub(crate) fn lock_observed(&self) -> Observed {
         self.lock.read().observed().clone()
     }

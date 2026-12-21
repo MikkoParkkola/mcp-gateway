@@ -29,7 +29,8 @@
 //! Limits: a change that keeps the same length within the filesystem's mtime
 //! granularity is missed; a hung reload is reported, never cancelled or
 //! healed; the walk stops at depth 16, 10 000 entries, and a symlink cycle's
-//! first repeat, past any of which that tick warns and skips healing; a
+//! first repeat, past any of which that tick skips the tree comparison (it
+//! warns, and the lock is still compared, so a lock change still heals); a
 //! single link chain longer than the OS limit is skipped.
 //!
 //! ## Warn lines
@@ -54,7 +55,7 @@ use std::time::{Duration, Instant};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
-use tracing::{debug, error, info, trace, warn};
+use tracing::{debug, error, info, warn};
 
 use super::CapabilityBackend;
 use crate::Result;
@@ -102,10 +103,13 @@ impl Default for ReloadTuning {
 #[path = "watcher_fingerprint.rs"]
 mod fingerprint;
 
-use fingerprint::Fingerprint;
+use fingerprint::{Fingerprint, Snapshot};
 
 #[path = "watcher_backoff.rs"]
 mod backoff;
+
+#[path = "watcher_stale.rs"]
+mod stale;
 
 use backoff::Backoff;
 
@@ -134,16 +138,16 @@ struct LoopState {
     last_event: Option<tokio::time::Instant>,
     /// The running reload, if any: its join handle, its slow-warning
     /// bookkeeping, and the fingerprint taken before it started.
-    in_flight: Option<(tokio::task::JoinHandle<bool>, InFlight, Option<Fingerprint>)>,
+    in_flight: Option<(tokio::task::JoinHandle<bool>, InFlight, Option<Snapshot>)>,
     /// The fingerprint walk in flight, if any: at most one, never awaited,
     /// only polled with `is_finished()`.
-    fingerprint_walk: Option<(tokio::task::JoinHandle<Option<Fingerprint>>, Instant)>,
+    fingerprint_walk: Option<(tokio::task::JoinHandle<Option<Snapshot>>, Instant)>,
     /// What the in-flight walk is for and whether the baseline needs a
     /// reload to reconcile it.
     fingerprint_state: FingerprintState,
     /// The fingerprint taken before the last complete reload; `None` with
     /// the stale check off, or while the first arm is still pending.
-    baseline: Option<Fingerprint>,
+    baseline: Option<Snapshot>,
     /// One-time log lines already emitted.
     logged: LoggedOnce,
     /// When a due reload was first held for the startup scan; measured from
@@ -175,6 +179,9 @@ struct FingerprintState {
     /// The baseline is missing or stale; the first readable fingerprint
     /// triggers a reload so the baseline comes from that reload's before.
     needs_reconcile: bool,
+    /// The one check of the armed baseline's lock against the lock the
+    /// backend holds: made, or not yet.
+    built_under: stale::LockBasis,
 }
 
 /// One-time log lines of the reload loop, each emitted at most once.
@@ -475,6 +482,7 @@ impl CapabilityWatcher {
         Self::reap_in_flight(state, backend, stale_enabled).await;
         if stale_enabled {
             Self::poll_fingerprint_walk(state, backend, changes, debounce, reload_slow).await;
+            Self::check_built_under(state, backend, debounce);
         }
         // Report a reload running past `reload_slow`, once; the reload
         // itself is never cancelled.
@@ -592,11 +600,10 @@ impl CapabilityWatcher {
 
     /// A finished stale-check walk: arm the baseline, reconcile it, or heal
     /// on drift through the normal debounced path.
-    fn on_fingerprint_found(state: &mut LoopState, found: Option<Fingerprint>, debounce: Duration) {
+    fn on_fingerprint_found(state: &mut LoopState, found: Option<Snapshot>, debounce: Duration) {
         // The result an incomplete reload already started from: its retry
         // schedule owns it. A different one restarts the schedule.
-        let sig = Backoff::sig_of(found.as_ref());
-        if state.backoff.holds(sig) {
+        if state.backoff.holds(&found) {
             return;
         }
         state.backoff.clear();
@@ -610,10 +617,19 @@ impl CapabilityWatcher {
             }
             return;
         };
+        // The tree part of this snapshot is unknown when the walk gave up.
+        let known = found.tree.is_some();
+        if !known && !state.logged.bounds_skip {
+            state.logged.bounds_skip = true;
+            warn!("stale check: watched tree exceeds the walk bounds; tree comparison skipped");
+        }
         if state.baseline.is_none() {
-            if state.fingerprint_state.needs_reconcile {
+            if known && state.fingerprint_state.needs_reconcile {
                 Self::queue_heal(state, debounce);
             } else {
+                // A bounded first walk still arms the lock; the tree reconcile
+                // waits for a walk that knows the tree.
+                state.fingerprint_state.needs_reconcile |= !known;
                 state.baseline = Some(found);
                 if !state.logged.stale_armed {
                     state.logged.stale_armed = true;
@@ -622,26 +638,18 @@ impl CapabilityWatcher {
             }
             return;
         }
-        if state.fingerprint_state.needs_reconcile {
+        let idle = !state.pending_reload && state.in_flight.is_none();
+        if known && state.fingerprint_state.needs_reconcile {
             Self::queue_heal(state, debounce);
-        } else if state.baseline.as_ref().is_some_and(|base| found != *base)
-            && !state.pending_reload
-            && state.in_flight.is_none()
+        } else if idle
+            && state
+                .baseline
+                .as_ref()
+                .is_some_and(|base| found.drifted_from(base))
         {
             warn!("capability files changed but no file event arrived; reloading");
             Self::queue_heal(state, debounce);
         }
-    }
-
-    /// Queue a reload due on the next 100 ms tick, when none is pending or
-    /// in flight. Both stale paths share the one guarded start in `on_tick`.
-    fn queue_heal(state: &mut LoopState, debounce: Duration) {
-        if state.pending_reload || state.in_flight.is_some() {
-            return;
-        }
-        state.pending_reload = true;
-        let now = tokio::time::Instant::now();
-        state.last_event = Some(now.checked_sub(debounce).unwrap_or(now));
     }
 
     /// Reap a finished reload. The baseline advances to the fingerprint
@@ -662,7 +670,6 @@ impl CapabilityWatcher {
         let Some((handle, _, before)) = state.in_flight.take() else {
             return;
         };
-        let sig = Backoff::sig_of(before.as_ref());
         match handle.await {
             Ok(reloaded) => {
                 // `initial_scan_loaded_every_directory` is rewritten by every `reload()` through `set_catalogue_partial`, so it describes the catalogue just installed.
@@ -678,7 +685,7 @@ impl CapabilityWatcher {
                         // streak and warned state stay, the retry moves up.
                         state.backoff.retry_next(state.stale_ticks);
                         warn!("capability reload incomplete; will retry");
-                    } else if state.backoff.incomplete(state.stale_ticks, sig) {
+                    } else if state.backoff.incomplete(state.stale_ticks, &before) {
                         // A reload that stopped at a bound backs off, and says
                         // so once per state: the retries that follow are silent.
                         warn!("capability reload incomplete; retrying on a backoff");
@@ -687,8 +694,12 @@ impl CapabilityWatcher {
                     state.retry_incomplete = false;
                 } else if let Some(found) = before {
                     state.retry_incomplete = false;
-                    state.baseline = Some(found);
-                    state.fingerprint_state.needs_reconcile = false;
+                    // A bounded before-snapshot moves the lock baseline only: the
+                    // known tree stays, and the catalogue still owes a reload
+                    // from a tree that was seen whole.
+                    let known = found.tree.is_some();
+                    state.baseline = Some(found.advance(state.baseline.take()));
+                    state.fingerprint_state.needs_reconcile = !known;
                     if !state.logged.stale_armed {
                         state.logged.stale_armed = true;
                         info!("Capability stale check armed");
@@ -711,33 +722,6 @@ impl CapabilityWatcher {
                 warn!("capability reload cancelled; will retry");
             }
         }
-    }
-
-    /// One stale-check tick: retry an incomplete reload, or start the one
-    /// fingerprint walk when none is running. A finished walk is compared
-    /// when polled on the 100 ms tick.
-    fn on_stale_tick(state: &mut LoopState, backend: &CapabilityBackend, debounce: Duration) {
-        trace!("Capability stale check tick");
-        state.stale_ticks += 1;
-        // Due on the next tick for a first failure, then 2, 4 .. 32 ticks apart
-        // while the same result keeps coming back (see `Backoff`).
-        if state.retry_incomplete
-            && !state.pending_reload
-            && state.in_flight.is_none()
-            && state.backoff.due(state.stale_ticks)
-        {
-            debug!("capability reload incomplete; retrying");
-            Self::queue_heal(state, debounce);
-            return;
-        }
-        if state.pending_reload
-            || state.in_flight.is_some()
-            || state.fingerprint_state.awaiting_before
-            || state.fingerprint_walk.is_some()
-        {
-            return;
-        }
-        state.start_walk(backend);
     }
 
     /// Spawn one reload and return its join handle with the in-flight

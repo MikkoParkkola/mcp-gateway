@@ -118,9 +118,15 @@ pub(super) struct StreamReader {
     pub seen: Seen,
     /// The backend whose grant the type's scope asks for, if any.
     pub backend: Option<String>,
-    /// Where the next read starts: after the last occurrence consumed. It
-    /// is also what a heartbeat reports, so it never passes one unwritten.
+    /// Where the next read starts: after the last occurrence consumed, even
+    /// one the judge withheld, so it can pass occurrences hidden from the
+    /// reader. Never what a heartbeat reports: that is `told`.
     pub position: String,
+    /// The place the reader was last told: the opening confirmation, an event
+    /// frame, a heartbeat or a gap confirmation, moved only once that frame
+    /// was written. A heartbeat carries it sealed afresh, so a heartbeat
+    /// never shows how far this stream's reads went past hidden occurrences.
+    pub told: String,
     /// A gap is owed to the reader: a confirmation at `position`, before the
     /// next occurrence or in place of the next heartbeat.
     pub gap: bool,
@@ -143,7 +149,7 @@ impl StreamReader {
     /// write deadline.
     pub(super) fn reclaim_place(&self) {
         if let Some(place) = &self.reclaim {
-            place.release();
+            place.reclaim();
         }
     }
 

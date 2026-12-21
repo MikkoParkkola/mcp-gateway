@@ -36,6 +36,8 @@ use crate::gateway::router::AppState;
 use crate::gateway::routes;
 use crate::identity_grants::IdentityGrantAuditEvent;
 
+mod accept;
+mod migrate;
 mod resolve;
 
 use resolve::resolve_decision;
@@ -52,6 +54,10 @@ pub(super) fn decisions_router() -> Router<Arc<AppState>> {
         .route(routes::UI_DECISIONS, get(list_decisions))
         .route(routes::UI_DECISIONS_COUNT, get(count_decisions))
         .route(routes::UI_DECISIONS_RESOLVE, post(resolve_decision))
+        .route(
+            routes::UI_DECISIONS_CANDIDATES,
+            get(migrate::candidates_decision),
+        )
 }
 
 async fn list_decisions(State(state): State<Arc<AppState>>, guard: Guard) -> Response {

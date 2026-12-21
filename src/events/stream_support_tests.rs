@@ -78,8 +78,15 @@ pub(super) struct Gate {
     pub dead: AtomicBool,
     /// The view check never answers: a backend that hangs.
     pub hang: AtomicBool,
+    /// How many times the full check asked for the live view (only it does).
+    pub visits: std::sync::atomic::AtomicUsize,
     pub hidden_backends: Mutex<HashSet<String>>,
     pub blocked: Mutex<HashSet<String>>,
+    /// How long the judge takes to withhold a blocked frame (virtual time).
+    pub delay: Mutex<std::time::Duration>,
+    /// Run once, at the first `admits` question: a step a test wants taken
+    /// part-way through a restart's backlog probe.
+    pub on_admit: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Every frame that reached the judge, in order.
     pub judged: Mutex<Vec<Value>>,
 }
@@ -87,6 +94,7 @@ pub(super) struct Gate {
 #[async_trait::async_trait]
 impl StreamGate for Gate {
     async fn visible(&self) -> Option<HashSet<String>> {
+        self.visits.fetch_add(1, Ordering::SeqCst);
         if self.hang.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }
@@ -103,15 +111,26 @@ impl StreamGate for Gate {
     }
     async fn judge(&self, frame: Value, _hidden: Option<ReadAttribution>) -> Option<Judged> {
         self.judged.lock().push(frame.clone());
-        let blocked = self.blocked.lock();
-        let method = frame["method"].as_str().unwrap_or("result");
-        let tag = frame["params"]["data"]["tag"].as_str().unwrap_or_default();
-        if blocked.contains(method) || blocked.contains(tag) {
+        let withheld = {
+            let blocked = self.blocked.lock();
+            let method = frame["method"].as_str().unwrap_or("result");
+            let tag = frame["params"]["data"]["tag"].as_str().unwrap_or_default();
+            blocked.contains(method) || blocked.contains(tag)
+        };
+        if withheld {
+            let delay = *self.delay.lock();
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
             return None;
         }
         Some(Judged(Box::new(move || serde_json::to_string(&frame).ok())))
     }
     async fn admits(&self, frame: Value, _hidden: Option<ReadAttribution>) -> bool {
+        let step = self.on_admit.lock().take();
+        if let Some(step) = step {
+            step();
+        }
         let blocked = self.blocked.lock();
         let method = frame["method"].as_str().unwrap_or("result");
         let tag = frame["params"]["data"]["tag"].as_str().unwrap_or_default();

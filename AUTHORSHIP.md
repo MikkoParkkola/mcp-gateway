@@ -16,7 +16,7 @@ scheme requires while retaining copyright in their own contribution.
 
 The work is an original work of authorship. Its protectable expression — the
 architecture, module structure, control and data flow, interface design, naming,
-factoring, and the selection, arrangement, and integration of its ~400 source
+factoring, and the selection, arrangement, and integration of its source
 files into a working system — is the product of the author's own intellectual
 creation, reflecting free and creative choices at every level of the design.
 

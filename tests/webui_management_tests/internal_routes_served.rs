@@ -28,6 +28,8 @@ const KEY_CREATE: &str = "src/gateway/ui/keys_create_tests.rs";
 const DECISIONS_ROUTE: &str = "src/gateway/ui/decisions_tests.rs";
 /// The resolve route's rows, in their own file under the decisions tests.
 const DECISIONS_RESOLVE: &str = "src/gateway/ui/decisions_resolve_tests.rs";
+/// The candidates route's rows, in the migration tests.
+const DECISIONS_MIGRATE: &str = "src/gateway/ui/decisions_migrate_tests.rs";
 const SIGN_IN: &str = "src/gateway/ui/backends/signin_tests.rs";
 const DISCOVERY_WIRING: &str = "src/gateway/ui/discovery_wiring_tests.rs";
 const CP_WRITES: &[Citation] = &[(
@@ -137,6 +139,16 @@ const SERVED_BY: &[(&str, Method, &[Citation])] = &[
         &[(
             DECISIONS_RESOLVE,
             "resolve_answers_one_status_per_state_and_writes_nothing",
+        )],
+    ),
+    // The table's fixture never starts the decision set, so its admin answer
+    // is 503; this test starts it and pins the served 200 with every file.
+    (
+        "/ui/api/decisions/{id}/candidates",
+        Method::GET,
+        &[(
+            DECISIONS_MIGRATE,
+            "the_candidates_list_every_eligible_file_with_its_content_and_select_none",
         )],
     ),
     // The table's fixture attaches no discovery cache, so its admin answer

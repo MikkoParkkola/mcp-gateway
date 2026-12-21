@@ -239,6 +239,15 @@ pub(super) static ROWS: &[Row] = &[
         &[],
         false,
     ),
+    // The candidates carry file content: only a caller who may approve a
+    // capability, with the same admission as any control-plane write.
+    row(
+        routes::UI_DECISIONS_CANDIDATES,
+        Get,
+        ControlPlane(CpCheck::Action(ControlPlaneAction::ApproveServer)),
+        &[],
+        false,
+    ),
     row(
         routes::UI_POLICIES,
         Get,
