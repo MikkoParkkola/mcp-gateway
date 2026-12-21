@@ -4,8 +4,6 @@
 //! is listed once: the loader's own verdict makes the item, with or without a
 //! scan's record, and one file is never two items.
 
-use std::time::Duration;
-
 use super::lock::{Bench, CHANGED, NEW, NOT_LOADABLE, SHADOWS, Scan, Start, cap, of_kind};
 use super::*;
 
@@ -90,15 +88,39 @@ async fn an_edit_while_the_gateway_was_down_is_listed_once_through_the_startup_p
         1,
         "the scan recorded it"
     );
-    with(&bench, CHANGED).await;
-    // Two more ticks over the same state, then the list again.
-    tokio::time::sleep(Duration::from_secs(5)).await;
-    let (status, body) = get(&bench.state, true).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    let body = with(&bench, CHANGED).await;
     assert_eq!(
         (total(&body), of_kind(&body, CHANGED).len()),
         (1, 1),
         "{body}"
+    );
+    // The reconcile the tick runs, driven twice by hand over the same state
+    // (it stands in for the old sleep of several ticks): it must leave the one
+    // record, and the held findings the tick also publishes must add nothing.
+    for _ in 0..2 {
+        let pass = bench.backend.current_mismatches();
+        assert_eq!(pass.changes.len(), 1, "one change per pass");
+        assert!(pass.unreadable.is_empty(), "nothing unreadable");
+        assert!(
+            bench.backend.held_lock_files().is_empty(),
+            "no held finding beside the change"
+        );
+    }
+    // A sentinel of another kind: a new unlisted file n.yaml, found by a
+    // reload now, is listed as an unapproved item by a tick that ran after the
+    // passes above, so the list that holds it is fresh. It shows the one
+    // change for a.yaml and the one sentinel item, nothing more.
+    std::fs::write(bench.file("n.yaml"), cap("newcomer", "not in the lock")).expect("new file");
+    bench.backend.reload().await.expect("reloads");
+    let fresh = with(&bench, NEW).await;
+    assert_eq!(
+        (
+            total(&fresh),
+            of_kind(&fresh, CHANGED).len(),
+            of_kind(&fresh, NEW).len()
+        ),
+        (2, 1, 1),
+        "{fresh}"
     );
 }
 
@@ -171,12 +193,43 @@ async fn a_restored_file_is_not_brought_back_by_the_older_load_finding() {
     let bench = Bench::start_edited(&[], &[], startup).await;
     with(&bench, CHANGED).await;
     std::fs::write(bench.file("a.yaml"), cap("approved", "the approved one")).expect("restore");
-    without(&bench, CHANGED).await;
-    // Several more ticks over the same state.
-    tokio::time::sleep(Duration::from_secs(6)).await;
-    let (status, body) = get(&bench.state, true).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    let body = without(&bench, CHANGED).await;
     assert_eq!(total(&body), 0, "{body}");
+    // The reconcile the tick runs, driven twice more by hand over the same
+    // state (it stands in for the old sleep of several ticks): a later pass
+    // must find nothing to list, and the held findings the tick also
+    // publishes must hold nothing of the older edit.
+    for _ in 0..2 {
+        let pass = bench.backend.current_mismatches();
+        assert!(
+            pass.changes.is_empty() && pass.unreadable.is_empty(),
+            "a later pass finds nothing"
+        );
+        assert!(
+            bench.backend.held_lock_files().is_empty(),
+            "no held finding of the older edit"
+        );
+    }
+    assert!(
+        bench.backend.rug_pull_records().is_empty(),
+        "the record of the restored file is gone"
+    );
+    // A sentinel of another kind: a new unlisted file n.yaml, found by a
+    // reload now, is listed as an unapproved item by a tick that ran after the
+    // passes above, so the list that holds it is fresh. It holds that one item
+    // and nothing of a.yaml.
+    std::fs::write(bench.file("n.yaml"), cap("newcomer", "not in the lock")).expect("new file");
+    bench.backend.reload().await.expect("reloads");
+    let fresh = with(&bench, NEW).await;
+    assert_eq!(
+        (
+            total(&fresh),
+            of_kind(&fresh, CHANGED).len(),
+            of_kind(&fresh, NEW).len()
+        ),
+        (1, 0, 1),
+        "{fresh}"
+    );
 }
 
 /// A lock rewritten on disk, then applied by a reload (what the file watcher
