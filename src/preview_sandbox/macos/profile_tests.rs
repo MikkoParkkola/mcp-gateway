@@ -43,11 +43,13 @@ fn r_a1_quote_escapes_or_refuses() {
 /// Kills "a non-normal spelling reaches the profile": Seatbelt compares the
 /// text, so `/a/../b` or `/a//b` would name a path the rule does not mean.
 /// Every `.`, `..` or empty component is refused wherever it sits, while a
-/// name that merely holds dots is an ordinary name.
+/// name that merely holds dots is an ordinary name. The trailing `..` case
+/// is `/a/b/..`, not `/a/..`: the shipped-reads pin resolves this file's
+/// literals against the crate root, and on Windows `a/..` names the root.
 #[test]
 fn r_a1_quote_refuses_a_path_that_is_not_normal() {
     for bad in [
-        "/a/./b", "/a/../b", "/a/.", "/a/..", "/./a", "/../a", "/a//b", "/a/", "//home", "//",
+        "/a/./b", "/a/../b", "/a/.", "/a/b/..", "/./a", "/../a", "/a//b", "/a/", "//home", "//",
     ] {
         assert_eq!(quote(Path::new(bad), "home"), refused("home"), "{bad}");
     }
