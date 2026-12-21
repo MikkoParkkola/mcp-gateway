@@ -366,12 +366,12 @@ pub(crate) fn group_members(pgid: u32) -> Option<Vec<u32>> {
 pub(crate) fn footprint(pid: u32) -> Option<u64> {
     let pid = i32::try_from(pid).ok()?;
     let mut record = std::mem::MaybeUninit::<libc::rusage_info_v0>::zeroed();
-    // SAFETY: contract 1 and 8: `record` is a live, writable, properly
-    // aligned `rusage_info_v0`, the record flavor `RUSAGE_INFO_V0` names, so
-    // the kernel writes at most its size; libc types the buffer as a pointer
-    // to `rusage_info_t`, so the record's address is cast to that type.
-    let returned =
-        unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V0, record.as_mut_ptr().cast()) };
+    let buffer = record.as_mut_ptr().cast();
+    // SAFETY: contract 1 and 8: `buffer` is `record`'s address, a live,
+    // writable, properly aligned `rusage_info_v0`, the record flavor
+    // `RUSAGE_INFO_V0` names, so the kernel writes at most its size; libc
+    // types the buffer as a pointer to `rusage_info_t`, hence the cast.
+    let returned = unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V0, buffer) };
     if returned != 0 {
         return None;
     }

@@ -56,7 +56,9 @@ Every `unsafe` block carries a `// SAFETY:` comment naming which of these it rel
    after an identity re-read, and only after the sweep has stopped it.
 5. **Privacy.** `pbi_comm` and `pbi_name` are never read; no command line leaves the
    module.
-6. **Errors.** A negative or zero return is a refusal, never a partial result.
+6. **Errors.** For `proc_listallpids` and `proc_pidinfo`, a negative or zero return is
+   a refusal, never a partial result. `proc_pid_rusage` returns 0 on success; its rule
+   is 8.
 7. **No global state.**
 8. **The usage record (amendment).** `proc_pid_rusage` writes into a stack
    `rusage_info_v0` that outlives the call, of the flavor the call is given; libc types

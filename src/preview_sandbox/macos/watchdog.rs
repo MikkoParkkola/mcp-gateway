@@ -13,7 +13,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// ADR-027's bound on a preview's memory: 4 GiB.
 pub(crate) const BOUND: u64 = 4 << 30;
@@ -49,8 +49,9 @@ pub(crate) trait Group: Send {
     /// The group id still names the process the group was started with (its
     /// leader's pid was not reused).
     fn same_leader(&mut self) -> bool;
-    /// Kill every process in the group.
-    fn kill(&mut self);
+    /// Kill every process in the group; whether that took: the signal was
+    /// delivered, or no live member was left to receive it.
+    fn kill(&mut self) -> bool;
 }
 
 /// The watchdog of one preview.
@@ -63,6 +64,13 @@ pub(crate) struct Watchdog {
 impl Watchdog {
     /// Start measuring `group` every `every` against `bound`, on a thread of
     /// its own (no runtime needed).
+    ///
+    /// The caller keeps the group's leader as its own child and does not reap
+    /// it until [`Self::finish`] has returned. An unreaped leader keeps its
+    /// pid, and so the group id, from being handed to another process, which
+    /// is what makes the group kill safe: without it, a group whose members
+    /// had all ended could have its id reused by an unrelated group between
+    /// a pass and its kill.
     pub(crate) fn start(
         group: impl Group + 'static,
         bound: u64,
@@ -114,8 +122,10 @@ impl Drop for Watchdog {
     }
 }
 
-/// The measuring loop; returns when the group is empty, its leader's pid was
-/// reused, the watchdog is stopped, or it has killed the group.
+/// The measuring loop; returns when its leader's pid was reused, the watchdog
+/// is stopped, or it has killed the group. An empty group is watched on: it
+/// counts as nothing, and the caller ends the watchdog. Passes start on a
+/// fixed 100 ms beat, so a slow pass does not stretch the interval.
 fn watch(
     group: &mut dyn Group,
     bound: u64,
@@ -124,42 +134,44 @@ fn watch(
     outcome: &OnceLock<Stop>,
 ) {
     let mut failed_listings = 0;
+    // The outcome is set only once the kill took, so whoever reads it knows
+    // the group was stopped; a kill that did not take is tried again on the
+    // next pass.
     let end = |group: &mut dyn Group, why: Stop| {
-        let _ = outcome.set(why);
-        group.kill();
+        let took = group.kill();
+        if took {
+            let _ = outcome.set(why);
+        }
+        took
     };
+    let mut next = Instant::now();
     while !stop.load(Ordering::SeqCst) {
         if !group.same_leader() {
             return;
         }
-        match measure(group) {
-            Measured::Empty => return,
+        let why = match measure(group) {
             Measured::ListingFailed => {
                 failed_listings += 1;
-                if failed_listings >= LISTING_FAILURES {
-                    end(group, Stop::Unmeasurable);
-                    return;
-                }
+                (failed_listings >= LISTING_FAILURES).then_some(Stop::Unmeasurable)
             }
-            Measured::Unreadable => {
-                end(group, Stop::Unmeasurable);
-                return;
-            }
+            Measured::Unreadable => Some(Stop::Unmeasurable),
             Measured::Sum(seen) => {
                 failed_listings = 0;
-                if seen > bound {
-                    end(group, Stop::OverBound { seen });
-                    return;
-                }
+                (seen > bound).then_some(Stop::OverBound { seen })
             }
+        };
+        if let Some(why) = why
+            && end(group, why)
+        {
+            return;
         }
-        std::thread::park_timeout(every);
+        next = (next + every).max(Instant::now());
+        std::thread::park_timeout(next.saturating_duration_since(Instant::now()));
     }
 }
 
 /// One pass over the group.
 enum Measured {
-    Empty,
     ListingFailed,
     Unreadable,
     Sum(u64),
@@ -167,24 +179,21 @@ enum Measured {
 
 /// List the group and sum its members' footprints. A member whose read fails
 /// is looked for again: gone, it is skipped (it ended between the listing
-/// and the read); still there, or not knowable, the pass is unreadable.
+/// and the read); still there, the pass is unreadable; and a listing that
+/// fails then counts as a failed listing, not as a live member.
 fn measure(group: &mut dyn Group) -> Measured {
     let Some(members) = group.members() else {
         return Measured::ListingFailed;
     };
-    if members.is_empty() {
-        return Measured::Empty;
-    }
     let mut sum = 0u64;
     for pid in members {
         match group.footprint(pid) {
             Some(bytes) => sum = sum.saturating_add(bytes),
-            None => {
-                let still_there = group.members().is_none_or(|now| now.contains(&pid));
-                if still_there {
-                    return Measured::Unreadable;
-                }
-            }
+            None => match group.members() {
+                None => return Measured::ListingFailed,
+                Some(now) if now.contains(&pid) => return Measured::Unreadable,
+                Some(_) => {}
+            },
         }
     }
     Measured::Sum(sum)
@@ -219,17 +228,27 @@ impl Group for ProcessGroup {
         crate::transport::footprint(pid)
     }
 
-    /// A leader that has ended reads as `None`, and is no reuse: a pid is not
-    /// handed out again while a process group with that id still has
-    /// members, so the members left are still the preview's.
+    /// A leader that has ended reads as `None`, and is no reuse: under
+    /// [`Watchdog::start`]'s contract the caller has not reaped it, so its
+    /// pid, and with it the group id, is still taken and the members left
+    /// are still the preview's. A start time that differs is a contract
+    /// break, and the group is then left alone.
     fn same_leader(&mut self) -> bool {
         crate::transport::leader_start(self.pgid).is_none_or(|start| start == self.leader_start)
     }
 
-    fn kill(&mut self) {
+    /// Took when the signal was delivered, or when nothing live is left:
+    /// macOS answers a group of zombies with EPERM, so that answer is
+    /// checked against the listing rather than believed.
+    fn kill(&mut self) -> bool {
+        use rustix::io::Errno;
         use rustix::process::{Pid, Signal, kill_process_group};
-        if let Some(group) = i32::try_from(self.pgid).ok().and_then(Pid::from_raw) {
-            let _ = kill_process_group(group, Signal::KILL);
+        let Some(group) = i32::try_from(self.pgid).ok().and_then(Pid::from_raw) else {
+            return false;
+        };
+        match kill_process_group(group, Signal::KILL) {
+            Ok(()) | Err(Errno::SRCH) => true,
+            Err(_) => crate::transport::group_members(self.pgid).is_some_and(|m| m.is_empty()),
         }
     }
 }

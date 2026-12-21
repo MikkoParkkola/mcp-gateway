@@ -103,12 +103,6 @@ pub struct Isolation {
     pub writable: Vec<String>,
     pub network: Network,
     pub cleanup: &'static str,
-    /// Paths the preview may list but not read inside (macOS: the
-    /// directories above an allowed path); empty on Linux.
-    pub(crate) listed_only: Vec<String>,
-    /// Paths the preview may only look up the metadata of (macOS); empty on
-    /// Linux.
-    pub(crate) stat_only: Vec<String>,
     /// How the 4 GiB memory bound is held on this system, in fixed words.
     pub(crate) memory: &'static str,
 }
@@ -144,8 +138,6 @@ impl Isolation {
                 .into(),
             network: Network { fetch, run: "none" },
             cleanup: "process namespace killed",
-            listed_only: Vec::new(),
-            stat_only: Vec::new(),
             memory: LINUX_MEMORY,
         }
     }
