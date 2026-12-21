@@ -109,6 +109,9 @@ mod schema_shape_load_tests;
 mod schema_validator;
 #[cfg(feature = "webui")]
 pub(crate) mod snapshot;
+#[cfg(tp1)]
+#[cfg(test)]
+mod stage_install_tests;
 // The tenant guard it drives is part of the `firewall` feature.
 #[cfg(tp1)]
 #[cfg(all(test, feature = "firewall"))]
@@ -130,6 +133,9 @@ mod verify_misc_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod verify_new_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod verify_no_lock_tests;
 mod watcher;
 
 pub(crate) use attribution::apply_attribution;

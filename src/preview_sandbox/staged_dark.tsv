@@ -8,3 +8,5 @@ src/preview_sandbox/mod.rs	the web UI's preview route calls availability and sta
 src/preview_sandbox/macos/mod.rs	the macOS flip, which wires start_preview and availability to the macOS module
 src/preview_sandbox/install.rs	the macOS sandbox's fetch phase; per-target conditions: see the expect in the file
 src/preview_sandbox/proxy.rs	a fetch client that sends the proxy header, and the macOS sandbox's fetch phase; conditions: see the expects in the file
+src/preview_sandbox/launch.rs	the macOS flip; conditions: see the expect in the file
+src/preview_sandbox/control_client.rs	the macOS flip; conditions: see the expect in the file

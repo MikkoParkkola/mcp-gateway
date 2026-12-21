@@ -38,6 +38,13 @@ Not served in 4.0.0: `events/stream` answers -32601 and `events/list`
 offers `webhook` and `poll` only. Use `events/poll`, or a webhook
 subscription.
 
+Known limit, kept here for the release that serves the stream: a change to
+an event type's input or payload schema ends that type's open streams with
+an `Unsupported` error (-32026, `data.reason` `schema_changed`,
+`data.feature` naming the schema), even a purely additive change, which
+SEP-3415 says should leave a stream open. The first release that serves
+`events/stream` states this limit in its upgrade notes.
+
 The sources below are opt-in; each is off until its `events.sources.*` switch is on.
 
 ## Scheduled wake-ups: `schedule.tick`

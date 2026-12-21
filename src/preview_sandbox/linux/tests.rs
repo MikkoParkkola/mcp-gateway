@@ -635,6 +635,8 @@ fn r33_a_reported_step_maps_to_apparmor_only_when_a_mount_was_denied_there() {
         (SetupStep::Loopback, "loopback"),
         (SetupStep::Limits, "limits"),
         (SetupStep::TargetMissing, "target_missing"),
+        (SetupStep::Profile, "profile"),
+        (SetupStep::Interpreter, "interpreter"),
     ];
     assert_eq!(words.len(), SetupStep::ALL.len());
     for (step, word) in words {

@@ -31,6 +31,9 @@ pub(super) struct Probe {
     pub forbid: AtomicBool,
     pub input_schema: Mutex<Value>,
     pub payload_schema: Mutex<Value>,
+    /// Run once, by the next `matches` question: a step a row wants taken
+    /// part-way through a page read, after the page's clock was read.
+    pub on_match: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 #[async_trait::async_trait]
@@ -64,6 +67,10 @@ impl EventSource for Probe {
         event: &SourceEvent,
         _now: chrono::DateTime<Utc>,
     ) -> bool {
+        let step = self.on_match.lock().take();
+        if let Some(step) = step {
+            step();
+        }
         arguments
             .get("only")
             .and_then(Value::as_str)
@@ -78,6 +85,8 @@ pub(super) struct Gate {
     pub dead: AtomicBool,
     /// The view check never answers: a backend that hangs.
     pub hang: AtomicBool,
+    /// How many times the full check asked for the live view (only it does).
+    pub visits: std::sync::atomic::AtomicUsize,
     pub hidden_backends: Mutex<HashSet<String>>,
     pub blocked: Mutex<HashSet<String>>,
     /// How long the judge takes to withhold a blocked frame (virtual time).
@@ -92,6 +101,7 @@ pub(super) struct Gate {
 #[async_trait::async_trait]
 impl StreamGate for Gate {
     async fn visible(&self) -> Option<HashSet<String>> {
+        self.visits.fetch_add(1, Ordering::SeqCst);
         if self.hang.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }
@@ -177,6 +187,7 @@ pub(super) fn fixture_with(events: &crate::config::EventsConfig, services: Servi
         forbid: AtomicBool::new(false),
         input_schema: Mutex::new(probe_input_schema()),
         payload_schema: Mutex::new(json!({"type": "object"})),
+        on_match: Mutex::new(None),
     });
     hub.register_source(Arc::clone(&probe) as Arc<dyn EventSource>);
     assert!(hub.runtime.services.set(Arc::new(services)).is_ok());
@@ -394,6 +405,7 @@ pub(crate) fn probe_hub(dir: &std::path::Path) -> Arc<EventsHub> {
         forbid: AtomicBool::new(false),
         input_schema: Mutex::new(probe_input_schema()),
         payload_schema: Mutex::new(json!({"type": "object"})),
+        on_match: Mutex::new(None),
     });
     hub.register_source(probe as Arc<dyn EventSource>);
     let services = services(crate::config::Config::default());

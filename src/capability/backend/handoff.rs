@@ -30,13 +30,12 @@ enum State {
     Attached(Arc<LiveConfig>),
 }
 
-/// The startup scan has not ended, is waiting for attach, has ended, or failed.
+/// The startup scan has not ended, is waiting for attach, or has ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scan {
     NotEnded,
     Parked,
     Ended,
-    Failed,
 }
 
 struct Inner {
@@ -232,21 +231,6 @@ impl Handoff {
         completes && self.complete_scan()
     }
 
-    /// The scan failed or was cancelled, as far as this mutex is concerned.
-    ///
-    /// A scan that already published is left as it is: an ended scan is
-    /// complete, and a parked one stays not ready until attach delivers its
-    /// part (R3-C). Only a scan that had not published becomes `Failed`;
-    /// `true` then, and the caller marks it failed and completes it.
-    fn end_failed(&self) -> bool {
-        let mut inner = self.inner.lock();
-        if inner.scan == Scan::NotEnded {
-            inner.scan = Scan::Failed;
-            return true;
-        }
-        false
-    }
-
     /// `true` when this call is the transition to complete.
     fn complete_scan(&self) -> bool {
         let fresh = super::initial_scan::note_scan_complete(&self.scan_bits);
@@ -314,20 +298,6 @@ impl super::CapabilityBackend {
     pub(crate) fn initial_scan_published(&self) -> bool {
         self.handoff.published()
     }
-    /// The startup scan's end when it did not complete itself: a panic, a
-    /// drop, or a return after parking. The scan's drop guard calls this.
-    ///
-    /// A scan that published is left alone: ended is complete, and parked
-    /// waits for attach. A scan that never published, on a backend not
-    /// already complete, is marked failed and then finished, after the
-    /// handoff mutex is released.
-    pub(crate) fn end_failed(&self, registry: &crate::backend::BackendRegistry) {
-        if self.handoff.end_failed() && !self.initial_scan_complete() {
-            self.mark_initial_scan_failed();
-            self.finish_initial_scan(registry);
-        }
-    }
-
     /// Leave `registry` for the startup scan's announcement. Called before
     /// the scan publishes, so an attach that completes the parked scan finds
     /// it under the same mutex.

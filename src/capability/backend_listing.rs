@@ -173,23 +173,14 @@ impl CapabilityBackend {
     /// what clients are told next, so it is the baseline, and the watch plans
     /// again for the new entries' expiries. The change itself is announced by
     /// its path: the watcher after a reload (a quarantine unload is followed by
-    /// one), [`Self::finish_initial_scan`] for the startup scan.
+    /// one), the scan's own publish for the startup scan.
     pub(super) fn catalogue_changed(&self) {
         *self.listing.lock() = Some(self.listed_names());
         self.listing_wake.notify_one();
     }
 
-    /// The startup scan loaded every directory. A client served while it ran
-    /// may have listed part of it, even a tool a later directory hid again, and
-    /// no reload announces its loads: mark the scan complete (readiness,
-    /// MIK-7268), then announce once.
-    pub(crate) fn finish_initial_scan(&self, registry: &BackendRegistry) {
-        self.mark_initial_scan_complete();
-        self.announce_scanned(registry);
-    }
-
     /// Announce the startup scan's catalogue, once the scan is complete: by
-    /// [`Self::finish_initial_scan`], by the scan's own publish, or by the
+    /// the scan's own publish, or by the
     /// attach that delivers a parked scan's part.
     pub(crate) fn announce_scanned(&self, registry: &BackendRegistry) {
         #[allow(

@@ -17,8 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use serde_json::Value;
-use tokio::io::{AsyncWriteExt as _, BufReader};
-use tokio::process::{ChildStdin, ChildStdout};
+use tokio::io::{AsyncWrite, AsyncWriteExt as _, BufReader};
+use tokio::process::ChildStdout;
 
 use super::Transport;
 use super::stdio::read_frame;
@@ -59,9 +59,13 @@ impl std::fmt::Display for PipeFailure {
     }
 }
 
+/// Where the pipe writes the server's requests: the child's stdin, or on
+/// macOS the gateway's end of the socket pair that is the child's stdin.
+type Input = Box<dyn AsyncWrite + Send + Unpin>;
+
 /// The two pipes and what a request needs between calls, under one lock.
 struct Wire {
-    stdin: Option<ChildStdin>,
+    stdin: Option<Input>,
     stdout: BufReader<ChildStdout>,
     next_id: i64,
     left: usize,
@@ -83,11 +87,16 @@ pub(crate) struct PreviewPipe {
 }
 
 impl PreviewPipe {
-    /// A pipe over a child's two standard streams.
-    pub(crate) fn new(stdin: ChildStdin, stdout: ChildStdout) -> Self {
+    /// A pipe over a child's stdout and the writer for its stdin: the
+    /// child's own stdin, or the gateway's end of the socket pair that is the
+    /// child's stdin (the macOS sandbox).
+    pub(crate) fn new<W: AsyncWrite + Send + Unpin + 'static>(
+        stdin: W,
+        stdout: ChildStdout,
+    ) -> Self {
         Self {
             wire: tokio::sync::Mutex::new(Wire {
-                stdin: Some(stdin),
+                stdin: Some(Box::new(stdin)),
                 stdout: BufReader::new(stdout),
                 next_id: 1,
                 left: TOTAL_CAP,
