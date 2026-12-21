@@ -37,15 +37,52 @@ impl CapabilityBackend {
     /// Each file's verdict and admission from the last load of its root, in
     /// load order, whether or not any scan made a record of it. Empty while
     /// no lock is in force.
-    #[cfg(any(test, feature = "webui"))]
+    #[cfg(test)]
     pub(crate) fn lock_findings(&self) -> Vec<super::super::verify::Finding> {
         self.findings.lock().clone()
+    }
+
+    /// The loader's Mismatch findings that still hold the file's bytes: the
+    /// few files that differed from the lock at load. Cloned alone, so the
+    /// whole finding list, and every other file's, is never copied for them.
+    #[cfg(feature = "webui")]
+    pub(crate) fn mismatch_findings(&self) -> Vec<super::super::verify::Finding> {
+        self.findings
+            .lock()
+            .iter()
+            .filter(|found| found.content.is_some())
+            .cloned()
+            .collect()
+    }
+
+    /// A load-time Mismatch finding whose file a scan has since judged
+    /// approved or gone is out of date: its bytes are dropped, so the older
+    /// load never brings a resolved change back. The next load replaces the
+    /// finding anyway.
+    #[cfg(feature = "webui")]
+    pub(crate) fn forget_loaded_change(&self, path: &str) {
+        for found in self.findings.lock().iter_mut() {
+            if found.path == path {
+                found.content = None;
+            }
+        }
+    }
+
+    /// Whether `path` is confirmed gone (NotFound, nothing else).
+    #[cfg(feature = "webui")]
+    pub(crate) fn path_is_gone(path: &str) -> bool {
+        matches!(
+            std::fs::symlink_metadata(path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        )
     }
 
     /// Each file the lock holds back or has not approved, from the last loads:
     /// unlisted files, and files refused after approval. A mismatch is a
     /// change, listed from its rug-pull record or, with none, from the
-    /// reconcile of the loader's own finding, so it is left out here.
+    /// loader's own finding of it, so it is left out here. A file confirmed
+    /// gone is left out too; its finding stays, so a file put back lists
+    /// again with no reload.
     #[cfg(feature = "webui")]
     pub(crate) fn held_lock_files(&self) -> Vec<crate::decisions::CapabilityFinding> {
         use super::super::verify::{Admission, Verdict};
@@ -54,8 +91,9 @@ impl CapabilityBackend {
             .lock_in_force()
             .map(|lock| lock.digest().to_owned())
             .unwrap_or_default();
-        let loaded = self.lock_findings();
-        let mut held: Vec<CapabilityFinding> = loaded
+        let mut held: Vec<CapabilityFinding> = self
+            .findings
+            .lock()
             .iter()
             .filter_map(|found| {
                 let kind = match (found.verdict, &found.admission) {
@@ -68,16 +106,6 @@ impl CapabilityBackend {
                         FindingKind::NotLoadable
                     }
                 };
-                // A held file that is gone has nothing to list. The finding
-                // stays (a reload drops it, a file put back lists again on
-                // the next call), so no state is lost to a race.
-                let gone = matches!(
-                    std::fs::symlink_metadata(&found.path),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
-                );
-                if gone {
-                    return None;
-                }
                 Some(CapabilityFinding {
                     file: found.path.clone(),
                     root: found.root.clone(),
@@ -89,6 +117,7 @@ impl CapabilityBackend {
                 })
             })
             .collect();
+        held.retain(|found| !Self::path_is_gone(&found.file));
         held.extend(self.lock_state_finding());
         held
     }

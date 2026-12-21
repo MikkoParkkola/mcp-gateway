@@ -178,6 +178,25 @@ impl CapabilityBackend {
             mismatches.changes.push((record, content, actual));
         }
         if let Some(lock) = lock.as_deref() {
+            // A recorded file this pass found approved or gone is resolved:
+            // the load's older finding of it must not bring it back.
+            let judged: std::collections::HashSet<&str> = mismatches
+                .changes
+                .iter()
+                .map(|(record, _, _)| record.file.as_str())
+                .chain(
+                    mismatches
+                        .unreadable
+                        .iter()
+                        .map(|(record, _)| record.file.as_str()),
+                )
+                .collect();
+            for file in recorded
+                .iter()
+                .filter(|file| !judged.contains(file.as_str()))
+            {
+                self.forget_loaded_change(file);
+            }
             self.loaded_changes(lock, &recorded, &mut mismatches);
         }
         mismatches
@@ -196,24 +215,27 @@ impl CapabilityBackend {
         recorded: &std::collections::HashSet<String>,
         out: &mut Mismatches,
     ) {
-        for found in self.lock_findings() {
+        for found in self.mismatch_findings() {
             let Some(content) = found.content else {
                 continue;
             };
-            let gone = matches!(
-                std::fs::symlink_metadata(&found.path),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound
-            );
-            if found.verdict != Verdict::Mismatch || recorded.contains(&found.path) || gone {
+            let expected = lock
+                .get(&found.root, &found.relative)
+                .map(|entry| entry.sha256.clone())
+                .unwrap_or_default();
+            // Not a change when a scan has it, the lock was updated to these
+            // very bytes since the load, or the file is gone.
+            if found.verdict != Verdict::Mismatch
+                || recorded.contains(&found.path)
+                || expected == found.digest
+                || Self::path_is_gone(&found.path)
+            {
                 continue;
             }
             let record = RugPullRecord {
                 capability: found.name,
                 loaded_as: self.loaded_from.read().get(&found.path).cloned(),
-                expected: lock
-                    .get(&found.root, &found.relative)
-                    .map(|entry| entry.sha256.clone())
-                    .unwrap_or_default(),
+                expected,
                 actual: found.digest.clone(),
                 file: found.path,
                 reason: RugPullReason::Mismatch,
