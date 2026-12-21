@@ -6,8 +6,9 @@
 use std::collections::BTreeMap;
 
 use super::{
-    CapabilityBackend, CapabilityDefinition, CapabilityLoader, DirectoryLoad, HashMap, Result,
-    debug, definition_changed, info, part_from, validate_capability_account_binding, warn,
+    CapabilityBackend, CapabilityDefinition, CapabilityLoader, CapabilityPart, DirectoryLoad,
+    HashMap, PartDigest, Result, debug, definition_changed, info, part_from,
+    validate_capability_account_binding, warn,
 };
 
 impl CapabilityBackend {
@@ -227,64 +228,22 @@ impl CapabilityBackend {
         // Settled here, kept only if the install commits.
         Self::settle_findings(&mut findings, &served);
 
-        // Atomic swap: rebuild index and tool cache in one write lock, then
-        // bump the shared policy epoch while that lock is still held.
-        // The seq and the snapshot are taken here, after install, and the
-        // publish below runs only once this guard has dropped.
-        // Taken before the catalogue lock (lock order in `commit_lock`) and
-        // kept through the commit, so no in-flight refresh writes an older
-        // observation after it.
-        let refresh_guard = self.hold_lock_refresh().await;
-        let installed = 'install: {
-            let mut caps = self.capabilities.write();
-            // A row holds the reload here, with the catalogue write lock held
-            // and the lock state not yet taken.
-            #[cfg(test)]
-            super::super::op_gate::reach(super::super::op_gate::Step::Commit);
-            // The last look at the lock, under the catalogue lock, and the
-            // commit of its state in one step: a lock changed after the build
-            // discards it, and then neither the lock state nor the findings
-            // are written. With no config path there is no lock to look at.
-            let lock_log = match lock_snapshot {
-                Some(snapshot) => match self.commit_lock(snapshot, &refresh_guard) {
-                    Ok(logged) => logged,
-                    Err(_) => break 'install None,
-                },
-                None => None,
-            };
-            self.store_findings(None, findings.clone());
-            let revoked = self.revoke_changed(&caps, &admitted);
-            // A row holds the swap here, before the catalogue is replaced,
-            // while this write lock is still held.
-            #[cfg(test)]
-            super::super::op_gate::reach(super::super::op_gate::Step::Swap);
-            caps.install(admitted);
-            caps.settle_absent(refused);
-            crate::capability::pacing::seed_from(self.pacing_owner, &caps.entries);
-            // With the entries, under the same lock: the part names this
-            // catalogue and the coverage of the operation that wrote it.
-            caps.unread = self.recording.lock().clone();
-            // With the swap, under the same lock: `catalogue_snapshot` never
-            // sees one without the other.
-            self.set_catalogue_partial(partial);
-            self.bump_catalogue_generation(&caps);
-            self.executor.bump_policy_epoch();
-            self.executor.stop_unloaded_mcp(&|name| {
-                !revoked.contains(name) && caps.index.contains_key(name)
-            });
-            // After install, still under this lock: the seq and the part name
-            // the catalogue this swap wrote, not the one it replaced.
-            let seq = self.alloc_seq();
-            let part = part_from(&caps);
-            // Under the swap lock, from this reload's own files: each name's
-            // served file is the one this swap installed, whatever registers
-            // after it; and a partial reload's unread files, still in the
-            // file map, are not this load's.
-            let shadowed = Self::shadowed_in(&caps, trusted.clone());
-            Some((seq, part, shadowed, lock_log))
-        };
-        drop(refresh_guard);
-        let Some((seq, part, shadowed, lock_log)) = installed else {
+        let Some(Installed {
+            seq,
+            part,
+            shadowed,
+            lock_log,
+        }) = self
+            .install_built(
+                lock_snapshot,
+                &findings,
+                admitted,
+                refused,
+                &trusted,
+                partial,
+            )
+            .await
+        else {
             drop(operation);
             return Err(self.discarded_error());
         };
@@ -329,6 +288,66 @@ impl CapabilityBackend {
             );
         }
         info!(backend = %self.name, count = total, directories, "Hot-reloaded capabilities");
+    }
+
+    /// Install a built catalogue, or discard it. The shared end of a reload and
+    /// of the staged startup. The refresh guard is taken first, before the
+    /// catalogue lock, and held to the end so no refresh writes an older lock
+    /// observation after the commit; the order is written at `commit_lock`.
+    /// `None` is a discard: the lock changed while the catalogue was built, and
+    /// neither the lock state, nor the findings, nor the catalogue were written.
+    async fn install_built(
+        &self,
+        lock_snapshot: Option<super::lock_part::LockSnapshot>,
+        findings: &[super::super::verify::Finding],
+        admitted: Vec<(CapabilityDefinition, Option<super::indexed::ServedSource>)>,
+        refused: std::collections::HashSet<String>,
+        trusted: &[(String, String)],
+        partial: bool,
+    ) -> Option<Installed> {
+        let refresh_guard = self.hold_lock_refresh().await;
+        let mut caps = self.capabilities.write();
+        // A row holds the reload here: catalogue write lock held, lock state
+        // not yet taken.
+        #[cfg(test)]
+        super::super::op_gate::reach(super::super::op_gate::Step::Commit);
+        // The last look at the lock and the commit of its state, one step. With
+        // no config path there is no lock to look at. The order of what follows
+        // is load-bearing: the findings are stored here and the served names
+        // are recorded by the caller after the publish, so a mark made at the
+        // findings reads the trusted name as it stood before this load.
+        let lock_log = match lock_snapshot {
+            Some(snapshot) => self.commit_lock(snapshot, &refresh_guard).ok()?,
+            None => None,
+        };
+        self.store_findings(None, findings.to_vec());
+        let revoked = self.revoke_changed(&caps, &admitted);
+        // A row holds the swap here, before the catalogue is replaced.
+        #[cfg(test)]
+        super::super::op_gate::reach(super::super::op_gate::Step::Swap);
+        caps.install(admitted);
+        caps.settle_absent(refused);
+        crate::capability::pacing::seed_from(self.pacing_owner, &caps.entries);
+        // Under the same lock: the entries, the coverage of the operation that
+        // wrote them, and the partial flag are seen together.
+        caps.unread = self.recording.lock().clone();
+        self.set_catalogue_partial(partial);
+        self.bump_catalogue_generation(&caps);
+        self.executor.bump_policy_epoch();
+        self.executor
+            .stop_unloaded_mcp(&|name| !revoked.contains(name) && caps.index.contains_key(name));
+        // The seq and the part name the catalogue this install wrote.
+        let seq = self.alloc_seq();
+        let part = part_from(&caps);
+        // From this build's own files: each name's served file is the one this
+        // install wrote, whatever registers after it.
+        let shadowed = Self::shadowed_in(&caps, trusted.to_vec());
+        Some(Installed {
+            seq,
+            part,
+            shadowed,
+            lock_log,
+        })
     }
 
     /// Calls in flight on a capability that is gone or edited are revoked, and
@@ -434,6 +453,15 @@ pub(crate) struct ShadowedName {
     name: String,
     served: String,
     shadowed: Vec<String>,
+}
+
+/// What an install wrote: the sequence and part to publish, the names the
+/// install left shadowed, and the lock observation to log once the guards drop.
+struct Installed {
+    seq: u64,
+    part: CapabilityPart<PartDigest>,
+    shadowed: Vec<ShadowedName>,
+    lock_log: Option<super::super::lock_place::Observed>,
 }
 
 /// What a reload's admission gate let through, and what it refused.
