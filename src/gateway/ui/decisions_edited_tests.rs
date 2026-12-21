@@ -340,6 +340,24 @@ async fn a_deleted_not_loadable_file_leaves_no_item_without_a_reload() {
     .await;
 }
 
+/// A held file put back after it was gone lists again on the next pass, with
+/// no reload: the clean-up never forgets what the loader found.
+#[tokio::test]
+async fn a_held_file_put_back_after_a_deletion_is_listed_again_without_a_reload() {
+    let impostor = cap("approved", "an impostor");
+    let bench = Bench::start(&[("s.yaml", impostor.clone())], &[]).await;
+    with(&bench, SHADOWS).await;
+    std::fs::remove_file(bench.file("s.yaml")).expect("delete");
+    without(&bench, SHADOWS).await;
+    std::fs::write(bench.file("s.yaml"), impostor).expect("put back");
+    let body = with(&bench, SHADOWS).await;
+    assert_eq!(
+        (total(&body), of_kind(&body, SHADOWS).len()),
+        (1, 1),
+        "{body}"
+    );
+}
+
 /// ACCEPT.7, "missing": a shadowing file that is deleted.
 #[tokio::test]
 async fn a_deleted_shadowing_file_leaves_no_item_without_a_reload() {
