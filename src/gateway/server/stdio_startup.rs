@@ -32,6 +32,67 @@ fn log_capability_dirs(logs: &[(String, std::result::Result<usize, String>)]) {
     }
 }
 
+/// One stdio startup attempt: every root read and installed in one step under
+/// one lock snapshot, the pin check, the publish. `Discarded` when the lock
+/// changed while the roots were read; a refusal of the account gate is an
+/// error and final.
+async fn stdio_scan(
+    backend: &Arc<CapabilityBackend>,
+    dirs: &[String],
+) -> Result<super::startup_owner::ScanEnd> {
+    use super::startup_owner::ScanEnd;
+    use crate::capability::StartupLoad;
+
+    // The load, the snapshot and the publish are one operation.
+    let operation = backend.lock_operation().await;
+    // Before any directory is read: this attempt's unreadable set starts empty
+    // and is the one its catalogue carries.
+    backend.begin_incremental_coverage();
+    let StartupLoad::Installed(outcomes) = backend.load_startup(dirs).await else {
+        drop(operation);
+        return Ok(ScanEnd::Discarded);
+    };
+    // Each directory's outcome, logged once the operation lock is released: a
+    // blocked log write must not hold up a reload.
+    let mut refused = Vec::new();
+    let mut dir_logs: Vec<(String, std::result::Result<usize, String>)> = Vec::new();
+    for (dir, outcome) in outcomes {
+        match outcome {
+            Ok(report) => {
+                dir_logs.push((dir, Ok(report.admitted)));
+                refused.extend(report.rejected);
+            }
+            Err(error) => dir_logs.push((dir, Err(error))),
+        }
+    }
+    if !refused.is_empty() {
+        drop(operation);
+        log_capability_dirs(&dir_logs);
+        return Err(crate::Error::Config(format!(
+            "capabilities rejected by the account admission gate: {}",
+            refused.join("; ")
+        )));
+    }
+    // A file whose pin stopped matching while the gateway was down was skipped
+    // by the load without a record: record it now, as the file watcher records
+    // one that changes while it runs.
+    backend.detect_rug_pulls().await;
+    // Under the catalogue write lock, after rug-pull removal. The publish runs
+    // after that lock drops, while the operation lock is still held.
+    let (seq, part) = backend.take_served_revision();
+    let transitioned = backend.publish_initial_scan(seq, part);
+    // A backend is born complete, so the attached publish does not count as the
+    // transition. Mark once, as this startup always has.
+    if !transitioned {
+        backend.mark_initial_scan_complete();
+    }
+    let shadowed = backend.shadowed_names();
+    drop(operation);
+    backend.warn_shadowed(&shadowed);
+    log_capability_dirs(&dir_logs);
+    Ok(ScanEnd::Published)
+}
+
 impl Gateway {
     pub(super) async fn install_stdio_startup_catalogue(
         &self,
@@ -75,60 +136,26 @@ impl Gateway {
             // Registered before the load, as on HTTP: a directory whose load
             // fails is still checked for pin mismatches below.
             cap_backend.register_directories(&self.config.capabilities.directories);
-            let mut refused = Vec::new();
-            // The load, the snapshot and the publish are one operation.
-            let operation = cap_backend.lock_operation().await;
-            // Before any directory is read: this startup's unreadable set
-            // starts empty and is the one its catalogue carries.
-            cap_backend.begin_incremental_coverage();
-            // Each directory's outcome, logged once the operation lock is
-            // released: a blocked log write must not hold up a reload.
-            let mut dir_logs: Vec<(String, std::result::Result<usize, String>)> = Vec::new();
-            for dir in &self.config.capabilities.directories {
-                match cap_backend.load_from_directory_reporting(dir).await {
-                    Ok(report) => {
-                        let admitted = report.admitted;
-                        for path in &report.unreadable {
-                            cap_backend.note_unreadable(path);
-                        }
-                        if report.partial {
-                            cap_backend.mark_directory_partial(dir);
-                        }
-                        dir_logs.push((dir.clone(), Ok(admitted)));
-                        refused.extend(report.rejected);
-                    }
-                    Err(error) => {
-                        cap_backend.note_unreadable(dir);
-                        dir_logs.push((dir.clone(), Err(error.to_string())));
-                    }
+            // The owner's loop, bounded at five attempts: stdio has no
+            // readiness endpoint, so serving waits for the first publish and
+            // startup fails with the lock named when the attempts are spent. The
+            // sender stays alive so the receiver never reads as a stop.
+            let (_not_stopped, stop) = tokio::sync::broadcast::channel::<()>(1);
+            let dirs = self.config.capabilities.directories.clone();
+            let attempt = {
+                let backend = Arc::clone(&cap_backend);
+                move || {
+                    let (backend, dirs) = (Arc::clone(&backend), dirs.clone());
+                    async move { stdio_scan(&backend, &dirs).await }
                 }
-            }
-            if !refused.is_empty() {
-                drop(operation);
-                log_capability_dirs(&dir_logs);
-                return Err(crate::Error::Config(format!(
-                    "capabilities rejected by the account admission gate: {}",
-                    refused.join("; ")
-                )));
-            }
-            // A file whose pin stopped matching while the gateway was down was
-            // skipped by the load without a record: record it now, as the
-            // file watcher records one that changes while it runs.
-            cap_backend.detect_rug_pulls().await;
-            // Under the catalogue write lock, after rug-pull removal. The
-            // publish runs after that lock drops, while the operation lock
-            // is still held.
-            let (seq, part) = cap_backend.take_served_revision();
-            let transitioned = cap_backend.publish_initial_scan(seq, part);
-            // A backend is born complete, so the attached publish does not
-            // count as the transition. Mark once, as this startup always has.
-            if !transitioned {
-                cap_backend.mark_initial_scan_complete();
-            }
-            let shadowed = cap_backend.shadowed_names();
-            drop(operation);
-            cap_backend.warn_shadowed(&shadowed);
-            log_capability_dirs(&dir_logs);
+            };
+            super::startup_owner::own_startup(
+                &cap_backend,
+                stop,
+                super::startup_owner::Bound::Attempts(5),
+                attempt,
+            )
+            .await?;
             meta_mcp.set_capabilities(cap_backend);
         }
 

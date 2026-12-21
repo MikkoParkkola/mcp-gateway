@@ -407,8 +407,8 @@ async fn a_startup_scan_that_panics_is_retried_until_it_publishes_whole() {
 /// publishes is retried whole by the owner: the retry installs again (an
 /// idempotent replace) and publishes, the scan completes once, and the
 /// catalogue lists the capability once. The panic is armed through the
-/// gateway's test seam `capability_scan_panics_after_install` before the scan
-/// is spawned and fires once.
+/// gateway's test seam `capability_scan_panics`, which fires once the staged
+/// load has installed its roots, before the scan is spawned and fires once.
 /// Mutants: the owner treating the installed catalogue as published (the scan
 /// never completes); the install held across the retry so the capability is
 /// listed twice.
@@ -430,7 +430,7 @@ async fn a_scan_that_panics_after_installing_is_retried_and_publishes_once() {
     let started = Box::pin(http_startup(&[root.path()], |gateway| {
         gateway
             .test_seams
-            .capability_scan_panics_after_install
+            .capability_scan_panics
             .store(true, std::sync::atomic::Ordering::Release);
     }))
     .await;

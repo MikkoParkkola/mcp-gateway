@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use super::{
     CapabilityBackend, CapabilityDefinition, CapabilityLoader, CapabilityPart, DirectoryLoad,
-    HashMap, PartDigest, Result, debug, definition_changed, info, part_from,
+    HashMap, PartDigest, Result, StartupLoad, debug, definition_changed, info, part_from,
     validate_capability_account_binding, warn,
 };
 
@@ -29,15 +29,6 @@ impl CapabilityBackend {
                 dirs.push(path.clone());
             }
         }
-    }
-
-    /// Record that the startup load of `dir` stopped at a bound
-    /// (`DirectoryLoad::partial`): the directory is noted unreadable and the
-    /// catalogue is marked partial, as a reload of the same directory does.
-    /// The loader has already logged the bound it stopped at.
-    pub(crate) fn mark_directory_partial(&self, dir: &str) {
-        self.note_unreadable(dir);
-        self.set_catalogue_partial(true);
     }
 
     /// Load capabilities from a directory
@@ -225,7 +216,9 @@ impl CapabilityBackend {
         } = self.admit_reloaded(loaded_files, &mut total);
         let served: std::collections::HashSet<&str> =
             trusted.iter().map(|(path, _)| path.as_str()).collect();
-        // Settled here, kept only if the install commits.
+        // Settled here, kept only if the install commits. Load-bearing order:
+        // before `note_admitted` below, so a mark made at the findings reads
+        // the trusted name as it stood before this load.
         Self::settle_findings(&mut findings, &served);
 
         let Some(Installed {
@@ -263,6 +256,147 @@ impl CapabilityBackend {
         self.warn_shadowed(&shadowed);
         self.log_reload_outcome(dirs.len(), &failed_dirs, &refused_logs, total);
         Ok(total)
+    }
+
+    /// The startup scan's roots, read under one lock snapshot and installed in
+    /// one step, with the per-root report the incremental startup gave: a root
+    /// that cannot be read is an error text in its slot and the others still
+    /// install; a lock that changed while the roots were read discards all of
+    /// it. The caller holds the operation lock, has begun the scan's coverage,
+    /// and publishes afterwards. Nothing is installed or written on a discard.
+    pub(crate) async fn load_startup(&self, dirs: &[String]) -> StartupLoad {
+        let lock_snapshot = self.snapshot_lock(dirs).await;
+        let lock = match &lock_snapshot {
+            Some(snapshot) => snapshot.in_force(),
+            None => self.lock_in_force(),
+        };
+        {
+            // The roots are registered for later reloads, as a load does.
+            let mut known = self.directories.write();
+            for dir in dirs {
+                if !known.contains(dir) {
+                    known.push(dir.clone());
+                }
+            }
+        }
+        let mut staged = Staged::default();
+        let mut outcomes = Vec::with_capacity(dirs.len());
+        for dir in dirs {
+            let outcome = match CapabilityLoader::load_directory_judged(dir, lock.as_deref()).await
+            {
+                Ok(loaded) => Ok(self
+                    .stage_root(dir, loaded, lock.as_deref(), &mut staged)
+                    .await),
+                Err(error) => {
+                    self.note_unreadable(dir);
+                    staged.partial = true;
+                    Err(error.to_string())
+                }
+            };
+            outcomes.push((dir.clone(), outcome));
+        }
+        // A later root can put a paced host on an earlier root's file: the end
+        // state must not depend on the order of the roots. No root's count is
+        // adjusted, as in the incremental startup.
+        let intervals = crate::capability::pacing::declared_intervals(
+            staged.admitted.iter().map(|(cap, _)| cap),
+        );
+        staged.admitted.retain(|(cap, _)| {
+            crate::capability::pacing::unpaced_protocol_refusal(cap, &intervals).is_none()
+        });
+        let served: std::collections::HashSet<&str> = staged
+            .trusted
+            .iter()
+            .map(|(path, _)| path.as_str())
+            .collect();
+        Self::settle_findings(&mut staged.findings, &served);
+        let installed = self
+            .install_built(
+                lock_snapshot,
+                &staged.findings,
+                staged.admitted,
+                staged.refused,
+                &staged.trusted,
+                staged.partial,
+            )
+            .await;
+        let Some(installed) = installed else {
+            warn!(backend = %self.name, "Capability startup discarded: the capability lock changed while it was read");
+            return StartupLoad::Discarded;
+        };
+        self.note_admitted(staged.trusted, false);
+        if let Some(observed) = &installed.lock_log {
+            self.log_committed_lock(observed);
+        }
+        self.log_summary(&staged.findings);
+        self.warn_shadowed(&installed.shadowed);
+        StartupLoad::Installed(outcomes)
+    }
+
+    /// One root's files through the same gates the incremental load applies,
+    /// into `staged`; the root's report.
+    async fn stage_root(
+        &self,
+        dir: &str,
+        mut loaded: crate::capability::loader::DirectoryFiles,
+        lock: Option<&crate::capability::lock::Lock>,
+        staged: &mut Staged,
+    ) -> DirectoryLoad {
+        let mut findings = std::mem::take(&mut loaded.findings);
+        Self::drop_alias_routes(lock, &mut findings, &mut loaded.files);
+        staged.findings.extend(findings);
+        let mut report = DirectoryLoad {
+            admitted: loaded.files.len(),
+            rejected: Vec::new(),
+            unreadable: loaded.failures.iter().map(|f| f.path.clone()).collect(),
+            partial: loaded.partial,
+        };
+        for path in &report.unreadable {
+            self.note_unreadable(path);
+        }
+        if loaded.partial {
+            self.note_unreadable(dir);
+            staged.partial = true;
+        }
+        // Judged on the whole catalogue these files join, as a load does.
+        let intervals = crate::capability::pacing::declared_intervals(
+            staged
+                .admitted
+                .iter()
+                .map(|(cap, _)| cap)
+                .chain(loaded.files.iter().map(|file| &file.definition)),
+        );
+        for file in loaded.files {
+            let capability = file.definition.name.clone();
+            if let Some(reason) =
+                crate::capability::pacing::unpaced_protocol_refusal(&file.definition, &intervals)
+            {
+                warn!(backend = %self.name, capability = %capability, error = %reason, "Failed to load capability");
+                report.admitted -= 1;
+                report.unreadable.push(file.path.clone());
+                self.note_unreadable(&file.path);
+                continue;
+            }
+            match validate_capability_account_binding(
+                &file.definition,
+                self.executor.account_strategies(),
+            ) {
+                Ok(()) => {
+                    let source = self.source_of(&file.path, &file.bytes);
+                    staged.trusted.push((file.path, capability));
+                    staged.admitted.push((file.definition, Some(source)));
+                }
+                Err(error) => {
+                    warn!(backend = %self.name, capability = %capability, error = %error, "Capability refused: its account binding does not resolve");
+                    report.admitted -= 1;
+                    self.note_refused(&capability);
+                    report.rejected.push(format!("{capability}: {error}"));
+                    staged.refused.insert(capability);
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+        report
     }
 
     /// The lines a finished reload writes once its locks are released.
@@ -453,6 +587,20 @@ pub(crate) struct ShadowedName {
     name: String,
     served: String,
     shadowed: Vec<String>,
+}
+
+/// What the startup scan has built so far across its roots, before any of it
+/// is installed.
+#[derive(Default)]
+struct Staged {
+    admitted: Vec<(CapabilityDefinition, Option<super::indexed::ServedSource>)>,
+    /// Each admitted file's path and capability name.
+    trusted: Vec<(String, String)>,
+    /// Capabilities the account gate refused.
+    refused: std::collections::HashSet<String>,
+    findings: Vec<super::super::verify::Finding>,
+    /// A root could not be read, or its walk stopped at a bound.
+    partial: bool,
 }
 
 /// What an install wrote: the sequence and part to publish, the names the

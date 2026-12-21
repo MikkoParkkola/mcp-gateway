@@ -9,9 +9,10 @@ use tracing::{debug, info, warn};
 
 use super::Gateway;
 use super::account_bindings;
+use super::startup_owner::ScanEnd;
 use super::warmstart::WarmerGuard;
 use crate::Result;
-use crate::capability::{CapabilityBackend, CapabilityExecutor, CapabilityWatcher};
+use crate::capability::{CapabilityBackend, CapabilityExecutor, CapabilityWatcher, StartupLoad};
 use crate::config_reload::{ConfigWatcher, IdentityGrantSink, LiveConfig};
 use crate::gateway::meta_mcp::MetaMcp;
 use crate::gateway::oauth::GatewayKeyPair;
@@ -126,36 +127,37 @@ impl Gateway {
                     // Before any directory is read: this scan's unreadable set
                     // starts empty and is the one its catalogue carries.
                     cap_backend_for_load.begin_incremental_coverage();
-                    for dir in &capability_dirs {
-                        match cap_backend_for_load
-                            .load_from_directory_reporting(dir)
-                            .await
-                        {
-                            Ok(report) => {
-                                total_caps += report.admitted;
-                                for path in &report.unreadable {
-                                    cap_backend_for_load.note_unreadable(path);
+                    // Every root is read under one lock snapshot and installed in
+                    // one step; a lock that changed meanwhile discards all of it
+                    // and the owner starts the attempt again.
+                    match cap_backend_for_load.load_startup(&capability_dirs).await {
+                        StartupLoad::Discarded => {
+                            drop(operation);
+                            return Ok(ScanEnd::Discarded);
+                        }
+                        StartupLoad::Installed(outcomes) => {
+                            for (dir, outcome) in outcomes {
+                                match outcome {
+                                    Ok(report) => {
+                                        total_caps += report.admitted;
+                                        dir_logs.push((dir, Ok(report.admitted)));
+                                        refused.extend(report.rejected);
+                                    }
+                                    Err(error) => {
+                                        cap_backend_for_load.mark_initial_scan_failed(); // not fatal
+                                        dir_logs.push((dir, Err(error)));
+                                    }
                                 }
-                                if report.partial {
-                                    cap_backend_for_load.mark_directory_partial(dir);
-                                }
-                                dir_logs.push((dir.clone(), Ok(report.admitted)));
-                                refused.extend(report.rejected);
-                            }
-                            Err(e) => {
-                                cap_backend_for_load.mark_initial_scan_failed(); // not fatal
-                                cap_backend_for_load.note_unreadable(dir);
-                                dir_logs.push((dir.clone(), Err(e.to_string())));
                             }
                         }
-                        #[cfg(test)]
-                        assert!(
-                            !cap_backend_for_load
-                                .scan_panics_after_first_dir
-                                .swap(false, std::sync::atomic::Ordering::AcqRel),
-                            "test: the startup scan panics after its first directory"
-                        );
                     }
+                    #[cfg(test)]
+                    assert!(
+                        !cap_backend_for_load
+                            .scan_panics_after_first_dir
+                            .swap(false, std::sync::atomic::Ordering::AcqRel),
+                        "test: the startup scan panics once its roots are installed"
+                    );
 
                     // A file whose pin stopped matching while the gateway was down
                     // was skipped by the load without a record: record it now, as
@@ -208,7 +210,7 @@ impl Gateway {
                     }
 
                     if refused.is_empty() {
-                        Ok(())
+                        Ok(ScanEnd::Published)
                     } else {
                         Err(crate::Error::Config(format!(
                             "{} capabilit{} rejected by the account admission gate: {}",
@@ -224,15 +226,28 @@ impl Gateway {
                 // Completed before serving, and its refusals are FATAL: an
                 // invalid `auth.account` binding present at boot fails startup
                 // rather than being logged behind a listener that is already
-                // answering. A missing optional directory is still benign. One
-                // attempt, inline: a panic here fails startup as it always did.
-                scan().await?;
+                // answering. A missing optional directory is still benign. The
+                // owner's loop with a bound of five attempts: a panic or a
+                // discarded attempt is retried inside it, and startup fails with
+                // the lock named when the attempts are spent.
+                super::startup_owner::own_startup(
+                    &cap_backend,
+                    shutdown_tx.subscribe(),
+                    super::startup_owner::Bound::Attempts(5),
+                    scan,
+                )
+                .await?;
                 info!("Capability scan completed before serving (accounts.descriptors configured)");
             } else {
                 let (owned, shutdown) = (Arc::clone(&cap_backend), shutdown_tx.subscribe());
                 tokio::spawn(async move {
-                    if let Err(error) =
-                        super::startup_owner::own_startup(&owned, shutdown, scan).await
+                    if let Err(error) = super::startup_owner::own_startup(
+                        &owned,
+                        shutdown,
+                        super::startup_owner::Bound::Forever,
+                        scan,
+                    )
+                    .await
                     {
                         warn!(error = %error, "Capability scan reported refusals");
                     }
