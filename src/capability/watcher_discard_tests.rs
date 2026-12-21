@@ -251,3 +251,31 @@ async fn a_discarded_reload_marks_no_changed_file() {
         "a discarded reload recorded nothing"
     );
 }
+
+/// A load's record names the digest of the lock entry that judged its file,
+/// whatever lock is in force when the findings are stored: here none is, as
+/// after a lock moved, and the record is still made, with the judging digest.
+#[test]
+fn a_loads_record_carries_the_digest_of_the_entry_that_judged_it() {
+    use crate::capability::verify::{Admission, Finding, Verdict};
+    let backend = CapabilityBackend::new("caps", Arc::new(CapabilityExecutor::new()));
+    let judged_by = crate::hashing::sha256_hex(b"the entry of the first lock");
+    let seen = crate::hashing::sha256_hex(b"the file as edited");
+    let finding = Finding {
+        root: "/r".to_owned(),
+        relative: "a.yaml".to_owned(),
+        path: "/r/a.yaml".to_owned(),
+        digest: seen.clone(),
+        expected: judged_by.clone(),
+        name: "a".to_owned(),
+        verdict: Verdict::Mismatch,
+        admission: Admission::Rejected("changed since approval".to_owned()),
+    };
+    backend.store_findings(Some("/r"), vec![finding]);
+    let records = backend.rug_pull_records();
+    assert_eq!(records.len(), 1, "the load recorded its mismatch");
+    assert_eq!(
+        (records[0].expected.clone(), records[0].actual.clone()),
+        (judged_by, seen)
+    );
+}

@@ -346,6 +346,19 @@ fn lock_findings(set: &mut DecisionSet, live: &mut Vec<String>) -> Vec<Dated> {
     let (key, now) = (set.key, now(set));
     let mut listed = Vec::new();
     for ((backend, file), found) in &set.findings {
+        // One file is one item. A change or an unreadable item for a file is
+        // newer than the not-loadable finding its last load left, and an
+        // unreadable one is newer than a shadowing or unlisted finding too.
+        let owner = (backend.clone(), file.clone());
+        let unjudged = set.unjudged.contains_key(&owner);
+        let newer = match found.kind {
+            FindingKind::NotLoadable => unjudged || set.changes.contains_key(&owner),
+            FindingKind::Shadowing | FindingKind::Unapproved => unjudged,
+            _ => false,
+        };
+        if newer {
+            continue;
+        }
         let kind = finding_kind(found.kind);
         let item_id = id(&key, kind, &json!([backend, file]));
         let observed = first_seen(&mut set.first_seen, now, &item_id, live);
