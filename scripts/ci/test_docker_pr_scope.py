@@ -31,6 +31,7 @@ BUILDS = (
     "Dockerfile",
     ".dockerignore",
     ".trivyignore",
+    ".github/trivyignore-full.yaml",
     "docker/entrypoint-full.sh",
     "scripts/ci/smoke-image.sh",
     "scripts/ci/smoke-full-image.sh",
