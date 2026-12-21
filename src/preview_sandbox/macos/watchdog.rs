@@ -76,9 +76,10 @@ pub(crate) enum Killing {
     NotNeeded,
     /// A stop was decided and its kill left the group with no live member.
     Emptied,
-    /// A stop was decided, but members were still listed when the watchdog
-    /// gave up: after [`DRAIN_PASSES`] kill passes, or its thread ended some
-    /// other way (a panic, a reused leader). The group is not known to be
+    /// A stop was decided, but the group was never confirmed empty when the
+    /// watchdog gave up: members were still listed, or every listing after
+    /// a kill failed, through [`DRAIN_PASSES`] kill passes; or its thread
+    /// ended some other way (a panic). The group is not known to be
     /// stopped. The launcher must treat this as a teardown that could not
     /// finish: the preview answers as overdue (500), and its home is kept,
     /// not removed.

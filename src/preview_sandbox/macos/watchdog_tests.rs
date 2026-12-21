@@ -426,7 +426,15 @@ fn finished_through_pause(
         }
         let _ = go_on.send(());
     });
-    let finished = dog.finish();
+    // Finished on a helper thread, so a drain that never ends fails the row
+    // instead of hanging it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(dog.finish());
+    });
+    let finished = rx
+        .recv_timeout(PATIENCE)
+        .expect("finishing ended within its drain bound");
     release.join().expect("the release thread");
     finished
 }
