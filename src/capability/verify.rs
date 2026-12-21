@@ -50,6 +50,7 @@ pub(crate) fn judge(lock: &Lock, root: &str, relative: &str, path: &str, bytes: 
         name,
         verdict,
         admission,
+        content: None,
     };
     let Some(entry) = lock.get(root, relative) else {
         return judge_unlisted(lock, path, bytes, at);
@@ -58,8 +59,13 @@ pub(crate) fn judge(lock: &Lock, root: &str, relative: &str, path: &str, bytes: 
     // reach the parser.
     if entry.sha256 != digest {
         let admission = Admission::Rejected("changed since approval".to_owned());
+        let mut finding = at(entry.name.clone(), Verdict::Mismatch, admission);
+        // The bytes the changed item will summarise, kept with the finding so
+        // the list reads no file: bounded by the walk's own bound on what it
+        // holds, and only for a file that differs.
+        finding.content = Some(bytes.to_vec());
         return Judged {
-            finding: Some(at(entry.name.clone(), Verdict::Mismatch, admission)),
+            finding: Some(finding),
             definition: None,
         };
     }
@@ -202,4 +208,8 @@ pub(crate) struct Finding {
     pub(crate) name: String,
     pub(crate) verdict: Verdict,
     pub(crate) admission: Admission,
+    /// The bytes judged, kept only for a Mismatch (a file that differs from
+    /// its approval), so a list can summarise them without reading the file
+    /// again. `None` for every other finding.
+    pub(crate) content: Option<Vec<u8>>,
 }

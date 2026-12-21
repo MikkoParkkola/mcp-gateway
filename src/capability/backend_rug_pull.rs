@@ -178,97 +178,53 @@ impl CapabilityBackend {
             mismatches.changes.push((record, content, actual));
         }
         if let Some(lock) = lock.as_deref() {
-            self.reconcile_unrecorded(lock, &recorded, &mut mismatches);
+            self.loaded_changes(lock, &recorded, &mut mismatches);
         }
         mismatches
     }
 
-    /// The files the loader judged against the lock that no scan recorded: a
-    /// listed file whose bytes differ, and a listed file the loads never saw
-    /// (unreadable at the first load, or gone). Each is judged again from a
-    /// confined re-read, as a record of it would be: still refused is a
-    /// change, unreadable is an unjudged file, gone or approved again lists
-    /// nothing. Every listed file the loads never saw, under a root that is
-    /// configured now, is judged on every call, so a file's item never depends
-    /// on a window that moves. None in the normal case, where every entry has
-    /// a finding; a gone file costs one failed open and a stat; a readable
-    /// file that gave nothing to list is read once more only when its size or
-    /// time changes (its whole body, at most the reader's one-file bound of
-    /// 1 MiB, once, not once per pass).
+    /// The loader's own Mismatch findings that no scan recorded, as changes: a
+    /// listed file whose bytes differed from the lock when it was loaded. The
+    /// finding holds those bytes, so no file is read here; a file confirmed
+    /// gone since lists nothing. Freshness is the load's: an edit after it
+    /// shows at the next load (the file watcher's reload, a restart, or a
+    /// manual reload).
     #[cfg(feature = "webui")]
-    fn reconcile_unrecorded(
+    fn loaded_changes(
         &self,
         lock: &Lock,
         recorded: &std::collections::HashSet<String>,
         out: &mut Mismatches,
     ) {
-        let found = self.lock_findings();
-        let skeleton = |root: &str, relative: &str, file: String, name: String| RugPullRecord {
-            capability: name,
-            loaded_as: self.loaded_from.read().get(&file).cloned(),
-            file,
-            expected: lock
-                .get(root, relative)
-                .map(|entry| entry.sha256.clone())
-                .unwrap_or_default(),
-            actual: String::new(),
-            reason: RugPullReason::Mismatch,
-            root: root.to_owned(),
-            relative: relative.to_owned(),
-        };
-        let unrecorded: Vec<RugPullRecord> = found
-            .iter()
-            .filter(|f| f.verdict == Verdict::Mismatch && !recorded.contains(&f.path))
-            .map(|f| skeleton(&f.root, &f.relative, f.path.clone(), f.name.clone()))
-            .collect();
-        let seen: std::collections::HashSet<(&str, &str)> = found
-            .iter()
-            .map(|f| (f.root.as_str(), f.relative.as_str()))
-            .collect();
-        // Only files under a root that is configured now: an entry of a root
-        // that was renamed away is no file this gateway reads at all.
-        let roots = self.directories.read().clone();
-        let unseen: Vec<(&str, &str)> = lock
-            .listed()
-            .filter(|key| !seen.contains(key))
-            .filter(|(root, _)| roots.iter().any(|configured| configured == root))
-            .filter(|(root, relative)| {
-                let file = super::super::loader::source_path(root, &Path::new(root).join(relative));
-                !recorded.contains(&file)
-            })
-            .collect();
-        let stat_of = |file: &str| {
-            std::fs::symlink_metadata(file)
-                .ok()
-                .map(|meta| (meta.len(), meta.modified().ok()))
-        };
-        for (root, relative) in unseen {
-            let file = super::super::loader::source_path(root, &Path::new(root).join(relative));
-            // A file read before that gave nothing to list, with the same size
-            // and time, is not read again; one that gave an item always is, so
-            // an item stays until a read of that file says otherwise.
-            let before = stat_of(&file);
-            if before.is_some() && self.unseen_benign.lock().get(&file) == before.as_ref() {
+        for found in self.lock_findings() {
+            let Some(content) = found.content else {
+                continue;
+            };
+            let gone = matches!(
+                std::fs::symlink_metadata(&found.path),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            );
+            if found.verdict != Verdict::Mismatch || recorded.contains(&found.path) || gone {
                 continue;
             }
-            let name = lock
-                .get(root, relative)
-                .map(|entry| entry.name.clone())
-                .unwrap_or_default();
-            let listed = out.changes.len() + out.unreadable.len();
-            self.reconcile_locked(lock, skeleton(root, relative, file.clone(), name), out);
-            let mut benign = self.unseen_benign.lock();
-            match before {
-                Some(stat) if listed == out.changes.len() + out.unreadable.len() => {
-                    benign.insert(file, stat);
-                }
-                _ => {
-                    benign.remove(&file);
-                }
-            }
-        }
-        for record in unrecorded {
-            self.reconcile_locked(lock, record, out);
+            let record = RugPullRecord {
+                capability: found.name,
+                loaded_as: self.loaded_from.read().get(&found.path).cloned(),
+                expected: lock
+                    .get(&found.root, &found.relative)
+                    .map(|entry| entry.sha256.clone())
+                    .unwrap_or_default(),
+                actual: found.digest.clone(),
+                file: found.path,
+                reason: RugPullReason::Mismatch,
+                root: found.root,
+                relative: found.relative,
+            };
+            out.changes.push((
+                record,
+                String::from_utf8_lossy(&content).into_owned(),
+                found.digest,
+            ));
         }
     }
 

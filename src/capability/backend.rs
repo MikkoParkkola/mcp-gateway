@@ -124,11 +124,6 @@ pub struct CapabilityBackend {
     /// a lock is in force. Replaced root by root; read by the To-do surface
     /// and the startup summary.
     findings: parking_lot::Mutex<Vec<super::verify::Finding>>,
-    /// Listed files the loads never saw whose last re-read gave nothing to
-    /// list, by path, with the size and time they had: not read again until
-    /// either changes.
-    #[cfg(feature = "webui")]
-    unseen_benign: parking_lot::Mutex<HashMap<String, (u64, Option<std::time::SystemTime>)>>,
     /// The catalogue operation now recording unreadable paths. Not what a
     /// snapshot reads: that reads the set stored on the catalogue.
     recording: parking_lot::Mutex<OperationUnread>,
@@ -258,8 +253,6 @@ impl CapabilityBackend {
             lock: RwLock::new(super::lock_state::LockState::default()),
             lock_refresh: tokio::sync::Mutex::new(()),
             findings: parking_lot::Mutex::new(Vec::new()),
-            #[cfg(feature = "webui")]
-            unseen_benign: parking_lot::Mutex::new(HashMap::new()),
             recording: parking_lot::Mutex::new(unread),
             handoff,
             operation: tokio::sync::Mutex::new(()),

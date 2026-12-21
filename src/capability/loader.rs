@@ -229,6 +229,24 @@ impl CapabilityLoader {
                 reason = ?unread.why,
                 "Capability file not read",
             );
+            // A file the lock lists that the walk could not read is approved
+            // and does not load: a finding of its own, so the To-do list shows
+            // it. It has no bytes judged, so no digest.
+            if let Some(lock) = lock {
+                let relative = relative_of(root, &unread.path);
+                if let Some(entry) = lock.get(root, &relative) {
+                    findings.push(Finding {
+                        root: root.to_owned(),
+                        relative,
+                        path: source_path(root, &unread.path),
+                        digest: String::new(),
+                        name: entry.name.clone(),
+                        verdict: Verdict::Approved,
+                        admission: Admission::Rejected("the file could not be read".to_owned()),
+                        content: None,
+                    });
+                }
+            }
             failures.push(FileFailure {
                 path: source_path(root, &unread.path),
             });

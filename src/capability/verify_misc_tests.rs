@@ -120,6 +120,7 @@ fn the_summary_counts_final_outcomes() {
         name: "x".into(),
         verdict,
         admission,
+        content: None,
     };
     let rejected = || Admission::Rejected("why".into());
     let counts = Counts::of(&[
