@@ -65,6 +65,14 @@ impl CapabilityBackend {
         (seq, part)
     }
 
+    /// The file and capability name each served file is recorded under for the
+    /// rug-pull scan, as a copy. A row reads it between a reload's findings and
+    /// its recording of the names.
+    #[cfg(test)]
+    pub(crate) fn served_names_recorded(&self) -> std::collections::HashMap<String, String> {
+        self.loaded_from.read().clone()
+    }
+
     /// The operation lock, taken immediately after the test's Acquire step.
     /// Hold the guard across the load, the swap and the publish.
     pub(crate) async fn lock_operation(&self) -> tokio::sync::MutexGuard<'_, ()> {

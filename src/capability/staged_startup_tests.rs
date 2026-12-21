@@ -302,3 +302,74 @@ async fn a_refusal_and_a_lock_edit_in_one_attempt_is_a_discard() {
         "the admitted file serves; the refused one does not"
     );
 }
+
+/// The order inside a reload is load-bearing: the findings are settled and
+/// stored before the served names are recorded for the rug-pull scan
+/// (`note_admitted`), and the names are not touched earlier. The load-time mark
+/// of a held file reads the trusted name as it stands when the findings are
+/// stored; a flip loses the name of a mismatched file and with it the access
+/// request blocking. The reload is held after the findings are stored and
+/// before the names are recorded: the new findings are visible, the new name is
+/// not; after the release it is.
+/// Mutant: `note_admitted` moved ahead of the findings (the new name is visible
+/// at the hold).
+#[test]
+fn a_reload_stores_its_findings_before_it_records_the_served_names() {
+    use std::sync::mpsc::{Receiver, SyncSender};
+
+    use super::op_gate::{self, Gate, Step};
+
+    let (fx, dirs) = fixture(&[Some(vec![("a.yaml", Some(("one", "d1")))])]);
+    fx.lock(&[(0, "other.yaml", &cap_yaml("other", "d"), "other")]);
+    let backend = Arc::new(backend_for(&fx));
+    backend.begin_initial_scan();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a current-thread runtime");
+    backend.register_directories(&dirs);
+    runtime
+        .block_on(backend.reload())
+        .expect("the first reload installs");
+    fx.write(0, "b.yaml", &cap_yaml("two", "d2"));
+
+    let (gate, arrived, release): (Gate, Receiver<()>, SyncSender<()>) =
+        Gate::open(Step::BeforePublish);
+    let held = {
+        let backend = Arc::clone(&backend);
+        std::thread::spawn(move || {
+            op_gate::arm(vec![gate]);
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a current-thread runtime");
+            runtime
+                .block_on(backend.reload())
+                .expect("the second reload installs");
+        })
+    };
+    arrived
+        .recv_timeout(crate::test_wait::HANG_BOUND)
+        .expect("the reload reached the gap before its publish");
+    let two_path = format!("{}/b.yaml", fx.root(0));
+    let findings_name_two = backend
+        .lock_findings()
+        .iter()
+        .any(|finding| finding.path == two_path);
+    let names_hold_two = backend.served_names_recorded().contains_key(&two_path);
+    release.send(()).expect("the reload is waiting");
+    held.join().expect("the reload thread ends");
+
+    assert!(
+        findings_name_two,
+        "the findings were stored before the hold"
+    );
+    assert!(
+        !names_hold_two,
+        "the served names are recorded only after the findings"
+    );
+    assert!(
+        backend.served_names_recorded().contains_key(&two_path),
+        "and are recorded once the reload goes on"
+    );
+}
