@@ -9,6 +9,10 @@
 //! hands it to this user. A host whose sandbox probe refuses, or without
 //! passwordless sudo, skips, except where `PREVIEW_SANDBOX_REQUIRED` is set
 //! (CI's test shards), where it fails instead.
+//!
+//! Before any of those skips, a sandbox row's first statement,
+//! `require_private_home!()`, checks that the gateway home this process
+//! resolves is private; that guard fails the row, it never skips.
 #![cfg(all(target_os = "linux", feature = "webui"))]
 
 #[allow(dead_code, reason = "this crate uses sh_elf only")]
@@ -70,6 +74,10 @@ fn sudo(args: &[&str]) -> Result<String, String> {
 const TEMPLATE: &str = "/usr/share/mcpg-preview-route-XXXXXXXX";
 
 impl SudoDir {
+    /// The folder, or the refusal when `mktemp` itself fails (no sudo here).
+    /// Once the folder exists, a failed step panics with its own error: sudo
+    /// worked, so this is a broken setup, never a host to skip. The panic
+    /// unwinds through `dir`, whose `Drop` then cleans up and only logs.
     fn make(run: Runner) -> Result<Self, Refusal> {
         // mktemp creates a new name atomically, so no existing folder is ever
         // taken over; the owner registers its cleanup before the hand-over.
@@ -85,9 +93,11 @@ impl SudoDir {
             rustix::process::getuid().as_raw(),
             rustix::process::getgid().as_raw()
         );
-        (dir.run)(&["chown", "--", &owner, &path]).map_err(Refusal::Step)?;
+        let failed =
+            |e: String| -> String { panic!("setting up the sudo-made folder {path}: {e}") };
+        (dir.run)(&["chown", "--", &owner, &path]).unwrap_or_else(failed);
         dir.handed = true;
-        (dir.run)(&["chmod", "0755", "--", &path]).map_err(Refusal::Step)?;
+        (dir.run)(&["chmod", "0755", "--", &path]).unwrap_or_else(failed);
         Ok(dir)
     }
 
@@ -189,16 +199,20 @@ struct Gateway {
 
 impl Gateway {
     /// Started, and answering `/livez` within [`STARTUP`] in all: the bound
-    /// covers every probe request as well as the waits between them.
+    /// covers every probe request as well as the waits between them. A
+    /// gateway that exits first ends the wait at once, naming its status.
     async fn start(home: &Path, config: &Path) -> Self {
         let log = home.join("gateway.log");
-        let process = gateway_bin::spawn_logged(home, &home.join("state"), config, home, &log);
+        let mut process = gateway_bin::spawn_logged(home, &home.join("state"), config, home, &log);
         let probe = reqwest::Client::builder()
             .no_proxy()
             .build()
             .expect("an HTTP client");
         let ready = tokio::time::timeout(STARTUP, async {
             loop {
+                if let Some(status) = process.child_mut().try_wait().expect("polling the gateway") {
+                    return Err(status);
+                }
                 if let Some(port) = logged_port(&log)
                     && let Ok(response) = probe
                         .get(format!("http://127.0.0.1:{port}/livez"))
@@ -206,15 +220,17 @@ impl Gateway {
                         .await
                     && response.status().is_success()
                 {
-                    return port;
+                    return Ok(port);
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
         })
         .await;
         let logs = std::fs::read_to_string(&log).unwrap_or_default();
-        let Ok(port) = ready else {
-            panic!("no /livez within {STARTUP:?}:\n{logs}");
+        let port = match ready {
+            Ok(Ok(port)) => port,
+            Ok(Err(status)) => panic!("the gateway exited with {status} before /livez:\n{logs}"),
+            Err(_) => panic!("no /livez within {STARTUP:?}:\n{logs}"),
         };
         Self { process, port, log }
     }
