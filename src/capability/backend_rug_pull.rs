@@ -183,6 +183,35 @@ impl CapabilityBackend {
         mismatches
     }
 
+    /// A held file (not loadable, shadowing or unapproved) that is confirmed
+    /// gone has nothing left to list. The next reload would drop its finding,
+    /// but none comes where the file watcher never started, so the pass drops
+    /// it. A finding is dropped only while it is still the one that was
+    /// looked at (same path and bytes), so a newer load's is never lost.
+    #[cfg(feature = "webui")]
+    fn drop_findings_of_gone_files(&self, found: &[super::super::verify::Finding]) {
+        use super::super::verify::Admission;
+        let gone: Vec<(&str, &str)> = found
+            .iter()
+            .filter(|f| {
+                f.verdict != Verdict::Mismatch
+                    && !(f.verdict == Verdict::Approved && f.admission == Admission::Admitted)
+            })
+            .filter(|f| {
+                matches!(
+                    std::fs::symlink_metadata(&f.path),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                )
+            })
+            .map(|f| (f.path.as_str(), f.digest.as_str()))
+            .collect();
+        if !gone.is_empty() {
+            self.findings
+                .lock()
+                .retain(|f| !gone.contains(&(f.path.as_str(), f.digest.as_str())));
+        }
+    }
+
     /// The files the loader judged against the lock that no scan recorded: a
     /// listed file whose bytes differ, and a listed file the loads never saw
     /// (unreadable at the first load, or gone). Each is judged again from a
@@ -199,6 +228,7 @@ impl CapabilityBackend {
         out: &mut Mismatches,
     ) {
         let found = self.lock_findings();
+        self.drop_findings_of_gone_files(&found);
         let skeleton = |root: &str, relative: &str, file: String, name: String| RugPullRecord {
             capability: name,
             loaded_as: self.loaded_from.read().get(&file).cloned(),
