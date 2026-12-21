@@ -311,3 +311,43 @@ async fn a_stale_shadow_finding_does_not_hide_a_newer_mismatch() {
         "{body}"
     );
 }
+
+/// A held file deleted with no reload (a watcher that never started, or has
+/// not fired yet) leaves no item: the periodic check sees the file gone.
+async fn a_held_file_deleted_with_no_reload_leaves_no_item(
+    extra: &[(&str, String)],
+    listed: &[(&str, &str)],
+    rel: &str,
+    kind: &str,
+) {
+    let bench = Bench::start(extra, listed).await;
+    with(&bench, kind).await;
+    std::fs::remove_file(bench.file(rel)).expect("delete");
+    let body = without(&bench, kind).await;
+    assert_eq!(total(&body), 0, "{body}");
+}
+
+/// ACCEPT.7, "missing": a not-loadable approved file that is deleted.
+#[tokio::test]
+async fn a_deleted_not_loadable_file_leaves_no_item_without_a_reload() {
+    let broken = "name: broken\n  : [unclosed".to_owned();
+    a_held_file_deleted_with_no_reload_leaves_no_item(
+        &[("x.yaml", broken)],
+        &[("x.yaml", "broken")],
+        "x.yaml",
+        NOT_LOADABLE,
+    )
+    .await;
+}
+
+/// ACCEPT.7, "missing": a shadowing file that is deleted.
+#[tokio::test]
+async fn a_deleted_shadowing_file_leaves_no_item_without_a_reload() {
+    a_held_file_deleted_with_no_reload_leaves_no_item(
+        &[("s.yaml", cap("approved", "an impostor"))],
+        &[],
+        "s.yaml",
+        SHADOWS,
+    )
+    .await;
+}
