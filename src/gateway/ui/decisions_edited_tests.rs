@@ -207,6 +207,16 @@ async fn a_lock_rewritten_with_another_digest_lists_one_change_after_the_reload(
         !bench.backend.has_capability("approved"),
         "no longer served"
     );
+    // The record names the digest the new lock approved and the file's own.
+    let records = bench.backend.rug_pull_records();
+    assert_eq!(records.len(), 1, "one record");
+    assert_eq!(
+        (records[0].expected.clone(), records[0].actual.clone()),
+        (
+            crate::hashing::sha256_hex(cap("approved", "bytes the lock now approves").as_bytes()),
+            crate::hashing::sha256_hex(cap("approved", "the approved one").as_bytes()),
+        )
+    );
 }
 
 /// The synthesised change of a file restored to its approved bytes goes.
