@@ -156,7 +156,8 @@ impl Watchdog {
 }
 
 impl<L> Watchdog<L> {
-    /// Why the preview was stopped, if the watchdog stopped it.
+    /// Why the watchdog decided to stop the preview, if it did; recorded
+    /// before its kill, so it does not say the group is gone (finishing does).
     pub(crate) fn outcome(&self) -> Option<Stop> {
         self.outcome.get().copied()
     }
@@ -239,10 +240,8 @@ fn watch(
 ) -> Killing {
     let mut failed_listings = 0;
     // Once a stop is decided it holds: a kill that did not take is tried
-    // again each pass, with no new measuring that could call it off. The
-    // outcome is set once a kill took (the signal was delivered, or no live
-    // member was left), and the group is killed again each pass while any
-    // member is still listed.
+    // again each pass, with no new measuring that could call it off, and the
+    // group is killed again each pass until a listing shows it empty.
     let mut decided: Option<Stop> = None;
     let mut drain = DRAIN_PASSES;
     let mut next = Instant::now();
@@ -276,13 +275,18 @@ fn watch(
                     (seen > bound).then_some(Stop::OverBound { seen })
                 }
             };
+            // The reason is recorded the moment the stop is decided, before
+            // any kill: a thread that ends after this point, even by a
+            // panic, is reported as a decided stop (lanes/lane-9847 states,
+            // I1), and `Killing` says whether the kill finished.
+            if let Some(why) = decided {
+                let _ = outcome.set(why);
+            }
         }
-        if let Some(why) = decided
-            && group.kill()
-        {
-            let _ = outcome.set(why);
+        if decided.is_some() && group.kill() {
             // A delivered signal is not yet an empty group: the watchdog
-            // stays, killing again each pass, until no live member is listed.
+            // stays, killing again each pass, until a listing that works
+            // shows no live member. A failed listing confirms nothing.
             if group.members().is_some_and(|left| left.is_empty()) {
                 return Killing::Emptied;
             }

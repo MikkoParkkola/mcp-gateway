@@ -13,6 +13,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use super::{BOUND, EVERY, Group, Killing, Stop, Watchdog};
@@ -30,8 +31,16 @@ struct Script {
     footprints: Mutex<HashMap<u32, u64>>,
     reused: AtomicBool,
     kills: AtomicUsize,
-    /// How many kills, from the first, do not take.
-    failed_kills: AtomicUsize,
+    /// Which kills, counted from 0, do not take.
+    failing_kills: Mutex<Vec<usize>>,
+    /// The kill, counted from 0, that panics instead of answering.
+    panicking_kill: Mutex<Option<usize>>,
+    /// The next listing panics.
+    panicking_listing: AtomicBool,
+    /// How many listings fail once a kill has taken (before the group's own).
+    failing_after_kill: AtomicUsize,
+    /// Set once a kill took.
+    took_once: AtomicBool,
     /// How many kills that took the group outlives (still listed after).
     lingers: AtomicUsize,
     /// Set once a kill took that the group did not outlive: it is empty.
@@ -58,6 +67,19 @@ struct Fake(Arc<Script>);
 
 impl Group for Fake {
     fn members(&mut self) -> Option<Vec<u32>> {
+        assert!(
+            !self.0.panicking_listing.load(Ordering::SeqCst),
+            "the scripted listing panics"
+        );
+        if self.0.took_once.load(Ordering::SeqCst)
+            && self
+                .0
+                .failing_after_kill
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok()
+        {
+            return None;
+        }
         if self.0.emptied.load(Ordering::SeqCst) {
             return Some(Vec::new());
         }
@@ -86,8 +108,14 @@ impl Group for Fake {
 
     fn kill(&mut self) -> bool {
         let tried = self.0.kills.fetch_add(1, Ordering::SeqCst);
-        let took = tried >= self.0.failed_kills.load(Ordering::SeqCst);
+        assert_ne!(
+            *self.0.panicking_kill.lock().expect("lock"),
+            Some(tried),
+            "the scripted kill panics"
+        );
+        let took = !self.0.failing_kills.lock().expect("lock").contains(&tried);
         if took {
+            self.0.took_once.store(true, Ordering::SeqCst);
             let outlived = self
                 .0
                 .lingers
@@ -161,6 +189,9 @@ fn members_each_under_the_bound_are_stopped_when_their_sum_passes_it() {
     let (script, _rx) = script(vec![Some(vec![11, 12])], &[(11, 600), (12, 600)]);
     let dog = watch(&script);
     assert_eq!(stopped(&dog), Some(Stop::OverBound { seen: 1200 }));
+    // The reason is recorded before the kill, in the same pass; finishing
+    // joins that pass, so the count is read after it.
+    assert_eq!(dog.finish().killing, Killing::Emptied);
     assert_eq!(kills(&script), 1, "one group kill");
 }
 
@@ -216,6 +247,7 @@ fn a_live_member_that_cannot_be_measured_stops_the_preview() {
     let (script, _rx) = script(vec![Some(vec![11, 12])], &[(11, 10)]);
     let dog = watch(&script);
     assert_eq!(stopped(&dog), Some(Stop::Unmeasurable));
+    assert_eq!(dog.finish().killing, Killing::Emptied);
     assert_eq!(kills(&script), 1);
 }
 
@@ -227,9 +259,13 @@ fn a_kill_that_does_not_take_is_tried_again_before_the_stop_is_reported() {
         vec![Some(vec![11]), Some(vec![12])],
         &[(11, 5000), (12, 10)],
     );
-    script.failed_kills.store(1, Ordering::SeqCst);
+    *script.failing_kills.lock().expect("lock") = vec![0];
     let dog = watch(&script);
     assert_eq!(stopped(&dog), Some(Stop::OverBound { seen: 5000 }));
+    // The second pass runs on its own (not as finishing's drain) and kills
+    // instead of measuring the healthy listing.
+    let finished = finished_after(dog, &script, 2);
+    assert_eq!(finished.killing, Killing::Emptied);
     assert_eq!(kills(&script), 2, "the failed kill, then the one that took");
 }
 
@@ -344,13 +380,125 @@ fn finishing_it_ends_it_within_a_pass() {
     // minute-long interval unless finishing wakes it.
     wait_out(&rx);
     let started = Instant::now();
-    let super::Finished { stop, leader: () } = dog.finish();
+    let super::Finished {
+        stop,
+        killing,
+        leader: (),
+    } = dog.finish();
     assert_eq!(stop, None);
+    assert_eq!(killing, Killing::NotNeeded, "Watching, finish asked");
     assert!(
         started.elapsed() < Duration::from_secs(30),
         "finishing does not wait out the interval"
     );
     assert_eq!(kills(&script), 0);
+}
+
+/// Wait until the script has seen at least `kills` kills, then finish.
+fn finished_after(dog: Watchdog, script: &Script, kills_seen: usize) -> super::Finished<()> {
+    let started = Instant::now();
+    while kills(script) < kills_seen {
+        assert!(
+            started.elapsed() < PATIENCE,
+            "{} of {kills_seen} kills",
+            kills(script)
+        );
+        std::thread::park_timeout(EVERY);
+    }
+    dog.finish()
+}
+
+// One row per reachable cell of lanes/lane-9847-watchdog-states.md that the
+// rows above do not already cover; each names its cell.
+
+#[test]
+fn cell_watching_panic_reports_not_needed() {
+    let (script, _rx) = script(vec![Some(vec![11])], &[(11, 10)]);
+    script.panicking_listing.store(true, Ordering::SeqCst);
+    let dog = watch(&script);
+    // Wait for the thread to die of its panic, so finishing does not stop
+    // it before the panic cell is reached.
+    let started = Instant::now();
+    while !dog.thread.as_ref().is_some_and(JoinHandle::is_finished) {
+        assert!(
+            started.elapsed() < PATIENCE,
+            "the scripted panic never came"
+        );
+        std::thread::park_timeout(EVERY);
+    }
+    let finished = dog.finish();
+    assert_eq!(finished.stop, None);
+    assert_eq!(finished.killing, Killing::NotNeeded, "no stop was decided");
+}
+
+#[test]
+fn cell_decided_finish_with_every_kill_failing_reports_survived() {
+    let (script, _rx) = script(vec![Some(vec![11])], &[(11, 5000)]);
+    *script.failing_kills.lock().expect("lock") = (0..1000).collect();
+    let finished = finished_after(watch(&script), &script, 1);
+    assert_eq!(finished.stop, Some(Stop::OverBound { seen: 5000 }));
+    assert_eq!(finished.killing, Killing::Survived, "no kill ever took");
+}
+
+#[test]
+fn cell_decided_finish_with_a_later_kill_taking_reports_emptied() {
+    let (script, _rx) = script(vec![Some(vec![11])], &[(11, 5000)]);
+    *script.failing_kills.lock().expect("lock") = vec![0];
+    let finished = finished_after(watch(&script), &script, 1);
+    assert_eq!(finished.stop, Some(Stop::OverBound { seen: 5000 }));
+    assert_eq!(finished.killing, Killing::Emptied, "the retry emptied it");
+}
+
+#[test]
+fn cell_decided_panic_reports_survived() {
+    let (script, _rx) = script(vec![Some(vec![11])], &[(11, 5000)]);
+    *script.panicking_kill.lock().expect("lock") = Some(0);
+    let finished = finished_after(watch(&script), &script, 1);
+    assert_eq!(
+        finished.stop,
+        Some(Stop::OverBound { seen: 5000 }),
+        "recorded before the kill"
+    );
+    assert_eq!(
+        finished.killing,
+        Killing::Survived,
+        "a decided stop is never NotNeeded"
+    );
+}
+
+#[test]
+fn cell_delivered_kill_failed_keeps_the_kill_owed() {
+    // The first kill takes but the group outlives it; the second fails; the
+    // third takes and empties it.
+    let (script, _rx) = script(vec![Some(vec![11])], &[(11, 5000)]);
+    script.lingers.store(1, Ordering::SeqCst);
+    *script.failing_kills.lock().expect("lock") = vec![1];
+    let finished = finished_after(watch(&script), &script, 3);
+    assert_eq!(finished.killing, Killing::Emptied);
+}
+
+#[test]
+fn cell_delivered_listing_fails_confirms_nothing() {
+    // The kill empties the group, but the listing that would show it fails:
+    // the watchdog stays and kills again rather than call it emptied.
+    let (script, _rx) = script(vec![Some(vec![11])], &[(11, 5000)]);
+    script.failing_after_kill.store(1, Ordering::SeqCst);
+    let finished = finished_after(watch(&script), &script, 2);
+    assert_eq!(
+        finished.killing,
+        Killing::Emptied,
+        "only after a listing worked"
+    );
+}
+
+#[test]
+fn cell_delivered_panic_reports_survived() {
+    let (script, _rx) = script(vec![Some(vec![11])], &[(11, 5000)]);
+    script.lingers.store(1, Ordering::SeqCst);
+    *script.panicking_kill.lock().expect("lock") = Some(1);
+    let finished = finished_after(watch(&script), &script, 2);
+    assert_eq!(finished.stop, Some(Stop::OverBound { seen: 5000 }));
+    assert_eq!(finished.killing, Killing::Survived, "a kill was still owed");
 }
 
 /// A process in a group of its own that holds `mib` MiB, then sleeps; the
