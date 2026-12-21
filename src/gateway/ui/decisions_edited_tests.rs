@@ -340,6 +340,48 @@ async fn a_deleted_not_loadable_file_leaves_no_item_without_a_reload() {
     .await;
 }
 
+/// The memo of a file read once is only about what the list shows: the load
+/// judges the bytes against the lock itself. A file edited to the same size
+/// and the same modified time after the pass memoised it is refused by the
+/// next load, not served, and listed.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_same_size_same_time_edit_after_the_memo_is_refused_by_the_next_load() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let startup = Start {
+        unreadable: &["a.yaml"],
+        scan: Scan::Never,
+        ..Start::default()
+    };
+    let bench = Bench::start_edited(&[], &[], startup).await;
+    assert_unreadable(&bench.file("a.yaml"));
+    with(&bench, UNREADABLE).await;
+    let path = bench.file("a.yaml");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("readable");
+    // Approved bytes again: the pass reads them, lists nothing, and memoises.
+    without(&bench, UNREADABLE).await;
+    let stamp = std::fs::metadata(&path)
+        .and_then(|meta| meta.modified())
+        .expect("a modified time");
+    let same_size = cap("approved", "the poisoned one");
+    assert_eq!(same_size.len(), cap("approved", "the approved one").len());
+    std::fs::write(&path, same_size).expect("edit");
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .and_then(|file| file.set_modified(stamp))
+        .expect("the time put back");
+    // The next load judges the bytes against the lock: refused, never served.
+    bench.backend.reload().await.expect("reloads");
+    assert!(!bench.backend.has_capability("approved"), "never served");
+    let body = with(&bench, CHANGED).await;
+    assert_eq!(
+        (total(&body), of_kind(&body, CHANGED).len()),
+        (1, 1),
+        "{body}"
+    );
+}
+
 /// A lock entry under a root that is not configured now (renamed away) is no
 /// file this gateway reads: an unreadable file there lists nothing, and the
 /// pass does not read it again each time.
