@@ -185,6 +185,50 @@ fn measure(group: &mut dyn Group) -> Measured {
     Measured::Sum(sum)
 }
 
+/// A real process group, read through libproc: its id is its leader's pid.
+#[cfg(target_os = "macos")]
+pub(crate) struct ProcessGroup {
+    pgid: u32,
+    leader_start: u64,
+}
+
+#[cfg(target_os = "macos")]
+impl ProcessGroup {
+    /// The group led by `leader`, remembered with the leader's start time;
+    /// `None` when that cannot be read.
+    pub(crate) fn of(leader: u32) -> Option<Self> {
+        Some(Self {
+            pgid: leader,
+            leader_start: crate::transport::leader_start(leader)?,
+        })
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Group for ProcessGroup {
+    fn members(&mut self) -> Option<Vec<u32>> {
+        crate::transport::group_members(self.pgid)
+    }
+
+    fn footprint(&mut self, pid: u32) -> Option<u64> {
+        crate::transport::footprint(pid)
+    }
+
+    /// A leader that has ended reads as `None`, and is no reuse: a pid is not
+    /// handed out again while a process group with that id still has
+    /// members, so the members left are still the preview's.
+    fn same_leader(&mut self) -> bool {
+        crate::transport::leader_start(self.pgid).is_none_or(|start| start == self.leader_start)
+    }
+
+    fn kill(&mut self) {
+        use rustix::process::{Pid, Signal, kill_process_group};
+        if let Some(group) = i32::try_from(self.pgid).ok().and_then(Pid::from_raw) {
+            let _ = kill_process_group(group, Signal::KILL);
+        }
+    }
+}
+
 #[cfg(tp1)]
 #[cfg(test)]
 #[path = "watchdog_tests.rs"]

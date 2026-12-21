@@ -305,6 +305,21 @@ impl MacTable {
     }
 }
 
+/// When `pid` started, in microseconds; `None` when it cannot be read. The
+/// preview's watchdog compares it pass by pass, so a group id whose leader's
+/// pid was taken by a later process is never killed as the preview's.
+#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the macOS preview's memory watchdog reads it once the preview is wired"
+    )
+)]
+pub(crate) fn leader_start(pid: u32) -> Option<u64> {
+    MacTable::identity_of(pid).map(|id| id.start)
+}
+
 /// The members of process group `pgid` that are not zombies, `None` when the
 /// pid listing fails. A group lives in one session, so another session's
 /// process (getpgid refused) is never a member; a member we may not read

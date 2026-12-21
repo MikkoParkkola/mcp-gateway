@@ -162,3 +162,42 @@ fn finishing_it_ends_it_within_a_pass() {
     );
     assert_eq!(script.kills.load(Ordering::SeqCst), 0);
 }
+
+/// A process in a group of its own that holds `mib` MiB, then sleeps.
+#[cfg(target_os = "macos")]
+fn holder(mib: u32, sleep_secs: u32) -> std::process::Child {
+    use std::os::unix::process::CommandExt as _;
+    std::process::Command::new("/usr/bin/perl")
+        .arg("-e")
+        .arg(format!(
+            "my $x = 'a' x ({mib} * 1024 * 1024); sleep {sleep_secs}"
+        ))
+        .process_group(0)
+        .spawn()
+        .expect("start perl")
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_real_group_past_a_lowered_bound_is_killed_and_one_under_it_ends_unharmed() {
+    use std::os::unix::process::ExitStatusExt as _;
+    const MIB: u64 = 1024 * 1024;
+
+    let mut grower = holder(400, 60);
+    let group = super::ProcessGroup::of(grower.id()).expect("the group's leader reads");
+    let dog = Watchdog::start(group, 256 * MIB, EVERY).expect("the thread");
+    let why = stopped(&dog);
+    let status = grower.wait().expect("reap the grower");
+    assert!(
+        matches!(why, Some(Stop::OverBound { seen }) if seen > 256 * MIB),
+        "{why:?}"
+    );
+    assert_eq!(status.signal(), Some(9), "the group was killed");
+
+    let mut small = holder(16, 1);
+    let group = super::ProcessGroup::of(small.id()).expect("the group's leader reads");
+    let dog = Watchdog::start(group, 256 * MIB, EVERY).expect("the thread");
+    let status = small.wait().expect("reap the small one");
+    assert!(status.success(), "under the bound it runs to its end");
+    assert_eq!(dog.finish(), None, "and nothing was stopped");
+}

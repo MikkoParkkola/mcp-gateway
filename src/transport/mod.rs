@@ -38,13 +38,11 @@ pub(crate) use self::http::peer_refusal_for_test;
 #[doc(hidden)]
 pub use self::http::transport_follows_redirect;
 pub(crate) use self::lender::{Lender, LentCredential, Loan, Refusal, SendCheck};
-// The macOS preview's memory watchdog: a process group's members and each
-// one's physical footprint (ADR-030, amended), and nothing else of the
-// process table.
-#[cfg(target_os = "macos")]
-pub(crate) use self::stdio::{footprint, group_members};
 #[cfg(feature = "webui")]
 pub(crate) use self::preview_pipe::{PipeFailure, PreviewPipe};
+// For src/preview_sandbox only: its macOS launcher reads these through here.
+#[cfg(target_os = "macos")]
+pub(crate) use self::stdio::{footprint, group_members, leader_start};
 // Only the A2A deferred cancel counts its refusal from outside the lender.
 #[cfg(feature = "a2a")]
 pub(crate) use self::lender::count_refusal;
