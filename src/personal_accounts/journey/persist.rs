@@ -176,19 +176,23 @@ impl PersonalAccountStore {
         limits: &JourneyLimits,
         f: impl FnOnce(&mut Transition<'_>) -> Result<T, JourneyRefusal>,
     ) -> Result<T, JourneyError> {
-        self.journey_transition_with_authority(now, limits, |tx, _| f(tx))
+        self.journey_transition_with_authority(|| Some(now), limits, |tx, _, _| f(tx))
     }
 
     /// [`Self::journey_transition`] whose closure may also mutate the
     /// authority under the SAME acquisition (the journey grant commit, §6.2
     /// step 11). The authority write is the one IO such a closure performs.
+    /// `now` is read once the lock is held, so the sweep and `f` judge
+    /// deadlines at the moment they act; `f` receives that reading. A clock
+    /// that cannot be read refuses as storage unavailable.
     pub(super) fn journey_transition_with_authority<T>(
         &self,
-        now: u64,
+        now: impl FnOnce() -> Option<u64>,
         limits: &JourneyLimits,
-        f: impl FnOnce(&mut Transition<'_>, &mut Option<Authority>) -> Result<T, JourneyRefusal>,
+        f: impl FnOnce(&mut Transition<'_>, &mut Option<Authority>, u64) -> Result<T, JourneyRefusal>,
     ) -> Result<T, JourneyError> {
         let mut guard = self.lock_authority();
+        let now = now().ok_or(JourneyError::Storage(AccountError::StorageUnavailable))?;
         let AuthoritySlot {
             authority,
             journeys,
@@ -210,7 +214,7 @@ impl PersonalAccountStore {
             rates,
             stale_on_write_failure: false,
         };
-        let outcome = f(&mut tx, authority);
+        let outcome = f(&mut tx, authority, now);
         let stale_on_failure = tx.stale_on_write_failure;
         if next != before {
             write_journeys(&self.config, &epoch, next, slot).map_err(|error| {

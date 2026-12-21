@@ -132,6 +132,7 @@ fn store_audit_events_still_reach_the_view() {
         .append_audit(&ControlPlaneAuditEvent {
             grant_change: None,
             ui_decision: None,
+            capability_approval: None,
             event_id: "e1".to_string(),
             actor_id: "alice".to_string(),
             action: ControlPlaneAction::MutateGrant,
@@ -199,6 +200,7 @@ fn a_verified_identity_gets_dispatchs_grant_subject() {
 /// An authenticated API-key client named `name`.
 fn api_key_client(name: &str) -> crate::gateway::auth::AuthenticatedClient {
     crate::gateway::auth::AuthenticatedClient {
+        previous_secret: false,
         name: name.to_owned(),
         rate_limit: 0,
         backends: vec!["*".to_owned()],

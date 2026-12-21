@@ -223,6 +223,7 @@ async fn an_a2a_question_on_this_route_is_bound_to_the_key_holder() {
     let key_of = |principal: Option<&str>| {
         let mut caller = anonymous();
         caller.client = principal.map(|principal| crate::gateway::auth::AuthenticatedClient {
+            previous_secret: false,
             quota_principal: None,
             // One display name for every key holder: binding by name would
             // make them one caller.
@@ -291,6 +292,7 @@ async fn an_unminted_a2a_key_holder_is_bound_but_not_proven() {
     };
     let mut caller = anonymous();
     caller.client = Some(crate::gateway::auth::AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         name: "key-holder".to_string(),
         rate_limit: 0,

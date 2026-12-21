@@ -10,33 +10,33 @@ use parking_lot::RwLock;
 
 use super::Generation;
 use super::diff::pending_restart_fields;
+use super::generation::Stamp;
 use super::revision::{self, AppliedInputs, CapabilityPart, PartDigest, RawInputs};
 use super::with_env_restart;
 use crate::config::Config;
 use crate::config_reload::history::Source;
 
-/// A published generation and the revision naming it, with the running
-/// revision beside it so one read cannot tear the pair.
+/// A published generation, whose stamp names its revision and the running
+/// revision, so one read cannot tear the pair.
 struct Published {
     generation: Arc<Generation>,
-    applied: Option<Arc<Applied>>,
-    /// Startup revision, then the startup inputs with the first published
-    /// capability part. Later publishes leave it.
-    running_revision: Option<String>,
     /// Inputs `with_applied` published. The first capability publish names
     /// these with only the capability part replaced. A gateway.yaml or grants
-    /// reload changes `applied` and leaves this baseline.
+    /// reload changes the stamp and leaves this baseline.
     startup_inputs: Option<Arc<AppliedInputs>>,
-    /// The first capability publish has written `running_revision` from the
+    /// The first capability publish has written the running revision from the
     /// baseline. Later publishes do not.
     capability_running_set: bool,
     /// The served version's id in the config history: the revision of the
     /// newest version a full publish stored (`records_a_version`). An
     /// unchanged full publish and the part-only publishes (grants,
     /// capabilities) leave it, so it always names a version the history was
-    /// handed, while `applied` may name a revision it never stored.
+    /// handed, while the stamp may name a revision it never stored.
     recorded_revision: Option<String>,
 }
+
+#[path = "live_config_stamp.rs"]
+mod stamp;
 
 /// `applied`'s revision, for [`super::history::recorded_after`].
 fn revision_of(applied: Option<&Applied>) -> Option<&str> {
@@ -60,16 +60,9 @@ impl Applied {
     }
 }
 
-/// The published revision and the running revision, taken in one read.
-///
-/// `published` is the applied snapshot a record reads. `running` is the
-/// startup revision, or after the first capability publish the startup inputs
-/// with that part. One read, so a record never pairs one moment's published
-/// revision with another moment's running revision.
-pub(crate) struct AppliedNow {
-    pub(crate) published: Option<Arc<Applied>>,
-    pub(crate) running: Option<String>,
-}
+/// The published and the running revision from one read: a generation's
+/// stamp, so a record never pairs two moments' revisions.
+pub(crate) type AppliedNow = Stamp;
 
 /// Live, atomically-swappable config snapshot shared across the gateway.
 ///
@@ -108,10 +101,16 @@ pub struct LiveConfig {
     /// G5: how many generations this holder has published.
     #[cfg(test)]
     publishes: std::sync::atomic::AtomicU64,
+    /// Test counts of publish-observer calls and credentials signals.
+    #[cfg(test)]
+    signals: [std::sync::atomic::AtomicU64; 2],
     /// Test seam: runs inside [`Self::run_record`], after the published
     /// bytes are captured and before they are handed to the history hook.
     #[cfg(test)]
     record_pause: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Test seam: runs as a decision record is built, before any revision read.
+    #[cfg(test)]
+    decision_pause: parking_lot::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 #[path = "live_config_pending.rs"]
@@ -148,9 +147,8 @@ impl LiveConfig {
         let running = Arc::clone(seed.config());
         Self {
             inner: RwLock::new(Published {
-                generation: Arc::new(seed),
-                applied: None,
-                running_revision: None,
+                // Stamp fixed (empty) before any pin, so a republish copies.
+                generation: Generation::stamped(Arc::new(seed), Stamp::default()),
                 startup_inputs: None,
                 capability_running_set: false,
                 recorded_revision: None,
@@ -165,7 +163,11 @@ impl LiveConfig {
             #[cfg(test)]
             publishes: std::sync::atomic::AtomicU64::new(0),
             #[cfg(test)]
+            signals: Default::default(),
+            #[cfg(test)]
             record_pause: None,
+            #[cfg(test)]
+            decision_pause: parking_lot::Mutex::new(None),
         }
     }
 
@@ -361,14 +363,18 @@ impl LiveConfig {
             .clone()
             .and_then(|inputs| self.applied(inputs, Vec::new()));
         let inner = self.inner.get_mut();
-        inner.running_revision = applied.as_ref().map(|a| a.revision.clone());
         inner.startup_inputs = inputs.map(Arc::new);
         inner.capability_running_set = false;
         // The startup revision: its record stores that version, or finds it
         // already the newest kept (a restart on the same files).
         inner.recorded_revision =
             super::history::recorded_after(None, revision_of(applied.as_deref()), None);
-        inner.applied = applied;
+        // Published and running at once.
+        let running = applied.as_ref().map(|a| a.revision.clone());
+        inner.restamp(Stamp {
+            published: applied,
+            running,
+        });
         self
     }
 
@@ -420,7 +426,7 @@ impl LiveConfig {
     #[cfg(test)]
     #[must_use]
     pub(crate) fn running_revision(&self) -> Option<String> {
-        self.inner.read().running_revision.clone()
+        self.inner.read().generation.stamp().running.clone()
     }
 
     /// The served version's id in the config history (`recorded_revision`):
@@ -447,14 +453,12 @@ impl LiveConfig {
         }))
     }
 
-    /// The published revision and the running revision, from one read.
+    /// The published revision and the running revision, from one read: the
+    /// stamp of the generation published now. A record reads its request's
+    /// pin instead; this is for what has no request behind it.
     #[must_use]
     pub(crate) fn applied_now(&self) -> AppliedNow {
-        let inner = self.inner.read();
-        AppliedNow {
-            published: inner.applied.clone(),
-            running: inner.running_revision.clone(),
-        }
+        self.inner.read().generation.stamp().clone()
     }
 
     /// `raw` digested, with the grants and capability digests their own sinks
@@ -529,21 +533,22 @@ impl LiveConfig {
         let (previous, published, served) = {
             let _gate = self.admission.write();
             let mut inner = self.inner.write();
-            let current = inner.applied.as_deref();
+            let current = inner.applied();
             let previous = current.map(|applied| applied.revision.clone());
             let pending = current
                 .map(|applied| applied.pending_restart.clone())
                 .unwrap_or_default();
             let inputs = self.digest_over(raw, current);
             let pending = with_env_restart(pending, env_restart);
-            inner.applied = inputs.and_then(|inputs| self.applied(inputs, pending));
+            let stamp = inner.stamp_with(inputs.and_then(|inputs| self.applied(inputs, pending)));
+            inner.restamp(stamp);
             inner.recorded_revision = super::history::recorded_after(
                 previous.as_deref(),
-                revision_of(inner.applied.as_deref()),
+                revision_of(inner.applied()),
                 inner.recorded_revision.as_deref(),
             );
             #[cfg(test)]
-            if let (Some(files), Some(applied)) = (observed, inner.applied.as_ref()) {
+            if let (Some(files), Some(applied)) = (observed, inner.applied()) {
                 self.observe(crate::config_reload::history::seams::Observed::Swap {
                     revision: applied.revision.clone(),
                     files,
@@ -551,7 +556,7 @@ impl LiveConfig {
             }
             (
                 previous,
-                inner.applied.clone(),
+                inner.generation.stamp().published.clone(),
                 inner.recorded_revision.clone(),
             )
         };
@@ -584,7 +589,7 @@ impl LiveConfig {
             return;
         };
         let (pending, mut inputs) = {
-            let Some(current) = inner.applied.as_deref() else {
+            let Some(current) = inner.applied() else {
                 return;
             };
             if seq <= current.inputs.capability_seq {
@@ -594,15 +599,19 @@ impl LiveConfig {
         };
         inputs.capabilities = part.clone();
         inputs.capability_seq = seq;
+        let mut running = inner.generation.stamp().running.clone();
         if !inner.capability_running_set {
             if let Some(startup) = inner.startup_inputs.clone() {
                 let mut baseline = (*startup).clone();
                 baseline.capabilities = part;
-                inner.running_revision = Some(revision::config_revision(&key, &baseline));
+                running = Some(revision::config_revision(&key, &baseline));
             }
             inner.capability_running_set = true;
         }
-        inner.applied = self.applied(inputs, pending);
+        inner.restamp(Stamp {
+            published: self.applied(inputs, pending),
+            running,
+        });
     }
 
     /// The capability load sequence the last publish recorded.
@@ -619,8 +628,7 @@ impl LiveConfig {
     pub(crate) fn capability_seq(&self) -> u64 {
         self.inner
             .read()
-            .applied
-            .as_ref()
+            .applied()
             .map_or(0, |applied| applied.inputs.capability_seq)
     }
 
@@ -634,12 +642,13 @@ impl LiveConfig {
         let _gate = self.admission.write();
         let mut inner = self.inner.write();
         let key = self.revision_key?;
-        let replaced = Arc::clone(inner.applied.as_ref()?);
+        let replaced = Arc::clone(inner.generation.stamp().published.as_ref()?);
         let mut inputs = replaced.inputs.clone();
         let pending = replaced.pending_restart.clone();
         change(&key, &mut inputs);
         let published = self.applied(inputs, pending)?;
-        inner.applied = Some(Arc::clone(&published));
+        let stamp = inner.stamp_with(Some(Arc::clone(&published)));
+        inner.restamp(stamp);
         Some((replaced, published))
     }
 
@@ -706,26 +715,27 @@ impl LiveConfig {
         applied: impl FnOnce(Option<&Applied>, Vec<&'static str>) -> Option<Arc<Applied>>,
     ) -> Option<String> {
         self.published.call(Arc::clone(&generation));
+        #[cfg(test)]
+        self.signals[0].fetch_add(1, Ordering::SeqCst);
         let gate = self.admission.write();
         let (old, served) = {
             let mut inner = self.inner.write();
             let pending = pending_restart_fields(&self.running, generation.config());
-            let applied = applied(inner.applied.as_deref(), pending);
-            let running_revision = inner.running_revision.clone();
+            let applied = applied(inner.applied(), pending);
             let startup_inputs = inner.startup_inputs.clone();
             let capability_running_set = inner.capability_running_set;
             let recorded_revision = super::history::recorded_after(
-                revision_of(inner.applied.as_deref()),
+                revision_of(inner.applied()),
                 revision_of(applied.as_deref()),
                 inner.recorded_revision.as_deref(),
             );
             let served = recorded_revision.clone();
+            // The revision is fixed here, under the lock that swaps it in.
+            let generation = Generation::stamped(generation, inner.stamp_with(applied));
             let replaced = std::mem::replace(
                 &mut *inner,
                 Published {
                     generation,
-                    applied,
-                    running_revision,
                     startup_inputs,
                     capability_running_set,
                     recorded_revision,
@@ -745,6 +755,8 @@ impl LiveConfig {
         drop(gate);
         // An API key or identity provider may have gone with it.
         crate::events::credentials_changed();
+        #[cfg(test)]
+        self.signals[1].fetch_add(1, Ordering::SeqCst);
         // A large config is freed after the gate opens, never while a send
         // waits on it.
         drop(old);

@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use super::{CommentLoss, edit_config, edit_config_text, when_waiting_for_lock};
+use super::{CommentLoss, ConfigPlan, edit_config_text, plan_config, when_waiting_for_lock};
+use crate::cli_support::SecretPlan;
 use crate::config::{BackendConfig, Config};
 
 fn backend(command: &str) -> BackendConfig {
@@ -39,10 +40,11 @@ fn with_a_concurrent_add<T>(path: &Path, ours: impl FnOnce(Option<&mpsc::Sender<
     let at = path.to_path_buf();
     let other = std::thread::spawn(move || {
         started.recv().expect("released");
-        let added = edit_config(&at, CommentLoss::Refuse, |config| {
+        let added = plan_config(&at, CommentLoss::Refuse, |config| {
             config.backends.insert("x".into(), backend("x-server"));
-            Ok(())
-        });
+            Ok(SecretPlan::none())
+        })
+        .and_then(ConfigPlan::apply);
         let _ = finished.send(());
         added
     });
@@ -74,11 +76,12 @@ fn release(go: Option<&mpsc::Sender<()>>, path: &Path) {
 fn an_add_racing_another_add_keeps_both() {
     let (_dir, path) = config_file("backends:\n  a:\n    command: a-server\n");
     with_a_concurrent_add(&path, |go| {
-        edit_config(&path, CommentLoss::Refuse, |config| {
+        plan_config(&path, CommentLoss::Refuse, |config| {
             release(go, &path);
             config.backends.insert("y".into(), backend("y-server"));
-            Ok(())
+            Ok(SecretPlan::none())
         })
+        .and_then(ConfigPlan::apply)
         .expect("ours written")
     });
     let names = names(&path);
@@ -94,11 +97,12 @@ fn a_remove_racing_an_add_keeps_the_add() {
     let (_dir, path) =
         config_file("backends:\n  a:\n    command: a-server\n  b:\n    command: b-server\n");
     with_a_concurrent_add(&path, |go| {
-        edit_config(&path, CommentLoss::Refuse, |config| {
+        plan_config(&path, CommentLoss::Refuse, |config| {
             release(go, &path);
             config.backends.remove("b");
-            Ok(())
+            Ok(SecretPlan::none())
         })
+        .and_then(ConfigPlan::apply)
         .expect("ours written")
     });
     assert_eq!(names(&path), vec!["a".to_string(), "x".to_string()]);
@@ -110,12 +114,14 @@ fn a_remove_racing_an_add_keeps_the_add() {
 fn a_forced_rewrite_racing_an_add_keeps_the_add() {
     let (_dir, path) = config_file("# mine\nbackends:\n  a:\n    command: a-server\n");
     let edited = with_a_concurrent_add(&path, |go| {
-        edit_config(&path, CommentLoss::Rewrite, |config| {
+        plan_config(&path, CommentLoss::Rewrite, |config| {
             release(go, &path);
             config.server.port = 39_999;
-            Ok(())
+            Ok(SecretPlan::none())
         })
+        .and_then(ConfigPlan::apply)
         .expect("ours written")
+        .dropped
     });
     let config = Config::load_literal_with_text(&path).expect("loads").0;
     assert_eq!(config.server.port, 39_999);
@@ -216,11 +222,13 @@ fn a_removal_names_the_comments_it_took() {
     let (_dir, path) = config_file(
         "backends:\n  a:\n    command: a-server\n  b:\n    # b's note\n    command: b-server\n",
     );
-    let edited = edit_config(&path, CommentLoss::Refuse, |config| {
+    let edited = plan_config(&path, CommentLoss::Refuse, |config| {
         config.backends.remove("b");
-        Ok(())
+        Ok(SecretPlan::none())
     })
-    .expect("removed");
+    .and_then(ConfigPlan::apply)
+    .expect("removed")
+    .dropped;
     assert_eq!(edited, ["line 5"]);
 }
 

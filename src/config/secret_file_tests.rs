@@ -268,7 +268,9 @@ fn integrity_file_readable_loads_and_writable_refused() {
     let path = dir.path().join("ca.pem");
     write_mode(&path, "public", 0o644);
     assert_eq!(
-        super::read_secret_file(&path, super::SecretFile::TlsCert).expect("0644 loads"),
+        super::read_secret_file(&path, super::SecretFile::TlsCert)
+            .expect("0644 loads")
+            .expose_str(),
         "public"
     );
     write_mode(&path, "public", 0o664);

@@ -265,6 +265,7 @@ mod tests {
             principal: &str,
         ) -> crate::gateway::auth::AuthenticatedClient {
             crate::gateway::auth::AuthenticatedClient {
+                previous_secret: false,
                 name: "k".to_owned(),
                 rate_limit: 0,
                 backends: vec!["*".to_owned()],

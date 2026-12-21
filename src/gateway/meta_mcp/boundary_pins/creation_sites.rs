@@ -22,7 +22,7 @@ use super::scan::{Place, Sink, expr_attrs, item_attrs, test_only, walk};
 const ROOTS: [&str; 3] = ["src/lib.rs", "src/main.rs", "src/bin/provenance-eval.rs"];
 
 /// The crate's own writers: a call to one is a `helper` site.
-const HELPERS: [&str; 8] = [
+const HELPERS: [&str; 9] = [
     "write_atomic",
     "copy_keeping_access",
     "create_new_private",
@@ -31,6 +31,7 @@ const HELPERS: [&str; 8] = [
     "create_dir_private",
     "create_file_like",
     "create_like",
+    "create_in",
 ];
 
 /// (file, function, kind) -> calls.
@@ -108,6 +109,18 @@ impl<'ast> Visit<'ast> for Body {
             self.count("open-create");
         }
         syn::visit::visit_expr_method_call(self, call);
+    }
+
+    // A raw `openat` that creates names `OFlags::CREATE`, and a raw
+    // `NtCreateFile` that creates names `FILE_CREATE`; each is counted where
+    // it is named, since the call may take the flags through a binding.
+    fn visit_expr_path(&mut self, expr: &'ast syn::ExprPath) {
+        if ends_with(&expr.path, &["OFlags", "CREATE"]) {
+            self.count("oflags-create");
+        } else if ends_with(&expr.path, &["FILE_CREATE"]) {
+            self.count("nt-create");
+        }
+        syn::visit::visit_expr_path(self, expr);
     }
 }
 
@@ -261,6 +274,37 @@ fn a_second_create_in_one_function_changes_its_count() {
     let key = |file: &str| (file.to_owned(), "f".to_owned(), "fs-write".to_owned());
     assert_eq!(sites.counts.get(&key("a.rs")), Some(&1));
     assert_eq!(sites.counts.get(&key("b.rs")), Some(&2));
+}
+
+/// A raw `openat` that creates (`OFlags::CREATE`) is a creation site too:
+/// the flag is counted where it is named, as the call may take it by binding.
+#[test]
+fn a_raw_create_flag_is_a_creation_site() {
+    let body: syn::Block = syn::parse_quote!({
+        let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
+        let fd = rustix::fs::openat(&dir, name, flags, mode)?;
+    });
+    let mut sites = Sites::default();
+    sites.function("a.rs", "f", &body);
+    let key = (
+        "a.rs".to_owned(),
+        "f".to_owned(),
+        "oflags-create".to_owned(),
+    );
+    assert_eq!(sites.counts.get(&key), Some(&1));
+}
+
+/// A raw `NtCreateFile` that creates (`FILE_CREATE`) is a creation site too,
+/// counted where the disposition is named.
+#[test]
+fn a_raw_nt_create_disposition_is_a_creation_site() {
+    let body: syn::Block = syn::parse_quote!({
+        let disposition = if new { FILE_CREATE } else { FILE_OPEN };
+    });
+    let mut sites = Sites::default();
+    sites.function("a.rs", "f", &body);
+    let key = ("a.rs".to_owned(), "f".to_owned(), "nt-create".to_owned());
+    assert_eq!(sites.counts.get(&key), Some(&1));
 }
 
 /// Every creating call the walk counts, by (file, function, kind).

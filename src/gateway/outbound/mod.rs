@@ -33,7 +33,7 @@ use crate::protocol::{JsonRpcNotification, JsonRpcResponse};
 use crate::security::tenant_reads::{ReadAttribution, ReadTicket, ReadVerdict};
 
 pub(crate) use audit::{REJECTION_AUDIT_PERMITS, RejectionAudit, audit_rejection, recorded};
-pub(crate) use callback::{CallbackSend, callback_frame, send_callback};
+pub(crate) use callback::{CallbackSend, callback_frame, peek_callback, send_callback};
 pub(crate) use http::{HeldAnswerId, carry_record, emit_http, emit_http_checked, to_http};
 /// The read token: built only in the judge.
 #[cfg(feature = "firewall")]
@@ -451,6 +451,10 @@ mod caller_key_record_tests;
 #[cfg(all(test, feature = "firewall"))]
 #[path = "coverage_tests.rs"]
 mod coverage_tests;
+#[cfg(tp5)]
+#[cfg(all(test, feature = "firewall"))]
+#[path = "poll_page_tests.rs"]
+mod poll_page_tests;
 #[cfg(tp5)]
 #[cfg(all(test, feature = "firewall"))]
 #[path = "read_scope_scan_tests.rs"]

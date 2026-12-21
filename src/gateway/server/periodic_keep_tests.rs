@@ -290,7 +290,7 @@ async fn the_cost_saver_keeps_its_dir_through_a_tick() {
     let seams = periodic_seams(&root);
     let (reached, release) = seams.pre_save.arm();
     let cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..CostGovernanceConfig::default()
     };
     let registry = Arc::new(CostRegistry::new(&cfg));

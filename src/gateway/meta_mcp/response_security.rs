@@ -530,9 +530,13 @@ pub(crate) fn chain_after_gates(
 pub(in crate::gateway) struct DeliveryCredential {
     pub(in crate::gateway) kind: crate::security::audit::CredentialKind,
     pub(in crate::gateway) principal: crate::gateway::record_principal::RecordPrincipal,
+    /// The request's own previous-secret match, as its invocation record
+    /// carries it; false where no request's client is at hand.
+    pub(in crate::gateway) previous_secret: bool,
 }
 impl DeliveryCredential {
-    /// Exactly `AuditWho::from_request`'s two fields for `client`.
+    /// Exactly `AuditWho::from_request`'s fields for `client`: its kind, its
+    /// principal and its previous-secret match.
     pub(in crate::gateway) fn of(
         client: Option<&crate::gateway::auth::AuthenticatedClient>,
         key: &crate::gateway::record_principal::RecordPrincipalKey,
@@ -540,6 +544,7 @@ impl DeliveryCredential {
         Self {
             kind: crate::security::audit::CredentialKind::of(client),
             principal: crate::gateway::auth::AuthenticatedClient::record_principal_of(client, key),
+            previous_secret: client.is_some_and(|c| c.previous_secret),
         }
     }
     /// The stdio transport.
@@ -552,6 +557,7 @@ impl DeliveryCredential {
                 crate::gateway::server::STDIO_CREDENTIAL_PRINCIPAL.to_owned(),
             )
             .record_form(key),
+            previous_secret: false,
         }
     }
 }

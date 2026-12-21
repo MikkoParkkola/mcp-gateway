@@ -5,16 +5,16 @@
 // does (src/gateway/ui/mod.rs and shell.rs), so the shell runs unchanged:
 //
 //   /ui, /ui/classic       a stand-in for the classic page (fixtures/classic.html)
-//   /ui/assets/{file}      an asset from shell.rs's ASSETS table, by exact name
+//   /ui/assets/{file}      an asset of the served set, by its exact served name
 //   /ui/api/{path}         fixtures/api/{path}.json for GET, else 404
 //   POST /ui/signin        stand-in for the no-JS sign-in route
 //   GET /dashboard         the signed-in page ("Signed in")
-//   /ui/{*path}            the shell document, with the gateway's CSP and the
+//   /ui/{*path}            the built shell document, with the gateway's CSP and the
 //                          Referrer-Policy parsed from shell.rs
 //
-// The asset table and that Referrer-Policy are parsed from shell.rs rather
-// than copied, and the CSP is built as shell.rs builds it:
-// src/gateway/ui/csp-base.txt with the SHA-256 of the document's inlined frame.
+// The served set (assets under their content-hashed names, the built document and its CSP) comes from
+// asset-names.mjs, which computes it as shell.rs does (a lib row, T3, holds the two equal); the Referrer-Policy
+// is parsed from shell.rs rather than copied.
 // Answers are gzip by the gateway's one rule, src/gateway/ui/compression.json
 // (tower-http's default predicate), so the tests cannot drift from what the
 // gateway serves. Node stdlib only.
@@ -23,34 +23,14 @@ import { createServer } from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
+import { servedSet } from './asset-names.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const UI_DIR = join(HERE, '..', 'src', 'gateway', 'ui');
-const SHELL_DIR = join(UI_DIR, 'shell');
 const SHELL_RS = readFileSync(join(UI_DIR, 'shell.rs'), 'utf8');
 const FIXTURES = join(HERE, 'fixtures');
 const CONTRACT = JSON.parse(readFileSync(join(UI_DIR, 'compression.json'), 'utf8'));
-
-/** The policy shell.rs builds: the base with the inlined frame's hash source. */
-function buildCsp() {
-  const doc = readFileSync(join(SHELL_DIR, 'index.html'), 'utf8');
-  const m = doc.match(/<style id="frame">([\s\S]*?)<\/style>/);
-  if (!m) throw new Error('index.html: no <style id="frame">');
-  const digest = createHash('sha256').update(m[1], 'utf8').digest('base64');
-  return readFileSync(join(UI_DIR, 'csp-base.txt'), 'utf8').trim().replace('{frame}', `'sha256-${digest}'`);
-}
-
-/** Asset name to file, from the ASSETS table. */
-function parseAssets(src) {
-  const table = new Map();
-  for (const m of src.matchAll(/"([\w.-]+)",\s*include_bytes!\("shell\/([^"]+)"\)/g)) {
-    table.set(m[1], join(SHELL_DIR, m[2]));
-  }
-  if (table.size === 0) throw new Error('shell.rs: ASSETS table not found');
-  return table;
-}
 
 /** The shell document's Referrer-Policy, from the one REFERRER_POLICY entry. No match, no server: never a default. */
 function parseReferrerPolicy(src) {
@@ -60,8 +40,10 @@ function parseReferrerPolicy(src) {
   return found[0];
 }
 
-const CSP = buildCsp();
-const ASSETS = parseAssets(SHELL_RS);
+const SET = servedSet();
+const CSP = SET.csp;
+/** Served name to served bytes. */
+const ASSETS = new Map(SET.assets.map((a) => [a.served, a.bytes]));
 const REFERRER_POLICY = parseReferrerPolicy(SHELL_RS);
 const TYPES = { css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', woff2: 'font/woff2', svg: 'image/svg+xml', png: 'image/png' };
 /** The one key POST /ui/signin accepts. The browser rows post this exact body. */
@@ -110,9 +92,9 @@ function gzips(req, type, len) {
   return len >= CONTRACT.min_bytes && !never;
 }
 
-/** The shell document, plus the fixture pages when the test asked for them. */
+/** The built shell document, plus the fixture pages when the test asked for them. */
 function shellDocument(req) {
-  const doc = readFileSync(join(SHELL_DIR, 'index.html'), 'utf8');
+  const doc = SET.document;
   if (!/(?:^|;\s*)fixture-pages=1(?:;|$)/.test(req.headers.cookie ?? '')) return doc;
   return doc.replace('</head>', '<script type="module" src="/ui/assets/fixture-pages.mjs"></script>\n</head>');
 }
@@ -255,22 +237,23 @@ function handle(req, res) {
     if (!get) return send(res, 405, { allow: 'GET,HEAD' }, '');
     return send(res, 200, { 'content-type': 'text/html; charset=utf-8' }, readFileSync(join(FIXTURES, 'classic.html')));
   }
-  // Test-only page registrations (fixtures/fixture-pages.mjs), never in ASSETS.
+  // Test-only page registrations (fixtures/fixture-pages.mjs), never in the served set.
   if (path === '/ui/assets/fixture-pages.mjs' && get) {
-    const shell = [...ASSETS.keys()].find((n) => /^shell\.[0-9a-f]{12}\.js$/.test(n));
+    const shell = SET.assets.find((a) => a.plain === 'shell.js')?.served;
     if (!shell) return send(res, 404, {}, '');
     const src = readFileSync(join(FIXTURES, 'fixture-pages.mjs'), 'utf8').replaceAll('__SHELL__', `/ui/assets/${shell}`);
     return send(res, 200, { 'content-type': TYPES.js }, src);
   }
   if (path.startsWith('/ui/assets/')) {
-    const file = ASSETS.get(path.slice('/ui/assets/'.length));
-    if (!get || !file) return send(res, 404, {}, '');
-    const ext = file.split('.').pop();
+    const name = path.slice('/ui/assets/'.length);
+    const bytes = ASSETS.get(name);
+    if (!get || !bytes) return send(res, 404, {}, '');
+    const ext = name.split('.').pop();
     return send(res, 200, {
       'content-type': TYPES[ext] ?? 'application/octet-stream',
       'cache-control': 'public, max-age=31536000, immutable',
       'x-content-type-options': 'nosniff',
-    }, readFileSync(file));
+    }, bytes);
   }
   if (path === '/ui/api' || path.startsWith('/ui/api/')) {
     const rel = path.slice('/ui/api/'.length);

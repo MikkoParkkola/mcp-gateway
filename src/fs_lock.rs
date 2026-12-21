@@ -259,10 +259,10 @@ impl ExclusiveFileLock {
     /// until `deadline`, with the same outcome at the deadline (`TimedOut`
     /// for a held lock, the `PermissionDenied` refusal for a refused one).
     #[cfg_attr(
-        not(test),
+        not(any(test, feature = "webui")),
         expect(
             dead_code,
-            reason = "the per-user vault lock calls it once its branch lands"
+            reason = "the per-user vault lock calls it once its branch lands; logout calls it with the web UI"
         )
     )]
     pub(crate) fn acquire_until(

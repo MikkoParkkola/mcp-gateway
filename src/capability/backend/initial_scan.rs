@@ -40,6 +40,8 @@ impl CapabilityBackend {
             .store(0, std::sync::atomic::Ordering::Release);
         self.initial_scan
             .store(0, std::sync::atomic::Ordering::Release);
+        self.scan_failures
+            .store(0, std::sync::atomic::Ordering::Release);
     }
 
     /// Record that the startup scan has loaded every configured directory.
@@ -66,6 +68,31 @@ impl CapabilityBackend {
     pub(crate) fn mark_initial_scan_failed(&self) {
         self.initial_scan
             .fetch_or(FAILED, std::sync::atomic::Ordering::Release);
+    }
+
+    /// A startup scan attempt failed (a panic or a join failure). The error
+    /// itself goes to the operator log, never to readiness.
+    pub(crate) fn note_scan_attempt_failed(&self) {
+        self.scan_failures
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+
+    /// How many startup scan attempts have failed since the scan began.
+    #[cfg(test)]
+    pub(crate) fn scan_attempts_failed(&self) -> u32 {
+        self.scan_failures
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// What readiness says once five startup attempts have failed and the scan
+    /// still has not published: a fixed, public-safe text, with no error in it.
+    pub(crate) fn scan_failure_reason(&self) -> Option<&'static str> {
+        const FIVE: u32 = 5;
+        let failed = self
+            .scan_failures
+            .load(std::sync::atomic::Ordering::Acquire);
+        (failed >= FIVE && !self.initial_scan_complete())
+            .then_some("capabilities failed to load, retrying")
     }
 
     /// A capability reload arrived: hold it if the scan has not completed.
@@ -166,7 +193,7 @@ impl CapabilityBackend {
     ) -> (Vec<super::CapabilityDefinition>, bool, u64, Vec<String>) {
         let caps = self.capabilities.read();
         (
-            caps.entries.clone(),
+            caps.winners().map(|(c, _)| c.clone()).collect(),
             self.initial_scan_loaded_every_directory(),
             self.catalogue_generation(),
             caps.refused.iter().chain(&caps.unloaded).cloned().collect(),

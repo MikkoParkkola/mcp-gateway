@@ -44,7 +44,10 @@ async fn revoke(gw: &Gateway) {
     gw.fixture
         .handles()
         .revocation
-        .invalidate(&alice_key())
+        .invalidate(
+            &alice_key(),
+            crate::personal_accounts::ProviderFamily::Other,
+        )
         .await
         .expect("the seeded grant revokes");
 }

@@ -163,6 +163,7 @@ pub(super) fn stdio_caller_context<'a>(
     era: crate::protocol::meta::Era,
 ) -> MetaMcpCallerContext<'a> {
     MetaMcpCallerContext {
+        previous_secret: false,
         // No task here: this fixture is a synchronous call. Production stdio
         // serves `tasks/*` when its store is open, and fills the task after
         // the route stage, X14 included, has run (MIK-8160.X14.3).

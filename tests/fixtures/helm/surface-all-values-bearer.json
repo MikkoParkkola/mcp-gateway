@@ -1,6 +1,7 @@
 {
   "nameOverride": "gw",
   "fullnameOverride": "surface-gw",
+  "capabilitiesLock": "{\"version\":1,\"entries\":[]}",
   "replicaCount": 1,
   "image": {
     "registry": "ghcr.io",

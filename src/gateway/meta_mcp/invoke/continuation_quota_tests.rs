@@ -175,6 +175,7 @@ fn t4_oidc_gives_identity_quota_when_an_identity_is_passed() {
         "https://idp.example".to_owned(),
     );
     let client = crate::gateway::auth::AuthenticatedClient {
+        previous_secret: false,
         name: "alice".to_owned(),
         rate_limit: 0,
         backends: vec!["*".to_owned()],

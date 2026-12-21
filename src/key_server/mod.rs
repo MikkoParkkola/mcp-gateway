@@ -44,6 +44,11 @@ pub(crate) mod email_hmac_store;
 #[cfg(tp5)]
 #[cfg(test)]
 mod email_subject_tests;
+/// The one email-trust rule and the address normalisers.
+pub(crate) mod email_trust;
+#[cfg(tp5)]
+#[cfg(test)]
+pub(crate) mod email_trust_tests;
 pub mod handler;
 #[cfg(tp5)]
 #[cfg(test)]
@@ -76,6 +81,10 @@ mod piilog_capture_tests;
 #[cfg(test)]
 mod piilog_docs_tests;
 pub mod policy;
+/// Scope resolution never grants beyond the policy or the request.
+#[cfg(tp5)]
+#[cfg(test)]
+mod scope_invariant_tests;
 pub mod store;
 
 use std::sync::Arc;
@@ -84,6 +93,7 @@ use tracing::debug;
 
 use crate::config::{KeyServerConfig, KeyServerOidcConfig};
 use crate::gateway::auth::{AuthenticatedClient, QuotaPrincipal};
+use crate::personal_accounts::reserved_clients::ReservedClients;
 use oidc::VerifiedIdentity;
 use policy::RequestedScopes;
 
@@ -137,12 +147,24 @@ pub struct KeyServer {
 }
 
 impl KeyServer {
-    /// Create a new key server from configuration and the installation key
-    /// its audit records hash emails with.
+    /// As [`Self::with_reserved_clients`] with no reserved client.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn new(config: KeyServerConfig, email_key: Arc<email_hash::EmailHashKey>) -> Self {
+        Self::with_reserved_clients(config, email_key, ReservedClients::none())
+    }
+
+    /// Create a new key server from configuration, the installation key its
+    /// audit records hash emails with, and the consent clients its verifier
+    /// refuses (required: an unwired production key server does not compile).
+    #[must_use]
+    pub(crate) fn with_reserved_clients(
+        config: KeyServerConfig,
+        email_key: Arc<email_hash::EmailHashKey>,
+        reserved: ReservedClients,
+    ) -> Self {
         let store = Arc::new(InMemoryTokenStore::for_config(&config));
-        let oidc = Arc::new(OidcVerifier::new(config.oidc.clone()));
+        let oidc = Arc::new(OidcVerifier::new(config.oidc.clone(), reserved));
         let policy = Arc::new(PolicyEngine::new(config.policies.clone()));
 
         Self {
@@ -232,6 +254,7 @@ impl KeyServer {
 
         let actor = oidc_client_identity_key(&temp.identity);
         let client = AuthenticatedClient {
+            previous_secret: false,
             // The quota follows the verified identity, not this token: a second
             // exchange for the same issuer/subject must not mint a second cap.
             quota_principal: Some(QuotaPrincipal::oidc_identity(&actor)),
@@ -326,6 +349,7 @@ impl KeyServer {
 
         let actor = oidc_client_identity_key(&identity);
         let client = AuthenticatedClient {
+            previous_secret: false,
             // Same identity, same material, same kind as the exchanged token
             // above: one person's two credential mechanisms are one bucket.
             quota_principal: Some(QuotaPrincipal::oidc_identity(&actor)),

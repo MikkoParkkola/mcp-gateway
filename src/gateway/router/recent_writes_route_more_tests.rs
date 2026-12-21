@@ -179,7 +179,7 @@ async fn r10e_a_call_the_spend_gate_refuses_is_not_counted() {
     use crate::cost_accounting::config::CostGovernanceConfig;
     use std::sync::Arc;
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     cfg.tool_costs.insert("read".to_string(), 1.0);

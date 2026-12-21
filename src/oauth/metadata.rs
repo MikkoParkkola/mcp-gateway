@@ -113,7 +113,9 @@ where
 pub enum IssuerSource {
     /// Published by the resource server in its protected-resource metadata.
     /// The server chose every character, so RFC 8414 s3.3's "identical" is
-    /// compared literally.
+    /// compared literally, with one exception: two bare origins (scheme and
+    /// authority only) that differ by a single trailing slash match, in either
+    /// direction. A path-bearing issuer must match exactly.
     Advertised,
     /// Synthesised here by [`base_url`] from the resource URL: scheme, host
     /// and port, no path and never a trailing slash. Nothing in it reflects
@@ -158,14 +160,23 @@ impl AuthorizationServerMetadata {
         //
         // How exactly depends on who wrote the string being matched against,
         // which is what `source` records. An advertised identifier is the
-        // server's own spelling, so it is compared literally. A synthesised
-        // origin is ours -- `scheme://host[:port]`, never slash-terminated --
-        // and carries none of the server's spelling, so a trailing slash is
+        // server's own spelling, so it is compared literally, with one
+        // deliberate deviation from RFC 8414 s3.3's "identical": two
+        // origin-only identifiers (see `same_origin_issuer`) that differ only
+        // by one trailing slash match, in either direction. Google advertises
+        // `https://accounts.google.com/` and publishes metadata saying
+        // `https://accounts.google.com`. The deviation is safe because both
+        // strings then have the identical scheme and authority, so the
+        // well-known URL fetched is identical and no other server can answer.
+        // Anything with a path stays literal. A synthesised origin is ours --
+        // `scheme://host[:port]`, never slash-terminated -- and carries none of
+        // the server's spelling, so a trailing slash in the response is
         // tolerated there rather than locking out every server that publishes
-        // one, Auth0 among them. Normalising BOTH let one advertised
-        // identifier satisfy a discovery aimed at a different one.
+        // one, Auth0 among them.
         let issuer_matches = match source {
-            IssuerSource::Advertised => metadata.issuer == base_url,
+            IssuerSource::Advertised => {
+                metadata.issuer == base_url || same_origin_issuer(&metadata.issuer, base_url)
+            }
             // Only the response side is trimmed. `base_url()` never produces a
             // trailing slash, so trimming it too would be a normalisation with
             // nothing to normalise -- and would quietly restore the both-sides
@@ -236,6 +247,32 @@ impl ProtectedResourceMetadata {
     }
 }
 
+/// Whether two issuer strings are the same origin-only identifier, spelled with
+/// and without one trailing slash.
+///
+/// Judged on the raw strings, never parsed: at most one trailing `/` comes off
+/// each, what remains must be `scheme://authority` with nothing after the
+/// authority (no `/`, `\`, `?`, `#`) and no userinfo (`@`), no whitespace or
+/// control character anywhere, and a scheme in RFC 3986's grammar; the two must
+/// then be byte-identical. No case folding, default-port folding or
+/// percent-decoding: any other difference is a mismatch.
+fn same_origin_issuer(a: &str, b: &str) -> bool {
+    fn origin_only(s: &str) -> Option<&str> {
+        let s = s.strip_suffix('/').unwrap_or(s);
+        let (scheme, authority) = s.split_once("://")?;
+        let scheme_ok = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+        let plain = scheme_ok
+            && !authority.is_empty()
+            && !authority.contains(['/', '\\', '?', '#', '@'])
+            && !s.contains(|c: char| c.is_whitespace() || c.is_control());
+        plain.then_some(s)
+    }
+    matches!((origin_only(a), origin_only(b)), (Some(x), Some(y)) if x == y)
+}
+
 /// Extract the base URL (scheme + host + port) from a full URL
 pub fn base_url(url: &str) -> Result<String> {
     let parsed = Url::parse(url).map_err(|e| Error::OAuth(format!("Invalid URL: {e}")))?;
@@ -275,6 +312,10 @@ pub fn well_known_url(input: &str, suffix: &str) -> Result<String> {
     let path = parsed.path().trim_end_matches('/');
     Ok(format!("{authority}/.well-known/{suffix}{path}"))
 }
+
+#[cfg(tp5)]
+#[cfg(test)]
+mod issuer_tests;
 
 #[cfg(tp5)]
 #[cfg(test)]
@@ -396,27 +437,6 @@ mod tests {
             assert!(!text.contains(&authority), "the URL is echoed: {text}");
             assert!(text.ends_with(": response parse failed"), "{text}");
         }
-    }
-
-    #[tokio::test]
-    async fn an_advertised_issuer_is_held_to_the_rfc_s_identical() {
-        // The resource server advertised this identifier, so every character
-        // in it is the authorization server's own. Two spellings of one origin
-        // are still two identifiers, and credentials filed under one must not
-        // be reachable by discovery aimed at the other.
-        let (listener, base) = bound_base().await;
-        let served = serve_metadata_at(listener, &format!("{base}/")).await;
-        let err = AuthorizationServerMetadata::discover(
-            &Client::new(),
-            &served,
-            IssuerSource::Advertised,
-        )
-        .await
-        .expect_err("an advertised issuer differing by a trailing slash must be refused");
-        assert!(
-            err.to_string().contains("issuer mismatch"),
-            "unexpected error: {err}"
-        );
     }
 
     #[tokio::test]

@@ -318,9 +318,9 @@ fn a_held_kill_needs_no_stop_first() {
 
 /// The rescue resumes a stopped process that took a member's pid after it: here
 /// the "member" is the child under an earlier start time, the same pid.
-/// Red if the rescue does not signal, or signals a running process.
+/// Red if the rescue does not signal, or signals a process older than the member.
 #[test]
-fn a_rescue_resumes_a_stopped_reuser_and_leaves_a_running_one() {
+fn a_rescue_resumes_a_later_reuser_and_leaves_an_older_one() {
     let mut child = sleeper();
     let real = identity(&child);
     let member = Identity {
@@ -330,8 +330,8 @@ fn a_rescue_resumes_a_stopped_reuser_and_leaves_a_running_one() {
     let mut table = LinuxTable::new();
     assert_eq!(
         table.rescue(member),
-        Rescue::NothingToDo,
-        "running: left alone"
+        Rescue::Resumed,
+        "a running later-born process: resumed, a pending stop discarded"
     );
     assert_eq!(table.signal(real, Sig::Stop, false), Ok(Handle::ByPid));
     assert!(settle(&mut table, real, ProcState::Stopped), "stopped");

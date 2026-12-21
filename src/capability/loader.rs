@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Capability directory loader
 
+use super::lock::Lock;
+use super::verify::{Admission, Finding, Verdict};
 use super::{
     CapabilityDefinition, Issue, IssueSeverity, validate_capability, validate_capability_definition,
 };
@@ -11,6 +13,20 @@ use tracing::{debug, info, warn};
 
 /// Loader for capability definitions from directories
 pub struct CapabilityLoader;
+
+/// The error for a root with a directory under it that could not be opened or
+/// listed: the count, and the first such directory with its reason.
+fn unlisted_root_error(root: &Path, coverage: &super::reader::Coverage) -> Error {
+    let first = coverage
+        .first_unlisted_detail()
+        .map(|detail| format!("; {detail}"))
+        .unwrap_or_default();
+    Error::Config(format!(
+        "Failed to read directory {}: {} subdirectory listing(s) failed{first}",
+        root.display(),
+        coverage.unlisted
+    ))
+}
 
 /// One capability file the loader parsed, with the bytes that parse accepted.
 pub(crate) struct LoadedCapability {
@@ -25,7 +41,8 @@ pub(crate) struct LoadedCapability {
 /// A file in a readable directory that could not be read or parsed.
 pub(crate) struct FileFailure {
     /// [`source_path`] of the file that failed. The error itself is logged
-    /// where the read fails; callers need only which file.
+    /// where the read fails; callers need only which file. A directory under
+    /// the root that cannot be listed is not a row here: it fails the root.
     pub(crate) path: String,
 }
 
@@ -38,6 +55,59 @@ pub(crate) struct DirectoryFiles {
     pub(crate) files: Vec<LoadedCapability>,
     /// Files that did not. The directory itself was readable.
     pub(crate) failures: Vec<FileFailure>,
+    /// The walk stopped at a bound: entries under this root were not
+    /// examined, so the catalogue built from it is partial.
+    pub(crate) partial: bool,
+    /// Each file judged against the lock, in walk order. Empty when no lock
+    /// was in force.
+    pub(crate) findings: Vec<Finding>,
+}
+
+/// Judge one file the walk read against `lock`: its finding is kept, its
+/// definition (when it may be served) joins `files`, and a file that does not
+/// parse at all is a plain failure.
+fn judge_read(
+    lock: &Lock,
+    root: &str,
+    read: super::reader::ReadFile,
+    files: &mut Vec<LoadedCapability>,
+    failures: &mut Vec<FileFailure>,
+    findings: &mut Vec<Finding>,
+) {
+    let source = source_path(root, &read.path);
+    let relative = relative_of(root, &read.path);
+    let judged = super::verify::judge(lock, root, &relative, &source, &read.bytes);
+    if let Some(found) = &judged.finding {
+        if found.verdict == Verdict::Unapproved && found.admission == Admission::Admitted {
+            warn!(path = %source, capability = %found.name, "capability file is not approved");
+        }
+        findings.push(found.clone());
+    }
+    match judged.definition {
+        Some(definition) => {
+            debug!(name = %definition.name, path = %read.path.display(), "Loaded capability");
+            files.push(LoadedCapability {
+                path: source,
+                bytes: read.bytes,
+                definition,
+            });
+        }
+        // Judged and refused: nothing to serve, and not a read failure; the
+        // finding says why.
+        None if judged.finding.is_some() => {}
+        None => {
+            warn!(path = %read.path.display(), "Failed to load capability: it does not parse");
+            failures.push(FileFailure { path: source });
+        }
+    }
+}
+
+/// `file`'s path below the configured `root`, with `/` separators: the lock's
+/// second key. A file the prefix does not contain keeps its full display.
+pub(crate) fn relative_of(root: &str, file: &Path) -> String {
+    let trimmed = root.trim_end_matches(['/', '\\']);
+    let below = file.strip_prefix(Path::new(trimmed)).unwrap_or(file);
+    below.to_string_lossy().replace('\\', "/")
 }
 
 /// The path a served file is known by: `root` exactly as configured, joined
@@ -97,6 +167,21 @@ impl CapabilityLoader {
     ///
     /// As [`Self::load_directory`].
     pub(crate) async fn load_directory_with_paths(path: &str) -> Result<DirectoryFiles> {
+        Self::load_directory_judged(path, None).await
+    }
+
+    /// [`Self::load_directory_with_paths`], each file judged against `lock`
+    /// when one is in force: the digest of the bytes read decides, the file's
+    /// own `sha256:` line is inert, and each judged file leaves a finding.
+    /// With no lock the 3.x in-file check applies, unchanged.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::load_directory`].
+    pub(crate) async fn load_directory_judged(
+        path: &str,
+        lock: Option<&Lock>,
+    ) -> Result<DirectoryFiles> {
         // Before the directory is read, and before any await, so a row can
         // hold this operation at its load on the thread that is polling it.
         #[cfg(test)]
@@ -118,10 +203,80 @@ impl CapabilityLoader {
             )));
         }
 
+        // Every read goes through the one confined, bounded reader, off the
+        // async workers: it never leaves the root and never blocks on a FIFO.
+        let owned = path.to_path_buf();
+        let walk = tokio::task::spawn_blocking(move || {
+            super::reader::walk(&owned, &super::reader::Bounds::DEFAULT)
+        })
+        .await
+        .map_err(|e| Error::Config(format!("Capability directory walk stopped: {e}")))?
+        .map_err(|e| Error::Config(format!("Failed to read directory {}: {e}", path.display())))?;
+
+        // A directory under the root that could not be opened or listed fails
+        // the root, as it did before the reader: what lies below it is
+        // unknown, so the catalogue must not look complete.
+        if walk.coverage.unlisted > 0 {
+            return Err(unlisted_root_error(path, &walk.coverage));
+        }
+
         let mut files = Vec::new();
         let mut failures = Vec::new();
-        Self::load_directory_recursive(root, path, &mut files, &mut failures).await?;
+        let mut findings = Vec::new();
+        for unread in walk.unread {
+            warn!(
+                path = %unread.path.display(),
+                reason = ?unread.why,
+                "Capability file not read",
+            );
+            failures.push(FileFailure {
+                path: source_path(root, &unread.path),
+            });
+        }
+        for read in walk.files {
+            // Large catalogues load in the background at startup; yield
+            // between parses so the gateway listener remains responsive.
+            tokio::task::yield_now().await;
+            if let Some(lock) = lock {
+                judge_read(lock, root, read, &mut files, &mut failures, &mut findings);
+                continue;
+            }
+            match Self::parse_read(read.bytes, &read.path) {
+                Ok((bytes, definition)) => {
+                    debug!(name = %definition.name, path = %read.path.display(), "Loaded capability");
+                    files.push(LoadedCapability {
+                        path: source_path(root, &read.path),
+                        bytes,
+                        definition,
+                    });
+                }
+                Err(e) => {
+                    warn!(error = %e, path = %read.path.display(), "Failed to load capability");
+                    failures.push(FileFailure {
+                        path: source_path(root, &read.path),
+                    });
+                }
+            }
+        }
+        let partial = !walk.coverage.complete();
+        if partial {
+            warn!(
+                path = %path.display(),
+                bounds = ?walk.coverage.bounds,
+                not_examined_at_least = walk.coverage.not_examined_at_least,
+                "Capability directory walk stopped at a bound; review coverage is incomplete",
+            );
+        }
 
+        // With a lock in force the backend summarises, from the final outcomes.
+        if lock.is_some() {
+            return Ok(DirectoryFiles {
+                files,
+                failures,
+                partial,
+                findings,
+            });
+        }
         let unpinned = count_unpinned(files.iter().map(|file| &file.definition));
         info!(
             count = files.len(),
@@ -131,86 +286,20 @@ impl CapabilityLoader {
             files.len(),
         );
 
-        Ok(DirectoryFiles { files, failures })
+        Ok(DirectoryFiles {
+            files,
+            failures,
+            partial,
+            findings,
+        })
     }
 
-    /// Recursively load capabilities from a directory.
-    ///
-    /// `root` stays the configured directory string. Subdirectories are not a
-    /// new root: the path joined for each file is relative to `root`.
-    async fn load_directory_recursive(
-        root: &str,
-        dir: &Path,
-        files: &mut Vec<LoadedCapability>,
-        failures: &mut Vec<FileFailure>,
-    ) -> Result<()> {
-        let mut entries = tokio::fs::read_dir(dir).await.map_err(|e| {
-            Error::Config(format!("Failed to read directory {}: {e}", dir.display()))
-        })?;
-
-        while let Some(entry) = entries
-            .next_entry()
-            .await
-            .map_err(|e| Error::Config(format!("Failed to read directory entry: {e}")))?
-        {
-            // Large capability directories load in the background at startup;
-            // yield between entries so the gateway listener remains responsive.
-            tokio::task::yield_now().await;
-
-            let path = entry.path();
-
-            // Skip hidden files/directories
-            if path
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
-            {
-                continue;
-            }
-
-            if path.is_dir() {
-                // Recurse into subdirectories
-                Box::pin(Self::load_directory_recursive(root, &path, files, failures)).await?;
-            } else if path
-                .extension()
-                .is_some_and(|ext| ext == "yaml" || ext == "yml")
-            {
-                // Load YAML files. A file error does not fail the directory:
-                // the caller hears it in `failures` and the file is not served.
-                match Self::load_capability_file(&path).await {
-                    Ok((bytes, definition)) => {
-                        debug!(name = %definition.name, path = %path.display(), "Loaded capability");
-                        files.push(LoadedCapability {
-                            path: source_path(root, &path),
-                            bytes,
-                            definition,
-                        });
-                    }
-                    Err(e) => {
-                        warn!(error = %e, path = %path.display(), "Failed to load capability");
-                        failures.push(FileFailure {
-                            path: source_path(root, &path),
-                        });
-                    }
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    /// Load and validate a single capability file.
-    ///
-    /// One read. The returned bytes are the buffer the parse accepted.
+    /// Parse and validate one capability file's bytes, read once by the
+    /// reader. The returned bytes are the buffer the parse accepted.
     /// Structural errors cause the capability to be skipped (this function
     /// returns `Err`); structural warnings are logged but the capability is
     /// still loaded.
-    async fn load_capability_file(path: &Path) -> Result<(Vec<u8>, CapabilityDefinition)> {
-        let bytes = tokio::fs::read(path).await.map_err(|e| {
-            Error::Config(format!(
-                "Failed to read capability file {}: {e}",
-                path.display()
-            ))
-        })?;
+    fn parse_read(bytes: Vec<u8>, path: &Path) -> Result<(Vec<u8>, CapabilityDefinition)> {
         // Invalid UTF-8 is a per-file failure, as a read error was.
         let text = std::str::from_utf8(&bytes).map_err(|e| {
             Error::Config(format!(
@@ -337,6 +426,11 @@ fn lacks_pin(capability: &CapabilityDefinition) -> bool {
 fn count_unpinned<'a>(capabilities: impl IntoIterator<Item = &'a CapabilityDefinition>) -> usize {
     capabilities.into_iter().filter(|c| lacks_pin(c)).count()
 }
+
+#[cfg(tp1)]
+#[cfg(all(test, unix))]
+#[path = "loader_confine_tests.rs"]
+mod confine_tests;
 
 #[cfg(tp1)]
 #[cfg(test)]

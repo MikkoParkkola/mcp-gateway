@@ -69,6 +69,7 @@ fn oidc(issuer: &str, subject: &str, email: &str) -> Who {
 /// The caller context production builds for `who`.
 pub(super) fn context(who: &Who) -> MetaMcpCallerContext<'_> {
     MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         signing: None,
         execution: None,

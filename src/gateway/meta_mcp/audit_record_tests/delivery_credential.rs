@@ -219,6 +219,7 @@ async fn meta_delivery_records_name_the_harness_credentials() {
         // The middleware's own mint (`dashboard_client` in auth_clients.rs)
         // is private to `auth`, so the row carries its exact values.
         let client = crate::gateway::auth::AuthenticatedClient {
+            previous_secret: false,
             quota_principal: Some(crate::gateway::auth::QuotaPrincipal::dashboard_session()),
             name: "dashboard".to_string(),
             principal: InternalPrincipal::new("dashboard-session".to_string()),

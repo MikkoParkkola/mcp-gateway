@@ -325,12 +325,15 @@ impl World {
             crate::config::KeyServerConfig::default(),
             crate::key_server::email_hash::EmailHashKey::for_test(),
         ));
-        Self::start_on(
+        // Boxed: this future is just over the 16384-byte `clippy::large_futures`
+        // limit on the Windows lint leg, and every row that awaits `start_with`
+        // would carry it by value.
+        Box::pin(Self::start_on(
             key_server,
             None,
             configure,
             super::audience_access::McpAccess::Authenticated,
-        )
+        ))
         .await
     }
 

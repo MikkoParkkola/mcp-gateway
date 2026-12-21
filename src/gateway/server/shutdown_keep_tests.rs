@@ -230,7 +230,7 @@ async fn the_state_saves_carry_their_file_paths_as_roots() {
 async fn the_final_cost_save_carries_its_data_dir_as_root() {
     let dir = kept_tempdir();
     let cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..CostGovernanceConfig::default()
     };
     let registry = Arc::new(CostRegistry::new(&cfg));

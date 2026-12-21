@@ -10,8 +10,7 @@ mcp-gateway is licensed under the PolyForm Noncommercial License 1.0.0.
   core files from 3.3.0 onward in the 3.x line. It governs those artifacts as
   distributed, not the current tree.
 
-Noncommercial and personal use is free. Commercial use requires a commercial
-license — see COMMERCIAL.md.
+Noncommercial use is free under LICENSE-NONCOMMERCIAL, and nonprofit use under the extra permission in COMMERCIAL.md. Other commercial use requires a commercial license unless it falls within the free permissions in LICENSE-NONCOMMERCIAL or COMMERCIAL.md — see COMMERCIAL.md.
 
 Full explanation: LICENSES.md
 Licensing history for the releases distributed under MIT: NOTICE.md

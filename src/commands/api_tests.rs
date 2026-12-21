@@ -22,8 +22,7 @@ use mcp_gateway::cli::events::{DeadLetterAction, DeadLettersArgs};
 use serde_json::json;
 
 use super::api::{ApiRequest, run_api_with};
-use super::cli_exit::emit_to;
-use super::cli_exit::{CliExit, CliOutcome};
+use super::cli_exit::{CliExit, CliOutcome, PipeClose, emit_to};
 
 use super::dashboard_link::{
     AdminCallError, AdminFailureKind, AdminResponse, LinkTls, Remedies, TOKEN_ENV, admin_call_url,
@@ -68,9 +67,14 @@ async fn admin_call(
 
 /// `fetch_link`, its error as it prints for a run holding `token`.
 async fn fetch_link(base: &str, token: &str, tls: &LinkTls) -> Result<String, String> {
-    super::dashboard_link::fetch_link(base, token, tls)
-        .await
-        .map_err(|error| error.outcome(false, &[token]).stderr().to_string())
+    super::dashboard_link::fetch_link(
+        base,
+        token,
+        crate::commands::cli_exit::CredentialSource::Env,
+        tls,
+    )
+    .await
+    .map_err(|error| error.outcome(false, &[token]).stderr().to_string())
 }
 
 fn credential(name: &str) -> Option<String> {
@@ -759,3 +763,6 @@ mod yaml;
 
 #[path = "api_revision_tests.rs"]
 mod revision;
+
+#[path = "api_validate_tests.rs"]
+mod validate;

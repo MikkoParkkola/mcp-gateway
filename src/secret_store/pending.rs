@@ -65,7 +65,7 @@ pub(crate) fn create_secrets(
         .iter()
         .map(|secret| NewSecret {
             field: &secret.field,
-            value: secret.value.as_bytes(),
+            value: secret.value.expose_bytes(),
         })
         .collect();
     let (lock, written, refs) = begin(&vault, store.as_ref(), &borrowed, deadline)?;

@@ -15,9 +15,14 @@ use mcp_gateway::cli::dashboard_link::DashboardLinkTls;
 
 /// `fetch_link`, its error as it prints for a run holding `token`.
 async fn fetch_link(base: &str, token: &str, tls: &LinkTls) -> Result<String, String> {
-    super::dashboard_link::fetch_link(base, token, tls)
-        .await
-        .map_err(|error| error.outcome(false, &[token]).stderr().to_string())
+    super::dashboard_link::fetch_link(
+        base,
+        token,
+        crate::commands::cli_exit::CredentialSource::Env,
+        tls,
+    )
+    .await
+    .map_err(|error| error.outcome(false, &[token]).stderr().to_string())
 }
 
 const LINK: &str = "https://127.0.0.1:1/dashboard?bootstrap=abc";
@@ -186,7 +191,14 @@ async fn a_server_certificate_from_another_ca_fails_verification() {
     let s = stand_in(true).await;
     let tls = with(Some(s.path("other-ca.crt")), Some(s.identity("client")));
     // A real handshake (design delta 5): the walk must reach the rustls error under two io::Errors.
-    let error = match super::dashboard_link::fetch_link(&s.base, "tok", &tls).await {
+    let error = match super::dashboard_link::fetch_link(
+        &s.base,
+        "tok",
+        crate::commands::cli_exit::CredentialSource::Env,
+        &tls,
+    )
+    .await
+    {
         Ok(link) => {
             panic!("the server does not chain to the given CA, yet a link came back: {link}")
         }
@@ -328,18 +340,40 @@ fn a_required_identity_is_asked_for_up_front() {
     );
 }
 
-/// The parser refuses a certificate without its key and a key without its
-/// certificate.
+/// A certificate without its key, or a key without its certificate, is
+/// refused when the destination is resolved: every command that sends a
+/// request resolves it, and a command that stays local never reads them.
 #[test]
 fn the_certificate_and_key_flags_go_together() {
+    for tls in [
+        flags(Some("c.crt"), None, None),
+        flags(None, Some("c.key"), None),
+    ] {
+        let refused = dashboard_link_base(
+            Some("https://gw.example:1".to_owned()),
+            tls,
+            || Err("no config is read".to_owned()),
+            None,
+            None,
+        );
+        assert_eq!(
+            refused.err().as_deref(),
+            Some("--client-cert and --client-key go together")
+        );
+    }
+}
+
+/// A lone certificate variable does not stop a command that stays local.
+#[test]
+fn a_lone_certificate_does_not_stop_a_local_command() {
     use clap::Parser as _;
     for args in [
-        ["mcp-gateway", "dashboard-link", "--client-cert", "c.crt"],
-        ["mcp-gateway", "dashboard-link", "--client-key", "c.key"],
+        ["mcp-gateway", "list", "--client-cert", "c.crt"].as_slice(),
+        ["mcp-gateway", "get", "x", "--client-key", "c.key"].as_slice(),
     ] {
         assert!(
-            mcp_gateway::cli::Cli::try_parse_from(args).is_err(),
-            "{args:?} parsed"
+            mcp_gateway::cli::Cli::try_parse_from(args).is_ok(),
+            "{args:?} must parse"
         );
     }
 }

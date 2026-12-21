@@ -6,7 +6,7 @@
 // a pending restart with advice to act on, or the gateway's refusal. Every
 // restart block is drawn by restartAdvice(), which the shell exports. Real
 // shell assets, mocked /ui/api calls, an admin who is signed in.
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { test, expect, WIDTHS, blockingViolations } from './base.mjs';
 import { SHELL_DIR } from './copy-check.mjs';
 import { shellReady, shellModuleUrl, recordAnnouncements, announced, signedInAdmin } from './shell.mjs';
@@ -69,10 +69,9 @@ const S409 = `${REFUSED_409} mock gate: the network posture refuses this file.`;
 const L500 = [head(UNCONFIRMED), sentence('mock internal failure')];
 const S500 = `${UNCONFIRMED} mock internal failure.`;
 
-/** The Gateway module's source (gateway.<hash>.js), or undefined when there is none. */
+/** The Gateway module's source (gateway.js). */
 function gatewaySource() {
-  const name = readdirSync(SHELL_DIR).find((f) => /^gateway\.[0-9a-f]{12}\.js$/.test(f));
-  return name && readFileSync(SHELL_DIR + name, 'utf8');
+  return readFileSync(SHELL_DIR + 'gateway.js', 'utf8');
 }
 
 /**
@@ -210,7 +209,7 @@ test('R-SUMMARY-PIN: the page\'s no-change and no-reload literals are the gatewa
   expect(read('src/config_reload/diff.rs')).toContain('"no changes".to_string()');
   expect(read('src/gateway/ui/errors.rs')).toContain('const NO_RELOAD: &str = "Config reload is not enabled on this gateway";');
   const source = gatewaySource();
-  expect(source, 'a gateway.<hash>.js module').toBeTruthy();
+  expect(source, 'the gateway.js module').toBeTruthy();
   expect(source).toContain("'no changes detected'");
   expect(source).toContain("'no changes'");
 });

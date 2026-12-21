@@ -1,0 +1,3 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/private_fs.rs	judge_dir_owned	owner_refusal	1	not-delivered	predicate: the P4 owner rule a files-store call judges its held directory by; the store turns it into its own error
+src/private_fs.rs	refusals	owner_refusal	2	not-delivered	predicate: the P4 owner rule inside the privacy rules a store directory or file is judged by

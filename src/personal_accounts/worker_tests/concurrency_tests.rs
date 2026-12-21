@@ -123,8 +123,13 @@ fn invalidate_and_conditional_commit_delegate_to_the_real_store_off_the_caller_t
         );
 
         // Durable revoke through the wrapper.
-        refuse_scaffold(fx.handle.invalidate(&alice()).await, "invalidate")
-            .expect("invalidate revokes through the handle");
+        refuse_scaffold(
+            fx.handle
+                .invalidate(&alice(), crate::personal_accounts::ProviderFamily::Other)
+                .await,
+            "invalidate",
+        )
+        .expect("invalidate revokes through the handle");
 
         // The lease taken before the revoke no longer releases.
         assert_eq!(

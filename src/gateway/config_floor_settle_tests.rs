@@ -481,31 +481,17 @@ async fn a_public_reload_is_refused_while_the_gate_is_paused() {
     }
 }
 
-/// The two public write entries of the library.
-#[derive(Clone, Copy, Debug)]
-enum Write {
-    Replace,
-    Mutate,
-}
-
 /// One public write of `environment: written`, bounded like a reload.
-async fn public_write(booted: &Booted, entry: Write) -> Result<(), String> {
+async fn public_write(booted: &Booted) -> Result<(), String> {
     let (ctx, path) = (&booted.ctx, &booted.cfg.path);
     let call = async {
-        let done = match entry {
-            Write::Replace => {
-                let mut config = crate::config::Config::load(Some(path.as_path())).expect("loads");
+        let done = ctx
+            .mutate_and_reload_outcome(path, |config: &mut crate::config::Config| {
                 config.environment = Some("written".to_owned());
-                ctx.write_and_reload_outcome(path, &config).await.map(drop)
-            }
-            Write::Mutate => ctx
-                .mutate_and_reload_outcome(path, |config: &mut crate::config::Config| {
-                    config.environment = Some("written".to_owned());
-                    Ok::<(), ()>(())
-                })
-                .await
-                .map(drop),
-        };
+                Ok::<(), ()>(())
+            })
+            .await
+            .map(drop);
         done.map_err(|error| match error {
             crate::config_reload::ConfigWriteError::Failed(text) => text,
             busy @ crate::config_reload::ConfigWriteError::Busy => format!("{busy}"),
@@ -513,12 +499,12 @@ async fn public_write(booted: &Booted, entry: Write) -> Result<(), String> {
     };
     tokio::time::timeout(BOUND, call)
         .await
-        .unwrap_or_else(|_| panic!("never answered: {entry:?}"))
+        .unwrap_or_else(|_| panic!("never answered: the write"))
 }
 
-/// API.4, the write entries (sidecar 1): they ask the gate before any lock.
-/// Closed, each answers its fixed text with the file and the running config
-/// as they were; open, each writes and the written value is running.
+/// API.4, the write entry (sidecar 1): it asks the gate before any lock.
+/// Closed, it answers its fixed text with the file and the running config
+/// as they were; open, it writes and the written value is running.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_public_write_is_refused_while_the_gate_is_closed() {
     use crate::config_reload::{RELOAD_RESTARTING, RELOAD_STOPPING};
@@ -528,19 +514,19 @@ async fn a_public_write_is_refused_while_the_gate_is_closed() {
         (Shut::Restarting, RELOAD_RESTARTING),
         (Shut::Stopping, RELOAD_STOPPING),
     ];
-    for entry in [Write::Replace, Write::Mutate] {
+    {
         for (how, text) in closed {
-            let row = format!("write {entry:?} {how:?}");
+            let row = format!("write {how:?}");
             let booted = Booted::new(BASE);
             let _floor = shut(&booted, how).await;
-            let got = public_write(&booted, entry).await;
+            let got = public_write(&booted).await;
             assert_eq!(got, Err(text.to_owned()), "{row}: the fixed text");
             assert_eq!(booted.cfg.bytes(), BASE.as_bytes(), "{row}: file kept");
             assert_eq!(booted.running_environment(), None, "{row}: running kept");
         }
-        let row = format!("write {entry:?} open");
+        let row = "write open";
         let booted = Booted::new(BASE);
-        let got = public_write(&booted, entry).await;
+        let got = public_write(&booted).await;
         assert_eq!(got, Ok(()), "{row}: writes");
         let running = booted.running_environment();
         assert_eq!(
@@ -551,40 +537,32 @@ async fn a_public_write_is_refused_while_the_gate_is_closed() {
     }
 }
 
-/// The write entries hold their admission until the reload is done: admitted
+/// The write entry holds its admission until the reload is done: admitted
 /// before any lock, a write parked on a reload lock an outside holder keeps
 /// holds the checkpoint Pending. Kills a permit dropped at once (`let _ =`):
 /// the in-flight count reads zero.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_admitted_write_holds_the_checkpoint() {
     use crate::config::Config;
-    for entry in [Write::Replace, Write::Mutate] {
-        let row = format!("held {entry:?}");
+    {
+        let row = "held write";
         let booted = Booted::new(BASE);
         let outside = booted.registry.reload_lock_handle().lock_owned().await;
         let (ctx, path) = (Arc::clone(&booted.ctx), booted.cfg.path.clone());
         let mut writing: futures::future::BoxFuture<'static, _> = Box::pin(async move {
-            match entry {
-                Write::Replace => {
-                    let mut config = Config::load(Some(path.as_path())).expect("loads");
-                    config.environment = Some("held".to_owned());
-                    ctx.write_and_reload_outcome(&path, &config).await.map(drop)
-                }
-                Write::Mutate => ctx
-                    .mutate_and_reload_outcome(&path, |config: &mut Config| {
-                        config.environment = Some("held".to_owned());
-                        Ok::<(), ()>(())
-                    })
-                    .await
-                    .map(drop),
-            }
+            ctx.mutate_and_reload_outcome(&path, |config: &mut Config| {
+                config.environment = Some("held".to_owned());
+                Ok::<(), ()>(())
+            })
+            .await
+            .map(drop)
         });
         // Polled here until it parks on the held reload lock: past its
         // admission, so a permit dropped at once is dropped by now.
         let parked = futures::poll!(&mut writing).is_pending();
         assert!(parked, "{row}: the write parked on the reload lock");
         let writing = tokio::spawn(writing);
-        p3_case(&row, &booted, AdmitKind::Write, Probe::Busy, || {
+        p3_case(row, &booted, AdmitKind::Write, Probe::Busy, || {
             drop(outside);
         })
         .await;

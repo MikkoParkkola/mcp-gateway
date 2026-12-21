@@ -29,6 +29,7 @@ Test code only (`test_lines`).
 
 from __future__ import annotations
 
+import bisect
 import re
 from typing import NamedTuple
 
@@ -73,6 +74,10 @@ CHAINED = re.compile(r"\s*(?:\.\s*await\s*)?(?:\.\s*(?:expect|unwrap)\s*\(|\?)")
 LET_HEAD = re.compile(r"let\s+(?:mut\s+)?(\w+)\s*(?::[^=;]+)?=\s*$")
 ENDS_STATEMENT = re.compile(r"\s*(?:\.\s*await\s*)?;")
 AS_ASSERTED = r"\s*(?:\.\s*await\s*)?(?:\.\s*is_ok\s*\(\s*\))?\s*"
+# Every deadline DEADLINE accepts holds this text, and so does the right side of every let or const bound to one.
+NOW_TEXT = "Instant::now()"
+# A binding's name where visible_binding() can find it: `let [mut] name` or `const name`.
+BINDING_HEAD = re.compile(r"\b(?:let\s+(?:mut\s+)?|const\s+)(\w+)")
 
 
 class Site(NamedTuple):
@@ -115,15 +120,79 @@ def _asserts(code: str) -> list[tuple[int, int, str]]:
     return found
 
 
+def _skip_space_back(code: str, j: int) -> int:
+    while j and code[j - 1].isspace():
+        j -= 1
+    return j
+
+
+def _ident_back(code: str, j: int) -> int:
+    """Where the identifier ending at `j` starts (`j` itself when there is none)."""
+    while j and (code[j - 1].isalnum() or code[j - 1] == "_"):
+        j -= 1
+    return j
+
+
+def _turbofish_back(code: str, k: int) -> int | None:
+    """With `code[k - 1]` a `>`: the offset before the `::` ahead of its matching `<` (spaces skipped), or None when
+    the `<..>` is not a turbofish or holds `;{}()` (a block or call is never read as a generic argument)."""
+    depth = 0
+    while True:
+        if not k or code[k - 1] in ";{}()":
+            return None
+        k -= 1
+        depth += {">": 1, "<": -1}.get(code[k], 0)
+        if depth == 0:
+            break
+    k = _skip_space_back(code, k)
+    if k < 2 or code[k - 2 : k] != "::":
+        return None
+    return _skip_space_back(code, k - 2)
+
+
+def _callee_start(code: str, i: int) -> int | None:
+    """Where the callee ending just before offset `i` starts: a name, a path with turbofish segments
+    (`Store::<T>::open`) or a macro (`factory!`); None when there is no name (a bare `(x)`).
+    A single backwards walk: a regex reading the same paths backtracked exponentially on a long run of `::<`."""
+    j = _skip_space_back(code, i)
+    if j and code[j - 1] == "!":
+        j = _skip_space_back(code, j - 1)
+    elif j and code[j - 1] == ">":
+        # A turbofish flush against the call (`factory::<T>(`): the path goes on before it.
+        j = _turbofish_back(code, j)
+        if j is None:
+            return None
+    start = _ident_back(code, j)
+    if start == j:
+        return None
+    while True:
+        k = _skip_space_back(code, start)
+        if k < 2 or code[k - 2 : k] != "::":
+            return start
+        k = _skip_space_back(code, k - 2)
+        if k and code[k - 1] == ">":
+            k = _turbofish_back(code, k)
+            if k is None:
+                return start
+        name = _ident_back(code, k)
+        if name == k:
+            return start
+        start = name
+
+
 def _receiver_start(code: str, at: int) -> int:
     """Where the receiver of a method call named at `at` starts (`self.store.get(k).lock(`), or `at`
     for a plain call, so that an assert or a `let` over the whole chain is read as over the call."""
     start = at
     while True:
-        i = len(code[:start].rstrip())
+        # Whitespace is skipped in place: copying the file's prefix at each step made a long chain quadratic.
+        i = _skip_space_back(code, start)
         if i == 0 or code[i - 1] != ".":
             return start
-        i = len(code[: i - 1].rstrip())
+        i = _skip_space_back(code, i - 1)
+        # `expr?.lock(`: the `?` belongs to the receiver, which goes on before it.
+        while i and code[i - 1] == "?":
+            i = _skip_space_back(code, i - 1)
         close = code[i - 1] if i else ""
         grouped = close in (")", "]")
         if grouped:
@@ -135,13 +204,13 @@ def _receiver_start(code: str, at: int) -> int:
                     break
         # The group's callee or the indexed value: a name, a path with its turbofish (`Store::<T>::open`) or a macro
         # (`factory!()`); none for a bare `(x)`.
-        name = re.search(r"(?:\w+\s*(?:::\s*<[^;{}()]*?>\s*)?::\s*)*\w+\s*(?:!\s*)?$", code[:i])
+        name = _callee_start(code, i)
         if name is None:
             if not grouped:
                 return start
             start = i
             continue
-        start = name.start()
+        start = name
 
 
 def _asserted_at(code: str, call_text: str, start: int, end: int, asserts, fn_end: int) -> int | None:
@@ -170,21 +239,32 @@ def _asserted_at(code: str, call_text: str, start: int, end: int, asserts, fn_en
 def sites(path: str, text: str, tree_consts: dict[str, list[tuple[str, str]]], threshold: float) -> list[Site]:
     """Every deadline in test code under `threshold`, or unresolvable, handed to a success-asserted call."""
     code = blank_strings_and_comments(text)
+    # DEADLINE needs `Instant::now()` written out, so a call is looked at only when an argument holds it or names
+    # a let/const whose right side does. The walks below read the whole file; done for every call, they made
+    # the cost calls times file size (pre-push's scan step went from ~4 to ~15 minutes).
+    if NOW_TEXT not in code:
+        return []
     tested = test_lines(path, text)
     if not tested:
         return []
+    newlines = [m.start() for m in re.finditer("\n", code)]
+    deadline_names = {m.group(1) for m in BINDING_HEAD.finditer(code)
+                      if (rhs := right_side(code, m.start())) is not None and NOW_TEXT in rhs[0]}
     spans = fn_spans(code)
     asserts = _asserts(code)
     found = []
     for m in CALL.finditer(code):
-        if m.group(1) in NOT_A_CALL or (m.group(2) and m.group(1) in ASSERT_MACROS) or _line(code, m.start()) not in tested:
+        if m.group(1) in NOT_A_CALL or (m.group(2) and m.group(1) in ASSERT_MACROS) or bisect.bisect_left(newlines, m.start()) + 1 not in tested:
             continue
         open_paren = m.end() - 1
         args, end = call_args(code, open_paren)
+        parts = [arg.strip() for _, arg in split_top(args, (",",))]
+        if not any(NOW_TEXT in arg or arg in deadline_names for arg in parts):
+            continue
         fn_at, fn, _, fn_end = next((s for s in spans if s[2] < m.start() < s[3]), (0, "<file>", 0, len(code)))
         call_at = _receiver_start(code, m.start())
-        for _, arg in split_top(args, (",",)):
-            arg, lines, read_at = arg.strip(), set(), m.start()
+        for arg in parts:
+            lines, read_at = set(), m.start()
             window = _a_deadline(arg)
             if window is None and re.fullmatch(r"\w+", arg) and (bound := visible_binding(code, arg, open_paren)) is not None:
                 rhs = right_side(code, bound)

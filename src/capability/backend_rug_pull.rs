@@ -4,7 +4,9 @@
 
 use tracing::warn;
 
-use super::{CapabilityBackend, RugPullRecord, compute_capability_hash};
+use super::super::lock::Lock;
+use super::super::verify::{Verdict, judge};
+use super::{CapabilityBackend, RugPullReason, RugPullRecord, compute_capability_hash};
 
 impl CapabilityBackend {
     /// Scan every watched directory for capability YAMLs whose embedded
@@ -17,11 +19,14 @@ impl CapabilityBackend {
     ///
     /// Returns the list of newly-detected rug-pull records.
     pub async fn detect_rug_pulls(&self) -> Vec<RugPullRecord> {
+        // Judged against the lock as it is now, not as the last reload saw it.
+        self.refresh_lock().await;
+        let lock = self.lock_in_force();
         let dirs: Vec<String> = self.directories.read().clone();
         let mut detected = Vec::new();
 
         for dir in &dirs {
-            detect_rug_pulls_in_dir(dir, Path::new(dir), &mut detected).await;
+            detect_rug_pulls_in_dir(dir, Path::new(dir), lock.as_deref(), &mut detected).await;
         }
 
         // The name each file was trusted as comes from its path, which the
@@ -43,6 +48,19 @@ impl CapabilityBackend {
             });
         }
         for (record, admitted) in detected.iter().zip(&admitted) {
+            // With a lock in force the scan only records: nothing is unloaded
+            // here. The reload that follows omits the refused path, and only
+            // that path.
+            if lock.is_some() {
+                warn!(
+                    backend = %self.name,
+                    file = ?record.file,
+                    reason = ?record.reason,
+                    "capability file differs from the lock; it is held",
+                );
+                self.mark_rug_pull(record.clone());
+                continue;
+            }
             // The changed bytes chose `capability` and `expected`, so neither
             // is logged. The trusted name passed the loader's name rule; the
             // path is escaped; `actual` is the gateway's own hash.
@@ -86,18 +104,45 @@ impl CapabilityBackend {
     #[cfg(feature = "webui")]
     pub(crate) fn current_mismatches(&self) -> Mismatches {
         let mut mismatches = Mismatches::default();
+        let lock = self.lock_in_force();
         for record in self.rug_pull_records() {
-            let content = match std::fs::read_to_string(&record.file) {
-                Ok(content) => content,
+            // A record made against the lock is judged by the lock again.
+            if let Some(lock) = lock.as_deref()
+                && !record.root.is_empty()
+            {
+                Self::reconcile_locked(self, lock, record, &mut mismatches);
+                continue;
+            }
+            // Re-read under the configured root it was found in, with the
+            // walk's confinement: a recorded path that now leads out of its
+            // root is never followed. A record under no configured root is
+            // not judged.
+            let roots = self.directories.read().clone();
+            let reader = super::super::reader::Bounds::DEFAULT;
+            let read = super::super::reader::split_root(&roots, &record.file)
+                .ok_or(super::super::reader::Why::OutsideRoot)
+                .and_then(|(root, rest)| {
+                    super::super::reader::read_in(Path::new(root), Path::new(rest), &reader)
+                })
+                .map(String::from_utf8);
+            let content = match read {
+                Ok(Ok(content)) => content,
                 // Gone: nothing is left to decide about.
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Err(super::super::reader::Why::Failed(std::io::ErrorKind::NotFound)) => {
                     self.clear_rug_pull_if(&record.file, &record.actual);
+                    continue;
+                }
+                // Not UTF-8: read, but not judgeable as text.
+                Ok(Err(_)) => {
+                    mismatches.unreadable.push((record, ReadFault::Unreadable));
                     continue;
                 }
                 // Unreadable is not resolved: the record stays, and the file
                 // is reported as one the pass could not judge.
-                Err(error) => {
-                    let fault = if error.kind() == std::io::ErrorKind::PermissionDenied {
+                Err(why) => {
+                    let fault = if why
+                        == super::super::reader::Why::Failed(std::io::ErrorKind::PermissionDenied)
+                    {
                         ReadFault::NoPermission
                     } else {
                         ReadFault::Unreadable
@@ -130,6 +175,46 @@ impl CapabilityBackend {
             mismatches.changes.push((record, content, actual));
         }
         mismatches
+    }
+
+    /// One record made against the lock, judged again from a confined re-read
+    /// of its file: still refused keeps it (with its bytes), approved,
+    /// unapproved or gone clears it, an unreadable file leaves it unjudged.
+    #[cfg(feature = "webui")]
+    fn reconcile_locked(&self, lock: &Lock, record: RugPullRecord, out: &mut Mismatches) {
+        use super::super::reader::{Bounds, Why, read_in};
+        let read = read_in(
+            Path::new(&record.root),
+            Path::new(&record.relative),
+            &Bounds::DEFAULT,
+        );
+        let bytes = match read {
+            Ok(bytes) => bytes,
+            Err(Why::Failed(std::io::ErrorKind::NotFound)) => {
+                self.clear_rug_pull_if(&record.file, &record.actual);
+                return;
+            }
+            Err(why) => {
+                let fault = if why == Why::Failed(std::io::ErrorKind::PermissionDenied) {
+                    ReadFault::NoPermission
+                } else {
+                    ReadFault::Unreadable
+                };
+                out.unreadable.push((record, fault));
+                return;
+            }
+        };
+        let judged = judge(lock, &record.root, &record.relative, &record.file, &bytes);
+        match judged.finding.map(|finding| finding.verdict) {
+            Some(Verdict::Mismatch | Verdict::Shadowing) => {
+                let actual = crate::hashing::sha256_hex(&bytes);
+                let content = String::from_utf8_lossy(&bytes).into_owned();
+                out.changes.push((record, content, actual));
+            }
+            _ => {
+                self.clear_rug_pull_if(&record.file, &record.actual);
+            }
+        }
     }
 
     /// Admit `capability`, loaded from `file`, and on success record the
@@ -222,28 +307,71 @@ fn declared_pin(content: &str) -> Result<Option<String>, ()> {
     }
 }
 
-/// Recursively walk a directory and report any YAML file whose embedded
-/// `sha256:` pin does not match the file's current content.
-async fn detect_rug_pulls_in_dir(root: &str, dir: &Path, out: &mut Vec<RugPullRecord>) {
-    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
+/// The record for a file the lock refuses, judged by the same verifier the
+/// loader uses; `None` for a file the lock approves, or leaves to the loader.
+fn lock_record(
+    lock: &Lock,
+    root: &str,
+    relative: &str,
+    source: &str,
+    bytes: &[u8],
+) -> Option<RugPullRecord> {
+    let finding = judge(lock, root, relative, source, bytes).finding?;
+    let reason = match finding.verdict {
+        Verdict::Mismatch => RugPullReason::Mismatch,
+        Verdict::Shadowing => RugPullReason::Shadowing,
+        Verdict::Approved | Verdict::Unapproved => return None,
+    };
+    Some(RugPullRecord {
+        capability: finding.name,
+        file: source.to_owned(),
+        expected: lock
+            .get(root, relative)
+            .map(|entry| entry.sha256.clone())
+            .unwrap_or_default(),
+        actual: crate::hashing::sha256_hex(bytes),
+        loaded_as: None,
+        reason,
+        root: root.to_owned(),
+        relative: relative.to_owned(),
+    })
+}
+
+/// Walk a directory through the capability reader (confined to it, bounded,
+/// never blocking on a FIFO) and report any YAML file whose embedded
+/// `sha256:` pin does not match the file's current content, or, with a lock
+/// in force, any file the lock refuses.
+async fn detect_rug_pulls_in_dir(
+    root: &str,
+    dir: &Path,
+    lock: Option<&Lock>,
+    out: &mut Vec<RugPullRecord>,
+) {
+    let owned = dir.to_path_buf();
+    let walked = tokio::task::spawn_blocking(move || {
+        super::super::reader::walk(&owned, &super::super::reader::Bounds::DEFAULT)
+    })
+    .await;
+    let Ok(Ok(walk)) = walked else {
         return;
     };
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        let path = entry.path();
-        if path
-            .file_name()
-            .is_some_and(|n| n.to_string_lossy().starts_with('.'))
-        {
+    if !walk.coverage.complete() {
+        warn!(
+            path = %dir.display(),
+            bounds = ?walk.coverage.bounds,
+            not_examined_at_least = walk.coverage.not_examined_at_least,
+            "Rug-pull scan stopped at a bound; this directory was not fully checked",
+        );
+    }
+    for read in walk.files {
+        let path = read.path;
+        if let Some(lock) = lock {
+            let relative = super::super::loader::relative_of(root, &path);
+            let source = super::super::loader::source_path(root, &path);
+            out.extend(lock_record(lock, root, &relative, &source, &read.bytes));
             continue;
         }
-        if path.is_dir() {
-            Box::pin(detect_rug_pulls_in_dir(root, &path, out)).await;
-            continue;
-        }
-        if !path.extension().is_some_and(|e| e == "yaml" || e == "yml") {
-            continue;
-        }
-        let Ok(content) = tokio::fs::read_to_string(&path).await else {
+        let Ok(content) = String::from_utf8(read.bytes) else {
             continue;
         };
         // Extract embedded pin via lightweight deserialisation. A parse error
@@ -272,6 +400,9 @@ async fn detect_rug_pulls_in_dir(root: &str, dir: &Path, out: &mut Vec<RugPullRe
                 expected,
                 actual,
                 loaded_as: None,
+                reason: super::RugPullReason::PinMismatch,
+                root: String::new(),
+                relative: String::new(),
             });
         }
     }

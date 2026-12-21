@@ -21,13 +21,19 @@ A static read of shell inside YAML cannot bound that, and the meta-protection
 cannot exceed the review that guards it.
 """
 
+import contextlib
+import io
 import os
 import re
 import pathlib
+import queue
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = pathlib.Path(__file__).resolve()
 WORKFLOWS = HERE.parents[2] / ".github" / "workflows"
@@ -234,6 +240,61 @@ def _self_test():
         got = verdict(pathlib.Path(directory), "w.yml", "a\n", "b\n" + STALE)
         if got != (None, "") or probe.read_text(encoding="utf-8") != "a\n":
             out.append(f"V1: got {got[0]!r}, want None and the file unchanged")
+    return out + _parallel_rows()
+
+
+def _parallel_rows():
+    """P1-P4, the parallel runner on a stub corpus whose stub verdict is each case's `after`: every label is reported
+    once, in case order; a wrong expected verdict exits 1; a worker's exception reaches the caller with no hang; and
+    no two running cases ever hold the same copy, while some do run at once."""
+    out = []
+    lock = threading.Lock()
+    held, clashes, peak = set(), [], [0]
+
+    def stub(copy, _workflow, _before, after):
+        with lock:
+            clashes.extend([copy] * (copy in held))
+            held.add(copy)
+            peak[0] = max(peak[0], len(held))
+        # Later cases finish first, so a result reported against the wrong case shows as a mismatch.
+        time.sleep(0.004 * (20 - int(after[1:])) if after.startswith("v") else 0.02)
+        with lock:
+            held.discard(copy)
+        if after == "raise":
+            raise RuntimeError("stub worker failed")
+        return after, ""
+
+    cases = [(f"c{i}", "w.yml", "x", f"v{i}", f"v{i}") for i in range(16)]
+
+    def run(corpus):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = report(corpus, judged(corpus, stub, 4))
+        said = [line.split()[1].rstrip(":") for line in buf.getvalue().splitlines()
+                if line.startswith(("ok ", "FAIL ", "STALE "))]
+        return rc, said
+
+    rc, said = run(cases)
+    if (rc, said) != (0, [c[0] for c in cases]):
+        out.append(f"P1: got exit {rc} and labels {said}, want 0 and each label once in case order")
+    wrong = [*cases[:5], ("c-wrong", "w.yml", "x", "v5", "v6"), *cases[5:]]
+    if run(wrong)[0] != 1:
+        out.append("P2: a case whose expected verdict is wrong did not exit 1")
+    raised = []
+
+    def raising():
+        try:
+            judged([*cases, ("c-raise", "w.yml", "x", "raise", CAUGHT), *cases], stub, 4)
+        except RuntimeError as error:
+            raised.append(str(error))
+
+    worker = threading.Thread(target=raising, daemon=True)
+    worker.start()
+    worker.join(60)
+    if worker.is_alive() or raised != ["stub worker failed"]:
+        out.append(f"P3: a worker's exception gave {raised} (still running: {worker.is_alive()})")
+    if clashes or peak[0] < 2:
+        out.append(f"P4: copies held twice {clashes}, at most {peak[0]} cases at once (want 2 or more)")
     return out
 # docker.yml's smoke step and the push step it guards, verbatim. Held apart so
 # the reordering case can swap them whole: deleting the gate and moving it
@@ -274,80 +335,94 @@ CASES = [
     (
         "verify-step-deleted",
         "ci.yml",
-        '            cosign verify \\\n'
-        '              --certificate-identity "${IDENTITY}" \\\n'
-        "              --certificate-oidc-issuer "
+        '              cosign verify --timeout 2m \\\n'
+        '                --certificate-identity "${IDENTITY}" \\\n'
+        "                --certificate-oidc-issuer "
         "'https://token.actions.githubusercontent.com' \\\n"
-        '              "${IMAGE}@${d}" > /dev/null\n',
-        "",
+        '                "${IMAGE}@${d}" > /dev/null \\\n'
+        "                && cosign verify-attestation",
+        "              cosign verify-attestation",
         CAUGHT,
     ),
     (
         "verify-attestation-stdout-back-in-the-log",
         "ci.yml",
-        "              --certificate-oidc-issuer "
-        "'https://token.actions.githubusercontent.com' \\\n"
-        '              "${IMAGE}@${d}" > /dev/null\n'
-        "          done\n",
-        "              --certificate-oidc-issuer "
-        "'https://token.actions.githubusercontent.com' \\\n"
-        '              "${IMAGE}@${d}"\n'
-        "          done\n",
+        '                "${IMAGE}@${d}" > /dev/null \\\n'
+        "                && break\n",
+        '                "${IMAGE}@${d}" \\\n'
+        "                && break\n",
         CAUGHT,
     ),
     (
         "verify-step-timeout-deleted",
         "ci.yml",
-        "        timeout-minutes: 10\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
+        "        timeout-minutes: 15\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         "        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         CAUGHT,
     ),
     (
         "verify-attestation-stdout-repointed-to-stderr",
         "ci.yml",
-        '              "${IMAGE}@${d}" > /dev/null\n'
-        "          done\n",
-        '              "${IMAGE}@${d}" > /dev/null >&2\n'
-        "          done\n",
+        '                "${IMAGE}@${d}" > /dev/null \\\n'
+        "                && break\n",
+        '                "${IMAGE}@${d}" > /dev/null >&2 \\\n'
+        "                && break\n",
         CAUGHT,
     ),
     (
         "verify-attestation-both-streams-dropped-by-amp",
         "ci.yml",
-        '              "${IMAGE}@${d}" > /dev/null\n'
-        "          done\n",
-        '              "${IMAGE}@${d}" > /dev/null &> /dev/null\n'
-        "          done\n",
+        '                "${IMAGE}@${d}" > /dev/null \\\n'
+        "                && break\n",
+        '                "${IMAGE}@${d}" > /dev/null &> /dev/null \\\n'
+        "                && break\n",
         CAUGHT,
     ),
     (
         "verify-step-timeout-too-tight",
         "ci.yml",
-        "        timeout-minutes: 10\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
+        "        timeout-minutes: 15\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         "        timeout-minutes: 1\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         CAUGHT,
     ),
     (
         "verify-step-stderr-dropped-by-exec",
         "ci.yml",
-        "          set -euo pipefail\n          IMAGE=ghcr.io/mikkoparkkola/mcp-gateway\n          for d in \"${LIST}\" \"${AMD64}\" \"${ARM64}\" \"${LIST_FULL}\" \"${AMD64_FULL}\" \"${ARM64_FULL}\"; do\n            cosign verify \\\n",
-        "          set -euo pipefail\n          exec 2>/dev/null\n          IMAGE=ghcr.io/mikkoparkkola/mcp-gateway\n          for d in \"${LIST}\" \"${AMD64}\" \"${ARM64}\" \"${LIST_FULL}\" \"${AMD64_FULL}\" \"${ARM64_FULL}\"; do\n            cosign verify \\\n",
+        "          set -euo pipefail\n          IMAGE=ghcr.io/mikkoparkkola/mcp-gateway\n          for d in \"${LIST}\" \"${AMD64}\" \"${ARM64}\" \"${LIST_FULL}\" \"${AMD64_FULL}\" \"${ARM64_FULL}\"; do\n            for attempt in 1 2 3; do\n",
+        "          set -euo pipefail\n          exec 2>/dev/null\n          IMAGE=ghcr.io/mikkoparkkola/mcp-gateway\n          for d in \"${LIST}\" \"${AMD64}\" \"${ARM64}\" \"${LIST_FULL}\" \"${AMD64_FULL}\" \"${ARM64_FULL}\"; do\n            for attempt in 1 2 3; do\n",
         CAUGHT,
     ),
     (
         "verify-step-timeout-raised-to-hours",
         "ci.yml",
-        "        timeout-minutes: 10\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
+        "        timeout-minutes: 15\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         "        timeout-minutes: 360\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         CAUGHT,
     ),
     (
         "verify-attestation-stderr-dropped-too",
         "ci.yml",
-        '              "${IMAGE}@${d}" > /dev/null\n'
-        "          done\n",
-        '              "${IMAGE}@${d}" > /dev/null 2>&1\n'
-        "          done\n",
+        '                "${IMAGE}@${d}" > /dev/null \\\n'
+        "                && break\n",
+        '                "${IMAGE}@${d}" > /dev/null 2>&1 \\\n'
+        "                && break\n",
+        CAUGHT,
+    ),
+    # The bounded retry. A third failure that falls out of the loop passes
+    # the step with nothing verified; a dropped cosign timeout leaves only the
+    # step bound, which a wedged runner has been seen to ignore.
+    (
+        "verify-retry-falls-through-on-the-last-attempt",
+        "ci.yml",
+        '              if [ "${attempt}" -eq 3 ]; then exit 1; fi\n',
+        '              if [ "${attempt}" -eq 3 ]; then break; fi\n',
+        CAUGHT,
+    ),
+    (
+        "verify-loses-the-cosign-timeout",
+        "ci.yml",
+        "                && cosign verify-attestation --type spdxjson --timeout 2m \\\n",
+        "                && cosign verify-attestation --type spdxjson \\\n",
         CAUGHT,
     ),
     (
@@ -377,8 +452,8 @@ CASES = [
         # check passes for a signature this workflow did not produce.
         "identity-relaxed-to-a-regexp",
         "ci.yml",
-        '            cosign verify \\\n              --certificate-identity "${IDENTITY}"',
-        '            cosign verify \\\n              --certificate-identity-regexp ".*"',
+        '              cosign verify --timeout 2m \\\n                --certificate-identity "${IDENTITY}"',
+        '              cosign verify --timeout 2m \\\n                --certificate-identity-regexp ".*"',
         CAUGHT,
     ),
     (
@@ -470,8 +545,8 @@ CASES = [
     (
         "needs-verify-replaced-by-a-comment",
         "release.yml",
-        "    needs: [build, verify, packaged-suite]",
-        "    needs: [build, packaged-suite] # verify",
+        "build, verify, packaged-suite]",
+        "build, packaged-suite] # verify",
         CAUGHT,
     ),
     (
@@ -533,8 +608,8 @@ CASES = [
         "release.yml",
         *_mutate(
             _HOMEBREW_HEAD,
-            ("    if: needs.verify.outputs.is_prerelease != 'true'\n",
-             ''),
+            (" && needs.verify.outputs.is_prerelease != 'true'\n",
+             "\n"),
             ('      - name: Download checksums for the verified tag\n',
              "      - name: Download checksums for the verified tag\n        if: needs.verify.outputs.is_prerelease != 'true'\n"),
         ),
@@ -543,8 +618,8 @@ CASES = [
     (
         "prerelease-skip-made-optional",
         "release.yml",
-        "    if: needs.verify.outputs.is_prerelease != 'true'",
-        "    if: needs.verify.outputs.is_prerelease != 'true' || true",
+        "is_prerelease != 'true'",
+        "is_prerelease != 'true' || true",
         CAUGHT,
     ),
     (
@@ -620,15 +695,15 @@ CASES = [
     (
         "prerelease-guard-negated",
         "release.yml",
-        "    if: needs.verify.outputs.is_prerelease != 'true'",
-        "    if: ${{ !(needs.verify.outputs.is_prerelease != 'true') }}",
+        "needs.verify.outputs.is_prerelease != 'true'",
+        "!(needs.verify.outputs.is_prerelease != 'true')",
         CAUGHT,
     ),
     (
         "prerelease-skip-moved-into-env",
         "release.yml",
-        "    if: needs.verify.outputs.is_prerelease != 'true'\n",
-        "    env:\n      if: needs.verify.outputs.is_prerelease != 'true'\n",
+        " && needs.verify.outputs.is_prerelease != 'true'\n",
+        "\n    env:\n      if: needs.verify.outputs.is_prerelease != 'true'\n",
         CAUGHT,
     ),
     (
@@ -733,8 +808,8 @@ CASES = [
     (
         "prerelease-condition-folded",
         "release.yml",
-        "    if: needs.verify.outputs.is_prerelease != 'true'",
-        "    if: >-\n      needs.verify.outputs.is_prerelease\n      != 'true'",
+        "    if: needs.resolve.outputs.publish == '1' && needs.verify.outputs.is_prerelease != 'true'",
+        "    if: >-\n      needs.resolve.outputs.publish == '1' &&\n      needs.verify.outputs.is_prerelease != 'true'",
         TOLERATED,
     ),
     (
@@ -747,8 +822,8 @@ CASES = [
     (
         "needs-in-block-form",
         "release.yml",
-        "    needs: [build, verify, packaged-suite]",
-        "    needs:\n      - build\n      - verify\n      - packaged-suite",
+        "    needs: [resolve, build, verify, packaged-suite]",
+        "    needs:\n      - resolve\n      - build\n      - verify\n      - packaged-suite",
         TOLERATED,
     ),
     (
@@ -805,8 +880,8 @@ CASES = [
     (
         "unrelated-job-env-expression-with-a-disjunction",
         "release.yml",
-        "    if: needs.verify.outputs.is_prerelease != 'true'\n",
-        "    if: needs.verify.outputs.is_prerelease != 'true'\n"
+        "is_prerelease != 'true'\n",
+        "is_prerelease != 'true'\n"
         "    env:\n      DISPLAY: ${{ env.DISPLAY || ':0' }}\n",
         TOLERATED,
     ),
@@ -903,8 +978,8 @@ CASES = [
         # Parentheses around the same comparison guard the same thing.
         "prerelease-guard-parenthesised",
         "release.yml",
-        "    if: needs.verify.outputs.is_prerelease != 'true'",
-        "    if: ${{ (needs.verify.outputs.is_prerelease != 'true') }}",
+        "needs.verify.outputs.is_prerelease != 'true'",
+        "(needs.verify.outputs.is_prerelease != 'true')",
         TOLERATED,
     ),
     (
@@ -1168,7 +1243,7 @@ CASES = [
         # The unpinned fetch restored: the binary handed a publish token is
         # whatever the upstream repository shipped most recently.
         "mcp-publisher-back-on-releases-latest",
-        "ci.yml",
+        "release.yml",
         '"https://github.com/modelcontextprotocol/registry/releases/download/v1.8.1/${ASSET}"',
         '"https://github.com/modelcontextprotocol/registry/releases/latest/download/${ASSET}"',
         CAUGHT,
@@ -1177,7 +1252,7 @@ CASES = [
         # Pinned but unverified -- a release asset replaced in place still
         # reaches the token, so the pin alone is not the control.
         "mcp-publisher-pinned-but-not-verified",
-        "ci.yml",
+        "release.yml",
         "          printf '%s  %s\\n' \"${SHA256}\" \"${ASSET}\" | sha256sum --check --strict -",
         "          # checksum check removed",
         CAUGHT,
@@ -1187,10 +1262,152 @@ CASES = [
         # is about a checksum running at all, and pinning the exact flag set
         # would fail the next time the line is reasonably reworded.
         "mcp-publisher-checksum-without-strict",
-        "ci.yml",
+        "release.yml",
         "| sha256sum --check --strict -",
         "| sha256sum --check -",
         TOLERATED,
+    ),
+    (
+        # The listing published before its image exists: the registry then
+        # holds a reference it cannot resolve.
+        "registry-publish-before-the-image-wait",
+        "release.yml",
+        "      - name: Wait for CI to verify the release image\n",
+        "      - name: Publish early\n        run: ./mcp-publisher publish\n\n"
+        "      - name: Wait for CI to verify the release image\n",
+        CAUGHT,
+    ),
+    (
+        # A tag that exists is not a tag that verified: any ending of the
+        # manifest job would then let the listing through.
+        "registry-gate-accepts-a-failed-manifest-job",
+        "release.yml",
+        "              completed/success/*) break ;;\n",
+        "              completed/*) break ;;\n",
+        CAUGHT,
+    ),
+    (
+        # The mutable tag listed: it can be moved after the check above.
+        "registry-lists-the-tag-not-the-verified-digest",
+        "release.yml",
+        '          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}@${DIGEST}"\n',
+        '          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}"\n',
+        CAUGHT,
+    ),
+    (
+        "registry-lists-after-a-failed-verify",
+        "release.yml",
+        " && needs.verify.result == 'success' && ",
+        " && ",
+        CAUGHT,
+    ),
+    (
+        # A re-run of the manifest job cannot reuse the first attempt's name.
+        "verified-digest-artifact-loses-its-attempt",
+        "ci.yml",
+        "          name: verified-index-digests-${{ github.run_attempt }}\n",
+        "          name: verified-index-digests\n",
+        CAUGHT,
+    ),
+    (
+        "registry-gate-skips-the-signature-on-what-the-tag-serves",
+        "release.yml",
+        '          cosign verify --timeout 2m --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" \\\n',
+        '          true --timeout 2m --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" \\\n',
+        CAUGHT,
+    ),
+    (
+        "registry-readback-without-a-request-timeout",
+        "release.yml",
+        '          URL=\'https://registry.modelcontextprotocol.io/v0.1/servers/io.github.MikkoParkkola%2Fmcp-gateway/versions/latest\'\n',
+        '          URL=\'https://registry.modelcontextprotocol.io/v0.1/servers/io.github.MikkoParkkola%2Fmcp-gateway/versions/latest\'\n'
+        '          curl -fsS "${URL}" > /dev/null\n',
+        CAUGHT,
+    ),
+    (
+        # Any digest ci.yml signed at the tag would pass the signature check
+        # alone: the -full index or a platform child is signed too.
+        "registry-gate-skips-the-verified-digest-comparison",
+        "release.yml",
+        '          if [ "${DIGEST}" != "${VERIFIED}" ]; then\n',
+        '          if false; then\n',
+        CAUGHT,
+    ),
+    (
+        "verified-digest-record-names-the-full-index",
+        "ci.yml",
+        "          printf '%s\\n' \"${LIST}\" > verified-index-digests/default\n",
+        "          printf '%s\\n' \"${LIST_FULL}\" > verified-index-digests/default\n",
+        CAUGHT,
+    ),
+    (
+        "registry-skips-the-crates-and-npm-check",
+        "release.yml",
+        "      - name: Check crates.io and npm serve this release\n",
+        "      - name: Check nothing\n        if: false\n",
+        CAUGHT,
+    ),
+    (
+        "registry-login-unbounded",
+        "release.yml",
+        "        run: timeout 120 ./mcp-publisher login github-oidc\n",
+        "        run: ./mcp-publisher login github-oidc\n",
+        CAUGHT,
+    ),
+    (
+        "registry-job-budget-raised",
+        "release.yml",
+        "    timeout-minutes: 250\n",
+        "    timeout-minutes: 360\n",
+        CAUGHT,
+    ),
+    (
+        "registry-republishes-a-listed-release",
+        "release.yml",
+        "      - name: Publish to MCP Registry\n        if: steps.listed.outputs.listed != 'true'\n",
+        "      - name: Publish to MCP Registry\n",
+        CAUGHT,
+    ),
+    (
+        "docker-build-job-timeout-raised",
+        "ci.yml",
+        "    # so a stall fails in under an hour instead of at GitHub's 6-hour limit.\n"
+        "    timeout-minutes: 45\n",
+        "    # so a stall fails in under an hour instead of at GitHub's 6-hour limit.\n"
+        "    timeout-minutes: 90\n",
+        CAUGHT,
+    ),
+    (
+        "docker-manifest-job-timeout-raised",
+        "ci.yml",
+        "    # minutes and the tag copies; a stall fails here, not at the 6-hour limit.\n"
+        "    timeout-minutes: 60\n",
+        "    # minutes and the tag copies; a stall fails here, not at the 6-hour limit.\n"
+        "    timeout-minutes: 120\n",
+        CAUGHT,
+    ),
+    (
+        "verify-cosign-timeout-raised",
+        "ci.yml",
+        "                && cosign verify-attestation --type spdxjson --timeout 2m \\\n",
+        "                && cosign verify-attestation --type spdxjson --timeout 30m \\\n",
+        CAUGHT,
+    ),
+    (
+        "registry-listing-lists-a-candidate",
+        "release.yml",
+        "needs.verify.outputs.is_prerelease == 'false'",
+        "needs.verify.outputs.is_prerelease != 'false'",
+        CAUGHT,
+    ),
+    (
+        "docker-manifest-job-timeout-deleted",
+        "ci.yml",
+        "    needs: docker-build\n    # Six SBOMs, six signatures and attestations, a verify capped at 15\n"
+        "    # minutes and the tag copies; a stall fails here, not at the 6-hour limit.\n"
+        "    timeout-minutes: 60\n",
+        "    needs: docker-build\n",
+        CAUGHT,
     ),
     (
         # The second publisher back on the same name from the same commit.
@@ -1439,6 +1656,9 @@ IN_RELEASE_VERIFY = {
     "verify-step-stderr-dropped-by-exec",
     "verify-attestation-stderr-dropped-too",
     "identity-relaxed-to-a-regexp",
+    "verify-retry-falls-through-on-the-last-attempt",
+    "verify-loses-the-cosign-timeout",
+    "verify-cosign-timeout-raised",
 }
 
 
@@ -1454,7 +1674,7 @@ CASES = [_in_release_verify(case) for case in CASES]
 # The read-only rehearsal verify: each case breaks one rule the design names.
 REHEARSAL_IF = (
     "        if: github.event_name == 'workflow_dispatch' && (inputs.rehearse_manifest"
-    " == true || inputs.rehearse_manifest == 'true')\n        timeout-minutes: 10\n"
+    " == true || inputs.rehearse_manifest == 'true')\n        timeout-minutes: 15\n"
 )
 REHEARSAL_LIST = "          LIST: sha256:1471cafc9f2a88855fd8997da8316b8122335bef3d3886a3bbb64768aebc9638\n"
 REHEARSAL_IDENTITY = (
@@ -1463,7 +1683,12 @@ REHEARSAL_IDENTITY = (
 )
 _REHEARSAL = _wf_span("ci.yml", "docker-manifest", "Rehearse the release verify against a pinned signed release")
 _REHEARSAL_FOR = '          for d in "${LIST}" "${AMD64}" "${ARM64}" "${LIST_FULL}" "${AMD64_FULL}" "${ARM64_FULL}"; do\n'
-REHEARSAL_TAIL = '"${IMAGE}@${d}" > /dev/null\n          done\n\n      - name: Install syft (SBOM)\n'
+REHEARSAL_TAIL = (
+    '"${IMAGE}@${d}" > /dev/null \\\n                && break\n'
+    '              echo "::warning::verify of ${d} failed (attempt ${attempt} of 3)"\n'
+    '              if [ "${attempt}" -eq 3 ]; then exit 1; fi\n'
+    "              sleep 20\n            done\n          done\n\n      - name: Install syft (SBOM)\n"
+)
 INSTALLER_IF = (
     "        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
     " || (github.event_name == 'workflow_dispatch'"
@@ -1496,11 +1721,11 @@ CASES += [
     ("rehearsal-stdout-back-in-the-log-alone", "ci.yml", REHEARSAL_TAIL,
      REHEARSAL_TAIL.replace(" > /dev/null", ""), CAUGHT),
     ("rehearsal-timeout-drifts-from-the-release", "ci.yml", REHEARSAL_IF,
-     REHEARSAL_IF.replace("timeout-minutes: 10", "timeout-minutes: 12"), CAUGHT),
+     REHEARSAL_IF.replace("timeout-minutes: 15", "timeout-minutes: 12"), CAUGHT),
     ("rehearsal-step-also-runs-on-a-tag", "ci.yml", REHEARSAL_IF,
      REHEARSAL_IF.replace("== 'true')\n", "== 'true') || github.event_name == 'push'\n"), CAUGHT),
     ("rehearsal-step-runs-on-any-dispatch", "ci.yml", REHEARSAL_IF,
-     "        if: github.event_name == 'workflow_dispatch'\n        timeout-minutes: 10\n", CAUGHT),
+     "        if: github.event_name == 'workflow_dispatch'\n        timeout-minutes: 15\n", CAUGHT),
     ("installer-widened-past-a-rehearsal", "ci.yml", INSTALLER_IF,
      INSTALLER_IF.replace("'workflow_dispatch'", "'pull_request'"), CAUGHT),
     ("syft-installer-gains-the-rehearsal", "ci.yml", SYFT_IF,
@@ -1619,12 +1844,12 @@ CASES += [
      "        run: cargo auditable build --release --target ${{ matrix.target }}\n",
      "        run: cargo build --release --target ${{ matrix.target }}\n", CAUGHT),
     ("release-signing-step-dropped", "release.yml",
-     "          scripts/release/sign-release-assets.sh release \"$VERSION\" $BINARIES\n",
+     "          scripts/release/sign-release-assets.sh release \"$VERSION\" --doc mcp-gateway.1 $BINARIES\n",
      "          true\n", CAUGHT),
     ("release-published-at-once", "release.yml",
      "          draft: true\n", "          draft: false\n", CAUGHT),
     ("draft-check-dropped", "release.yml",
-     "          scripts/release/verify-release-assets.sh published \"$VERSION\" $BINARIES\n",
+     "          scripts/release/verify-release-assets.sh published \"$VERSION\" --doc mcp-gateway.1 $BINARIES\n",
      "          ls published\n", CAUGHT),
     ("publish-despite-a-failed-check", "release.yml",
      "      - name: Publish the release\n",
@@ -1640,8 +1865,8 @@ CASES += [
      "      IDENTITY: https://github.com/${{ github.workflow_ref }}\n",
      "      IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@refs/tags/${{ inputs.tag }}\n", CAUGHT),
     ("oidc-granted-to-publish", "release.yml",
-     "  publish:\n    needs: [release, verify]\n    runs-on: ubuntu-latest\n",
-     "  publish:\n    needs: [release, verify]\n    runs-on: ubuntu-latest\n    permissions:\n      id-token: write\n", CAUGHT),
+     "  publish:\n",
+     "  publish:\n    permissions:\n      id-token: write\n", CAUGHT),
     ("signing-rehearsal-on-every-pr", "ci.yml",
      "    if: github.event_name == 'workflow_dispatch' && (inputs.rehearse_binary_signing",
      "    if: github.event_name == 'pull_request' || (inputs.rehearse_binary_signing", CAUGHT),
@@ -1663,11 +1888,11 @@ CASES += [
      '          python3 scripts/release/check_release_assets.py sbom --version "$version" --sbom-only "$name"\n',
      '          ls sbom\n', CAUGHT),
     ("published-release-recheck-dropped", "release.yml",
-     "          scripts/release/verify-release-assets.sh published-final \"$VERSION\" $BINARIES\n",
+     "          scripts/release/verify-release-assets.sh published-final \"$VERSION\" --doc mcp-gateway.1 $BINARIES\n",
      "          ls published-final\n", CAUGHT),
     ("published-release-recheck-only-mentioned", "release.yml",
-     "          scripts/release/verify-release-assets.sh published-final \"$VERSION\" $BINARIES\n",
-     "          echo scripts/release/verify-release-assets.sh published-final \"$VERSION\" $BINARIES\n", CAUGHT),
+     "          scripts/release/verify-release-assets.sh published-final \"$VERSION\" --doc mcp-gateway.1 $BINARIES\n",
+     "          echo scripts/release/verify-release-assets.sh published-final \"$VERSION\" --doc mcp-gateway.1 $BINARIES\n", CAUGHT),
     ("published-release-recheck-swallowed", "release.yml",
      "      - name: Verify the published release's assets\n",
      "      - name: Verify the published release's assets\n        continue-on-error: true\n", CAUGHT),
@@ -1682,8 +1907,14 @@ CASES += [
     ("release-jobs-cancel-each-other", "release.yml",
      "      cancel-in-progress: false\n    permissions:\n      contents: write\n      # Keyless",
      "      cancel-in-progress: true\n    permissions:\n      contents: write\n      # Keyless", CAUGHT),
+    # Anchored on the line before it: publish-mcp-registry installs the same pin.
     ("release-verifier-downgraded", "release.yml",
-     "          cosign-release: v2.6.5\n", "          cosign-release: v2.5.2\n", CAUGHT),
+     "release/mcp-gateway-linux-x86_64\n\n      - name: Install cosign\n"
+     "        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n"
+     "        with:\n          cosign-release: v2.6.5\n",
+     "release/mcp-gateway-linux-x86_64\n\n      - name: Install cosign\n"
+     "        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n"
+     "        with:\n          cosign-release: v2.5.2\n", CAUGHT),
     ("fail-closed-test-dropped", "ci.yml",
      "      - name: Test that signing fails closed\n        run: python3 scripts/release/test_sign_release_assets.py\n",
      "", CAUGHT),
@@ -1711,12 +1942,12 @@ CASES += [
      "    if: github.event_name == 'workflow_dispatch' && (inputs.rehearse_packaged_suite",
      "    if: github.event_name == 'pull_request' || (inputs.rehearse_packaged_suite", CAUGHT),
     ("release-stops-waiting-for-the-packaged-suite", "release.yml",
-     "    needs: [build, verify, packaged-suite]\n", "    needs: [build, verify]\n", CAUGHT),
+     "verify, packaged-suite]", "verify]", CAUGHT),
     ("packaged-suite-dropped-from-the-release", "release.yml",
      "  packaged-suite:\n    needs: resolve\n    uses: ./.github/workflows/packaged-suite.yml\n",
      "  packaged-suite:\n    needs: resolve\n    uses: ./.github/workflows/task-sdk-recovery.yml\n", CAUGHT),
     ("crates-publish-stops-waiting-for-release", "release.yml",
-     "  publish:\n    needs: [release, verify]\n", "  publish:\n    needs: [verify]\n", CAUGHT),
+     "  publish:\n    needs: [resolve, release,", "  publish:\n    needs: [resolve,", CAUGHT),
     # MIK-8482: the Linux suite's skips live in scripts/ci/shard_tests.py; a
     # `--skip` written into the shard job instead escapes the packaged-run
     # parity rule, so it is caught.
@@ -1782,77 +2013,77 @@ _COSIGN_HELM = _wf_span("ci.yml", "helm-supply-chain", None, "Install cosign")
 _COSIGN_HELM_STEP = _wf_span("ci.yml", "helm-supply-chain", "Install cosign")
 CASES += [
     ("cosign-pin-downgraded", "ci.yml",
-     "          cosign-release: v2.6.5\n      - name: Install syft (SBOM)\n        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3\n      - name: Validate supply-chain smoke script\n",
-     "          cosign-release: v2.6.4\n      - name: Install syft (SBOM)\n        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3\n      - name: Validate supply-chain smoke script\n",
+     "          cosign-release: v2.6.5\n      - name: Install syft (SBOM)\n        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4\n      - name: Validate supply-chain smoke script\n",
+     "          cosign-release: v2.6.4\n      - name: Install syft (SBOM)\n        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4\n      - name: Validate supply-chain smoke script\n",
      CAUGHT),
     ("cosign-pin-quoted-and-downgraded", "ci.yml",
-     "          cosign-release: v2.6.5\n      - name: Install syft (SBOM)\n        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3\n      - name: Validate supply-chain smoke script\n",
-     "          cosign-release: 'v2.5.2'\n      - name: Install syft (SBOM)\n        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3\n      - name: Validate supply-chain smoke script\n", CAUGHT),
+     "          cosign-release: v2.6.5\n      - name: Install syft (SBOM)\n        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4\n      - name: Validate supply-chain smoke script\n",
+     "          cosign-release: 'v2.5.2'\n      - name: Install syft (SBOM)\n        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4\n      - name: Validate supply-chain smoke script\n", CAUGHT),
     ("cosign-pin-left-to-the-installer-default", "ci.yml", *_mutate_step(_COSIGN_HELM, _COSIGN_HELM_STEP,('        with:\n          cosign-release: v2.6.5\n', '')), CAUGHT),
     ("cosign-pin-quoted-at-the-floor", "ci.yml",
-     "          cosign-release: v2.6.5\n      - name: Install syft (SBOM)\n        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3\n      - name: Validate supply-chain smoke script\n",
-     "          cosign-release: \"v2.6.5\"\n      - name: Install syft (SBOM)\n        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3\n      - name: Validate supply-chain smoke script\n", TOLERATED),
+     "          cosign-release: v2.6.5\n      - name: Install syft (SBOM)\n        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4\n      - name: Validate supply-chain smoke script\n",
+     "          cosign-release: \"v2.6.5\"\n      - name: Install syft (SBOM)\n        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4\n      - name: Validate supply-chain smoke script\n", TOLERATED),
     # Any workflow file counts, not only the ones that install cosign today.
     ("cosign-installed-unpinned-in-another-workflow", "mrtr7b-full-burst.yml",
      "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - name: Run the full-burst ledger\n",
      "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n"
-     "      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n"
+     "      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n"
      "      - name: Run the full-burst ledger\n", CAUGHT),
     # A quoted action reference is still the installer and still needs the pin.
     ("cosign-installed-unpinned-with-a-quoted-uses", "mrtr7b-full-burst.yml",
      "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - name: Run the full-burst ledger\n",
      "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n"
-     "      - uses: \"sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6\" # v4.1.2\n"
+     "      - uses: \"sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab\" # v4.1.4\n"
      "      - name: Run the full-burst ledger\n", CAUGHT),
-    ("cosign-pin-below-the-floor-behind-a-single-quoted-uses", "ci.yml", *_mutate_step(_COSIGN_HELM, _COSIGN_HELM_STEP,('        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n', "        uses: 'sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6' # v4.1.2\n"), ('          cosign-release: v2.6.5\n', '          cosign-release: v2.6.4\n')), CAUGHT),
+    ("cosign-pin-below-the-floor-behind-a-single-quoted-uses", "ci.yml", *_mutate_step(_COSIGN_HELM, _COSIGN_HELM_STEP,('        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n', "        uses: 'sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab' # v4.1.4\n"), ('          cosign-release: v2.6.5\n', '          cosign-release: v2.6.4\n')), CAUGHT),
     # The push-guard inventory must still see a quoted installer: a second,
     # unnamed one with no tag guard is found only by what it uses.
     ("cosign-installer-quoted-and-unguarded", "ci.yml",
      "      - name: Install cosign\n        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.rehearse_manifest == true || inputs.rehearse_manifest == 'true'))\n",
-     "      - uses: \"sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6\" # v4.1.2\n        with:\n          cosign-release: v2.6.5\n"
+     "      - uses: \"sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab\" # v4.1.4\n        with:\n          cosign-release: v2.6.5\n"
      "      - name: Install cosign\n        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.rehearse_manifest == true || inputs.rehearse_manifest == 'true'))\n", CAUGHT),
     # A quoted key is the same key.
     ("cosign-installed-unpinned-under-a-quoted-uses-key", "mrtr7b-full-burst.yml",
      "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - name: Run the full-burst ledger\n",
      "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n"
-     "      - \"uses\": sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n"
+     "      - \"uses\": sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n"
      "      - name: Run the full-burst ledger\n", CAUGHT),
     # Any run of spaces after the list dash is the same step.
     ("cosign-installed-below-the-floor-after-a-wide-dash", "mrtr7b-full-burst.yml",
      "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - name: Run the full-burst ledger\n",
      "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n"
-     "      -   uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n          with:\n            cosign-release: v2.6.4\n"
+     "      -   uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n          with:\n            cosign-release: v2.6.4\n"
      "      - name: Run the full-burst ledger\n", CAUGHT),
     # A flow-style step still installs cosign; its pin cannot be read.
     ("cosign-installed-below-the-floor-as-a-flow-mapping", "mrtr7b-full-burst.yml",
      "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - name: Run the full-burst ledger\n",
      "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n"
-     "      - { uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6, with: { cosign-release: v2.6.4 } }\n"
+     "      - { uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab, with: { cosign-release: v2.6.4 } }\n"
      "      - name: Run the full-burst ledger\n", CAUGHT),
     # An alias installs what its anchor names under a name no check reads.
     ("cosign-installer-reused-through-an-alias", "ci.yml",
-     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n        with:\n          cosign-release: v2.6.5\n",
-     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: &cosign_installer sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n        with:\n          cosign-release: v2.6.5\n"
+     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n        with:\n          cosign-release: v2.6.5\n",
+     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: &cosign_installer sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n        with:\n          cosign-release: v2.6.5\n"
      "      - name: Install cosign again\n        uses: *cosign_installer\n        with:\n          cosign-release: v2.5.2\n", CAUGHT),
     ("cosign-installer-reused-through-a-flow-style-alias", "ci.yml",
-     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n        with:\n          cosign-release: v2.6.5\n",
-     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: &cosign_installer sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n        with:\n          cosign-release: v2.6.5\n"
+     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n        with:\n          cosign-release: v2.6.5\n",
+     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: &cosign_installer sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n        with:\n          cosign-release: v2.6.5\n"
      "      - { uses: *cosign_installer, with: { cosign-release: v2.5.2 } }\n", CAUGHT),
     ("cosign-installer-reused-through-a-numeric-alias", "ci.yml",
-     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n        with:\n          cosign-release: v2.6.5\n",
-     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: &1 sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n        with:\n          cosign-release: v2.6.5\n"
+     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n        with:\n          cosign-release: v2.6.5\n",
+     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: &1 sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n        with:\n          cosign-release: v2.6.5\n"
      "      - uses: *1\n        with:\n          cosign-release: v2.5.2\n", CAUGHT),
     # GitHub matches an action's owner and repository in any case.
     ("cosign-installed-below-the-floor-in-another-case", "mrtr7b-full-burst.yml",
      "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - name: Run the full-burst ledger\n",
-     "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - uses: Sigstore/Cosign-Installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n        with:\n          cosign-release: v2.5.2\n      - name: Run the full-burst ledger\n", CAUGHT),
+     "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - uses: Sigstore/Cosign-Installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n        with:\n          cosign-release: v2.5.2\n      - name: Run the full-burst ledger\n", CAUGHT),
     ("cosign-installer-in-another-case-and-unguarded", "ci.yml",
      "      - name: Install cosign\n        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.rehearse_manifest == true || inputs.rehearse_manifest == 'true'))\n",
-     "      - uses: Sigstore/Cosign-Installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n        with:\n          cosign-release: v2.6.5\n"
+     "      - uses: Sigstore/Cosign-Installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n        with:\n          cosign-release: v2.6.5\n"
      "      - name: Install cosign\n        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.rehearse_manifest == true || inputs.rehearse_manifest == 'true'))\n", CAUGHT),
     ("cosign-installer-in-another-case-keeps-its-exemption", "ci.yml",
-     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n",
-     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: Sigstore/Cosign-Installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n", TOLERATED),
+     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n",
+     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: Sigstore/Cosign-Installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n", TOLERATED),
     # A pin inside another input's block scalar is text the action never reads.
     ("cosign-pin-hidden-in-another-inputs-block-scalar", "ci.yml", *_mutate_step(_COSIGN_HELM, _COSIGN_HELM_STEP,('          cosign-release: v2.6.5\n', '          ignored-input: |\n            cosign-release: v2.6.5\n')), CAUGHT),
     # A shell redirection or a comment is not a YAML anchor.
@@ -1862,38 +2093,38 @@ CASES += [
     # A double-quoted reference continued after `\\` is one reference to YAML.
     ("cosign-installer-reference-continued-onto-a-second-line", "mrtr7b-full-burst.yml",
      "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - name: Run the full-burst ledger\n",
-     "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - uses: \"sigstore/cosign-\\\n          installer@6f9f17788090df1f26f669e9d70d6ae9567deba6\"\n        with:\n          cosign-release: v2.5.2\n      - name: Run the full-burst ledger\n", CAUGHT),
+     "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - uses: \"sigstore/cosign-\\\n          installer@881c63bd87e38389154debd8331404ce7ca8a3ab\"\n        with:\n          cosign-release: v2.5.2\n      - name: Run the full-burst ledger\n", CAUGHT),
     ("cosign-installer-reference-spelled-with-an-escape", "mrtr7b-full-burst.yml",
      "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - name: Run the full-burst ledger\n",
-     "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - uses: \"sigstore/cosign\\x2dinstaller@6f9f17788090df1f26f669e9d70d6ae9567deba6\"\n        with:\n          cosign-release: v2.5.2\n      - name: Run the full-burst ledger\n", CAUGHT),
+     "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - uses: \"sigstore/cosign\\x2dinstaller@881c63bd87e38389154debd8331404ce7ca8a3ab\"\n        with:\n          cosign-release: v2.5.2\n      - name: Run the full-burst ledger\n", CAUGHT),
     # The floor reads the parsed workflow: spellings a text scan misses.
     ("cosign-installer-with-escaped-key-and-value-below-the-floor", "mrtr7b-full-burst.yml",
      "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - name: Run the full-burst ledger\n",
-     "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - \"u\\x73es\": \"sigstore/cosign\\x2dinstaller@6f9f17788090df1f26f669e9d70d6ae9567deba6\"\n        with:\n          cosign-release: v2.5.2\n      - name: Run the full-burst ledger\n", CAUGHT),
+     "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - \"u\\x73es\": \"sigstore/cosign\\x2dinstaller@881c63bd87e38389154debd8331404ce7ca8a3ab\"\n        with:\n          cosign-release: v2.5.2\n      - name: Run the full-burst ledger\n", CAUGHT),
     ("cosign-installer-flow-step-with-a-quoted-hash-below-the-floor", "mrtr7b-full-burst.yml",
      "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - name: Run the full-burst ledger\n",
-     "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - { name: \"Install #1\", uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6, with: { cosign-release: v2.5.2 } }\n      - name: Run the full-burst ledger\n", CAUGHT),
+     "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - { name: \"Install #1\", uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab, with: { cosign-release: v2.5.2 } }\n      - name: Run the full-burst ledger\n", CAUGHT),
     # At the floor, only the recogniser check sees it: the inventory and the
     # rehearsal exemption would read past this installer.
     ("cosign-installer-with-escaped-key-at-the-floor", "mrtr7b-full-burst.yml",
      "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - name: Run the full-burst ledger\n",
-     "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - \"u\\x73es\": \"sigstore/cosign\\x2dinstaller@6f9f17788090df1f26f669e9d70d6ae9567deba6\"\n        with:\n          cosign-release: v2.6.5\n      - name: Run the full-burst ledger\n", CAUGHT),
+     "      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable\n        with:\n          toolchain: 1.99.1\n      - \"u\\x73es\": \"sigstore/cosign\\x2dinstaller@881c63bd87e38389154debd8331404ce7ca8a3ab\"\n        with:\n          cosign-release: v2.6.5\n      - name: Run the full-burst ledger\n", CAUGHT),
     # PyYAML keeps the last of two keys and flattens `<<`; the strict
     # loader refuses both.
-    ("cosign-pin-given-twice", "ci.yml", *_mutate_step(_COSIGN_HELM, _COSIGN_HELM_STEP,('        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n        with:\n', '        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n        with:\n          cosign-release: v2.5.2\n')), CAUGHT),
+    ("cosign-pin-given-twice", "ci.yml", *_mutate_step(_COSIGN_HELM, _COSIGN_HELM_STEP,('        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n        with:\n', '        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n        with:\n          cosign-release: v2.5.2\n')), CAUGHT),
     ("cosign-pin-through-a-merge-key", "ci.yml", *_mutate_step(_COSIGN_HELM, _COSIGN_HELM_STEP,('          cosign-release: v2.6.5\n', '          <<: { cosign-release: v2.6.5 }\n')), CAUGHT),
     ("release-runs-the-floor-without-its-parser", "release.yml",
      "      - name: Install PyYAML 6.0.2 (the cosign floor parses workflows)\n        run: python3 -c 'import sys, yaml; sys.exit(yaml.__version__ != \"6.0.2\")' 2>/dev/null || python3 -m pip install --user --quiet 'pyyaml==6.0.2'\n",
      "", CAUGHT),
     # The installer's rehearsal exemption applies to it quoted as well.
     ("cosign-installer-quoted-keeps-its-exemption", "ci.yml",
-     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n",
-     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: 'sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6' # v4.1.2\n", TOLERATED),
+     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n",
+     "        # cosign-release is pinned so flag behavior can't drift under a v3 default.\n        uses: 'sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab' # v4.1.4\n", TOLERATED),
     # Under env: the input never reaches the action, which installs its default.
-    ("cosign-pin-moved-under-env", "ci.yml", *_mutate_step(_COSIGN_HELM, _COSIGN_HELM_STEP,('        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n        with:\n', '        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n        env:\n')), CAUGHT),
+    ("cosign-pin-moved-under-env", "ci.yml", *_mutate_step(_COSIGN_HELM, _COSIGN_HELM_STEP,('        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n        with:\n', '        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n        env:\n')), CAUGHT),
     ("cosign-pin-moved-up-a-major", "ci.yml",
-     "          cosign-release: v2.6.5\n      - name: Install syft (SBOM)\n        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3\n      - name: Validate supply-chain smoke script\n",
-     "          cosign-release: v3.1.3\n      - name: Install syft (SBOM)\n        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3\n      - name: Validate supply-chain smoke script\n",
+     "          cosign-release: v2.6.5\n      - name: Install syft (SBOM)\n        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4\n      - name: Validate supply-chain smoke script\n",
+     "          cosign-release: v3.1.3\n      - name: Install syft (SBOM)\n        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4\n      - name: Validate supply-chain smoke script\n",
      CAUGHT),
 ]
 
@@ -1975,8 +2206,8 @@ CASES += [
      '            scripts/release/publish_pinned_chart.sh "$image" "$repo"',
      '            true "$image" "$repo"', CAUGHT),
     ("chart-wrong-identity-check-dropped", "ci.yml",
-     '          if cosign verify --certificate-identity "$wrong"',
-     '          if false && cosign verify --certificate-identity "$wrong"', CAUGHT),
+     '          if cosign verify --timeout 2m --certificate-identity "$wrong"',
+     '          if false && cosign verify --timeout 2m --certificate-identity "$wrong"', CAUGHT),
     ("chart-wrong-identity-any-failure-passes", "ci.yml",
      "          grep -q 'none of the expected identities matched'",
      "          true || grep -q 'none of the expected identities matched'", CAUGHT),
@@ -2074,7 +2305,7 @@ def verdict(directory, workflow, before, after):
             # same way, so it is mutated by the same corpus. Classes that read
             # the working tree rather than the copy are left out: a mutation
             # cannot reach them, so they would report tolerated for every case.
-            [sys.executable, str(SUITE), "WorkflowWiring", "SupplyChain", "RehearsalVerify"],
+            [sys.executable, str(SUITE), "WorkflowWiring", "SupplyChain", "RehearsalVerify", "ReleaseBounds"],
             capture_output=True,
             text=True,
             env={**os.environ, "MCPGW_WORKFLOWS_DIR": str(directory)},
@@ -2095,7 +2326,68 @@ def verdict(directory, workflow, before, after):
     return CAUGHT, output
 
 
-def main():
+def workers():
+    """The CPUs this process may run on (the runner's vCPUs), or the CPU count where affinity is unknown (macOS)."""
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:
+        return os.cpu_count() or 1
+
+
+def judged(cases, judge, n):
+    """(verdict, output) per case, in case order, from `n` workers. Each case runs on a copy of the workflows that
+    no other running case holds: `judge` writes its mutation into that copy and restores it before the copy is
+    handed back. A worker's exception reaches the caller, and the cases not yet started are dropped."""
+    with tempfile.TemporaryDirectory() as directory:
+        free = queue.Queue()
+        for i in range(n):
+            copy = pathlib.Path(directory, f"w{i}")
+            shutil.copytree(WORKFLOWS, copy)
+            free.put(copy)
+
+        def one(case):
+            _label, workflow, before, after, _expected = case
+            copy = free.get()
+            try:
+                return judge(copy, workflow, before, after)
+            finally:
+                free.put(copy)
+
+        pool = ThreadPoolExecutor(n)
+        try:
+            return list(pool.map(one, cases))
+        finally:
+            pool.shutdown(cancel_futures=True)
+
+
+def report(cases, results):
+    """Print one line per case, in case order, then the verdict; 1 when any case is stale or disagrees."""
+    failures = []
+    for (label, workflow, _before, _after, expected), (got, output) in zip(cases, results, strict=True):
+        if got is None:
+            failures.append(f"{label}: its anchor is no longer in {workflow}")
+            print(f"STALE {label}")
+            continue
+        if got != expected:
+            failures.append(f"{label}: expected {expected}, got {got}")
+            # The suite's own output is the only diagnostic there is:
+            # which assertion fired, or which exception replaced one.
+            print(f"FAIL {label}: {got}")
+            print("\n".join(f"    | {line}" for line in output.splitlines()))
+            continue
+        print(f"ok   {label}: {got}")
+    print()
+    if failures:
+        print(f"{len(failures)} of {len(cases)} mutation cases disagree with the suite:")
+        for line in failures:
+            print(" -", line)
+        return 1
+    print(f"{len(cases)} mutation cases agree with the suite")
+    return 0
+
+
+def main(n=None):
+    """`n` workers (for a local serial run, 1); by default one per CPU this process may use."""
     # The cases' anchors come from the span helpers, so a wrong helper aims every case
     # at the wrong text: its rows run first and stop the run.
     helper_failures = _self_test()
@@ -2104,32 +2396,9 @@ def main():
             print("SELF-TEST FAIL", line)
         print(f"\n{len(helper_failures)} span helper rows fail; no mutation case was run")
         return 1
-    failures = []
-    with tempfile.TemporaryDirectory() as directory:
-        copy = pathlib.Path(directory)
-        shutil.copytree(WORKFLOWS, copy, dirs_exist_ok=True)
-        for label, workflow, before, after, expected in CASES:
-            got, output = verdict(copy, workflow, before, after)
-            if got is None:
-                failures.append(f"{label}: its anchor is no longer in {workflow}")
-                print(f"STALE {label}")
-                continue
-            if got != expected:
-                failures.append(f"{label}: expected {expected}, got {got}")
-                # The suite's own output is the only diagnostic there is:
-                # which assertion fired, or which exception replaced one.
-                print(f"FAIL {label}: {got}")
-                print("\n".join(f"    | {line}" for line in output.splitlines()))
-                continue
-            print(f"ok   {label}: {got}")
-    print()
-    if failures:
-        print(f"{len(failures)} of {len(CASES)} mutation cases disagree with the suite:")
-        for line in failures:
-            print(" -", line)
-        return 1
-    print(f"{len(CASES)} mutation cases agree with the suite")
-    return 0
+    n = n or workers()
+    print(f"{len(CASES)} mutation cases on {n} workers, each with its own copy of the workflows", flush=True)
+    return report(CASES, judged(CASES, verdict, n))
 
 
 if __name__ == "__main__":

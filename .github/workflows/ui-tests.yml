@@ -14,20 +14,12 @@ on:
     paths:
       - 'src/gateway/ui/**'
       - 'ui-tests/**'
-      - 'scripts/dev/rehash_ui_assets.py'
-      - 'scripts/dev/test_rehash_ui_assets.py'
-      - 'scripts/dev/merge_ui_line.py'
-      - 'scripts/dev/test_merge_ui_line.py'
       - '.github/workflows/ui-tests.yml'
   push:
     branches: [main, docs/ranking-1-release-line]
     paths:
       - 'src/gateway/ui/**'
       - 'ui-tests/**'
-      - 'scripts/dev/rehash_ui_assets.py'
-      - 'scripts/dev/test_rehash_ui_assets.py'
-      - 'scripts/dev/merge_ui_line.py'
-      - 'scripts/dev/test_merge_ui_line.py'
       - '.github/workflows/ui-tests.yml'
 
 permissions:
@@ -52,16 +44,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Asset names carry their bytes' hash, and a screen imports the shell by
-      # that name: the rehash script must hash a file after what it imports.
-      - name: Check the asset rehash script hashes in import order
-        working-directory: .
-        run: python3 -I scripts/dev/test_rehash_ui_assets.py
-      # Two UI branches collide on the hashed files; the merge script re-derives them, and refuses rather than
-      # half-merge. Its rows build throwaway git repos, so they need only git and python.
-      - name: Check the UI branch merge script on fixture repos
-        working-directory: .
-        run: python3 -I scripts/dev/test_merge_ui_line.py
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -93,6 +75,11 @@ jobs:
       # failed this job at setup on the release line and on every merge train). Retry apt, and if it still
       # fails go on with a warning: the hosted image already carries most of Chromium's libraries, and the
       # test step below fails loudly if one is really missing.
+      # The runner image's Microsoft apt source fails every update (this step's and Playwright's own) while it answers 403.
+      # Its own step: the job's working directory is ui-tests/, and the script lives at the repository root.
+      - name: Drop the runner's Microsoft apt source
+        working-directory: ${{ github.workspace }}
+        run: bash scripts/ci/apt-drop-microsoft.sh
       - name: Install Chromium's system libraries (best effort when a mirror is down)
         run: |
           # Playwright's own `apt-get update` takes this setting too, not only the one below.
@@ -130,6 +117,26 @@ jobs:
           CI: 'true'
           PERF_LOADS: '20'
         run: npx playwright test --project=perf --workers=1
+      # The perf readings on the run's summary page: the interaction rows' summary and the page budgets'
+      # summary, as JSON, whether the perf step passed or not; tee prints the same text in the log, which is
+      # the record of what the page shows. It reads the files and gates nothing.
+      - name: Show the perf summaries on the run's summary page
+        if: ${{ always() }}
+        # Reporting only: a failed write to the summary page must not fail the job.
+        continue-on-error: true
+        run: |
+          for f in test-results/perf/interaction/summary.json test-results/perf-summary.json; do
+            {
+              echo "### ${f}"
+              if [ -s "$f" ]; then
+                echo '```json'
+                cat "$f"
+                echo '```'
+              else
+                echo "Not written: the perf step did not reach this summary."
+              fi
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          done
       - name: Keep the page budgets' spread
         # always(), not !cancelled(): a job that hits its time limit is
         # cancelled, and the rows it measured are the evidence most needed.

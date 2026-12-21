@@ -18,9 +18,11 @@ backends:
 # Void 10 fix (2026-09-17): both keys below are shipped defaults the workload
 # used to inherit silently. The response cache removed the real-backend
 # property -- a cached cell measures the cache, not the gateway -- and the
-# default 100 rps / burst 50 limit shed roughly a third of the offered ~137/s,
+# 100 rps / burst 50 limit that was then the default shed roughly a third of the offered ~137/s,
 # so the semantic-assertion rate scored the harness. The key paths exist
 # identically at v3.5.0, v3.5.1 and HEAD (src/config/mod.rs, cache + failsafe).
+# From 4.0 a limit applies only where one is set, so the 500 below is the
+# limit these cells share with the older builds.
 cache:
   # The cache is always on (MIK-8783) and stores only tools annotated
   # read-only; this fixture has none, and a zero TTL expires anything stored

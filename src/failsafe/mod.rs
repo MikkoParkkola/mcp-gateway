@@ -255,7 +255,6 @@ mod tests {
     #[test]
     fn an_exhausted_limiter_refuses_rate_limited_and_leaves_the_breaker_closed() {
         let mut config = FailsafeConfig::default();
-        config.rate_limit.enabled = true;
         config.rate_limit.requests_per_second = 1;
         config.rate_limit.burst_size = 1;
         let failsafe = Failsafe::new("limited-backend", &config);
@@ -294,7 +293,6 @@ mod tests {
     #[test]
     fn a_refusing_limiter_warns_once_per_backend() {
         let mut config = FailsafeConfig::default();
-        config.rate_limit.enabled = true;
         config.rate_limit.requests_per_second = 1;
         config.rate_limit.burst_size = 1;
         let a = Failsafe::new("a", &config);
@@ -334,7 +332,6 @@ mod tests {
             },
             ..Default::default()
         };
-        config.rate_limit.enabled = true;
         config.rate_limit.requests_per_second = 1;
         config.rate_limit.burst_size = 1;
         let failsafe = Failsafe::new("ordered-backend", &config);

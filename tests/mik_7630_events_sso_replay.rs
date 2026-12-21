@@ -53,7 +53,7 @@ async fn an_sso_admins_replays_carry_the_verified_issuer_and_subject() {
         "delegated_bearer": true,
         "max_oidc_token_age_secs": 3600,
         "oidc": [{"issuer": issuer.url, "auto_discover": true,
-                  "audiences": [issuer::AUDIENCE]}],
+                  "audiences": [issuer::AUDIENCE], "email_trusted": true}],
         // The SSO admin holds every backend (first match wins): the
         // dead-letter admin routes are gateway-wide, so a token scoped to
         // `hooks` is refused them.

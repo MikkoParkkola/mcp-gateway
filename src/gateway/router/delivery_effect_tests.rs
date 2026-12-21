@@ -256,7 +256,7 @@ async fn a_direct_cost_warning_records_annotated() {
         move |mut meta| {
             meta.enable_transparency_log(meta_log);
             let mut cfg = CostGovernanceConfig {
-                enabled: true,
+                enabled: Some(true),
                 ..Default::default()
             };
             cfg.tool_costs.insert("read".to_string(), 1.0);

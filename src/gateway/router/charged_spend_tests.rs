@@ -122,7 +122,7 @@ async fn governance_turned_off_by_reload_still_records_the_charge() {
         let mut cfg = governance(|_| {});
         cfg.tool_costs.insert("read".to_owned(), 0.25);
         let fx = fixture(&cfg).await;
-        reload(&fx, |c| c.enabled = false);
+        reload(&fx, |c| c.enabled = Some(false));
         invoke(&fx, "read", None).await;
         close(enforcer_usd(&fx), 0.25, "enforcer key total");
         close(key_window_usd(&fx), 0.25, "key window");

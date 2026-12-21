@@ -446,6 +446,13 @@ probe = "none"
 reason = "a wrong cache answer is a wrong scan answer, so it is part of the egress scan; like response-inspection it needs a backend response carrying the payload, which the caller leg cannot plant. Exercised through response-inspection's rows: MIK-8259 MEMO.1-3 (text_memo_tests, kernel_memo_tests, the response_inspect memo row and the delivery rows)"
 
 [[control]]
+id = "aws-key-id-link-exemption"
+description = "an AWS access key ID is a credential finding everywhere except as the value of an X-Amz-Credential query parameter of a presigned link (the bytes before it are ? or & plus the name, the bytes after it a scope separator, eight digits and the same separator), at value sites: object keys, log and stderr masking and the response inspector keep reporting it; the redactor and the inspector share one matcher for both key prefixes"
+source = "src/security/aws_key_id.rs"
+probe = "none"
+reason = "needs a backend response carrying a presigned link (or a bare key ID) to see the verdict; the caller leg cannot plant one. Exercised by the redactor's link rows (redactor_aws_link_ctx_tests, redactor_aws_link_sites_tests, redactor_aws_link_corpus_tests) and the delivery rows (response_tests::aws_link)"
+
+[[control]]
 id = "response-injection-scanner"
 description = "prompt-injection patterns in upstream responses are detected"
 source = "src/security/response_scanner.rs"
@@ -583,7 +590,7 @@ reason = "a compile-time lint leaves no signal on the wire; drift is caught by t
 
 [[control]]
 id = "lease-core-dump-guard"
-description = "no passthrough event lease is held unless the process has a zero core-file limit and, on Linux and Android, is not dumpable; otherwise events/lease is refused -32014 core_dump_guard_unavailable, and on Windows always"
+description = "no passthrough event lease is held unless the process has a zero core-file limit and, on Linux and Android, is not dumpable; otherwise events/lease is refused -32026 core_dump_guard_unavailable, and on Windows always"
 source = "src/security/dump_guard.rs"
 probe = "none"
 reason = "on a host where the guard applies, a lease answers the same with or without it; its absence shows only as a core file written after a crash, which a live probe of a running install cannot cause"

@@ -265,6 +265,47 @@ fn c7_a_governance_receipt_never_serves_reason_or_rollback_text() {
 }
 
 #[test]
+fn c4b_the_receipt_carries_declined() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let path = dir.path().join("gov.jsonl");
+    let mut entries = vec![json!({
+        "kind": "control_plane_audit", "event_id": "e1", "action": "mutate_grant",
+        "actor_id": "alice", "target_id": "srv", "reason": "reason-sentinel-9487",
+        "ui_decision": {"authority": "https://authority-9487", "subject": "subject-9487",
+                        "agent": "agent:9487", "scope_digest": "sha256:scope-9487",
+                        "entries": [{"capability": "capability-9487",
+                                     "positions": [["sha256:position-9487", 1]]}]},
+    })];
+    assert_eq!(
+        entries[0]["reason"], "reason-sentinel-9487",
+        "the input holds it"
+    );
+    write_chained(&path, &mut entries);
+    let body = receipt(
+        &path,
+        &id_of(Which::Governance, &entries[0]),
+        &Access::All,
+        &Check::bare(None),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(body["outcome"], "declined");
+    let text = body.to_string();
+    // The reason text and every value of the decline body: none may be served.
+    for planted in [
+        "subject-9487",
+        "agent:9487",
+        "reason-sentinel-9487",
+        "https://authority-9487",
+        "sha256:scope-9487",
+        "capability-9487",
+        "sha256:position-9487",
+    ] {
+        assert!(!text.contains(planted), "{planted} served");
+    }
+}
+
+#[test]
 fn l3_a_developer_reads_its_own_receipts_only() {
     let dir = crate::test_dir_keep::kept_tempdir();
     let inv = dir.path().join("inv.jsonl");

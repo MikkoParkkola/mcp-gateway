@@ -54,6 +54,15 @@ pub(crate) enum AccountsConfigError {
         account_id: String,
         problem: &'static str,
     },
+    /// Both descriptor ids are echoed: they are operator labels, not credential
+    /// material, and the operator must find both to merge them into one.
+    #[error(
+        "accounts.descriptors[{first}] and accounts.descriptors[{second}]: only one \
+         personal_managed Google descriptor (issuer https://accounts.google.com) is allowed: \
+         Google's revoke removes the user's grant for every client in the same Cloud project, \
+         and the gateway cannot see which project a client is in; put all scopes in one descriptor"
+    )]
+    SecondGoogleDescriptor { first: String, second: String },
     /// The existing `IdentityPropagationConfig::validate` refusal for an
     /// `external_strategy` block, quoted rather than re-worded: that validator
     /// owns the audience/endpoint/session rules and its wording is what

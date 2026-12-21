@@ -370,12 +370,23 @@ async fn egress_a_cross_route_replay_is_scanned() {
 #[test]
 fn egress_every_dispatched_method_is_a_matrix_row_or_gateway_own() {
     // `sampling/createMessage` relays a client's own request to a session.
-    const GATEWAY_OWN: [&str; 13] = [
+    // `events/stream` writes the gateway's own frames; the occurrences in
+    // them are scanned where the tap renders them, per reader. The other four
+    // `events/*` methods are answered from the gateway's own events hub; with
+    // events off the arm's guard fails and the request ends in `-32601`. The
+    // stored occurrences `events/poll` returns are judged one by one, as a
+    // webhook delivery is, before the page is written (`events::rpc::poll`).
+    const GATEWAY_OWN: [&str; 18] = [
         "sampling/createMessage",
         "initialize",
         "server/discover",
         "ping",
         "subscriptions/listen",
+        "events/stream",
+        "events/list",
+        "events/subscribe",
+        "events/unsubscribe",
+        "events/poll",
         "resources/subscribe",
         "resources/unsubscribe",
         "elicitation/create",
@@ -385,28 +396,100 @@ fn egress_every_dispatched_method_is_a_matrix_row_or_gateway_own() {
         "tasks/cancel",
         "logging/setLevel",
     ];
-    let source = include_str!("handlers.rs");
-    let mut missing = Vec::new();
-    for line in source.lines() {
-        let arm = line.trim_start();
-        if !arm.starts_with('"') || !arm.contains("=>") {
-            continue;
-        }
-        let head = arm.split("=>").next().unwrap_or_default();
-        for name in head.split('|').map(|m| m.trim().trim_matches('"')) {
-            // JSON keys in audit macros (`"method" => ...`) are not methods;
-            // the two slash-less methods are.
-            if !name.contains('/') && !matches!(name, "initialize" | "ping") {
-                continue;
-            }
-            if !BACKEND_METHODS.contains(&name) && !GATEWAY_OWN.contains(&name) {
-                missing.push(name.to_owned());
-            }
-        }
+    let served = dispatched_methods(include_str!("handlers.rs"));
+    // Control: the census read the dispatcher, so an empty or partial read
+    // cannot pass the check below vacuously.
+    for known in ["initialize", "tools/call", "events/poll"] {
+        assert!(
+            served.iter().any(|name| name == known),
+            "{known} not read: {served:?}"
+        );
     }
+    let missing: Vec<String> = served
+        .into_iter()
+        .filter(|name| !BACKEND_METHODS.contains(&name.as_str()))
+        .filter(|name| !GATEWAY_OWN.contains(&name.as_str()))
+        .collect();
     assert!(
         missing.is_empty(),
         "dispatched methods outside the matrix: {missing:?}"
+    );
+}
+
+/// The method names in `source`: every string-literal pattern of every
+/// `match` arm, read from the parsed syntax tree, so no wrapping of an arm's
+/// patterns or guard, and no comment between them, can hide one. Tokens
+/// inside a macro call (an audit key such as `"method" => ...`) are not a
+/// match arm and are not read. A source that does not parse fails the row.
+fn dispatched_methods(source: &str) -> Vec<String> {
+    /// Every string literal a pattern holds, however it is nested (an
+    /// or-pattern, a binding, a tuple, a reference).
+    struct Literals(Vec<String>);
+    impl<'ast> syn::visit::Visit<'ast> for Literals {
+        fn visit_lit_str(&mut self, text: &'ast syn::LitStr) {
+            self.0.push(text.value());
+        }
+    }
+    struct Arms(Literals);
+    impl<'ast> syn::visit::Visit<'ast> for Arms {
+        fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+            syn::visit::Visit::visit_pat(&mut self.0, &arm.pat);
+            syn::visit::visit_arm(self, arm);
+        }
+    }
+    let file = syn::parse_file(source).expect("the dispatcher source parses");
+    let mut arms = Arms(Literals(Vec::new()));
+    syn::visit::Visit::visit_file(&mut arms, &file);
+    // The two slash-less methods are methods; other slash-less literals are
+    // not.
+    arms.0
+        .0
+        .into_iter()
+        .filter(|name| name.contains('/') || matches!(name.as_str(), "initialize" | "ping"))
+        .collect()
+}
+
+/// The census reads an arm however it is laid out: rustfmt moves the later
+/// patterns and the guard of a long arm onto lines of their own and wraps a
+/// long guard, and a comment may sit between the patterns and the guard; a
+/// census that skipped any of them would leave those methods out of the
+/// check above. The controls: a one-line arm is still read, and a string
+/// argument or a key inside a macro call is not taken for a method.
+#[test]
+fn egress_the_census_reads_an_arm_split_over_lines() {
+    let source = r#"
+        fn dispatch(method: &str) {
+            match method {
+                "one/line" => serve(),
+                "split/first"
+                | "split/second"
+                    if guarded() =>
+                {
+                    log("not/a/method");
+                    audit!("method" => method, "macro/key" => 1);
+                }
+                "guard/next" | "guard/after"
+                    // a comment between the patterns and the guard
+                    if first()
+                        && second() =>
+                {
+                    serve()
+                }
+                "ping" => pong(),
+                _ => refuse(),
+            }
+        }
+    "#;
+    assert_eq!(
+        dispatched_methods(source),
+        [
+            "one/line",
+            "split/first",
+            "split/second",
+            "guard/next",
+            "guard/after",
+            "ping"
+        ]
     );
 }
 

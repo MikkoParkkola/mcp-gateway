@@ -30,8 +30,8 @@ use crate::gateway::auth::{Now, SESSION_COOKIE, SessionCheck, SessionLimits, Tou
 #[cfg(feature = "metrics")]
 use std::collections::BTreeMap;
 
-const ADMIN_SECRET: &str = "signin-admin-key";
-const ADMIN_NAME: &str = "signin-admin";
+pub(super) const ADMIN_SECRET: &str = "signin-admin-key";
+pub(super) const ADMIN_NAME: &str = "signin-admin";
 const STANDARD_SECRET: &str = "signin-standard-key";
 const STANDARD_NAME: &str = "signin-standard";
 const WRONG_SECRET: &str = "signin-wrong-key";
@@ -92,7 +92,7 @@ fn named_key(name: &str, secret: &str, admin: bool) -> ApiKeyConfig {
 }
 
 /// The fixture's keys: one admin key and one standard key.
-fn fixture_keys() -> Vec<ApiKeyConfig> {
+pub(super) fn fixture_keys() -> Vec<ApiKeyConfig> {
     vec![
         named_key(ADMIN_NAME, ADMIN_SECRET, true),
         named_key(STANDARD_NAME, STANDARD_SECRET, false),
@@ -109,7 +109,7 @@ fn auth_with(keys: Vec<ApiKeyConfig>) -> AuthConfig {
     }
 }
 
-async fn fixture() -> (Arc<AppState>, crate::gateway::router::tests::FixtureDir) {
+pub(super) async fn fixture() -> (Arc<AppState>, crate::gateway::router::tests::FixtureDir) {
     test_router_app_state_with_auth_and_key_server(&auth_with(fixture_keys()), None).await
 }
 
@@ -148,7 +148,7 @@ fn listener_port(state: &AppState) -> u16 {
     state.live_config.get().server.port
 }
 
-fn http_origin(state: &AppState, host: &str) -> String {
+pub(super) fn http_origin(state: &AppState, host: &str) -> String {
     format!("http://{host}:{}", listener_port(state))
 }
 
@@ -179,7 +179,7 @@ fn form_post(
     builder.body(body).expect("request builds")
 }
 
-fn post_signin(
+pub(super) fn post_signin(
     origin: Option<&str>,
     body: &str,
     cookie: Option<&str>,
@@ -219,7 +219,7 @@ fn assert_cookie_flags(cookie: &str, secure: bool) {
     assert_eq!(cookie.contains(" Secure;"), secure, "{cookie}");
 }
 
-fn assert_mint(reply: &Reply) {
+pub(super) fn assert_mint(reply: &Reply) {
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
     assert_eq!(reply.header(header::LOCATION).as_deref(), Some(DASHBOARD));
     assert_no_store(reply);

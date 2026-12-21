@@ -62,13 +62,17 @@ pub(super) fn refuse(request: &Value, declared_version: Option<&str>) -> axum::r
         let id = request
             .get("id")
             .and_then(super::helpers::extract_request_id);
-        return build_http_error_response(
-            id,
-            INVALID_PARAMS,
-            format!("missing required request metadata: {}", missing.join(", ")),
-            StatusCode::BAD_REQUEST,
-        )
-        .into_response();
+        // Plain JSON whatever `Accept` offered, as the intake's own
+        // metadata refusal.
+        return super::helpers::unframed(
+            build_http_error_response(
+                id,
+                INVALID_PARAMS,
+                format!("missing required request metadata: {}", missing.join(", ")),
+                StatusCode::BAD_REQUEST,
+            )
+            .into_response(),
+        );
     }
     refusal().into_response()
 }

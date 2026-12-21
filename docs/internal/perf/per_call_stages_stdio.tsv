@@ -125,7 +125,9 @@ src/gateway/server/mod.rs	leaky_single_user_backends	-	startup config, not per c
 src/gateway/server/mod.rs	stdio_audit_who	-	on-path, untimed: an early stdio signing refusal only, recorded before the caller context exists; the harness does not configure signing
 src/gateway/server/mod.rs	stdio_record_principal	stdio_invoke_tiny	on the stdio single-request path
 src/gateway/server/persistence.rs	advance_until_saved	-	shutdown and periodic cost-save catch-up, off the request path
-src/gateway/server/persistence.rs	boot_cost_governance	-	startup cost-governance restore, once per serve
+src/gateway/server/persistence.rs	boot_cost_governance	-	test-only: boots cost governance without a 3.x directory for a row
+src/gateway/server/persistence.rs	boot_cost_governance_from	-	startup cost-governance restore, once per serve
+src/gateway/server/persistence.rs	costs_source	-	startup choice of the costs.json to restore, once per serve
 src/gateway/server/persistence.rs	ensure_data_dir	-	startup data-directory creation, once per serve
 src/gateway/server/persistence.rs	gated	-	test-only: holds one shutdown save's thread for a row, never built in production
 src/gateway/server/persistence.rs	load_if_exists	-	startup state loading, once per serve
@@ -135,6 +137,7 @@ src/gateway/server/persistence.rs	periodic_seams_for	-	test-only: a periodic sav
 src/gateway/server/persistence.rs	root	-	test-only: reads a shutdown save's root for a row
 src/gateway/server/persistence.rs	run_now	-	test-only: runs a shutdown save's write inline for a row
 src/gateway/server/persistence.rs	run_shutdown_saves	-	shutdown saves, off the request path
+src/gateway/server/persistence.rs	same_dir	-	startup comparison of the 3.x and own state directories, once per serve
 src/gateway/server/persistence.rs	save_costs	-	periodic cost saver task and shutdown saves, off the request path
 src/gateway/server/persistence.rs	save_costs_unless_busy	-	periodic cost saver task, off the request path
 src/gateway/server/persistence.rs	save_state_on_shutdown	-	shutdown saves, off the request path
@@ -159,7 +162,6 @@ src/gateway/server/route_matrix_driver_tests/playbook_drivers.rs	stdio_playbook_
 src/gateway/server/route_matrix_driver_tests/playbook_drivers.rs	stdio_playbook_over	-	test-only (the module is cfg(test))
 src/gateway/server/route_matrix_driver_tests/playbook_drivers.rs	stdio_playbook_runs	-	test-only (the module is cfg(test))
 src/gateway/server/run.rs	run	-	the HTTP serve mode's startup and shutdown loop, started once; per-request work is in the router it builds
-src/gateway/server/run_steps.rs	drop	-	startup step of Gateway::run, once per serve: the capability scan's exit guard
 src/gateway/server/run_steps.rs	generate_gateway_key_pair	-	startup step of Gateway::run, once per serve
 src/gateway/server/run_steps.rs	managed_recovery_adapters	-	startup step of Gateway::run, once per serve
 src/gateway/server/run_steps.rs	start_capability_watcher	-	startup step of Gateway::run, once per serve
@@ -169,6 +171,7 @@ src/gateway/server/run_steps.rs	webhook_routes	-	startup route construction, onc
 src/gateway/server/run_wiring.rs	build_agent_auth	-	startup step of Gateway::run, once per serve
 src/gateway/server/run_wiring.rs	declare_multi_user	-	startup step of Gateway::run, once per serve
 src/gateway/server/run_wiring.rs	drain_inflight	-	shutdown drain of in-flight requests, after the listener stops
+src/gateway/server/run_wiring.rs	drain_audit_jobs	-	shutdown wait for handed-off audit record writes; runs after the in-flight drain
 src/gateway/server/run_wiring.rs	install_identity_propagation	-	startup step of Gateway::run, once per serve
 src/gateway/server/run_wiring.rs	load_playbooks	-	startup step of Gateway::run, once per serve
 src/gateway/server/run_wiring.rs	log_feature_states	-	startup logging, once per serve
@@ -179,6 +182,10 @@ src/gateway/server/run_wiring.rs	warn_cold_surfaced_tools	-	startup step of Gate
 src/gateway/server/start_checks.rs	clock	-	startup clock check, before serving
 src/gateway/server/start_checks.rs	http	-	startup HTTP config check, before serving
 src/gateway/server/start_checks.rs	new_evaluated	-	Gateway construction, once at startup
+src/gateway/server/startup_owner.rs	backoff	-	startup scan retry schedule, once per failed attempt at startup
+src/gateway/server/startup_owner.rs	describe	-	startup scan failure text for the log, once per failed attempt at startup
+src/gateway/server/startup_owner.rs	own_startup	-	startup step of Gateway::run, once per serve: runs and retries the capability scan
+src/gateway/server/startup_owner.rs	stopped	-	startup scan owner's wait for shutdown, once per serve
 src/gateway/server/stdio_catalogue.rs	dispatch	-	stdio catalogue methods (prompts/resources) only, not the tools/call path
 src/gateway/server/stdio_catalogue.rs	dispatch_catalogue	-	stdio catalogue methods (prompts/resources) only, not the tools/call path
 src/gateway/server/stdio_catalogue.rs	operator	-	stdio catalogue methods (prompts/resources) only, not the tools/call path
@@ -194,7 +201,7 @@ src/gateway/server/stdio_delivery.rs	delivered_unjudged	-	test-only (cfg(test));
 src/gateway/server/stdio_delivery.rs	finalized	stdio_invoke_tiny	every stdio tools/call answer is finalized with it
 src/gateway/server/stdio_delivery.rs	judge_and_commit	stdio_invoke_tiny	judges and settles every single stdio answer
 src/gateway/server/stdio_delivery.rs	split	stdio_invoke_tiny	splits every finalized stdio answer for judging
-src/gateway/server/stdio_dispatch.rs	build_stdio_caller_context	stdio_invoke_tiny	on the stdio single-request path
+src/gateway/server/stdio_caller_context.rs	build_stdio_caller_context	stdio_invoke_tiny	on the stdio single-request path
 src/gateway/server/stdio_dispatch.rs	dispatch_relay_scoped	stdio_invoke_tiny	the stdio single-request dispatch every staged call runs
 src/gateway/server/stdio_dispatch.rs	dispatch_tools_call	stdio_invoke_tiny	on the stdio single-request path
 src/gateway/server/stdio_dispatch.rs	parse_and_observe	stdio_invoke_tiny	on the stdio single-request path
@@ -246,6 +253,8 @@ src/gateway/server/stdio_shutdown.rs	persist_held	-	protocol telemetry saver, of
 src/gateway/server/stdio_shutdown.rs	persist_stdio_protocol_telemetry	-	protocol telemetry saver, off the request path
 src/gateway/server/stdio_shutdown.rs	persist_stdio_telemetry_bounded	-	stdio teardown after EOF, not per call
 src/gateway/server/stdio_shutdown.rs	save_stdio_protocol_telemetry_unless_busy	-	protocol telemetry saver tick, off the request path
+src/gateway/server/stdio_signing.rs	checked_refusal	-	on-path, untimed: only when the signing check refuses a call; the timed rows sign nothing
+src/gateway/server/stdio_signing.rs	early_refusal	-	on-path, untimed: only when the intake refuses a signing envelope; the timed rows sign nothing
 src/gateway/server/stdio_shutdown.rs	stdio_teardown	-	stdio teardown after EOF, not per call
 src/gateway/server/stdio_single.rs	discover_lists_modern	-	server/discover answers only
 src/gateway/server/stdio_single.rs	dispatch_batch	-	test-only (cfg(test)) wrapper over dispatch_batch_for_client
@@ -275,7 +284,7 @@ src/gateway/server/stdio_tasks.rs	serve	-	tasks/* methods only, not the tools/ca
 src/gateway/server/stdio_tasks.rs	shutdown	-	task store teardown after EOF
 src/gateway/server/stdio_tasks.rs	stop_on_drop	-	task worker guard taken once per session
 src/gateway/server/stdio_tasks.rs	store_dir	-	task store path resolved once at session start
-src/gateway/server/stdio_tasks.rs	strip_tasks_extension	-	initialize and server/discover answers only
+src/gateway/server/stdio_tasks.rs	strip_extension	-	initialize and server/discover answers only
 src/gateway/server/stdio_tasks.rs	subscriptions	-	task store opened once at session start
 src/gateway/server/stdio_tasks.rs	task_intent	-	on-path, untimed: task-augmented stdio calls only; the timed rows carry no task member
 src/gateway/server/stdio_tasks.rs	undeclared	-	tasks extension checks on tasks/* and task-augmented calls only
@@ -285,6 +294,7 @@ src/gateway/server/stdio_writer.rs	write_response	stdio_invoke_tiny	writes every
 src/gateway/server/support.rs	accept	-	per-connection TLS handshake in the listener, not per tools/call; the timed rows use no socket
 src/gateway/server/support.rs	build_persisted_costs	-	startup cost restore, once per serve
 src/gateway/server/support.rs	call	-	on-path, untimed: the TLS listener's per-request certificate-identity service; the harness calls the router in-process with no socket layer
+src/gateway/server/support.rs	chain	-	per-connection TLS identity: read only inside client_identity_from_peer_chain, not per tools/call; the timed rows use no socket
 src/gateway/server/support.rs	client_identity_from_peer_chain	-	per-connection TLS identity in the listener, not per tools/call; the timed rows use no socket
 src/gateway/server/support.rs	dashboard_link	-	startup banner link, once per serve
 src/gateway/server/support.rs	dashboard_link_handoff	-	startup banner link, once per serve
@@ -310,15 +320,18 @@ src/gateway/server/test_seams.rs	data_dir	-	startup data-directory resolution, o
 src/gateway/server/test_seams.rs	data_dir_for_constructions	-	test-only seam (cfg(test)): sets the folder constructions on this thread start with
 src/gateway/server/test_seams.rs	drop	-	test-only seam (cfg(test)): the construction data-dir guard puts back the folder it replaced
 src/gateway/server/test_seams.rs	inflight_for_test	-	test-only seam (cfg(test))
+src/gateway/server/test_seams.rs	audit_jobs_for_test	-	test-only seam (cfg(test))
+src/gateway/server/test_seams.rs	report_audit_jobs	-	test-only seam (cfg(test))
+src/gateway/server/http_test_config.rs	http_test_config	-	test-only helper (cfg(test)): the run-level rows' shared config
 src/gateway/server/test_seams.rs	new	-	startup seam construction, once per gateway; in tests it also records the starting test's name
 src/gateway/server/test_seams.rs	report_bound_port	-	startup bind reporting to a test channel (no channel in production)
 src/gateway/server/test_seams.rs	report_inflight	-	test-only seam (cfg(test))
-src/gateway/server/test_seams.rs	report_stdio_meta_mcp	-	test-only seam (cfg(test))
+src/gateway/server/test_seams.rs	report_meta_mcp	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	shutdown_signal_or_trigger	-	shutdown signal handling, off the request path
 src/gateway/server/test_seams.rs	shutdown_trigger_for_test	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	spawner	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	stdio_drain_seams_for_test	-	test-only seam (cfg(test))
-src/gateway/server/test_seams.rs	stdio_meta_mcp_for_test	-	test-only seam (cfg(test))
+src/gateway/server/test_seams.rs	meta_mcp_for_test	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	take_shutdown_trigger	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	telemetry_save_every	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	window_save_every	-	test-only (the module is cfg(test))
@@ -481,12 +494,14 @@ src/gateway/server/warmstart.rs	warm	-	hot-reload registration warming (tools/li
 src/gateway/server/warmstart.rs	warm_locked	-	hot-reload registration warming, off the request path
 src/gateway/server/warmstart.rs	warm_start_prefetches_tools	-	startup warm-start (tools/list prefetch), before serving
 src/gateway/server/warmstart.rs	warm_start_until_cached	-	startup warm-start retry loop, off the request path
+src/gateway/server/warmstart.rs	warm_until_cached	-	startup warm-start retry loop body, run inside the non-interactive scope, off the request path
 src/gateway/server/warmstart/retry.rs	default	-	warm-start retry policy default, read at startup
 src/gateway/server/warmstart/retry.rs	dormant_action	-	startup warm-start retry loop, off the request path
 src/gateway/server/warmstart/retry.rs	effective_attempt_timeout	-	startup warm-start retry loop, off the request path
 src/gateway/server/warmstart/retry.rs	gap_before_attempt	-	startup warm-start retry loop, off the request path
 src/gateway/server/warmstart/retry.rs	is_readiness_error	-	startup warm-start retry loop, off the request path
 src/gateway/server/warmstart/retry.rs	is_transient_io	-	startup warm-start retry loop, off the request path
+src/gateway/server/warmstart/retry.rs	log_sign_in_needed	-	startup warm-start sign-in line, off the request path
 src/gateway/server/warmstart/retry.rs	retry_warm_start_attempts	-	startup warm-start retry loop, off the request path
 src/gateway/server/warmstart/tests.rs	a_backend_that_becomes_reachable_later_is_still_cached	-	test-only (the module is cfg(test))
 src/gateway/server/warmstart/tests.rs	a_backend_that_really_has_no_tools_is_accepted	-	test-only (the module is cfg(test))
@@ -556,3 +571,8 @@ src/gateway/server/stop_checkpoints.rs	usage	-	built once per stop, off the requ
 src/gateway/server/stop_checkpoints.rs	transitions	-	built once per stop, off the request path
 src/gateway/server/stop_checkpoints.rs	cost	-	built once per stop, off the request path
 src/gateway/server/stop_checkpoints.rs	classes	-	built once per stop, off the request path
+src/gateway/server/test_seams.rs	on_inflight_drain_for_test	-	test-only (cfg(test)): registers a row's in-flight drain hook
+src/gateway/server/test_seams.rs	run_inflight_drain_hook	-	test-only (cfg(test)): compiled out of every build but tests; once per stop
+src/gateway/server/test_seams.rs	hook_key	-	test-only (cfg(test)): the drain hook registry's key
+src/gateway/server/test_seams.rs	report_shutdown_rx	-	test-only (cfg(test)): hands a row a subscription to run's shutdown broadcast, once per start
+src/gateway/server/test_seams.rs	shutdown_rx_for_test	-	test-only (cfg(test)): a row asks for a subscription to run's shutdown broadcast, once per start

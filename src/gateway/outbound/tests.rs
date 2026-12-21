@@ -718,3 +718,20 @@ async fn h6_a_held_body_with_receipts_commits_each_once() {
         "control: the unread reservation was released"
     );
 }
+
+/// An answer naming A that also carries a redaction marker.
+fn redacted_a() -> Payload {
+    let marker = crate::security::firewall::redactor::REDACTED;
+    let result = json!({ "customer_id": A, "note": marker });
+    Payload::Response(JsonRpcResponse::success(RequestId::Number(2), result))
+}
+
+/// Outside an `events/poll` page, a redaction marker is still unread: an
+/// answer that names A and carries one is refused after an A read.
+#[test]
+fn a_redaction_marker_outside_a_poll_page_stays_unread() {
+    let fw = firewall(CrossTenantReads::Block);
+    let _a = read_a(&fw);
+    let frame = delivered(&fw, Some(KEY), redacted_a(), None, None);
+    assert!(!frame.delivers_result(), "fail closed on the marker");
+}

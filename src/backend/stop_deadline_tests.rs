@@ -322,3 +322,13 @@ async fn a_backend_registered_as_the_stop_starts_is_refused_or_retired() {
 
 #[path = "stop_deadline_early_tests.rs"]
 mod early;
+
+/// The kill at the stop's return, for trees still held in the reaper.
+#[path = "stop_return_tests.rs"]
+mod stop_return;
+
+/// N backends stopped together: each one signalled, none left running (reads
+/// /proc, so Linux only).
+#[cfg(target_os = "linux")]
+#[path = "stop_step2_tests.rs"]
+mod step2;

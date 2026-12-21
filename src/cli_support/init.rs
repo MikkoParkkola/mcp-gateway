@@ -48,43 +48,26 @@ pub(crate) fn write_init_files_with(
         if current.is_some() {
             return Err("init config already exists; left unchanged".into());
         }
-        let field = FieldPath(vec![
-            Segment::Key("auth".into()),
-            Segment::Key("bearer_token".into()),
-        ]);
-        let slot = field.slot();
-        let template = keyedit::edit_in_place(template, &[(field, Change::Secret(slot.clone()))])
-            .map_err(|_| "cannot prepare init bearer slot".to_owned())?;
-        if template.slot_ids().count() != 1
-            || template.bytes().len() + 4 * crate::secret_store::MAX_REFERENCE_LEN + 2
-                > crate::yaml::MAX_YAML_BYTES
-        {
-            return Err("init template exceeds slot or size bounds".into());
-        }
-        for (path, _) in samples {
-            if crate::identity_grants::journal::resolved(path) == destination
-                || path.try_exists().map_err(|e| e.to_string())?
-            {
-                return Err(format!("{} is not an absent sample target", path.display()));
+        let text = fill_init_slot(template, |slot| {
+            for (path, _) in samples {
+                if crate::identity_grants::journal::resolved(path) == destination
+                    || path.try_exists().map_err(|e| e.to_string())?
+                {
+                    return Err(format!("{} is not an absent sample target", path.display()));
+                }
             }
-        }
-        undo.pending = Some(create_init_secrets(choice, dir, os, &slot.display())?);
-        let refs = undo
-            .pending
-            .as_ref()
-            .map(PendingSecrets::refs)
-            .unwrap_or_default();
-        if refs.len() != 1 || refs[0].len() > crate::secret_store::MAX_REFERENCE_LEN {
-            return Err("init store returned invalid references".into());
-        }
-        reference.clone_from(&refs[0]);
-        let bytes = template
-            .fill(&std::collections::BTreeMap::from([(
-                slot,
-                reference.clone(),
-            )]))
-            .map_err(|_| "cannot fill init bearer slot".to_owned())?;
-        let text = String::from_utf8(bytes).map_err(|_| "invalid init text".to_owned())?;
+            undo.pending = Some(create_init_secrets(choice, dir, os, slot)?);
+            let refs = undo
+                .pending
+                .as_ref()
+                .map(PendingSecrets::refs)
+                .unwrap_or_default();
+            if refs.len() != 1 || refs[0].len() > crate::secret_store::MAX_REFERENCE_LEN {
+                return Err("init store returned invalid references".into());
+            }
+            reference.clone_from(&refs[0]);
+            Ok(reference.clone())
+        })?;
         for (path, content) in samples {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -122,6 +105,53 @@ pub(crate) fn write_init_files_with(
         );
     }
     Err(error)
+}
+
+/// The init template with its admin credential's slot filled by `reference`, made as `write_init_files` makes the
+/// text it writes: for a dry run, which has no store to issue the reference and passes a placeholder.
+///
+/// # Errors
+///
+/// `write_init_files`'s own refusals of a template it cannot slot, bound or fill.
+pub(crate) fn filled_init_template(template: &str, reference: &str) -> Result<String, String> {
+    fill_init_slot(template, |_| Ok(reference.to_owned()))
+}
+
+/// The one slot step `write_init_files` and its dry run share: cut the admin credential's slot into `template`, keep
+/// it within one slot and the size bound, then fill it with the reference `issue` gives for the slot's field name.
+fn fill_init_slot(
+    template: &str,
+    issue: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<String, String> {
+    let field = FieldPath(vec![
+        Segment::Key("auth".into()),
+        Segment::Key("bearer_token".into()),
+    ]);
+    let slot = field.slot();
+    let template = keyedit::edit_in_place(template, &[(field, Change::Secret(slot.clone()))])
+        .map_err(|_| "cannot prepare init bearer slot".to_owned())?;
+    if template.slot_ids().count() != 1
+        || template.bytes().len() + 4 * crate::secret_store::MAX_REFERENCE_LEN + 2
+            > crate::yaml::MAX_YAML_BYTES
+    {
+        return Err("init template exceeds slot or size bounds".into());
+    }
+    let reference = issue(&slot.display())?;
+    let bytes = template
+        .fill(&std::collections::BTreeMap::from([(slot, reference)]))
+        .map_err(|_| "cannot fill init bearer slot".to_owned())?;
+    String::from_utf8(bytes).map_err(|_| "invalid init text".to_owned())
+}
+
+/// The store-setting check `write_init_files` makes before it creates anything, made alone: the template's
+/// `secrets.store` and `MCP_GATEWAY_SECRETS__STORE` must name a store. Reads nothing on disk, so a dry run can make it.
+///
+/// # Errors
+///
+/// `write_init_files`'s own refusal, word for word.
+pub(crate) fn check_init_store(template: &str) -> Result<(), String> {
+    let env_store = std::env::var_os("MCP_GATEWAY_SECRETS__STORE");
+    init_store_choice(template, env_store.as_deref()).map(drop)
 }
 
 fn init_store_choice(

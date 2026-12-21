@@ -6,6 +6,7 @@ root crate. Driven through the command line so an unknown option counts as a
 failed assertion, not an error."""
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -49,6 +50,11 @@ class ClientReleaseSet(unittest.TestCase):
             self.add(name, "mcp-gateway")
         for name in CLIENT:
             self.add(name, "mcp-gateway")
+        # Every full check also names the man page (--doc), so the set carries a valid one.
+        page = gate.page_title(VERSION) + "\n"
+        (self.dir / "mcp-gateway.1").write_text(page)
+        (self.dir / "mcp-gateway.1.sigstore.json").write_text("{}")
+        self.page_sum = f"{hashlib.sha256(page.encode()).hexdigest()}  mcp-gateway.1"
         self.write_sums()
 
     def add(self, name, root):
@@ -58,15 +64,17 @@ class ClientReleaseSet(unittest.TestCase):
         self.sums += [f"0000  {name}", f"0000  {name}.spdx.json"]
 
     def write_sums(self):
-        (self.dir / "SHA256SUMS.txt").write_text("\n".join(self.sums) + "\n")
+        # The man page's line is always listed, so a row that rebuilds self.sums keeps it.
+        (self.dir / "SHA256SUMS.txt").write_text("\n".join([*self.sums, self.page_sum]) + "\n")
         (self.dir / "SHA256SUMS.txt.sigstore.json").write_text("{}")
 
     def run_gate(self, *args, expected=None):
         """(exit code, output) of the gate's command line; argparse exits count."""
         out = io.StringIO()
+        docs = [] if "--sbom-only" in args else ["--doc", "mcp-gateway.1"]
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             try:
-                rc = gate.main([str(self.dir), "--version", VERSION, *args, *(expected or FULL + CLIENT)])
+                rc = gate.main([str(self.dir), "--version", VERSION, *docs, *args, *(expected or FULL + CLIENT)])
             except SystemExit as exit_:
                 rc = exit_.code
         return rc, out.getvalue()

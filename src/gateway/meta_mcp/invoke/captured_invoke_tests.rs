@@ -212,6 +212,7 @@ async fn call_alpha(
     let actor = identity.stable_actor_id();
     let principal = crate::gateway::auth::principal_of(&actor);
     let context = MetaMcpCallerContext {
+        previous_secret: false,
         signing: None,
         execution: None,
         credential_principal: Some(principal.storage_form()),

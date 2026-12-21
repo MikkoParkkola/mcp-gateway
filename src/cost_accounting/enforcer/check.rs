@@ -18,7 +18,7 @@ impl BudgetEnforcer {
         tool_name: &str,
         api_key_name: Option<&str>,
     ) -> EnforcementResult {
-        if !self.config.enabled {
+        if !self.config.is_enabled() {
             return EnforcementResult {
                 allowed: true,
                 cost_usd: 0.0,

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{EventsHub, Probe, seed_verified, services, subscribe};
+use super::{EventsHub, NAME, Probe, caller, seed_verified, services, subscribe, url, whsec};
 use crate::test_pause::within;
 
 /// The lifecycle actions in the audit log, in log order.
@@ -108,4 +108,64 @@ async fn a_subscribe_holds_the_catalogue_gate_through_its_admit() {
         .expect("subscribe");
     within("the reload", reload).await.expect("reload");
     assert!(waited, "a reload waits on the gate the subscribe holds");
+}
+
+/// W3e (ROTATE.2, erratum 1), the governance half: an API-key caller whose
+/// request matched its key's previous secret subscribes through the real
+/// rpc code, and the `events.subscribe` record of that subscription carries
+/// the flag. The twin, the same subscribe with the flag false, writes that
+/// record too, found the same way, with no flag: a missing record never
+/// passes for an unflagged one.
+#[tokio::test]
+async fn w3e_a_subscribe_on_the_old_secret_is_flagged() {
+    for flag in [true, false] {
+        let dir = crate::test_dir_keep::kept_tempdir();
+        let config = crate::config::EventsConfig::default();
+        let hub = EventsHub::open(&config, dir.path()).expect("hub");
+        hub.register_source(Arc::new(Probe::default()));
+        let path = dir.path().join("audit.jsonl");
+        let log_config = crate::security::TransparencyLogConfig {
+            enabled: true,
+            path: path.display().to_string(),
+            ..crate::security::TransparencyLogConfig::default()
+        };
+        let logger = crate::security::TransparencyLogger::open(Arc::new(log_config));
+        let mut with_log = services();
+        with_log.audit = Some(Arc::new(logger.expect("an audit log")));
+        assert!(hub.runtime.services.set(Arc::new(with_log)).is_ok());
+        seed_verified(&hub, &config, "p");
+        let mut by_key = caller("p");
+        by_key.credential.kind = crate::security::audit::CredentialKind::ApiKey;
+        by_key.previous_secret = flag;
+        let params = serde_json::json!({"name": NAME, "arguments": {"k": "v"},
+            "delivery": {"mode": "webhook", "url": url("p"), "secret": whsec()}});
+        let answer = hub
+            .subscribe(&by_key, Some(&params))
+            .await
+            .expect("subscribed");
+        let handle = answer["id"].as_str().expect("a handle").to_owned();
+        let records: Vec<serde_json::Value> = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .filter(|r: &serde_json::Value| {
+                r["action"] == "events.subscribe" && r["subscription_id"] == handle.as_str()
+            })
+            .collect();
+        assert_eq!(
+            records.len(),
+            1,
+            "premise: the subscribe's own record (flag {flag})"
+        );
+        let who = &records[0]["who"];
+        assert_eq!(
+            who["credential_kind"], "api_key",
+            "premise: an API-key caller: {who}"
+        );
+        if flag {
+            assert_eq!(who["previous_secret"], true, "unflagged: {who}");
+        } else {
+            assert!(who.get("previous_secret").is_none(), "flagged: {who}");
+        }
+    }
 }

@@ -121,6 +121,10 @@ enum KeyCheck<'a> {
     ThisRequest { name: &'a str, principal: &'a str },
 }
 
+#[path = "services_held.rs"]
+mod held;
+use held::Held;
+
 /// Whether the secret fingerprinted `tag` still authenticates as key `k`:
 /// it is the key's current digest, or its previous one before the grace ends
 /// (ADR-022). A rotation that drops the old secret at once leaves no digest
@@ -251,6 +255,10 @@ impl Services {
         sub: &Subscription,
         backend: Option<&str>,
     ) -> AccessVerdict {
+        self.admission_held(&Held::of_row(sub), backend).await
+    }
+
+    async fn admission_held(&self, held: &Held<'_>, backend: Option<&str>) -> AccessVerdict {
         #[cfg(test)]
         if let Some(verdict) = forced_verdict::forced() {
             return verdict;
@@ -258,39 +266,31 @@ impl Services {
         let Ok(now) = crate::clock::utc_now() else {
             return AccessVerdict::Undated;
         };
-        if self.admits_at(sub, backend, now).await {
+        if self.admits_at(held, backend, now).await {
             AccessVerdict::Admits
         } else {
             AccessVerdict::Refuses
         }
     }
 
-    async fn admits_at(
-        &self,
-        sub: &Subscription,
-        backend: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> bool {
+    async fn admits_at(&self, held: &Held<'_>, backend: Option<&str>, now: DateTime<Utc>) -> bool {
         use crate::security::audit::CredentialKind as Kind;
-        match sub.credential_kind {
+        match held.kind {
             // A stored row must name the secret that opened it: one stored
             // before holders were bound carries no fingerprint and is refused
             // by the holder check.
             None | Some(Kind::ApiKey) => {
-                sub.legacy_api_key_name.is_none()
-                    && sub.api_key.is_some()
-                    && self.admits_grant(
-                        sub.api_key.as_ref().map(KeyCheck::Holder),
-                        backend,
-                        Ok(now),
-                    )
+                !held.legacy_key
+                    && held.api_key.is_some()
+                    && self.admits_grant(held.api_key.map(KeyCheck::Holder), backend, Ok(now))
             }
             // No credential was presented: authentication is off.
             Some(Kind::None | Kind::LocalTransport) => true,
-            Some(kind) => match &sub.binding {
+            Some(kind) => match held.binding {
                 // The binding must be the one this kind is re-checked by.
                 Some(binding) if binding.kind() == kind => {
-                    self.binding_live(binding, sub, backend, now).await
+                    self.binding_live(binding, held.principal, backend, now)
+                        .await
                 }
                 _ => false,
             },
@@ -300,7 +300,7 @@ impl Services {
     async fn binding_live(
         &self,
         binding: &LiveBinding,
-        sub: &Subscription,
+        credential_principal: Option<&str>,
         backend: Option<&str>,
         now: DateTime<Utc>,
     ) -> bool {
@@ -316,20 +316,12 @@ impl Services {
             },
             LiveBinding::OidcBearer {
                 issuer,
-                subject,
-                email,
-                groups,
                 issued_at,
                 provider_sha256,
+                ..
             } => credentials.key_server.as_ref().is_some_and(|ks| {
                 // A binding that names no one never stays live (MIK-8286).
-                let Some(identity) = crate::key_server::oidc::VerifiedIdentity::checked(
-                    issuer.clone(),
-                    subject.clone(),
-                    email.clone(),
-                    None,
-                    groups.clone(),
-                ) else {
+                let Some(identity) = binding.oidc_identity() else {
                     return false;
                 };
                 // The provider must still accept what it accepted, and the
@@ -364,7 +356,7 @@ impl Services {
             LiveBinding::StaticBearer => credentials
                 .bearer_principal
                 .as_deref()
-                .is_some_and(|live| sub.credential_principal.as_deref() == Some(live)),
+                .is_some_and(|live| credential_principal == Some(live)),
             LiveBinding::StaticBearerSha256 { bearer_sha256 } => {
                 use subtle::ConstantTimeEq as _;
                 credentials
@@ -565,39 +557,6 @@ pub(crate) enum AccessVerdict {
     Undated,
 }
 
-/// Test-only: this thread's access checks answer a fixed verdict, so a
-/// caller's handling of each [`AccessVerdict`] is tested on its own.
-#[cfg(test)]
-pub(crate) mod forced_verdict {
-    use std::cell::Cell;
-
-    use super::AccessVerdict;
-
-    thread_local! {
-        static FORCED: Cell<Option<AccessVerdict>> = const { Cell::new(None) };
-    }
-
-    pub(super) fn forced() -> Option<AccessVerdict> {
-        FORCED.with(Cell::get)
-    }
-
-    /// Restores the real check when dropped.
-    #[must_use]
-    pub(crate) struct Forced(());
-
-    impl Drop for Forced {
-        fn drop(&mut self) {
-            FORCED.with(|f| f.set(None));
-        }
-    }
-
-    /// Every access check on this thread answers `verdict` until the guard drops.
-    pub(crate) fn answer(verdict: AccessVerdict) -> Forced {
-        FORCED.with(|f| f.set(Some(verdict)));
-        Forced(())
-    }
-}
-
 pub(crate) struct Attempt<'a> {
     pub subscription_id: &'a str,
     pub event_id: &'a str,
@@ -667,7 +626,7 @@ impl Services {
             outcome: if attempt.delivered || attempt.status == SENDING {
                 AuditOutcome::Ok
             } else {
-                AuditOutcome::Error(-32015)
+                AuditOutcome::Error(super::types::CALLBACK_ENDPOINT_ERROR)
             },
             who: AuditWho::from_parts(
                 attempt.credential_kind,
@@ -677,6 +636,8 @@ impl Services {
                 .record_form(key),
                 attempt.api_key_name.or(Some(owner.as_str())),
                 None,
+                // A stored subscriber's delivery: no request matched a secret.
+                false,
             ),
         };
         let (event_id, backend, name, body_hash) = (
@@ -738,7 +699,7 @@ impl Services {
             outcome: if attempt.delivered {
                 crate::security::audit::AuditOutcome::Ok
             } else {
-                crate::security::audit::AuditOutcome::Error(-32015)
+                crate::security::audit::AuditOutcome::Error(super::types::CALLBACK_ENDPOINT_ERROR)
             },
             ..crate::security::audit::AuditEnvelope::gateway()
         };
@@ -776,6 +737,39 @@ impl Services {
     }
 }
 
+/// Test-only: this thread's access checks answer a fixed verdict, so a
+/// caller's handling of each [`AccessVerdict`] is tested on its own.
+#[cfg(test)]
+pub(crate) mod forced_verdict {
+    use std::cell::Cell;
+
+    use super::AccessVerdict;
+
+    thread_local! {
+        static FORCED: Cell<Option<AccessVerdict>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn forced() -> Option<AccessVerdict> {
+        FORCED.with(Cell::get)
+    }
+
+    /// Restores the real check when dropped.
+    #[must_use]
+    pub(crate) struct Forced(());
+
+    impl Drop for Forced {
+        fn drop(&mut self) {
+            FORCED.with(|f| f.set(None));
+        }
+    }
+
+    /// Every access check on this thread answers `verdict` until the guard drops.
+    pub(crate) fn answer(verdict: AccessVerdict) -> Forced {
+        FORCED.with(|f| f.set(Some(verdict)));
+        Forced(())
+    }
+}
+
 #[cfg(tp5)]
 #[cfg(test)]
 #[path = "services_tests.rs"]
@@ -785,6 +779,11 @@ mod tests;
 #[cfg(test)]
 #[path = "services_audit_tests.rs"]
 mod audit_tests;
+
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "services_admission_of_tests.rs"]
+mod admission_of_tests;
 
 #[cfg(tp5)]
 #[cfg(test)]

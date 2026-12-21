@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::raw_file::RawGrantFile;
 use super::{GrantAgent, GrantScope};
 use crate::capability::CapabilityDefinition;
 use crate::security::{OwnedProvenAgentId, ProofSource};
@@ -84,13 +85,20 @@ pub(super) fn parse_refusal(
     let tree = Tree::parse(content);
     let bare = tree.as_ref().map(Tree::bare_rows).unwrap_or_default();
     if bare.is_empty() {
+        // The file is read as written first. When that fails, the parser
+        // speaks through the crate's redactor (keys and positions, never a
+        // value); when it succeeds, the failure is the gateway's own check,
+        // whose message names grant ids and no value.
         let error = match tree {
-            Some(Tree::Json(_)) => serde_json::from_str::<super::IdentityGrantFile>(content)
-                .err()
-                .map(|e| e.to_string()),
-            _ => None,
+            Some(Tree::Json(_)) => match serde_json::from_str::<RawGrantFile>(content) {
+                Ok(raw) => own_check(raw),
+                Err(e) => Some(json_fault(&e)),
+            },
+            _ => crate::yaml::from_str::<RawGrantFile>(content)
+                .ok()
+                .and_then(own_check),
         }
-        .unwrap_or_else(|| yaml_error.to_string());
+        .unwrap_or_else(|| yaml_fault(yaml_error));
         return format!(
             "failed to parse identity grants file {}: {error}",
             path.display()
@@ -183,9 +191,8 @@ impl Tree {
                         row["agent"] = serde_json::Value::from("any");
                     }
                 }
-                serde_json::from_value::<super::IdentityGrantFile>(file)
-                    .err()
-                    .map(|e| e.to_string())
+                serde_json::from_value::<RawGrantFile>(file)
+                    .map_or_else(|e| Some(json_fault(&e)), own_check)
             }
             Self::Yaml(mut file) => {
                 if let Some(rows) = file
@@ -198,12 +205,32 @@ impl Tree {
                         }
                     }
                 }
-                crate::yaml::from_value::<super::IdentityGrantFile>(file)
-                    .err()
-                    .map(|e| e.to_string())
+                crate::yaml::from_value::<RawGrantFile>(file)
+                    .map_or_else(|e| Some(yaml_fault(&e)), own_check)
             }
         }
     }
+}
+
+/// The gateway's own refusal of a file that parsed: its rows' subjects
+/// checked as [`super::IdentityGrantFile`]'s conversion checks them. Its
+/// message names grant ids only, so it is the one forwarded whole.
+fn own_check(raw: RawGrantFile) -> Option<String> {
+    super::IdentityGrantFile::try_from(raw).err()
+}
+
+/// A JSON parse failure through the crate's one redactor: `serde_json`'s own
+/// message can quote the value at the fault, which may be a secret (row W5),
+/// and the redactor cuts exactly serde's quoting shapes. Keys, the gateway's
+/// own messages and the position stay.
+fn json_fault(e: &serde_json::Error) -> String {
+    crate::yaml::redact_message(&e.to_string())
+}
+
+/// A YAML parse failure as the crate's YAML reader prints it, which is
+/// through the same redactor already.
+fn yaml_fault(e: &crate::yaml::Error) -> String {
+    e.to_string()
 }
 
 fn json_rows(file: &serde_json::Value) -> impl Iterator<Item = &serde_json::Value> {
@@ -249,3 +276,8 @@ impl GrantScope {
             )
     }
 }
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "identity_grants_matching_tests.rs"]
+mod tests;
