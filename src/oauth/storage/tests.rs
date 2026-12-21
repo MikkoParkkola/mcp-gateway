@@ -376,22 +376,36 @@ async fn a_polled_save_gives_up_on_a_held_repair_lock_at_its_bound() {
     let path = store.client_path(backend, resource);
     std::fs::write(&path, "not json").unwrap();
     let lock_path = store.client_lock_path(backend, resource);
-    let _held = crate::fs_lock::ExclusiveFileLock::acquire(&lock_path)
-        .expect("another process holds the repair lock");
+    // Taken with one non-blocking probe: `acquire` reads the real clock on Windows.
+    let _held = match crate::fs_lock::ExclusiveFileLock::try_lease(&lock_path) {
+        Ok(crate::fs_lock::Attempt::Taken(lock)) => lock,
+        _ => panic!("the fresh repair lock must be free for the fixture to hold it"),
+    };
     let before = crate::fs_lock::lock_attempts(&lock_path);
 
-    // The 200 ms bound lives only in the lease deadline: without it this
-    // await would hang. The clock is paused, so the lease's sleeps (the only
-    // waits on this path, `fs_lock::lease`) advance it exactly and the row
-    // reads no wall clock; the outer 10 s bound then fires at once in
-    // virtual time and fails the regression.
+    // The 200 ms bound lives only in the lease deadline. The clock is paused,
+    // so the lease's sleeps (the only waits on this path, `fs_lock::lease`)
+    // advance it exactly and the row reads no wall clock. The save is stepped
+    // by hand, 50 ms at a time, instead of awaited: with the deadline check
+    // gone the lease would spin on a timer already due and starve an outer
+    // timeout, so a regression must fail by running out of steps, never hang.
     let started = tokio::time::Instant::now();
-    let saved = tokio::time::timeout(
-        Duration::from_secs(10),
-        store.save_client_id_polled(backend, resource, "ours", Duration::from_millis(200)),
-    )
-    .await
-    .expect("the polled save never answered");
+    let save = store.save_client_id_polled(backend, resource, "ours", Duration::from_millis(200));
+    tokio::pin!(save);
+    let mut saved = None;
+    for _ in 0..5 {
+        let step = std::future::poll_fn(|cx| {
+            std::task::Poll::Ready(std::future::Future::poll(save.as_mut(), cx))
+        });
+        match step.await {
+            std::task::Poll::Ready(result) => {
+                saved = Some(result);
+                break;
+            }
+            std::task::Poll::Pending => tokio::time::advance(Duration::from_millis(50)).await,
+        }
+    }
+    let saved = saved.expect("the polled save must give up by its 200 ms bound");
     assert_eq!(
         started.elapsed(),
         Duration::from_millis(200),
