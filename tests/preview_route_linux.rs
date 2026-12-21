@@ -230,7 +230,7 @@ impl Gateway {
         let port = match ready {
             Ok(Ok(port)) => port,
             Ok(Err(status)) => panic!("the gateway exited with {status} before /livez:\n{logs}"),
-            Err(_) => panic!("no /livez within {STARTUP:?}:\n{logs}"),
+            Err(elapsed) => panic!("no /livez within {STARTUP:?} ({elapsed}):\n{logs}"),
         };
         Self { process, port, log }
     }
