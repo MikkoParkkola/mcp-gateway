@@ -387,6 +387,16 @@ enum Failing {
     Chmod,
 }
 
+impl Failing {
+    /// The sudo command this step runs.
+    fn step(self) -> &'static str {
+        match self {
+            Self::Chown => "chown",
+            Self::Chmod => "chmod",
+        }
+    }
+}
+
 /// What a faked runner's cleanup `rmdir` answers. It removes the folder in
 /// both cases, so a red run leaves nothing behind.
 #[derive(Clone, Copy, Debug)]
@@ -404,10 +414,7 @@ type Calls = Arc<Mutex<Vec<String>>>;
 fn faked(failing: Failing, rmdir: Rmdir) -> (Runner, Calls) {
     let calls = Calls::default();
     let log = Arc::clone(&calls);
-    let fail = match failing {
-        Failing::Chown => "chown",
-        Failing::Chmod => "chmod",
-    };
+    let fail = failing.step();
     let run = move |args: &[&str]| -> Result<String, String> {
         let step = args[0];
         log.lock().expect("the call log").push(step.to_owned());
@@ -460,7 +467,7 @@ fn setup_panic(failing: Failing, rmdir: Rmdir) -> (String, Vec<String>) {
 
 /// The fake error a `failing` step answers with.
 fn refused(failing: Failing) -> String {
-    format!("fake {} refused", format!("{failing:?}").to_lowercase())
+    format!("fake {} refused", failing.step())
 }
 
 /// E2E.4.1: a step that fails once `mktemp` made the folder fails the row
