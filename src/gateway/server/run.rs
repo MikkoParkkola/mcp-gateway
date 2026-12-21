@@ -71,6 +71,8 @@ impl Gateway {
         // Create shutdown channel
         let (shutdown_tx, _) = tokio::sync::broadcast::channel(1);
         self.shutdown_tx = Some(shutdown_tx.clone());
+        #[cfg(test)]
+        self.test_seams.report_shutdown_rx(&shutdown_tx);
         let warmer = WarmerGuard::new(&self.backends, WarmStartMode::Http, Some(&shutdown_tx));
 
         // Install Prometheus metrics recorder (no-op when feature is disabled).
@@ -266,6 +268,11 @@ impl Gateway {
         let inflight = Arc::new(tokio::sync::Semaphore::new(10_000));
         #[cfg(test)]
         self.test_seams.report_inflight(&inflight);
+        #[cfg(test)]
+        self.test_seams.report_audit_jobs(&meta_mcp.audit_jobs);
+        // After the reload context is installed above.
+        #[cfg(test)]
+        self.test_seams.report_meta_mcp(&meta_mcp);
 
         // Create key server if enabled
         let key_server =
@@ -623,9 +630,20 @@ impl Gateway {
                 subscriptions.stop_listeners();
             }
         };
-        let std_listener = listener.into_std()?;
         let grace = StopBudget::listener_grace_for(total);
-        listener::serve(app, std_listener, addr, &self.config, grace, shutdown).await?;
+        // A listener that cannot be handed over fails like one that cannot
+        // serve: through the teardown below, not past it.
+        let res = match listener.into_std() {
+            Ok(std_listener) => {
+                listener::serve(app, std_listener, addr, &self.config, grace, shutdown).await
+            }
+            Err(e) => Err(e.into()),
+        };
+        // A listener that failed before any signal still ends every task waiting
+        // on the broadcast; the teardown below then runs as for a signal.
+        if res.is_err() && fired.get().is_none() {
+            let _ = shutdown_tx.send(());
+        }
         // The start check accepted the total; nothing here may refuse it and
         // skip the stop.
         let budget = StopBudget::fixed_at(
@@ -689,6 +707,9 @@ impl Gateway {
         // pass's slice; time an earlier stage left over is available to the next.
         let drain_window = || stop_checkpoints::drain_window(&budget, tokio::time::Instant::now());
         Self::drain_inflight(&inflight, drain_window()).await;
+        // After the requests: a request dropped at the listener's deadline
+        // hands its records off as it drops (D2.5).
+        Self::drain_audit_jobs(&meta_mcp_for_shutdown.audit_jobs, drain_window()).await;
         // Every reload entry point has stopped: the listener has returned and
         // the watcher goes now. What they queued is written, or named.
         drop(config_watcher);
@@ -713,6 +734,6 @@ impl Gateway {
 
         self.stop_custody_and_backends(&budget, total, warmer).await;
 
-        Ok(())
+        res
     }
 }

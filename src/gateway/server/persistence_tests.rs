@@ -15,7 +15,9 @@ use std::cell::Cell;
 fn standard_data_dir_uses_gateway_subdir() {
     let override_set = std::env::var_os("MCP_GATEWAY_TEST_HOME_DIR").is_some();
     match std::env::var_os("MCP_GATEWAY_CONFIG_DIR") {
-        Some(path) if override_set => assert_eq!(standard_data_dir(), PathBuf::from(path)),
+        Some(path) if override_set && !path.is_empty() => {
+            assert_eq!(standard_data_dir(), PathBuf::from(path));
+        }
         _ => assert_eq!(
             standard_data_dir(),
             crate::home_dir::home_dir()
@@ -107,7 +109,7 @@ fn s_log_a_refused_state_save_names_its_reason() {
 #[cfg(feature = "cost-governance")]
 pub(super) fn enforcer_with_spend(usd: f64) -> Arc<BudgetEnforcer> {
     let cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..CostGovernanceConfig::default()
     };
     let registry = Arc::new(CostRegistry::new(&cfg));
@@ -120,7 +122,7 @@ pub(super) fn enforcer_with_spend(usd: f64) -> Arc<BudgetEnforcer> {
 #[cfg(feature = "cost-governance")]
 fn restored_global(dir: &Path) -> f64 {
     let cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..CostGovernanceConfig::default()
     };
     let (_, enforcer) = boot_cost_governance(&cfg, dir);

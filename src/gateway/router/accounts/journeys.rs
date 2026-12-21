@@ -137,7 +137,7 @@ fn owner_and_descriptor(
         .filter(|d| d.mode == crate::personal_accounts::config::DescriptorMode::PersonalManaged)?
         .clone();
     Some((
-        super::own_key(config, identity, account_id).ok()?,
+        super::own_key(config, identity, account_id).ok()?.0,
         descriptor,
     ))
 }

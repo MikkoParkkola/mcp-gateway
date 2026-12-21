@@ -266,12 +266,17 @@ fn crash_d8() {
                     matches!(competing, Err(NotLocked::Busy)),
                     "{ROW}: dropping caller cannot unlock running repair"
                 );
+                // The blocking acquire waits for the event itself: the detached repair, released
+                // above, finishes and drops the lock. The deadline only bounds a hang.
                 let held = lock::lock_config_blocking_deferred(
                     &live.path,
-                    Instant::now() + Duration::from_secs(2),
+                    Instant::now() + crate::test_wait::HANG_BOUND,
                     |_| {},
                 );
-                assert!(held.is_ok(), "{ROW}: task eventually releases the lock");
+                assert!(
+                    held.is_ok(),
+                    "{ROW}: hung: the detached repair still held the lock at the hang bound"
+                );
                 drop(held);
             });
             assert_eq!(

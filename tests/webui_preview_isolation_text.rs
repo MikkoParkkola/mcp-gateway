@@ -1,0 +1,285 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The classic page's preview panel states only the isolation the host
+//! reported: the planned text from the describe answer's `sandbox_plan`
+//! (conditional), the applied text from the listing's `preview.isolation`,
+//! and nothing once a start fails. The page's own functions are cut out of
+//! `index.html` and run under node against a small DOM stub.
+
+use std::process::Command;
+
+const INDEX: &str = include_str!("../src/gateway/ui/index.html");
+
+/// `[async ]function <name>(...) { ... }` as the page defines it, closing
+/// brace at column 0.
+fn page_function(name: &str) -> &'static str {
+    let head = format!("function {name}(");
+    let Some(at) = INDEX.find(&head) else {
+        panic!("index.html defines no function {name}");
+    };
+    let start = if INDEX[..at].ends_with("async ") {
+        at - 6
+    } else {
+        at
+    };
+    let Some(end) = INDEX[at..].find("\n}\n") else {
+        panic!("function {name} has no closing brace at column 0");
+    };
+    &INDEX[start..at + end + 2]
+}
+
+/// A DOM stub just big enough for the preview panel: elements with children,
+/// a text field and a class, and the panel's own lookups.
+const STUB: &str = r"
+class El {
+  constructor(tag) { this.tag = tag; this.className = ''; this.textContent = ''; this.children = []; this.style = {}; this.parent = null; this.handlers = []; }
+  adopt(c) { c.parent = this; return c; }
+  appendChild(c) { this.children.push(this.adopt(c)); return c; }
+  append(...cs) { cs.forEach(c => this.appendChild(c)); }
+  prepend(c) { this.children.unshift(this.adopt(c)); }
+  replaceChildren(...cs) { this.children = []; cs.forEach(c => this.appendChild(c)); }
+  addEventListener(type, handler) { this.handlers.push(handler); }
+  click() { this.handlers.forEach(h => h()); }
+  querySelector() { return null; }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
+  querySelectorAll(sel) {
+    const found = [];
+    const walk = n => n.children.forEach(c => { if ('.' + c.className === sel) found.push(c); walk(c); });
+    walk(this);
+    return found;
+  }
+}
+const panel = new El('div');
+const note = new El('div');
+const previewButton_ = new El('button');
+globalThis.document = {
+  createElement: t => new El(t),
+  getElementById: id => ({ 'add-server-msg': note, 'preview-tools-btn': previewButton_ })[id] || null,
+};
+globalThis.addPreviewPanel = () => panel;
+globalThis.clearAddPreview = () => {};
+globalThis.addServerBody = () => ({ body: {} });
+let addPreviewGen = 0;
+let addPreview = null;
+const errors = [];
+globalThis.addPreviewError = t => errors.push(t);
+globalThis.setStartRunning = () => {};
+let reply;
+globalThis.postPreview = async () => { if (reply instanceof Error) throw reply; return reply; };
+const texts = () => panel.querySelectorAll('.sandbox-text').map(n => n.textContent);
+const visible = () => { const out = []; const walk = n => { if (n.textContent) out.push(n.textContent); n.children.forEach(walk); }; walk(panel); return out.join('\n'); };
+const find = (n, label) => (n.textContent === label ? n : n.children.map(c => find(c, label)).find(x => x));
+const describe = plan => renderDescribed({ transport: 'stdio', sandbox_plan: plan }, {}, 'tok', addPreviewGen);
+";
+
+const PAGE_FUNCTIONS: [&str; 11] = [
+    "previewEl",
+    "previewButton",
+    "withheldText",
+    "plannedSandboxText",
+    "appliedSandboxText",
+    "clearSandboxText",
+    "previewServerTools",
+    "renderDescribed",
+    "startServerPreview",
+    "mergeTools",
+    "renderPreviewTools",
+];
+
+/// Run `scenario` with the page's functions and the stub, and return the
+/// JSON it prints.
+fn run_page(scenario: &str) -> serde_json::Value {
+    let source: String = PAGE_FUNCTIONS.iter().map(|n| page_function(n)).collect();
+    let script = format!("{STUB}\n{source}\n(async () => {{\n{scenario}\n}})();");
+    let output = Command::new("node")
+        .args(["--input-type=module", "-e", &script])
+        .output()
+        .expect("node is required: this test runs the page's own JavaScript");
+    assert!(
+        output.status.success(),
+        "node failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("the scenario prints JSON")
+}
+
+fn strings(value: &serde_json::Value) -> Vec<String> {
+    value
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|s| s.as_str().expect("a string").to_owned())
+        .collect()
+}
+
+/// PAGE.1: a usable plan shows one conditional paragraph carrying the
+/// host's value verbatim, as text; no usable plan shows none.
+#[test]
+fn the_describe_step_shows_the_planned_text_as_text() {
+    let shown = run_page(
+        r"
+const markup = '<img src=x onerror=alert(1)>';
+describe({ status: 'planned', network: { run: markup } });
+const planned = texts();
+const unlikely = (describe({ status: 'planned', network: { run: 'an-unlikely-value' } }), texts());
+const none = [null, undefined, {}, { status: 'refused', network: { run: 'none' } },
+  { status: 'planned' }, { status: 'planned', network: {} }, { status: 'planned', network: { run: '' } }]
+  .map(p => (describe(p), texts().length));
+console.log(JSON.stringify({ planned, unlikely, none, markup }));
+",
+    );
+    let planned = strings(&shown["planned"]);
+    assert_eq!(planned.len(), 1, "{planned:?}");
+    let markup = shown["markup"].as_str().expect("markup");
+    assert!(
+        planned[0].contains(markup),
+        "not shown verbatim as text: {planned:?}"
+    );
+    assert!(
+        planned[0].to_lowercase().contains("if setup succeeds"),
+        "{planned:?}"
+    );
+    let unlikely = strings(&shown["unlikely"]);
+    assert!(
+        unlikely.len() == 1 && unlikely[0].contains("an-unlikely-value"),
+        "{unlikely:?}"
+    );
+    assert_eq!(shown["none"], serde_json::json!([0, 0, 0, 0, 0, 0, 0]));
+}
+
+/// PAGE.2: the applied text states the members the record carries, each
+/// beside its own label, and nothing else.
+#[test]
+fn applied_text_states_only_the_members_reported() {
+    let shown = run_page(
+        r"
+const cases = [
+  { os: 'an-os', network: { run: 'a-run', fetch: 'a-fetch' } },
+  { network: { fetch: 'a-fetch' } },
+  { network: { run: 'a-run' } },
+  { os: 'an-os' },
+  null, undefined, {}, { network: {} },
+];
+console.log(JSON.stringify(cases.map(appliedSandboxText)));
+",
+    );
+    assert_eq!(
+        strings(&shown),
+        [
+            "Isolation applied: platform an-os; network (run): a-run; network (fetch): a-fetch.",
+            "Isolation applied: network (fetch): a-fetch.",
+            "Isolation applied: network (run): a-run.",
+            "Isolation applied: platform an-os.",
+            "",
+            "",
+            "",
+            "",
+        ]
+    );
+}
+
+/// PAGE.2: a listing replaces the planned paragraph with the applied one,
+/// from `preview.isolation` only; without a record nothing is shown.
+#[test]
+fn a_listing_shows_the_applied_text_in_place_of_the_planned_one() {
+    let shown = run_page(
+        r"
+const start = new El('button');
+const answer = isolation => ({ status: 200, body: { tools: [], preview: { isolation } } });
+describe({ status: 'planned', network: { run: 'planned-run' } });
+const before = texts();
+reply = answer({ os: 'an-os', network: { run: 'applied-run' } });
+await startServerPreview({}, 'tok', addPreviewGen, start);
+const applied = texts();
+describe({ status: 'planned', network: { run: 'planned-run' } });
+reply = answer(undefined);
+await startServerPreview({}, 'tok', addPreviewGen, start);
+const missing = texts();
+const missingAll = visible();
+console.log(JSON.stringify({ before, applied, missing, missingAll }));
+",
+    );
+    assert_eq!(strings(&shown["before"]).len(), 1);
+    assert_eq!(
+        strings(&shown["applied"]),
+        ["Isolation applied: platform an-os; network (run): applied-run."]
+    );
+    assert_eq!(strings(&shown["missing"]), Vec::<String>::new());
+    let everything = shown["missingAll"].as_str().expect("text").to_lowercase();
+    assert!(
+        !everything.contains("isolat") && !everything.contains("planned-run"),
+        "a listing without a record still claims isolation: {everything:?}"
+    );
+}
+
+/// PAGE.2: a failed start, refused or thrown, leaves no isolation claim; a
+/// stale answer changes nothing.
+#[test]
+fn a_failed_start_clears_the_planned_text_and_a_stale_answer_changes_nothing() {
+    let shown = run_page(
+        r"
+const start = () => new El('button');
+const planned = { status: 'planned', network: { run: 'planned-run' } };
+describe(planned);
+reply = { status: 409, body: {}, error: 'refused' };
+await startServerPreview({}, 'tok', addPreviewGen, start());
+const refused = texts();
+const refusedAll = visible();
+describe(planned);
+reply = new Error('boom');
+await startServerPreview({}, 'tok', addPreviewGen, start());
+const thrown = texts();
+const thrownAll = visible();
+describe(planned);
+const kept = texts();
+reply = { status: 200, body: { tools: [], preview: { isolation: { os: 'x' } } } };
+await startServerPreview({}, 'tok', addPreviewGen - 1, start());
+const stale = texts();
+console.log(JSON.stringify({ refused, refusedAll, thrown, thrownAll, kept, stale, errors }));
+",
+    );
+    assert!(strings(&shown["refused"]).is_empty(), "{shown}");
+    assert!(strings(&shown["thrown"]).is_empty(), "{shown}");
+    for left in ["refusedAll", "thrownAll"] {
+        let text = shown[left].as_str().expect("text").to_lowercase();
+        assert!(
+            !text.contains("isolat") && !text.contains("planned-run"),
+            "{left}: a failed start still claims isolation: {text:?}"
+        );
+    }
+    assert_eq!(
+        shown["stale"], shown["kept"],
+        "a stale answer changed the panel"
+    );
+    assert_eq!(strings(&shown["errors"]).len(), 2, "{shown}");
+}
+
+/// PAGE.1 and PAGE.2 end to end: the Preview step's 202 answer reaches the
+/// describe renderer, and the Start button it draws starts the listing step.
+#[test]
+fn the_preview_and_start_steps_are_connected_to_the_isolation_text() {
+    let shown = run_page(
+        r"
+reply = { status: 202, body: { confirm: 'tok', preview: { transport: 'stdio',
+  sandbox_plan: { status: 'planned', network: { run: 'wired-run' } } } } };
+await previewServerTools();
+const planned = texts();
+const start = find(panel, 'Start preview');
+reply = { status: 200, body: { tools: [], preview: { isolation: { network: { run: 'wired-applied' } } } } };
+start.click();
+await new Promise(resolve => setTimeout(resolve, 0));
+const applied = texts();
+console.log(JSON.stringify({ planned, applied, found: !!start }));
+",
+    );
+    let planned = strings(&shown["planned"]);
+    assert!(
+        planned.len() == 1 && planned[0].contains("wired-run"),
+        "the Preview step does not show the planned text: {shown}"
+    );
+    assert_eq!(
+        strings(&shown["applied"]),
+        ["Isolation applied: network (run): wired-applied."],
+        "the Start button does not show the applied text"
+    );
+}

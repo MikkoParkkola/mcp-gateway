@@ -4,7 +4,7 @@
 // A page waiting more than about 300 ms shows a loading state, and the frame
 // never waits on any /ui/api answer (tooltip copy included): rows G1-G5.
 // One state glossary, kept in step with the gateway's ServerState: rows W1-W3.
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from './base.mjs';
 import { withFixturePages, shellReady, shellModuleUrl, serverStates } from './shell.mjs';
@@ -173,8 +173,7 @@ test('W3 a dropped stream reads Updates stopped, and no state word is spelled ou
   const stale = await page.evaluate(async (u) => (await import(u)).state('stale').querySelector('h2').textContent, url);
   expect(stale).toBe('Updates stopped');
   const dir = fileURLToPath(new URL('../../src/gateway/ui/shell/', import.meta.url));
-  const file = readdirSync(dir).find((f) => /^shell\.[0-9a-f]+\.js$/.test(f));
-  const source = readFileSync(dir + file, 'utf8');
+  const source = readFileSync(dir + 'shell.js', 'utf8');
   const glossary = source.slice(source.indexOf('export const GLOSSARY'), source.indexOf('\n};', source.indexOf('export const GLOSSARY')));
   const rest = source.replace(glossary, '');
   expect(rest.match(/'Paused'|"Paused"|\banswering\b|\bANSWERED\b|'[Rr]eady'/g) ?? []).toEqual([]);

@@ -163,15 +163,20 @@ impl AuditFilter {
 }
 
 /// Every test that writes an audit action other than a grant or policy change
-/// fails here. A backend-scoped UI reader is shown no Config row and no store
-/// audit event because no written action names a backend; a new action
-/// reopens that, so the obligation travels with the change that creates it.
+/// or a capability approval fails here. A backend-scoped UI reader is shown no
+/// Config row and no store audit event because no written action names a
+/// backend; a new action reopens that, so the obligation travels with the
+/// change that creates it. A capability approval's target is
+/// `capability_lock:<backend>`, never a `backend:` target, and scoped readers
+/// are shown none of it (rows prove the snapshot and the Activity filter).
 #[cfg(test)]
 pub(super) fn pin_written_action(action: ControlPlaneAction) {
     assert!(
         matches!(
             action,
-            ControlPlaneAction::MutateGrant | ControlPlaneAction::MutatePolicy
+            ControlPlaneAction::MutateGrant
+                | ControlPlaneAction::MutatePolicy
+                | ControlPlaneAction::ApproveServer
         ),
         "audit action {action:?} is now written to the governance log. Backend-scoped UI \
          readers see no Config row or store audit event only because every written action \
@@ -214,6 +219,12 @@ pub(super) fn audit_fields(
             serde_json::to_value(decision).unwrap_or(serde_json::Value::Null),
         );
     }
+    if let Some(approval) = &event.capability_approval {
+        fields.insert(
+            "capability_approval".into(),
+            serde_json::to_value(approval).unwrap_or(serde_json::Value::Null),
+        );
+    }
     fields
 }
 
@@ -250,6 +261,9 @@ pub(super) fn audit_event_from_entry(entry: &serde_json::Value) -> Option<Contro
                 })
                 .ok()
         }),
+        capability_approval: obj
+            .get("capability_approval")
+            .and_then(|value| serde_json::from_value(value.clone()).ok()),
     })
 }
 

@@ -28,12 +28,53 @@ fn live_chain(root: &Path, outer: u32, leaves: &[&str]) -> Vec<u32> {
 
 #[tokio::test]
 async fn a_three_level_nested_gateway_chain_leaves_no_leaf_after_a_hurry() {
+    three_level_round(&["leaf_a", "leaf_b"]).await;
+}
+
+/// The same row over and over with eight leaves started at once, to catch a
+/// start that stalls one leaf now and then (seen once, on macOS, as "holds
+/// never started"). Not a CI row: `STRESS_ROUNDS` (default 50) sets the count.
+#[ignore = "a stress loop for a rare start stall, not a CI row"]
+#[tokio::test]
+async fn stress_the_three_level_chain_start() {
+    // Unset means 50; any other value must be a positive number (also one that
+    // is not valid text), so a typo cannot pass with no round run.
+    let rounds: usize = match std::env::var("STRESS_ROUNDS") {
+        Err(std::env::VarError::NotPresent) => 50,
+        other => other
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .filter(|rounds| *rounds > 0)
+            .expect("STRESS_ROUNDS must be a positive number"),
+    };
+    let leaves = [
+        "leaf_a", "leaf_b", "leaf_c", "leaf_d", "leaf_e", "leaf_f", "leaf_g", "leaf_h",
+    ];
+    for round in 0..rounds {
+        eprintln!("stress round {round} of {rounds}");
+        three_level_round(&leaves).await;
+    }
+}
+
+/// One three-level chain: start it with a held call per leaf, stop it by EOF and
+/// a second signal, and see that no process of it is left.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one chain's start, stop and checks, with the stall report at the wait"
+)]
+async fn three_level_round(leaves: &[&str]) {
     let temp = tempfile::tempdir().expect("temp root");
     let root = temp.path();
-    let leaves = ["leaf_a", "leaf_b"];
-    let inner = write_inner_config(root, &leaves, Duration::from_secs(30));
-    let middle = write_chain_parent(root, "middle", "inner", &inner, During::Nothing);
-    let outer = write_chain_parent(root, "outer", "middle", &middle, During::Nothing);
+    let inner = write_inner_config(root, leaves, Duration::from_secs(30));
+    let middle = write_chain_parent(
+        root,
+        "middle",
+        "inner",
+        &inner,
+        During::Nothing,
+        Some(HANDSHAKE_LOG),
+    );
+    let outer = write_chain_parent(root, "outer", "middle", &middle, During::Nothing, None);
     let log = std::fs::File::create(root.join("gateway.log")).expect("log");
     let mut reaped = gateway_bin::Reaped::new(
         tokio::process::Command::from(gateway_bin::command(
@@ -84,12 +125,13 @@ async fn a_three_level_nested_gateway_chain_leaves_no_leaf_after_a_hurry() {
     {
         assert!(
             Instant::now() < ready_by,
-            "holds never started\n{}",
+            "holds never started\n{}\n{}",
+            start_state(root, pid, leaves),
             logs(root)
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let tree = live_chain(root, pid, &leaves);
+    let tree = live_chain(root, pid, leaves);
     // EOF installs the hurry listener before logging this message. The busy
     // calls keep teardown pending until the subsequent SIGTERM cuts it short.
     drop(stdin);
@@ -157,7 +199,7 @@ async fn two_level_hurried_stop(during: During) {
     let root = temp.path();
     let leaves = ["leaf_a", "leaf_b"];
     let inner = write_inner_config(root, &leaves, Duration::from_secs(30));
-    let outer = write_chain_parent(root, "outer", "inner", &inner, during);
+    let outer = write_chain_parent(root, "outer", "inner", &inner, during, Some(HANDSHAKE_LOG));
     let log = std::fs::File::create(root.join("gateway.log")).expect("log");
     let mut reaped = gateway_bin::Reaped::new(
         tokio::process::Command::from(gateway_bin::command(
@@ -205,7 +247,8 @@ async fn two_level_hurried_stop(during: During) {
     {
         assert!(
             Instant::now() < ready_by,
-            "holds never started\n{}",
+            "holds never started\n{}\n{}",
+            start_state(root, pid, &leaves),
             logs(root)
         );
         tokio::time::sleep(Duration::from_millis(20)).await;

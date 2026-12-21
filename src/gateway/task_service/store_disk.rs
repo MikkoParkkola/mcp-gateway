@@ -27,10 +27,9 @@ pub(super) fn open_blocking(
     dir: &Path,
     limits: StoreLimits,
 ) -> Result<(ExclusiveFileLock, Loaded, Option<DirId>), StoreError> {
-    let pin = prepare_dir(dir)?;
-    // Taken before the rows are read and confirmed after, so the identity a
-    // re-read checks is the directory those rows came from (MIK-8052).
-    let dir_id = dir_identity(dir);
+    // The identity comes from the judged handle and is confirmed against the
+    // path after the rows are read, so they came from the judged directory.
+    let (pin, dir_id) = prepare_dir(dir)?;
     let lease = acquire_lease(&dir.join(LEASE))?.pinning(pin);
     let loaded = load(dir, limits)?;
     #[cfg(test)]
@@ -44,7 +43,7 @@ pub(super) fn open_blocking(
     Ok((lease, loaded, dir_id))
 }
 
-fn prepare_dir(dir: &Path) -> Result<DirPin, StoreError> {
+fn prepare_dir(dir: &Path) -> Result<(DirPin, Option<DirId>), StoreError> {
     let shown_path = dir.display();
     match fs::symlink_metadata(dir) {
         Ok(meta) => {

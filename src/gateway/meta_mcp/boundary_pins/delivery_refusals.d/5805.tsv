@@ -1,0 +1,2 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/capability/loader.rs	parse_read	refuse_unloadable	1	no-record	capability load: the same check, moved with the parse once the reader supplies the bytes

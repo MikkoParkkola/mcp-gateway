@@ -93,7 +93,7 @@ impl QuotaPrincipal {
     /// presented on many connections shares one bucket.
     ///
     /// Trust boundary: in production this is reached only from
-    /// `CertIdentity::from_der` on a peer chain Rustls has already verified.
+    /// `CertIdentity::from_verified_peer`, on a peer chain Rustls has already verified.
     /// Parsing a certificate proves nothing on its own — a caller that parses
     /// unverified bytes would mint an attacker-chosen bucket.
     pub(crate) fn client_certificate(der: &[u8]) -> Self {

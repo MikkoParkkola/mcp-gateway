@@ -38,9 +38,11 @@ use crate::config_reload::revision::{CapabilityPart, PartDigest, part_digest};
 use crate::protocol::{Content, Tool, ToolsCallResult};
 
 mod definition_access;
+mod findings_part;
 mod handoff;
 mod indexed;
 mod initial_scan;
+mod lock_part;
 mod path_selector;
 mod revision_part;
 
@@ -71,6 +73,10 @@ pub struct DirectoryLoad {
     /// caller records both with [`CapabilityBackend::note_unreadable`], which
     /// is what makes the served part partial.
     pub unreadable: Vec<String>,
+    /// The directory's walk stopped at a bound: entries under it were not
+    /// examined, so the catalogue built from it is partial. The caller records
+    /// it with `CapabilityBackend::mark_directory_partial`.
+    pub(crate) partial: bool,
 }
 
 /// Backend that exposes capabilities as MCP tools
@@ -107,6 +113,17 @@ pub struct CapabilityBackend {
     /// that is not the HTTP or stdio startup catalogue: the load still runs,
     /// and the source map then has a path and no digest.
     revision_key: Option<[u8; 32]>,
+    /// The config file the gateway started with; the lock sits beside it.
+    config_path: Option<std::path::PathBuf>,
+    /// The lock in force (last good) and what the disk holds now.
+    lock: RwLock<super::lock_state::LockState>,
+    /// One lock refresh at a time: a read taken earlier never lands over one
+    /// taken later.
+    lock_refresh: tokio::sync::Mutex<()>,
+    /// Each file's verdict and admission from the last load of its root, while
+    /// a lock is in force. Replaced root by root; read by the To-do surface
+    /// and the startup summary.
+    findings: parking_lot::Mutex<Vec<super::verify::Finding>>,
     /// The catalogue operation now recording unreadable paths. Not what a
     /// snapshot reads: that reads the set stored on the catalogue.
     recording: parking_lot::Mutex<OperationUnread>,
@@ -136,8 +153,11 @@ pub struct CapabilityBackend {
     listing: parking_lot::Mutex<Option<Vec<String>>>,
     /// Wakes the listing watch when the catalogue changes.
     listing_wake: tokio::sync::Notify,
+    /// Startup scan attempts that failed (a panic or a join failure) since the
+    /// scan began: readiness changes its reason at five.
+    scan_failures: std::sync::atomic::AtomicU32,
     /// Test-only: the HTTP startup scan panics after its first directory,
-    /// so a row can prove the scan's exit guard still completes it.
+    /// once, so a row can prove the owner retries it.
     #[cfg(test)]
     pub(crate) scan_panics_after_first_dir: std::sync::atomic::AtomicBool,
     /// Test-only: how many pin-mismatch records existed at the moment the
@@ -174,6 +194,30 @@ pub struct RugPullRecord {
     /// The name this file was last loaded under while its pin matched, when
     /// it ever was: `capability` comes from the changed bytes and is not.
     pub loaded_as: Option<String>,
+    /// Why the file was refused. Not part of the serialised record.
+    #[serde(skip)]
+    pub(crate) reason: RugPullReason,
+    /// The root exactly as configured, and the path below it: the lock's keys.
+    /// Empty for a record made without a lock. Read only by the web UI's
+    /// reconcile, so a build without it never reads them.
+    #[serde(skip)]
+    #[cfg_attr(not(feature = "webui"), expect(dead_code))]
+    pub(crate) root: String,
+    #[serde(skip)]
+    #[cfg_attr(not(feature = "webui"), expect(dead_code))]
+    pub(crate) relative: String,
+}
+
+/// Why a rug-pull record exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum RugPullReason {
+    /// The in-file pin no longer matches the bytes (no lock in force).
+    #[default]
+    PinMismatch,
+    /// A listed file's bytes differ from its approved digest.
+    Mismatch,
+    /// An unlisted file carries a name some lock entry reserves.
+    Shadowing,
 }
 
 impl CapabilityBackend {
@@ -205,6 +249,10 @@ impl CapabilityBackend {
             multi_user: std::sync::atomic::AtomicBool::new(false),
             initial_scan,
             revision_key: None,
+            config_path: None,
+            lock: RwLock::new(super::lock_state::LockState::default()),
+            lock_refresh: tokio::sync::Mutex::new(()),
+            findings: parking_lot::Mutex::new(Vec::new()),
             recording: parking_lot::Mutex::new(unread),
             handoff,
             operation: tokio::sync::Mutex::new(()),
@@ -215,6 +263,7 @@ impl CapabilityBackend {
             pacing_owner: NEXT_PACING_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             listing: parking_lot::Mutex::new(None),
             listing_wake: tokio::sync::Notify::new(),
+            scan_failures: std::sync::atomic::AtomicU32::new(0),
             #[cfg(test)]
             scan_panics_after_first_dir: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
@@ -518,24 +567,25 @@ impl CapabilityBackend {
         self.capabilities.read().contains(name)
     }
 
-    /// Get capability count.
+    /// Get capability count: one per name, the definitions a call can reach.
     pub fn len(&self) -> usize {
-        self.capabilities.read().len()
+        self.capabilities.read().index.len()
     }
 
     /// Check if backend has no capabilities.
     pub fn is_empty(&self) -> bool {
-        self.capabilities.read().is_empty()
+        self.capabilities.read().index.is_empty()
     }
 
     /// Get backend status.
     pub fn status(&self) -> CapabilityBackendStatus {
         let caps = self.capabilities.read();
         let health = self.executor.health_metrics();
+        let capabilities: Vec<String> = caps.winners().map(|(c, _)| c.name.clone()).collect();
         CapabilityBackendStatus {
             name: self.name.clone(),
-            capabilities_count: caps.len(),
-            capabilities: caps.entries.iter().map(|c| c.name.clone()).collect(),
+            capabilities_count: capabilities.len(),
+            capabilities,
             healthy: health.healthy,
             consecutive_failures: health.consecutive_failures,
             latency_p95_ms: health.latency_p95_ms,

@@ -67,6 +67,9 @@ pub struct AgentClaims {
     /// Granted scopes (space-separated in the JWT `scope` claim).
     #[serde(default)]
     pub scope: String,
+    /// Authorized party, raw; read only to refuse a reserved consent client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    azp: Option<serde_json::Value>,
 }
 
 /// Error variants for agent JWT validation.
@@ -215,6 +218,15 @@ pub(crate) fn validate_agent_token_at(
             jsonwebtoken::errors::Error::from(jsonwebtoken::errors::ErrorKind::InvalidAudience),
         ));
     };
+    // A token issued to a consent client is not an agent's.
+    if registry.reserved.named_by(
+        claims.aud.as_ref().unwrap_or(&serde_json::Value::Null),
+        claims.azp.as_ref(),
+    ) {
+        return Err(JwtError::JwtVerification(
+            jsonwebtoken::errors::Error::from(jsonwebtoken::errors::ErrorKind::InvalidAudience),
+        ));
+    }
     check_audience_claim(claims.aud.as_ref(), expected_aud)?;
 
     // 7. Collect scopes from the agent definition (the source of truth for what

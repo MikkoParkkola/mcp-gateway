@@ -1,0 +1,13 @@
+src/personal_accounts/revoke.rs	held_beside	1	critical	d	held_beside	Counts every other entry that holds token material and does not say it is not Google's; an entry it misses would let a revoke end that entry's grant
+src/personal_accounts/mod.rs	holds_tokens	1	critical	d	GrantState::holds_tokens	Exhaustive classification of an entry state as holding provider token material, read by the revoke decision and the retained-record read
+src/personal_accounts/revoke.rs	withheld	1	critical	d	RevocationMaterial::withheld	Wipes the tokens of a disconnect that must not ask Google and keeps only the fact that the provider was not asked, so a held entry's grant is never revoked
+src/personal_accounts/worker_callback.rs	google_gate_key	1	critical	d	google_gate_key	The one lock key every Google account shares; a real key never equals it, because account key fields are nonempty
+src/personal_accounts/mod.rs	of_issuer	1	critical	d	ProviderFamily::of_issuer	Maps an issuer to its provider family through the one Google test, for the callback's gate and the disconnect
+src/personal_accounts/worker_callback.rs	bounded	1	critical	d	bounded	Limits a wait for the gate to the journey's remaining window, so a queued callback never exchanges late
+src/personal_accounts/worker_callback.rs	google_grant_held	1	critical	d	CustodyHandle::google_grant_held	The fenced callback's question to the store; any doubt counts as held, which only withholds a revoke
+src/personal_accounts/revoke.rs	google_grant_held	1	critical	d	google_grant_held	The fenced callback's question before it revokes fresh tokens; counts every held entry, including its own account's
+src/personal_accounts/worker_callback.rs	enter_gate	1	critical	d	enter_gate	Takes the shared Google gate no longer than the journey deadline and rechecks the deadline before any provider call
+src/personal_accounts/config.rs	is_google_grant	1	critical	d	is_google_grant	Tests a descriptor's issuer against Google's; startup uses it to refuse a second Google descriptor
+src/personal_accounts/worker_callback.rs	gate_verdict	1	critical	d	gate_verdict	Judges how a callback's wait for the gate ended: proceed, expired (ran out or came late) or clock lost, so a late exchange cannot happen
+src/personal_accounts/worker_callback.rs	fenced_choice	1	critical	d	CustodyHandle::fenced_choice	Decides, under the gate and before any provider revocation request, whether a disconnect-fenced sign-in revokes its fresh tokens or withholds the revoke, and names the audit reason for it
+src/personal_accounts/config.rs	is_google_issuer	1	critical	d	is_google_issuer	The issuer comparison behind that test, for a caller holding the issuer alone (the disconnect's compiled descriptor)

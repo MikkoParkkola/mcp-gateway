@@ -270,11 +270,7 @@ fn register_plain_with(fx: &Fx, plain: PlainBackend) {
     let backend = Arc::new(crate::backend::Backend::new(
         PLAIN,
         crate::config::BackendConfig::default(),
-        &{
-            let mut failsafe = crate::config::FailsafeConfig::default();
-            failsafe.rate_limit.enabled = false;
-            failsafe
-        },
+        &crate::config::FailsafeConfig::default(),
         std::time::Duration::from_secs(60),
     ));
     backend.set_transport_for_test(Arc::new(plain));

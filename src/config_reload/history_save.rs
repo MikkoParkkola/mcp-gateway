@@ -156,7 +156,7 @@ pub(super) fn save_record(
     let mut superseded = false;
     let written = write_atomic_checked(
         file,
-        bytes.as_bytes(),
+        bytes.expose_bytes(),
         FileMode::Private,
         Symlink::Replace,
         || {
@@ -343,7 +343,7 @@ impl super::ConfigHistory {
             Ok(None) => {}
             Err(reason) => return Err(reason),
             Ok(Some(text)) => {
-                if let Err(error) = serde_json::from_slice::<State>(text.as_bytes()) {
+                if let Err(error) = serde_json::from_slice::<State>(text.expose_bytes()) {
                     if self.generation.load(Ordering::SeqCst) != ticket {
                         return Ok(());
                     }

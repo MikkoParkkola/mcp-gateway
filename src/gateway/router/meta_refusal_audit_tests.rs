@@ -192,3 +192,130 @@ async fn a_legacy_refusal_without_a_trace_is_keyed_on_the_session() {
         "{record}"
     );
 }
+
+/// The admission writer's own outage branch, below the route: an admission
+/// refusal a fail-closed log cannot take is the log's unavailability
+/// (`Break`, -32005), never the refusal's own answer. At the route the
+/// delivery record withholds the answer anyway (judged_answer.rs:42-57), so
+/// this row is the one that sees the writer's policy.
+#[tokio::test]
+async fn an_admission_refusal_the_log_cannot_take_breaks_as_unavailable() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let mut meta =
+        crate::gateway::meta_mcp::MetaMcp::new(Arc::new(crate::backend::BackendRegistry::new()));
+    meta.enable_transparency_log(crate::gateway::meta_mcp::grant_audit_fixture::logger(
+        &dir,
+        AuditFailurePolicy::FailClosed,
+    ));
+    meta.transparency_log()
+        .expect("the fixture logs")
+        .set_append_failure_for_test(true);
+    let who = crate::security::audit::AuditWho {
+        credential_kind: None,
+        principal: crate::gateway::record_principal::RecordPrincipal::none(),
+        account: String::new(),
+        authority: None,
+        subject: None,
+        previous_secret: false,
+    };
+    let arguments = json!({"profile": "p"});
+    let pin = crate::config_reload::LiveConfig::new(crate::config::Config::default()).generation();
+    let flow = super::settle_stdio_admission(
+        &meta,
+        (who, &pin),
+        (&arguments, "gateway_set_profile", "stdio-session"),
+        crate::protocol::RequestId::Number(1),
+        crate::Error::Protocol("no session".to_string()),
+    )
+    .await;
+    let answer = match flow {
+        std::ops::ControlFlow::Break(answer) => answer,
+        std::ops::ControlFlow::Continue(error) => panic!("answered as decided: {error}"),
+    };
+    let code = answer.error.as_ref().map(|error| error.code);
+    assert_eq!(code, Some(crate::Error::AuditUnavailable.to_rpc_code()));
+}
+
+/// A stdio line is pinned, a publish lands, and then the line's malformed-retry
+/// and admission refusals are recorded: both records name the line's pinned
+/// revision, never the published one.
+#[tokio::test]
+async fn a_stdio_refusal_names_the_pinned_revision_after_a_publish() {
+    use crate::config_reload::LiveConfig;
+    use crate::config_reload::revision::RawInputs;
+
+    let live = Arc::new(
+        LiveConfig::new(crate::config::Config::default())
+            .with_revision_key(
+                crate::gateway::record_principal::test_record_key().config_revision_key(),
+            )
+            .with_applied(RawInputs {
+                gateway_yaml: b"server:\n  port: 1\n".to_vec().into(),
+                ..RawInputs::default()
+            }),
+    );
+    let revision = |live: &LiveConfig| {
+        live.applied_now()
+            .published
+            .expect("a revision is published")
+            .revision
+            .clone()
+    };
+    let pin = live.generation();
+    let pinned = revision(&live);
+    live.set_grants(Some(b"grants: []\n"));
+    let published = revision(&live);
+    assert_ne!(
+        published, pinned,
+        "premise: the publish changed the revision"
+    );
+
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let mut meta =
+        crate::gateway::meta_mcp::MetaMcp::new(Arc::new(crate::backend::BackendRegistry::new()));
+    meta.enable_transparency_log(crate::gateway::meta_mcp::grant_audit_fixture::logger(
+        &dir,
+        AuditFailurePolicy::FailClosed,
+    ));
+    meta.set_live_config(Arc::clone(&live));
+    let who = || crate::security::audit::AuditWho {
+        credential_kind: None,
+        principal: crate::gateway::record_principal::RecordPrincipal::none(),
+        account: String::new(),
+        authority: None,
+        subject: None,
+        previous_secret: false,
+    };
+    let arguments = json!({"profile": "p"});
+
+    let _ = super::answer_stdio_malformed(
+        &meta,
+        (who(), &pin),
+        (&arguments, "stdio-session"),
+        crate::protocol::RequestId::Number(1),
+        "malformed request fields: x".to_string(),
+    )
+    .await;
+    let _ = super::settle_stdio_admission(
+        &meta,
+        (who(), &pin),
+        (&arguments, "gateway_set_profile", "stdio-session"),
+        crate::protocol::RequestId::Number(2),
+        crate::Error::Protocol("no session".to_string()),
+    )
+    .await;
+
+    let written = std::fs::read_to_string(crate::gateway::meta_mcp::grant_audit_fixture::log_path(
+        &dir,
+    ))
+    .unwrap_or_default();
+    assert_eq!(
+        written.matches(&pinned).count(),
+        2,
+        "both refusals name the pinned revision: {written}"
+    );
+    assert!(
+        !written.contains(&published),
+        "no refusal names the published revision: {written}"
+    );
+}

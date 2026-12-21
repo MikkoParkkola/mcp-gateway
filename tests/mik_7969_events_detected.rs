@@ -75,7 +75,7 @@ async fn subscribe(gw: &Gateway, receiver: &Receiver) -> Value {
 }
 
 /// ELIG.1: an unset key on a Streamable HTTP backend, never called before,
-/// is offered the events. Before the fix: `-32014 sse_handshake_transport`.
+/// is offered the events. Before the fix: `-32026 sse_handshake_transport`.
 #[tokio::test]
 async fn an_unset_key_on_a_streamable_backend_is_offered_the_events() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -185,7 +185,7 @@ async fn an_unset_key_on_an_sse_server_is_offered_after_connecting() {
 }
 
 /// T5 guard: on an identity-propagated backend a caller with no verified
-/// identity to observe as is refused (`-32012`) before the transport is
+/// identity to observe as is refused (`-32024`) before the transport is
 /// judged, so the subscribe never connects the backend.
 #[tokio::test]
 async fn an_identity_backend_is_refused_without_a_connect() {
@@ -199,7 +199,7 @@ async fn an_identity_backend_is_refused_without_a_connect() {
     });
     let gw = start_cfg(dir.path(), &receiver, cold_config(dir.path(), backend, &[])).await;
     let answer = subscribe(&gw, &receiver).await;
-    assert_eq!(error(&answer)["code"], -32012, "{answer}");
+    assert_eq!(error(&answer)["code"], -32024, "{answer}");
     assert_eq!(starts(&peer), 0, "no connect for a refused backend");
 }
 
@@ -267,7 +267,7 @@ async fn silent_server() -> String {
 
 /// T8: a start that never completes bounds the subscribe by the backend
 /// timeout, and answers the backend error. Red before the fix at the code
-/// assertion: `-32014` by config.
+/// assertion: `-32026` by config.
 #[tokio::test]
 async fn a_start_that_never_completes_is_bounded_by_the_backend_timeout() {
     let dir = tempfile::tempdir().expect("tempdir");

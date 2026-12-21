@@ -8,6 +8,7 @@
 
 use mcp_gateway::config::{BackendConfig, Config, TransportConfig};
 use serde_json::{Value, json};
+use stall_report::start_state;
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
@@ -20,12 +21,21 @@ mod fixtures;
 mod gateway_bin;
 #[path = "common/pids.rs"]
 mod pids;
+#[path = "nested_stop_budget/stall_report.rs"]
+mod stall_report;
 #[path = "nested_stop_budget/stdio_chain.rs"]
 mod stdio_chain;
 #[path = "common/yaml.rs"]
 mod yaml;
+#[cfg(target_os = "linux")]
+#[path = "nested_stop_budget/zombie_inner.rs"]
+mod zombie_inner;
 const PROTOCOL_VERSION: &str = "2025-11-25";
 const READY_BOUND: Duration = Duration::from_secs(60);
+/// The log filter a nested gateway that starts leaves runs with, so a row that
+/// saw a leaf never start can read whether the `initialize` request went out
+/// and when (the stdio start logs it at debug).
+const HANDSHAKE_LOG: &str = "mcp_gateway=info,mcp_gateway::transport::stdio::start=debug";
 /// What the chain's last process may outlive the configured stop total by: the
 /// poll interval and a loaded host's scheduling, not a second stop.
 const BUDGET_SLACK: Duration = Duration::from_secs(2);
@@ -121,6 +131,7 @@ fn write_chain_parent(
     child: &str,
     child_config: &Path,
     during: During,
+    child_log: Option<&str>,
 ) -> PathBuf {
     std::fs::write(
         root.join(format!("{child}.py")),
@@ -143,6 +154,11 @@ fn write_chain_parent(
             ),
         ),
     );
+    // A backend's environment is cleared, so a child's log filter is named here.
+    if let Some(filter) = child_log {
+        let child_backend = config.backends.get_mut(child).expect("the child backend");
+        child_backend.env.insert("RUST_LOG".into(), filter.into());
+    }
     save(root, &format!("{name}.yaml"), &config)
 }
 /// The outer gateway's log, then each nested gateway's own (a launcher sends its stderr to
@@ -156,6 +172,7 @@ fn logs(root: &Path) -> String {
         read("inner.log")
     )
 }
+
 async fn post(
     client: &reqwest::Client,
     base: &str,
@@ -235,21 +252,47 @@ impl Drop for KillGroup {
                 .status();
         };
         kill(self.pid);
-        for name in [
-            "middle.pid",
-            "inner.pid",
-            "leaf-leaf.pid",
-            "leaf-leaf_a.pid",
-            "leaf-leaf_b.pid",
-        ] {
+        // The pid files the chain wrote: the two launchers (which exec into the
+        // gateway) and each leaf. A grandchild's file is left out: its leaf's
+        // group kill reaches it. A recorded pid is signalled only while it
+        // still runs what its file names (a recycled pid does not), so a stale
+        // file cannot reach another process.
+        let mut files = vec![
+            ("middle.pid".to_owned(), "--stdio"),
+            ("inner.pid".to_owned(), "--stdio"),
+        ];
+        if let Ok(entries) = std::fs::read_dir(&self.root) {
+            files.extend(
+                entries
+                    .filter_map(std::result::Result::ok)
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .filter(|name| {
+                        name.starts_with("leaf-")
+                            && Path::new(name).extension().is_some_and(|ext| ext == "pid")
+                            && !name.ends_with(".grandchild.pid")
+                    })
+                    .map(|name| (name, "leaf.py")),
+            );
+        }
+        for (name, runs) in files {
             if let Ok(text) = std::fs::read_to_string(self.root.join(name))
                 && let Ok(pid) = text.trim().parse()
+                && command_of(pid).is_some_and(|command| command.contains(runs))
             {
                 kill(pid);
                 drop(pids::KillPid(pid));
             }
         }
     }
+}
+/// The command line of `pid` as `ps` shows it in full, while it is running.
+fn command_of(pid: u32) -> Option<String> {
+    let out = std::process::Command::new("ps")
+        .args(["-ww", "-o", "command=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let command = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (out.status.success() && !command.is_empty()).then_some(command)
 }
 fn read_pid(root: &Path, file: &str) -> u32 {
     let text = std::fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));

@@ -29,6 +29,7 @@ use crate::mtls::MtlsPolicy;
 use crate::security::firewall::Firewall;
 
 mod accounts;
+pub(crate) use accounts::SessionConfirmed;
 mod app_state_announce;
 use crate::personal_accounts::AccountHandles;
 pub(crate) use accounts::{ConnectOffers, account_handles_of};
@@ -50,9 +51,11 @@ mod hardened_identity;
 mod identity;
 pub(crate) mod inflight_calls;
 mod meta_refusal_audit;
-// Stdio records its signing refusals with the same writer as `/mcp`.
+// Stdio records its signing, malformed-retry and admission refusals with the
+// same writer as `/mcp`.
 pub(crate) use meta_refusal_audit::{
-    AnswerId, SigningSite, answer_stdio_signing_refusal, call_name_and_arguments,
+    AnswerId, SigningSite, answer_stdio_malformed, answer_stdio_signing_refusal,
+    call_name_and_arguments, settle_stdio_admission,
 };
 // Re-exported rather than widening `mod handlers` itself, so exactly one item
 // becomes crate-visible. The `MIK-7334.CATALOGUE.1` C10a/C10b cells drive the
@@ -136,6 +139,9 @@ mod clock_p2_tests;
 #[cfg(tp1)]
 #[cfg(all(test, feature = "firewall"))]
 mod collusion_direct_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod confirm_arms_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod continuation_instance_tests;
@@ -229,6 +235,9 @@ mod mrtr_component_tests;
 #[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
 mod signin_form_tests;
+#[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+mod signin_rotate_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod task_lifecycle_tests;
@@ -529,6 +538,9 @@ mod relay_key_settlement_tests; // MIK-8488 PR-A: site 18's key release
 #[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
 mod reload_status_tests;
+#[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+mod remote_admin_parity_tests;
 #[cfg(all(test, feature = "firewall"))]
 pub(super) mod route_matrix_driver_tests;
 #[cfg(all(test, feature = "firewall"))]
@@ -851,18 +863,28 @@ async fn readyz(
                 }
             ),
         ),
-        _ if state
-            .meta_mcp
-            .get_capabilities()
-            .is_some_and(|c| !c.initial_scan_complete()) =>
-        {
-            (
-                axum::http::StatusCode::SERVICE_UNAVAILABLE,
-                "capabilities loading".to_string(),
-            )
-        }
-        _ => (axum::http::StatusCode::OK, "ok".to_string()),
+        _ => match capabilities_unready(&state) {
+            Some(reason) => (axum::http::StatusCode::SERVICE_UNAVAILABLE, reason),
+            None => (axum::http::StatusCode::OK, "ok".to_string()),
+        },
     }
+}
+
+/// Why the capability catalogue is not ready, if it is not: still loading, or
+/// the scan has failed five attempts and is being retried. Fixed texts: a
+/// probe is often reachable without credentials, so no error text is in them;
+/// the operator log has it.
+fn capabilities_unready(state: &AppState) -> Option<String> {
+    let capabilities = state.meta_mcp.get_capabilities()?;
+    if capabilities.initial_scan_complete() {
+        return None;
+    }
+    Some(
+        capabilities
+            .scan_failure_reason()
+            .unwrap_or("capabilities loading")
+            .to_string(),
+    )
 }
 
 /// The one `AuthState` builder: ingress ([`auth_middleware`], wired in

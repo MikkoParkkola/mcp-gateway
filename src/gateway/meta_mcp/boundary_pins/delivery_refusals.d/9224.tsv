@@ -1,0 +1,2 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/gateway/ui/keys_write.rs	refused_by_writer	gate_refusal	1	no-record	admin UI key create: the config gate refused the write while a restart is prepared, decided or stopping

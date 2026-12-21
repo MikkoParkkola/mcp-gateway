@@ -1,0 +1,1 @@
+src/secret_store/inflight.rs	owner_only_dir	helper:create_dir_private	1	helper	the Windows arm makes the in-flight lock folder through the crate's private-folder helper

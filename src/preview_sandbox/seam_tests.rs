@@ -132,24 +132,50 @@ fn t10_the_fetch_fakes_are_test_only() {
     );
 }
 
-/// The only production call of `start_fetching_with`, in any production
-/// file, is in the Linux module and passes `System` as both the resolver and
-/// the dialer.
+/// The fetch phase is built in one production place, `start_phased`, from
+/// the resolver and dialer it is given, and the only production call of
+/// `start_phased`, in the Linux module, passes `System` as both. A
+/// `Phase::Fetch { .. } =>` is a match pattern, not a construction (positive
+/// control: the launcher's match has one).
 #[test]
 fn t10_production_passes_system_to_the_proxy() {
+    let mut built: Vec<(PathBuf, String)> = Vec::new();
     let mut calls: Vec<(PathBuf, String)> = Vec::new();
+    let mut patterns = 0;
     for file in production_sources() {
         let text = production_text(&std::fs::read_to_string(&file).expect("source"));
-        for (at, _) in text.match_indices("start_fetching_with(") {
+        for (at, _) in text.match_indices("Phase::Fetch {") {
+            let fields = &text[at..at + text[at..].find('}').expect("the fields close")];
+            let after = &text[at + fields.len() + 1..];
+            if after.trim_start().starts_with("=>") {
+                patterns += 1;
+            } else {
+                built.push((file.clone(), fields.to_owned()));
+            }
+        }
+        for (at, _) in text.match_indices("start_phased(") {
             if !text[..at].ends_with("fn ") {
-                calls.push((file.clone(), text[at..].to_owned()));
+                let call = &text[at..];
+                let args = &call[..call.find(".await").expect("the call is awaited")];
+                calls.push((file.clone(), args.to_owned()));
             }
         }
     }
-    assert_eq!(calls.len(), 1, "one production call: {calls:?}");
-    let (file, call) = &calls[0];
+    assert!(
+        patterns >= 1,
+        "positive control: the launcher matches the phase"
+    );
+    assert_eq!(built.len(), 1, "one production construction: {built:?}");
+    let (file, fields) = &built[0];
     assert!(file.ends_with("linux/mod.rs"), "{}", file.display());
-    let args = &call[..call.find(".await").expect("the call is awaited")];
+    let fields: String = fields.split_whitespace().collect();
+    assert_eq!(
+        fields, "Phase::Fetch{resolve,connect",
+        "the phase takes what it is given"
+    );
+    assert_eq!(calls.len(), 1, "one production call: {calls:?}");
+    let (file, args) = &calls[0];
+    assert!(file.ends_with("linux/mod.rs"), "{}", file.display());
     assert_eq!(args.matches("Arc::new(System)").count(), 2, "{args}");
     assert_eq!(args.matches("Arc::new(").count(), 2, "{args}");
 }

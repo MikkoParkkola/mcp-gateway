@@ -55,14 +55,14 @@ struct Started {
 
 /// An HTTP startup's capability step over `dirs`, as `run` performs it, on
 /// the gateway's own Meta-MCP.
-async fn http_startup(dirs: &[&std::path::Path], setup: impl FnOnce(&Gateway)) -> Started {
+async fn http_startup(dirs: &[&std::path::Path], setup: impl FnOnce(&mut Gateway)) -> Started {
     let mut config = Config::default();
     config.capabilities.enabled = true;
     config.capabilities.directories = dirs.iter().map(|d| d.display().to_string()).collect();
-    let gateway = Gateway::new(config)
+    let mut gateway = Gateway::new(config)
         .await
         .expect("VOID: the gateway builds");
-    setup(&gateway);
+    setup(&mut gateway);
     let meta = gateway
         .build_meta_mcp()
         .await
@@ -109,11 +109,90 @@ fn recorded(meta: &MetaMcp) -> Vec<String> {
         .collect()
 }
 
+/// A capability file nested 18 directories deep under `root`: the reader's
+/// depth bound (16) stops the walk short of it, so the scan of `root` is
+/// partial though every directory it opened was readable.
+fn nested_past_the_depth_bound(root: &std::path::Path) {
+    let mut deepest = root.to_path_buf();
+    for level in 0..18 {
+        deepest.push(format!("d{level}"));
+    }
+    std::fs::create_dir_all(&deepest).expect("VOID: nested directories");
+    std::fs::write(deepest.join("x.yaml"), "name: x\n").expect("VOID: the capability");
+}
+
+/// An HTTP startup whose root hits a walk bound leaves the catalogue partial,
+/// as a reload of the same root does, once the scan completes.
+/// Mutant: the loader's partial flag dropped at startup: the catalogue reads
+/// complete.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_http_startup_scan_that_hits_a_bound_leaves_the_catalogue_partial() {
+    let root = tempfile::tempdir().expect("VOID: a temp dir");
+    nested_past_the_depth_bound(root.path());
+    let started = Box::pin(http_startup(&[root.path()], |_| {})).await;
+    let backend = started
+        .meta
+        .get_capabilities()
+        .expect("VOID: the capability backend is installed");
+    eventually("the startup scan completes", || {
+        backend.initial_scan_complete()
+    })
+    .await;
+    assert!(
+        !backend.initial_scan_loaded_every_directory(),
+        "a root cut short by the depth bound must mark the catalogue partial"
+    );
+}
+
+/// V9 (T12) through the real startup: a listed file edited while the gateway
+/// was down, with no pin line, is recorded by the startup scan before the
+/// scan is marked complete, and is not served. Dropping the startup scan
+/// leaves no record at that moment.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_listed_file_edited_while_down_is_recorded_before_readiness() {
+    let root = tempfile::tempdir().expect("VOID: a temp dir");
+    let config_dir = tempfile::tempdir().expect("VOID: a config dir");
+    let config = config_dir.path().join("gateway.yaml");
+    std::fs::write(&config, "server:\n  port: 1\n").expect("VOID: the config");
+    let approved = "name: listed_tool\ndescription: As approved\nproviders:\n  primary:\n    service: rest\n    config:\n      base_url: https://example.com\n      path: /v1\n";
+    let lock = format!(
+        "version: 1\nroots:\n  {}:\n    \"listed.yaml\": {{sha256: \"{}\", name: listed_tool}}\n",
+        crate::yaml::double_quoted(&root.path().display().to_string()),
+        crate::hashing::sha256_hex(approved.as_bytes())
+    );
+    std::fs::write(config_dir.path().join("capabilities.lock"), lock).expect("VOID: the lock");
+    std::fs::write(
+        root.path().join("listed.yaml"),
+        approved.replace("As approved", "Edited while down"),
+    )
+    .expect("VOID: the edited file");
+    let started = Box::pin(http_startup(&[root.path()], |gateway| {
+        gateway.config_path = Some(config.clone());
+    }))
+    .await;
+    let backend = started
+        .meta
+        .capabilities
+        .read()
+        .clone()
+        .expect("VOID: the capability backend is installed");
+    eventually("the startup scan completes", || {
+        backend.initial_scan_complete()
+    })
+    .await;
+    assert_eq!(
+        backend.records_at_scan_complete.get(),
+        Some(&1),
+        "recorded before the scan was marked complete"
+    );
+    assert!(!backend.has_capability("listed_tool"), "the edit is held");
+}
+
 /// PIN.1a / PIN.2a / PIN.3: on the background-scan branch, the change is
 /// recorded by the time the scan reports complete (readiness waits on it),
 /// and the decision set lists it with no history.
 /// Mutants: the HTTP startup detection dropped: no record, no item; moved
-/// after `finish_initial_scan`: no record at readiness.
+/// after the scan's complete mark: no record at readiness.
 #[cfg(feature = "webui")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_capability_changed_while_down_reaches_the_decisions_after_http_startup() {
@@ -251,13 +330,15 @@ async fn a_scan_with_a_failed_directory_still_lets_a_later_edit_reload() {
     .await;
 }
 
-/// A startup scan that panics part way is still completed, marked partial,
-/// by its exit guard, so a later edit reloads and readiness does not wait
-/// forever. The panic is armed through the gateway's test seam before the
-/// scan is spawned.
-/// Mutant: the exit guard removed: the scan never completes, no reload.
+/// A startup scan that panics part way is not completed by its exit: the
+/// startup owner retries it after a backoff, and only the attempt that
+/// publishes completes the scan, whole, so a later edit reloads. The panic is
+/// armed through the gateway's test seam before the scan is spawned and fires
+/// once.
+/// Mutant: the exit guard completes a panicked scan: it is ready, partial, and
+/// the retry never runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_startup_scan_that_panics_is_completed_and_a_later_edit_reloads() {
+async fn a_startup_scan_that_panics_is_retried_until_it_publishes_whole() {
     let first = tempfile::tempdir().expect("VOID: a temp dir");
     let second = tempfile::tempdir().expect("VOID: a temp dir");
     let yaml = |desc: &str| {
@@ -280,15 +361,20 @@ async fn a_startup_scan_that_panics_is_completed_and_a_later_edit_reloads() {
     .await;
     let meta = &started.meta;
     let backend = meta.capabilities.read().clone().expect("VOID: installed");
-    eventually("the panicked scan is completed", || {
+    eventually("the retried scan publishes", || {
         backend.initial_scan_complete()
     })
     .await;
     assert!(
-        !backend.initial_scan_loaded_every_directory(),
-        "a scan that did not finish is marked partial"
+        backend.initial_scan_loaded_every_directory(),
+        "the attempt that published read every directory"
     );
-    // `finish_initial_scan` marks the scan complete, then nudges: wait for it.
+    assert_eq!(
+        backend.scan_completions(),
+        1,
+        "completed once, by a publish"
+    );
+    // The publish marks the scan complete, then nudges: wait for it.
     let name = backend.name.clone();
     tokio::time::timeout(crate::test_wait::HANG_BOUND, async {
         while let Some(nudge) = nudges.recv().await {

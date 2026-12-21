@@ -90,6 +90,8 @@ fn ok_result() -> Value {
     json!({"content": [{"type": "text", "text": "ok"}], "isError": false})
 }
 
+mod pin_replay;
+
 /// A gateway with one backend `alpha` and a log in `dir`.
 fn meta(reply: Result<Value, String>, dir: &tempfile::TempDir) -> MetaMcp {
     let registry = Arc::new(BackendRegistry::new());
@@ -154,6 +156,7 @@ fn context<'a>(
     who: &'a Caller,
 ) -> MetaMcpCallerContext<'a> {
     MetaMcpCallerContext {
+        previous_secret: false,
         signing: None,
         execution: None,
         credential_principal: Some(who.principal.as_str()),

@@ -81,8 +81,10 @@ const CONFIG_FIELDS = [...COMMON, ...ON_RECEIPT, 'action', 'actor_id', 'target_i
   'reason.recorded', 'reason.length', 'rollback_summary.recorded', 'rollback_summary.length'];
 const ADMIN_FIELDS = [...COMMON, ...ON_RECEIPT, 'surface', 'route', 'method', 'http_status', 'tool', 'outcome',
   'action', 'capability', 'pin', 'who.account', 'who.authority', 'who.subject'];
-/** Keys the Rust emits that the receipt never shows (r8f Part 2): CUT, or not sent on this route. */
-const NOT_SHOWN = ['v', 'resolved_on'];
+/** Keys the Rust emits that the receipt never shows (r8f Part 2): CUT, or not sent on this route.
+ * A settings save's row members (fields, outside_change, intent_id, save_outcome) are list and export
+ * facts; showing them on the receipt is the screen's own later change. */
+const NOT_SHOWN = ['v', 'resolved_on', 'fields', 'outside_change', 'intent_id', 'save_outcome'];
 /** Keys that only hold other keys. */
 const HOLDERS = ['who', 'chain', 'answer', 'decision', 'reach', 'search', 'records', 'reason', 'rollback_summary', 'findings'];
 
@@ -197,6 +199,8 @@ class Receipts {
         this.lists.push(new URL(href));
         return route.fulfill({ json: list(href) });
       }
+      // The list page reads its Outcome counts here; these rows mock no counts.
+      if (pathname === '/ui/api/activity/counts') return route.fulfill({ status: 404, json: {} });
       return new Promise((done) => {
         const settleWith = async (reply) => {
           await route.fulfill(reply).catch(() => {});
@@ -648,8 +652,8 @@ test.describe('R receipt', () => {
     const rows = src('gateway/ui/activity/rows.rs');
     const rowFn = rows.slice(rows.indexOf('pub(super) fn row('), rows.indexOf('pub(super) fn findings_value('));
     expect(rowFn.length, 'R14 premise: rows.rs row() found').toBeGreaterThan(100);
-    // Every quoted name in row() is a key, except these values it writes.
-    const VALUES = ['change'];
+    // Every quoted name in row() is a key, except these values it writes or compares (a save's outcome words).
+    const VALUES = ['change', 'indeterminate', 'unknown'];
     const emitted = new Set([...rowFn.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]).filter((k) => !VALUES.includes(k)));
     const KEY = /insert\(\s*"([a-z_]+)"|"([a-z_]+)":|\["([a-z_]+)"\]|\(\s*"([a-z_]+)",\s*&d\./g;
     for (const p of ['gateway/ui/activity/receipt.rs', 'gateway/ui/activity/answer.rs', 'gateway/ui/activity/receipt_scan.rs']) {

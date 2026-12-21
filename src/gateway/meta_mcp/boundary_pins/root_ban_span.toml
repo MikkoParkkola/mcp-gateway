@@ -12,6 +12,7 @@ chrono::Utc::now
 chrono::Local::now
 jsonwebtoken::get_current_timestamp
 uuid::Uuid::new_v4
+uuid::NonNilUuid::new_v4
 rand::rng
 rand::random
 rand::random_iter

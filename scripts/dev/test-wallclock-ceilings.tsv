@@ -31,9 +31,6 @@ src/capability/executor/ssrf_denial_tests.rs	1
 src/capability/watcher_heal_tests.rs	11
 src/capability/watcher_scan_gate_tests.rs	5
 src/capability/watcher_tests.rs	14
-src/chains/executor.rs	1
-src/chains/retry.rs	13
-src/chains/step_retry_tests.rs	1
 src/cli/main_runtime_tests.rs	7
 src/commands/api_redaction_tests.rs	1
 src/commands/doctor/hidden_keys_tests.rs	1
@@ -45,7 +42,6 @@ src/config/keychain_linux_writer_tests.rs	2
 src/config/keychain_macos_tests.rs	2
 src/config/keychain_windows_tests.rs	2
 src/config/tests/error_budget.rs	3
-src/config_persistence_cli_recovery_tests.rs	1
 src/config_persistence_journal_v2_crash_tests.rs	1
 src/config_persistence_winacl_tests.rs	1
 src/config_reload/env_poll.rs	1
@@ -54,7 +50,7 @@ src/config_reload/env_poll_tests.rs	3
 src/config_reload/history_deadline_tests.rs	1
 src/config_reload/override_audit_tests.rs	3
 src/config_reload/replace_tests.rs	1
-src/config_reload/tests/reload_serialization.rs	2
+src/config_reload/tests/reload_serialization.rs	1
 src/config_reload/writer_lock_tests.rs	1
 src/cost_accounting/enforcer_atomic_tests.rs	1
 src/counters/latency_persist_tests.rs	1
@@ -122,7 +118,7 @@ src/gateway/server/tests/stdio_telemetry_save.rs	1
 src/gateway/server/tests/task_shutdown_tail.rs	3
 src/gateway/server/tools_changed.rs	1
 src/gateway/server/tools_changed/stdio_tests.rs	1
-src/gateway/server/warmstart/login_tests.rs	4
+src/gateway/server/warmstart/login_tests.rs	3
 src/gateway/server/warmstart/tests.rs	1
 src/gateway/server/window_saver_lifetime_tests.rs	2
 src/gateway/server/window_saver_stall_tests.rs	4

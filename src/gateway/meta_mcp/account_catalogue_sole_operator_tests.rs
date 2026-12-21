@@ -69,6 +69,7 @@ fn multi_key() -> AuthConfig {
 /// The HTTP client the router hands the handlers, carrying `principal`.
 fn client(principal: &str) -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         name: "operator".to_string(),
         rate_limit: 0,
         backends: vec!["*".to_string()],

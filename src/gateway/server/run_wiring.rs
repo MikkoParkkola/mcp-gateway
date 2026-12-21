@@ -62,7 +62,11 @@ impl Gateway {
     /// The agent registry from config and the auth state built on it.
     pub(super) fn build_agent_auth(&self) -> Result<AgentAuthState> {
         // Build agent registry from config.
-        let agent_registry = Arc::new(AgentRegistry::new());
+        let agent_registry = Arc::new(AgentRegistry::new().with_reserved_clients(
+            crate::personal_accounts::reserved_clients::ReservedClients::from_accounts(
+                self.config.accounts.as_ref(),
+            ),
+        ));
         for def in &self.config.agent_auth.agents {
             let secret = def.resolved_hs256_secret(self.env.startup())?;
             agent_registry.register(AgentDefinition {
@@ -238,6 +242,22 @@ impl Gateway {
         Ok(())
     }
 
+    /// Wait for the record writes handed off dropped requests (D2.5); one
+    /// still open at the deadline is reported, never silently lost.
+    pub(super) async fn drain_audit_jobs(
+        jobs: &crate::gateway::meta_mcp::invoke::audit_owner::AuditJobs,
+        drain_timeout: std::time::Duration,
+    ) {
+        let open = jobs.drain(drain_timeout).await;
+        if open > 0 {
+            warn!(
+                target: RUN_TARGET,
+                open_audit_jobs = open,
+                "Drain timeout reached with audit records still being written"
+            );
+        }
+    }
+
     /// Wait, up to `drain_timeout`, for every in-flight request to finish.
     pub(super) async fn drain_inflight(
         inflight: &tokio::sync::Semaphore,
@@ -246,6 +266,9 @@ impl Gateway {
         // Graceful drain: wait for in-flight requests to complete.
         // The semaphore has 10,000 permits; each in-flight request holds one.
         // We try to acquire all 10,000 (meaning all requests finished) with a timeout.
+        // A row's hand-off inside this drain, with the window it was given.
+        #[cfg(test)]
+        super::test_seams::run_inflight_drain_hook(inflight, drain_timeout);
         info!(target: RUN_TARGET, timeout = ?drain_timeout, "Draining in-flight requests...");
 
         let drain_result = tokio::time::timeout(drain_timeout, inflight.acquire_many(10_000)).await;
@@ -290,7 +313,7 @@ impl Gateway {
     /// `run.rs` unchanged).
     pub(super) fn load_playbooks(&self, meta_mcp: &MetaMcp) {
         // Load playbooks if enabled
-        if self.config.playbooks.enabled {
+        if self.config.playbooks.is_enabled() {
             let mut engine = PlaybookEngine::new();
             let mut total_playbooks = 0;
             for dir in &self.config.playbooks.directories {

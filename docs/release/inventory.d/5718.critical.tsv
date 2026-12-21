@@ -1,0 +1,2 @@
+src/transport/http/trace_forward.rs	clear	1	standard	borderline	clear	Removes every trace header, whoever set it, as the last step of a header build, so a cancel or listener POST never carries the caller's trace; a mistake here would silently let a configured or lent value reach a backend
+src/transport/http/trace_forward.rs	install	1	standard	borderline	install	Clears, then writes only the validated trace pair derived for this attempt; a mistake here would silently put an unvalidated or stale trace on the wire

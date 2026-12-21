@@ -6,11 +6,12 @@
 
 use std::path::Path;
 
-const RETIRED: [&str; 7] = [
+const RETIRED: [&str; 8] = [
     "capabilities.stale_check_secs",
     "cache.enabled",
     "failsafe.retry.enabled",
     "failsafe.circuit_breaker.enabled",
+    "failsafe.rate_limit.enabled",
     "auth.client_circuit_breaker.enabled",
     "security.signature_chain.max_links",
     "server.protocol_revision_window",
@@ -84,10 +85,14 @@ fn the_upgrade_notes_stop_advertising_the_retired_settings() {
     // The fragment until release assembly folds it into the guide and deletes
     // it, then the guide.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let fragment: String = ["docs/UPGRADING-4.0.md", "upgrading.d/8783.md"]
-        .iter()
-        .filter_map(|rel| std::fs::read_to_string(root.join(rel)).ok())
-        .collect();
+    let fragment: String = [
+        "docs/UPGRADING-4.0.md",
+        "upgrading.d/8783.md",
+        "upgrading.d/8784.md",
+    ]
+    .iter()
+    .filter_map(|rel| std::fs::read_to_string(root.join(rel)).ok())
+    .collect();
     for key in RETIRED {
         assert!(
             fragment.contains(key),

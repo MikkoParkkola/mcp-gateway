@@ -57,7 +57,7 @@ impl EventsHub {
         });
     }
 
-    /// Revoke (`-32012`) every row of `backend` (every backend when `None`)
+    /// Revoke (`-32024`) every row of `backend` (every backend when `None`)
     /// whose observation can no longer be had: its backend's identity config
     /// is not the one it was observed under, the backend moved between shared
     /// and per-user, or its identity is gone. Such a row is never re-keyed
@@ -83,7 +83,7 @@ impl EventsHub {
         }
     }
 
-    /// Revoke (`-32012`) every per-user row of `backend` (every backend when
+    /// Revoke (`-32024`) every per-user row of `backend` (every backend when
     /// `None`) whose subscriber's credential no longer passes admission:
     /// its listener stops and its lease is wiped, rather
     /// than observing until its next delivery. A refusal the clock may have

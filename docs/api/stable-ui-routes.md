@@ -18,4 +18,21 @@ GET /ui/api/events/dead-letters — List failed event deliveries.
 POST /ui/api/events/dead-letters/{id}/replay — Queue one failed event delivery again.
 POST /ui/api/events/dead-letters/replay — Replay a subscription's failed deliveries with all=1 and subscription query parameters.
 POST /ui/api/backends/{name}/revive — Reset a backend's circuit breaker and restart its transport.
+POST /ui/api/backends — Add a backend; env values the gateway's rule stores go to its secret store.
+PATCH /ui/api/backends/{name} — Change a backend's settings.
+DELETE /ui/api/backends/{name} — Remove a backend.
+GET /ui/api/registry — List the built-in registry's servers.
+GET /ui/api/registry/search — Search the built-in registry with a q query parameter.
+GET /ui/api/discovery — List servers found in other clients' configs, with a revision.
+POST /ui/api/discovery/adopt — Add one discovered server using its find_id and the listing's revision.
+GET /ui/api/config — A sanitized snapshot of the running configuration.
+GET /ui/api/capabilities — List the gateway's capabilities.
+POST /ui/api/capabilities — Create a capability from a name and its YAML.
+GET /ui/api/capabilities/{name} — Read a capability's YAML and its ETag.
+PUT /ui/api/capabilities/{name} — Replace a capability's YAML, against its ETag in If-Match.
+DELETE /ui/api/capabilities/{name} — Remove a capability, against its ETag in If-Match.
+POST /ui/api/capabilities/{name}/validate — Check capability YAML without saving it.
+POST /ui/api/import/openapi/preview — List the tools an OpenAPI spec would import, with a digest.
+POST /ui/api/import/openapi — Import an OpenAPI spec's tools as capabilities.
+POST /ui/api/previews — Describe, then run, a one-time start of a server before it is added.
 ```

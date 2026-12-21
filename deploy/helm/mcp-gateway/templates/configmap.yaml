@@ -64,6 +64,7 @@ data:
     {{- $prov := dict "issuer" .issuer }}
     {{- if .audiences }}{{- $_ := set $prov "audiences" .audiences }}{{- end }}
     {{- if .allowedDomains }}{{- $_ := set $prov "allowed_domains" .allowedDomains }}{{- end }}
+    {{- if .emailTrusted }}{{- $_ := set $prov "email_trusted" true }}{{- end }}
     {{- if .jwksUri }}{{- $_ := set $prov "jwks_uri" .jwksUri }}{{- end }}
     {{- if .discoveryUrl }}{{- $_ := set $prov "discovery_url" .discoveryUrl }}{{- end }}
     {{- $providers = append $providers $prov }}
@@ -177,3 +178,9 @@ data:
     {{- end }}
     {{- end }}
     {{- toYaml $cfg | nindent 4 }}
+{{- /* The capability lock, beside the config it is read from; rendered only
+       when the operator supplies one. A quoted string, because a block scalar
+       takes its indentation from the first line and would change the ending. */}}
+{{- with .Values.capabilitiesLock }}
+  capabilities.lock: {{ . | toJson }}
+{{- end }}

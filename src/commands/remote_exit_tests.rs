@@ -760,3 +760,6 @@ mod secrets;
 
 #[path = "remote_answer_tests.rs"]
 mod answers;
+
+#[path = "remote_auth_status_tests.rs"]
+mod auth_status;

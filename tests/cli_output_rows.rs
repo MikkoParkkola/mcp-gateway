@@ -3,7 +3,8 @@
 //! Exit-table rows that need the built binary (test plan T13, and the lead's 2026-11-17 rule for free-text formats):
 //! each remote command's real entry point returns the shared table's code as the process exit with the same text
 //! the in-process rows check; and `cap discover --format json` (src/cli/subcommands.rs:101, a free-text `format`)
-//! is classed JSON-capable only because this row runs it and parses its stdout.
+//! is classed JSON-capable only because this row runs it and parses its stdout. H3 (MIK-9681.CLIUX.18): a mistyped
+//! command suggests only visible commands, read from the real binary's stderr.
 #![cfg(all(unix, feature = "webui"))]
 
 #[path = "common/gateway_bin.rs"]
@@ -253,5 +254,166 @@ fn remote_commands_refuse_with_the_table_through_the_binary() {
         "{} mismatch(es):\n{}",
         misses.len(),
         misses.join("\n")
+    );
+}
+
+// ── H3: a typo never names a hidden command (MIK-9681.CLIUX.18; design addendum H3) ─────────────────────────────
+
+/// The hidden top-level commands, written out (A8); H3a checks the tree agrees. `runtime` exists only with the
+/// opt-in `runtime-substrate` feature, so a default build's list leaves it out.
+#[cfg(feature = "runtime-substrate")]
+const HIDDEN: &[&str] = &["kubernetes", "ranking", "runtime", "trust"];
+#[cfg(not(feature = "runtime-substrate"))]
+const HIDDEN: &[&str] = &["kubernetes", "ranking", "trust"];
+
+/// clap's own suggestions for `argv`, before the binary rewrites the error: the premise that a hidden name is offered.
+fn clap_suggests(argv: &[&str]) -> Vec<String> {
+    use clap::error::{ContextKind, ContextValue};
+    let err = <mcp_gateway::cli::Cli as clap::CommandFactory>::command()
+        .try_get_matches_from(argv)
+        .expect_err("a typo is refused");
+    match err.get(ContextKind::SuggestedSubcommand) {
+        Some(ContextValue::Strings(list)) => list.clone(),
+        other => panic!("{argv:?}: clap suggests nothing: {other:?}"),
+    }
+}
+
+fn names_no_hidden_command(stderr: &str) {
+    for name in HIDDEN {
+        assert!(
+            !stderr.contains(&format!("'{name}'")),
+            "{name} is named: {stderr}"
+        );
+    }
+}
+
+/// H3a: `stast` is close to the visible `stats` and the hidden `trust`; only `stats` is suggested.
+#[test]
+fn a_typo_suggests_only_the_visible_command() {
+    let tree = <mcp_gateway::cli::Cli as clap::CommandFactory>::command();
+    for name in HIDDEN {
+        assert!(
+            tree.find_subcommand(name)
+                .is_some_and(clap::Command::is_hide_set),
+            "{name} is a hidden top-level command"
+        );
+    }
+    assert_eq!(clap_suggests(&["mcp-gateway", "stast"]), ["trust", "stats"]);
+    let (code, stdout, stderr) = run(&["stast"], None, b"");
+    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert!(
+        stderr.contains("unrecognized subcommand 'stast'"),
+        "{stderr}"
+    );
+    assert!(
+        stderr
+            .lines()
+            .any(|l| l == "  tip: a similar subcommand exists: 'stats'"),
+        "{stderr}"
+    );
+    names_no_hidden_command(&stderr);
+}
+
+/// H3b: `rankng` is close only to the hidden `ranking` (clap's own list is exactly that), so no suggestion tip is
+/// printed at all.
+#[test]
+fn a_typo_close_only_to_a_hidden_command_gets_no_tip() {
+    assert_eq!(clap_suggests(&["mcp-gateway", "rankng"]), ["ranking"]);
+    let (code, stdout, stderr) = run(&["rankng"], None, b"");
+    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert!(
+        stderr.contains("unrecognized subcommand 'rankng'"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("similar subcommand"), "{stderr}");
+    names_no_hidden_command(&stderr);
+}
+
+/// H3c: a typo at a nested level gets that level's visible suggestion (`listt` is close only to `list`).
+#[test]
+fn a_nested_typo_suggests_the_visible_command_there() {
+    let (code, stdout, stderr) = run(&["cap", "listt"], None, b"");
+    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert!(
+        stderr
+            .lines()
+            .any(|l| l == "  tip: a similar subcommand exists: 'list'"),
+        "{stderr}"
+    );
+}
+
+/// H3d: a parse error that is not an unknown subcommand passes through as clap wrote it.
+#[test]
+fn a_non_subcommand_parse_error_is_unchanged() {
+    let (code, stdout, stderr) = run(&["--bogus"], None, b"");
+    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        "error: unexpected argument '--bogus' found\n\nUsage: mcp-gateway [OPTIONS] [COMMAND]\n\n\
+         For more information, try '--help'.\n"
+    );
+}
+
+/// H3e: an unknown subcommand close to no command gets no tip at all.
+#[test]
+fn a_typo_close_to_nothing_gets_no_tip() {
+    let (code, stdout, stderr) = run(&["zzzzqqq"], None, b"");
+    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        "error: unrecognized subcommand 'zzzzqqq'\n\nUsage: mcp-gateway [OPTIONS] [COMMAND]\n\n\
+         For more information, try '--help'.\n"
+    );
+}
+
+/// C9a: a reader that is gone is not a failure. The pipe's read end is closed before the binary starts, so its first
+/// write fails with a broken pipe whatever the pipe's capacity: exit 0.
+#[test]
+fn completions_to_a_reader_that_closes_early_exit_0() {
+    let home = tempfile::tempdir().expect("home");
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    let out = gateway_bin::command(home.path(), gateway_bin::Inherit::Nothing)
+        .args(["tool", "completions", "bash"])
+        .stdin(Stdio::null())
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .output() // spawn-check: waits for exit: one-shot CLI, reaped by output
+        .expect("run");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// C9b: a standard output that cannot take the script (`/dev/full`) is a local failure: exit 1 and the shared
+/// message naming the write on stderr.
+#[cfg(target_os = "linux")]
+#[test]
+fn completions_to_a_full_stdout_fail_with_the_message() {
+    let home = tempfile::tempdir().expect("home");
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .expect("/dev/full");
+    let out = gateway_bin::command(home.path(), gateway_bin::Inherit::Nothing)
+        .args(["tool", "completions", "bash"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(full))
+        .stderr(Stdio::piped())
+        .output() // spawn-check: waits for exit: one-shot CLI, reaped by output
+        .expect("run");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("the completion script could not be written"),
+        "{stderr}"
     );
 }

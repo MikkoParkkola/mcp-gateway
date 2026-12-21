@@ -292,8 +292,7 @@ struct StdioStack {
 
 fn stdio_stack() -> StdioStack {
     let registry = Arc::new(crate::backend::BackendRegistry::new());
-    let mut failsafe = crate::config::FailsafeConfig::default();
-    failsafe.rate_limit.enabled = false;
+    let failsafe = crate::config::FailsafeConfig::default();
     let backend = Arc::new(crate::backend::Backend::new(
         "bench",
         crate::config::BackendConfig::default(),

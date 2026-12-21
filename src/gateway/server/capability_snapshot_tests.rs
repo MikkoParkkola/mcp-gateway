@@ -248,3 +248,100 @@ async fn s4_stdio_startup_unreadable_file_is_partial() {
         "stdio startup: an unreadable file in a readable directory makes the part Partial"
     );
 }
+
+/// DUPNAME.4 and R5 at startup: three directories, one file each,
+/// all named `dup_cap`. Startup serves the last registered one, and warns
+/// once, naming it and the two it shadows.
+mod duplicate_names_at_startup {
+    use super::*;
+    use crate::gateway::session_id::log_capture::{Captured, capture_debug};
+
+    const SHADOW_WARNING: &str = "capability name is defined in more than one file";
+    const TAGS: [&str; 3] = ["alpha", "bravo", "charlie"];
+
+    /// One directory per tag under `root`, each holding `dup.yaml`.
+    fn dup_dirs(root: &Path) -> Vec<PathBuf> {
+        TAGS.iter()
+            .map(|tag| {
+                let dir = root.join(tag);
+                std::fs::create_dir(&dir).expect("the directory");
+                std::fs::write(
+                    dir.join("dup.yaml"),
+                    format!(
+                        "name: dup_cap\ndescription: from {tag}\nproviders:\n  primary:\n    \
+                         service: rest\n    config:\n      base_url: https://example.com\n      \
+                         path: /{tag}\n"
+                    ),
+                )
+                .expect("the capability file writes");
+                dir
+            })
+            .collect()
+    }
+
+    /// Served by the last directory; one warning naming all three files.
+    fn assert_startup(backend: &Arc<CapabilityBackend>, dirs: &[PathBuf], text: &str) {
+        let served = backend.get("dup_cap").expect("the name resolves");
+        assert_eq!(
+            served.description, "from charlie",
+            "the last directory wins"
+        );
+        assert_eq!(backend.list(), ["dup_cap"], "one name listed");
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|l| l.contains(SHADOW_WARNING))
+            .collect();
+        assert_eq!(lines.len(), 1, "one warning per name:\n{text}");
+        let file = |dir: &PathBuf| display(&dir.join("dup.yaml"));
+        assert!(
+            lines[0].contains(&format!("served={}", file(&dirs[2]))),
+            "{}",
+            lines[0]
+        );
+        assert!(lines[0].contains(&file(&dirs[0])), "{}", lines[0]);
+        assert!(lines[0].contains(&file(&dirs[1])), "{}", lines[0]);
+    }
+
+    /// The scan logs after its operation lock drops, which can be after it
+    /// reports complete: wait for its last directory line, at most 30s.
+    async fn scan_logged(captured: &Captured, dirs: usize) -> String {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let text = captured.text();
+            let logged = text
+                .lines()
+                .filter(|l| l.contains("Loaded capabilities") && l.contains("directory="))
+                .count();
+            if logged == dirs {
+                return text;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "hung past 30s:\n{text}"
+            );
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_http_scan_serves_the_last_file_and_warns_once() {
+        let root = tempfile::tempdir().expect("a temp dir");
+        let dirs = dup_dirs(root.path());
+        let (captured, guard) = capture_debug();
+        let scan = Box::pin(http_scan(&dirs)).await;
+        let text = scan_logged(&captured, dirs.len()).await;
+        drop(guard);
+        assert_startup(&scan.backend, &dirs, &text);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn stdio_startup_serves_the_last_file_and_warns_once() {
+        let root = tempfile::tempdir().expect("a temp dir");
+        let dirs = dup_dirs(root.path());
+        let configured: Vec<String> = dirs.iter().map(|dir| display(dir)).collect();
+        let (captured, guard) = capture_debug();
+        let (backend, _key) = Box::pin(stdio_catalogue(&configured)).await;
+        drop(guard);
+        assert_startup(&backend, &dirs, &captured.text());
+    }
+}

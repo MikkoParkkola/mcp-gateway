@@ -3,12 +3,12 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Tests for c6_resolve.py (MIK-8245): each case is a throwaway git repository holding a
 ranking, a replacements file, patches and Rust sources, and the resolver must reach the stated
-verdict. The resolver reads the committed tree, so every fixture is committed first."""
+verdict. The resolver reads the committed tree, so every fixture is committed first. The fixture tree,
+its constants and the declared-assertion cases live in c6_resolve_assertion_rows.py, collected here."""
 
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import subprocess
 import sys
@@ -16,81 +16,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location("c6_resolve", HERE / "c6_resolve.py")
-c6 = importlib.util.module_from_spec(spec)
-sys.modules["c6_resolve"] = c6
-spec.loader.exec_module(c6)
-
-RANK_HEAD = "rank\tstatus\tnamed_path\tfile\tqualified\toccurrence\treason\n"
-REPL_HEAD = "named_path\tslot_rank\trule\tunderstudy_rank\tfile\tqualified\toccurrence\tevidence\n"
-GAP_TABLE = "docs/release/c6-gap/v4.0.0-c6-gap-table.tsv"
-GAP_HEAD = "rank\tpath\tfile\tfunction\tmutant\tdeclared_killer_args\n"
-# The killer the gap row names, at the module path its filter spells.
-KILLER = "#[test]\nfn guard_admits_only_its_host() {}\n"
-GUARD = """impl Guard {
-    fn admits(&self, host: &str) -> bool {
-        let allowed = host == self.host;
-        allowed
-    }
-}
-"""
-# Fail-open: the check is replaced by `true`.
-PATCH = """diff --git a/src/guard.rs b/src/guard.rs
---- a/src/guard.rs
-+++ b/src/guard.rs
-@@ -1,5 +1,5 @@
- impl Guard {
-     fn admits(&self, host: &str) -> bool {
--        let allowed = host == self.host;
-+        let allowed = true;
-         allowed
-     }
-"""
-
-
-class Repo:
-    """A committed fixture tree with one HTTP SAMPLE obligation, `Guard::admits` in src/guard.rs."""
-
-    def __init__(self) -> None:
-        self.dir = tempfile.TemporaryDirectory()
-        self.root = Path(self.dir.name)
-        self.git("init", "-q", "-b", "main")
-        self.git("config", "user.email", "t@example.invalid")
-        self.git("config", "user.name", "t")
-        self.files: dict[str, str] = {
-            c6.RANKING: RANK_HEAD + "1\tSAMPLE\tHTTP dispatch\tsrc/guard.rs\tGuard::admits\t1\tAdmits only its host.\n",
-            c6.REPLACEMENTS: REPL_HEAD,
-            f"{c6.PATCHES}/http/1_admits.patch": PATCH,
-            "src/guard.rs": GUARD,
-            GAP_TABLE: GAP_HEAD + "1\tHTTP dispatch\tsrc/guard.rs\tGuard::admits\t1_admits.patch\t--lib checks::guard_admits_only_its_host\n",
-            "src/lib.rs": "mod checks;\n",
-            "src/checks.rs": KILLER,
-        }
-
-    def git(self, *args: str) -> str:
-        return subprocess.run(["git", "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout
-
-    def commit(self) -> None:
-        for path, text in self.files.items():
-            target = self.root / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text)
-        for stale in self.git("ls-files").split():
-            if stale not in self.files:
-                self.git("rm", "-q", stale)
-        self.git("add", "-A")
-        self.git("commit", "-qm", "fixture", "--allow-empty")
-
-    def run(self) -> tuple[int, str]:
-        self.commit()
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = c6.main(["--root", str(self.root), "--tree", "HEAD"])
-        return code, out.getvalue()
-
-    def close(self) -> None:
-        self.dir.cleanup()
+from c6_resolve_assertion_rows import (  # noqa: F401 (DeclaredAssertions is imported so unittest collects it here)
+    GAP_TABLE, GUARD, HERE, KILLER, PATCH, RANK_HEAD, REPL_HEAD, SITE, DeclaredAssertions, Repo, c6,
+)
 
 
 class Resolution(unittest.TestCase):
@@ -463,6 +391,7 @@ class KillerFilters(unittest.TestCase):
         self.repo.files["src/lib.rs"] = '#[cfg(test)]\n#[path = "guard_checks.rs"]\nmod checks;\n'
         self.repo.files.pop("src/checks.rs")
         self.repo.files["src/guard_checks.rs"] = KILLER
+        self.repo.declare(f"src/guard_checks.rs:3 {SITE}")
         code, out = self.repo.run()
         self.assertEqual(code, 0, out)
 
@@ -470,6 +399,7 @@ class KillerFilters(unittest.TestCase):
         self.filter("--lib checks::inner::deep::guard_admits_only_its_host")
         self.repo.files["src/checks.rs"] = "mod inner {\n    mod deep;\n}\n"
         self.repo.files["src/checks/inner/deep.rs"] = KILLER
+        self.repo.declare(f"src/checks/inner/deep.rs:3 {SITE}")
         code, out = self.repo.run()
         self.assertEqual(code, 0, out)
 
@@ -483,6 +413,7 @@ class KillerFilters(unittest.TestCase):
         self.filter("--test acs issuer::guard_admits_only_its_host")
         self.repo.files["tests/acs.rs"] = "mod issuer;\n"
         self.repo.files["tests/issuer.rs"] = KILLER
+        self.repo.declare(f"tests/issuer.rs:3 {SITE}")
         code, out = self.repo.run()
         self.assertEqual(code, 0, out)
 
@@ -491,6 +422,7 @@ class KillerFilters(unittest.TestCase):
         self.repo.files["Cargo.toml"] = ('[package]\nname = "x"\n\n[[test]]\nname = "acs"\n'
                                          'path = "tests/suites/acs_main.rs"\n\n[features]\n')
         self.repo.files["tests/suites/acs_main.rs"] = KILLER
+        self.repo.declare(f"tests/suites/acs_main.rs:3 {SITE}")
         self.repo.files["tests/acs.rs"] = "// not the target: cargo reads the declared path\n"
         code, out = self.repo.run()
         self.assertEqual(code, 0, out)
@@ -584,6 +516,48 @@ class TheReleaseLine(unittest.TestCase):
         self.assertIn("STARTUP_09", ids)
         self.assertNotIn("STARTUP_01", ids)  # replaced under G11
 
+
+
+class FnLineTests(unittest.TestCase):
+    """fn_names reads the `fn <name>` a crate file spells, for the resolver's index (code scanning
+    alert 896). The source comes from a pull request, so the read must finish in time linear in
+    the file on any text, take no name from inside a comment, and lose no real name after one."""
+
+    def test_a_name_inside_a_comment_is_not_a_fn_name(self):
+        self.assertEqual(c6.fn_names("fn // only"), [])
+
+    def test_names_after_whitespace_and_line_comments_still_read(self):
+        for text, name in [("fn main()", "main"), ("fn // note\n    name()", "name"),
+                           ("fn\n// a\n// b\nx()", "x"), ("pub fn  y", "y"),
+                           # A comment that spells `fn` must not use up the real one after it.
+                           ("#[test]\n// fn // note\nfn real_test() {}", "real_test"),
+                           # A comment glued to `fn`, ended by CRLF.
+                           ("fn//c\r\nz()", "z")]:
+            self.assertEqual(c6.fn_names(text), [name], text)
+
+    def finishes(self, expr, seconds):
+        # In a child process, since a stuck regex holds the GIL.
+        probe = f"import c6_resolve; c6_resolve.fn_names({expr})"
+        done = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {str(HERE)!r}); {probe}"],
+                              timeout=seconds, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def within(self, expr, seconds):
+        # A timeout is the row's failure, so a slow read fails at this assertion, not as an error.
+        try:
+            self.finishes(expr, seconds)
+        except subprocess.TimeoutExpired:
+            self.fail(f"fn_names({expr}) did not finish in {seconds} s")
+
+    def test_a_run_of_slashes_after_fn_finishes(self):
+        # Alert 896 itself: the pattern before its fix needed about 5 s for 20 `//`, doubling every two more.
+        self.within("'fn ' + '//' * 40 + '!'", 30)
+
+    def test_many_fn_words_inside_one_comment_finish(self):
+        # A raw read that retries at every `fn` of one comment is quadratic: 0.46 s for 4000 repeats, so
+        # about 46 s for these 40000. Reading the blanked text takes milliseconds. The 10 s bound leaves that
+        # wide margin on purpose, so a loaded runner cannot flake it: do not tighten it.
+        self.within("'// ' + 'fn //' * 40000 + '!'", 10)
 
 
 if __name__ == "__main__":

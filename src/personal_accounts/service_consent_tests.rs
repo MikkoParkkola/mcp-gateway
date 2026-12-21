@@ -92,8 +92,11 @@ fn stale_consent_expectation_cannot_overwrite_newer_grant_or_revoke() {
             .lookup(&alice())
             .expect("capture connected second"),
     );
-    refuse_scaffold(service.invalidate(&alice()), "newer revoke after connected")
-        .expect("invalidate publishes a newer revoke");
+    refuse_scaffold(
+        service.invalidate(&alice(), crate::personal_accounts::ProviderFamily::Other),
+        "newer revoke after connected",
+    )
+    .expect("invalidate publishes a newer revoke");
     assert_eq!(
         domain_err(
             service.commit_grant_if(&alice(), &connected_second, &third),
@@ -397,7 +400,10 @@ fn the_guarded_store_entrypoint_fences_a_stale_expectation_without_writing() {
     let events = recording.since(mark);
     drop(recording);
 
-    assert_eq!(outcome, GuardedCommit::Fenced);
+    assert_eq!(
+        outcome,
+        GuardedCommit::Fenced(crate::personal_accounts::consent::FenceCause::Changed)
+    );
     assert!(
         one_authority_session(&events),
         "the expectation is compared under the same single acquisition a commit \

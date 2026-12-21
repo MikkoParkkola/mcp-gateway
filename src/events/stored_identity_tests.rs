@@ -50,6 +50,7 @@ fn a_stored_identity_that_checks_observes_as_its_subject() {
     let row = stored_row(&identity("https://idp", "p"));
     let observed = row.observed_as().expect("names someone");
     let expected = crate::key_server::oidc::VerifiedIdentity::checked(
+        crate::key_server::oidc::Provenance::for_test(),
         "https://idp".into(),
         "p".into(),
         "q@h".into(),
@@ -113,6 +114,7 @@ fn a_stored_identity_written_by_an_older_gateway_loads() {
 #[test]
 fn a_verified_identity_is_stored_in_the_on_disk_shape() {
     let verified = crate::key_server::oidc::VerifiedIdentity::checked(
+        crate::key_server::oidc::Provenance::for_test(),
         "https://idp".into(),
         "p".into(),
         "p@h".into(),

@@ -27,6 +27,9 @@ const NAME: &str = "probe.thing";
 struct Probe {
     first: AtomicUsize,
     last: AtomicUsize,
+    /// Calls to the source's own `authorize`: upstream work a refusal ahead
+    /// of it never reaches.
+    authorized: AtomicUsize,
     refuse_start: std::sync::atomic::AtomicBool,
     deny: std::sync::atomic::AtomicBool,
     /// Another kind than the default `RestWatch`.
@@ -58,6 +61,7 @@ impl EventSource for Probe {
         true
     }
     async fn authorize(&self, _p: &str, _n: &str, _a: &Value) -> Result<(), RpcError> {
+        self.authorized.fetch_add(1, Ordering::SeqCst);
         if self.deny.load(Ordering::SeqCst) {
             Err(RpcError::forbidden())
         } else {
@@ -84,6 +88,7 @@ impl EventSource for Probe {
 
 fn caller(principal: &str) -> Caller {
     Caller {
+        previous_secret: false,
         principal: Some(principal.to_owned()),
         credential: Credential {
             kind: crate::security::audit::CredentialKind::None,
@@ -656,6 +661,9 @@ async fn a_clock_before_the_epoch_keeps_an_undone_start() {
 #[path = "hold_tests.rs"]
 mod hold;
 
+#[path = "email_trust_subscribe_tests.rs"]
+mod email_trust_subscribe;
+
 #[cfg(test)]
 #[path = "subscribe_order_tests.rs"]
 mod subscribe_order;
@@ -665,3 +673,9 @@ mod reconcile_table;
 
 #[path = "lifecycle_revoke_notice_tests.rs"]
 mod revoke_notice;
+
+#[path = "lifecycle_unsub_durable_tests.rs"]
+mod unsub_durable;
+
+#[path = "sep3415_codes_tests.rs"]
+mod sep3415_codes;

@@ -13,7 +13,7 @@
 //! - AC.5:  MIK-NEW.RUNTIME-D.5 — Override hook
 //! - AC.6:  MIK-NEW.RUNTIME-D.6 — Documentation files exist
 //! - AC.7:  B1-IDENT — Attestation requirements in descriptor
-//! - AC.8:  B2-MEM — Hebb bridge config in descriptor
+//! - AC.8:  B2-MEM — Memory bridge config in descriptor
 //! - AC.9:  B3-DURABLE — Checkpoint policy in descriptor
 //! - AC.10: B4-PLATFORM — OCI standardization (lingua franca)
 //! - AC.11: AC.deploy — Module is compilable and activatable
@@ -37,7 +37,7 @@ use std::collections::HashMap;
 
 use mcp_gateway::runtime::{
     AttestationConfig, CheckpointPolicy, CompiledBundle, Compiler, DivergenceRegistry,
-    HebbBridgeConfig, MountSpec, MountType, NetworkEgressPolicy, OciBundle, ResourceSpec,
+    MemoryBridgeConfig, MountSpec, MountType, NetworkEgressPolicy, OciBundle, ResourceSpec,
     SandboxDescriptor, Substrate,
 };
 
@@ -252,8 +252,8 @@ fn ac_3_mik_new_runtime_d_3_test_matrix_same_10_task_ag() {
                 signer: format!("task-{i}@symphony.dev"),
                 rekor_url: None,
             }),
-            hebb_bridge: Some(HebbBridgeConfig {
-                endpoint: "http://hebb:8080".into(),
+            hebb_bridge: Some(MemoryBridgeConfig {
+                endpoint: "http://memory:8080".into(),
                 namespace: format!("task-{i}-mem"),
                 max_entries: 10_000,
             }),
@@ -537,35 +537,35 @@ fn ac_7_b1_ident_descriptor_carries_attestation_require() {
     assert!(spec_no_att.attestation.is_none());
 }
 
-// ── AC.8: B2-MEM Hebb Bridge ─────────────────────────────────────────────
+// ── AC.8: B2-MEM Memory Bridge ───────────────────────────────────────────
 
-/// B2-MEM: descriptor carries hebb-bridge config; substrate enforces
+/// B2-MEM: descriptor carries memory-bridge config; substrate enforces
 #[test]
-fn ac_8_b2_mem_descriptor_carries_hebb_bridge_config_s() {
+fn ac_8_b2_mem_descriptor_carries_memory_bridge_config_s() {
     let d = SandboxDescriptor {
-        hebb_bridge: Some(HebbBridgeConfig {
-            endpoint: "https://hebb.symphony.dev/api".into(),
+        hebb_bridge: Some(MemoryBridgeConfig {
+            endpoint: "https://memory.symphony.dev/api".into(),
             namespace: "sandbox-memory-ns".into(),
             max_entries: 20_000,
         }),
         ..minimal_descriptor()
     };
 
-    // Descriptor carries hebb-bridge config (B2-MEM)
+    // Descriptor carries memory-bridge config (B2-MEM)
     let hb = d.hebb_bridge.as_ref().unwrap();
-    assert_eq!(hb.endpoint, "https://hebb.symphony.dev/api");
+    assert_eq!(hb.endpoint, "https://memory.symphony.dev/api");
     assert_eq!(hb.namespace, "sandbox-memory-ns");
     assert_eq!(hb.max_entries, 20_000);
 
-    // Substrate enforces: hebb bridge flows through to compiled output
+    // Substrate enforces: memory bridge flows through to compiled output
     let compiler = Compiler::new();
     let spec = compiler.compile_apple_vm(&d);
     let compiled_hb = spec.hebb_bridge.as_ref().unwrap();
-    assert_eq!(compiled_hb.endpoint, "https://hebb.symphony.dev/api");
+    assert_eq!(compiled_hb.endpoint, "https://memory.symphony.dev/api");
     assert_eq!(compiled_hb.namespace, "sandbox-memory-ns");
     assert_eq!(compiled_hb.max_entries, 20_000);
 
-    // Without hebb bridge, compiled output has None
+    // Without a memory bridge, compiled output has None
     let no_hb = minimal_descriptor();
     let spec_no_hb = compiler.compile_apple_vm(&no_hb);
     assert!(spec_no_hb.hebb_bridge.is_none());

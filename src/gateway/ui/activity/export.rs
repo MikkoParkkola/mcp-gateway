@@ -84,6 +84,9 @@ pub(super) struct Collected {
     /// Each log's anchor state (invocation, governance), reported even when
     /// no row fails, so a broken anchor is never a clean-looking export.
     pub(super) signing_anchor: [&'static str; 2],
+    /// When the export's read began (RFC 3339), or null on a clock before
+    /// 1970: an unfinished save's age is judged against it.
+    pub(super) as_of: Option<String>,
 }
 
 /// Read matching rows newest first until a cap. `size` is a row's encoded
@@ -97,6 +100,9 @@ pub(super) fn collect(
     caps: Caps,
     size: impl Fn(&Value) -> usize,
 ) -> std::io::Result<Collected> {
+    // Read before the first pass opens the head: the export's `as_of` is a
+    // floor, and every pass judges against it.
+    let as_of = super::read_state::read_start();
     let joiner = std::cell::RefCell::new(Joiner::new(check));
     let answers = std::cell::RefCell::new(Vec::<Joined>::new());
     let mut keep = |line: &Line, seen: Seen| {
@@ -123,6 +129,7 @@ pub(super) fn collect(
         answer_integrity_unattributed: Value::Null,
         delivery_beyond_window: 0,
         signing_anchor: [Which::Invocation, Which::Governance].map(|w| check.report(w)),
+        as_of: as_of.map(|t| t.to_rfc3339()),
     };
     // The report is taken when the export ends, after every row was judged,
     // so a legacy fault a row met is in it.
@@ -159,10 +166,11 @@ pub(super) fn collect(
             let Some(kind) = kind_of(line) else { continue };
             // A matched record that cannot be projected (no counter or hash)
             // is counted, never dropped silently.
-            let Some(r) = export_row(line, kind, check, answer) else {
+            let Some(mut r) = export_row(line, kind, check, answer) else {
                 c.unreadable += 1;
                 continue;
             };
+            super::read_state::stamp(&mut r, line, as_of);
             if c.rows.len() == caps.rows {
                 return done(c, Truncated::Rows);
             }
@@ -262,6 +270,7 @@ pub(super) fn ndjson(
     );
     manifest.insert("delivery_window_bytes".into(), DELIVERY_WINDOW.into());
     manifest.insert("answer_integrity_scope".into(), SCOPE_LABEL.into());
+    manifest.insert("as_of".into(), collected.as_of.clone().into());
     manifest.insert("truncated".into(), collected.truncated.as_str().into());
     manifest.insert("sha256".into(), hex::encode(Sha256::digest(&bytes)).into());
     manifest.insert("kid".into(), signer.kid().into());
@@ -278,7 +287,7 @@ pub(super) fn ndjson(
 }
 
 /// The CSV columns, in order.
-const COLUMNS: [&str; 37] = [
+const COLUMNS: [&str; 39] = [
     "id",
     "kind",
     "counter",
@@ -301,6 +310,9 @@ const COLUMNS: [&str; 37] = [
     "surface",
     "method",
     "http_status",
+    // A settings save: how it ended, and the intent id that pairs its records.
+    "save_outcome",
+    "intent_id",
     "signature",
     "integrity",
     // A legacy record nothing anchors.

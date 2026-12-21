@@ -143,8 +143,7 @@ const REFUSED = [
   [409, 'pending', 'a config write is still unsettled'],
   [409, 'no_keychain', 'no keychain on this platform'],
   [409, 'busy', 'a lock this delete needs is held'],
-  // macOS and Windows until the late-delete fix lifts it; the screen needs no change then.
-  [409, 'keychain_delete_unavailable', 'keychain entries cannot be deleted from Settings on this platform yet: the system keychain can finish a timed-out delete later, after a config may name the entry again'],
+  [409, 'not_attempted', 'the vault lock could not be taken'],
 ];
 
 for (const [status, code, sentence] of REFUSED) {

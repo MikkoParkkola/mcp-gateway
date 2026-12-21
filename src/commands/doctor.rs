@@ -206,7 +206,7 @@ pub async fn run_doctor_command(
     // so a config that fails validation still says where its token lives.
     if let Some(written) = resolve_config_path(config_path)
         .and_then(|path| mcp_gateway::config::Config::guarded_text(&path).ok())
-        .and_then(|text| crate::yaml::from_str::<crate::yaml::Value>(&text).ok())
+        .and_then(|text| crate::yaml::from_str::<crate::yaml::Value>(text.expose_str()).ok())
     {
         let shown = mcp_gateway::config::secret_slot(
             written["auth"]["bearer_token"].as_str().unwrap_or(""),
@@ -218,13 +218,17 @@ pub async fn run_doctor_command(
         };
         results.push(CheckResult::pass("admin-token", detail).with_category("secrets"));
     }
+    // Ahead of the load verdict, so a host whose file does not load (or has
+    // none) still learns which hidden variables it has, by name only.
+    let env_names = hidden_keys::gateway_variable_names();
+    let path = resolve_config_path(config_path);
+    results.extend(hidden_keys::check_hidden(path.as_deref(), &env_names));
     // The report is the answer; a config that does not load is one of its failed checks.
     let Some(config) = config else {
         print_results(&results, format);
         return super::verdict(1);
     };
-    if let Some(path) = resolve_config_path(config_path) {
-        results.extend(hidden_keys::check_hidden_keys(&path));
+    if let Some(path) = path {
         results.push(secret_store::check_secret_store(
             &path,
             config.secrets.store,

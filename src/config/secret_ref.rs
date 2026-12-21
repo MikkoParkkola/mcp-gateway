@@ -128,12 +128,12 @@ pub(crate) fn read_keychain_ref(field: &str, name: &str, overlay: &EnvOverlay) -
             )));
         }
     };
-    if bytes.as_bytes().is_empty() {
+    if bytes.expose_bytes().is_empty() {
         return Err(refused("which is empty; empty secrets are refused."));
     }
     // Exact bytes: unlike `file:`, no trailing newline is stripped (ADR-028
     // rule 5); the store holds what the operator saved.
-    std::str::from_utf8(bytes.as_bytes())
+    std::str::from_utf8(bytes.expose_bytes())
         .map(str::to_owned)
         .map_err(|_| refused("which is not UTF-8."))
 }
@@ -164,11 +164,13 @@ pub(crate) fn read_file_ref(field: &str, path: &Path) -> Result<String> {
                 Error::ConfigValidation(format!("{field} references file:{shown}: {why}"))
             })?;
     // Exactly one: `kubectl create secret --from-file` and `echo` add one, and
-    // anything beyond it is part of the secret.
+    // anything beyond it is part of the secret. The value handed out for use
+    // is the one plain copy; the read's own buffer is wiped.
+    let text = text.expose_str();
     let value = text
         .strip_suffix("\r\n")
         .or_else(|| text.strip_suffix('\n'))
-        .unwrap_or(&text);
+        .unwrap_or(text);
     if value.is_empty() {
         return Err(Error::ConfigValidation(format!(
             "{field} references file:{shown}, which is empty; empty secrets are refused."

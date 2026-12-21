@@ -314,6 +314,21 @@ impl TransparencyLogger {
         *self.bound.limit.lock().expect("limit lock") = super::rotation::StallGate::DEADLINE * 2;
     }
 
+    /// Bound every append at `limit` on a log that is not stalled: a fixture
+    /// on a loaded runner lifts the production bound so a slow rotation is
+    /// not reported as a stall. Its only caller is the key lookup fixture;
+    /// a build of only some test parts allows it unused (`tp_partial`).
+    #[cfg(feature = "webui")]
+    pub(crate) fn set_append_limit_for_test(&self, limit: Duration) {
+        *self.bound.limit.lock().expect("limit lock") = limit;
+    }
+
+    /// The bound every append currently waits under.
+    #[cfg(feature = "webui")]
+    pub(crate) fn append_limit_for_test(&self) -> Duration {
+        *self.bound.limit.lock().expect("limit lock")
+    }
+
     /// Answers given because of a stall so far (MIK-8171).
     pub(crate) fn stall_answers_for_test(&self) -> usize {
         self.bound.stall_answers.load(Ordering::SeqCst)

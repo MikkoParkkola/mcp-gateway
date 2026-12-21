@@ -17,9 +17,9 @@ impl EventsHub {
     /// its rows by (D4).
     ///
     /// # Errors
-    /// `-32012` for no principal, a handle that is not the caller's live row
+    /// `-32024` for no principal, a handle that is not the caller's live row
     /// on this backend, or a backend that is not passthrough; `-32602` for a
-    /// missing handle or token; `-32014` for a token the lease refuses.
+    /// missing handle or token; `-32026` for a token the lease refuses.
     pub(crate) async fn lease(
         &self,
         principal: Option<&str>,

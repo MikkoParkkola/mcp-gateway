@@ -666,6 +666,7 @@ static ALLOW_ALL: crate::gateway::authz::AllowAll = crate::gateway::authz::Allow
 
 fn caller(verified_identity: Option<&VerifiedIdentity>) -> MetaMcpCallerContext<'_> {
     MetaMcpCallerContext {
+        previous_secret: false,
         era: crate::protocol::meta::Era::Legacy,
         channel: &crate::gateway::input_bridge::NoClientChannel,
         task: None,

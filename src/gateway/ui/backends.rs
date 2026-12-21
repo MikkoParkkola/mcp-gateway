@@ -515,7 +515,7 @@ mod audit_tests;
 #[cfg(tp3)]
 #[cfg(test)]
 #[path = "backends_secret_slot_tests.rs"]
-mod secret_slot_tests;
+pub(super) mod secret_slot_tests;
 
 #[cfg(tp3)]
 #[cfg(test)]

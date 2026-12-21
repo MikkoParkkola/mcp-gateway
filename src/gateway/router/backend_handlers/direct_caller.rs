@@ -295,6 +295,7 @@ pub(super) async fn read_envelope(
         caller.client.as_ref(),
         caller.grant_subject.as_ref(),
         state.live_config.generation().auth().record_key(),
+        Some(&caller.generation),
     );
     reads.capture(state, &json_request, || caller.spend_key.clone());
 

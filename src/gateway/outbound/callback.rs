@@ -34,6 +34,25 @@ pub(crate) fn callback_frame(
     )
 }
 
+/// The verdict [`callback_frame`] would reach, reserving and recording
+/// nothing: a look-ahead's. Evidence when the delivery would be withheld.
+pub(crate) fn peek_callback(
+    guard: Option<&Guard>,
+    key: Option<&str>,
+    body: &Value,
+    attribution: Option<&ReadAttribution>,
+) -> Option<crate::security::tenant_reads::RejectionEvidence> {
+    #[cfg(feature = "firewall")]
+    {
+        guard.and_then(|g| super::judge::peek(g, key, body, attribution))
+    }
+    #[cfg(not(feature = "firewall"))]
+    {
+        let _ = (guard, key, body, attribution);
+        None
+    }
+}
+
 /// What the callback sender reports back to [`send_callback`].
 #[derive(Debug)]
 pub(crate) enum CallbackSend<T> {

@@ -158,7 +158,7 @@ fn browse_and_add(ws: &Workspace) {
     for name in starters.as_array().expect("a JSON array") {
         let name = name["name"].as_str().expect("a backend name");
         assert_eq!(
-            ws.run_ok(&["remove", name]).trim(),
+            ws.run_ok(&["remove", "--yes", name]).trim(),
             format!("Removed '{name}'.")
         );
     }

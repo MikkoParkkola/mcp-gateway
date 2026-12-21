@@ -5,6 +5,55 @@
 
 use super::{Case, Expect, Pin, config_at, config_case, missing_input, strings, text, write};
 
+/// With the web UI, `logout` in a throwaway home has no stored login and exits 0.
+#[cfg(feature = "webui")]
+fn logout_row() -> Expect {
+    Expect::CannotFail(
+        |_| strings(&["logout"]),
+        "it reads no input; in a throwaway home there is no stored login, so it says so and exits 0",
+    )
+}
+
+/// Without it, `logout` is refused in the two-line shape.
+#[cfg(not(feature = "webui"))]
+fn logout_row() -> Expect {
+    use super::fail_case;
+    Expect::TwoLines(|_| {
+        fail_case(
+            strings(&["logout"]),
+            Pin::Starts("error: 'mcp-gateway logout' is not in this build"),
+            Pin::Starts("Install a build with the webui feature"),
+        )
+    })
+}
+
+/// With the web UI, `login` with nothing on standard input has no key: exit 2,
+/// nothing sent (the url is a closed port), in the two-line shape.
+#[cfg(feature = "webui")]
+fn login_row() -> Expect {
+    Expect::TwoLines(|_| Case {
+        args: strings(&["login", "--with-token", "--url", "http://127.0.0.1:9"]),
+        exit: 2,
+        stdout: String::new(),
+        first: Pin::Starts("error: "),
+        second: Pin::NonEmpty,
+        env: Vec::new(),
+    })
+}
+
+/// Without it, `login` is refused in the two-line shape.
+#[cfg(not(feature = "webui"))]
+fn login_row() -> Expect {
+    use super::fail_case;
+    Expect::TwoLines(|_| {
+        fail_case(
+            strings(&["login", "--with-token", "--url", "http://127.0.0.1:9"]),
+            Pin::Starts("error: 'mcp-gateway login' is not in this build"),
+            Pin::Starts("Install a build with the webui feature"),
+        )
+    })
+}
+
 /// One entry per leaf.
 #[allow(clippy::too_many_lines, reason = "one entry per leaf")]
 pub(super) fn rows() -> Vec<(&'static str, Expect)> {
@@ -131,6 +180,8 @@ pub(super) fn rows() -> Vec<(&'static str, Expect)> {
                 "without --from-github it prints the install hint; with it the first step is a network fetch",
             ),
         ),
+        ("login", login_row()),
+        ("logout", logout_row()),
         (
             "cap search",
             Expect::CannotFail(

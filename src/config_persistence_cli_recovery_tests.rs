@@ -5,7 +5,7 @@
 //! unrecorded. A gateway's audited writer leaves such a journal when its write
 //! fails and the rollback fails too, while the gateway keeps running.
 
-use super::{CommentLoss, edit_config, journal, lock};
+use super::{CommentLoss, journal, lock, plan_config};
 
 const ORIGINAL: &str = "server:\n  port: 39401\n";
 const NEW: &str = "server:\n  port: 39402\n";
@@ -22,8 +22,10 @@ fn a_cli_write_refuses_a_pending_journal_and_changes_nothing() {
     assert!(journal::exists(&config), "premise: a journal is pending");
     let journal_before = std::fs::read(journal::journal_path(&config)).expect("journal bytes");
 
-    let refused = edit_config(&config, CommentLoss::Refuse, |_| Ok(()))
-        .expect_err("a CLI write does not recover a pending journal");
+    let refused = plan_config(&config, CommentLoss::Refuse, |_| {
+        Ok(crate::cli_support::SecretPlan::none())
+    })
+    .expect_err("a CLI write does not recover a pending journal");
 
     assert!(
         refused.contains("start or reload the gateway"),
@@ -44,11 +46,8 @@ fn a_cli_write_refuses_a_pending_journal_and_changes_nothing() {
         NEW,
         "the config is unchanged"
     );
-    // The refusal released the lock: a writer can take it again at once.
-    let again = lock::lock_config_blocking_deferred(
-        &config,
-        std::time::Instant::now() + std::time::Duration::from_millis(200),
-        |_| {},
-    );
+    // The refusal released the lock: a writer can take it again at once. The refusal returned in
+    // this thread with its lock already dropped (`cli_lock`), so one attempt, now, is the check.
+    let again = lock::lock_config_blocking_deferred(&config, std::time::Instant::now(), |_| {});
     assert!(again.is_ok(), "the refusal left the lock held");
 }

@@ -1,0 +1,3 @@
+# PR 5634: the stdio signing refusals' recorder, split out of stdio_dispatch.rs and server/mod.rs.
+src/gateway/server/stdio_signing.rs	early_refusal	1	Records an early stdio signing refusal the intake already decided, under the line's pinned generation, and returns its frame; decides nothing
+src/gateway/server/stdio_signing.rs	checked_refusal	1	Records a stdio signing refusal the signing check already decided, under the line's pinned generation, and returns its frame; decides nothing

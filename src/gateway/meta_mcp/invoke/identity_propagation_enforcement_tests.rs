@@ -400,6 +400,7 @@ async fn legacy_caller_is_asked_in_band_and_the_backend_is_retried() {
     )
     .declared_capabilities();
     let caller = crate::gateway::meta_mcp::MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         signing: None,
         execution: None,
@@ -482,6 +483,7 @@ async fn a_failed_bridged_retry_does_not_free_the_idempotency_key() {
         attestation: None,
     };
     let caller = crate::gateway::meta_mcp::MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         signing: None,
         execution: None,
@@ -571,6 +573,7 @@ async fn a_bridged_retry_refused_before_dispatch_frees_the_idempotency_key() {
         attestation: None,
     };
     let caller = crate::gateway::meta_mcp::MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         signing: None,
         execution: None,

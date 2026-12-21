@@ -442,7 +442,7 @@ async fn a_real_reload_making_the_backend_ineligible_stops_its_listener() {
         .authorize("p", "backend.b.resources_changed", &json!({}))
         .await
         .expect_err("an ineligible backend was authorized after the reload");
-    assert_eq!(refused.code, -32012);
+    assert_eq!(refused.code, -32024);
 
     // The task ends by itself (no flush drives it), at its loop head.
     tokio::time::timeout(Duration::from_secs(15), task)

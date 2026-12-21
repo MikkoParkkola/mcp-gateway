@@ -80,8 +80,9 @@ impl<'a> DiscoveryChain<'a> {
         let url = format!("{}{}", base_url.trim_end_matches('/'), probe.path);
 
         // SSRF gate: reject private/reserved IPs before touching the network
+        // Logs name the probe's path suffix, never the URL: the base can carry a credential.
         if validate_url_not_ssrf(&url).is_err() {
-            debug!(url = %url, "SSRF blocked probe");
+            debug!(probe = probe.path, "SSRF blocked probe");
             return None;
         }
 
@@ -112,13 +113,13 @@ impl<'a> DiscoveryChain<'a> {
                 if let Some(len) = resp.content_length()
                     && len > 10 * 1024 * 1024
                 {
-                    debug!(url = %url, len = len, "Spec too large, skipping");
+                    debug!(probe = probe.path, len = len, "Spec too large, skipping");
                     return None;
                 }
 
                 match resp.text().await {
                     Ok(body) if Self::looks_like_spec(&body, probe.format) => {
-                        debug!(url = %url, format = ?probe.format, "Probe succeeded");
+                        debug!(probe = probe.path, format = ?probe.format, "Probe succeeded");
                         Some(super::DiscoveryResult {
                             spec_url: url,
                             format: probe.format,

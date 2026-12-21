@@ -9,7 +9,6 @@
 //! refusal can ask for rebuilds the bucket instead.
 
 use std::num::NonZeroU32;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use governor::clock::{Clock, MonotonicClock, Reference};
@@ -51,8 +50,8 @@ struct State<C: Clock> {
 
 /// Rate limiter for request throttling
 pub struct RateLimiter<C: Clock + Clone + Send + Sync = MonotonicClock> {
-    /// Whether rate limiting is enabled
-    enabled: AtomicBool,
+    /// Whether a limit applies: false for a rate of 0, which admits every call
+    enabled: bool,
     /// The bucket (built on first use) and the last WARN, behind one lock so
     /// a rebuild and the calls racing it see one bucket.
     inner: Mutex<Option<State<C>>>,
@@ -69,15 +68,18 @@ impl RateLimiter {
 }
 
 impl<C: Clock + Clone + Send + Sync> RateLimiter<C> {
+    /// A limit applies only where `requests_per_second` is set above zero; `0`
+    /// is off, not one request a second. Every caller builds its limiter here.
     fn with_clock(config: &RateLimitConfig, clock: C) -> Self {
+        let rate = NonZeroU32::new(config.requests_per_second);
+        // An unset burst is one second of the rate.
+        let burst = NonZeroU32::new(config.burst_size).or(rate);
         Self {
-            enabled: AtomicBool::new(config.enabled),
+            enabled: rate.is_some(),
             inner: Mutex::new(None),
             clock,
-            quota: Quota::per_second(
-                NonZeroU32::new(config.requests_per_second).unwrap_or(NonZeroU32::MIN),
-            )
-            .allow_burst(NonZeroU32::new(config.burst_size).unwrap_or(NonZeroU32::MIN)),
+            quota: Quota::per_second(rate.unwrap_or(NonZeroU32::MIN))
+                .allow_burst(burst.unwrap_or(NonZeroU32::MIN)),
         }
     }
 
@@ -87,7 +89,7 @@ impl<C: Clock + Clone + Send + Sync> RateLimiter<C> {
     /// Used by the web UI's limiters and capability pacing.
     pub(crate) fn always_on(quota: Quota, clock: C) -> Self {
         Self {
-            enabled: AtomicBool::new(true),
+            enabled: true,
             inner: Mutex::new(None),
             clock,
             quota,
@@ -115,7 +117,7 @@ impl<C: Clock + Clone + Send + Sync> RateLimiter<C> {
 
     /// Take a token, or say why not.
     pub(crate) fn acquire(&self) -> Acquire {
-        if !self.enabled.load(Ordering::Relaxed) {
+        if !self.enabled {
             return Acquire::Admitted;
         }
 
@@ -150,11 +152,6 @@ impl<C: Clock + Clone + Send + Sync> RateLimiter<C> {
             state.last_warn = Some(now);
         }
         Acquire::Refused { wait, warn }
-    }
-
-    /// Enable or disable rate limiting
-    pub fn set_enabled(&self, enabled: bool) {
-        self.enabled.store(enabled, Ordering::Relaxed);
     }
 }
 

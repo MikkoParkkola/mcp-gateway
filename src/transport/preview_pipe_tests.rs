@@ -128,6 +128,34 @@ async fn ask(server: &Server, method: &str) -> crate::Result<JsonRpcResponse> {
     server.pipe.request(method, None).await
 }
 
+/// The bound stops a reader that never lets go from hanging the row.
+const REFUSED_WITHIN: Duration = Duration::from_secs(10);
+
+/// Runs `call` until it fails, within [`REFUSED_WITHIN`]. The server closing
+/// its input does not make the next write fail: a pipe write succeeds while
+/// any process holds a copy of the read end (a child forked by a parallel
+/// test holds one until it execs), and the kernel answers EPIPE only once the
+/// last copy is gone. So the rows wait for that EPIPE instead of assuming the
+/// first write sees it.
+async fn until_refused<F: Future<Output = crate::Result<()>>>(
+    call: impl FnMut() -> F,
+) -> crate::Result<()> {
+    tokio::time::timeout(REFUSED_WITHIN, repeat_until_err(call))
+        .await
+        .expect("a write fails within 10 s of the server closing its input")
+}
+
+async fn repeat_until_err<F: Future<Output = crate::Result<()>>>(
+    mut call: impl FnMut() -> F,
+) -> crate::Result<()> {
+    loop {
+        call().await?;
+        // A write into a pipe with room never yields; this lets the
+        // timeout fire.
+        tokio::task::yield_now().await;
+    }
+}
+
 #[tokio::test]
 async fn r5_a_server_that_exits_before_answering_ends_the_output() {
     let server = serve(&[(1, "exit 0")], &[]);
@@ -160,8 +188,46 @@ async fn r5_a_notification_to_a_server_that_closed_its_input_fails() {
     );
     ask(&server, "initialize")
         .await
-        .expect("the answer was written before the input closed");
-    let outcome = server.pipe.notify("notifications/initialized", None).await;
+        .expect("the answer is read after the server closed its own input");
+    // Repeated, not once: see `until_refused`.
+    let outcome = until_refused(|| server.pipe.notify("notifications/initialized", None)).await;
+    stopped_with(
+        &server,
+        outcome,
+        PipeFailure::InputClosed,
+        "the server stopped reading its input",
+    );
+}
+
+/// Another process keeps a copy of the server's input open past the
+/// server's own close, as a child forked by a parallel test does until it
+/// execs. Here the copy is a one-line reader on fd 3, forked before the
+/// server closes fds 0 and 3, so the first write after the answer always
+/// lands in a pipe that still has a reader: a row that checked only that
+/// write would pass or fail by who else holds the pipe.
+#[tokio::test]
+async fn r5_a_notification_fails_once_the_last_copy_of_the_input_closes() {
+    let server = serve(
+        &[(
+            1,
+            "exec 3<&0; (read -r held <&3) & exec 0<&- 3<&-; cat out.1; exec sleep 30",
+        )],
+        &[("out.1", line(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#))],
+    );
+    ask(&server, "initialize")
+        .await
+        .expect("the answer is read after the server closed its own input");
+    // The held copy takes this one, so it succeeds; bounded all the same so
+    // a transport that stalls here fails the row instead of hanging it.
+    tokio::time::timeout(
+        REFUSED_WITHIN,
+        server.pipe.notify("notifications/initialized", None),
+    )
+    .await
+    .expect("the first notification does not stall")
+    .expect("the first notification reaches the reader that holds the input");
+    // Then the reader exits, and the pipe must see EPIPE: see `until_refused`.
+    let outcome = until_refused(|| server.pipe.notify("notifications/initialized", None)).await;
     stopped_with(
         &server,
         outcome,
@@ -210,14 +276,24 @@ async fn r5_frames_that_are_not_json_rpc_end_the_pipe() {
 
 #[tokio::test]
 async fn r5_a_server_request_after_its_input_closed_fails_the_refusal_write() {
+    // The server repeats its request inside the one `initialize`, so the
+    // pipe keeps writing refusals until one meets EPIPE: the first may still
+    // find a reader (see `until_refused`). One call, so an `initialize` that
+    // returned without an answer would fail the row.
     let server = serve(
-        &[(1, "exec 0<&-; cat out.1; exec sleep 30")],
+        &[(
+            1,
+            r#"exec 0<&-; r=$(cat out.1); while printf '%s\n' "$r"; do :; done; exec sleep 30"#,
+        )],
         &[(
             "out.1",
             line(r#"{"jsonrpc":"2.0","id":"r1","method":"roots/list"}"#),
         )],
     );
-    let outcome = ask(&server, "initialize").await.map(drop);
+    let outcome = tokio::time::timeout(REFUSED_WITHIN, ask(&server, "initialize"))
+        .await
+        .expect("a refusal write fails within 10 s of the server closing its input")
+        .map(drop);
     stopped_with(
         &server,
         outcome,

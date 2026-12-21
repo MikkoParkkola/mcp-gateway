@@ -21,7 +21,7 @@
 //! itself, and a caller cannot manufacture a session it did not take.
 
 use super::service::ConsentExpectation;
-use super::{AccountError, AccountKey, GrantRecord, PersonalAccountStore};
+use super::{AccountError, AccountKey, GrantRecord, PersonalAccountStore, ProviderFamily};
 use super::{Authority, StoreConfig};
 
 /// Outcome of a guarded commit. A fenced expectation is an ordinary refusal:
@@ -29,7 +29,16 @@ use super::{Authority, StoreConfig};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GuardedCommit {
     Committed,
-    Fenced,
+    Fenced(FenceCause),
+}
+
+/// What moved the account away from the captured expectation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FenceCause {
+    /// The account was disconnected: it now reads revoked.
+    Disconnected,
+    /// Any other change: a refresh, another grant, a reconnect demand.
+    Changed,
 }
 
 /// Guarded-commit refusals.
@@ -64,9 +73,21 @@ impl PersonalAccountStore {
             account,
             expected,
             record,
-            provenance,
+            Marks {
+                provenance,
+                family: None,
+            },
         )?)
     }
+}
+
+/// What a commit writes into the entry beside the grant itself.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Marks<'a> {
+    /// The 3.x migration's label; only migration supplies one.
+    pub(super) provenance: Option<&'a str>,
+    /// The committing descriptor's provider family; `None` keeps the entry's.
+    pub(super) family: Option<ProviderFamily>,
 }
 
 /// The compare-and-commit of `commit_grant_if_unchanged`, for a caller that
@@ -79,18 +100,30 @@ pub(super) fn commit_if_unchanged_locked(
     account: &AccountKey,
     expected: &ConsentExpectation,
     record: &GrantRecord,
-    provenance: Option<&str>,
+    marks: Marks<'_>,
 ) -> Result<GuardedCommit, AccountError> {
     let current = {
         let held = slot.as_ref().ok_or(AccountError::StorageUnavailable)?;
         super::storage::lookup(config, held, digest, account)?
     };
-    if ConsentExpectation::captured(&current) != *expected {
+    let captured = ConsentExpectation::captured(&current);
+    if captured != *expected {
         // Nothing written, nothing removed: the journey lost a race it was
         // meant to lose, and the winner keeps the account.
-        return Ok(GuardedCommit::Fenced);
+        let cause = match captured {
+            ConsentExpectation::Revoked(_) => FenceCause::Disconnected,
+            _ => FenceCause::Changed,
+        };
+        return Ok(GuardedCommit::Fenced(cause));
     }
-    super::storage::commit::commit_grant(config, slot, account, record, provenance)?;
+    super::storage::commit::commit_grant(
+        config,
+        slot,
+        account,
+        record,
+        marks.provenance,
+        marks.family,
+    )?;
     Ok(GuardedCommit::Committed)
 }
 

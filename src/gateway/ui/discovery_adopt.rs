@@ -163,6 +163,9 @@ pub(super) fn answer(name: &str, written: Result<ReplaceOutcome, ReplaceError>) 
         Err(ReplaceError::Unconfirmed { .. }) => failed("unconfirmed"),
         Err(ReplaceError::Failed(_)) => failed("failed"),
         Err(ReplaceError::NoConfigFile) => no_config_file().into_response(),
+        Err(ReplaceError::EntryPending { class }) => {
+            super::super::errors::entry_pending(class).into_response()
+        }
         // The guard's text names the file and the fix: the server log gets
         // it, the answer never does.
         Err(ReplaceError::ConfigRefused(why)) => {
@@ -268,7 +271,7 @@ fn over_limit(adoption: &Adoption, store: &Store) -> Vec<(&'static str, String)>
     adoption
         .literals
         .iter()
-        .filter(|literal| literal.value.as_bytes().len() > limit)
+        .filter(|literal| literal.value.expose_bytes().len() > limit)
         .map(|literal| ("value_too_large", literal.field()))
         .collect()
 }

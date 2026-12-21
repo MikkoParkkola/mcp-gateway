@@ -28,7 +28,6 @@ fn kernel(
         guarded_material_decision: decision,
         personal_data_decision: decision,
         destructive_instruction_decision: decision,
-        tool_poisoning_decision: decision,
         high_risk_action_decision: decision,
         allow_benign_read_only: false,
         non_bypassable: false,

@@ -336,6 +336,7 @@ fn test_api_key_validation() {
 #[test]
 fn test_tool_scope_no_restrictions() {
     let client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: crate::gateway::record_principal::InternalPrincipal::new(String::new()),
         name: "unrestricted".to_string(),
@@ -356,6 +357,7 @@ fn test_tool_scope_no_restrictions() {
 #[test]
 fn test_tool_scope_allowlist_exact_match() {
     let client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: crate::gateway::record_principal::InternalPrincipal::new(String::new()),
         name: "restricted".to_string(),
@@ -380,6 +382,7 @@ fn test_tool_scope_allowlist_exact_match() {
 #[test]
 fn test_tool_scope_allowlist_glob_pattern() {
     let client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: crate::gateway::record_principal::InternalPrincipal::new(String::new()),
         name: "search_only".to_string(),
@@ -410,6 +413,7 @@ fn test_tool_scope_allowlist_glob_pattern() {
 #[test]
 fn test_tool_scope_denylist_exact_match() {
     let client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: crate::gateway::record_principal::InternalPrincipal::new(String::new()),
         name: "no_writes".to_string(),
@@ -434,6 +438,7 @@ fn test_tool_scope_denylist_exact_match() {
 #[test]
 fn test_tool_scope_denylist_glob_pattern() {
     let client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: crate::gateway::record_principal::InternalPrincipal::new(String::new()),
         name: "no_filesystem".to_string(),
@@ -468,6 +473,7 @@ fn test_tool_scope_denylist_glob_pattern() {
 #[test]
 fn test_tool_scope_qualified_name_match() {
     let client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: crate::gateway::record_principal::InternalPrincipal::new(String::new()),
         name: "specific_server".to_string(),
@@ -494,6 +500,7 @@ fn test_tool_scope_qualified_name_match() {
 #[test]
 fn test_tool_scope_both_allow_and_deny() {
     let client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: crate::gateway::record_principal::InternalPrincipal::new(String::new()),
         name: "complex".to_string(),
@@ -536,6 +543,7 @@ fn test_tool_scope_both_allow_and_deny() {
 #[test]
 fn test_tool_scope_error_messages() {
     let client_allow = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: crate::gateway::record_principal::InternalPrincipal::new(String::new()),
         name: "frontend".to_string(),
@@ -557,6 +565,7 @@ fn test_tool_scope_error_messages() {
     assert!(err.contains("frontend"));
 
     let client_deny = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: crate::gateway::record_principal::InternalPrincipal::new(String::new()),
         name: "restricted_bot".to_string(),

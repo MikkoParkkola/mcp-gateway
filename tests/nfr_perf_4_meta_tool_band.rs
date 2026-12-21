@@ -116,10 +116,10 @@ fn meta_mcp_with(gates: Gates) -> MetaMcp {
     }
     #[cfg(feature = "cost-governance")]
     if gates.cost_report {
-        let cfg = mcp_gateway::cost_accounting::config::CostGovernanceConfig {
-            enabled: true,
-            ..Default::default()
-        };
+        // Built through serde, as the struct's presence bit is crate-private.
+        let cfg: mcp_gateway::cost_accounting::config::CostGovernanceConfig =
+            serde_json::from_value(serde_json::json!({"enabled": true}))
+                .expect("governance switched on");
         let registry = Arc::new(mcp_gateway::cost_accounting::registry::CostRegistry::new(
             &cfg,
         ));

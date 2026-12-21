@@ -89,10 +89,23 @@ pub(crate) struct Seams {
     pub(crate) clock: Option<Arc<dyn Clock>>,
     /// That pool, created on the firewall's first check.
     pub(crate) own_pool: std::sync::OnceLock<Arc<resolve::Pool>>,
+    /// A larger budget than [`ROOT_CHECK_DEADLINE`], set only by rows that
+    /// read a real filesystem and must not time out under machine load.
+    pub(crate) root_budget: Option<Duration>,
 }
+
+/// The budget a loaded-machine row opts into (see [`Seams::root_budget`]).
+#[cfg(test)]
+pub(crate) const LOADED_ROOT_BUDGET: Duration = Duration::from_secs(60);
 
 #[cfg(test)]
 impl super::Firewall {
+    /// Judge each call within `budget` instead of [`ROOT_CHECK_DEADLINE`].
+    pub(crate) fn with_root_budget(mut self, budget: Duration) -> Self {
+        self.seams.root_budget = Some(budget);
+        self
+    }
+
     /// Read the filesystem through `resolver` instead of the real one.
     pub(crate) fn with_resolver(mut self, resolver: Arc<dyn Resolve>) -> Self {
         self.seams.resolver = Some(resolver);
@@ -209,7 +222,8 @@ fn judge(firewall: &super::Firewall, items: Vec<Item>) -> Result<Vec<bool>, (usi
         return Ok(Vec::new());
     }
     let (io, clock, pool) = seams_of(firewall);
-    let deadline = clock.now() + ROOT_CHECK_DEADLINE;
+    let budget = root_budget(firewall);
+    let deadline = clock.now() + budget;
     let work = move || {
         let mut walk = resolve::Walk::new(&*io, &*clock, deadline);
         judge_items(&mut walk, &items)
@@ -217,7 +231,19 @@ fn judge(firewall: &super::Firewall, items: Vec<Item>) -> Result<Vec<bool>, (usi
     let Some(answer) = pool.run(work) else {
         return Err((NO_ARGUMENT, RootReason::ResolverBusy));
     };
-    resolve::wait(&answer, ROOT_CHECK_DEADLINE).unwrap_or(Err((NO_ARGUMENT, RootReason::Timeout)))
+    resolve::wait(&answer, budget).unwrap_or(Err((NO_ARGUMENT, RootReason::Timeout)))
+}
+
+/// The one budget a call is judged within: the resolver's deadline and the
+/// caller's wait both use it, so they cannot drift apart.
+#[cfg(not(test))]
+fn root_budget(_firewall: &super::Firewall) -> Duration {
+    ROOT_CHECK_DEADLINE
+}
+
+#[cfg(test)]
+fn root_budget(firewall: &super::Firewall) -> Duration {
+    firewall.seams.root_budget.unwrap_or(ROOT_CHECK_DEADLINE)
 }
 
 fn judge_items(

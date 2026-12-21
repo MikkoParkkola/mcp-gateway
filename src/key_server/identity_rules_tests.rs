@@ -150,15 +150,21 @@ async fn role_mapping_ignores_unverified_email() {
 // ── D2: one comparison helper ───────────────────────────────────────────
 
 #[test]
-fn email_and_domain_compare_case_insensitively() {
+fn domain_compares_case_insensitively_and_local_part_exactly() {
     let id = identity(ISS_A, "Alice@Corp.COM");
-    let by_email = engine(&rule(&format!(
-        "{{ issuer: \"{ISS_A}\", email: \"alice@corp.com\" }}"
-    )));
+    let rule_for = |email: &str| {
+        engine(&rule(&format!(
+            "{{ issuer: \"{ISS_A}\", email: \"{email}\" }}"
+        )))
+    };
     let by_domain = engine(&rule(&format!(
         "{{ issuer: \"{ISS_A}\", domain: \"corp.com\" }}"
     )));
-    assert!(matches(&by_email, &id), "email rule");
+    assert!(matches(&rule_for("Alice@corp.com"), &id), "email rule");
+    assert!(
+        !matches(&rule_for("alice@corp.com"), &id),
+        "local part exact"
+    );
     assert!(matches(&by_domain, &id), "domain rule");
 }
 
@@ -184,7 +190,7 @@ async fn allowed_domains_compare_case_insensitively() {
 }
 
 #[test]
-fn role_mapping_email_domain_case_insensitive() {
+fn role_mapping_domain_case_insensitive_local_part_exact() {
     let mapping: ControlPlaneRoleMappingConfig = crate::yaml::from_str(&format!(
         "rules:\n  - {{ issuer: \"{ISS_A}\", domain: \"corp.com\", role: admin }}\n  \
          - {{ issuer: \"{ISS_B}\", email: \"a@corp.com\", role: auditor }}\n"
@@ -197,8 +203,14 @@ fn role_mapping_email_domain_case_insensitive() {
     );
     assert!(
         mapping
-            .resolve_role(&identity(ISS_B, "A@Corp.com"))
+            .resolve_role(&identity(ISS_B, "a@Corp.com"))
             .is_some()
+    );
+    assert!(
+        mapping
+            .resolve_role(&identity(ISS_B, "A@corp.com"))
+            .is_none(),
+        "local part exact"
     );
 }
 
@@ -367,6 +379,7 @@ fn unvalidated_verifier(h: &Harness, issuer: &str) -> OidcVerifier {
         auto_discover: false,
         audiences: vec![AUD.to_string()],
         allowed_domains: Vec::new(),
+        email_trusted: true,
     };
     OidcVerifier::with_http_client(vec![provider], reqwest::Client::new())
 }
@@ -556,4 +569,15 @@ async fn an_unreadable_clock_issues_no_token() {
         0,
         "nothing stored"
     );
+}
+
+/// The shared verifier ignores a `nonce` or `azp` it does not judge, whatever
+/// its JSON type: only the consent path enforces them.
+#[tokio::test]
+async fn shared_verify_ignores_a_non_string_nonce_or_azp() {
+    let h = Harness::start(&config_yaml("[]", "")).await;
+    let token = h.mint(ISS_A, "someone", &json!({"nonce": 7, "azp": {"x": 1}}));
+    h.verify(&token)
+        .await
+        .expect("claims the shared path does not judge are ignored");
 }

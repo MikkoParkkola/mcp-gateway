@@ -331,6 +331,14 @@ fn assert_teardown(root: &Path, log_before: usize, marked_while_running: bool) {
     ] {
         assert!(after.contains(line), "the stop skipped {line:?}\n{after}");
     }
+    // The in-flight drain must see every request end, not time out on the held
+    // one. Order against the saves is not asserted: this line saves first by
+    // design (src/gateway/server/run.rs:675-696), after the listener has dropped
+    // the held request, which hands its records off as it drops (D2.5).
+    assert!(
+        after.contains("All in-flight requests completed"),
+        "the in-flight drain never saw every request end\n{after}"
+    );
     let state = root.join("gateway-state");
     for file in SAVE_FILES {
         let text = std::fs::read_to_string(state.join(file))

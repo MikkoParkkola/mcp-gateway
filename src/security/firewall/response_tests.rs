@@ -6,6 +6,12 @@
 
 pub(crate) mod audit;
 #[cfg(tp4)]
+mod aws_link;
+#[cfg(tp4)]
+mod awssk;
+#[cfg(tp4)]
+mod block_log;
+#[cfg(tp4)]
 mod challenge;
 #[cfg(tp4)]
 mod excerpt;

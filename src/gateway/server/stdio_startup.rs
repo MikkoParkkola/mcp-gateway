@@ -63,10 +63,12 @@ impl Gateway {
                     .with_account_strategies(account_strategies)
                     .with_stop_deadline(self.backends.stop_deadline()),
             );
-            let cap_backend = Arc::new(
-                CapabilityBackend::new(&self.config.capabilities.name, executor)
-                    .with_revision_key(meta_mcp.record_key().config_revision_key()),
-            );
+            let mut cap_backend = CapabilityBackend::new(&self.config.capabilities.name, executor)
+                .with_revision_key(meta_mcp.record_key().config_revision_key());
+            if let Some(path) = self.config_path.as_ref().or(self.watched_config.as_ref()) {
+                cap_backend = cap_backend.with_config_path(path.clone());
+            }
+            let cap_backend = Arc::new(cap_backend);
             // Live config already exists. Attach before the first load so the
             // scan's publish delivers into it instead of parking.
             cap_backend.attach_revision(Arc::clone(live_config));
@@ -88,6 +90,9 @@ impl Gateway {
                         let admitted = report.admitted;
                         for path in &report.unreadable {
                             cap_backend.note_unreadable(path);
+                        }
+                        if report.partial {
+                            cap_backend.mark_directory_partial(dir);
                         }
                         dir_logs.push((dir.clone(), Ok(admitted)));
                         refused.extend(report.rejected);
@@ -120,12 +125,14 @@ impl Gateway {
             if !transitioned {
                 cap_backend.mark_initial_scan_complete();
             }
+            let shadowed = cap_backend.shadowed_names();
             drop(operation);
+            cap_backend.warn_shadowed(&shadowed);
             log_capability_dirs(&dir_logs);
             meta_mcp.set_capabilities(cap_backend);
         }
 
-        if self.config.playbooks.enabled {
+        if self.config.playbooks.is_enabled() {
             let mut engine = crate::playbook::PlaybookEngine::new();
             for dir in &self.config.playbooks.directories {
                 if let Ok(count) = engine.load_from_directory(dir) {

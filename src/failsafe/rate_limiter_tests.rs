@@ -37,7 +37,6 @@ fn limiter(at: Duration) -> (RateLimiter<StepClock>, StepClock) {
     let clock = StepClock::default();
     clock.set(at);
     let config = RateLimitConfig {
-        enabled: true,
         requests_per_second: 100,
         burst_size: BURST,
     };
@@ -223,10 +222,66 @@ fn small_steps_back_admit_within_one_interval() {
     assert!(admitted(l.acquire()));
 }
 
-/// The public `try_acquire` keeps its answers, and a limiter disabled after
-/// use admits every call.
+/// A limiter built from the YAML-shaped `section`, at a fixed instant.
+fn limiter_from(section: serde_json::Value) -> RateLimiter<StepClock> {
+    let config: RateLimitConfig =
+        serde_json::from_value(section).expect("a rate_limit section parses");
+    let clock = StepClock::default();
+    clock.set(secs(1000));
+    RateLimiter::with_clock(&config, clock)
+}
+
+/// How many calls one instant admits, up to `cap`.
+fn admitted_at_one_instant(l: &RateLimiter<StepClock>, cap: usize) -> usize {
+    (0..cap).take_while(|_| admitted(l.acquire())).count()
+}
+
+/// RATE.1: no limit is configured, so none applies. The shipped 100 rps /
+/// burst 50 used to act as a hidden policy here.
 #[test]
-fn try_acquire_and_a_disabled_limiter_keep_their_answers() {
+fn a_section_that_sets_no_limit_applies_none() {
+    let none = limiter_from(serde_json::json!({}));
+    assert_eq!(admitted_at_one_instant(&none, 5_000), 5_000);
+    let by_default: RateLimiter<StepClock> = {
+        let clock = StepClock::default();
+        clock.set(secs(1000));
+        RateLimiter::with_clock(&RateLimitConfig::default(), clock)
+    };
+    assert_eq!(admitted_at_one_instant(&by_default, 5_000), 5_000);
+}
+
+/// RATE.2: `requests_per_second: 0` is off, not one request a second.
+#[test]
+fn rps_zero_is_off_and_a_positive_rps_limits() {
+    let off = limiter_from(serde_json::json!({ "requests_per_second": 0, "burst_size": 5 }));
+    assert_eq!(admitted_at_one_instant(&off, 5_000), 5_000, "0 is off");
+    let on = limiter_from(serde_json::json!({ "requests_per_second": 20, "burst_size": 3 }));
+    assert_eq!(admitted_at_one_instant(&on, 5_000), 3, "20 rps, burst 3");
+}
+
+/// The retired `enabled: false` no longer switches a set rate off: the rate
+/// applies, and the warning and the upgrade notes say so.
+#[test]
+fn a_retired_enabled_false_does_not_switch_a_set_rate_off() {
+    let l = limiter_from(serde_json::json!({
+        "enabled": false, "requests_per_second": 20, "burst_size": 3
+    }));
+    assert_eq!(admitted_at_one_instant(&l, 5_000), 3);
+}
+
+/// A set rate with an omitted burst, or an explicit `burst_size: 0`, bursts for
+/// one second of it. A preservation row: both spellings already shared a path.
+#[test]
+fn a_rate_with_no_burst_bursts_for_one_second_of_it() {
+    let omitted = limiter_from(serde_json::json!({ "requests_per_second": 4 }));
+    assert_eq!(admitted_at_one_instant(&omitted, 5_000), 4);
+    let zero = limiter_from(serde_json::json!({ "requests_per_second": 4, "burst_size": 0 }));
+    assert_eq!(admitted_at_one_instant(&zero, 5_000), 4);
+}
+
+/// The public `try_acquire` keeps its answers.
+#[test]
+fn try_acquire_keeps_its_answers() {
     let (l, clock) = limiter(secs(3610));
     for _ in 0..50 {
         assert!(l.try_acquire());
@@ -237,9 +292,4 @@ fn try_acquire_and_a_disabled_limiter_keep_their_answers() {
         l.try_acquire(),
         "a step back admits through try_acquire too"
     );
-
-    l.set_enabled(false);
-    for _ in 0..1000 {
-        assert_eq!(l.acquire(), Acquire::Admitted);
-    }
 }

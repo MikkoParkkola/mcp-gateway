@@ -12,7 +12,7 @@ use chrono_tz::Europe;
 
 fn enforcer() -> BudgetEnforcer {
     let cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..CostGovernanceConfig::default()
     };
     let registry = Arc::new(CostRegistry::new(&cfg));

@@ -23,9 +23,7 @@ impl CapabilityBackend {
     pub fn get_tools(&self) -> Vec<Tool> {
         let caps = self.capabilities.read();
         let mut oauth_seen = HashMap::new();
-        caps.entries
-            .iter()
-            .zip(caps.tools.iter())
+        caps.winners()
             .filter(|(entry, _tool)| {
                 self.executor
                     .missing_credential(&entry.auth, &mut oauth_seen)
@@ -45,9 +43,7 @@ impl CapabilityBackend {
     pub fn get_tools_for_state(&self, current_state: &str) -> Vec<Tool> {
         let caps = self.capabilities.read();
         let mut oauth_seen = HashMap::new();
-        caps.entries
-            .iter()
-            .zip(caps.tools.iter())
+        caps.winners()
             .filter(|(entry, _tool)| {
                 (entry.visible_in_states.is_empty()
                     || entry.visible_in_states.iter().any(|s| s == current_state))
@@ -83,19 +79,50 @@ impl CapabilityBackend {
         self.capabilities.read().get(name).cloned()
     }
 
-    /// List all capability names in insertion order.
+    /// List the served capability names in insertion order.
     pub fn list(&self) -> Vec<String> {
         self.capabilities
             .read()
-            .entries
-            .iter()
-            .map(|c| c.name.clone())
+            .winners()
+            .map(|(c, _)| c.name.clone())
             .collect()
     }
 
-    /// List all capability definitions (cloned, insertion order).
+    /// List the served capability definitions (cloned, insertion order).
     pub fn list_capabilities(&self) -> Vec<CapabilityDefinition> {
-        self.capabilities.read().entries.clone()
+        self.capabilities
+            .read()
+            .winners()
+            .map(|(c, _)| c.clone())
+            .collect()
+    }
+
+    /// Definitions shown in `current_state`, read and judged under one lock.
+    /// Visibility in the state is checked before the login, the order search
+    /// has always used, so a hidden definition costs no token lookup; and a
+    /// reload cannot slip between a definition and its login verdict.
+    pub(crate) fn listed_capabilities(
+        &self,
+        current_state: &str,
+        seen: &mut HashMap<String, bool>,
+    ) -> Vec<CapabilityDefinition> {
+        self.capabilities
+            .read()
+            .winners()
+            .filter(|(entry, _)| {
+                let shown = entry.visible_in_states.is_empty()
+                    || entry
+                        .visible_in_states
+                        .iter()
+                        .any(|state| state == current_state);
+                shown
+                    && self
+                        .executor
+                        .missing_credential(&entry.auth, seen)
+                        .is_none()
+            })
+            .map(|(entry, _)| entry.clone())
+            .collect()
     }
 
     /// The names clients are shown now, sorted. A change between two calls is
@@ -105,14 +132,13 @@ impl CapabilityBackend {
         let mut names: Vec<String> = self
             .capabilities
             .read()
-            .entries
-            .iter()
-            .filter(|entry| {
+            .winners()
+            .filter(|(entry, _)| {
                 self.executor
                     .missing_credential(&entry.auth, &mut seen)
                     .is_none()
             })
-            .map(|entry| entry.name.clone())
+            .map(|(entry, _)| entry.name.clone())
             .collect();
         names.sort();
         names
@@ -147,23 +173,14 @@ impl CapabilityBackend {
     /// what clients are told next, so it is the baseline, and the watch plans
     /// again for the new entries' expiries. The change itself is announced by
     /// its path: the watcher after a reload (a quarantine unload is followed by
-    /// one), [`Self::finish_initial_scan`] for the startup scan.
+    /// one), the scan's own publish for the startup scan.
     pub(super) fn catalogue_changed(&self) {
         *self.listing.lock() = Some(self.listed_names());
         self.listing_wake.notify_one();
     }
 
-    /// The startup scan loaded every directory. A client served while it ran
-    /// may have listed part of it, even a tool a later directory hid again, and
-    /// no reload announces its loads: mark the scan complete (readiness,
-    /// MIK-7268), then announce once.
-    pub(crate) fn finish_initial_scan(&self, registry: &BackendRegistry) {
-        self.mark_initial_scan_complete();
-        self.announce_scanned(registry);
-    }
-
     /// Announce the startup scan's catalogue, once the scan is complete: by
-    /// [`Self::finish_initial_scan`], by the scan's own publish, or by the
+    /// the scan's own publish, or by the
     /// attach that delivers a parked scan's part.
     pub(crate) fn announce_scanned(&self, registry: &BackendRegistry) {
         #[allow(
@@ -177,9 +194,8 @@ impl CapabilityBackend {
     fn next_listing_expiry(&self) -> Option<u64> {
         self.capabilities
             .read()
-            .entries
-            .iter()
-            .filter_map(|entry| self.executor.listing_expires_at(&entry.auth))
+            .winners()
+            .filter_map(|(entry, _)| self.executor.listing_expires_at(&entry.auth))
             .min()
     }
 

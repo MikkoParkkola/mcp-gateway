@@ -50,7 +50,7 @@ fn started(yaml: &[u8], capabilities: CapabilityPart<RawBytes>) -> LiveConfig {
     LiveConfig::new(Config::default())
         .with_revision_key(key())
         .with_applied(RawInputs {
-            gateway_yaml: yaml.to_vec(),
+            gateway_yaml: yaml.to_vec().into(),
             capabilities,
             ..RawInputs::default()
         })
@@ -147,7 +147,7 @@ fn r2x_yaml_reload_then_first_capability_publish() {
         step.set_applied(
             generation,
             RawInputs {
-                gateway_yaml: RELOADED.to_vec(),
+                gateway_yaml: RELOADED.to_vec().into(),
                 capabilities: CapabilityPart::NotLoaded,
                 ..RawInputs::default()
             },

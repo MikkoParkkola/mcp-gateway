@@ -83,6 +83,15 @@ pub(super) enum PinnedFile {
     HelmKindLifecycle,
     /// `scripts/dev/helm-kind-real-image.sh`, a D12 launch file.
     HelmKindRealImage,
+    /// `.github/workflows/release.yml`, read by the official-build wiring row W1.
+    ReleaseWorkflow,
+    /// The root `Dockerfile`, read by the official-build wiring row W4.
+    Dockerfile,
+    /// `benchmarks/workload/gateway.workload.yaml`, read by
+    /// `the_workload_configs_keep_their_rate`.
+    WorkloadConfig,
+    /// `benchmarks/workload/gateway.workload.mixed.yaml`, read like `WorkloadConfig`.
+    WorkloadConfigMixed,
 }
 
 impl PinnedFile {
@@ -101,6 +110,10 @@ impl PinnedFile {
             PinnedFile::DockerSmoke => "scripts/dev/docker-smoke.sh",
             PinnedFile::HelmKindLifecycle => "scripts/dev/helm-kind-lifecycle.sh",
             PinnedFile::HelmKindRealImage => "scripts/dev/helm-kind-real-image.sh",
+            PinnedFile::ReleaseWorkflow => ".github/workflows/release.yml",
+            PinnedFile::Dockerfile => "Dockerfile",
+            PinnedFile::WorkloadConfig => "benchmarks/workload/gateway.workload.yaml",
+            PinnedFile::WorkloadConfigMixed => "benchmarks/workload/gateway.workload.mixed.yaml",
         }
     }
 }
@@ -230,6 +243,10 @@ fn pinned_repo_files_are_read_in_a_checkout() {
         PinnedFile::DockerSmoke,
         PinnedFile::HelmKindLifecycle,
         PinnedFile::HelmKindRealImage,
+        PinnedFile::ReleaseWorkflow,
+        PinnedFile::Dockerfile,
+        PinnedFile::WorkloadConfig,
+        PinnedFile::WorkloadConfigMixed,
     ] {
         let rel = match file {
             PinnedFile::RegistryBanClippy => "scripts/lint/registry-ban/clippy.toml",
@@ -244,12 +261,34 @@ fn pinned_repo_files_are_read_in_a_checkout() {
             PinnedFile::DockerSmoke => "scripts/dev/docker-smoke.sh",
             PinnedFile::HelmKindLifecycle => "scripts/dev/helm-kind-lifecycle.sh",
             PinnedFile::HelmKindRealImage => "scripts/dev/helm-kind-real-image.sh",
+            PinnedFile::ReleaseWorkflow => ".github/workflows/release.yml",
+            PinnedFile::Dockerfile => "Dockerfile",
+            PinnedFile::WorkloadConfig => "benchmarks/workload/gateway.workload.yaml",
+            PinnedFile::WorkloadConfigMixed => "benchmarks/workload/gateway.workload.mixed.yaml",
         };
         assert_eq!(rel, file.path(), "path() names the pinned file");
         assert!(
             crate_root().join(rel).is_file(),
             "{rel} missing in a checkout"
         );
+    }
+}
+
+/// The two workload configs set their own rate limit. Their recorded digests
+/// carried the old rate-limit default and cannot be re-recorded, so this row
+/// pins what the digest covered for that field. `benchmarks/workload` is not in
+/// the published crate, so a packaged run skips the row through `repo_file`.
+#[test]
+fn the_workload_configs_keep_their_rate() {
+    for file in [PinnedFile::WorkloadConfig, PinnedFile::WorkloadConfigMixed] {
+        let Some(text) = repo_file(file) else {
+            continue;
+        };
+        let tree: serde_json::Value =
+            crate::yaml::from_str(&text).expect("the workload config parses");
+        let rate = &tree["failsafe"]["rate_limit"];
+        assert_eq!(rate["requests_per_second"], 500, "{}", file.path());
+        assert_eq!(rate["burst_size"], 500, "{}", file.path());
     }
 }
 

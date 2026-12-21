@@ -116,6 +116,7 @@ fn production_sources() -> Vec<(String, String)> {
 const CALLERS: &[(&str, usize)] = &[
     ("src/cli_support/init.rs", 2),
     ("src/config/features/auth.rs", 2),
+    ("src/events/tap.rs", 2),
     ("src/gateway/auth_dashboard.rs", 2),
     ("src/gateway/ui/cli_login/attempts.rs", 2),
     ("src/gateway/ui/keys_create.rs", 2),
@@ -193,7 +194,6 @@ const ID_CALLERS: &[(&str, usize)] = &[
     ("src/capability/executor/cli_run.rs", 1),
     ("src/capability/executor/jsonrpc.rs", 1),
     ("src/capability/executor/mod.rs", 2),
-    ("src/chains/executor.rs", 1),
     ("src/config_persistence_journal_v2_drain.rs", 1),
     ("src/config_reload/grant_audit.rs", 1),
     ("src/events/backend_source.rs", 1),
@@ -208,7 +208,8 @@ const ID_CALLERS: &[(&str, usize)] = &[
     ("src/gateway/trace.rs", 1),
     ("src/gateway/ui/cli_login/attempts.rs", 1),
     ("src/gateway/webhooks/mod.rs", 1),
-    ("src/heartbeat.rs", 1),
+    // The install id, and publish_private's scratch file name (a temp file, not a secret).
+    ("src/heartbeat.rs", 2),
     ("src/identity_grants/journal.rs", 1),
     ("src/identity_propagation/mod.rs", 1),
     ("src/identity_propagation/token_exchange.rs", 1),
@@ -313,13 +314,12 @@ const ENTROPY_LOCK: &[(&str, &str, &[&str])] = &[
             "jsonschema-value",
             "rand_core",
             "referencing",
-            "tempfile",
         ],
     ),
     (
         "getrandom",
         "0.4.3",
-        &["jobserver", "quinn-proto", "rand", "uuid"],
+        &["jobserver", "quinn-proto", "rand", "tempfile", "uuid"],
     ),
     (
         "rand",
@@ -351,7 +351,7 @@ const ENTROPY_LOCK: &[(&str, &str, &[&str])] = &[
             "x509-parser",
         ],
     ),
-    ("uuid", "1.28.0", &["mcp-gateway", "tower-http"]),
+    ("uuid", "1.29.3", &["mcp-gateway", "tower-http"]),
 ];
 
 /// The gateway's own declarations of the entropy crates it calls, as written

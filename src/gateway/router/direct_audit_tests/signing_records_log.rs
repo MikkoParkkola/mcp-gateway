@@ -155,10 +155,8 @@ async fn w1_a_refused_replay_delivery_joins_its_record() {
     assert_replay_answer(status, &second);
     let all = invocations(&fx);
     let refusal = all.last().expect("the refusal's record");
-    let delivered: Vec<Value> = std::fs::read_to_string(&fx.path)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+    let delivered: Vec<Value> = log_rows(&fx)
+        .into_iter()
         .filter(|entry| entry["event"] == "response_delivery_attempt")
         .collect();
     let last = delivered.last().expect("the refusal's delivery record");

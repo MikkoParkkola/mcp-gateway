@@ -40,6 +40,27 @@ fn an_operator_set_cache_is_left_alone() {
 }
 
 #[test]
+fn a_cache_named_in_any_npm_spelling_is_left_alone() {
+    // npm reads the cache key case-insensitively, so every spelling below is
+    // the backend's own cache. The gateway must not add its own next to it:
+    // npm would keep whichever it saw last, and the repair only removes a
+    // directory the gateway itself assigned.
+    for key in ["npm_config_cache", "NPM_CONFIG_CACHE", "Npm_Config_Cache"] {
+        let env = HashMap::from([(key.to_string(), "/custom/cache".to_string())]);
+        assert_eq!(
+            assigned_package_cache_dir("paperless", "npx -y paperless-mcp", &env),
+            None,
+            "{key:?} already names npm's cache"
+        );
+        assert_eq!(
+            isolated_package_manager_env("paperless", "npx -y paperless-mcp", env.clone()),
+            env,
+            "{key:?}: the gateway added a second cache"
+        );
+    }
+}
+
+#[test]
 fn only_npm_invoking_commands_get_a_cache() {
     for cmd in ["npx -y pkg", "/usr/local/bin/npx -y pkg", "npm exec pkg"] {
         let out = isolated_package_manager_env("thing", cmd, HashMap::new());

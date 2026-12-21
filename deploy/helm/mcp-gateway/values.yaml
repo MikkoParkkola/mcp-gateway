@@ -31,7 +31,7 @@ image:
   # When `digest` is set it takes precedence over `tag`. Empty here on purpose:
   # the chart published for a release carries that release's image digest
   # (MIK-6684; docs/release/v4.0.0-gate-day-procedure.md).
-  tag: "4.0.0-beta.3"
+  tag: "4.0.0-beta.4"
   digest: ""
   pullPolicy: IfNotPresent
 
@@ -80,6 +80,11 @@ configVolume:
   # Decimal, because `--set` and some YAML readers do not take octal: 288 is
   # 0440. Any world bit, or group write, is refused at startup.
   defaultMode: 288
+
+# The capability lock's content, for a cluster that keeps its approvals in Git.
+# Rendered into the ConfigMap beside gateway.yaml, so the pod reads it read-only
+# from /etc/mcp-gateway/capabilities.lock. Empty: no lock file is rendered.
+capabilitiesLock: ""
 
 # The `state` emptyDir holds HOME (task store, npm/uv caches). Past this size
 # the kubelet evicts the pod instead of letting it fill the node's disk.
@@ -174,6 +179,8 @@ auth:
   #    - issuer: https://idp.acme.test
   #      audiences: ["mcp-gateway"]
   #      allowedDomains: ["acme.test"]
+  #      emailTrusted: true      # only if the IdP verifies addresses users cannot edit
+  #                              # (needed by domain/email rules; Google uses hd instead)
   #  policies:
   #    - match: {issuer: https://idp.acme.test, domain: acme.test}
   #      scopes: {backends: ["*"], rateLimit: 0}

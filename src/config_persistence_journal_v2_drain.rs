@@ -399,7 +399,7 @@ fn restore(
         .original_revision
         .clone()
         .ok_or(DrainError::Journal)?;
-    if FileRevision::of(original.as_bytes()) != expected {
+    if FileRevision::of(original.expose_str().as_bytes()) != expected {
         return Err(DrainError::RepairPending);
     }
     if journal
@@ -424,7 +424,12 @@ fn restore(
             .as_ref()
             .is_some_and(|pending| pending.pre_action == found) =>
         {
-            commit::commit(locked, configured, Action::Restore, original.as_bytes())
+            commit::commit(
+                locked,
+                configured,
+                Action::Restore,
+                original.expose_str().as_bytes(),
+            )
         }
         Err(error) => Err(error),
     };

@@ -736,6 +736,22 @@ pub(crate) fn lock_file_blocking(
     )
 }
 
+/// [`lock_file_blocking`], telling `on_wait` once, with the sidecar's path, when another writer holds it.
+pub(crate) fn lock_file_blocking_saying(
+    lock: &Path,
+    subject: &str,
+    deadline: Instant,
+    on_wait: impl FnOnce(&Path),
+) -> Result<ExclusiveFileLock, NotLocked> {
+    poll_blocking(
+        Path::new(subject),
+        lock,
+        Owners::UserOnly,
+        deadline,
+        Some(on_wait),
+    )
+}
+
 #[cfg(tp3)]
 #[cfg(test)]
 #[path = "config_persistence_lock_tests.rs"]

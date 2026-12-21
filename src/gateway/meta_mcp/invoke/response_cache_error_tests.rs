@@ -106,7 +106,6 @@ fn is_error(result: &crate::Result<Value>) -> bool {
 #[tokio::test]
 async fn a_rate_limited_refusal_is_not_replayed_from_the_cache() {
     let mut failsafe = FailsafeConfig::default();
-    failsafe.rate_limit.enabled = true;
     failsafe.rate_limit.requests_per_second = 1;
     failsafe.rate_limit.burst_size = 1;
     failsafe.retry.max_attempts = 1; // One attempt: `retry.enabled` is retired (MIK-8783).

@@ -18,9 +18,13 @@ use crate::identity_grants::{
     GrantScope, GrantSubject, IdentityGrant, IdentityGrantAuditEvent, IdentityGrantDecisionReason,
 };
 
+mod capability;
 mod display;
 mod items;
 mod record;
+pub(crate) use capability::{
+    CAPABILITY_KINDS, CapabilityFinding, CapabilityHit, FindingKind, keyed_digest,
+};
 pub(crate) use items::OpenRequest;
 pub(crate) use record::{decision_record, decisions_from_record, decisions_of, event_id};
 
@@ -191,6 +195,8 @@ pub(crate) struct DecisionSet {
     changes: BTreeMap<(String, String), CapabilityChange>,
     /// Each backend's changed files its last pass could not judge.
     unjudged: BTreeMap<(String, String), CapabilityUnreadable>,
+    /// Each backend's files the lock holds back or has not approved.
+    findings: BTreeMap<(String, String), CapabilityFinding>,
     adopt: Vec<AdoptFind>,
     unreadable: Vec<UnreadableFile>,
     /// The generation of the discovery listing `adopt` and `unreadable`
@@ -215,6 +221,7 @@ impl DecisionSet {
             held_lost: std::collections::BTreeSet::new(),
             changes: BTreeMap::new(),
             unjudged: BTreeMap::new(),
+            findings: BTreeMap::new(),
             adopt: Vec::new(),
             unreadable: Vec::new(),
             discovery_generation: None,
@@ -287,6 +294,27 @@ impl DecisionSet {
             self.unjudged
                 .insert((backend.to_string(), file.file.clone()), file);
         }
+    }
+
+    /// Replace one backend's files the lock holds back or has not approved.
+    /// Listed from the next refresh; the tick calls this with the other
+    /// capability setters, under one lock.
+    pub(crate) fn set_capability_findings(
+        &mut self,
+        backend: &str,
+        findings: Vec<CapabilityFinding>,
+    ) {
+        self.findings.retain(|(owner, _), _| owner != backend);
+        for finding in findings {
+            self.findings
+                .insert((backend.to_string(), finding.file.clone()), finding);
+        }
+    }
+
+    /// Rebuild the items now, so a change made under the same lock shows
+    /// before the caller answers.
+    pub(crate) fn republish(&mut self) {
+        self.refresh();
     }
 
     /// Replace one backend's capability changes; the source is `Ready` once
@@ -612,16 +640,45 @@ pub(crate) struct Shared {
 /// What a resolve recorded, for the retry of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Outcome {
+    /// Which kind of decision it resolved: a retry is judged by the caller's
+    /// permission for that kind.
+    pub(crate) kind: OutcomeKind,
     /// The id of the note it wrote.
     pub(crate) event_id: String,
     /// The scope digest it was resolved at.
     pub(crate) scope_digest: String,
+    /// For a capability approval, what its answer said about the committed
+    /// audit event and the reload, so a retry replays the same facts.
+    pub(crate) status: Option<ApprovalStatus>,
+}
+
+/// What an approval's answer reported beyond the lock commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ApprovalStatus {
+    /// Whether the committed audit event was appended.
+    pub(crate) audit_recorded: bool,
+    /// Whether the reload after the commit worked.
+    pub(crate) reloaded: bool,
+}
+
+/// The kind of decision a recorded [`Outcome`] resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutcomeKind {
+    /// An access request's deny.
+    Access,
+    /// A capability's approval into the lock.
+    Capability,
+    /// A missing lock's migration: never replayed, since a retry may name
+    /// other files than the recorded one did.
+    Migration,
 }
 
 /// What an open decision id names.
 pub(crate) enum Lookup {
     /// An access request, with the raw parts a decision names.
     Access(Box<items::OpenRequest>),
+    /// A capability the lock holds back or has not approved, as listed.
+    Capability(Box<CapabilityHit>),
     /// Another kind of decision, which a resolve does not take.
     Other,
 }
@@ -647,9 +704,14 @@ impl Shared {
             .cloned()
     }
 
-    /// Whether `id` was resolved here, at any digest.
-    pub(crate) fn resolved(&self, id: &str) -> bool {
-        self.outcomes.lock().contains_key(id)
+    /// The kind of decision `id` was resolved as here, at any digest; `None`
+    /// if it never was.
+    pub(crate) fn recorded_kind(&self, id: &str) -> Option<OutcomeKind> {
+        self.outcomes
+            .lock()
+            .get(id)
+            .and_then(|done| done.first())
+            .map(|first| first.kind)
     }
 
     /// Remember what resolving `id` answered.
@@ -683,8 +745,21 @@ impl Shared {
         Ok(set
             .items
             .iter()
-            .any(|item| item.get("id").and_then(Value::as_str) == Some(id))
-            .then_some(Lookup::Other))
+            .find(|item| item.get("id").and_then(Value::as_str) == Some(id))
+            .map(|item| {
+                let capability = item
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .is_some_and(|kind| CAPABILITY_KINDS.contains(&kind));
+                if capability {
+                    Lookup::Capability(Box::new(CapabilityHit {
+                        item: item.clone(),
+                        found: items::finding_of(&set, id),
+                    }))
+                } else {
+                    Lookup::Other
+                }
+            }))
     }
 
     /// Apply `change` under the write lock.

@@ -127,7 +127,7 @@ async fn predicted_next_is_scoped() {
 async fn cost_suggestion_alternative_is_scoped() {
     let f = fixture_with(Auth::Keys, |meta| {
         let config = crate::cost_accounting::config::CostGovernanceConfig {
-            enabled: true,
+            enabled: Some(true),
             tool_costs: HashMap::from([
                 ("alpha_read".to_string(), 0.01),
                 ("beta_tool".to_string(), 0.001),

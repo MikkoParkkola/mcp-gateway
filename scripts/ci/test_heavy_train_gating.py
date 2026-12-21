@@ -31,7 +31,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_docs_only_gating import (  # noqa: E402
-    HEAVY_GATE, HEAVY_JUDGED, POST_MERGE_SKIPPED, RELEASE_PRS, ROOT, SKIPPED, as_train, ctx, runs,
+    HEAVY_GATE, HEAVY_JUDGED, POST_MERGE_SKIPPED, RELEASE_PRS, ROOT, SKIPPED, as_train, ctx, runs, with_needs,
 )
 from test_throwaway_routing import evaluate  # noqa: E402
 
@@ -83,14 +83,6 @@ def contexts() -> dict[str, tuple[dict, bool]]:
         "release tag": (event("push", "refs/tags/v4.0.0"), False),
         "workflow dispatch": (event("workflow_dispatch", "refs/heads/main"), False),
     }
-
-
-def with_needs(job: dict, c: dict, result: str) -> dict:
-    """`c` with every dependency of `job` other than scope at `result`."""
-    needs = job.get("needs") or []
-    needs = [needs] if isinstance(needs, str) else needs
-    extra = {n: {"result": result, "outputs": {}} for n in needs if n != "scope"}
-    return dict(c, needs=dict(c["needs"], **extra))
 
 
 def wanted(job: str, label: str) -> bool:

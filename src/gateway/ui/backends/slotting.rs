@@ -120,7 +120,7 @@ pub(super) async fn read_expecting(
 ) -> Result<Config, Box<Response>> {
     let read = {
         let path = path.to_path_buf();
-        tokio::task::spawn_blocking(move || Config::load_literal_with_text(&path)).await
+        tokio::task::spawn_blocking(move || Config::load_literal_with_text_checked(&path)).await
     };
     let Ok(Ok((config, _))) = read else {
         return Err(Box::new(
@@ -173,7 +173,7 @@ pub(super) async fn prepare(
     let limit = store.limit();
     let over: Vec<(&'static str, String)> = literals
         .iter()
-        .filter(|literal| literal.value.as_bytes().len() > limit)
+        .filter(|literal| literal.value.expose_bytes().len() > limit)
         .map(|literal| ("value_too_large", literal.field()))
         .collect();
     if !over.is_empty() {

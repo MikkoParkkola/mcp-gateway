@@ -3,29 +3,24 @@
 use std::{fs, path::Path};
 
 use mcp_gateway::{
-    protocol::{Prompt, PromptArgument, Resource, Tool, ToolAnnotations},
+    protocol::{Prompt, PromptArgument, Resource, Tool},
     trust::{generator, schema::TrustCard},
 };
 use serde_json::json;
 
 #[test]
 fn mik_6556_schema_facade_and_generator_emit_explicit_cbom_fields() {
-    let tool = Tool {
-        name: "search_docs".to_string(),
-        title: None,
-        description: Some("Search docs".to_string()),
-        input_schema: json!({"type": "object", "properties": {"q": {"type": "string"}}}),
-        output_schema: None,
-        annotations: Some(ToolAnnotations {
-            title: None,
-            read_only_hint: Some(true),
-            destructive_hint: Some(false),
-            idempotent_hint: None,
-            open_world_hint: Some(false),
-        }),
-        role: None,
-        projection: None,
-    };
+    let tool: Tool = serde_json::from_value(json!({
+        "name": "search_docs",
+        "description": "Search docs",
+        "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}},
+        "annotations": {
+            "readOnlyHint": true,
+            "destructiveHint": false,
+            "openWorldHint": false,
+        },
+    }))
+    .expect("a valid tool definition");
 
     let card: TrustCard = generator::trust_card_from_tool("docs", &tool);
     let body = serde_json::to_value(&card).expect("TrustCard serializes");
@@ -52,38 +47,29 @@ fn mik_6556_schema_facade_and_generator_emit_explicit_cbom_fields() {
 
 #[test]
 fn mik_6556_live_metadata_generator_captures_prompts_resources_and_is_deterministic() {
-    let search_tool = Tool {
-        name: "search_docs".to_string(),
-        title: None,
-        description: Some("Search docs".to_string()),
-        input_schema: json!({"type": "object", "properties": {"q": {"type": "string"}}}),
-        output_schema: None,
-        annotations: Some(ToolAnnotations {
-            title: None,
-            read_only_hint: Some(true),
-            destructive_hint: Some(false),
-            idempotent_hint: None,
-            open_world_hint: Some(false),
-        }),
-        role: None,
-        projection: None,
-    };
-    let write_tool = Tool {
-        name: "write_docs".to_string(),
-        title: None,
-        description: Some("Write docs".to_string()),
-        input_schema: json!({"type": "object", "properties": {"body": {"type": "string"}}}),
-        output_schema: Some(json!({"type": "object", "properties": {"ok": {"type": "boolean"}}})),
-        annotations: Some(ToolAnnotations {
-            title: None,
-            read_only_hint: Some(false),
-            destructive_hint: Some(true),
-            idempotent_hint: None,
-            open_world_hint: Some(false),
-        }),
-        role: None,
-        projection: None,
-    };
+    let search_tool: Tool = serde_json::from_value(json!({
+        "name": "search_docs",
+        "description": "Search docs",
+        "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}},
+        "annotations": {
+            "readOnlyHint": true,
+            "destructiveHint": false,
+            "openWorldHint": false,
+        },
+    }))
+    .expect("a valid tool definition");
+    let write_tool: Tool = serde_json::from_value(json!({
+        "name": "write_docs",
+        "description": "Write docs",
+        "inputSchema": {"type": "object", "properties": {"body": {"type": "string"}}},
+        "outputSchema": {"type": "object", "properties": {"ok": {"type": "boolean"}}},
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": true,
+            "openWorldHint": false,
+        },
+    }))
+    .expect("a valid tool definition");
     let prompt = Prompt {
         name: "summarize".to_string(),
         title: Some("Summarize".to_string()),

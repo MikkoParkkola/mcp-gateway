@@ -130,6 +130,7 @@ fn callback_urls_must_be_absolute_https_with_a_host() {
 /// A non-admin principal `p` holding no credential.
 fn plain_caller() -> Caller {
     Caller {
+        previous_secret: false,
         principal: Some("p".to_owned()),
         identity: None,
         read_key: None,
@@ -239,6 +240,7 @@ fn operator_types_are_seen_by_admins_only() {
         kind: crate::events::types::SourceKind::GatewayOperational,
     };
     let caller = |admin| Caller {
+        previous_secret: false,
         principal: Some("p".to_owned()),
         identity: None,
         read_key: None,
@@ -350,7 +352,7 @@ async fn the_commit_admits_only_a_detected_or_unneeded_transport() {
         Some(-32000),
         "unresolved"
     );
-    assert_eq!(code("backend.s.prompts_changed"), Some(-32014), "refused");
+    assert_eq!(code("backend.s.prompts_changed"), Some(-32026), "refused");
     assert_eq!(
         code("backend.c.resources_changed"),
         None,
@@ -359,7 +361,7 @@ async fn the_commit_admits_only_a_detected_or_unneeded_transport() {
     assert_eq!(code("backend.u.tools_changed"), None, "gateway-generated");
     assert_eq!(
         code("backend.gone.resources_changed"),
-        Some(-32011),
+        Some(-32023),
         "removed"
     );
 
@@ -419,7 +421,7 @@ async fn the_commit_admits_no_silent_start_after_its_check() {
         .await;
     assert_eq!(
         refused.err().map(|e| e.code),
-        Some(-32011),
+        Some(-32023),
         "no source offers it"
     );
     let source = hub
@@ -438,7 +440,7 @@ async fn the_commit_admits_no_silent_start_after_its_check() {
             .await
             .err()
             .map(|e| e.code),
-        Some(-32012),
+        Some(-32024),
         "an ineligible backend gets no silent start"
     );
     assert!(
@@ -450,7 +452,7 @@ async fn the_commit_admits_no_silent_start_after_its_check() {
             .await
             .err()
             .map(|e| e.code),
-        Some(-32011),
+        Some(-32023),
         "a backend removed since the check gets no silent start"
     );
     assert!(first("backend.gone.tools_changed").await.is_ok());

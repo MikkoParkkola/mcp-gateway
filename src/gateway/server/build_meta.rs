@@ -199,12 +199,15 @@ impl Gateway {
 
         // ── Cost governance (feature-gated) ──────────────────────────────────
         #[cfg(feature = "cost-governance")]
-        let (cost_registry_opt, budget_enforcer_opt) =
-            persistence::boot_cost_governance(&self.config.cost_governance, &data_dir);
+        let (cost_registry_opt, budget_enforcer_opt) = persistence::boot_cost_governance_from(
+            &self.config.cost_governance,
+            &data_dir,
+            Some(&crate::config_persistence::legacy_data_dir()),
+        );
         // MIK-8507: only an API key is charged per key, so name each `per_key`
         // entry that can never limit anyone rather than ignore it silently.
         #[cfg(feature = "cost-governance")]
-        if self.config.cost_governance.enabled {
+        if self.config.cost_governance.is_enabled() {
             let why = if self.config.auth.enabled {
                 "names no configured API key"
             } else {
@@ -240,7 +243,12 @@ impl Gateway {
         .with_exposed_meta_tools(&self.config.meta_mcp.exposed_meta_tools)
         .with_expose_stats_tool(self.config.meta_mcp.expose_stats_tool)
         .with_prompts_resources_fetch_timeout(self.config.meta_mcp.prompts_resources_fetch_timeout)
-        .with_caller_identity(self.config.security.caller_identity.clone());
+        .with_caller_identity_reserving(
+            self.config.security.caller_identity.clone(),
+            crate::personal_accounts::reserved_clients::ReservedClients::from_accounts(
+                self.config.accounts.as_ref(),
+            ),
+        );
 
         #[cfg(feature = "cost-governance")]
         if let (Some(registry), Some(enforcer)) = (cost_registry_opt, budget_enforcer_opt) {

@@ -119,6 +119,7 @@ jobs:
         run: cargo install cargo-llvm-cov --locked --version "$COVERAGE_LLVM_COV"
       - name: Pinned task SDK and Redis
         run: |
+          bash scripts/ci/apt-drop-microsoft.sh
           sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-venv
           python3 -m venv "$RUNNER_TEMP/sdk"
           "$RUNNER_TEMP/sdk/bin/python" -m pip install --disable-pip-version-check \
@@ -167,6 +168,14 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
       - name: Install cargo-llvm-cov
         run: cargo install cargo-llvm-cov --locked --version "$COVERAGE_LLVM_COV"
+      - name: Install fish (completion rows)
+        if: matrix.part == 'int-a'
+        run: |
+          bash scripts/ci/apt-drop-microsoft.sh
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fish
+          fish --version
+          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
       - name: Run the part
         env:
           PART: ${{ matrix.part }}

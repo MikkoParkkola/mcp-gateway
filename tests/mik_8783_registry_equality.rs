@@ -85,11 +85,12 @@ fn gaps(left: &BTreeSet<String>, right: &BTreeSet<String>) -> (Vec<String>, Vec<
     )
 }
 
-const RETIRED_SETTINGS: [&str; 7] = [
+const RETIRED_SETTINGS: [&str; 8] = [
     "capabilities.stale_check_secs",
     "cache.enabled",
     "failsafe.retry.enabled",
     "failsafe.circuit_breaker.enabled",
+    "failsafe.rate_limit.enabled",
     "auth.client_circuit_breaker.enabled",
     "security.signature_chain.max_links",
     "server.protocol_revision_window",

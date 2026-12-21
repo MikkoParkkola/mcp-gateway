@@ -561,7 +561,7 @@ fn invalidate_revokes_durably_and_retires_prior_lease() {
     assert_eq!(fx.observer_calls.load(Ordering::SeqCst), 1);
 
     fx.service
-        .invalidate(&alice())
+        .invalidate(&alice(), crate::personal_accounts::ProviderFamily::Other)
         .expect("invalidate durably revokes");
     assert_eq!(
         fx.service.release(&lease),
@@ -592,6 +592,9 @@ fn invalidate_revokes_durably_and_retires_prior_lease() {
 
 #[path = "service_refresh_tests.rs"]
 mod service_refresh_tests;
+
+#[path = "service_scope_tests.rs"]
+mod service_scope_tests;
 
 #[path = "service_singleflight_tests.rs"]
 mod service_singleflight_tests;

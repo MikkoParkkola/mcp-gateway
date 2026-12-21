@@ -428,14 +428,16 @@ impl HistoryHook {
     /// gateway.yaml, then each env file (design D-3 M6: the grants file is
     /// not part of a config version; grants versions are recorded separately).
     fn version_files(&self, raw: &RawInputs) -> Vec<StoredFile> {
+        // The two places raw input bytes leave the wiping type: a version's
+        // files are kept, and written to the history file.
         let mut files = Vec::with_capacity(raw.env_files.len() + 1);
         files.push(StoredFile {
             path: self.config_path.clone(),
-            bytes: Some(raw.gateway_yaml.clone()),
+            bytes: Some(raw.gateway_yaml.expose_bytes().to_vec()),
         });
         files.extend(raw.env_files.iter().map(|(path, bytes)| StoredFile {
             path: path.clone(),
-            bytes: bytes.clone(),
+            bytes: bytes.as_ref().map(|b| b.expose_bytes().to_vec()),
         }));
         files
     }
@@ -487,7 +489,7 @@ fn load_state(path: &Path) -> Result<State, String> {
     let Some(text) = read_stored(path)? else {
         return Ok(State::default());
     };
-    serde_json::from_slice(text.as_bytes()).map_err(|error| error.to_string())
+    serde_json::from_slice(text.expose_bytes()).map_err(|error| error.to_string())
 }
 
 /// A stored version written before `source` existed is a file reload.
