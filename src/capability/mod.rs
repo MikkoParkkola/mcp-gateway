@@ -133,6 +133,9 @@ mod verify_misc_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod verify_new_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod verify_no_lock_tests;
 mod watcher;
 
 pub(crate) use attribution::apply_attribution;

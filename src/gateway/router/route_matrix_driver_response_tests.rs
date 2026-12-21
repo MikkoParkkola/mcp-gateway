@@ -390,14 +390,41 @@ pub(crate) struct Rebuilt {
 /// sends the delivered prose and the stuffing on the same route. The relay
 /// receipt is rebuilt from the delivered bytes, so only the prose is caught.
 pub(crate) async fn read_then_relay_rebuilt(route: HttpRoute) -> Rebuilt {
-    read_then_relay_stuffed(route, stuffed_info, Relayed::Text(STUFFED_INFO)).await
+    read_then_relay_stuffed(
+        route,
+        stuffed_info,
+        Relayed::Text(STUFFED_INFO),
+        Sample::EveryKgram,
+    )
+    .await
+}
+
+/// [`read_then_relay_rebuilt`] under the process's own keyed 1-in-4 sample,
+/// whose verdict on the delivered prose follows the hash key.
+pub(crate) async fn read_then_relay_rebuilt_keyed(route: HttpRoute) -> Rebuilt {
+    read_then_relay_stuffed(
+        route,
+        stuffed_info,
+        Relayed::Text(STUFFED_INFO),
+        Sample::Keyed,
+    )
+    .await
 }
 
 /// [`read_then_relay_rebuilt`] with the backend answering [`prose_only`]:
 /// the second send carries the `sig` of the gateway's own signature on the
 /// read (R-OWNSIG).
 pub(crate) async fn read_then_relay_own_signature(route: HttpRoute) -> Rebuilt {
-    read_then_relay_stuffed(route, prose_only, Relayed::OwnSignature).await
+    read_then_relay_stuffed(route, prose_only, Relayed::OwnSignature, Sample::EveryKgram).await
+}
+
+/// Which k-grams of a delivered text the collusion detector keeps.
+#[derive(Clone, Copy)]
+enum Sample {
+    /// Every one, so a verdict does not depend on the per-process hash key.
+    EveryKgram,
+    /// The keyed 1-in-4 sample production uses.
+    Keyed,
 }
 
 /// The signed, relayed read of `answer`, then `k-budget` sending the
@@ -406,7 +433,14 @@ async fn read_then_relay_stuffed(
     route: HttpRoute,
     answer: fn() -> Value,
     relayed: Relayed,
+    sample: Sample,
 ) -> Rebuilt {
+    // R-REBUILD and R-OWNSIG assert the delivered prose's relay is refused: a
+    // keyed sample keeps fewer than two of its 35 k-grams for about 5e-4 of
+    // hash keys, which would turn the row red for that process.
+    if matches!(sample, Sample::EveryKgram) {
+        fixture::keep_every_kgram_next();
+    }
     let (_dir, log) = temp_log(None);
     let fx = fixture::fixture_signed_relayed_logged(Answer::Built(answer), log, surfacing).await;
     let read = match route {

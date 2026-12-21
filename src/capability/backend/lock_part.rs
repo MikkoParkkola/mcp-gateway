@@ -239,7 +239,7 @@ impl CapabilityBackend {
         if mode != snapshot.base && mode != snapshot.produced {
             return Err(Discarded);
         }
-        let changed = live.observed() != &snapshot.observed;
+        let changed = live.is_news(&snapshot.observed);
         live.refresh(snapshot.observed.clone());
         Ok(changed.then_some(snapshot.observed))
     }
@@ -270,12 +270,13 @@ impl CapabilityBackend {
     }
 
     /// The read and the state write, one refresh at a time: a later read
-    /// always lands last. The observation, when it differs from the last.
+    /// always lands last. Returns the observation when it is news: the first
+    /// look (even when it equals the initial `Missing`) or a change from the last.
     async fn read_lock_once(&self) -> Option<Observed> {
         let (config, roots) = self.lock_inputs()?;
         let _one_at_a_time = self.hold_lock_refresh().await;
         let observed = observe_off_thread(config, roots).await;
-        let changed = self.lock.read().observed() != &observed;
+        let changed = self.lock.read().is_news(&observed);
         self.lock.write().refresh(observed.clone());
         changed.then_some(observed)
     }
