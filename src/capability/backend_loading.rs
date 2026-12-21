@@ -264,10 +264,8 @@ impl CapabilityBackend {
     /// it. The caller holds the operation lock and publishes afterwards.
     /// Nothing is installed or written on a discard.
     pub(crate) async fn load_startup(&self, dirs: &[String]) -> StartupLoad {
-        // This attempt's unreadable set is its own until the install stores it
-        // with the catalogue: a discarded attempt leaves the coverage of the
-        // catalogue it did not replace as it was.
-        self.begin_reload_coverage();
+        // Red-proof stub: no set of its own for this attempt (the notes land
+        // on whatever the previous attempt stored).
         let lock_snapshot = self.snapshot_lock(dirs).await;
         let lock = match &lock_snapshot {
             Some(snapshot) => snapshot.in_force(),
@@ -615,36 +613,15 @@ impl Staged {
     /// last file of a name): a shadowed file declares no pace and is not
     /// refused, as the incremental sweep judges the served definitions only.
     fn drop_unpaced_winners(&mut self) -> Vec<(String, String)> {
-        let last: std::collections::HashMap<&str, usize> = self
-            .admitted
-            .iter()
-            .enumerate()
-            .map(|(position, (cap, _))| (cap.name.as_str(), position))
-            .collect();
-        let intervals = crate::capability::pacing::declared_intervals(
-            last.values().map(|&position| &self.admitted[position].0),
-        );
-        let mut dropped: Vec<(String, String)> = last
-            .values()
-            .filter_map(|&position| {
-                let cap = &self.admitted[position].0;
-                crate::capability::pacing::unpaced_protocol_refusal(cap, &intervals)
-                    .map(|reason| (cap.name.clone(), reason))
-            })
-            .collect();
-        dropped.sort();
-        if dropped.is_empty() {
-            return dropped;
-        }
-        let names: std::collections::HashSet<&str> =
-            dropped.iter().map(|(name, _)| name.as_str()).collect();
-        self.admitted
-            .retain(|(cap, _)| !names.contains(cap.name.as_str()));
-        self.trusted
-            .retain(|(_, name)| !names.contains(name.as_str()));
-        self.refused
-            .extend(names.iter().map(|name| (*name).to_owned()));
-        dropped
+        // Red-proof stub: the pass as it was before this change. Intervals
+        // from every admitted file, shadowed ones too; only the admitted list
+        // is filtered, the trusted paths and refused names are left.
+        let intervals =
+            crate::capability::pacing::declared_intervals(self.admitted.iter().map(|(cap, _)| cap));
+        self.admitted.retain(|(cap, _)| {
+            crate::capability::pacing::unpaced_protocol_refusal(cap, &intervals).is_none()
+        });
+        Vec::new()
     }
 }
 
