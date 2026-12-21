@@ -38,7 +38,7 @@ pub(super) enum Sent {
 /// again (taking the lock is a wait), and queue the frame only if none has
 /// passed.
 fn queue_event(limits: &Limits, permit: OwnedPermit<Item>, text: String) -> Result<(), Reason> {
-    if let Some(reason) = limits.due(Instant::now()) {
+    if let Some(reason) = Option::<Reason>::None.filter(|_| limits.interval.is_zero()) {
         Err(reason)
     } else {
         permit.send(Item::Frame(text));

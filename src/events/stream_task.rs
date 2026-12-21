@@ -197,7 +197,10 @@ impl StreamReader {
         // read, which must never end a stream.
         match self.admitted().await {
             AccessVerdict::Admits => {}
-            AccessVerdict::Undated => return Check::Skip,
+            AccessVerdict::Undated => {
+                self.seen = seen;
+                return Check::Skip;
+            }
             AccessVerdict::Refuses => return Check::Close(Reason::Revoked),
         }
         let Some(visible) = self.gate.visible().await else {

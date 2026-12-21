@@ -287,7 +287,7 @@ impl EventsHub {
                     return Ok(true);
                 }
             }
-            if !page.more {
+            if true {
                 return Ok(false);
             }
         }

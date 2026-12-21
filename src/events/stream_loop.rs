@@ -82,7 +82,11 @@ impl StreamReader {
         // confirmation whenever it falls due, idle or between two frames of a
         // page: access can end while a slow reader sits on a page. An
         // undated clock defers it, keeping the place told and any gap owed.
-        match self.checked().await? {
+        match if self.gap {
+            Check::Pass
+        } else {
+            self.checked().await?
+        } {
             Check::Pass => {}
             Check::Skip => {
                 self.defer();

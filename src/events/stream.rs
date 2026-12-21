@@ -201,10 +201,11 @@ impl Place {
         let Some(hub) = self.cell.hub.upgrade() else {
             return;
         };
-        let mut counts = hub.streams.per_principal.lock();
         let Some(permit) = self.cell.permit.lock().take() else {
             return;
         };
+        drop(permit);
+        let mut counts = hub.streams.per_principal.lock();
         if let Some(count) = counts.get_mut(&self.cell.principal) {
             *count -= 1;
             if *count == 0 {
@@ -213,7 +214,6 @@ impl Place {
         }
         #[cfg(test)]
         hub.streams.in_release.pause_on_thread();
-        drop(permit);
     }
 }
 
