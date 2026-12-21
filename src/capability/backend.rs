@@ -77,6 +77,8 @@ pub struct DirectoryLoad {
     /// examined, so the catalogue built from it is partial. The startup load
     /// notes it and marks the catalogue partial itself; a caller of the
     /// incremental load records it.
+    // Red-proof stub only: the stubbed startup load leaves this unread.
+    #[allow(dead_code)]
     pub(crate) partial: bool,
 }
 
@@ -87,6 +89,8 @@ pub(crate) enum StartupLoad {
     Installed(Vec<(String, std::result::Result<DirectoryLoad, String>)>),
     /// The lock changed while the roots were read: nothing was installed, and
     /// neither the lock state nor the findings were written.
+    // Red-proof stub only: the stubbed load never constructs this.
+    #[allow(dead_code)]
     Discarded,
 }
 
