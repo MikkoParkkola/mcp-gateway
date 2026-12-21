@@ -5,7 +5,7 @@
 //! runs inside them as `__preview-sandbox` and `__preview-drop`.
 
 mod ca_bundle;
-mod control_client;
+use super::control_client;
 mod drop;
 mod fetch_step;
 mod fetch_uv;
@@ -30,6 +30,7 @@ use host_facts::classify;
 use host_facts::{HostFacts, classify_with};
 use plan::{HostNamespaces, Plan};
 
+use super::launch::start_with;
 use super::{Refusal, Started, Target};
 use crate::capability::resolve_command;
 
@@ -148,43 +149,6 @@ async fn start_phased(
         launcher::launch_prepared(&mut prepared, &helper, deadline).await
     };
     start_with(prepare, launch, deadline).await
-}
-
-/// The one start: `prepare` on the blocking pool (it probes versions and
-/// binds sockets, so it may block), under the caller's runtime; past
-/// `deadline` once it returns, a refusal and no launch; otherwise `launch`.
-pub(super) async fn start_with<X, T, L>(
-    prepare: impl FnOnce() -> Result<X, Refusal> + Send + 'static,
-    launch: impl FnOnce(X) -> L,
-    deadline: tokio::time::Instant,
-) -> Result<T, Box<super::StartFailed>>
-where
-    X: Send + 'static,
-    L: std::future::Future<Output = Result<T, Box<super::StartFailed>>>,
-{
-    let refused = |refusal| {
-        Box::new(super::StartFailed {
-            refusal,
-            unreaped: None,
-        })
-    };
-    let handle = tokio::runtime::Handle::current();
-    let prepared = tokio::task::spawn_blocking(move || {
-        // Binding the sockets needs the runtime for the whole prepare.
-        let _entered = handle.enter();
-        prepare()
-    })
-    .await
-    .map_err(|e| refused(Refusal::Step(format!("preparing the preview ({e})"))))?
-    .map_err(refused)?;
-    // Checked once the prepare is back, never raced against it: a prepare
-    // that finished late is refused, never launched.
-    if tokio::time::Instant::now() >= deadline {
-        return Err(refused(Refusal::Step(
-            "the preview's deadline passed before the launch".into(),
-        )));
-    }
-    launch(prepared).await
 }
 
 /// Whether this host runs the sandbox: the real setup once with `/bin/true`.

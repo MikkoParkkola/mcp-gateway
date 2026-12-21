@@ -12,7 +12,6 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 use tracing::warn;
 
-use crate::backend::BackendRegistry;
 use crate::capability::CapabilityBackend;
 
 /// The wait after `failed` failed attempts: 1, 2, 4, 8, 16 seconds, then every
@@ -58,11 +57,10 @@ async fn stopped(shutdown: &mut broadcast::Receiver<()>) {
 /// Run `attempt` until it publishes. A refusal the scan returns (the account
 /// gate) is final and handed back; a panic or join failure is noted on the
 /// backend and retried after its backoff. No lock is held between attempts.
-/// Shutdown ends the owner: a scan that never published is ended as it always
-/// was when its task was dropped.
+/// Shutdown ends the owner: a scan that never published stays incomplete, as
+/// the gateway is going away and nothing may announce an empty catalogue.
 pub(super) async fn own_startup<F, Fut>(
     backend: &Arc<CapabilityBackend>,
-    registry: &Arc<BackendRegistry>,
     mut shutdown: broadcast::Receiver<()>,
     mut attempt: F,
 ) -> crate::Result<()>
@@ -76,11 +74,8 @@ where
         let joined = tokio::select! {
             joined = &mut running => joined,
             () = stopped(&mut shutdown) => {
-                // The attempt is dropped before the scan is ended, so it
-                // cannot publish or write while the scan is being ended.
                 running.abort();
                 let _ = running.await;
-                backend.end_failed(registry);
                 return Ok(());
             }
         };
@@ -101,10 +96,7 @@ where
                 backend.note_scan_attempt_failed();
                 tokio::select! {
                     () = tokio::time::sleep(wait) => {}
-                    () = stopped(&mut shutdown) => {
-                        backend.end_failed(registry);
-                        return Ok(());
-                    }
+                    () = stopped(&mut shutdown) => return Ok(()),
                 }
             }
         }

@@ -63,9 +63,11 @@ async fn unchanged_reload_keeps_the_stream() {
     assert_eq!(method(&reader.frame().await), HEARTBEAT);
 }
 
-// 4.4: a purely additive schema change ends the stream too. SEP-3415 says
-// it must not; no additive-aware compare exists here, so any change ends
-// it and the client reconnects. This row pins that stated deviation.
+// 4.4, a KNOWN LIMIT, not the behaviour SEP-3415 asks for: a purely additive
+// schema change ends the stream too. SEP-3415 says it must not; no
+// additive-aware compare exists here, so any change ends it and the client
+// reconnects. The row pins that the end is the schema-change end for the
+// payload schema, so the limit cannot pass for an unrelated close.
 #[tokio::test(start_paused = true)]
 async fn additive_schema_change_terminates() {
     let f = fixture();
@@ -75,7 +77,10 @@ async fn additive_schema_change_terminates() {
         "properties": { "added": { "type": "string" } }
     });
     let close = reader.terminal().await;
+    assert_eq!(methods(&close), [TERMINATED, RESULT]);
     assert_eq!(code(&close[0]), -32026);
+    let want = json!({ "feature": "payloadSchema", "reason": "schema_changed" });
+    assert_eq!(error_data(&close[0]), &want);
 }
 
 /// A type whose source emits only while a subscription asks it to.

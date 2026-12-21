@@ -87,6 +87,22 @@ async fn subscribe(gw: &Gateway, key: &str, name: &str) -> Value {
     .await
 }
 
+/// What a row that got an unexpected answer prints: the answer first, then the
+/// gateway log, then a best-effort readiness snapshot (the readiness body names
+/// a degraded audit log). The answer and the log go to the test's output before
+/// the readiness request, so they survive a request that stalls. The HTTP
+/// status is in the answer's `data.gateway_http_status` when the gateway sets
+/// one.
+async fn mismatch_report(gw: &Gateway, name: &str, answer: &Value) -> String {
+    let head = format!(
+        "{name}: unexpected answer {answer}\n--- gateway log ---\n{}",
+        gw.stall_report()
+    );
+    eprintln!("{head}");
+    let (status, body) = gw.admin(None, "GET", "/readyz").await;
+    format!("{head}\n--- /readyz {status} ---\n{body}")
+}
+
 #[tokio::test]
 async fn ineligible_backends_refuse_upstream_events_with_the_reason() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -115,10 +131,14 @@ async fn ineligible_backends_refuse_upstream_events_with_the_reason() {
     for kind in ["resource_updated", "resources_changed", "prompts_changed"] {
         let name = format!("backend.idp.{kind}");
         let answer = subscribe(&gw, ALICE, &name).await;
-        assert_ne!(
-            error(&answer)["code"],
-            -32026,
-            "{name}: not refused, got {answer}"
+        // Neither the typed refusal nor the audit-unavailable answer: this
+        // backend must reach its own connect failure, not a gateway that has
+        // stopped admitting calls.
+        let code = error(&answer)["code"].clone();
+        assert!(
+            code != -32026 && code != -32005,
+            "{}",
+            mismatch_report(&gw, &name, &answer).await
         );
     }
     // MIK-7969: an unset key that cannot connect was never learned to be
@@ -126,10 +146,10 @@ async fn ineligible_backends_refuse_upstream_events_with_the_reason() {
     for kind in ["resource_updated", "resources_changed", "prompts_changed"] {
         let name = format!("backend.plain.{kind}");
         let answer = subscribe(&gw, ALICE, &name).await;
-        assert_eq!(
-            error(&answer)["code"],
-            -32000,
-            "{name}: backend error, got {answer}"
+        assert!(
+            error(&answer)["code"] == -32000,
+            "{}",
+            mismatch_report(&gw, &name, &answer).await
         );
     }
 }

@@ -105,6 +105,9 @@ mod stream_open_tests;
 mod stream_revoke_tests;
 #[cfg(tp5)]
 #[cfg(test)]
+mod stream_ring_tests;
+#[cfg(tp5)]
+#[cfg(test)]
 mod stream_seal_tests;
 #[cfg(tp5)]
 #[cfg(test)]

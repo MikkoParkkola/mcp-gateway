@@ -78,6 +78,8 @@ pub(super) struct Gate {
     pub dead: AtomicBool,
     /// The view check never answers: a backend that hangs.
     pub hang: AtomicBool,
+    /// How many times the full check asked for the live view (only it does).
+    pub visits: std::sync::atomic::AtomicUsize,
     pub hidden_backends: Mutex<HashSet<String>>,
     pub blocked: Mutex<HashSet<String>>,
     /// How long the judge takes to withhold a blocked frame (virtual time).
@@ -92,6 +94,7 @@ pub(super) struct Gate {
 #[async_trait::async_trait]
 impl StreamGate for Gate {
     async fn visible(&self) -> Option<HashSet<String>> {
+        self.visits.fetch_add(1, Ordering::SeqCst);
         if self.hang.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }

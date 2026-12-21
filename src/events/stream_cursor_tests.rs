@@ -141,8 +141,10 @@ async fn null_cursor_open_loses_nothing() {
     assert_eq!(method(&reader.frame().await), HEARTBEAT, "and only once");
 }
 
-// 2.30: an occurrence the judge withholds is left out, and the reader's
-// place still moves past it: a reconnect does not meet it again.
+// 2.30: an occurrence the judge withholds is left out, and a reconnect from
+// the cursor of a LATER event frame does not meet it again. (A reconnect from
+// a quiet heartbeat's place does: a heartbeat carries the place last told,
+// not the one this stream's reads reached; see the second half.)
 #[tokio::test(start_paused = true)]
 async fn blocked_frame_cursor_is_carried_forward() {
     let f = fixture();
@@ -189,7 +191,8 @@ async fn blocked_frame_cursor_is_carried_forward() {
 }
 
 // 2.31: the next page is read only once the reader has room: a backlog is
-// never rendered ahead of a reader that is not taking it.
+// never read or rendered ahead of a reader that is not taking it. Judge calls
+// show the rendering; the tap's read count shows the reading.
 #[tokio::test(start_paused = true)]
 async fn more_drain_reads_only_after_capacity() {
     let f = fixture();
@@ -207,8 +210,25 @@ async fn more_drain_reads_only_after_capacity() {
     };
     // One in the channel; the second waits for room before it is judged.
     assert_eq!(judged_events(), 1, "nothing judged ahead of the reader");
+    let reads = f.hub.tap_snapshots();
+    // The first page is 64 occurrences: with 63 taken the last goes into the
+    // channel, which is then full. The wait lets the stream task run up to
+    // its next wait for room; page two must not have been read by then.
+    let mut got = tags(&mut again, 63).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        f.hub.tap_snapshots(),
+        reads,
+        "page two read while the reader had no room"
+    );
+    got.extend(tags(&mut again, 37).await);
+    assert_eq!(
+        f.hub.tap_snapshots() - reads,
+        1,
+        "page two read once, after room"
+    );
     let want: Vec<String> = (0..100).map(|n| format!("e{n}")).collect();
-    assert_eq!(tags(&mut again, 100).await, want, "control: all in order");
+    assert_eq!(got, want, "control: all in order");
 }
 
 // 2.32: a backlog whose every frame is withheld still shows the reader a
