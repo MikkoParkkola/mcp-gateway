@@ -377,9 +377,10 @@ async fn a_polled_save_gives_up_on_a_held_repair_lock_at_its_bound() {
     std::fs::write(&path, "not json").unwrap();
     let lock_path = store.client_lock_path(backend, resource);
     // Taken with one non-blocking probe: `acquire` reads the real clock on Windows.
-    let _held = match crate::fs_lock::ExclusiveFileLock::try_lease(&lock_path) {
-        Ok(crate::fs_lock::Attempt::Taken(lock)) => lock,
-        _ => panic!("the fresh repair lock must be free for the fixture to hold it"),
+    let Ok(crate::fs_lock::Attempt::Taken(_held)) =
+        crate::fs_lock::ExclusiveFileLock::try_lease(&lock_path)
+    else {
+        panic!("the fresh repair lock must be free for the fixture to hold it");
     };
     let before = crate::fs_lock::lock_attempts(&lock_path);
 
@@ -402,7 +403,9 @@ async fn a_polled_save_gives_up_on_a_held_repair_lock_at_its_bound() {
                 saved = Some(result);
                 break;
             }
-            std::task::Poll::Pending => tokio::time::advance(Duration::from_millis(50)).await,
+            // Our own 50 ms sleep fires together with the lease's, and the
+            // timer driver has handled both before this task runs again.
+            std::task::Poll::Pending => tokio::time::sleep(Duration::from_millis(50)).await,
         }
     }
     let saved = saved.expect("the polled save must give up by its 200 ms bound");
