@@ -340,6 +340,36 @@ async fn a_deleted_not_loadable_file_leaves_no_item_without_a_reload() {
     .await;
 }
 
+/// A lock entry under a root that is not configured now (renamed away) is no
+/// file this gateway reads: an unreadable file there lists nothing, and the
+/// pass does not read it again each time.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_entry_under_a_root_no_longer_configured_lists_nothing() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let bench = Bench::start(&[], &[]).await;
+    let other = tempfile::TempDir::new().expect("an old root");
+    let old = other.path().join("o.yaml");
+    std::fs::write(&old, cap("old", "from a root renamed away")).expect("old file");
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o000)).expect("unreadable");
+    assert_unreadable(&old);
+    let root = bench.root.path().to_str().expect("utf-8 root").to_owned();
+    let other_root = other.path().to_str().expect("utf-8 root").to_owned();
+    let lock = format!(
+        "version: 1\nroots:\n  {}:\n    \"a.yaml\": {{sha256: \"{}\", name: approved}}\n  {}:\n    \"o.yaml\": {{sha256: \"{}\", name: old}}\n",
+        crate::yaml::double_quoted(&root),
+        crate::hashing::sha256_hex(cap("approved", "the approved one").as_bytes()),
+        crate::yaml::double_quoted(&other_root),
+        crate::hashing::sha256_hex(cap("old", "from a root renamed away").as_bytes()),
+    );
+    std::fs::write(bench.cfg.path().join("capabilities.lock"), lock).expect("lock");
+    bench.backend.detect_rug_pulls().await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let (status, body) = get(&bench.state, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(total(&body), 0, "{body}");
+}
+
 /// A held file put back after it was gone lists again on the next pass, with
 /// no reload: the clean-up never forgets what the loader found.
 #[tokio::test]
