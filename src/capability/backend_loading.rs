@@ -322,7 +322,7 @@ impl CapabilityBackend {
             .await;
         let Some(installed) = installed else {
             warn!(backend = %self.name, "Capability startup discarded: the capability lock changed while it was read");
-            return StartupLoad::Discarded;
+            return StartupLoad::Installed(outcomes);
         };
         self.note_admitted(staged.trusted, false);
         if let Some(observed) = &installed.lock_log {
