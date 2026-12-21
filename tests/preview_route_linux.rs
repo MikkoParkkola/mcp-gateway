@@ -23,8 +23,10 @@ mod preview_sandbox_common;
 #[macro_use]
 mod private_home;
 
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mcp_gateway::preview_sandbox::Refusal;
@@ -33,6 +35,11 @@ use serde_json::{Value, json};
 
 use gateway_bin::{ANY_PORT, logged_port};
 
+/// Runs one `sudo -n` step: its stdout, or an error naming it. Real sudo by
+/// default; a row passes its own to make one step fail, so no process-wide
+/// override exists for parallel rows to race on.
+type Runner = Box<dyn Fn(&[&str]) -> Result<String, String> + Send + Sync>;
+
 /// A fresh folder under `/usr/share`, made by root and then handed to this
 /// user. Dropping it removes its contents as this user and the folder itself
 /// as root; a failed removal fails the test, or is logged while unwinding.
@@ -40,6 +47,7 @@ struct SudoDir {
     path: PathBuf,
     /// Whether this user owns it yet; before that it is empty and root's.
     handed: bool,
+    run: Runner,
 }
 
 /// `sudo -n <args>`, with no input; its stdout on success.
@@ -62,13 +70,14 @@ fn sudo(args: &[&str]) -> Result<String, String> {
 const TEMPLATE: &str = "/usr/share/mcpg-preview-route-XXXXXXXX";
 
 impl SudoDir {
-    fn make() -> Result<Self, Refusal> {
+    fn make(run: Runner) -> Result<Self, Refusal> {
         // mktemp creates a new name atomically, so no existing folder is ever
         // taken over; the owner registers its cleanup before the hand-over.
-        let made = sudo(&["mktemp", "-d", TEMPLATE]);
+        let made = run(&["mktemp", "-d", TEMPLATE]);
         let mut dir = Self {
             path: PathBuf::from(made.map_err(Refusal::Step)?),
             handed: false,
+            run,
         };
         let path = dir.path.display().to_string();
         let owner = format!(
@@ -76,9 +85,9 @@ impl SudoDir {
             rustix::process::getuid().as_raw(),
             rustix::process::getgid().as_raw()
         );
-        sudo(&["chown", "--", &owner, &path]).map_err(Refusal::Step)?;
+        (dir.run)(&["chown", "--", &owner, &path]).map_err(Refusal::Step)?;
         dir.handed = true;
-        sudo(&["chmod", "0755", "--", &path]).map_err(Refusal::Step)?;
+        (dir.run)(&["chmod", "0755", "--", &path]).map_err(Refusal::Step)?;
         Ok(dir)
     }
 
@@ -95,7 +104,7 @@ impl SudoDir {
             Vec::new()
         };
         let path = self.path.to_str().expect("an ASCII path");
-        if let Err(e) = sudo(&["rmdir", "--", path]) {
+        if let Err(e) = (self.run)(&["rmdir", "--", path]) {
             errors.push(e);
         }
         errors
@@ -147,7 +156,12 @@ impl Drop for SudoDir {
 /// The sudo-made folder, or `None` where this host has no passwordless sudo
 /// and the sandbox rows are not required.
 fn sudo_dir() -> Option<SudoDir> {
-    let refusal = match SudoDir::make() {
+    sudo_dir_with(Box::new(sudo))
+}
+
+/// [`sudo_dir`] with the row's own runner.
+fn sudo_dir_with(run: Runner) -> Option<SudoDir> {
+    let refusal = match SudoDir::make(run) {
         Ok(dir) => return Some(dir),
         Err(refusal) => refusal,
     };
@@ -359,5 +373,169 @@ fn private_home_routes_to_the_override() {
     private_home::assert_routes_to_the_override(
         module_path!(),
         "private_home_routes_to_the_override",
+    );
+}
+
+/// The sudo step a faked runner fails after `mktemp` made the folder.
+#[derive(Clone, Copy, Debug)]
+enum Failing {
+    Chown,
+    Chmod,
+}
+
+/// What a faked runner's cleanup `rmdir` answers. It removes the folder in
+/// both cases, so a red run leaves nothing behind.
+#[derive(Clone, Copy, Debug)]
+enum Rmdir {
+    Succeeds,
+    Fails,
+}
+
+/// The first word of every call a faked runner saw, in order.
+type Calls = Arc<Mutex<Vec<String>>>;
+
+/// A runner whose `mktemp` makes a real temp folder, whose `failing` step
+/// fails, and whose `rmdir` removes the folder and then answers as `rmdir`
+/// says. Every call's first word lands in the returned log.
+fn faked(failing: Failing, rmdir: Rmdir) -> (Runner, Calls) {
+    let calls = Calls::default();
+    let log = Arc::clone(&calls);
+    let fail = match failing {
+        Failing::Chown => "chown",
+        Failing::Chmod => "chmod",
+    };
+    let run = move |args: &[&str]| -> Result<String, String> {
+        let step = args[0];
+        log.lock().expect("the call log").push(step.to_owned());
+        match step {
+            "mktemp" => {
+                let made = tempfile::Builder::new()
+                    .prefix("mcpg-sudo-dir-row-")
+                    .tempdir()
+                    .map_err(|e| format!("fake mktemp ({e})"))?;
+                Ok(made.keep().display().to_string())
+            }
+            "rmdir" => {
+                let path = args.last().expect("rmdir names its folder");
+                std::fs::remove_dir(path).map_err(|e| format!("fake rmdir ({e})"))?;
+                match rmdir {
+                    Rmdir::Succeeds => Ok(String::new()),
+                    Rmdir::Fails => Err("fake rmdir refused".to_owned()),
+                }
+            }
+            _ if step == fail => Err(format!("fake {step} refused")),
+            _ => Ok(String::new()),
+        }
+    };
+    (Box::new(run), calls)
+}
+
+/// A panic payload as text.
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+        .unwrap_or_default()
+}
+
+/// What `skip_or_fail` panics with where the sandbox is required.
+const REQUIRED_TEXT: &str = "the sandbox is required here but refused";
+
+/// E2E.4.1: a chown or chmod that fails after `mktemp` made the folder fails
+/// the row with that step's error, required mode or not, and is never the
+/// skip-or-fail refusal. A failed `mktemp` alone still skips or fails.
+#[test]
+fn a_failed_chown_or_chmod_after_mktemp_fails_and_never_skips() {
+    for failing in [Failing::Chown, Failing::Chmod] {
+        let (run, calls) = faked(failing, Rmdir::Succeeds);
+        let caught = std::panic::catch_unwind(AssertUnwindSafe(|| sudo_dir_with(run)));
+        let Err(payload) = caught else {
+            panic!("{failing:?}: a failed setup step returned instead of failing the row");
+        };
+        let text = panic_text(&*payload);
+        let step = format!("{failing:?}").to_lowercase();
+        assert!(
+            text.contains(&format!("fake {step} refused")),
+            "{failing:?}: {text}"
+        );
+        assert!(
+            !text.contains(REQUIRED_TEXT),
+            "{failing:?} came back as a skip: {text}"
+        );
+        let calls = calls.lock().expect("the call log").clone();
+        assert_eq!(
+            calls.last().map(String::as_str),
+            Some("rmdir"),
+            "{failing:?}: {calls:?}"
+        );
+    }
+    let mktemp_fails: Runner =
+        Box::new(|_: &[&str]| -> Result<String, String> { Err("fake mktemp refused".to_owned()) });
+    let caught = std::panic::catch_unwind(AssertUnwindSafe(|| sudo_dir_with(mktemp_fails)));
+    if std::env::var_os("PREVIEW_SANDBOX_REQUIRED").is_some() {
+        let payload = caught.expect_err("required mode fails on a refused mktemp");
+        assert!(panic_text(&*payload).contains(REQUIRED_TEXT));
+    } else {
+        assert!(matches!(caught, Ok(None)), "a refused mktemp skips here");
+    }
+}
+
+/// E2E.4.2: when cleanup also fails, the reported panic is still the setup
+/// step's error, and cleanup ran (its `rmdir` is in the log).
+#[test]
+fn a_cleanup_failure_never_hides_the_setup_error() {
+    for failing in [Failing::Chown, Failing::Chmod] {
+        let (run, calls) = faked(failing, Rmdir::Fails);
+        let caught = std::panic::catch_unwind(AssertUnwindSafe(|| sudo_dir_with(run)));
+        let Err(payload) = caught else {
+            panic!("{failing:?}: a failed setup step returned instead of failing the row");
+        };
+        let text = panic_text(&*payload);
+        let step = format!("{failing:?}").to_lowercase();
+        assert!(
+            text.contains(&format!("fake {step} refused")),
+            "{failing:?}: {text}"
+        );
+        assert!(
+            !text.contains("fake rmdir refused"),
+            "{failing:?}: cleanup won: {text}"
+        );
+        let calls = calls.lock().expect("the call log").clone();
+        assert!(
+            calls.iter().any(|c| c == "rmdir"),
+            "{failing:?}: no cleanup: {calls:?}"
+        );
+    }
+}
+
+/// How soon the readiness wait must give up on a gateway that exited: far
+/// under [`STARTUP`], so a wait that ignores the exit fails the row.
+const EXITED_BOUND: Duration = Duration::from_secs(10);
+
+/// E2E.4.4: readiness polling stops when the gateway process has exited, and
+/// says so with its exit status, instead of waiting out [`STARTUP`].
+#[tokio::test]
+async fn readiness_stops_when_the_gateway_has_exited() {
+    let home = tempfile::tempdir().expect("a home for the gateway");
+    let config = home.path().join("gateway.yaml");
+    std::fs::write(&config, "server: [\n").expect("a config the gateway refuses");
+    let began = std::time::Instant::now();
+    let started = tokio::spawn(async move {
+        Gateway::start(home.path(), &config).await;
+    });
+    let failed = tokio::time::timeout(STARTUP + Duration::from_secs(10), started)
+        .await
+        .expect("the readiness wait ends within its own bound")
+        .expect_err("a gateway that exited is never ready");
+    let waited = began.elapsed();
+    let text = panic_text(&*failed.into_panic());
+    assert!(
+        text.contains("exited with"),
+        "the panic names no exit: {text}"
+    );
+    assert!(
+        waited < EXITED_BOUND,
+        "readiness waited {waited:?} on an exited gateway"
     );
 }
