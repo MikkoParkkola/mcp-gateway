@@ -54,9 +54,8 @@ impl CapabilityBackend {
             .lock_in_force()
             .map(|lock| lock.digest().to_owned())
             .unwrap_or_default();
-        let mut held: Vec<CapabilityFinding> = self
-            .findings
-            .lock()
+        let loaded = self.lock_findings();
+        let mut held: Vec<CapabilityFinding> = loaded
             .iter()
             .filter_map(|found| {
                 let kind = match (found.verdict, &found.admission) {
@@ -69,6 +68,16 @@ impl CapabilityBackend {
                         FindingKind::NotLoadable
                     }
                 };
+                // A held file that is gone has nothing to list. The finding
+                // stays (a reload drops it, a file put back lists again on
+                // the next call), so no state is lost to a race.
+                let gone = matches!(
+                    std::fs::symlink_metadata(&found.path),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                );
+                if gone {
+                    return None;
+                }
                 Some(CapabilityFinding {
                     file: found.path.clone(),
                     root: found.root.clone(),
