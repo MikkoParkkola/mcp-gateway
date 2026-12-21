@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use super::lock::{Bench, CHANGED, NOT_LOADABLE, SHADOWS, Scan, Start, cap, of_kind};
+use super::lock::{Bench, CHANGED, NEW, NOT_LOADABLE, SHADOWS, Scan, Start, cap, of_kind};
 use super::*;
 
 #[cfg(unix)]
@@ -484,5 +484,34 @@ async fn a_file_turning_from_changed_to_shadowing_is_one_item_each_time() {
         (total(&second), of_kind(&second, SHADOWS).len()),
         (1, 1),
         "{second}"
+    );
+}
+
+/// ACCEPT.8: a file the last load held back as unlisted, then listed by a
+/// rewritten lock at other bytes, is seen by a scan as a change before any
+/// reload: the change is the one item, not the stale unlisted one beside it.
+#[tokio::test]
+async fn an_unlisted_file_a_new_lock_lists_at_other_bytes_is_one_item() {
+    let newcomer = cap("other", "a file the lock does not list");
+    let bench = Bench::start(&[("n.yaml", newcomer)], &[]).await;
+    with(&bench, NEW).await;
+    let root = bench.root.path().to_str().expect("utf-8 root").to_owned();
+    let lock = format!(
+        "version: 1\nroots:\n  {}:\n    \"a.yaml\": {{sha256: \"{}\", name: approved}}\n    \"n.yaml\": {{sha256: \"{}\", name: other}}\n",
+        crate::yaml::double_quoted(&root),
+        crate::hashing::sha256_hex(cap("approved", "the approved one").as_bytes()),
+        crate::hashing::sha256_hex(cap("other", "bytes the lock approved").as_bytes()),
+    );
+    std::fs::write(bench.cfg.path().join("capabilities.lock"), lock).expect("lock");
+    bench.backend.detect_rug_pulls().await;
+    let body = with(&bench, CHANGED).await;
+    assert_eq!(
+        (
+            total(&body),
+            of_kind(&body, CHANGED).len(),
+            of_kind(&body, NEW).len()
+        ),
+        (1, 1, 0),
+        "{body}"
     );
 }
