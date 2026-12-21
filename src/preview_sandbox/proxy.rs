@@ -171,9 +171,18 @@ struct Shared {
     /// Runs as a revoke's teardown starts, before its sockets shut.
     #[cfg(test)]
     on_end: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    /// Connections handed to this proxy's service, for the rows.
+    #[cfg(test)]
+    served: std::sync::atomic::AtomicUsize,
 }
 
 impl Shared {
+    /// End whatever fetch is live, under the lock (its Drop shuts the
+    /// tunnels): a second ender waits for this teardown.
+    fn end_live(&self) {
+        drop(lock(&self.live).take());
+    }
+
     fn revoke(&self, credential: &Credential) {
         // Ended under the lock (its Drop shuts the tunnels): a second revoker
         // waits for this teardown.
@@ -235,11 +244,15 @@ impl AllowlistProxy {
             allowed: Mutex::new(&admission::ALLOWED),
             #[cfg(test)]
             on_end: Mutex::new(None),
+            #[cfg(test)]
+            served: std::sync::atomic::AtomicUsize::new(0),
         });
         // Every fallible step comes first, so a failure leaves no task or
         // directory behind; the task is spawned only once all is bound.
-        let dir = private_dir(&runtime_base(runtime_dir))?;
-        let unix_path = dir.join("proxy.sock");
+        let base = runtime_base(runtime_dir);
+        socket_path_fits(&base)?;
+        let dir = private_dir(&base)?;
+        let unix_path = dir.join(SOCKET_NAME);
         let unix = std::os::unix::net::UnixListener::bind(&unix_path)
             .and_then(|l| l.set_nonblocking(true).map(|()| l))
             .and_then(UnixListener::from_std)
@@ -309,6 +322,12 @@ impl AllowlistProxy {
             .map(|l| l.credential.clone())
     }
 
+    /// How many connections this proxy's service was handed, for the rows.
+    #[cfg(test)]
+    pub(crate) fn served(&self) -> usize {
+        self.shared.served.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// Install `hook` to run as each revoke's teardown starts, for the rows.
     #[cfg(test)]
     pub(crate) fn set_on_end(&self, hook: Box<dyn Fn() + Send + Sync>) {
@@ -371,11 +390,7 @@ impl AllowlistProxy {
 impl Drop for AllowlistProxy {
     fn drop(&mut self) {
         self.accept.abort();
-        {
-            let mut live = lock(&self.shared.live);
-            // Ended under the lock; its Drop shuts the tunnels.
-            drop(live.take());
-        }
+        self.shared.end_live();
         if let Some(dir) = self.unix_path.parent() {
             let _ = std::fs::remove_dir_all(dir);
         }
@@ -418,6 +433,10 @@ pub(crate) const BOUNDS: Bounds = Bounds {
 /// Serve one accepted connection, or drop it (closing it) when the proxy
 /// is already serving [`MAX_CONNECTIONS`].
 fn serve_connection<S: Tunnel + 'static>(stream: S, shared: &Arc<Shared>) {
+    #[cfg(test)]
+    shared
+        .served
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let Ok(permit) = shared.permits.clone().try_acquire_owned() else {
         tracing::debug!("preview proxy at its connection bound; dropped a connection");
         return;
@@ -474,6 +493,49 @@ pub(super) fn runtime_base(xdg: Option<std::ffi::OsString>) -> PathBuf {
     }
 }
 
+/// The private directory's name: this prefix, then 16 random hex digits.
+/// Kept short, because the socket's whole path must fit the system's limit.
+const DIR_PREFIX: &str = "gwp-";
+
+/// The proxy socket's file name.
+const SOCKET_NAME: &str = "proxy.sock";
+
+/// The control socket's file name: the Linux launcher binds it in the
+/// proxy's directory, beside the proxy's socket, for a fetch.
+pub(super) const CONTROL_SOCKET_NAME: &str = "control.sock";
+
+/// The longest socket name bound in the proxy's directory on this system:
+/// on Linux the launcher's control socket; on macOS the proxy's own, the
+/// only one there.
+const LONGEST_SOCKET_NAME: &str = if cfg!(target_os = "linux") {
+    CONTROL_SOCKET_NAME
+} else {
+    SOCKET_NAME
+};
+
+/// The longest socket path the system binds: the socket address's path field
+/// (104 bytes on macOS, 108 on Linux) less its terminating zero byte.
+const SOCKET_PATH_MAX: usize = if cfg!(target_os = "macos") { 103 } else { 107 };
+
+/// Refuse, before anything is made, a base whose sockets would pass the
+/// system's path limit; the error names the base, the part the operator can
+/// shorten, never a socket's path. The path is measured as it will be built,
+/// with a directory name of the real length, so a base written with a
+/// trailing separator is measured exactly too.
+fn socket_path_fits(base: &Path) -> io::Result<()> {
+    let longest = base
+        .join(format!("{DIR_PREFIX}{}", "0".repeat(16)))
+        .join(LONGEST_SOCKET_NAME);
+    if longest.as_os_str().len() > SOCKET_PATH_MAX {
+        return Err(io::Error::other(format!(
+            "the proxy's socket path is too long for this system; set a shorter \
+             temporary or runtime directory than {}",
+            base.display()
+        )));
+    }
+    Ok(())
+}
+
 /// A fresh owner-only directory under `base`, with a random name so another local user cannot pre-create
 /// it; made exclusively, so an existing path is an error and a new name is
 /// tried.
@@ -484,7 +546,7 @@ pub(super) fn private_dir(base: &Path) -> io::Result<PathBuf> {
         let mut bytes = [0u8; 8];
         os_random(&mut bytes)?;
         let name = hex::encode(bytes);
-        let dir = base.join(format!("mcp-gw-proxy-{name}"));
+        let dir = base.join(format!("{DIR_PREFIX}{name}"));
         match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => last = e,
@@ -604,10 +666,11 @@ where
     }
 }
 
-/// The production parts on Linux: the system resolver (the proxy applies the
+/// The production parts: the system resolver (the proxy applies the
 /// SSRF deny list to its answer itself and dials only what it checked), a
-/// plain dial, and the host's own addresses read from /proc at each call.
-#[cfg(target_os = "linux")]
+/// plain dial, and the host's own addresses read at each call (from /proc on
+/// Linux, from the interface list on macOS).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) struct System;
 
 #[cfg(target_os = "linux")]
@@ -634,6 +697,10 @@ mod admission;
 use admission::{Status, admit};
 mod host_addresses;
 use host_addresses::within;
+#[cfg(any(target_os = "macos", test))]
+mod front;
+#[cfg(any(target_os = "macos", test))]
+mod host_addresses_macos;
 
 #[cfg(tp1)]
 #[cfg(test)]

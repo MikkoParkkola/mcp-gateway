@@ -15,31 +15,31 @@ use super::lock::{Bench, LockFile, accept as lock_accept, cap, of_kind};
 use super::*;
 use crate::control_plane::ApprovalStage;
 
-const APPROVER: Held = Held {
+pub(super) const APPROVER: Held = Held {
     grant: false,
     approve: true,
 };
-const MISSING: &str = "capability_lock_missing";
-const CORRUPT: &str = "capability_lock_corrupt";
+pub(super) const MISSING: &str = "capability_lock_missing";
+pub(super) const CORRUPT: &str = "capability_lock_corrupt";
 
 /// Two files to migrate besides the bench's approved `a.yaml`.
-fn files() -> Vec<(&'static str, String)> {
+pub(super) fn files() -> Vec<(&'static str, String)> {
     vec![
         ("b.yaml", cap("one", "first")),
         ("sub/c.yaml", cap("two", "second")),
     ]
 }
 
-fn sha(text: &str) -> String {
+pub(super) fn sha(text: &str) -> String {
     crate::hashing::sha256_hex(text.as_bytes())
 }
 
-fn lock_path(bench: &Bench) -> PathBuf {
+pub(super) fn lock_path(bench: &Bench) -> PathBuf {
     bench.cfg.path().join("capabilities.lock")
 }
 
 /// The one listed item of `kind`.
-async fn item(bench: &Bench, kind: &str) -> Value {
+pub(super) async fn item(bench: &Bench, kind: &str) -> Value {
     let body = bench.listed(kind).await;
     let found = of_kind(&body, kind);
     assert_eq!(found.len(), 1, "one {kind} item: {body}");
@@ -47,7 +47,7 @@ async fn item(bench: &Bench, kind: &str) -> Value {
 }
 
 /// The candidates route, through the router as an admin key.
-async fn candidates(bench: &Bench, id: &str) -> (StatusCode, Value) {
+pub(super) async fn candidates(bench: &Bench, id: &str) -> (StatusCode, Value) {
     candidates_as(bench, id, Some("Bearer scoped-key")).await
 }
 
@@ -163,7 +163,7 @@ async fn another_kind_of_item_has_no_candidates() {
 }
 
 /// Files in the config folder that keep a lock's prior state.
-fn prior_files(bench: &Bench) -> Vec<String> {
+pub(super) fn prior_files(bench: &Bench) -> Vec<String> {
     std::fs::read_dir(bench.cfg.path())
         .expect("the config folder")
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
@@ -172,7 +172,12 @@ fn prior_files(bench: &Bench) -> Vec<String> {
 }
 
 /// The accept body for `item`, bound to the snapshot `shown` and naming `chosen`.
-fn accept_of(bench: &Bench, item: &Value, shown: &Value, chosen: &[(&str, &str)]) -> Value {
+pub(super) fn accept_of(
+    bench: &Bench,
+    item: &Value,
+    shown: &Value,
+    chosen: &[(&str, &str)],
+) -> Value {
     let root = bench.root.path().to_str().expect("utf-8 root");
     let files: Vec<Value> = chosen
         .iter()
@@ -351,7 +356,7 @@ async fn a_migration_retry_is_a_conflict_and_other_items_refuse_files() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
 }
 
-const BROKEN: &str = "version: [this is: not a lock";
+pub(super) const BROKEN: &str = "version: [this is: not a lock";
 
 /// MIGRATE.2 and .4: a corrupt lock is listed as a repair, replaced only by an
 /// accept bound to its bytes, and its bytes are kept in a prior-state file the

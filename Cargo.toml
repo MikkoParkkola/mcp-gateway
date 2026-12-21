@@ -283,6 +283,10 @@ mimalloc = { version = "0.1.52", default-features = false }
 libc = "0.2"
 core-foundation = { version = "0.10", default-features = false }
 security-framework = { version = "3.7", default-features = false }
+# ADR-027: the macOS preview proxy reads the host's own addresses through
+# nix's interface list (`ifaddrs::getifaddrs`, a safe function), which needs
+# the `net` feature; it adds memoffset to the lock file.
+nix = { version = "0.31", default-features = false, features = ["net"] }
 
 # ADR-016: the Win32 security calls behind owner-only stores on Windows, used only
 # by `src/win_acl.rs`, and Credential Manager, used only by `src/win_cred.rs`
