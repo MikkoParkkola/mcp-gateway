@@ -9,7 +9,7 @@ use tokio::time::Instant;
 
 use super::services::AccessVerdict;
 use super::stream::Item;
-use super::stream_limits::{Exit, Reason, race, race_close};
+use super::stream_limits::{Exit, Limits, Reason, race, race_close};
 use super::stream_task::StreamReader;
 use super::types::RpcError;
 use crate::security::tenant_reads::ReadAttribution;
@@ -32,6 +32,18 @@ pub(super) enum Sent {
     /// The clock could not date its last check: nothing was written, and
     /// nothing may follow from that.
     Undated,
+}
+
+/// What an event frame's commit does under the rings lock: ask the deadline
+/// again (taking the lock is a wait), and queue the frame only if none has
+/// passed.
+fn queue_event(limits: &Limits, permit: OwnedPermit<Item>, text: String) -> Result<(), Reason> {
+    if let Some(reason) = limits.due(Instant::now()) {
+        Err(reason)
+    } else {
+        permit.send(Item::Frame(text));
+        Ok(())
+    }
 }
 
 impl StreamReader {
@@ -97,15 +109,12 @@ impl StreamReader {
             // asked again inside it: nothing passes it between that check and
             // the queueing.
             Commit::Event(ring) => {
+                #[cfg(test)]
+                self.hub.streams.before_commit.pause().await;
                 let limits = self.limits;
-                let queued = self.hub.tap_commit_if_current(&self.name, ring, || {
-                    if let Some(reason) = limits.due(Instant::now()) {
-                        Err(reason)
-                    } else {
-                        permit.send(Item::Frame(text));
-                        Ok(())
-                    }
-                });
+                let queued = self
+                    .hub
+                    .tap_commit_if_current(&self.name, ring, || queue_event(&limits, permit, text));
                 match queued {
                     None => return Err(Exit::Close(Reason::Removed)),
                     Some(Err(reason)) => return Err(Exit::Close(reason)),
@@ -175,3 +184,8 @@ impl StreamReader {
         }
     }
 }
+
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "stream_send_tests.rs"]
+mod tests;

@@ -248,12 +248,15 @@ impl EventsHub {
         if !page.sealed() {
             return Err(RpcError::internal());
         }
+        // An unreadable clock dates no page: a read with a cursor would answer
+        // "more" without moving (a restart's scan would never end), and the
+        // stream would be placed from that. Every open refuses it, a head open
+        // too (stream policy; poll refuses it only for a read with a cursor);
+        // the clock is read again by the next attempt.
+        if !reader.dated() {
+            return Err(RpcError::clock_unreadable());
+        }
         if restart {
-            // An unreadable clock dates no page: the scan below would answer
-            // "more" without moving, for ever. Poll refuses the same way.
-            if !reader.dated() {
-                return Err(RpcError::clock_unreadable());
-            }
             let owed = !page.truncated && self.owes(task, &mut reader).await?;
             page = restart_at_head(page, owed);
         }

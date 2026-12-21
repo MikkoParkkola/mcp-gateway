@@ -20,9 +20,13 @@ impl CapabilityBackend {
     /// Returns the list of newly-detected rug-pull records.
     pub async fn detect_rug_pulls(&self) -> Vec<RugPullRecord> {
         // Judged against the lock as it is now, not as the last reload saw it.
-        self.refresh_lock().await;
-        let lock = self.lock_in_force();
+        // Read, not written: the lock state moves only with a reload's commit,
+        // so a reload that is discarded leaves it as the catalogue still is.
         let dirs: Vec<String> = self.directories.read().clone();
+        let lock = match self.snapshot_lock(&dirs).await {
+            Some(snapshot) => snapshot.in_force(),
+            None => self.lock_in_force(),
+        };
         let mut detected = Vec::new();
 
         for dir in &dirs {
@@ -104,8 +108,11 @@ impl CapabilityBackend {
     #[cfg(feature = "webui")]
     pub(crate) fn current_mismatches(&self) -> Mismatches {
         let mut mismatches = Mismatches::default();
-        let lock = self.lock_in_force();
-        for record in self.rug_pull_records() {
+        // The records first, then the lock: a scan that records against a
+        // newer lock meanwhile is judged by a lock at least as new.
+        let records = self.rug_pull_records();
+        let lock = self.lock_on_disk_now();
+        for record in records {
             // A record made against the lock is judged by the lock again.
             if let Some(lock) = lock.as_deref()
                 && !record.root.is_empty()
