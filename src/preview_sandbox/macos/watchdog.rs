@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The macOS preview's memory bound (ADR-027's 4 GiB). macOS refuses
 //! `RLIMIT_AS` at that size, so the bound is kept from outside: a thread
 //! that, every 100 ms for the preview's whole life, sums the physical
@@ -102,12 +104,37 @@ pub(crate) struct Finished<L> {
 }
 
 /// The watchdog of one preview, holding `L`, its group leader's handle
-/// (`()` for rows with a scripted group).
+/// (`()` for rows with a scripted group). `running` is declared before
+/// `leader`, so on drop the thread is ended before the handle drops.
 pub(crate) struct Watchdog<L = ()> {
-    stop: Arc<AtomicBool>,
+    running: Running,
     outcome: Arc<OnceLock<Stop>>,
+    leader: L,
+}
+
+/// The measuring thread and its stop flag. Its own `Drop` ends the thread,
+/// at most the passes [`Watchdog::finish`] allows, so a dropped watchdog
+/// never lets its leader's handle go while the thread may still signal.
+struct Running {
+    stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<Killing>>,
-    leader: Option<L>,
+}
+
+impl Running {
+    /// Stop the thread and wait for it; how its kill ended, `None` when the
+    /// thread was already joined or panicked.
+    fn end(&mut self) -> Option<Killing> {
+        self.stop.store(true, Ordering::SeqCst);
+        let thread = self.thread.take()?;
+        thread.thread().unpark();
+        thread.join().ok()
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.end();
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -129,11 +156,10 @@ impl Watchdog<Leader> {
             return Err((leader, err));
         };
         match start(group, bound, every) {
-            Ok((stop, outcome, thread)) => Ok(Self {
-                stop,
+            Ok((running, outcome)) => Ok(Self {
+                running,
                 outcome,
-                thread: Some(thread),
-                leader: Some(leader),
+                leader,
             }),
             Err(err) => Err((leader, err)),
         }
@@ -148,12 +174,11 @@ impl Watchdog {
         bound: u64,
         every: Duration,
     ) -> std::io::Result<Self> {
-        let (stop, outcome, thread) = start(group, bound, every)?;
+        let (running, outcome) = start(group, bound, every)?;
         Ok(Self {
-            stop,
+            running,
             outcome,
-            thread: Some(thread),
-            leader: Some(()),
+            leader: (),
         })
     }
 }
@@ -171,7 +196,7 @@ impl<L> Watchdog<L> {
     /// it stopped the preview, if it did, how its kill ended, and the
     /// leader's handle, now safe to reap. Blocking.
     pub(crate) fn finish(mut self) -> Finished<L> {
-        let ended = self.end_thread();
+        let ended = self.running.end();
         let stop = self.outcome();
         // A thread that did not hand back how it ended (it panicked) is read
         // as the worst case once a stop was decided.
@@ -180,29 +205,12 @@ impl<L> Watchdog<L> {
             (None, None) => Killing::NotNeeded,
             (None, Some(_)) => Killing::Survived,
         };
+        let Self { leader, .. } = self;
         Finished {
             stop,
             killing,
-            leader: self.leader.take().expect("held until finished"),
+            leader,
         }
-    }
-
-    /// Stop the thread and wait for it; how its kill ended, `None` when the
-    /// thread was already joined or panicked.
-    fn end_thread(&mut self) -> Option<Killing> {
-        self.stop.store(true, Ordering::SeqCst);
-        let thread = self.thread.take()?;
-        thread.thread().unpark();
-        thread.join().ok()
-    }
-}
-
-impl<L> Drop for Watchdog<L> {
-    /// A dropped watchdog ends its thread (as [`Self::finish`] does) before the
-    /// leader's handle drops with it, so even a handle that reaps on drop
-    /// cannot free the group id under a kill.
-    fn drop(&mut self) {
-        let _ = self.end_thread();
     }
 }
 
@@ -211,7 +219,7 @@ fn start(
     group: impl Group + 'static,
     bound: u64,
     every: Duration,
-) -> std::io::Result<(Arc<AtomicBool>, Arc<OnceLock<Stop>>, JoinHandle<Killing>)> {
+) -> std::io::Result<(Running, Arc<OnceLock<Stop>>)> {
     let stop = Arc::new(AtomicBool::new(false));
     let outcome = Arc::new(OnceLock::new());
     let thread = std::thread::Builder::new()
@@ -223,7 +231,11 @@ fn start(
                 watch(&mut group, bound, every, &stop, &outcome)
             }
         })?;
-    Ok((stop, outcome, thread))
+    let running = Running {
+        stop,
+        thread: Some(thread),
+    };
+    Ok((running, outcome))
 }
 
 /// The measuring loop; returns when its leader's pid was reused, its kill left

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The memory watchdog, through a scripted process group: the sum of every
 //! member's footprint is what is held to the bound; an emptied group is
 //! watched on without a kill and a reused leader pid ends it without one; a
@@ -75,7 +77,7 @@ impl Group for Fake {
             && self
                 .0
                 .failing_after_kill
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                 .is_ok()
         {
             return None;
@@ -119,7 +121,7 @@ impl Group for Fake {
             let outlived = self
                 .0
                 .lingers
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                 .is_ok();
             if !outlived {
                 self.0.emptied.store(true, Ordering::SeqCst);
@@ -286,7 +288,7 @@ fn finishing_after_a_delivered_kill_kills_again_before_handing_back() {
         assert!(started.elapsed() < PATIENCE, "no first kill");
         std::thread::park_timeout(EVERY);
     }
-    let asked = dog.stop.clone();
+    let asked = dog.running.stop.clone();
     let release = std::thread::spawn(move || {
         let started = Instant::now();
         while !asked.load(Ordering::SeqCst) && started.elapsed() < PATIENCE {
@@ -418,7 +420,7 @@ fn finished_through_pause(
         assert!(started.elapsed() < PATIENCE, "no first kill");
         std::thread::park_timeout(EVERY);
     }
-    let asked = dog.stop.clone();
+    let asked = dog.running.stop.clone();
     let release = std::thread::spawn(move || {
         let started = Instant::now();
         while !asked.load(Ordering::SeqCst) && started.elapsed() < PATIENCE {
@@ -464,7 +466,12 @@ fn cell_watching_panic_reports_not_needed() {
     // Wait for the thread to die of its panic, so finishing does not stop
     // it before the panic cell is reached.
     let started = Instant::now();
-    while !dog.thread.as_ref().is_some_and(JoinHandle::is_finished) {
+    while !dog
+        .running
+        .thread
+        .as_ref()
+        .is_some_and(JoinHandle::is_finished)
+    {
         assert!(
             started.elapsed() < PATIENCE,
             "the scripted panic never came"
