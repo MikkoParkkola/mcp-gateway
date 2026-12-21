@@ -224,8 +224,9 @@ impl Gateway {
                 // invalid `auth.account` binding present at boot fails startup
                 // rather than being logged behind a listener that is already
                 // answering. A missing optional directory is still benign. The
-                // owner's loop with a bound of five attempts: a panic or a
-                // discarded attempt is retried inside it, and startup fails with
+                // owner's loop with a bound of five attempts: a discarded
+                // attempt (and a panic, in builds that unwind) is retried
+                // inside it, and startup fails with
                 // the lock named when the attempts are spent.
                 super::startup_owner::own_startup(
                     &cap_backend,

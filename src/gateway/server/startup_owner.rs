@@ -72,7 +72,8 @@ pub(super) enum Bound {
 }
 
 /// Run `attempt` until it publishes. A refusal the scan returns (the account
-/// gate) is final and handed back. A panic, a join failure or a discarded
+/// gate) is final and handed back. A panic (in builds that unwind), a join
+/// failure or a discarded
 /// attempt is noted on the backend and retried after its backoff, one rule for
 /// all three; a bounded owner whose attempts are spent fails with the lock's
 /// directory named. No lock is held between attempts. Shutdown ends the owner:
