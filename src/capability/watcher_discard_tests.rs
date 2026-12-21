@@ -195,3 +195,59 @@ async fn a_discarded_direct_reload_is_retried_by_the_locks_own_event() {
         "the watcher reloads on the lock's event and installs the new lock's catalogue"
     );
 }
+
+/// A reload the install discards marks no changed file: it read an edited
+/// file and found it refused by the lock it began with, but the lock changed
+/// while it was built, so nothing it found is kept. (A guard: it fails if a
+/// load marks its findings before the commit.)
+#[tokio::test(flavor = "current_thread")]
+async fn a_discarded_reload_marks_no_changed_file() {
+    let (_config_dir, config) = config_dir();
+    let root = tempfile::tempdir().expect("a tempdir for caps");
+    let root_text = root.path().to_str().expect("utf-8 root").to_owned();
+    let lock_for = |bytes: &str| {
+        format!(
+            "version: 1\nroots:\n  {}:\n    \"one.yaml\": {{sha256: \"{}\", name: one}}\n",
+            crate::yaml::double_quoted(&root_text),
+            crate::hashing::sha256_hex(bytes.as_bytes()),
+        )
+    };
+    let approved = cap_yaml("one", "approved");
+    std::fs::write(root.path().join("one.yaml"), &approved).unwrap();
+    std::fs::write(lock_path(&config), lock_for(&approved)).unwrap();
+    let backend = CapabilityBackend::new("caps", Arc::new(CapabilityExecutor::new()))
+        .with_config_path(config.clone());
+    backend.register_directories(std::slice::from_ref(&root_text));
+    let backend = Arc::new(backend);
+
+    let (gate, arrived, release) = Gate::open(Step::Load);
+    let direct = {
+        let backend = Arc::clone(&backend);
+        std::thread::spawn(move || {
+            op_gate::arm(vec![gate]);
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a current-thread runtime")
+                .block_on(backend.reload())
+                .err()
+                .map(|error| error.to_string())
+        })
+    };
+    arrived
+        .recv_timeout(crate::test_wait::HANG_BOUND)
+        .expect("the direct reload reached its load");
+    std::fs::write(root.path().join("one.yaml"), cap_yaml("one", "edited")).unwrap();
+    std::fs::write(lock_path(&config), lock_for(&cap_yaml("one", "edited"))).unwrap();
+    release.send(()).expect("the reload is waiting");
+
+    let error = direct.join().expect("the direct reload thread ends");
+    assert!(
+        error.is_some_and(|text| text.contains("lock changed")),
+        "the install was discarded because the lock changed"
+    );
+    assert!(
+        backend.rug_pull_records().is_empty(),
+        "a discarded reload recorded nothing"
+    );
+}
