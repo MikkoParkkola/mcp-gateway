@@ -186,10 +186,10 @@ fn start(
 }
 
 /// The measuring loop; returns when its leader's pid was reused, the watchdog
-/// is stopped, or its kill of the group took. An empty group is watched on:
-/// it counts as nothing, and the caller ends the watchdog. A pass starts at
-/// most every 100 ms on a fixed beat; one that overran starts the next at
-/// once, and the beat restarts from there.
+/// is stopped, or its kill left the group with no live member. An empty group
+/// is watched on until then: it counts as nothing, and the caller ends the
+/// watchdog. A pass starts at most every 100 ms on a fixed beat; one that
+/// overran starts the next at once, and the beat restarts from there.
 fn watch(
     group: &mut dyn Group,
     bound: u64,
@@ -200,8 +200,9 @@ fn watch(
     let mut failed_listings = 0;
     // Once a stop is decided it holds: a kill that did not take is tried
     // again each pass, with no new measuring that could call it off. The
-    // outcome is set only once a kill took (the signal was delivered, or no
-    // live member was left), so whoever reads it knows the group was killed.
+    // outcome is set once a kill took (the signal was delivered, or no live
+    // member was left), and the group is killed again each pass while any
+    // member is still listed.
     let mut decided: Option<Stop> = None;
     let mut next = Instant::now();
     while !stop.load(Ordering::SeqCst) {
@@ -225,7 +226,11 @@ fn watch(
             && group.kill()
         {
             let _ = outcome.set(why);
-            return;
+            // A delivered signal is not yet an empty group: the watchdog
+            // stays, killing again each pass, until no live member is listed.
+            if group.members().is_some_and(|left| left.is_empty()) {
+                return;
+            }
         }
         next = (next + every).max(Instant::now());
         // An early wake (a spurious unpark) waits on; only `stop` cuts it short.

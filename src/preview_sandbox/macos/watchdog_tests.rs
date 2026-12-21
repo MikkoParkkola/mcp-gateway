@@ -32,6 +32,10 @@ struct Script {
     kills: AtomicUsize,
     /// How many kills, from the first, do not take.
     failed_kills: AtomicUsize,
+    /// How many kills that took the group outlives (still listed after).
+    lingers: AtomicUsize,
+    /// Set once a kill took that the group did not outlive: it is empty.
+    emptied: AtomicBool,
     /// How many times the last listing was served.
     last_served: AtomicUsize,
     /// Told once, when the last listing is first served or a reused leader
@@ -51,6 +55,9 @@ struct Fake(Arc<Script>);
 
 impl Group for Fake {
     fn members(&mut self) -> Option<Vec<u32>> {
+        if self.0.emptied.load(Ordering::SeqCst) {
+            return Some(Vec::new());
+        }
         let mut listings = self.0.listings.lock().expect("lock");
         if listings.len() > 1 {
             return listings.pop_front().flatten();
@@ -76,7 +83,18 @@ impl Group for Fake {
 
     fn kill(&mut self) -> bool {
         let tried = self.0.kills.fetch_add(1, Ordering::SeqCst);
-        tried >= self.0.failed_kills.load(Ordering::SeqCst)
+        let took = tried >= self.0.failed_kills.load(Ordering::SeqCst);
+        if took {
+            let outlived = self
+                .0
+                .lingers
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok();
+            if !outlived {
+                self.0.emptied.store(true, Ordering::SeqCst);
+            }
+        }
+        took
     }
 }
 
@@ -206,6 +224,23 @@ fn a_kill_that_does_not_take_is_tried_again_before_the_stop_is_reported() {
     let dog = watch(&script);
     assert_eq!(stopped(&dog), Some(Stop::OverBound { seen: 5000 }));
     assert_eq!(kills(&script), 2, "the failed kill, then the one that took");
+}
+
+#[test]
+fn a_group_still_listed_after_a_delivered_kill_is_killed_again() {
+    let (script, _rx) = script(vec![Some(vec![11])], &[(11, 5000)]);
+    script.lingers.store(1, Ordering::SeqCst);
+    let dog = watch(&script);
+    assert_eq!(stopped(&dog), Some(Stop::OverBound { seen: 5000 }));
+    let started = Instant::now();
+    while kills(&script) < 2 {
+        assert!(
+            started.elapsed() < PATIENCE,
+            "the survivor was never killed again"
+        );
+        std::thread::park_timeout(EVERY);
+    }
+    assert_eq!(dog.finish().stop, Some(Stop::OverBound { seen: 5000 }));
 }
 
 #[test]

@@ -225,11 +225,15 @@ fn the_macos_process_table_calls_only_the_libproc_functions_adr_030_names() {
     let text = std::fs::read_to_string(&path).expect("read the macOS process table");
     let mut called = BTreeSet::new();
     for (at, _) in text.match_indices("libc::proc_") {
-        let name: String = text[at + "libc::".len()..]
+        let rest = &text[at + "libc::".len()..];
+        let name: String = rest
             .chars()
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
             .collect();
-        called.insert(name);
+        // A call, not a type such as `libc::proc_bsdinfo`.
+        if rest[name.len()..].starts_with('(') {
+            called.insert(name);
+        }
     }
     let named: BTreeSet<String> = ["proc_listallpids", "proc_pid_rusage", "proc_pidinfo"]
         .map(String::from)

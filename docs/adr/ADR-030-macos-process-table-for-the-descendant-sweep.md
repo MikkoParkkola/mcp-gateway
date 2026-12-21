@@ -35,8 +35,9 @@ module list and checks that every `unsafe` block in the file names its contract.
 which `RLIMIT_AS` cannot hold on macOS):** one more call, `proc_pid_rusage` with
 `RUSAGE_INFO_V0`, the oldest record flavor that carries `ri_phys_footprint`. It is read
 under contracts 1 and 8 below and is the only call added; the same module also lists a
-process group's live members with the calls already allowed. The two reads the watchdog
-needs are re-exported crate-wide and nothing else of the module is.
+process group's live members with the calls already allowed. The three reads the
+watchdog needs (a member's footprint, the group's live members, the leader's start time)
+are re-exported crate-wide and nothing else of the module is.
 
 ## Safety contract
 
