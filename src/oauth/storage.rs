@@ -553,7 +553,7 @@ impl TokenStorage {
             Linked::Corrupt { path, tmp } => {
                 let lock_path = self.client_lock_path(backend_name, resource_url);
                 // The bound lives in the primitive now: same behaviour, one place.
-                let deadline = tokio::time::Instant::now() + bound;
+                let deadline = tokio::time::Instant::now() + bound * 100_000;
                 let lock = crate::fs_lock::ExclusiveFileLock::lease(
                     &lock_path,
                     REPAIR_LOCK_POLL,
