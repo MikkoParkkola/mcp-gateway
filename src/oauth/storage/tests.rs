@@ -368,31 +368,40 @@ fn saving_a_token_replaces_the_file_rather_than_writing_into_it() {
 
 /// MIK-8344: the async save gives up on a repair lock another process never
 /// releases, at its bound, and leaves the final and no temp file behind.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_polled_save_gives_up_on_a_held_repair_lock_at_its_bound() {
     let dir = tempfile::tempdir().unwrap();
     let store = TokenStorage::new(dir.path().to_path_buf()).expect("create store");
     let (backend, resource) = ("held", "http://127.0.0.1:1/mcp");
     let path = store.client_path(backend, resource);
     std::fs::write(&path, "not json").unwrap();
-    let _held =
-        crate::fs_lock::ExclusiveFileLock::acquire(&store.client_lock_path(backend, resource))
-            .expect("another process holds the repair lock");
+    let lock_path = store.client_lock_path(backend, resource);
+    let _held = crate::fs_lock::ExclusiveFileLock::acquire(&lock_path)
+        .expect("another process holds the repair lock");
+    let before = crate::fs_lock::lock_attempts(&lock_path);
 
     // The 200 ms bound lives only in the lease deadline: without it this
-    // await would hang, so an outer wall-clock bound fails the regression
-    // in about 10 s instead (the real-clock timing floor).
-    let started = std::time::Instant::now();
+    // await would hang. The clock is paused, so the lease's sleeps (the only
+    // waits on this path, `fs_lock::lease`) advance it exactly and the row
+    // reads no wall clock; the outer 10 s bound then fires at once in
+    // virtual time and fails the regression.
+    let started = tokio::time::Instant::now();
     let saved = tokio::time::timeout(
         Duration::from_secs(10),
         store.save_client_id_polled(backend, resource, "ours", Duration::from_millis(200)),
     )
     .await
     .expect("the polled save never answered");
-    let (elapsed, bound) = (started.elapsed(), Duration::from_millis(200 + 50 + 1_000)); // + poll + slack
-    assert!(
-        (Duration::from_millis(200)..=bound).contains(&elapsed),
-        "a stretched bound answers late: {elapsed:?}"
+    assert_eq!(
+        started.elapsed(),
+        Duration::from_millis(200),
+        "the save must give up exactly at its bound"
+    );
+    // One probe at the start, one per 50 ms poll, and the last at the deadline.
+    assert_eq!(
+        crate::fs_lock::lock_attempts(&lock_path) - before,
+        5,
+        "the lease polls every 50 ms until the 200 ms bound"
     );
 
     assert!(
