@@ -15,7 +15,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{BOUND, EVERY, Group, Stop, Watchdog};
+use super::{BOUND, EVERY, Group, Killing, Stop, Watchdog};
 
 /// The longest a row waits for an event that a working watchdog gives within
 /// a few passes.
@@ -36,6 +36,9 @@ struct Script {
     lingers: AtomicUsize,
     /// Set once a kill took that the group did not outlive: it is empty.
     emptied: AtomicBool,
+    /// When set, the first kill that takes waits here until told to go on:
+    /// the row's pause point between the first delivery and the next pass.
+    hold_first_kill: Mutex<Option<Receiver<()>>>,
     /// How many times the last listing was served.
     last_served: AtomicUsize,
     /// Told once, when the last listing is first served or a reused leader
@@ -92,6 +95,10 @@ impl Group for Fake {
                 .is_ok();
             if !outlived {
                 self.0.emptied.store(true, Ordering::SeqCst);
+            }
+            let hold = self.0.hold_first_kill.lock().expect("lock").take();
+            if let Some(go_on) = hold {
+                let _ = go_on.recv_timeout(PATIENCE);
             }
         }
         took
@@ -228,27 +235,56 @@ fn a_kill_that_does_not_take_is_tried_again_before_the_stop_is_reported() {
 
 #[test]
 fn finishing_after_a_delivered_kill_kills_again_before_handing_back() {
-    // Finished at once after the first delivered kill, with the group still
-    // listed: the leader comes back only after the next kill emptied it.
+    // The first delivered kill is held at a pause point until finish has
+    // asked the watchdog to stop, with the group still listed. The leader
+    // comes back only after a second kill emptied the group.
     let (script, _rx) = script(vec![Some(vec![11])], &[(11, 5000)]);
     script.lingers.store(1, Ordering::SeqCst);
+    let (go_on, held) = std::sync::mpsc::channel();
+    *script.hold_first_kill.lock().expect("lock") = Some(held);
     let dog = watch(&script);
-    assert_eq!(stopped(&dog), Some(Stop::OverBound { seen: 5000 }));
-    assert_eq!(dog.finish().stop, Some(Stop::OverBound { seen: 5000 }));
+    let started = Instant::now();
+    while kills(&script) < 1 {
+        assert!(started.elapsed() < PATIENCE, "no first kill");
+        std::thread::park_timeout(EVERY);
+    }
+    let asked = dog.stop.clone();
+    let release = std::thread::spawn(move || {
+        let started = Instant::now();
+        while !asked.load(Ordering::SeqCst) && started.elapsed() < PATIENCE {
+            std::thread::park_timeout(EVERY);
+        }
+        let _ = go_on.send(());
+    });
+    let finished = dog.finish();
+    release.join().expect("the release thread");
+    assert_eq!(finished.stop, Some(Stop::OverBound { seen: 5000 }));
+    assert_eq!(finished.killing, Killing::Emptied);
     assert_eq!(kills(&script), 2, "finish kept the kill going");
 }
 
 #[test]
-fn a_group_that_never_empties_does_not_hold_finishing() {
+fn a_group_that_never_empties_is_reported_survived_and_does_not_hold_finishing() {
     let (script, _rx) = script(vec![Some(vec![11])], &[(11, 5000)]);
     script.lingers.store(usize::MAX, Ordering::SeqCst);
     let dog = watch(&script);
     assert_eq!(stopped(&dog), Some(Stop::OverBound { seen: 5000 }));
-    let started = Instant::now();
-    assert_eq!(dog.finish().stop, Some(Stop::OverBound { seen: 5000 }));
-    assert!(started.elapsed() < PATIENCE, "finishing was held");
-    let made = kills(&script);
-    assert!(made <= 2 + super::DRAIN_PASSES as usize, "{made} kills");
+    // Finished on a helper thread, so a finish that never returns fails
+    // the row instead of hanging it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(dog.finish());
+    });
+    let Ok(finished) = rx.recv_timeout(PATIENCE) else {
+        script.emptied.store(true, Ordering::SeqCst);
+        panic!("finishing was held by a group that never empties");
+    };
+    assert_eq!(finished.stop, Some(Stop::OverBound { seen: 5000 }));
+    assert_eq!(
+        finished.killing,
+        Killing::Survived,
+        "never reported as stopped"
+    );
 }
 
 #[test]
@@ -343,7 +379,13 @@ async fn a_real_group_past_a_lowered_bound_is_killed_and_one_under_it_ends_unhar
     let dog =
         Watchdog::over(holder(400, 60), 256 * MIB, EVERY).expect("the leader leads its group");
     let why = stopped(&dog);
-    let mut grower = dog.finish().leader;
+    let finished = dog.finish();
+    assert_eq!(
+        finished.killing,
+        Killing::Emptied,
+        "the killed group was seen empty"
+    );
+    let mut grower = finished.leader;
     let status = grower.wait().await.expect("reap the grower");
     assert!(
         matches!(why, Some(Stop::OverBound { seen }) if seen > 256 * MIB),

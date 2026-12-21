@@ -69,11 +69,30 @@ pub(crate) trait Group: Send {
 #[cfg(target_os = "macos")]
 pub(crate) type Leader = tokio::process::Child;
 
+/// How the watchdog's kill ended, as finishing reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Killing {
+    /// No stop was decided, so nothing was killed.
+    NotNeeded,
+    /// A stop was decided and its kill left the group with no live member.
+    Emptied,
+    /// A stop was decided, but members were still listed when the watchdog
+    /// gave up: after [`DRAIN_PASSES`] kill passes, or its thread ended some
+    /// other way (a panic, a reused leader). The group is not known to be
+    /// stopped. The launcher must treat this as a teardown that could not
+    /// finish: the preview answers as overdue (500), and its home is kept,
+    /// not removed.
+    Survived,
+}
+
 /// What finishing a watchdog gives back.
 #[derive(Debug)]
 pub(crate) struct Finished<L> {
     /// Why the watchdog stopped the preview, if it did.
     pub(crate) stop: Option<Stop>,
+    /// Whether that stop's kill emptied the group; never `Emptied` for a
+    /// group the watchdog saw outlive its kills.
+    pub(crate) killing: Killing,
     /// The leader's handle, the only way back to it, so it is reaped only
     /// once the watchdog can no longer signal its group.
     pub(crate) leader: L,
@@ -84,7 +103,7 @@ pub(crate) struct Finished<L> {
 pub(crate) struct Watchdog<L = ()> {
     stop: Arc<AtomicBool>,
     outcome: Arc<OnceLock<Stop>>,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<JoinHandle<Killing>>,
     leader: Option<L>,
 }
 
@@ -145,22 +164,32 @@ impl<L> Watchdog<L> {
     /// End the watchdog (the teardown's first step) and wait for its thread:
     /// at most one measuring pass, or, when it decided a stop and the group
     /// still lists members, up to [`DRAIN_PASSES`] more kill passes. Then why
-    /// it stopped the preview, if it did, and the leader's handle, now safe
-    /// to reap. Blocking.
+    /// it stopped the preview, if it did, how its kill ended, and the
+    /// leader's handle, now safe to reap. Blocking.
     pub(crate) fn finish(mut self) -> Finished<L> {
-        self.end_thread();
+        let ended = self.end_thread();
+        let stop = self.outcome();
+        // A thread that did not hand back how it ended (it panicked) is read
+        // as the worst case once a stop was decided.
+        let killing = match (ended, stop) {
+            (Some(killing), _) => killing,
+            (None, None) => Killing::NotNeeded,
+            (None, Some(_)) => Killing::Survived,
+        };
         Finished {
-            stop: self.outcome(),
+            stop,
+            killing,
             leader: self.leader.take().expect("held until finished"),
         }
     }
 
-    fn end_thread(&mut self) {
+    /// Stop the thread and wait for it; how its kill ended, `None` when the
+    /// thread was already joined or panicked.
+    fn end_thread(&mut self) -> Option<Killing> {
         self.stop.store(true, Ordering::SeqCst);
-        if let Some(thread) = self.thread.take() {
-            thread.thread().unpark();
-            let _ = thread.join();
-        }
+        let thread = self.thread.take()?;
+        thread.thread().unpark();
+        thread.join().ok()
     }
 }
 
@@ -169,7 +198,7 @@ impl<L> Drop for Watchdog<L> {
     /// leader's handle drops with it, so even a handle that reaps on drop
     /// cannot free the group id under a kill.
     fn drop(&mut self) {
-        self.end_thread();
+        let _ = self.end_thread();
     }
 }
 
@@ -178,7 +207,7 @@ fn start(
     group: impl Group + 'static,
     bound: u64,
     every: Duration,
-) -> std::io::Result<(Arc<AtomicBool>, Arc<OnceLock<Stop>>, JoinHandle<()>)> {
+) -> std::io::Result<(Arc<AtomicBool>, Arc<OnceLock<Stop>>, JoinHandle<Killing>)> {
     let stop = Arc::new(AtomicBool::new(false));
     let outcome = Arc::new(OnceLock::new());
     let thread = std::thread::Builder::new()
@@ -187,7 +216,7 @@ fn start(
             let (stop, outcome) = (stop.clone(), outcome.clone());
             move || {
                 let mut group = group;
-                watch(&mut group, bound, every, &stop, &outcome);
+                watch(&mut group, bound, every, &stop, &outcome)
             }
         })?;
     Ok((stop, outcome, thread))
@@ -207,7 +236,7 @@ fn watch(
     every: Duration,
     stop: &AtomicBool,
     outcome: &OnceLock<Stop>,
-) {
+) -> Killing {
     let mut failed_listings = 0;
     // Once a stop is decided it holds: a kill that did not take is tried
     // again each pass, with no new measuring that could call it off. The
@@ -219,14 +248,21 @@ fn watch(
     let mut next = Instant::now();
     loop {
         let stopping = stop.load(Ordering::SeqCst);
+        // Past this point a decided stop whose group is still listed ends
+        // only as `Survived`: never reported as an emptied group.
+        let unfinished = if decided.is_some() {
+            Killing::Survived
+        } else {
+            Killing::NotNeeded
+        };
         if stopping {
             if decided.is_none() || drain == 0 {
-                return;
+                return unfinished;
             }
             drain -= 1;
         }
         if !group.same_leader() {
-            return;
+            return unfinished;
         }
         if decided.is_none() {
             decided = match measure(group) {
@@ -248,7 +284,7 @@ fn watch(
             // A delivered signal is not yet an empty group: the watchdog
             // stays, killing again each pass, until no live member is listed.
             if group.members().is_some_and(|left| left.is_empty()) {
-                return;
+                return Killing::Emptied;
             }
         }
         next = (next + every).max(Instant::now());
