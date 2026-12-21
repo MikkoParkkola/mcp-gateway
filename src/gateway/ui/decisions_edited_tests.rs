@@ -146,6 +146,26 @@ async fn an_unscanned_mismatch_whose_file_is_then_deleted_lists_nothing() {
     assert!(bench.backend.rug_pull_records().is_empty(), "still no scan");
 }
 
+/// A file restored to its approved bytes after a scan recorded its edit stays
+/// resolved: the load's older finding of the edit never brings the item back.
+#[tokio::test]
+async fn a_restored_file_is_not_brought_back_by_the_older_load_finding() {
+    let edited = [("a.yaml", poisoned())];
+    let startup = Start {
+        edited: &edited,
+        ..Start::default()
+    };
+    let bench = Bench::start_edited(&[], &[], startup).await;
+    with(&bench, CHANGED).await;
+    std::fs::write(bench.file("a.yaml"), cap("approved", "the approved one")).expect("restore");
+    without(&bench, CHANGED).await;
+    // Several more ticks over the same state.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let (status, body) = get(&bench.state, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(total(&body), 0, "{body}");
+}
+
 /// The synthesised change of a file restored to its approved bytes goes.
 #[tokio::test]
 async fn an_unscanned_mismatch_whose_file_is_then_restored_goes() {
