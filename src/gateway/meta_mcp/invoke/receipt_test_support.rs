@@ -64,7 +64,7 @@ pub(crate) fn distinct_prose(len: usize) -> String {
 /// caller holds it as a delivered result, another forwards it. Fingerprints
 /// are a keyed sample of k-grams (MIK-8083), so a short text can keep fewer
 /// than `min_matches` under some keys; such a text proves nothing as a probe.
-fn detectable(text: &str) -> bool {
+pub(crate) fn detectable(text: &str) -> bool {
     use crate::security::firewall::{
         CollusionAction, CollusionConfig, Firewall, FirewallConfig, RelayCaller, ScanType,
     };

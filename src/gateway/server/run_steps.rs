@@ -229,14 +229,10 @@ impl Gateway {
                 scan().await?;
                 info!("Capability scan completed before serving (accounts.descriptors configured)");
             } else {
-                let (owned, registry, shutdown) = (
-                    Arc::clone(&cap_backend),
-                    Arc::clone(&self.backends),
-                    shutdown_tx.subscribe(),
-                );
+                let (owned, shutdown) = (Arc::clone(&cap_backend), shutdown_tx.subscribe());
                 tokio::spawn(async move {
                     if let Err(error) =
-                        super::startup_owner::own_startup(&owned, &registry, shutdown, scan).await
+                        super::startup_owner::own_startup(&owned, shutdown, scan).await
                     {
                         warn!(error = %error, "Capability scan reported refusals");
                     }

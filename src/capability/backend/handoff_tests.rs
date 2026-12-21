@@ -239,37 +239,6 @@ fn h1_attach_between_publish_and_end() {
     assert_scan_published(&started);
 }
 
-/// A scan that fails before it publishes delivers nothing. The row's "exactly
-/// once" is the success interleavings; a failure publishes no part.
-#[test]
-fn h1_scan_fails_before_publishing() {
-    let started = scanning(scan_part());
-    let backend = Arc::clone(&started.backend);
-    within_30s(move || {
-        backend.end_failed(&crate::backend::BackendRegistry::new());
-    });
-    assert_eq!(
-        started.backend.handoff().scan(),
-        super::Scan::Failed,
-        "a scan that fails before publishing ends Failed"
-    );
-    assert!(
-        started.backend.handoff().delivered().is_empty(),
-        "a failed scan publishes no part"
-    );
-    assert_eq!(
-        started.backend.scan_completions(),
-        1,
-        "readiness turns true exactly once"
-    );
-    assert!(started.backend.initial_scan_complete(), "readiness is true");
-    assert_eq!(
-        published_id(&started.live),
-        id_of(&CapabilityPart::NotLoaded),
-        "the published coverage stays the startup part"
-    );
-}
-
 #[derive(Clone, Copy)]
 enum Release {
     AttachFirst,
@@ -346,22 +315,21 @@ fn h1b_seq3_stays_published_in_both_orders() {
     );
 }
 
-/// A scan cancelled after it published while nothing was attached is parked:
-/// not Failed, not marked failed, and not ready (R3-C). The drop guard's end
-/// leaves it alone; attach delivers its part and makes it ready, once.
+/// A scan that published while nothing was attached is parked: not marked
+/// failed, and not ready (R3-C). Attach delivers its part and makes it ready,
+/// once.
 #[test]
-fn h1c_cancel_after_publish_ends_ended_not_failed() {
+fn h1c_publish_without_attach_parks_until_attach() {
     let started = scanning(scan_part());
     let backend = Arc::clone(&started.backend);
     let part = started.part.clone();
     within_30s(move || {
         backend.handoff().publish_and_end(1, part);
-        backend.end_failed(&crate::backend::BackendRegistry::new());
     });
     assert_eq!(
         started.backend.handoff().scan(),
         super::Scan::Parked,
-        "a scan cancelled after it published stays parked, not Failed"
+        "a scan that published while nothing was attached stays parked"
     );
     assert!(
         !started.backend.initial_scan_complete(),

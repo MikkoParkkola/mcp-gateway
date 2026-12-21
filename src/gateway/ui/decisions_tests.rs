@@ -601,3 +601,5 @@ mod onefile;
 mod refusal;
 #[path = "decisions_resolve_tests.rs"]
 mod resolve;
+#[path = "decisions_rollback_tests.rs"]
+mod rollback;
