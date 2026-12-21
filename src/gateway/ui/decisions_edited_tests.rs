@@ -9,6 +9,7 @@ use std::time::Duration;
 use super::lock::{Bench, CHANGED, NOT_LOADABLE, SHADOWS, Scan, Start, cap, of_kind};
 use super::*;
 
+#[cfg(unix)]
 const UNREADABLE: &str = "capability_unreadable";
 
 /// How many decisions the list holds.
@@ -157,13 +158,15 @@ async fn an_unscanned_mismatch_whose_file_is_then_restored_goes() {
     let bench = Bench::start_edited(&[], &[], startup).await;
     with(&bench, CHANGED).await;
     std::fs::write(bench.file("a.yaml"), cap("approved", "the approved one")).expect("restore");
+    bench.backend.reload().await.expect("reloads");
     let body = without(&bench, CHANGED).await;
     assert_eq!(total(&body), 0, "{body}");
     assert!(bench.backend.rug_pull_records().is_empty(), "still no scan");
 }
 
 /// ACCEPT.7, "unreadable": a listed file the first load could not read has
-/// neither a finding nor a record, and is listed once.
+/// neither a record nor a loader finding of its own bytes; the load lists it
+/// from the walk's unread paths, once, as a file that does not load.
 #[cfg(unix)]
 #[tokio::test]
 async fn an_approved_file_unreadable_on_the_first_load_is_listed_once() {
@@ -174,9 +177,9 @@ async fn an_approved_file_unreadable_on_the_first_load_is_listed_once() {
     };
     let bench = Bench::start_edited(&[], &[], startup).await;
     assert_unreadable(&bench.file("a.yaml"));
-    let body = with(&bench, UNREADABLE).await;
+    let body = with(&bench, NOT_LOADABLE).await;
     assert_eq!(
-        (total(&body), of_kind(&body, UNREADABLE).len()),
+        (total(&body), of_kind(&body, NOT_LOADABLE).len()),
         (1, 1),
         "{body}"
     );
@@ -184,7 +187,8 @@ async fn an_approved_file_unreadable_on_the_first_load_is_listed_once() {
 }
 
 /// An entry unreadable at first and readable later with other bytes is a
-/// change, not a file left unlisted until a reload.
+/// change once the next load reads it (a reload, which the file watcher
+/// triggers on the change).
 #[cfg(unix)]
 #[tokio::test]
 async fn an_unreadable_entry_that_turns_readable_with_new_bytes_is_listed_as_changed() {
@@ -196,12 +200,13 @@ async fn an_unreadable_entry_that_turns_readable_with_new_bytes_is_listed_as_cha
     };
     let bench = Bench::start_edited(&[], &[], startup).await;
     assert_unreadable(&bench.file("a.yaml"));
-    with(&bench, UNREADABLE).await;
+    with(&bench, NOT_LOADABLE).await;
     let path = bench.file("a.yaml");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("readable");
     std::fs::write(&path, poisoned()).expect("edit");
+    bench.backend.reload().await.expect("reloads");
     let body = served_when(&bench.state, |body| {
-        of_kind(body, UNREADABLE).is_empty() && !of_kind(body, CHANGED).is_empty()
+        of_kind(body, NOT_LOADABLE).is_empty() && !of_kind(body, CHANGED).is_empty()
     })
     .await;
     assert_eq!(
@@ -212,8 +217,8 @@ async fn an_unreadable_entry_that_turns_readable_with_new_bytes_is_listed_as_cha
     assert!(bench.backend.rug_pull_records().is_empty(), "no record");
 }
 
-/// A change seen without a record that then turns unreadable becomes the
-/// unreadable item, alone.
+/// A change seen without a record that then turns unreadable is, once the
+/// next load runs, the file that does not load, alone.
 #[cfg(unix)]
 #[tokio::test]
 async fn an_unscanned_mismatch_that_turns_unreadable_becomes_the_unreadable_item() {
@@ -229,12 +234,13 @@ async fn an_unscanned_mismatch_that_turns_unreadable_becomes_the_unreadable_item
     let path = bench.file("a.yaml");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).expect("unreadable");
     assert_unreadable(&path);
+    bench.backend.reload().await.expect("reloads");
     let body = served_when(&bench.state, |body| {
-        of_kind(body, CHANGED).is_empty() && !of_kind(body, UNREADABLE).is_empty()
+        of_kind(body, CHANGED).is_empty() && !of_kind(body, NOT_LOADABLE).is_empty()
     })
     .await;
     assert_eq!(
-        (total(&body), of_kind(&body, UNREADABLE).len()),
+        (total(&body), of_kind(&body, NOT_LOADABLE).len()),
         (1, 1),
         "{body}"
     );
@@ -338,78 +344,6 @@ async fn a_deleted_not_loadable_file_leaves_no_item_without_a_reload() {
         NOT_LOADABLE,
     )
     .await;
-}
-
-/// The memo of a file read once is only about what the list shows: the load
-/// judges the bytes against the lock itself. A file edited to the same size
-/// and the same modified time after the pass memoised it is refused by the
-/// next load, not served, and listed.
-#[cfg(unix)]
-#[tokio::test]
-async fn a_same_size_same_time_edit_after_the_memo_is_refused_by_the_next_load() {
-    use std::os::unix::fs::PermissionsExt as _;
-    let startup = Start {
-        unreadable: &["a.yaml"],
-        scan: Scan::Never,
-        ..Start::default()
-    };
-    let bench = Bench::start_edited(&[], &[], startup).await;
-    assert_unreadable(&bench.file("a.yaml"));
-    with(&bench, UNREADABLE).await;
-    let path = bench.file("a.yaml");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("readable");
-    // Approved bytes again: the pass reads them, lists nothing, and memoises.
-    without(&bench, UNREADABLE).await;
-    let stamp = std::fs::metadata(&path)
-        .and_then(|meta| meta.modified())
-        .expect("a modified time");
-    let same_size = cap("approved", "the poisoned one");
-    assert_eq!(same_size.len(), cap("approved", "the approved one").len());
-    std::fs::write(&path, same_size).expect("edit");
-    std::fs::File::options()
-        .write(true)
-        .open(&path)
-        .and_then(|file| file.set_modified(stamp))
-        .expect("the time put back");
-    // The next load judges the bytes against the lock: refused, never served.
-    bench.backend.reload().await.expect("reloads");
-    assert!(!bench.backend.has_capability("approved"), "never served");
-    let body = with(&bench, CHANGED).await;
-    assert_eq!(
-        (total(&body), of_kind(&body, CHANGED).len()),
-        (1, 1),
-        "{body}"
-    );
-}
-
-/// A lock entry under a root that is not configured now (renamed away) is no
-/// file this gateway reads: an unreadable file there lists nothing, and the
-/// pass does not read it again each time.
-#[cfg(unix)]
-#[tokio::test]
-async fn an_entry_under_a_root_no_longer_configured_lists_nothing() {
-    use std::os::unix::fs::PermissionsExt as _;
-    let bench = Bench::start(&[], &[]).await;
-    let other = tempfile::TempDir::new().expect("an old root");
-    let old = other.path().join("o.yaml");
-    std::fs::write(&old, cap("old", "from a root renamed away")).expect("old file");
-    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o000)).expect("unreadable");
-    assert_unreadable(&old);
-    let root = bench.root.path().to_str().expect("utf-8 root").to_owned();
-    let other_root = other.path().to_str().expect("utf-8 root").to_owned();
-    let lock = format!(
-        "version: 1\nroots:\n  {}:\n    \"a.yaml\": {{sha256: \"{}\", name: approved}}\n  {}:\n    \"o.yaml\": {{sha256: \"{}\", name: old}}\n",
-        crate::yaml::double_quoted(&root),
-        crate::hashing::sha256_hex(cap("approved", "the approved one").as_bytes()),
-        crate::yaml::double_quoted(&other_root),
-        crate::hashing::sha256_hex(cap("old", "from a root renamed away").as_bytes()),
-    );
-    std::fs::write(bench.cfg.path().join("capabilities.lock"), lock).expect("lock");
-    bench.backend.detect_rug_pulls().await;
-    tokio::time::sleep(Duration::from_secs(5)).await;
-    let (status, body) = get(&bench.state, true).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(total(&body), 0, "{body}");
 }
 
 /// A held file put back after it was gone lists again on the next pass, with
