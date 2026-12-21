@@ -44,9 +44,9 @@ impl CapabilityBackend {
     /// account admission gate refused.
     ///
     /// `load_from_directory` keeps its log-and-drop behaviour for the hot-reload
-    /// and account-less paths. Startup uses this variant so an invalid
-    /// `auth.account` binding present in the INITIAL catalogue can be turned
-    /// into a startup failure instead of a warning behind a serving listener.
+    /// and account-less paths. This variant is for a caller that must turn a
+    /// refusal into a failure (the staged startup, [`Self::load_startup`],
+    /// reads the same gates for every root at once).
     ///
     /// # Errors
     ///
@@ -261,9 +261,13 @@ impl CapabilityBackend {
     /// one step, with the per-root report the incremental startup gave: a root
     /// that cannot be read is an error text in its slot and the others still
     /// install; a lock that changed while the roots were read discards all of
-    /// it. The caller holds the operation lock, has begun the scan's coverage,
-    /// and publishes afterwards. Nothing is installed or written on a discard.
+    /// it. The caller holds the operation lock and publishes afterwards.
+    /// Nothing is installed or written on a discard.
     pub(crate) async fn load_startup(&self, dirs: &[String]) -> StartupLoad {
+        // This attempt's unreadable set is its own until the install stores it
+        // with the catalogue: a discarded attempt leaves the coverage of the
+        // catalogue it did not replace as it was.
+        self.begin_reload_coverage();
         let lock_snapshot = self.snapshot_lock(dirs).await;
         let lock = match &lock_snapshot {
             Some(snapshot) => snapshot.in_force(),
@@ -297,12 +301,7 @@ impl CapabilityBackend {
         // A later root can put a paced host on an earlier root's file: the end
         // state must not depend on the order of the roots. No root's count is
         // adjusted, as in the incremental startup.
-        let intervals = crate::capability::pacing::declared_intervals(
-            staged.admitted.iter().map(|(cap, _)| cap),
-        );
-        staged.admitted.retain(|(cap, _)| {
-            crate::capability::pacing::unpaced_protocol_refusal(cap, &intervals).is_none()
-        });
+        let unloaded = staged.drop_unpaced_winners();
         let served: std::collections::HashSet<&str> = staged
             .trusted
             .iter()
@@ -329,6 +328,14 @@ impl CapabilityBackend {
         }
         self.log_summary(&staged.findings);
         self.warn_shadowed(&installed.shadowed);
+        for (name, reason) in &unloaded {
+            warn!(
+                backend = %self.name,
+                capability = %name,
+                error = %reason,
+                "Capability unloaded: a GraphQL or JSON-RPC provider on a paced host"
+            );
+        }
         StartupLoad::Installed(outcomes)
     }
 
@@ -599,6 +606,46 @@ struct Staged {
     findings: Vec<super::super::verify::Finding>,
     /// A root could not be read, or its walk stopped at a bound.
     partial: bool,
+}
+
+impl Staged {
+    /// Take out every served definition that puts a GraphQL or JSON-RPC
+    /// provider on a host the staged catalogue paces, with every file of its
+    /// name; the names and reasons. Judged on what the install will serve (the
+    /// last file of a name): a shadowed file declares no pace and is not
+    /// refused, as the incremental sweep judges the served definitions only.
+    fn drop_unpaced_winners(&mut self) -> Vec<(String, String)> {
+        let last: std::collections::HashMap<&str, usize> = self
+            .admitted
+            .iter()
+            .enumerate()
+            .map(|(position, (cap, _))| (cap.name.as_str(), position))
+            .collect();
+        let intervals = crate::capability::pacing::declared_intervals(
+            last.values().map(|&position| &self.admitted[position].0),
+        );
+        let mut dropped: Vec<(String, String)> = last
+            .values()
+            .filter_map(|&position| {
+                let cap = &self.admitted[position].0;
+                crate::capability::pacing::unpaced_protocol_refusal(cap, &intervals)
+                    .map(|reason| (cap.name.clone(), reason))
+            })
+            .collect();
+        dropped.sort();
+        if dropped.is_empty() {
+            return dropped;
+        }
+        let names: std::collections::HashSet<&str> =
+            dropped.iter().map(|(name, _)| name.as_str()).collect();
+        self.admitted
+            .retain(|(cap, _)| !names.contains(cap.name.as_str()));
+        self.trusted
+            .retain(|(_, name)| !names.contains(name.as_str()));
+        self.refused
+            .extend(names.iter().map(|name| (*name).to_owned()));
+        dropped
+    }
 }
 
 /// What an install wrote: the sequence and part to publish, the names the

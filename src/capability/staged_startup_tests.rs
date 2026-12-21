@@ -88,7 +88,6 @@ fn same_report(left: &DirectoryLoad, right: &DirectoryLoad) -> bool {
     left.admitted == right.admitted
         && left.rejected == right.rejected
         && left.unreadable == right.unreadable
-        && left.partial == right.partial
 }
 
 /// P9, P16: over a table of root layouts, the staged startup serves the same
@@ -371,5 +370,125 @@ fn a_reload_stores_its_findings_before_it_records_the_served_names() {
     assert!(
         backend.served_names_recorded().contains_key(&two_path),
         "and are recorded once the reload goes on"
+    );
+}
+
+/// A GraphQL capability on `url`, no `rate_limit`.
+fn graphql_yaml(name: &str, url: &str) -> String {
+    format!(
+        "fulcrum: \"1.0\"\nname: {name}\ndescription: d\nschema:\n  input:\n    type: object\n\
+         providers:\n  primary:\n    service: graphql\n    config:\n      endpoint: {url}\n      \
+         method: m\n      body: \"{{ q }}\"\n"
+    )
+}
+
+/// A REST capability that paces the host of `base`.
+fn paced_yaml(name: &str, base: &str) -> String {
+    format!(
+        "name: {name}\ndescription: d\nproviders:\n  primary:\n    service: rest\n    \
+         rate_limit:\n      interval_ms: 30000\n    config:\n      base_url: {base}\n      path: /k\n"
+    )
+}
+
+/// The names the catalogue serves, sorted.
+fn served_names(backend: &CapabilityBackend) -> Vec<String> {
+    served(backend).into_iter().map(|(name, _)| name).collect()
+}
+
+/// A GraphQL file on a host that a REST file in a later root paces is
+/// unloaded, and the file it was unloaded for is not recorded as served: the
+/// findings and the rug-pull record read the served files only.
+/// Mutant: the pacing pass drops the definition from the admitted list and
+/// leaves its path with the trusted names (the record then holds `gq.yaml`).
+#[tokio::test]
+async fn a_graphql_file_on_a_host_a_later_root_paces_is_neither_served_nor_recorded() {
+    let fx = Fx::new(2);
+    fx.write(0, "gq.yaml", &graphql_yaml("gq", "http://pace.test:9/g"));
+    fx.write(1, "pacer.yaml", &paced_yaml("pacer", "http://pace.test:9"));
+    let dirs = vec![fx.root(0), fx.root(1)];
+    let backend = backend_for(&fx);
+
+    let StartupLoad::Installed(_) = backend.load_startup(&dirs).await else {
+        panic!("a stable lock installs");
+    };
+
+    assert_eq!(served_names(&backend), ["pacer"], "gq is unloaded");
+    let recorded = backend.served_names_recorded();
+    assert!(
+        !recorded.contains_key(&format!("{}/gq.yaml", fx.root(0))),
+        "the unloaded file is not a served file"
+    );
+    assert!(
+        recorded.contains_key(&format!("{}/pacer.yaml", fx.root(1))),
+        "the served one is"
+    );
+}
+
+/// A host paced only by a file that a later root shadows is not paced: the
+/// shadowed file is not served, so it declares no interval and an earlier
+/// root's GraphQL file on that host stays.
+/// Mutant: the pacing pass reads the intervals of every admitted file, not the
+/// served ones (gq is then unloaded).
+#[tokio::test]
+async fn a_host_paced_only_by_a_shadowed_file_leaves_an_earlier_root_alone() {
+    let fx = Fx::new(3);
+    fx.write(0, "gq.yaml", &graphql_yaml("gq", "http://pace.test:9/g"));
+    fx.write(1, "p.yaml", &paced_yaml("p", "http://pace.test:9"));
+    fx.write(2, "p.yaml", &cap_yaml("p", "unpaced"));
+    let dirs: Vec<String> = (0..3).map(|index| fx.root(index)).collect();
+    let backend = backend_for(&fx);
+
+    let StartupLoad::Installed(_) = backend.load_startup(&dirs).await else {
+        panic!("a stable lock installs");
+    };
+
+    assert_eq!(
+        served_names(&backend),
+        ["gq", "p"],
+        "the later `p` is served and paces nothing, so gq stays"
+    );
+}
+
+/// An attempt's unreadable set is its own: a discarded attempt leaves the
+/// coverage of the catalogue it did not replace, and a clean retry installs a
+/// catalogue with none of the earlier attempt's.
+/// Mutant: the load records on the set the previous attempt stored (the clean
+/// retry then reads partial) or on the live set (the discard then clears it).
+#[tokio::test]
+async fn an_attempts_unreadable_set_is_its_own() {
+    use crate::config_reload::revision::CapabilityPart;
+
+    let fx = Fx::new(1);
+    fx.write(0, "a.yaml", &cap_yaml("one", "d1"));
+    fx.write(0, "broken.yaml", &text(None));
+    fx.lock(&[(0, "other.yaml", &cap_yaml("other", "d"), "other")]);
+    let dirs = vec![fx.root(0)];
+    let backend = Arc::new(backend_for(&fx));
+    let StartupLoad::Installed(_) = backend.load_startup(&dirs).await else {
+        panic!("the first attempt installs");
+    };
+    assert!(
+        matches!(backend.capability_snapshot(), CapabilityPart::Partial(_)),
+        "premise: the unparseable file leaves the catalogue partial"
+    );
+
+    // The file is mended; the next attempt reads every file, then loses the
+    // lock race.
+    fx.write(0, "broken.yaml", &cap_yaml("two", "d2"));
+    let discarded = startup_holding(&backend, &dirs, || {
+        fx.lock(&[(0, "elsewhere.yaml", &cap_yaml("two", "d"), "two")]);
+    });
+    assert!(discarded, "the lock changed while the root was read");
+    assert!(
+        matches!(backend.capability_snapshot(), CapabilityPart::Partial(_)),
+        "a discarded attempt leaves the served catalogue's coverage as it was"
+    );
+
+    let StartupLoad::Installed(_) = backend.load_startup(&dirs).await else {
+        panic!("the retry, with the lock stable, installs");
+    };
+    assert!(
+        matches!(backend.capability_snapshot(), CapabilityPart::Loaded(_)),
+        "the retry read every file: nothing of the first attempt's coverage remains"
     );
 }

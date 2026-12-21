@@ -45,9 +45,6 @@ async fn stdio_scan(
 
     // The load, the snapshot and the publish are one operation.
     let operation = backend.lock_operation().await;
-    // Before any directory is read: this attempt's unreadable set starts empty
-    // and is the one its catalogue carries.
-    backend.begin_incremental_coverage();
     let StartupLoad::Installed(outcomes) = backend.load_startup(dirs).await else {
         drop(operation);
         return Ok(ScanEnd::Discarded);
