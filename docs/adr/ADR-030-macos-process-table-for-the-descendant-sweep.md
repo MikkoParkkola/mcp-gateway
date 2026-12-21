@@ -31,6 +31,13 @@ Signals go through `rustix::process::kill_process`, which is safe. Adding any ot
 libproc call is an amendment to this ADR. `src/unsafe_allowlist_tests.rs` pins the
 module list and checks that every `unsafe` block in the file names its contract.
 
+**Amended 2026-12-20, for the macOS preview's memory watchdog (ADR-027's 4 GiB bound,
+which `RLIMIT_AS` cannot hold on macOS):** one more call, `proc_pid_rusage` with
+`RUSAGE_INFO_V0`, the oldest record flavor that carries `ri_phys_footprint`. It is read
+under contracts 1 and 8 below and is the only call added; the same module also lists a
+process group's live members with the calls already allowed. The two reads the watchdog
+needs are re-exported crate-wide and nothing else of the module is.
+
 ## Safety contract
 
 Every `unsafe` block carries a `// SAFETY:` comment naming which of these it relies on.
@@ -51,6 +58,11 @@ Every `unsafe` block carries a `// SAFETY:` comment naming which of these it rel
    module.
 6. **Errors.** A negative or zero return is a refusal, never a partial result.
 7. **No global state.**
+8. **The usage record (amendment).** `proc_pid_rusage` writes into a stack
+   `rusage_info_v0` that outlives the call, of the flavor the call is given; libc types
+   the buffer argument as a pointer to `rusage_info_t`, so the record's address is cast
+   to it. The record is read only after a return of exactly 0; any other return means
+   the footprint is unknown, and nothing in the record is read.
 
 ## Consequences
 
