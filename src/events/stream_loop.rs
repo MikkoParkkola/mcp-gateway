@@ -8,7 +8,7 @@ use tokio::time::Instant;
 
 use super::stream::Item;
 use super::stream_limits::{Exit, Reason, race};
-use super::stream_send::Sent;
+use super::stream_send::{Commit, Sent};
 use super::stream_task::{Check, StreamReader};
 use super::tap::TapRead;
 
@@ -64,7 +64,8 @@ impl StreamReader {
     }
 
     /// One heartbeat, or the gap confirmation in its place. `held` is room
-    /// already reserved. A heartbeat, idle or mid-page (`held` given), carries
+    /// already reserved. The full access check runs first, idle or mid-page.
+    /// A heartbeat, idle or mid-page (`held` given), carries
     /// the place last told to the reader, sealed afresh, so its bytes never
     /// tell a quiet interval from activity hidden from this reader. An idle
     /// one also reads, but only to learn whether occurrences are owed and
@@ -77,15 +78,19 @@ impl StreamReader {
             Some(permit) => permit,
             None => self.reserve().await?,
         };
-        if !mid_page {
-            match self.checked().await? {
-                Check::Pass => {}
-                Check::Skip => {
-                    self.defer();
-                    return Ok(false);
-                }
-                Check::Close(reason) => return Err(Exit::Close(reason)),
+        // The full check an event page gets, for a heartbeat or a gap
+        // confirmation whenever it falls due, idle or between two frames of a
+        // page: access can end while a slow reader sits on a page. An
+        // undated clock defers it, keeping the place told and any gap owed.
+        match self.checked().await? {
+            Check::Pass => {}
+            Check::Skip => {
+                self.defer();
+                return Ok(false);
             }
+            Check::Close(reason) => return Err(Exit::Close(reason)),
+        }
+        if !mid_page {
             let read = self.read_raced(0).await?;
             let TapRead::Page(page) = read else {
                 return Err(Exit::Close(Reason::Revoked));
@@ -117,7 +122,7 @@ impl StreamReader {
         } else {
             self.frames.heartbeat(&place)
         };
-        match self.send(permit, frame, None).await? {
+        match self.send(permit, frame, None, Commit::Place).await? {
             Sent::Written => {
                 self.gap = false;
                 self.told = place;
@@ -180,6 +185,9 @@ impl StreamReader {
                 }
                 Check::Close(reason) => return Err(Exit::Close(reason)),
             }
+            // Read before the page is: a withdrawal after this point shows
+            // as a different count when a frame of the page is committed.
+            let ring = self.hub.tap_generation(&self.name);
             let TapRead::Page(page) = self.read_raced(PAGE).await? else {
                 return Err(Exit::Close(Reason::Revoked));
             };
@@ -224,7 +232,10 @@ impl StreamReader {
                 }
                 // Withheld: left out, and the place still moves past it; the
                 // place the reader was told moves only with a frame written.
-                match self.send(permit, frame, item.attribution).await? {
+                match self
+                    .send(permit, frame, item.attribution, Commit::Event(ring))
+                    .await?
+                {
                     Sent::Undated => return Ok(()),
                     Sent::Written => self.told.clone_from(&item.cursor),
                     Sent::Withheld => {}
