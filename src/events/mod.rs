@@ -75,6 +75,9 @@ mod stream_task;
 pub(crate) use stream::{Item as StreamItem, Judged, Opened, Place, StreamGate, StreamOpen};
 #[cfg(tp5)]
 #[cfg(test)]
+mod stream_beat_gap_tests;
+#[cfg(tp5)]
+#[cfg(test)]
 mod stream_caps_tests;
 #[cfg(tp5)]
 #[cfg(test)]

@@ -154,23 +154,22 @@ async fn max_age_restart_takes_one_snapshot() {
     );
 }
 
-// A clock that cannot be read at the restart's snapshot refuses the open as
-// retryable, as poll does; the scan never starts on an undated snapshot (it
-// would answer "more" without moving, for ever).
-#[tokio::test(start_paused = true)]
-async fn max_age_restart_on_an_undated_snapshot_is_refused() {
-    let f = fixture();
-    let cursor = head(&f).await;
-    f.put("later").await;
-    // Read at the snapshot, on the thread that takes it: the clock reads
-    // before 1970 there, and nowhere else.
+/// Open alice's stream with `params` while the ring snapshot's own clock read
+/// fails (before 1970), on the thread that takes it and nowhere else; the
+/// refusal, if any. The hook runs just before the snapshot; the read after it
+/// is the grant check's (`caller.sees`), so that one is answered with the real
+/// time, and the one after that is the snapshot's: it fails. Every later read
+/// (the open's own admission checks) is real, so only the snapshot's guard can
+/// refuse. The open runs on a thread of its own: if it regresses to a loop that
+/// never returns, no timeout inside this runtime could interrupt it, but the
+/// wait below still fails the row. The thread dies with the run.
+fn open_on_an_undated_snapshot(f: &Fixture, params: Value) -> Option<super::types::RpcError> {
     f.hub.tap_before_snapshot(Box::new(|| {
-        std::mem::forget(crate::clock::test_clock::before_epoch());
+        // Read before the queue is filled: a read made after it would pop one
+        // of the queued values.
+        let now = crate::clock::unix_secs().expect("a readable clock");
+        std::mem::forget(crate::clock::test_clock::queued(&[Some(now), None]));
     }));
-    let params = json!({ "name": NAME, "cursor": cursor, "maxAgeMs": 300_000 });
-    // The open runs on a thread of its own: if it regresses to a loop that
-    // never returns, no timeout inside this runtime could interrupt it, but
-    // the wait below still fails the row. The thread dies with the run.
     let (hub, gate, stop) = (
         std::sync::Arc::clone(&f.hub),
         std::sync::Arc::clone(&f.gate) as std::sync::Arc<dyn super::StreamGate>,
@@ -192,15 +191,61 @@ async fn max_age_restart_on_an_undated_snapshot_is_refused() {
             .err();
         let _ = done.send(refusal);
     });
-    let refusal = match outcome.recv_timeout(std::time::Duration::from_secs(10)) {
+    match outcome.recv_timeout(std::time::Duration::from_secs(10)) {
         Ok(refusal) => refusal,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-            panic!("the open returned instead of scanning for ever: timeout")
+            panic!("the open did not answer within ten seconds: timeout")
         }
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
             panic!("the open thread panicked before it answered")
         }
-    };
+    }
+}
+
+// A clock that cannot be read at a plain open's snapshot refuses the open as
+// retryable too, as it does for a restart: an undated page dates nothing, so
+// the stream would be placed from a page that says "more" and does not move.
+#[tokio::test(start_paused = true)]
+async fn an_open_on_an_undated_snapshot_is_refused_without_max_age() {
+    let f = fixture();
+    let cursor = head(&f).await;
+    f.put("later").await;
+    let params = json!({ "name": NAME, "cursor": cursor, "heartbeatMs": 5000 });
+    let refusal = open_on_an_undated_snapshot(&f, params);
+    assert!(
+        refusal
+            .as_ref()
+            .is_some_and(super::types::RpcError::is_clock_unreadable),
+        "retryable, got {refusal:?}"
+    );
+}
+
+// A reader opened at the head, with no cursor, is refused on an undated
+// snapshot too: one rule for every open, and the next attempt reads the clock
+// again.
+#[tokio::test(start_paused = true)]
+async fn a_head_open_on_an_undated_snapshot_is_refused() {
+    let f = fixture();
+    let params = json!({ "name": NAME, "heartbeatMs": 5000 });
+    let refusal = open_on_an_undated_snapshot(&f, params);
+    assert!(
+        refusal
+            .as_ref()
+            .is_some_and(super::types::RpcError::is_clock_unreadable),
+        "retryable, got {refusal:?}"
+    );
+}
+
+// A clock that cannot be read at the restart's snapshot refuses the open as
+// retryable, as poll does; the scan never starts on an undated snapshot (it
+// would answer "more" without moving, for ever).
+#[tokio::test(start_paused = true)]
+async fn max_age_restart_on_an_undated_snapshot_is_refused() {
+    let f = fixture();
+    let cursor = head(&f).await;
+    f.put("later").await;
+    let params = json!({ "name": NAME, "cursor": cursor, "maxAgeMs": 300_000 });
+    let refusal = open_on_an_undated_snapshot(&f, params);
     assert!(
         refusal
             .as_ref()
@@ -223,4 +268,26 @@ async fn max_age_with_hidden_only_backlog_is_not_truncated() {
     params["maxAgeMs"] = json!(300_000);
     let reader = open(&f, params).await;
     assert_eq!(reader.first["params"]["truncated"], false);
+}
+
+// A full page the judge withholds, then one occurrence the reader is owed:
+// the restart skipped something it was owed, past the first page, so it says
+// so.
+#[tokio::test(start_paused = true)]
+async fn max_age_with_an_owed_occurrence_after_a_full_withheld_page_is_truncated() {
+    let f = fixture();
+    let stale = open(&f, json!({})).await.first["params"]["cursor"].clone();
+    f.gate.block("hidden");
+    for _ in 0..64 {
+        f.put("hidden").await;
+    }
+    let hidden_only = open(&f, json!({ "cursor": stale.clone(), "maxAgeMs": 300_000 })).await;
+    assert_eq!(
+        hidden_only.first["params"]["truncated"], false,
+        "a full page of hidden occurrences is no gap, and the ring evicted nothing"
+    );
+    drop(hidden_only);
+    f.put("owed").await;
+    let reader = open(&f, json!({ "cursor": stale, "maxAgeMs": 300_000 })).await;
+    assert_eq!(reader.first["params"]["truncated"], true);
 }
