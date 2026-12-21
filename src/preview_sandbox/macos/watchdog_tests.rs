@@ -227,6 +227,31 @@ fn a_kill_that_does_not_take_is_tried_again_before_the_stop_is_reported() {
 }
 
 #[test]
+fn finishing_after_a_delivered_kill_kills_again_before_handing_back() {
+    // Finished at once after the first delivered kill, with the group still
+    // listed: the leader comes back only after the next kill emptied it.
+    let (script, _rx) = script(vec![Some(vec![11])], &[(11, 5000)]);
+    script.lingers.store(1, Ordering::SeqCst);
+    let dog = watch(&script);
+    assert_eq!(stopped(&dog), Some(Stop::OverBound { seen: 5000 }));
+    assert_eq!(dog.finish().stop, Some(Stop::OverBound { seen: 5000 }));
+    assert_eq!(kills(&script), 2, "finish kept the kill going");
+}
+
+#[test]
+fn a_group_that_never_empties_does_not_hold_finishing() {
+    let (script, _rx) = script(vec![Some(vec![11])], &[(11, 5000)]);
+    script.lingers.store(usize::MAX, Ordering::SeqCst);
+    let dog = watch(&script);
+    assert_eq!(stopped(&dog), Some(Stop::OverBound { seen: 5000 }));
+    let started = Instant::now();
+    assert_eq!(dog.finish().stop, Some(Stop::OverBound { seen: 5000 }));
+    assert!(started.elapsed() < PATIENCE, "finishing was held");
+    let made = kills(&script);
+    assert!(made <= 2 + super::DRAIN_PASSES as usize, "{made} kills");
+}
+
+#[test]
 fn a_group_still_listed_after_a_delivered_kill_is_killed_again() {
     let (script, _rx) = script(vec![Some(vec![11])], &[(11, 5000)]);
     script.lingers.store(1, Ordering::SeqCst);

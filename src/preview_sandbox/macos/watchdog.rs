@@ -29,6 +29,12 @@ pub(crate) const MEMORY: &str = "polled every 100 ms: the preview is stopped onc
 /// Failed listings in a row that end the preview.
 const LISTING_FAILURES: u32 = 3;
 
+/// Kill passes a finishing watchdog still makes for a decided stop while the
+/// group lists members: about a second at the design's interval, so a
+/// SIGKILL'd group is seen empty before the leader is handed back, and a
+/// group that never empties cannot hold the teardown.
+const DRAIN_PASSES: u32 = 10;
+
 /// Why the watchdog stopped the preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stop {
@@ -136,9 +142,11 @@ impl<L> Watchdog<L> {
         self.outcome.get().copied()
     }
 
-    /// End the watchdog (the teardown's first step) and wait for its thread,
-    /// at most one measuring pass; then why it stopped the preview, if it
-    /// did, and the leader's handle, now safe to reap. Blocking.
+    /// End the watchdog (the teardown's first step) and wait for its thread:
+    /// at most one measuring pass, or, when it decided a stop and the group
+    /// still lists members, up to [`DRAIN_PASSES`] more kill passes. Then why
+    /// it stopped the preview, if it did, and the leader's handle, now safe
+    /// to reap. Blocking.
     pub(crate) fn finish(mut self) -> Finished<L> {
         self.end_thread();
         Finished {
@@ -157,7 +165,7 @@ impl<L> Watchdog<L> {
 }
 
 impl<L> Drop for Watchdog<L> {
-    /// A dropped watchdog ends its thread (at most one pass) before the
+    /// A dropped watchdog ends its thread (as [`Self::finish`] does) before the
     /// leader's handle drops with it, so even a handle that reaps on drop
     /// cannot free the group id under a kill.
     fn drop(&mut self) {
@@ -185,11 +193,14 @@ fn start(
     Ok((stop, outcome, thread))
 }
 
-/// The measuring loop; returns when its leader's pid was reused, the watchdog
-/// is stopped, or its kill left the group with no live member. An empty group
-/// is watched on until then: it counts as nothing, and the caller ends the
-/// watchdog. A pass starts at most every 100 ms on a fixed beat; one that
-/// overran starts the next at once, and the beat restarts from there.
+/// The measuring loop; returns when its leader's pid was reused, its kill left
+/// the group with no live member, or the watchdog is stopped. Stopping with a
+/// stop decided does not drop the kill: the loop keeps killing for up to
+/// [`DRAIN_PASSES`] more passes, until the group lists empty, so the caller
+/// never gets the leader back while the group it was told was killed still
+/// runs. An empty group is watched on: it counts as nothing. A pass starts at
+/// most every 100 ms on a fixed beat; one that overran starts the next at
+/// once, and the beat restarts from there.
 fn watch(
     group: &mut dyn Group,
     bound: u64,
@@ -204,8 +215,16 @@ fn watch(
     // member was left), and the group is killed again each pass while any
     // member is still listed.
     let mut decided: Option<Stop> = None;
+    let mut drain = DRAIN_PASSES;
     let mut next = Instant::now();
-    while !stop.load(Ordering::SeqCst) {
+    loop {
+        let stopping = stop.load(Ordering::SeqCst);
+        if stopping {
+            if decided.is_none() || drain == 0 {
+                return;
+            }
+            drain -= 1;
+        }
         if !group.same_leader() {
             return;
         }
@@ -233,8 +252,10 @@ fn watch(
             }
         }
         next = (next + every).max(Instant::now());
-        // An early wake (a spurious unpark) waits on; only `stop` cuts it short.
-        while !stop.load(Ordering::SeqCst) {
+        // An early wake (a spurious unpark) waits on to the deadline. Only
+        // `stop` cuts the wait short, and while draining a decided stop not
+        // even that: the kill passes keep their beat.
+        while stopping || !stop.load(Ordering::SeqCst) {
             let left = next.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 break;
