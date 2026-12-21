@@ -88,10 +88,12 @@ impl CapabilityBackend {
         self.recording.lock().note(path);
     }
 
-    /// The HTTP scan or the stdio startup is starting. Its catalogue is the
-    /// one it is about to install, so the unreadable set starts empty and
-    /// notes land on it. A reload does not use this: clearing here would
-    /// relabel the catalogue still being served.
+    /// A per-directory load is starting on a fresh backend: its catalogue is
+    /// the one it is about to write, so the unreadable set starts empty and
+    /// notes land on it. The staged startup does not use this: it records on
+    /// its own set, which install stores. A reload does not either: clearing
+    /// here would relabel the catalogue still being served.
+    #[cfg(test)]
     pub(crate) fn begin_incremental_coverage(&self) {
         let unread = OperationUnread::default();
         let mut caps = self.capabilities.write();

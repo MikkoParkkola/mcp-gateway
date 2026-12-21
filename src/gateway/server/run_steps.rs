@@ -124,9 +124,6 @@ impl Gateway {
                     // released: a blocked log write must not hold up a reload.
                     let mut dir_logs: Vec<(String, std::result::Result<usize, String>)> =
                         Vec::new();
-                    // Before any directory is read: this scan's unreadable set
-                    // starts empty and is the one its catalogue carries.
-                    cap_backend_for_load.begin_incremental_coverage();
                     // Every root is read under one lock snapshot and installed in
                     // one step; a lock that changed meanwhile discards all of it
                     // and the owner starts the attempt again.
