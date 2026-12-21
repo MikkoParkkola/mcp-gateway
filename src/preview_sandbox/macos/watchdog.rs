@@ -88,10 +88,12 @@ pub(crate) enum Killing {
 /// What finishing a watchdog gives back.
 #[derive(Debug)]
 pub(crate) struct Finished<L> {
-    /// Why the watchdog stopped the preview, if it did.
+    /// Why the watchdog decided to stop the preview, if it did: the
+    /// decision, recorded before any kill; whether the kill finished is
+    /// `killing`'s to say.
     pub(crate) stop: Option<Stop>,
-    /// Whether that stop's kill emptied the group; never `Emptied` for a
-    /// group the watchdog saw outlive its kills.
+    /// How that stop's kill ended; `Emptied` only after a listing that
+    /// worked showed no live member.
     pub(crate) killing: Killing,
     /// The leader's handle, the only way back to it, so it is reaped only
     /// once the watchdog can no longer signal its group.
