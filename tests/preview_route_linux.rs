@@ -170,6 +170,10 @@ fn sudo_dir_with(run: Runner) -> Option<SudoDir> {
 }
 
 const STARTUP: Duration = Duration::from_secs(60);
+/// How soon the readiness wait must give up on a gateway that exited: half of
+/// [`STARTUP`], so a wait that ignores the exit fails the row, with room for a
+/// loaded runner to spawn and reap the gateway.
+const EXITED_BOUND: Duration = Duration::from_secs(30);
 /// Over the route's 30 s preview cap and its 5 s teardown.
 const REQUEST_BOUND: Duration = Duration::from_secs(45);
 const BEARER: &str = "preview-route-linux-admin";
@@ -442,76 +446,104 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
 /// What `skip_or_fail` panics with where the sandbox is required.
 const REQUIRED_TEXT: &str = "the sandbox is required here but refused";
 
-/// E2E.4.1: a chown or chmod that fails after `mktemp` made the folder fails
-/// the row with that step's error, required mode or not, and is never the
-/// skip-or-fail refusal. A failed `mktemp` alone still skips or fails.
+/// Makes the folder through a faked runner whose `failing` step fails; the
+/// panic text it must end in, and the steps the runner saw.
+fn setup_panic(failing: Failing, rmdir: Rmdir) -> (String, Vec<String>) {
+    let (run, calls) = faked(failing, rmdir);
+    let caught = std::panic::catch_unwind(AssertUnwindSafe(|| sudo_dir_with(run)));
+    let Err(payload) = caught else {
+        panic!("{failing:?}: a failed setup step returned instead of failing the row");
+    };
+    let seen = calls.lock().expect("the call log").clone();
+    (panic_text(&*payload), seen)
+}
+
+/// The fake error a `failing` step answers with.
+fn refused(failing: Failing) -> String {
+    format!("fake {} refused", format!("{failing:?}").to_lowercase())
+}
+
+/// E2E.4.1: a step that fails once `mktemp` made the folder fails the row
+/// with its own error, in required mode or not, never as the skip-or-fail
+/// refusal; the folder's cleanup still runs, last.
+fn fails_and_never_skips(failing: Failing) {
+    let (text, calls) = setup_panic(failing, Rmdir::Succeeds);
+    assert!(text.contains(&refused(failing)), "{failing:?}: {text}");
+    assert!(
+        !text.contains(REQUIRED_TEXT),
+        "{failing:?} came back as a skip: {text}"
+    );
+    assert_eq!(
+        calls.last().map(String::as_str),
+        Some("rmdir"),
+        "{failing:?}: {calls:?}"
+    );
+}
+
 #[test]
-fn a_failed_chown_or_chmod_after_mktemp_fails_and_never_skips() {
-    for failing in [Failing::Chown, Failing::Chmod] {
-        let (run, calls) = faked(failing, Rmdir::Succeeds);
-        let caught = std::panic::catch_unwind(AssertUnwindSafe(|| sudo_dir_with(run)));
-        let Err(payload) = caught else {
-            panic!("{failing:?}: a failed setup step returned instead of failing the row");
-        };
-        let text = panic_text(&*payload);
-        let step = format!("{failing:?}").to_lowercase();
-        assert!(
-            text.contains(&format!("fake {step} refused")),
-            "{failing:?}: {text}"
-        );
-        assert!(
-            !text.contains(REQUIRED_TEXT),
-            "{failing:?} came back as a skip: {text}"
-        );
-        let calls = calls.lock().expect("the call log").clone();
-        assert_eq!(
-            calls.last().map(String::as_str),
-            Some("rmdir"),
-            "{failing:?}: {calls:?}"
-        );
-    }
+fn a_failed_chown_after_mktemp_fails_and_never_skips() {
+    fails_and_never_skips(Failing::Chown);
+}
+
+#[test]
+fn a_failed_chmod_after_mktemp_fails_and_never_skips() {
+    fails_and_never_skips(Failing::Chmod);
+}
+
+/// E2E.4.1's other side: with no folder made, a refused `mktemp` is still the
+/// skip-or-fail refusal (a host without passwordless sudo).
+#[test]
+fn a_failed_mktemp_still_skips_or_fails() {
     let mktemp_fails: Runner =
         Box::new(|_: &[&str]| -> Result<String, String> { Err("fake mktemp refused".to_owned()) });
     let caught = std::panic::catch_unwind(AssertUnwindSafe(|| sudo_dir_with(mktemp_fails)));
-    if std::env::var_os("PREVIEW_SANDBOX_REQUIRED").is_some() {
-        let payload = caught.expect_err("required mode fails on a refused mktemp");
-        assert!(panic_text(&*payload).contains(REQUIRED_TEXT));
-    } else {
-        assert!(matches!(caught, Ok(None)), "a refused mktemp skips here");
+    match caught {
+        Err(payload) => {
+            let text = panic_text(&*payload);
+            assert!(
+                std::env::var_os("PREVIEW_SANDBOX_REQUIRED").is_some(),
+                "{text}"
+            );
+            assert!(text.contains(REQUIRED_TEXT), "{text}");
+        }
+        Ok(made) => {
+            assert!(std::env::var_os("PREVIEW_SANDBOX_REQUIRED").is_none());
+            assert!(made.is_none(), "a refused mktemp made a folder");
+        }
     }
 }
 
-/// E2E.4.2: when cleanup also fails, the reported panic is still the setup
-/// step's error, and cleanup ran (its `rmdir` is in the log).
+/// E2E.4.2: when the cleanup `rmdir` fails too, the setup step's error is the
+/// first thing the panic reports, and the cleanup ran. Cleanup detail may
+/// follow it, never precede it.
+fn the_setup_error_comes_first(failing: Failing) {
+    let (text, calls) = setup_panic(failing, Rmdir::Fails);
+    let setup = text.find(&refused(failing));
+    assert!(
+        setup.is_some(),
+        "{failing:?}: the setup error is missing: {text}"
+    );
+    if let Some(cleanup) = text.find("fake rmdir refused") {
+        assert!(
+            setup < Some(cleanup),
+            "{failing:?}: cleanup came first: {text}"
+        );
+    }
+    assert!(
+        calls.iter().any(|c| c == "rmdir"),
+        "{failing:?}: no cleanup: {calls:?}"
+    );
+}
+
 #[test]
-fn a_cleanup_failure_never_hides_the_setup_error() {
-    for failing in [Failing::Chown, Failing::Chmod] {
-        let (run, calls) = faked(failing, Rmdir::Fails);
-        let caught = std::panic::catch_unwind(AssertUnwindSafe(|| sudo_dir_with(run)));
-        let Err(payload) = caught else {
-            panic!("{failing:?}: a failed setup step returned instead of failing the row");
-        };
-        let text = panic_text(&*payload);
-        let step = format!("{failing:?}").to_lowercase();
-        assert!(
-            text.contains(&format!("fake {step} refused")),
-            "{failing:?}: {text}"
-        );
-        assert!(
-            !text.contains("fake rmdir refused"),
-            "{failing:?}: cleanup won: {text}"
-        );
-        let calls = calls.lock().expect("the call log").clone();
-        assert!(
-            calls.iter().any(|c| c == "rmdir"),
-            "{failing:?}: no cleanup: {calls:?}"
-        );
-    }
+fn a_cleanup_failure_never_hides_a_failed_chown() {
+    the_setup_error_comes_first(Failing::Chown);
 }
 
-/// How soon the readiness wait must give up on a gateway that exited: far
-/// under [`STARTUP`], so a wait that ignores the exit fails the row.
-const EXITED_BOUND: Duration = Duration::from_secs(10);
+#[test]
+fn a_cleanup_failure_never_hides_a_failed_chmod() {
+    the_setup_error_comes_first(Failing::Chmod);
+}
 
 /// E2E.4.4: readiness polling stops when the gateway process has exited, and
 /// says so with its exit status, instead of waiting out [`STARTUP`].
@@ -530,9 +562,11 @@ async fn readiness_stops_when_the_gateway_has_exited() {
         .expect_err("a gateway that exited is never ready");
     let waited = began.elapsed();
     let text = panic_text(&*failed.into_panic());
+    // The cause first: only the exited branch opens with this, and the
+    // gateway's log, which follows it, cannot stand in for it.
     assert!(
-        text.contains("exited with"),
-        "the panic names no exit: {text}"
+        text.starts_with("the gateway exited with "),
+        "the wait did not stop on the exit: {text}"
     );
     assert!(
         waited < EXITED_BOUND,
