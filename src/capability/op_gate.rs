@@ -21,6 +21,9 @@ pub(crate) enum Step {
     Acquire,
     /// Before the directory is read.
     Load,
+    /// Inside the catalogue write lock, before the lock state is committed:
+    /// the span in which a reload holds the catalogue and waits for the state.
+    Commit,
     /// Inside the catalogue write lock, before the catalogue is replaced.
     Swap,
     /// After that lock is released, before the publish.
