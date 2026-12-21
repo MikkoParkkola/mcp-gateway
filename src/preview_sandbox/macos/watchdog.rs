@@ -54,46 +54,98 @@ pub(crate) trait Group: Send {
     fn kill(&mut self) -> bool;
 }
 
-/// The watchdog of one preview.
-pub(crate) struct Watchdog {
+/// The right to reap the preview's group leader: the handle its spawn
+/// returned. While the watchdog holds it, nobody else can wait on (reap) the
+/// leader, so the leader's pid, which is the group id, cannot be handed to
+/// another process while the watchdog may signal the group.
+#[cfg(target_os = "macos")]
+pub(crate) trait Leader: Send + 'static {
+    /// The leader's pid; `None` once the handle has reaped it.
+    fn pid(&self) -> Option<u32>;
+}
+
+#[cfg(target_os = "macos")]
+impl Leader for std::process::Child {
+    fn pid(&self) -> Option<u32> {
+        Some(self.id())
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Leader for tokio::process::Child {
+    fn pid(&self) -> Option<u32> {
+        self.id()
+    }
+}
+
+/// What finishing a watchdog gives back.
+#[derive(Debug)]
+pub(crate) struct Finished<L> {
+    /// Why the watchdog stopped the preview, if it did.
+    pub(crate) stop: Option<Stop>,
+    /// The leader's handle, the only way back to it, so it is reaped only
+    /// once the watchdog can no longer signal its group.
+    pub(crate) leader: L,
+}
+
+/// The watchdog of one preview, holding `L`, its group leader's handle
+/// (`()` for rows with a scripted group).
+pub(crate) struct Watchdog<L = ()> {
     stop: Arc<AtomicBool>,
     outcome: Arc<OnceLock<Stop>>,
     thread: Option<JoinHandle<()>>,
+    leader: Option<L>,
+}
+
+#[cfg(target_os = "macos")]
+impl<L: Leader> Watchdog<L> {
+    /// Watch the process group `leader` leads, every `every` against `bound`.
+    /// The watchdog owns `leader` until [`Self::finish`] hands it back, so
+    /// the group cannot be reaped, and its id reused, under a kill. Refused,
+    /// with the handle back, when `leader` does not lead its own group (it
+    /// must be spawned with `process_group(0)`) or its start time cannot be
+    /// read.
+    pub(crate) fn over(
+        leader: L,
+        bound: u64,
+        every: Duration,
+    ) -> Result<Self, (L, std::io::Error)> {
+        let Some(group) = leader.pid().and_then(ProcessGroup::led_by) else {
+            let err =
+                std::io::Error::other("the preview's leader does not lead its own process group");
+            return Err((leader, err));
+        };
+        match start(group, bound, every) {
+            Ok((stop, outcome, thread)) => Ok(Self {
+                stop,
+                outcome,
+                thread: Some(thread),
+                leader: Some(leader),
+            }),
+            Err(err) => Err((leader, err)),
+        }
+    }
 }
 
 impl Watchdog {
-    /// Start measuring `group` every `every` against `bound`, on a thread of
-    /// its own (no runtime needed).
-    ///
-    /// The caller keeps the group's leader as its own child and does not reap
-    /// it until [`Self::finish`] has returned. An unreaped leader keeps its
-    /// pid, and so the group id, from being handed to another process, which
-    /// is what makes the group kill safe: without it, a group whose members
-    /// had all ended could have its id reused by an unrelated group between
-    /// a pass and its kill.
-    pub(crate) fn start(
+    /// Watch a scripted group, holding no leader.
+    #[cfg(test)]
+    pub(crate) fn scripted(
         group: impl Group + 'static,
         bound: u64,
         every: Duration,
     ) -> std::io::Result<Self> {
-        let stop = Arc::new(AtomicBool::new(false));
-        let outcome = Arc::new(OnceLock::new());
-        let thread = std::thread::Builder::new()
-            .name("preview-memory".to_owned())
-            .spawn({
-                let (stop, outcome) = (stop.clone(), outcome.clone());
-                move || {
-                    let mut group = group;
-                    watch(&mut group, bound, every, &stop, &outcome);
-                }
-            })?;
+        let (stop, outcome, thread) = start(group, bound, every)?;
         Ok(Self {
             stop,
             outcome,
             thread: Some(thread),
+            leader: Some(()),
         })
     }
+}
 
+impl<L> Watchdog<L> {
     /// Why the preview was stopped, if the watchdog stopped it.
     pub(crate) fn outcome(&self) -> Option<Stop> {
         self.outcome.get().copied()
@@ -101,31 +153,58 @@ impl Watchdog {
 
     /// End the watchdog (the teardown's first step) and wait for its thread,
     /// at most one measuring pass; then why it stopped the preview, if it
-    /// did. Blocking.
-    pub(crate) fn finish(mut self) -> Option<Stop> {
+    /// did, and the leader's handle, now safe to reap. Blocking.
+    pub(crate) fn finish(mut self) -> Finished<L> {
+        self.end_thread();
+        Finished {
+            stop: self.outcome(),
+            leader: self.leader.take().expect("held until finished"),
+        }
+    }
+
+    fn end_thread(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(thread) = self.thread.take() {
             thread.thread().unpark();
             let _ = thread.join();
         }
-        self.outcome()
     }
 }
 
-impl Drop for Watchdog {
-    /// A dropped watchdog is told to stop and is not waited for.
+impl<L> Drop for Watchdog<L> {
+    /// A dropped watchdog ends its thread (at most one pass) before the
+    /// leader's handle drops with it, so even a handle that reaps on drop
+    /// cannot free the group id under a kill.
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        if let Some(thread) = &self.thread {
-            thread.thread().unpark();
-        }
+        self.end_thread();
     }
+}
+
+/// Spawn the measuring thread over `group`.
+fn start(
+    group: impl Group + 'static,
+    bound: u64,
+    every: Duration,
+) -> std::io::Result<(Arc<AtomicBool>, Arc<OnceLock<Stop>>, JoinHandle<()>)> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let outcome = Arc::new(OnceLock::new());
+    let thread = std::thread::Builder::new()
+        .name("preview-memory".to_owned())
+        .spawn({
+            let (stop, outcome) = (stop.clone(), outcome.clone());
+            move || {
+                let mut group = group;
+                watch(&mut group, bound, every, &stop, &outcome);
+            }
+        })?;
+    Ok((stop, outcome, thread))
 }
 
 /// The measuring loop; returns when its leader's pid was reused, the watchdog
-/// is stopped, or it has killed the group. An empty group is watched on: it
-/// counts as nothing, and the caller ends the watchdog. Passes start on a
-/// fixed 100 ms beat, so a slow pass does not stretch the interval.
+/// is stopped, or its kill of the group took. An empty group is watched on:
+/// it counts as nothing, and the caller ends the watchdog. A pass starts at
+/// most every 100 ms on a fixed beat; one that overran starts the next at
+/// once, and the beat restarts from there.
 fn watch(
     group: &mut dyn Group,
     bound: u64,
@@ -134,39 +213,44 @@ fn watch(
     outcome: &OnceLock<Stop>,
 ) {
     let mut failed_listings = 0;
-    // The outcome is set only once the kill took, so whoever reads it knows
-    // the group was stopped; a kill that did not take is tried again on the
-    // next pass.
-    let end = |group: &mut dyn Group, why: Stop| {
-        let took = group.kill();
-        if took {
-            let _ = outcome.set(why);
-        }
-        took
-    };
+    // Once a stop is decided it holds: a kill that did not take is tried
+    // again each pass, with no new measuring that could call it off. The
+    // outcome is set only once a kill took (the signal was delivered, or no
+    // live member was left), so whoever reads it knows the group was killed.
+    let mut decided: Option<Stop> = None;
     let mut next = Instant::now();
     while !stop.load(Ordering::SeqCst) {
         if !group.same_leader() {
             return;
         }
-        let why = match measure(group) {
-            Measured::ListingFailed => {
-                failed_listings += 1;
-                (failed_listings >= LISTING_FAILURES).then_some(Stop::Unmeasurable)
-            }
-            Measured::Unreadable => Some(Stop::Unmeasurable),
-            Measured::Sum(seen) => {
-                failed_listings = 0;
-                (seen > bound).then_some(Stop::OverBound { seen })
-            }
-        };
-        if let Some(why) = why
-            && end(group, why)
+        if decided.is_none() {
+            decided = match measure(group) {
+                Measured::ListingFailed => {
+                    failed_listings += 1;
+                    (failed_listings >= LISTING_FAILURES).then_some(Stop::Unmeasurable)
+                }
+                Measured::Unreadable => Some(Stop::Unmeasurable),
+                Measured::Sum(seen) => {
+                    failed_listings = 0;
+                    (seen > bound).then_some(Stop::OverBound { seen })
+                }
+            };
+        }
+        if let Some(why) = decided
+            && group.kill()
         {
+            let _ = outcome.set(why);
             return;
         }
         next = (next + every).max(Instant::now());
-        std::thread::park_timeout(next.saturating_duration_since(Instant::now()));
+        // An early wake (a spurious unpark) waits on; only `stop` cuts it short.
+        while !stop.load(Ordering::SeqCst) {
+            let left = next.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            std::thread::park_timeout(left);
+        }
     }
 }
 
@@ -208,9 +292,17 @@ pub(crate) struct ProcessGroup {
 
 #[cfg(target_os = "macos")]
 impl ProcessGroup {
-    /// The group led by `leader`, remembered with the leader's start time;
-    /// `None` when that cannot be read.
-    pub(crate) fn of(leader: u32) -> Option<Self> {
+    /// The group `leader` leads, remembered with the leader's start time;
+    /// `None` when `leader` is not its own group's leader or its start time
+    /// cannot be read. Private: only [`Watchdog::over`] builds one, from the
+    /// handle it then holds, so no group is ever named by a bare pid.
+    fn led_by(leader: u32) -> Option<Self> {
+        let pid = i32::try_from(leader)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)?;
+        if rustix::process::getpgid(Some(pid)) != Ok(pid) {
+            return None;
+        }
         Some(Self {
             pgid: leader,
             leader_start: crate::transport::leader_start(leader)?,
