@@ -108,15 +108,45 @@ async fn stop_uses_the_close_function() {
     is_result(&close[0]);
 }
 
+/// Wait on the paused clock until the full check has asked for the live view
+/// more than `before` times. With the gate's `hang` set, that check is then
+/// pending, so whatever the row does next lands while it waits; a row that
+/// only slept could pass with no check running at all.
+async fn until_a_view_check_is_pending(f: &Fixture, before: usize) {
+    for _ in 0..15 {
+        if f.gate.visits.load(Ordering::SeqCst) > before {
+            return;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    assert!(
+        f.gate.visits.load(Ordering::SeqCst) > before,
+        "no full check asked for the live view within 15 s"
+    );
+}
+
+/// Open a stream, stop it at its first idle wait (its opening drain, which
+/// runs a full check of its own, is done by then), read the view checks so
+/// far, make the next one hang, and let it go idle. A later count can only
+/// come from a heartbeat's check, which then never answers.
+async fn open_with_the_next_check_hanging(f: &Fixture) -> (Reader, usize) {
+    let (reached, release) = f.hub.streams.before_idle.arm();
+    let reader = f.open().await;
+    crate::test_pause::within("the opening drain", reached.notified()).await;
+    let before = f.gate.visits.load(Ordering::SeqCst);
+    f.gate.hang.store(true, Ordering::SeqCst);
+    release.notify_one();
+    (reader, before)
+}
+
 // A check that never answers (a backend that hangs) does not hold up a
 // gateway stop: the stop ends the stream while the check is pending.
 #[tokio::test(start_paused = true)]
 async fn a_hanging_recheck_does_not_hold_up_a_stop() {
     let f = fixture();
-    let mut reader = f.open().await;
-    f.gate.hang.store(true, Ordering::SeqCst);
+    let (mut reader, before) = open_with_the_next_check_hanging(&f).await;
     // The next heartbeat tick starts a check that never answers.
-    tokio::time::sleep(Duration::from_secs(6)).await;
+    until_a_view_check_is_pending(&f, before).await;
     f.stop.send_replace(true);
     let close = reader.terminal().await;
     assert_eq!(methods(&close), [RESULT]);
@@ -126,9 +156,8 @@ async fn a_hanging_recheck_does_not_hold_up_a_stop() {
 #[tokio::test(start_paused = true)]
 async fn a_hanging_recheck_does_not_hold_a_slot_after_an_abort() {
     let f = fixture();
-    let reader = f.open().await;
-    f.gate.hang.store(true, Ordering::SeqCst);
-    tokio::time::sleep(Duration::from_secs(6)).await;
+    let (reader, before) = open_with_the_next_check_hanging(&f).await;
+    until_a_view_check_is_pending(&f, before).await;
     drop(reader);
     for _ in 0..50 {
         tokio::task::yield_now().await;
@@ -137,15 +166,75 @@ async fn a_hanging_recheck_does_not_hold_a_slot_after_an_abort() {
     assert_eq!(f.hub.stream_slots_free(), super::stream::MAX_STREAMS);
 }
 
+/// The wall-clock reading the expiry rows pin (2027-01-15), so a credential
+/// end set from it and the stream's own reading at open agree to the second.
+const PINNED_WALL: u64 = 1_800_000_000;
+
 // 2.6: a credential that ends at the recycle instant is Forbidden, not
-// a graceful end.
+// a graceful end: when both fall due together while the stream waits,
+// expiry is judged first (the order of the stream's wait, `race`). The wall
+// clock is pinned so the two deadlines fall on the same paused instant; on
+// the moving wall clock the expiry came a few microseconds early and the row
+// could not tell the rule from the timing.
 #[tokio::test(start_paused = true)]
 async fn expiry_beats_max_age() {
+    let _pinned = crate::clock::test_clock::at_secs(PINNED_WALL);
     let f = fixture();
+    let opened = tokio::time::Instant::now();
     let mut reader = open_expiring(&f, 3600).await;
     let (_, close) = reader.until_terminal().await;
     assert_eq!(methods(&close), [TERMINATED, RESULT]);
     assert_eq!(code(&close[0]), -32024);
+    assert_eq!(
+        opened.elapsed(),
+        Duration::from_secs(3600),
+        "at the shared instant"
+    );
+}
+
+// 2.6, the same rule where a stream is opened with both deadlines already
+// due (`Limits::due`): at one instant the credential's end wins; the recycle
+// alone is graceful.
+#[test]
+fn due_judges_expiry_before_the_recycle_at_one_instant() {
+    use super::stream_limits::{Limits, Reason};
+    let now = tokio::time::Instant::now();
+    let at = now + Duration::from_secs(1);
+    let both = Limits {
+        interval: Duration::from_secs(5),
+        expires: Some(at),
+        recycle: at,
+        last_send: now,
+    };
+    assert!(both.due(now).is_none(), "nothing is due before the instant");
+    assert!(
+        matches!(both.due(at), Some(Reason::Expired)),
+        "expiry first"
+    );
+    let recycle_only = Limits {
+        expires: None,
+        ..both
+    };
+    assert!(matches!(recycle_only.due(at), Some(Reason::Graceful)));
+}
+
+// Control for 2.6: on the same pinned clock, a credential that ends one
+// second after the recycle gets the graceful end at the recycle, so the row
+// above tells the two deadlines apart.
+#[tokio::test(start_paused = true)]
+async fn a_credential_ending_after_the_recycle_ends_gracefully() {
+    let _pinned = crate::clock::test_clock::at_secs(PINNED_WALL);
+    let f = fixture();
+    let opened = tokio::time::Instant::now();
+    let mut reader = open_expiring(&f, 3601).await;
+    let (_, close) = reader.until_terminal().await;
+    assert_eq!(methods(&close), [RESULT]);
+    is_result(&close[0]);
+    assert_eq!(
+        opened.elapsed(),
+        Duration::from_secs(3600),
+        "at the recycle"
+    );
 }
 
 // 2.7: a reader that takes nothing through the whole write deadline is
