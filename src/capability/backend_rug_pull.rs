@@ -188,9 +188,10 @@ impl CapabilityBackend {
     /// (unreadable at the first load, or gone). Each is judged again from a
     /// confined re-read, as a record of it would be: still refused is a
     /// change, unreadable is an unjudged file, gone or approved again lists
-    /// nothing. Reads at most [`UNSEEN_READS`] listed files the loads never
-    /// saw per call, the window moving on each call; none in the normal case,
-    /// where every entry has a finding.
+    /// nothing. Every listed file the loads never saw is read on every call,
+    /// so a file's item never depends on a window that moves; there are none
+    /// in the normal case, where every entry has a finding, and a read of a
+    /// gone file is one failed open.
     #[cfg(feature = "webui")]
     fn reconcile_unrecorded(
         &self,
@@ -229,15 +230,7 @@ impl CapabilityBackend {
                 !recorded.contains(&file)
             })
             .collect();
-        // At most UNSEEN_READS per pass, the window moving on each pass so no
-        // entry is left unread by the ones before it.
-        let window = unseen.len().min(UNSEEN_READS);
-        let start = self
-            .unseen_cursor
-            .fetch_add(window, std::sync::atomic::Ordering::Relaxed)
-            % unseen.len().max(1);
-        for at in 0..window {
-            let (root, relative) = unseen[(start + at) % unseen.len()];
+        for (root, relative) in unseen {
             let file = super::super::loader::source_path(root, &Path::new(root).join(relative));
             let name = lock
                 .get(root, relative)
@@ -337,12 +330,6 @@ impl CapabilityBackend {
 mod tests;
 
 use std::path::Path;
-
-/// The most listed files the loads never saw that one pass reads again:
-/// every entry has a finding unless its file was unreadable or is gone, so
-/// the normal pass reads none.
-#[cfg(feature = "webui")]
-const UNSEEN_READS: usize = 256;
 
 /// What reconciling the pin mismatches found.
 #[cfg(feature = "webui")]
