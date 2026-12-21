@@ -115,7 +115,7 @@ fn a_subscribe_records_the_basis_only_for_a_per_user_backend() {
             .is_none()
     );
     let refused = observe_subscriber(&config, "signed", None).expect_err("no identity");
-    assert_eq!(refused.code, -32012);
+    assert_eq!(refused.code, -32024);
     let observed = observe_subscriber(&config, "signed", Some(&person("p")))
         .expect("observes")
         .expect("per-user");
@@ -149,6 +149,7 @@ fn an_oidc_bearer_row_observes_as_its_own_binding() {
         groups: vec!["g".into()],
         issued_at: None,
         provider_sha256: None,
+        trusted_email: None,
     });
     assert_eq!(
         row.observed_as().map(|i| i.subject().to_owned()),

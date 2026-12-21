@@ -735,6 +735,16 @@ fn a_line_after_the_transport_dropped_stops_the_reader() {
 /// A retire or a graceful handover that lands before or during a start.
 #[path = "stdio_child_tree_handover_tests.rs"]
 mod handover;
+/// The kill path's record of every ending and of a failed kill's retry.
+#[path = "stdio_child_tree_kill_record_tests.rs"]
+mod kill_record;
+/// The stop's return racing the reaper and late handovers, by parked seams.
+#[path = "stdio_child_tree_race_tests.rs"]
+mod race;
+/// A retire's handover at the stop's return: a snapshot only, then K.
+#[cfg(unix)]
+#[path = "stdio_child_tree_return_first_step_tests.rs"]
+mod return_first_step;
 /// The MCP stdio stop order (EOF, wait, SIGTERM, wait, kill) and its gateway
 /// stop deadline.
 #[path = "stdio_child_tree_stop_tests.rs"]

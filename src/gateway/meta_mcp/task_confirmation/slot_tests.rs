@@ -175,15 +175,9 @@ async fn fixture_on(server: &str, config: BackendConfig, shared: Option<Hint>) -
     let backend = Arc::new(Backend::new(
         server,
         config,
-        // No row here tests the per-backend rate limiter, and S3d (MIK-8293)
-        // sends 64 calls in a burst.
-        &FailsafeConfig {
-            rate_limit: crate::config::RateLimitConfig {
-                enabled: false,
-                ..crate::config::RateLimitConfig::default()
-            },
-            ..FailsafeConfig::default()
-        },
+        // No row here tests the per-backend rate limiter (none is set by
+        // default), and S3d (MIK-8293) sends 64 calls in a burst.
+        &FailsafeConfig::default(),
         Duration::ZERO,
     ));
     backend.set_transport_for_test(wire.clone());

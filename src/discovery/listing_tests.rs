@@ -84,6 +84,14 @@ fn cache(fake: &Arc<Fake>) -> DiscoveryCache {
     DiscoveryCache::with_key(Arc::clone(fake) as Arc<dyn ScanSource>, [7; 32])
 }
 
+/// A fake source over `finds`, watching one file in a fresh directory; the
+/// directory lives as long as the returned handle.
+fn fake_in_dir(finds: Vec<DiscoveredServer>) -> (Arc<Fake>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fake = Arc::new(Fake::new(finds, &dir.path().join("w.json")));
+    (fake, dir)
+}
+
 #[tokio::test]
 async fn twenty_reads_in_a_window_scan_once() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -123,8 +131,7 @@ async fn a_changed_client_file_or_an_expired_window_rescans() {
 /// keeps it: the decision set orders listings by it.
 #[tokio::test]
 async fn a_rescan_raises_the_generation_and_a_cached_read_keeps_it() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let fake = Arc::new(Fake::new(Vec::new(), &dir.path().join("w.json")));
+    let (fake, _dir) = fake_in_dir(Vec::new());
     let cache = cache(&fake);
     let generation = |listing: (Arc<Listing>, bool)| listing.0.generation;
     let first = generation(cache.listing().await.expect("listing"));
@@ -142,8 +149,7 @@ async fn a_rescan_raises_the_generation_and_a_cached_read_keeps_it() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_cold_reads_share_one_scan() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let fake = Arc::new(Fake::new(Vec::new(), &dir.path().join("w.json")));
+    let (fake, _dir) = fake_in_dir(Vec::new());
     let cache = Arc::new(cache(&fake));
     let reads: Vec<_> = (0..10)
         .map(|_| {
@@ -159,8 +165,7 @@ async fn concurrent_cold_reads_share_one_scan() {
 
 #[tokio::test(start_paused = true)]
 async fn a_scan_that_times_out_serves_the_last_listing_as_stale() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let fake = Arc::new(Fake::new(Vec::new(), &dir.path().join("w.json")));
+    let (fake, dir) = fake_in_dir(Vec::new());
     let warm = cache(&fake);
     let (_, stale) = warm.listing().await.expect("listing");
     assert!(!stale);
@@ -355,8 +360,7 @@ async fn resolve_returns_the_listed_find_with_its_values() {
 /// time-out back-off alone.
 #[tokio::test(start_paused = true)]
 async fn a_resolve_time_out_leaves_the_listing_alone() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let fake = Arc::new(Fake::new(Vec::new(), &dir.path().join("w.json")));
+    let (fake, _dir) = fake_in_dir(Vec::new());
     let cache = cache(&fake);
     fake.hang.store(true, Ordering::SeqCst);
     assert!(cache.resolve("any").await.is_err());
@@ -370,8 +374,7 @@ async fn a_resolve_time_out_leaves_the_listing_alone() {
 /// its lock, so an older listing can never be published over a newer one.
 #[tokio::test]
 async fn a_new_listing_is_published_while_the_cache_is_held() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let fake = Arc::new(Fake::new(Vec::new(), &dir.path().join("w.json")));
+    let (fake, _dir) = fake_in_dir(Vec::new());
     let cache = Arc::new(cache(&fake));
     let held: Arc<Mutex<Vec<bool>>> = Arc::default();
     let weak = Arc::downgrade(&cache);
@@ -391,3 +394,7 @@ async fn a_new_listing_is_published_while_the_cache_is_held() {
         "each rescan publishes once, with the cache's lock held"
     );
 }
+
+// The process half's rows reuse this file's Fake, find, cache and fake_in_dir.
+#[path = "process_cache_tests.rs"]
+mod process;

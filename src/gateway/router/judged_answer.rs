@@ -99,3 +99,29 @@ pub(in crate::gateway) async fn record_error_exit(
         .unwrap_or(response.status());
     crate::gateway::outbound::to_http(frame, status, session_id)
 }
+
+/// Before an early answer leaves (a refusal before the tail, or the client's
+/// cancel), the call's held invocation records are written. When a write
+/// fails under fail-closed, the answer for request `id` becomes the
+/// audit-unavailable refusal, as an answer through the tail would (D1-f).
+pub(in crate::gateway) async fn commit_before_early_answer(
+    id: &crate::protocol::RequestId,
+    session_id: &str,
+) -> Option<axum::response::Response> {
+    let error = crate::gateway::meta_mcp::invoke::audit_owner::commit(None)
+        .await
+        .err()?;
+    let refusal = crate::gateway::meta_mcp::response_security::error_response_preserving_status(
+        id.clone(),
+        &error,
+    );
+    let status = super::handlers::refusal_status(&refusal)
+        .unwrap_or(axum::http::StatusCode::SERVICE_UNAVAILABLE);
+    let frame = OutboundFrame::unjudged(crate::gateway::outbound::Payload::Response(refusal));
+    Some(crate::gateway::outbound::to_http(frame, status, session_id))
+}
+
+#[cfg(tp1)]
+#[cfg(test)]
+#[path = "judged_answer_tests.rs"]
+mod tests;

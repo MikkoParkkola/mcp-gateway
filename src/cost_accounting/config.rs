@@ -17,8 +17,15 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CostGovernanceConfig {
-    /// Master enable switch.  When `false`, all checks are bypassed.
-    pub enabled: bool,
+    /// Master switch: `Some` as spelled, `Some(false)` when nothing configures
+    /// governance, `None` (on) when the loader found budgets or tool costs and
+    /// no spelled switch (`config::presence::decide`).
+    #[serde(
+        default = "crate::config::presence::switched_off",
+        deserialize_with = "crate::config::presence::null_is_off",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub enabled: Option<bool>,
     /// Global and scoped budget limits.
     pub budgets: BudgetLimits,
     /// Alert thresholds and actions (sorted by `at_percent` ascending on load).
@@ -40,7 +47,7 @@ pub struct CostGovernanceConfig {
 impl Default for CostGovernanceConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: crate::config::presence::switched_off(),
             budgets: BudgetLimits::default(),
             alerts: vec![
                 AlertRule {
@@ -60,6 +67,16 @@ impl Default for CostGovernanceConfig {
             default_cost: 0.0,
             alternatives: None,
         }
+    }
+}
+
+#[cfg(feature = "cost-governance")]
+impl CostGovernanceConfig {
+    /// Whether governance runs: an explicit switch wins, else the
+    /// configuration's presence decides, settled by the loader: an unset switch is on (surface-4.0 AUTO).
+    #[must_use]
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.enabled.unwrap_or(true)
     }
 }
 
@@ -129,7 +146,7 @@ mod tests {
     #[allow(clippy::float_cmp)]
     fn default_config_is_disabled() {
         let cfg = CostGovernanceConfig::default();
-        assert!(!cfg.enabled);
+        assert!(!cfg.is_enabled());
         assert_eq!(cfg.default_cost, 0.0);
         assert!(cfg.tool_costs.is_empty());
         assert!(cfg.alternatives.is_none());
@@ -158,7 +175,7 @@ mod tests {
     #[test]
     fn serde_roundtrip() {
         let mut cfg = CostGovernanceConfig {
-            enabled: true,
+            enabled: Some(true),
             budgets: BudgetLimits {
                 daily: Some(10.0),
                 ..BudgetLimits::default()
@@ -169,7 +186,7 @@ mod tests {
 
         let json = serde_json::to_string(&cfg).unwrap();
         let back: CostGovernanceConfig = serde_json::from_str(&json).unwrap();
-        assert!(back.enabled);
+        assert_eq!(back.enabled, Some(true));
         assert_eq!(back.budgets.daily, Some(10.0));
         assert_eq!(back.tool_costs.get("brave_search"), Some(&0.005));
     }

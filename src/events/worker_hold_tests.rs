@@ -189,7 +189,7 @@ async fn a_type_withdrawn_after_the_sending_record_is_held() {
     assert_eq!(hub.store.subscriptions().len(), 1, "kept");
 }
 
-/// MIK-8037: a source that answers `-32011` (the type's capability is not in
+/// MIK-8037: a source that answers `-32023` (the type's capability is not in
 /// the catalogue now, which could not be read whole) holds the record like an
 /// unoffered type: no POST, the subscription kept.
 #[tokio::test]

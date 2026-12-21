@@ -30,7 +30,9 @@ jobs:
       # No build cache: the release calls this too, and a restored cache is
       # input nobody reviewed at the tag.
       - name: Install Python venv support
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-venv
+        run: |
+          bash scripts/ci/apt-drop-microsoft.sh
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-venv
       - name: Validate runner syntax
         run: bash -n scripts/test-task-sdk-recovery.sh
       - name: Run pinned SDK recovery journey

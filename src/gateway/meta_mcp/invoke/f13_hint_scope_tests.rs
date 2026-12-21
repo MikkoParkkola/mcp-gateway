@@ -114,6 +114,7 @@ fn cold_meta(session: &str, mode: InputSchemaEnforcement) -> (MetaMcp, Arc<Backe
 
 fn ctx() -> MetaMcpCallerContext<'static> {
     MetaMcpCallerContext {
+        previous_secret: false,
         signing: None,
         execution: None,
         credential_principal: None,

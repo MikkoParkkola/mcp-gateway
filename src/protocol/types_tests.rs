@@ -45,7 +45,8 @@ fn untagged_tool_deserializes_from_pre_existing_json() {
 
 #[test]
 fn tagged_tool_round_trips_role_and_projection() {
-    use crate::projection::{ActorSpec, ProjectionSpec, Role};
+    use crate::projection::schema::ActorSpec;
+    use crate::projection::{ProjectionSpec, Role};
     let mut t = bare_tool();
     t.role = Some(Role::Selector);
     t.projection = Some(ProjectionSpec {

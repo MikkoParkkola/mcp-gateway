@@ -18,6 +18,15 @@ pub fn gateway_data_dir() -> PathBuf {
     ))
 }
 
+/// The directory 3.x kept its state in: `.mcp-gateway` under home (or the
+/// working directory without one), whatever the override says. The same as
+/// [`gateway_data_dir`] whenever the override is unset.
+#[must_use]
+#[cfg(feature = "cost-governance")]
+pub(crate) fn legacy_data_dir() -> PathBuf {
+    absolutize(resolve_gateway_data_dir(None, crate::home_dir::home_dir()))
+}
+
 /// The operator's data-dir override. `var_os`: a directory that is not UTF-8 is
 /// still the operator's; `var` would drop it for the default under home.
 #[cfg(not(test))]
@@ -44,7 +53,8 @@ fn resolve_gateway_data_dir(
     configured: Option<std::ffi::OsString>,
     home: Option<PathBuf>,
 ) -> PathBuf {
-    configured.map_or_else(
+    // Empty counts as unset: "" would put the state files in the working dir.
+    configured.filter(|dir| !dir.is_empty()).map_or_else(
         || {
             home.unwrap_or_else(|| PathBuf::from("."))
                 .join(".mcp-gateway")
@@ -73,6 +83,23 @@ mod tests {
             super::resolve_gateway_data_dir(None, None),
             std::path::PathBuf::from("./.mcp-gateway")
         );
+    }
+
+    /// An override set to "" resolves exactly as an unset one, with or without
+    /// a home; a non-empty override is the positive control.
+    #[test]
+    fn an_empty_override_resolves_as_unset() {
+        for home in [Some(PathBuf::from("operator-home")), None] {
+            assert_eq!(
+                super::resolve_gateway_data_dir(Some("".into()), home.clone()),
+                super::resolve_gateway_data_dir(None, home.clone()),
+                "{home:?}"
+            );
+            assert_eq!(
+                super::resolve_gateway_data_dir(Some("isolated-state".into()), home),
+                PathBuf::from("isolated-state")
+            );
+        }
     }
 
     #[test]

@@ -129,6 +129,47 @@ Key-server audit lines record the caller's subject and issuer, and the email onl
 
 Some identity providers use the email address as the OIDC subject. The subject is the identifier tokens and revocation key on, so the gateway keeps it as it is, and such subjects reach the audit log unchanged. For each provider that sends email-shaped subjects, the gateway logs one WARN naming the provider; the warning carries only the subject's `email_hash`. Providers with opaque subjects are fully covered.
 
+### Admin writes in the audit log: intents and outcomes
+
+An admin write (a settings save, an API key created or revoked, a backend
+added or changed, a configuration adopted or restored) is logged twice: an
+intent record before anything changes, then the request's `admin_action`
+record once it has finished. A write refused before it got that far (for
+example a settings save refused before its intent) leaves only the
+`admin_action`, with no `intent_id`.
+
+- **An intent with no `admin_action` for the same request means the write was
+  not confirmed.** The log cannot tell you whether it took effect, so treat it
+  as not applied until you have checked both the configuration on disk and
+  what the running gateway uses (a key, for one, can be on disk and wait for a
+  restart). This holds for every admin write, not only for settings saves.
+- **A settings save shows once in Activity**, in the list, its counts and its
+  export. A finished save is its `admin_action` row, which carries the
+  `intent_id` of the intent it pairs with and its result in `save_outcome`:
+  - `applied`: the save changed the configuration file, or the reload it ran
+    took up a change (one made outside the UI included).
+  - `unchanged`: the file stayed byte for byte the same and the reload changed
+    nothing.
+  - `stale`: the file had changed since the editor read it, so the save wrote
+    nothing; load it again and redo the edit.
+  - `refused`: the save stopped before its new configuration was written;
+    nothing changed.
+  - `rolled_back`: the new configuration was written, the save then failed,
+    and the previous file was put back.
+  - `unknown`: the gateway cannot tell whether the change took, for example a
+    write it could not confirm, a rollback that failed, or new bytes on disk
+    that the gateway never took up. The audit log file stores this result as
+    `indeterminate`; Activity shows it as `unknown`.
+- **A save with no outcome yet** is a `config_save` row built from its intent.
+  It reads `in_progress` while it is younger than the time a save may take,
+  measured at `as_of`, the moment the read began; this is a judgement by age,
+  not a sign that anything is still running. After that it reads `unknown`.
+- **`unknown` means nobody knows the outcome.** Never read it as applied. The
+  log does not record why the outcome is missing, and the row names no cause.
+- **`outcome` is not the result.** It reads `change` on every admin action,
+  whatever happened, a rolled-back or `unknown` save included; read
+  `save_outcome` for how a save ended.
+
 ### Connecting a remote MCP client (ChatGPT and similar)
 
 A client that signs in with OAuth, such as ChatGPT, finds the sign-in server
@@ -173,13 +214,17 @@ scopes.
 
 ```yaml
 key_server:
+  oidc:
+    - issuer: https://idp.corp.example
+      audiences: [mcp-gateway]
+      email_trusted: true              # only if this IdP verifies addresses users cannot edit
   policies:
-    - match: { issuer: <your-idp-issuer>, group: platform-admins }
+    - match: { issuer: https://idp.corp.example, group: platform-admins }
       scopes:
         backends: ["*"]
         tools: ["*"]
         rate_limit: 0                  # 0 = unlimited
-    - match: { issuer: <your-idp-issuer>, domain: <your-email-domain> }
+    - match: { issuer: https://idp.corp.example, domain: corp.example }
       scopes:
         backends: [github, jira]
         tools: ["*"]
@@ -190,11 +235,19 @@ key_server:
 and accepts `domain`, `email` and `group`; every field you set must match. A rule
 with no issuer, an unconfigured one, or a blank condition fails to load.
 
-- `email` and `domain` match only a **verified** address: the token must carry
-  `email_verified: true` (or `"true"`). Microsoft Entra ID omits it by default,
-  so use issuer-only or `group` rules there; Keycloak sends it only with the
-  client's `email verified` mapper on. The same applies to `allowed_domains`.
-- Both compare ASCII case-insensitively. `domain` is exact, not a suffix:
+- `email` and `domain` read an address only when its provider is trusted for
+  email. A `key_server.oidc` entry opts in with `email_trusted: true`, and the
+  token must then mark the address verified (`email_verified: true` or
+  `"true"`; the gateway's own signed assertion carries an `email_trusted` mark
+  instead). Set it only for a provider that verifies the addresses it signs and
+  does not let users edit them. Google needs no opt-in: its address counts when
+  verified and its `hd` claim names the address's domain (gmail.com and
+  googlemail.com need no `hd`). Microsoft Entra ID's `email` is user-editable, so
+  use issuer-only or `group` rules there. The same applies to `allowed_domains`.
+  An `email` or `domain` rule on a provider that is not trusted for email fails
+  to load, because it could never match.
+- The domain compares ASCII case-insensitively; the part before `@` compares
+  exactly. `domain` is exact, not a suffix:
   `corp.com` does not match `eu.corp.com`.
 - An issuer-only rule admits every account the issuer signs for your audience.
   That is right for a tenant-pinned issuer such as Entra's
@@ -528,8 +581,16 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
 
 ### Google OAuth web-client checklist
 
-1. Google Cloud Console -> APIs & Services -> Credentials -> **Create OAuth
-   client ID** -> Application type **Web application**.
+0. Create a **dedicated Google Cloud project** that holds only this
+   gateway's OAuth client. When a user disconnects, the gateway revokes their
+   Google token, and Google's revoke removes that user's grant for every client
+   in the same project. In a shared project, your other apps would lose access
+   to the user's Google data and need the user to authorize them again. The
+   gateway cannot see which project a client lives in, so it refuses to
+   start with more than one `personal_managed` descriptor whose `issuer` is
+   `https://accounts.google.com`: put every Google scope in one descriptor.
+1. In that project: Google Cloud Console -> APIs & Services -> Credentials ->
+   **Create OAuth client ID** -> Application type **Web application**.
 2. Authorized redirect URIs: exactly `<public_origin>/accounts/v1/callback`
    (for example `https://chat.example.com/accounts/v1/callback`) — no
    trailing slash, must byte-match the descriptor's `redirect_uri`.
@@ -555,6 +616,13 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
   `previous_key_sha256` and `previous_expires_at` (DEPLOYMENT.md, "Rotating a key
   without a gap"): the old secret works only until the grace ends, and `principal`
   keeps the key's sessions, grants and tasks. A leaked key gets no grace.
+  Why `principal` matters for a rotation by hand: a key's identity is its
+  entry's `principal` field when it has one, and otherwise the first 12 hex
+  digits of its current digest. So changing only `key_sha256` on an entry with
+  no `principal` gives the key a new identity, and its sessions, grants and
+  tasks stay with the old one. Before such an edit, copy those 12 digits into a
+  `principal` field. A rotation through `POST /ui/api/keys/{name}/rotate`
+  writes it for you.
 - `mtls` or a TLS terminator in front. Bearer tokens on plain HTTP are readable
   by anything on the path, and the gateway refuses backend URLs that carry
   credentials over plain HTTP for the same reason.

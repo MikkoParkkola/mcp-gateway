@@ -125,7 +125,6 @@ async fn bench_state() -> (
 ) {
     let (state, store) = super::invoke_argument_copies::state().await;
     let mut failsafe = crate::config::FailsafeConfig::default();
-    failsafe.rate_limit.enabled = false;
     // The breaker is always on (MIK-8783); a threshold the bench cannot reach
     // keeps it out of the timing.
     failsafe.circuit_breaker.failure_threshold = u32::MAX;
@@ -252,7 +251,7 @@ impl StdioLoop {
         // The URL is never dialled: the transport is replaced below.
         let yaml = format!(
             "backends:\n  bench:\n    http_url: \"http://127.0.0.1:9/\"\n\
-             failsafe:\n  rate_limit:\n    enabled: false\n  circuit_breaker:\n    enabled: false\n\
+             failsafe:\n  circuit_breaker:\n    enabled: false\n\
              cache:\n  enabled: false\n\
              tasks:\n  store_dir: {}\n",
             serde_json::to_string(&dir.path().join("tasks").display().to_string())

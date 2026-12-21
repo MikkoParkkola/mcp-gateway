@@ -99,6 +99,10 @@ mod agent_legacy_stream;
 #[path = "agent_auth_on_tasks.rs"]
 mod agent_auth_on_tasks;
 
+// SEP-3415: `Mcp-Name` mirrors `params.name` on the events methods.
+#[path = "sep3415_mcp_name.rs"]
+mod sep3415_mcp_name;
+
 use helpers::{
     ReleasedOnDrop, SUBSCRIPTION_ID_META, TASK_NOTIFICATION, assert_only_its_own_task,
     assert_receives_nothing, expect_message, open_listen, task_notification,

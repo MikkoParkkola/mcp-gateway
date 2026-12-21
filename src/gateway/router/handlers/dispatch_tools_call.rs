@@ -130,6 +130,7 @@ pub(super) async fn tools_call(
         grant_subject.as_ref(),
         session_id,
         state.live_config.generation().auth().record_key(),
+        Some(&intake.generation),
     );
     if retry.is_malformed() {
         // Neither a usable retry nor a fresh call. Running it as a fresh
@@ -517,6 +518,11 @@ pub(super) async fn tools_call(
         Ok(crate::gateway::meta_mcp::admission::SyncAdmission::Unprotected) => (None, None),
         Err(error) => {
             delivery_facts::outlet(&error);
+            // Written before it is answered; the answer below is today's.
+            let error = match refused.admission(state, tool_name, id.clone(), error).await {
+                std::ops::ControlFlow::Continue(error) => error,
+                std::ops::ControlFlow::Break(unavailable) => return Err(unavailable),
+            };
             let status = match &error {
                 crate::Error::Forbidden { status, .. } => {
                     StatusCode::from_u16(*status).unwrap_or(StatusCode::FORBIDDEN)

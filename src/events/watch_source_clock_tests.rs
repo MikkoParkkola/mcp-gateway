@@ -70,7 +70,7 @@ async fn a_watch_check_on_an_unreadable_clock_answers_clock_unreadable() {
         .authorize("p", name, &json!({}))
         .await
         .expect_err("control: the denied holder is refused");
-    assert_eq!(refused.code, -32011);
+    assert_eq!(refused.code, -32023);
 }
 
 /// MIK-8122: a holder the capability's current definition no longer lets
@@ -94,7 +94,7 @@ async fn a_holder_without_access_is_skipped_not_revoked() {
         .authorize("p", name, &json!({}))
         .await
         .expect_err("fan-out re-check skips");
-    assert_eq!(refused.code, -32011, "skip, keep");
+    assert_eq!(refused.code, -32023, "skip, keep");
 }
 
 /// Admit a live row for `principal` as `admit` does, but written by an
@@ -133,7 +133,7 @@ fn admit_legacy(hub: &EventsHub, principal: &str, name: &str, arguments: &serde_
 /// MIK-8498 pin (P3.9): a row carrying a legacy `api_key_name` yields no
 /// API key on its holder, in both holder copies today, and the copies
 /// answer differently: `authorize` (the `live` holder) skips with
-/// `-32011` and keeps the row, while a poll (the `once` holder) has no
+/// `-32023` and keeps the row, while a poll (the `once` holder) has no
 /// key to call with, so it revokes the row and its poller retires.
 #[tokio::test]
 async fn a_row_with_a_legacy_key_name_has_no_key_to_poll_with() {
@@ -155,7 +155,7 @@ async fn a_row_with_a_legacy_key_name_has_no_key_to_poll_with() {
         .authorize("p", name, &json!({}))
         .await
         .expect_err("no holder for a legacy row");
-    assert_eq!(refused.code, -32011, "skip, keep");
+    assert_eq!(refused.code, -32023, "skip, keep");
     assert_eq!(
         hub.store.subscriptions().len(),
         1,

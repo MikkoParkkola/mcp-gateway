@@ -156,8 +156,8 @@ chmod 0755 "${ROOTDIR}/steps/10-package.sh"
 docker run -e DO_NOT_TRACK=1 -d --name "${ROOT_CASE}" --pull never --user root \
   -e EXTRA_APT_PACKAGES=iproute2 \
   -v "${ROOTDIR}/steps:/docker-entrypoint.d:ro" \
-  -v "${WORKDIR}/smoke.yaml:/config.yaml:ro" \
-  "${IMAGE}" --config /config.yaml > /dev/null
+  -v "${WORKDIR}/smoke.yaml:/etc/mcp-gateway/gateway.yaml:ro" \
+  "${IMAGE}" > /dev/null
 wait_for_gateway "${ROOT_CASE}"
 # Matched from a captured string, never through a pipe: under pipefail,
 # `grep -q` exits on its first match and the writer's SIGPIPE (141) fails a

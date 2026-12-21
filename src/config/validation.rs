@@ -135,6 +135,8 @@ impl Config {
         self.validate_backend_owners()?;
         self.webhooks.validate()?;
         self.control_plane.role_mapping.validate()?;
+        self.key_server
+            .validate_email_trust(&self.control_plane.role_mapping)?;
         self.validate_identity_propagation()?;
         flagged_tools::validate_flagged_tool_pins(&self.backends)?;
         self.validate_agent_key_material(overlay)?;
@@ -173,6 +175,8 @@ impl Config {
             &gateway_credentials,
         )
         .map_err(|error| Error::ConfigValidation(error.to_string()))?;
+        // Consent clients never double as gateway audiences.
+        self.validate_client_separation()?;
         // Consumer side of the same contract: every `backends[*].account`
         // reference resolves to a declared descriptor key, and a managed
         // consumer carries no second answer to "how is this backend

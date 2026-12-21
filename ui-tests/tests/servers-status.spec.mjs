@@ -7,7 +7,7 @@
 // shell's own boot read of /ui/api/status is answered apart and not counted.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { test, expect, blockingViolations, WIDTHS } from './base.mjs';
+import { test, expect, axeEachLook } from './base.mjs';
 import { countListeners, shellReady, tooltipCoversNothing } from './shell.mjs';
 import { readCopy, readScreens, scanScreens } from './copy-check.mjs';
 
@@ -631,15 +631,8 @@ test('each tip opens from the keyboard and hides no control', async ({ page }) =
   }
 });
 
-for (const width of WIDTHS) {
-  for (const scheme of ['light', 'dark']) {
-    test(`no blocking axe findings at ${width} px, ${scheme}`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: scheme });
-      await fakeGateway(page, { status: [MIXED], discovery: finds(['stray', false]) });
-      await openScreen(page, '?open=developer-tools');
-      await expect(block(page, 'Not behind the gateway')).toBeVisible();
-      expect(await blockingViolations(page, '#content')).toEqual([]);
-    });
-  }
-}
+axeEachLook('no blocking axe findings at', async (page) => {
+  await fakeGateway(page, { status: [MIXED], discovery: finds(['stray', false]) });
+  await openScreen(page, '?open=developer-tools');
+  await expect(block(page, 'Not behind the gateway')).toBeVisible();
+});

@@ -39,7 +39,7 @@ fn enforcer(scope: Scope, fits: usize) -> Arc<BudgetEnforcer> {
         }
     }
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         budgets,
         ..CostGovernanceConfig::default()
     };
@@ -282,7 +282,7 @@ fn an_add_on_an_earlier_day_never_resets_backward() {
 fn a_cost_below_one_micro_leaves_no_ledger_rows() {
     // GIVEN: a tool priced below one micro-USD, under a per-key budget
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..CostGovernanceConfig::default()
     };
     cfg.budgets.per_key.insert(KEY.to_string(), 1.0);

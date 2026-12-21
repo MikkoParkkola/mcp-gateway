@@ -117,7 +117,7 @@ async fn a_revoked_grant_refuses_before_http() {
     let custody = custody_with(&[(alice.clone(), grant(ALICE_WORK_TOKEN, FRESH))]);
     custody
         .handle
-        .invalidate(&alice)
+        .invalidate(&alice, crate::personal_accounts::ProviderFamily::Other)
         .await
         .expect("revocation must be applied");
     let installed: Arc<dyn AccountCustody> = custody.installed();

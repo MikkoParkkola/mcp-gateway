@@ -21,7 +21,7 @@ Plug every tool you own into Claude, Cursor, Codex or any MCP client. MCP Gatewa
 
 ![demo](demo.gif)
 
-Personal and noncommercial use is free, including running the full gateway. Running it commercially needs a [commercial license](#license). From 4.0 the whole gateway is PolyForm Noncommercial; MIT grants on earlier 3.x releases are unchanged.
+Permitted noncommercial and nonprofit use is free, including running the full gateway. Commercial use outside these free permissions needs a [commercial license](#license). From 4.0 the whole gateway is PolyForm Noncommercial; MIT grants on earlier 3.x releases are unchanged.
 
 ## The problem this removes
 
@@ -75,7 +75,7 @@ That is it. Your AI clients now talk to the gateway, and the gateway routes to e
 
 > Read https://github.com/MikkoParkkola/mcp-gateway and install mcp-gateway to consolidate all my MCP servers behind one gateway
 
-Your agent will install the binary, run the setup wizard, import your existing MCP servers, and wire itself up. It is written for any agent with terminal access, such as Claude Code, Cursor, Windsurf or Codex; which clients have a recorded 4.0 run is in [Supported clients](docs/CLIENTS.md).
+Your agent will install the binary, run the setup wizard, import your existing MCP servers, and wire itself up. An agent's shell is not a terminal, so it runs the wizard as `mcp-gateway setup wizard --yes --configure-client`, which imports every server found. It is written for any agent with terminal access, such as Claude Code, Cursor, Windsurf or Codex; which clients have a recorded 4.0 run is in [Supported clients](docs/CLIENTS.md).
 
 ## What's new in 4.0
 
@@ -84,7 +84,7 @@ Your agent will install the binary, run the setup wizard, import your existing M
 - **The newest MCP revision, with a built-in version bridge.** MCP 2026-07-28 is on by default beside 2025-11-25 and earlier, on the same endpoint, and clients and backends on different revisions make ordinary tool calls to each other. Move your clients to 2026-07-28 before every server does.
 - **Each caller sees and reaches only what it was granted.** Tool lists, search, server lists and the direct per-backend route show a caller only the backends and tools its key or identity may invoke.
 - **Admins from your identity provider.** Map an SSO group or user to gateway admin; remove the rule and admin is gone on the next request.
-- **An audit log you cannot switch off.** With auth on, every tool call is recorded with who made it and how it ended, refused calls included.
+- **An audit log you cannot switch off while auth is on.** With auth on, every tool call is recorded with who made it and how it ended, refused calls included.
 - **A config that fails closed.** Unknown keys, config files other users can read and plain HTTP with auth on a network address (unless you declare how it is protected) stop the start instead of running on settings the gateway does not trust.
 
 Full list, limits and evidence: [What's new in 4.0](docs/whats-new-4.0.md).
@@ -358,8 +358,8 @@ These are the gateway's own tools, defined in `src/gateway/meta_mcp_tool_defs.rs
 | `gateway_reload_config` | Reloads the config file from disk without a restart | The gateway was started from a config file; admin only |
 | `gateway_webhook_status` | Lists webhook endpoints with received, delivered and failed counts | HTTP transport with `webhooks.enabled` (on by default); never over stdio; admin only |
 | `gateway_get_stats` | Reports usage statistics: invocations, cache hits, top tools | `meta_mcp.expose_stats_tool: true`; admin only |
-| `gateway_cost_report` | Reports session and API-key spend by backend and tool | `cost_governance.enabled: true` |
-| `gateway_run_playbook` | Runs a multi-step playbook as one call | `playbooks.enabled: true` and at least one playbook loaded |
+| `gateway_cost_report` | Reports session and API-key spend by backend and tool | budgets or tool costs configured under `cost_governance` |
+| `gateway_run_playbook` | Runs a multi-step playbook as one call | a `playbooks` section and at least one playbook loaded |
 | `gateway_list_profiles` | Lists the configured routing profiles | At least one entry under `routing_profiles` |
 | `gateway_get_profile` | Shows the active routing profile | At least one entry under `routing_profiles` |
 | `gateway_set_profile` | Switches the session's routing profile, which narrows the tools and backends available | At least one entry under `routing_profiles`; needs a session, so a 2026-07-28 connection is refused |
@@ -392,7 +392,7 @@ mcp-gateway puts every backend tool description behind one audit surface and def
 Full walkthrough, PoC snippets, and roadmap: [docs/blog/security-aware-mcp-gateway.md](docs/blog/security-aware-mcp-gateway.md).
 
 - **OWASP Agentic AI Top 10 (self-assessed).** Controls are mapped across all 10 ASI risks at the gateway boundary in-tree. That is not a certification. Hardening follow-ups are tracked separately for SBOMs, release signing, live remote attestation discovery, multi-gateway signing, SQL-sink defaults, and collusion detection. See [docs/OWASP_AGENTIC_AI_COMPLIANCE.md](docs/OWASP_AGENTIC_AI_COMPLIANCE.md).
-- **Privacy.** No analytics, crash reports or update checks. A released server sends one small anonymous heartbeat a day (five fields, no hostname or configuration), off with `DO_NOT_TRACK=1`. Every place the gateway can connect to, and where it keeps secrets, is listed in [docs/PRIVACY.md](docs/PRIVACY.md).
+- **Privacy.** No analytics, crash reports or update checks. A release build of the server sends one small anonymous heartbeat a day (at most six fields, no hostname or configuration), off with `DO_NOT_TRACK=1`; debug builds send none. Official releases (release binaries, images, crates.io) report the version as published; a release build you compile yourself reports it with `+source`. `install_date` is the first UTC day a check that was not skipped recorded it. Every place the gateway can connect to, and where it keeps secrets, is listed in [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ### Recent additions
 
@@ -560,7 +560,7 @@ It keeps backend tool definitions out of the client's tool list, so the context 
 Claude Code has a recorded run against 4.0. The gateway speaks MCP over stdio and streamable HTTP, and `mcp-gateway setup export` writes config for seven named clients; which client versions have a recorded run is in [Supported clients](docs/CLIENTS.md).
 
 **Is it free?**
-Free for personal and noncommercial use under PolyForm Noncommercial 1.0.0. Commercial use needs a commercial license; see [License](#license).
+Free for noncommercial use under PolyForm Noncommercial 1.0.0, and for nonprofit use under the licensor's additional permission in COMMERCIAL.md. Other commercial use needs a commercial license unless it falls within the free permissions in LICENSE-NONCOMMERCIAL or COMMERCIAL.md; see [License](#license).
 
 ## Documentation
 
@@ -674,8 +674,8 @@ second license and no allowlist.
 
 What this means:
 
-- **Personal and noncommercial use is free**, including running the whole gateway.
-- **Running the gateway commercially requires a commercial license.** This covers
+- **Permitted noncommercial and nonprofit use is free**, including running the whole gateway. See the [free-use permissions](COMMERCIAL.md#free-use-and-optional-support).
+- **Commercial use outside those free permissions requires a commercial license.** This covers
   the whole project — dispatch, transport, backend management, identity,
   security, governance — including the generic building blocks that earlier 3.x
   releases shipped under MIT headers. See [COMMERCIAL.md](COMMERCIAL.md).

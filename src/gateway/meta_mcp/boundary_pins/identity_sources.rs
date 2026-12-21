@@ -39,7 +39,7 @@ pub(super) struct Scan {
 const TYPES: [(&str, &[&str]); 3] = [
     ("VerifiedIdentity", &["checked"]),
     ("GrantSubject", &["new"]),
-    ("CertIdentity", &["from_der", "parse"]),
+    ("CertIdentity", &["from_verified_peer", "from_der", "parse"]),
 ];
 
 /// The modules that define the types: their fields are visible here only.
@@ -85,17 +85,164 @@ pub(super) fn scan_file(file: &str, parsed: &syn::File, scan: &mut Scan) {
         leaf,
         near_fields: leaf,
         shadowed: Vec::new(),
-        owner: Vec::new(),
-        impl_ty: None,
+        at: OwnerStack::default(),
         scan,
     };
-    for item in &parsed.items {
-        visitor.item(item);
-    }
+    Walker(&mut visitor).items(&parsed.items);
     // A shadowed macro name matters only where it can reach identity fields.
     if visitor.near_fields {
         let shadowed = std::mem::take(&mut visitor.shadowed);
         visitor.scan.refused.extend(shadowed);
+    }
+}
+
+/// Where an identity scanner stands while it descends a file: the names of
+/// the items around it, and the self type of the impl it is in. Shared by
+/// every scanner that names an owner as `Type::fn`.
+#[derive(Default)]
+struct OwnerStack {
+    stack: Vec<String>,
+    impl_ty: Option<String>,
+}
+
+impl OwnerStack {
+    /// The enclosing names joined by `::`; `<module>` at a file's top level.
+    fn owner(&self) -> String {
+        if self.stack.is_empty() {
+            return "<module>".to_owned();
+        }
+        self.stack.join("::")
+    }
+
+    /// Step into `block`: its self type becomes the current impl type. The
+    /// return value is the one to put back on the way out.
+    fn enter_impl(&mut self, block: &syn::ItemImpl) -> Option<String> {
+        self.impl_ty
+            .replace(last_ident(&block.self_ty).unwrap_or_default())
+    }
+}
+
+/// One scanner's rules. The shared [`Walker`] does the descent (modules,
+/// impls and their members, test-only code left out, the owner kept up to
+/// date) and calls these hooks on the production nodes it meets.
+trait Rules {
+    /// The owner stack the walker keeps for this scanner.
+    fn at(&mut self) -> &mut OwnerStack;
+    /// A production item, before the walker goes inside it.
+    fn item(&mut self, _item: &syn::Item) {}
+    /// An impl block, once its self type is the current one.
+    fn impl_entered(&mut self, _block: &syn::ItemImpl) {}
+    fn impl_item_type(&mut self, _item: &syn::ImplItemType) {}
+    fn trait_item_type(&mut self, _item: &syn::TraitItemType) {}
+    fn expr_path(&mut self, _path: &syn::ExprPath) {}
+    fn expr_struct(&mut self, _lit: &syn::ExprStruct) {}
+    /// A macro call; the walker does not look inside its tokens.
+    fn macro_call(&mut self, _mac: &syn::Macro) {}
+}
+
+/// The descent every owner-naming scanner shares, driving a [`Rules`].
+struct Walker<'r, R: Rules>(&'r mut R);
+
+impl<R: Rules> Walker<'_, R> {
+    /// Walk a file's top-level items.
+    fn items(&mut self, items: &[syn::Item]) {
+        for item in items {
+            self.enter(item);
+        }
+    }
+
+    fn enter(&mut self, item: &syn::Item) {
+        if test_only(item_attrs(item)) {
+            return;
+        }
+        self.0.item(item);
+        match item {
+            syn::Item::Mod(module) => {
+                if let Some((_, inner)) = &module.content {
+                    self.0.at().stack.push(name(&module.ident));
+                    self.items(inner);
+                    self.0.at().stack.pop();
+                }
+            }
+            syn::Item::Impl(block) => self.enter_impl(block),
+            _ => {
+                self.0.at().stack.push(item_name(item));
+                syn::visit::visit_item(self, item);
+                self.0.at().stack.pop();
+            }
+        }
+    }
+
+    /// Each production member of an impl is walked with `Type::member` as
+    /// its owner; the previous impl type is put back afterwards.
+    fn enter_impl(&mut self, block: &syn::ItemImpl) {
+        let outer = self.0.at().enter_impl(block);
+        self.0.impl_entered(block);
+        let self_ty = self.0.at().impl_ty.clone().unwrap_or_default();
+        for member in &block.items {
+            let (attrs, label) = match member {
+                syn::ImplItem::Const(c) => (&c.attrs, name(&c.ident)),
+                syn::ImplItem::Fn(f) => (&f.attrs, name(&f.sig.ident)),
+                syn::ImplItem::Type(t) => (&t.attrs, name(&t.ident)),
+                syn::ImplItem::Macro(m) => (&m.attrs, format!("{}!", path_text(&m.mac.path))),
+                _ => continue,
+            };
+            if test_only(&block.attrs) || test_only(attrs) {
+                continue;
+            }
+            self.0.at().stack.push(format!("{self_ty}::{label}"));
+            syn::visit::visit_impl_item(self, member);
+            self.0.at().stack.pop();
+        }
+        self.0.at().impl_ty = outer;
+    }
+}
+
+impl<'ast, R: Rules> syn::visit::Visit<'ast> for Walker<'_, R> {
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        self.enter(item);
+    }
+
+    fn visit_impl_item_type(&mut self, item: &'ast syn::ImplItemType) {
+        self.0.impl_item_type(item);
+        syn::visit::visit_impl_item_type(self, item);
+    }
+
+    fn visit_trait_item_type(&mut self, item: &'ast syn::TraitItemType) {
+        self.0.trait_item_type(item);
+        syn::visit::visit_trait_item_type(self, item);
+    }
+
+    fn visit_stmt(&mut self, stmt: &'ast syn::Stmt) {
+        let attrs: &[syn::Attribute] = match stmt {
+            syn::Stmt::Local(l) => &l.attrs,
+            syn::Stmt::Macro(m) => &m.attrs,
+            syn::Stmt::Expr(e, _) => expr_attrs(e),
+            syn::Stmt::Item(_) => &[],
+        };
+        if !test_only(attrs) {
+            syn::visit::visit_stmt(self, stmt);
+        }
+    }
+
+    fn visit_expr(&mut self, expr: &'ast syn::Expr) {
+        if !test_only(expr_attrs(expr)) {
+            syn::visit::visit_expr(self, expr);
+        }
+    }
+
+    fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
+        self.0.expr_path(path);
+        syn::visit::visit_expr_path(self, path);
+    }
+
+    fn visit_expr_struct(&mut self, lit: &'ast syn::ExprStruct) {
+        self.0.expr_struct(lit);
+        syn::visit::visit_expr_struct(self, lit);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        self.0.macro_call(mac);
     }
 }
 
@@ -105,18 +252,13 @@ struct Visitor<'a> {
     /// The file defines an identity type or holds an impl of one.
     near_fields: bool,
     shadowed: Vec<String>,
-    owner: Vec<String>,
-    impl_ty: Option<String>,
+    at: OwnerStack,
     scan: &'a mut Scan,
 }
 
 impl Visitor<'_> {
     fn owner(&self) -> String {
-        if self.owner.is_empty() {
-            "<module>".to_owned()
-        } else {
-            self.owner.join("::")
-        }
+        self.at.owner()
     }
 
     fn count(&mut self, kind: &str) {
@@ -147,7 +289,8 @@ impl Visitor<'_> {
                     .is_some_and(|q| self.mentions_identity(&q.ty))
                     || p.path.segments.last().is_some_and(|s| {
                         let n = name(&s.ident);
-                        is_type(&n) || (n == "Self" && self.impl_ty.as_deref().is_some_and(is_type))
+                        is_type(&n)
+                            || (n == "Self" && self.at.impl_ty.as_deref().is_some_and(is_type))
                     })
             }
             syn::Type::Group(g) => self.aliases_identity(&g.elem),
@@ -159,7 +302,7 @@ impl Visitor<'_> {
     fn mentions_identity(&self, ty: &syn::Type) -> bool {
         let mut found = false;
         let mut mentions = Mentions {
-            in_identity_impl: self.impl_ty.as_deref().is_some_and(is_type),
+            in_identity_impl: self.at.impl_ty.as_deref().is_some_and(is_type),
             found: &mut found,
         };
         syn::visit::Visit::visit_type(&mut mentions, ty);
@@ -179,29 +322,18 @@ impl Visitor<'_> {
             return Some(name);
         }
         (name == "Self")
-            .then(|| self.impl_ty.clone())
+            .then(|| self.at.impl_ty.clone())
             .flatten()
             .filter(|t| is_type(t))
     }
 
-    fn item(&mut self, item: &syn::Item) {
+    fn rules_for_item(&mut self, item: &syn::Item) {
         use syn::Item as I;
-        if test_only(item_attrs(item)) {
-            return;
-        }
         match item {
             I::Mod(m) => {
                 if self.leaf {
                     self.refuse(&format!("child module `{}` of a defining module", m.ident));
                 }
-                if let Some((_, items)) = &m.content {
-                    self.owner.push(name(&m.ident));
-                    for inner in items {
-                        self.item(inner);
-                    }
-                    self.owner.pop();
-                }
-                return;
             }
             I::Use(u) => self.use_tree(&[], &u.tree),
             I::Type(t) => {
@@ -222,7 +354,6 @@ impl Visitor<'_> {
                     ));
                 }
             }
-            I::Impl(block) => return self.impl_block(block),
             I::Macro(m) => {
                 if let Some(ident) = &m.ident
                     && MACROS.contains(&name(ident).as_str())
@@ -234,39 +365,12 @@ impl Visitor<'_> {
             }
             _ => {}
         }
-        let name = item_name(item);
-
-        self.owner.push(name);
-        syn::visit::visit_item(self, item);
-        self.owner.pop();
     }
 
-    fn impl_block(&mut self, block: &syn::ItemImpl) {
-        let saved = self
-            .impl_ty
-            .replace(last_ident(&block.self_ty).unwrap_or_default());
-        if self.impl_ty.as_deref().is_some_and(is_type) && !test_only(&block.attrs) {
+    fn impl_rules(&mut self, block: &syn::ItemImpl) {
+        if self.at.impl_ty.as_deref().is_some_and(is_type) && !test_only(&block.attrs) {
             self.near_fields = true;
         }
-        let ty = self.impl_ty.clone().unwrap_or_default();
-        for inner in &block.items {
-            let (attrs, name) = match inner {
-                syn::ImplItem::Const(i) => (&i.attrs, name(&i.ident)),
-                syn::ImplItem::Fn(i) => (&i.attrs, name(&i.sig.ident)),
-                syn::ImplItem::Type(i) => (&i.attrs, name(&i.ident)),
-                syn::ImplItem::Macro(i) => (&i.attrs, format!("{}!", path_text(&i.mac.path))),
-                _ => continue,
-            };
-            if test_only(attrs) || test_only(&block.attrs) {
-                continue;
-            }
-            let owner = format!("{ty}::{name}");
-
-            self.owner.push(owner);
-            syn::visit::visit_impl_item(self, inner);
-            self.owner.pop();
-        }
-        self.impl_ty = saved;
     }
 
     /// `prefix` is the path the tree is imported from, its first segment
@@ -319,22 +423,29 @@ impl Visitor<'_> {
     }
 }
 
-impl<'ast> syn::visit::Visit<'ast> for Visitor<'_> {
-    fn visit_item(&mut self, item: &'ast syn::Item) {
-        self.item(item);
+impl Rules for Visitor<'_> {
+    fn at(&mut self) -> &mut OwnerStack {
+        &mut self.at
     }
 
-    fn visit_impl_item_type(&mut self, item: &'ast syn::ImplItemType) {
+    fn item(&mut self, item: &syn::Item) {
+        self.rules_for_item(item);
+    }
+
+    fn impl_entered(&mut self, block: &syn::ItemImpl) {
+        self.impl_rules(block);
+    }
+
+    fn impl_item_type(&mut self, item: &syn::ImplItemType) {
         if self.aliases_identity(&item.ty) {
             self.refuse(&format!(
                 "associated type `{}` aliases an identity type",
                 item.ident
             ));
         }
-        syn::visit::visit_impl_item_type(self, item);
     }
 
-    fn visit_trait_item_type(&mut self, item: &'ast syn::TraitItemType) {
+    fn trait_item_type(&mut self, item: &syn::TraitItemType) {
         if let Some((_, ty)) = &item.default
             && self.aliases_identity(ty)
         {
@@ -343,28 +454,9 @@ impl<'ast> syn::visit::Visit<'ast> for Visitor<'_> {
                 item.ident
             ));
         }
-        syn::visit::visit_trait_item_type(self, item);
     }
 
-    fn visit_stmt(&mut self, stmt: &'ast syn::Stmt) {
-        let attrs: &[syn::Attribute] = match stmt {
-            syn::Stmt::Local(l) => &l.attrs,
-            syn::Stmt::Macro(m) => &m.attrs,
-            syn::Stmt::Expr(e, _) => expr_attrs(e),
-            syn::Stmt::Item(_) => &[],
-        };
-        if !test_only(attrs) {
-            syn::visit::visit_stmt(self, stmt);
-        }
-    }
-
-    fn visit_expr(&mut self, expr: &'ast syn::Expr) {
-        if !test_only(expr_attrs(expr)) {
-            syn::visit::visit_expr(self, expr);
-        }
-    }
-
-    fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
+    fn expr_path(&mut self, path: &syn::ExprPath) {
         if let Some(q) = &path.qself
             && self.mentions_identity(&q.ty)
         {
@@ -383,10 +475,9 @@ impl<'ast> syn::visit::Visit<'ast> for Visitor<'_> {
                 self.count(&ctor);
             }
         }
-        syn::visit::visit_expr_path(self, path);
     }
 
-    fn visit_expr_struct(&mut self, lit: &'ast syn::ExprStruct) {
+    fn expr_struct(&mut self, lit: &syn::ExprStruct) {
         if lit
             .path
             .segments
@@ -396,11 +487,10 @@ impl<'ast> syn::visit::Visit<'ast> for Visitor<'_> {
         {
             self.count("literal");
         }
-        syn::visit::visit_expr_struct(self, lit);
     }
 
-    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        let near_fields = self.leaf || self.impl_ty.as_deref().is_some_and(is_type);
+    fn macro_call(&mut self, mac: &syn::Macro) {
+        let near_fields = self.leaf || self.at.impl_ty.as_deref().is_some_and(is_type);
         let segments: Vec<String> = mac.path.segments.iter().map(|s| name(&s.ident)).collect();
         let last = segments.last().cloned().unwrap_or_default();
         let trusted = MACROS.contains(&last.as_str())
@@ -418,7 +508,7 @@ impl<'ast> syn::visit::Visit<'ast> for Visitor<'_> {
                 path_text(&mac.path)
             ));
         }
-        let in_impl = self.impl_ty.as_deref().is_some_and(is_type);
+        let in_impl = self.at.impl_ty.as_deref().is_some_and(is_type);
         if names_identity(mac, in_impl) {
             self.count("macro");
         }
@@ -629,6 +719,10 @@ pub(super) fn differences(found: &Scan, table: &Table, pin: &str) -> Vec<String>
     }
     wrong
 }
+
+// A child, so it reuses this scanner's walker and roots without widening them.
+#[path = "own_store_mints.rs"]
+mod own_store_mints;
 
 #[path = "identity_sources_tests.rs"]
 mod tests;

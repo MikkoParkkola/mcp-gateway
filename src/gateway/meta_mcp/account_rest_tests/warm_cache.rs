@@ -203,7 +203,7 @@ async fn a_revocation_after_prepare_refuses_the_warm_cache_entry_and_the_wire() 
 
     custody
         .handle
-        .invalidate(&alice)
+        .invalidate(&alice, crate::personal_accounts::ProviderFamily::Other)
         .await
         .expect("revocation must be applied");
 

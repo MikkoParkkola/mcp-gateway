@@ -212,7 +212,7 @@ impl super::EventsHub {
 /// key itself is derived again wherever it is needed, never stored.
 ///
 /// # Errors
-/// `-32012` when a per-user backend has no verified identity to observe as,
+/// `-32024` when a per-user backend has no verified identity to observe as,
 /// or its account cannot be bound.
 pub(crate) fn observe_subscriber(
     config: &Config,

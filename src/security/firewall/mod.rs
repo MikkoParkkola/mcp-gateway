@@ -34,9 +34,9 @@ mod allowed_root;
 #[cfg(feature = "webui")]
 pub(crate) use allowed_root::OUTPUT_ONLY;
 pub(crate) use allowed_root::ScanSubject;
-#[cfg(test)]
-pub(crate) use allowed_root::plain_rule;
 pub(crate) use allowed_root::warn_at_load as warn_folder_rules_at_load;
+#[cfg(test)]
+pub(crate) use allowed_root::{LOADED_ROOT_BUDGET, plain_rule};
 /// The relay gate's inferred sensitive classes, for the Policies screen.
 #[cfg(feature = "webui")]
 pub(crate) use collusion_gate::SENSITIVE_CLASSES;

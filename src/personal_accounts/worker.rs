@@ -44,7 +44,7 @@ use super::service::{
     AccountService, AccountServiceError, CredentialLease, CredentialReleaseObserver,
     RefreshProvider, RejectionOutcome, ReleasedCredentials,
 };
-use super::{AccountError, AccountKey, PersonalAccountStore, StoreConfig};
+use super::{AccountError, AccountKey, PersonalAccountStore, ProviderFamily, StoreConfig};
 #[cfg(test)]
 use super::{GrantRecord, service::ConsentExpectation};
 
@@ -107,6 +107,8 @@ pub(crate) struct CustodyHandle<P, O> {
     #[cfg(test)]
     fail_next_spawn: AtomicBool,
     capacity: usize,
+    /// One consent callback per account at a time (see `CallbackSerial`).
+    callbacks: callback::CallbackSerial,
 }
 
 /// What the handle holds, all behind one mutex: one transition at a time.
@@ -205,6 +207,7 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
             #[cfg(test)]
             fail_next_spawn: AtomicBool::new(false),
             capacity,
+            callbacks: callback::CallbackSerial::default(),
         })
     }
 
@@ -324,9 +327,23 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
     pub(crate) async fn invalidate(
         &self,
         account: &AccountKey,
+        family: ProviderFamily,
     ) -> Result<Option<RevocationMaterial>, CustodyError> {
         let account = account.clone();
-        self.offload(move |service| service.invalidate(&account))
+        self.offload(move |service| service.invalidate(&account, family))
+            .await
+    }
+
+    /// The gate `account` and `family` select: every Google account of the
+    /// store shares one, any other has its own. Kept while the guard lives.
+    pub(super) async fn callback_turn(
+        &self,
+        account: &AccountKey,
+        family: ProviderFamily,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let (authority, owner) = (&account.principal_authority, &account.principal_subject);
+        self.callbacks
+            .turn(authority, owner, &account.backend_id, family)
             .await
     }
 
@@ -348,6 +365,13 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
         self.slot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Test seam: signalled each time a consent callback queues behind
+    /// another one for the same account.
+    #[cfg(test)]
+    pub(crate) fn callback_queued(&self) -> Arc<tokio::sync::Notify> {
+        self.callbacks.queued()
     }
 
     /// Test-only, like [`AccountService::commit_grant_if`] it forwards to.

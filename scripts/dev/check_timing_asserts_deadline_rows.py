@@ -10,14 +10,17 @@ satisfy it. Row ids are the design note's (D1-D28) and the test plan's.
 from __future__ import annotations
 
 import itertools
+import subprocess
+import sys
 import unittest
+from pathlib import Path
 
-from check_timing_asserts_fixtures import PATH, guard, scan, wrap
+import check_timing_asserts_deadline as deadline
+from check_timing_asserts_fixtures import HANG, PATH, guard, scan, wrap
 
 # The rule's name as the checker reports it (guard.DEADLINE_SUCCESS once it exists).
 RULE = "deadline handed to a success-asserted call"
 UNDER_5 = "under 5 s"
-HANG = {"HANG_BOUND": [("src/gateway/mod.rs", "Duration::from_secs(30)")]}
 
 D1 = 'lock(p, Instant::now() + Duration::from_secs(2), |_| {}).expect("held");'
 
@@ -308,3 +311,78 @@ class DeadlineNewCode(unittest.TestCase):
         self.clean(self.CALL5 + oracle)
         found = [f for f in scan(D1 + oracle) if f.rule == RULE]
         self.assertEqual(len(found), 1, found)
+
+
+def _large_file(calls):
+    """A test file of `calls` ordinary calls, each with a comment line, and one D1 site at the very end."""
+    lines = [f"    let v{i} = helper(a{i}, b).len();\n    // an ordinary line between calls\n" for i in range(calls)]
+    return wrap("".join(lines) + D1)
+
+
+class DeadlineScanCost(unittest.TestCase):
+    """The rule's cost grows with the file, not with calls times file size: pre-push runs it on every test
+    file twice (tree-wide and new code), so a per-call walk over the whole file made that step take minutes.
+    Counted, not timed: a wall-clock bound would flake on a loaded runner."""
+
+    def test_d29_only_a_deadline_shaped_call_walks_back_to_its_receiver(self):
+        text = _large_file(2_000)
+        seen = []
+        real = deadline._receiver_start
+        deadline._receiver_start = lambda code, at: seen.append(at) or real(code, at)
+        try:
+            found = [f for f in guard.scan_text(PATH, text, {}) if f.rule == RULE]
+        finally:
+            deadline._receiver_start = real
+        self.assertEqual(len(found), 1, found)
+        self.assertEqual(len(seen), 1, f"{len(seen)} receiver walks for one deadline-shaped call")
+
+
+class DeadlineCalleeWalk(unittest.TestCase):
+    """Where a method call's receiver starts when the receiver is a call: its callee, with any path, turbofish or
+    macro `!`. Each row reaches the callee walk through a `.lock(` method call on that receiver."""
+
+    def starts_at(self, code, word):
+        self.assertEqual(deadline._receiver_start(code, code.rindex("lock")), code.index(word), code)
+
+    def test_r1_a_turbofish_run_before_a_bare_group_ends_in_time(self):
+        # A regex reading turbofish paths backwards tried every split of this run (2^40), so the scan never ended.
+        code = "0::<" + ">::0::<" * 40 + " = (x).lock("
+        probe = (
+            f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parent)!r}); "
+            "import check_timing_asserts_deadline as d; "
+            f"c = {code!r}; print(d._receiver_start(c, c.rindex('lock')))"
+        )
+        try:
+            run = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            self.fail("the receiver walk ran past 30 s on a turbofish run")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(int(run.stdout), code.index("("))
+
+    def test_r2_a_nested_turbofish_callee_starts_at_its_type(self):
+        self.starts_at("let s = Store::<HashMap<String, Vec<u8>>>::open(p, Instant::now() + d).lock(", "Store")
+
+    def test_r2b_whitespace_and_newlines_inside_the_path(self):
+        self.starts_at("let s = Store ::< T >\n:: open (p)\n.lock(", "Store")
+
+    def test_r3_paths_macros_and_chains_keep_their_starts(self):
+        self.starts_at("let s = a::<b>::c(x).lock(", "a::")
+        self.starts_at("let s = factory!(x).lock(", "factory")
+        self.starts_at("let s = factory ! (x).lock(", "factory")
+        self.starts_at("let s = self.store.get(k).lock(", "self")
+
+    def test_r4_a_bare_group_and_a_comparison_before_a_path(self):
+        self.starts_at("let r = (x).lock(", "(")
+        self.starts_at("let r = x >= y::z(a).lock(", "y::")
+
+    def test_r5_a_turbofish_flush_against_the_call(self):
+        self.starts_at("let s = factory::<T>(p).lock(", "factory")
+        self.starts_at("let s = a::b::<Vec<T>> (p).lock(", "a::")
+
+    def test_r6_a_question_mark_before_the_method(self):
+        self.starts_at("let s = store.get(p)?.lock(", "store")
+        self.starts_at("let s = open(p) ? .lock(", "open")
+
+    def test_r7_a_flush_turbofish_then_a_question_mark(self):
+        self.starts_at("let s = factory::<T>(p)?.lock(", "factory")
+        self.starts_at("let s = a::b::<Vec<T>>(p)?.get(k)?.lock(", "a::")

@@ -59,6 +59,11 @@ export async function serve(page, { body = overview(), reads = {} } = {}) {
 /** Open the Overview at `width` and wait for the tiles' first paint. */
 export async function open(page, width = 1440) {
   await page.setViewportSize({ width, height: width < 640 ? 844 : 1100 });
+  await drawn(page);
+}
+
+/** Go to the Overview at the viewport the page already has, and wait for the tiles' first paint. */
+export async function drawn(page) {
   await page.goto('/ui/overview/status');
   await expect(page.locator('#content [data-overview-painted]')).toHaveCount(1);
 }

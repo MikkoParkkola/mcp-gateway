@@ -138,6 +138,7 @@ async fn a_stale_view_creates_no_entry() {
 struct Refusing;
 
 impl SecretStore for Refusing {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         StoreKind::Files
     }
@@ -202,6 +203,7 @@ struct Counting {
 }
 
 impl SecretStore for Counting {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         self.inner.kind()
     }
@@ -503,6 +505,7 @@ struct FailsSecond {
 }
 
 impl SecretStore for FailsSecond {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         self.inner.kind()
     }
@@ -665,6 +668,7 @@ async fn the_size_bound_counts_escaped_references_before_any_entry() {
 struct LongReference(FilesStore);
 
 impl SecretStore for LongReference {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         self.0.kind()
     }

@@ -564,6 +564,8 @@ impl OpenAs<'_> {
                     .with_credential(Box::new(move |extra| {
                         Box::pin(async move {
                             super::extra_headers::merge_extra_headers(&mut headers, &extra);
+                            // Last mutation: a lender's trace header is never sent.
+                            super::trace_forward::clear(&mut headers);
                             build(headers)
                                 .send()
                                 .await

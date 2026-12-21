@@ -1,0 +1,1 @@
+src/gateway/server/persistence.rs	costs_source	1	standard	borderline	costs_source	Picks which costs.json a boot restores, the own file or the 3.x one; a mistake silently drops or double-counts today's spend and loosens every budget.

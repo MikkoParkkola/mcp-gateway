@@ -36,13 +36,11 @@ pub(super) fn propagating_route_log(
     Some(log)
 }
 
-/// The fixture's backends with the per-backend rate limiter off: no row here
-/// tests it (`probe_tests` does, on its own backend), and the slot-cap rows
-/// (MIK-8293) send 65 calls in a burst.
+/// The fixture's backends with the per-backend rate limiter off (its default,
+/// no limit set): no row here tests it (`probe_tests` does, on its own
+/// backend), and the slot-cap rows (MIK-8293) send 65 calls in a burst.
 pub(super) fn fixture_failsafe() -> FailsafeConfig {
-    let mut failsafe = FailsafeConfig::default();
-    failsafe.rate_limit.enabled = false;
-    failsafe
+    FailsafeConfig::default()
 }
 
 /// [`fixture`] whose two backends require identity propagation to distinct

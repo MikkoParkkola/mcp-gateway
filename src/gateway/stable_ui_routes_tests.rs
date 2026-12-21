@@ -80,6 +80,33 @@ fn stable_routes_are_owned() {
     }
 }
 
+/// Every request the typed capability, import and preview commands send is a
+/// stable route: the list is what a script written against them can rely on.
+#[test]
+fn the_capability_import_and_preview_routes_are_listed() {
+    let document = route_document();
+    let listed = parse_route_list(&document).expect("the stable route list is well formed");
+    let sent = [
+        (Method::GET, routes::UI_CAPABILITIES),
+        (Method::POST, routes::UI_CAPABILITIES),
+        (Method::GET, routes::UI_CAPABILITY),
+        (Method::PUT, routes::UI_CAPABILITY),
+        (Method::DELETE, routes::UI_CAPABILITY),
+        (Method::POST, routes::UI_CAPABILITY_VALIDATE),
+        (Method::POST, routes::UI_IMPORT_PREVIEW),
+        (Method::POST, routes::UI_IMPORT),
+        (Method::POST, routes::UI_PREVIEWS),
+    ];
+    for (method, template) in sent {
+        assert!(
+            listed
+                .iter()
+                .any(|route| route.method == method && route.template == template),
+            "{method} {template} is sent by a typed command but not listed"
+        );
+    }
+}
+
 /// Capture axum's selection before the handler runs. A fallback has none.
 async fn record_matched_path(request: Request<Body>, next: Next) -> Response {
     let matched = request.extensions().get::<MatchedPath>().cloned();

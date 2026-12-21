@@ -11,6 +11,7 @@ async fn code_mode_execute_propagates_identity_to_backend() {
     let id = identity();
     m.seed_caller_slot_for_test("mem", &id).await;
     let caller = crate::gateway::meta_mcp::MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         signing: None,
         execution: None,
@@ -56,6 +57,7 @@ async fn code_mode_execute_propagates_identity_to_backend() {
 async fn code_mode_execute_fails_closed_without_identity() {
     let (_log, m, _captured) = meta_with_capturing_backend();
     let caller = crate::gateway::meta_mcp::MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         signing: None,
         execution: None,
@@ -109,6 +111,7 @@ async fn required_mint_without_transparency_log_fails_closed() {
     let id = identity();
     m.seed_caller_slot_for_test("mem", &id).await;
     let caller = crate::gateway::meta_mcp::MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         signing: None,
         execution: None,

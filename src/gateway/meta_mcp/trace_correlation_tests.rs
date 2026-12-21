@@ -92,6 +92,7 @@ fn meta_with_transparency_log() -> (TempLog, MetaMcp, std::path::PathBuf) {
 
 fn ctx() -> MetaMcpCallerContext<'static> {
     MetaMcpCallerContext {
+        previous_secret: false,
         signing: None,
         execution: None,
         credential_principal: None,

@@ -16,6 +16,7 @@ use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
 
 use super::scopes::Scope;
+use crate::personal_accounts::reserved_clients::ReservedClients;
 
 /// A registered agent definition.
 #[derive(Clone, Serialize, Deserialize)]
@@ -86,6 +87,8 @@ pub struct AgentRegistry {
     /// by clones, as the map is; production has no such field.
     #[cfg(test)]
     skew: Arc<std::sync::atomic::AtomicU64>,
+    /// Consent clients a token's `aud` or `azp` may not name.
+    pub(super) reserved: ReservedClients,
 }
 
 impl AgentRegistry {
@@ -96,7 +99,16 @@ impl AgentRegistry {
             inner: Arc::new(DashMap::new()),
             #[cfg(test)]
             skew: Arc::default(),
+            reserved: ReservedClients::default(),
         }
+    }
+
+    /// Refuse tokens naming `reserved`. Crate-private: `ReservedClients` is
+    /// not public API.
+    #[must_use]
+    pub(crate) fn with_reserved_clients(mut self, reserved: ReservedClients) -> Self {
+        self.reserved = reserved;
+        self
     }
 
     /// The time, in Unix seconds, a token is judged at: the wall clock, which

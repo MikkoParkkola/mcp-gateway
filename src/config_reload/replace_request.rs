@@ -174,4 +174,7 @@ pub(crate) enum ReplaceError {
     /// mode, owner or encoding); nothing was written. The text names the
     /// file and the fix, for the log only.
     ConfigRefused(String),
+    /// The new config names a secret entry whose delete may still be running;
+    /// nothing was written. `class` is the probe's error word, when one kept it.
+    EntryPending { class: Option<&'static str> },
 }

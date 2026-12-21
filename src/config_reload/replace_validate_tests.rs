@@ -41,6 +41,7 @@ impl Counting {
 }
 
 impl SecretStore for Counting {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         self.inner.kind()
     }
@@ -274,6 +275,7 @@ struct Failing {
 }
 
 impl SecretStore for Failing {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         StoreKind::Files
     }

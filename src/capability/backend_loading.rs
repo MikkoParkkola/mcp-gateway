@@ -3,6 +3,8 @@
 
 //! Loading capability definitions from directories, and reloading them all.
 
+use std::collections::BTreeMap;
+
 use super::{
     CapabilityBackend, CapabilityDefinition, CapabilityLoader, DirectoryLoad, HashMap, Result,
     debug, definition_changed, info, part_from, validate_capability_account_binding, warn,
@@ -28,6 +30,15 @@ impl CapabilityBackend {
         }
     }
 
+    /// Record that the startup load of `dir` stopped at a bound
+    /// (`DirectoryLoad::partial`): the directory is noted unreadable and the
+    /// catalogue is marked partial, as a reload of the same directory does.
+    /// The loader has already logged the bound it stopped at.
+    pub(crate) fn mark_directory_partial(&self, dir: &str) {
+        self.note_unreadable(dir);
+        self.set_catalogue_partial(true);
+    }
+
     /// Load capabilities from a directory
     ///
     /// # Errors
@@ -51,7 +62,12 @@ impl CapabilityBackend {
     /// capability is not an error here — it is reported in
     /// [`DirectoryLoad::rejected`] so the caller decides.
     pub async fn load_from_directory_reporting(&self, path: &str) -> Result<DirectoryLoad> {
-        let loaded = CapabilityLoader::load_directory_with_paths(path).await?;
+        self.refresh_lock().await;
+        let lock = self.lock_in_force();
+        let mut loaded = CapabilityLoader::load_directory_judged(path, lock.as_deref()).await?;
+        let mut findings = std::mem::take(&mut loaded.findings);
+        let mut served = std::collections::HashSet::new();
+        Self::drop_alias_routes(lock.as_deref(), &mut findings, &mut loaded.files);
         let mut report = DirectoryLoad {
             admitted: loaded.files.len(),
             rejected: Vec::new(),
@@ -60,6 +76,7 @@ impl CapabilityBackend {
                 .iter()
                 .map(|failure| failure.path.clone())
                 .collect(),
+            partial: loaded.partial,
         };
 
         // Register directory for future hot-reloads.
@@ -97,6 +114,7 @@ impl CapabilityBackend {
             }
             // Digest outside the catalogue lock. The bytes are not stored.
             let source = self.source_of(&file.path, &file.bytes);
+            let at = file.path.clone();
             if let Err(error) = self.admit_from(file.path, file.definition, Some(source)) {
                 warn!(
                     backend = %self.name,
@@ -107,6 +125,8 @@ impl CapabilityBackend {
                 report.admitted -= 1;
                 self.note_refused(&capability);
                 report.rejected.push(format!("{capability}: {error}"));
+            } else {
+                served.insert(at);
             }
             tokio::task::yield_now().await;
         }
@@ -114,6 +134,12 @@ impl CapabilityBackend {
         // on a host this one paces: the end state must not depend on order.
         self.unload_unpaced_protocols();
 
+        if lock.is_some() {
+            let served: std::collections::HashSet<&str> =
+                served.iter().map(String::as_str).collect();
+            self.settle_and_store(Some(path), &mut findings, &served);
+            self.log_summary(&findings);
+        }
         info!(backend = %self.name, count = report.admitted, path = path, "Loaded capabilities");
         Ok(report)
     }
@@ -131,6 +157,7 @@ impl CapabilityBackend {
         // it is released, so a blocked log write never holds up the next
         // catalogue operation.
         let operation = self.lock_operation().await;
+        self.refresh_lock().await;
         let dirs: Vec<String> = self.directories.read().clone();
         let mut failed_dirs: Vec<(String, String)> = Vec::new();
 
@@ -148,12 +175,22 @@ impl CapabilityBackend {
         // and that file is simply not served. Coverage hears both.
         let mut partial = false;
 
+        let lock = self.lock_in_force();
+        let mut findings = Vec::new();
+
         for dir in &dirs {
-            match CapabilityLoader::load_directory_with_paths(dir).await {
+            match CapabilityLoader::load_directory_judged(dir, lock.as_deref()).await {
                 Ok(loaded) => {
                     total += loaded.files.len();
+                    findings.extend(loaded.findings);
                     for failure in &loaded.failures {
                         self.note_unreadable(&failure.path);
+                    }
+                    // A walk stopped at a bound leaves the catalogue partial,
+                    // as a directory that could not be read does.
+                    if loaded.partial {
+                        partial = true;
+                        self.note_unreadable(dir);
                     }
                     loaded_files.extend(loaded.files);
                 }
@@ -165,19 +202,24 @@ impl CapabilityBackend {
             }
         }
 
-        // The same admission gate the initial load applies.
+        // The same admission gate the initial load applies. With no lock there
+        // are no findings, and the two steps around it do nothing.
+        total -= Self::drop_alias_routes(lock.as_deref(), &mut findings, &mut loaded_files);
         let Admission {
             admitted,
             trusted,
             refused,
             refused_logs,
         } = self.admit_reloaded(loaded_files, &mut total);
+        let served: std::collections::HashSet<&str> =
+            trusted.iter().map(|(path, _)| path.as_str()).collect();
+        self.settle_and_store(None, &mut findings, &served);
 
         // Atomic swap: rebuild index and tool cache in one write lock, then
         // bump the shared policy epoch while that lock is still held.
         // The seq and the snapshot are taken here, after install, and the
         // publish below runs only once this guard has dropped.
-        let (seq, part) = {
+        let (seq, part, shadowed) = {
             let mut caps = self.capabilities.write();
             let incoming: HashMap<&str, &CapabilityDefinition> = admitted
                 .iter()
@@ -218,7 +260,12 @@ impl CapabilityBackend {
             // the catalogue this swap wrote, not the one it replaced.
             let seq = self.alloc_seq();
             let part = part_from(&caps);
-            (seq, part)
+            // Under the swap lock, from this reload's own files: each name's
+            // served file is the one this swap installed, whatever registers
+            // after it; and a partial reload's unread files, still in the
+            // file map, are not this load's.
+            let shadowed = Self::shadowed_in(&caps, trusted.clone());
+            (seq, part, shadowed)
         };
         // The catalogue lock is released. A row holds this gap. The publish
         // runs with that lock free; the operation lock is still held.
@@ -228,7 +275,9 @@ impl CapabilityBackend {
         self.catalogue_changed();
         self.note_admitted(trusted, !partial);
         drop(operation);
+        self.log_summary(&findings);
 
+        self.warn_shadowed(&shadowed);
         if dirs.is_empty() {
             debug!(backend = %self.name, "No directories to reload");
         }
@@ -246,6 +295,74 @@ impl CapabilityBackend {
         info!(backend = %self.name, count = total, directories = dirs.len(), "Hot-reloaded capabilities");
         Ok(total)
     }
+
+    /// [`Self::shadowed_in`] the files a startup load admitted: the file
+    /// map, which a startup fills from empty. Read under the caller's
+    /// operation lock, so it describes one catalogue.
+    pub(crate) fn shadowed_names(&self) -> Vec<ShadowedName> {
+        let files: Vec<(String, String)> = self
+            .loaded_from
+            .read()
+            .iter()
+            .map(|(path, name)| (path.clone(), name.clone()))
+            .collect();
+        Self::shadowed_in(&self.capabilities.read(), files)
+    }
+
+    /// Each capability name more than one of `files` (path, name) defines,
+    /// with the file `caps` serves (the one the name resolves to) and the
+    /// files it shadows. A path listed twice (nested registered directories)
+    /// counts once.
+    fn shadowed_in(
+        caps: &super::IndexedCapabilities,
+        files: Vec<(String, String)>,
+    ) -> Vec<ShadowedName> {
+        let mut by_name: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (path, name) in files {
+            by_name.entry(name).or_default().push(path);
+        }
+        by_name
+            .into_iter()
+            .filter_map(|(name, mut paths)| {
+                paths.sort();
+                paths.dedup();
+                (paths.len() > 1).then_some((name, paths))
+            })
+            .filter_map(|(name, paths)| {
+                let &position = caps.index.get(&name)?;
+                let served = caps.sources[position].as_ref()?.path.clone();
+                let mut shadowed: Vec<String> =
+                    paths.into_iter().filter(|p| *p != served).collect();
+                shadowed.sort();
+                Some(ShadowedName {
+                    name,
+                    served,
+                    shadowed,
+                })
+            })
+            .collect()
+    }
+
+    /// One warning per shadowed name. Logged with no catalogue lock held.
+    pub(crate) fn warn_shadowed(&self, shadowed: &[ShadowedName]) {
+        for entry in shadowed {
+            warn!(
+                backend = %self.name,
+                capability = %entry.name,
+                served = %entry.served,
+                shadowed = %entry.shadowed.join(", "),
+                "capability name is defined in more than one file; only the served file is used"
+            );
+        }
+    }
+}
+
+/// A capability name more than one file defines (see
+/// [`CapabilityBackend::shadowed_names`]).
+pub(crate) struct ShadowedName {
+    name: String,
+    served: String,
+    shadowed: Vec<String>,
 }
 
 /// What a reload's admission gate let through, and what it refused.
@@ -303,11 +420,13 @@ impl CapabilityBackend {
     /// from an earlier directory, so no directory's count is adjusted.
     pub(super) fn unload_unpaced_protocols(&self) {
         let mut caps = self.capabilities.write();
-        let intervals = crate::capability::pacing::declared_intervals(caps.entries.iter());
+        // Served definitions only: removal goes by name, so judging a shadowed
+        // one would take out the definition its name serves.
+        let intervals =
+            crate::capability::pacing::declared_intervals(caps.winners().map(|(c, _)| c));
         let refused: Vec<(String, String)> = caps
-            .entries
-            .iter()
-            .filter_map(|c| {
+            .winners()
+            .filter_map(|(c, _)| {
                 crate::capability::pacing::unpaced_protocol_refusal(c, &intervals)
                     .map(|reason| (c.name.clone(), reason))
             })

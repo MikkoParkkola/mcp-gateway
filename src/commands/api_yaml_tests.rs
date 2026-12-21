@@ -277,3 +277,47 @@ fn no_option_chooses_the_body_type() {
     want.sort_unstable();
     assert_eq!(got, want);
 }
+
+/// A 422 from the validate route names what is wrong in its `errors`: each is
+/// shown in the remedy, redacted as the reason is, so the author can fix it.
+#[tokio::test]
+async fn a_validation_refusal_shows_the_gateways_field_errors() {
+    let mut a = args("/ui/api/capabilities/x/validate");
+    a.method = ApiMethod::Post;
+    a.data = Some("-".to_owned());
+    let body = json!({
+        "error": "invalid",
+        "message": "Capability 'x' would not load",
+        "errors": [
+            {"line": 2, "column": 3, "field": "providers", "message": "unknown provider"},
+            {"message": "no tools"},
+        ],
+    })
+    .to_string();
+    let out = run_api_with(
+        &a,
+        "http://127.0.0.1:1",
+        &LinkTls::default(),
+        credential,
+        || Ok(b"name: x\n".to_vec()),
+        |_| async move {
+            Ok(AdminResponse {
+                status: reqwest::StatusCode::UNPROCESSABLE_ENTITY,
+                headers: reqwest::header::HeaderMap::new(),
+                body: body.into_bytes(),
+            })
+        },
+    )
+    .await;
+    assert_error(
+        &out,
+        false,
+        6,
+        "Gateway",
+        "Capability 'x' would not load",
+        "Correct the request body using the gateway's validation details. Gateway reason: invalid. \
+         Errors: line 2:3 providers: unknown provider; no tools.",
+        Some(422),
+        None,
+    );
+}

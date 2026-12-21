@@ -61,6 +61,25 @@ mod linear_get_issue_tests;
 #[cfg(test)]
 mod linear_write_tests;
 mod loader;
+mod lock;
+#[cfg(tp1)]
+#[cfg(test)]
+mod lock_alias_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod lock_backend_tests;
+#[cfg(feature = "webui")]
+pub(crate) mod lock_migrate;
+mod lock_place;
+#[cfg(tp1)]
+#[cfg(test)]
+mod lock_place_tests;
+mod lock_state;
+#[cfg(tp1)]
+#[cfg(test)]
+mod lock_tests;
+#[cfg(feature = "webui")]
+pub(crate) mod lock_write;
 #[cfg(tp1)]
 #[cfg(test)]
 mod maps_attribution_tests;
@@ -83,18 +102,39 @@ mod pacing_tests;
 mod parser;
 mod pin_file;
 mod read_only_call;
+mod reader;
 #[cfg(tp1)]
 #[cfg(test)]
 mod schema_shape_load_tests;
 mod schema_validator;
+#[cfg(feature = "webui")]
+pub(crate) mod snapshot;
 // The tenant guard it drives is part of the `firewall` feature.
 #[cfg(tp1)]
 #[cfg(all(test, feature = "firewall"))]
 mod tenant_read_tests;
 pub mod validator;
+mod verify;
+#[cfg(tp1)]
+#[cfg(test)]
+mod verify_edit_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod verify_fixture_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod verify_judge_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod verify_misc_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod verify_new_tests;
 mod watcher;
 
 pub(crate) use attribution::apply_attribution;
+#[cfg(test)]
+pub(crate) use backend::RugPullReason;
 pub use backend::{CapabilityBackend, CapabilityBackendStatus, DirectoryLoad, RugPullRecord};
 pub use definition::ProtocolConfig;
 pub use definition::*;

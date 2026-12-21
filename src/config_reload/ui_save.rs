@@ -129,6 +129,7 @@ pub(crate) fn save_outcome(
         | ReplaceError::Failed(_)
         | ReplaceError::Secrets(_)
         | ReplaceError::NoConfigFile
+        | ReplaceError::EntryPending { .. }
         | ReplaceError::ConfigRefused(_) => {
             if trace.restored {
                 SaveOutcome::RolledBack
@@ -387,8 +388,10 @@ fn map_error(error: ReplaceError, halt: Option<Halt>) -> Mapped {
         }
         ReplaceError::Gated(down) => UiRefused::Down(down),
         ReplaceError::Secrets(SaveError::Refused(e) | SaveError::Store(e)) => match e {
-            StoreError::Failed(_) => UiRefused::Failed(FAILED.to_owned()),
+            StoreError::Failed(_) => write_failed("store"),
             StoreError::TimedOut => UiRefused::SecretsRefused { timeout: true },
+            // The lock was never taken, so nothing was attempted: retryable.
+            StoreError::Busy => UiRefused::Busy(BusyReason::Vault),
             StoreError::Exists
             | StoreError::Unavailable(_)
             | StoreError::Empty
@@ -398,6 +401,7 @@ fn map_error(error: ReplaceError, halt: Option<Halt>) -> Mapped {
         ReplaceError::Secrets(SaveError::Commit(never)) => match never {},
         ReplaceError::NoConfigFile => UiRefused::Preview(PreviewRefused::NoConfigFile),
         ReplaceError::ConfigRefused(why) => UiRefused::Preview(PreviewRefused::Unread(why)),
+        ReplaceError::EntryPending { class } => UiRefused::EntryPending { class },
         ReplaceError::Unsupported(why) => UiRefused::Preview(PreviewRefused::Untrusted(why)),
         ReplaceError::Stage(_) => write_failed("stage"),
         ReplaceError::Write(_) => write_failed("write"),
@@ -413,8 +417,10 @@ fn map_error(error: ReplaceError, halt: Option<Halt>) -> Mapped {
     Mapped::Refusal(refusal)
 }
 
+/// The failed save's answer, logging which write failed (`variant`: a config
+/// write step or "store"), never the error's own text.
 fn write_failed(variant: &'static str) -> UiRefused {
-    tracing::warn!(variant, "settings save: the config write did not complete");
+    tracing::warn!(variant, "settings save: a write did not complete");
     UiRefused::Failed(FAILED.to_owned())
 }
 

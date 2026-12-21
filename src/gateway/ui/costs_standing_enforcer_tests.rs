@@ -27,7 +27,7 @@ fn governance(
     alerts: Vec<AlertRule>,
 ) -> CostGovernanceConfig {
     let mut config = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         alerts,
         budgets: BudgetLimits {
             per_key: limits.iter().map(|(k, v)| ((*k).to_string(), *v)).collect(),

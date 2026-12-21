@@ -52,6 +52,12 @@ const SITES: &[(&str, &str, Class, usize)] = &[
         Class::Buffered,
         2,
     ),
+    (
+        "src/gateway/ui/decisions/migrate.rs",
+        "\"application/json\"",
+        Class::Buffered,
+        1,
+    ),
     ("src/gateway/ui/mod.rs", "Html", Class::OutsideUiApi, 1),
     (
         "src/gateway/ui/stream/conn.rs",

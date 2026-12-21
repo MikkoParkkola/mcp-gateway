@@ -250,7 +250,9 @@ fn a_lease_held_across_a_revoke_is_retired_and_cannot_be_reacquired() {
     );
     assert_eq!(fx.observer_calls.load(Ordering::SeqCst), 1);
 
-    fx.service.invalidate(&alice()).expect("durable revoke");
+    fx.service
+        .invalidate(&alice(), crate::personal_accounts::ProviderFamily::Other)
+        .expect("durable revoke");
 
     assert_eq!(
         domain_err(fx.service.release(&lease), "post-revoke release"),
@@ -346,8 +348,11 @@ fn reconsent_under_a_held_refresh_retires_the_cached_credential_and_the_rotation
 
         // The revoke lands with all three live, and the user re-consents before
         // any of them has been given a chance to notice.
-        refuse_scaffold(service.invalidate(&alice()), "revoke under held refresh")
-            .expect("revoke while the refresh and the cache entry are live");
+        refuse_scaffold(
+            service.invalidate(&alice(), crate::personal_accounts::ProviderFamily::Other),
+            "revoke under held refresh",
+        )
+        .expect("revoke while the refresh and the cache entry are live");
         let revoked = ConsentExpectation::captured(
             &service.store().lookup(&alice()).expect("capture revoke"),
         );

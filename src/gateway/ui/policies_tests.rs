@@ -41,6 +41,7 @@ fn deny_at<'a>(model: &'a Value, path: &str) -> &'a Value {
 
 fn client(admin: bool) -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         name: "policies-route".to_owned(),
         rate_limit: 0,
         backends: vec!["*".to_owned()],

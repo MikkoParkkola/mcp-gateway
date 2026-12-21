@@ -60,7 +60,7 @@ impl Scope {
 /// `scope` when one is given.
 pub(super) fn governed(scope: Scope, limit: Option<f64>) -> CostGovernanceConfig {
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         default_cost: 1.0,
         ..CostGovernanceConfig::default()
     };

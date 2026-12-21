@@ -298,18 +298,45 @@ fn wt17_reader_closes_before_replace() {
     );
 }
 
-/// Run `body` on its own thread (the hooks are thread-local) under a watchdog,
-/// so an unbounded retry fails the test instead of hanging CI.
+/// The most retries one `private_fs::replace` may make: its three attempts
+/// less the first (its `ATTEMPTS` stays private to it).
+const MAX_RETRIES: u32 = 2;
+
+/// A hook that runs `on_retry` at each replace retry and fails the row on a
+/// retry past [`MAX_RETRIES`]. The retry loop's bound is checked by count, so
+/// a slow runner cannot fail it and an unbounded loop cannot pass it.
+fn retry_guard(row: &'static str, on_retry: impl Fn() + 'static) -> instrument::HookFn {
+    let retries = std::cell::Cell::new(0_u32);
+    Box::new(move |which, _| {
+        if which == Hook::ReplaceRetry {
+            retries.set(retries.get() + 1);
+            assert!(
+                retries.get() <= MAX_RETRIES,
+                "WT-ASSERT {row}: replace retried past its bound of {MAX_RETRIES}"
+            );
+            on_retry();
+        }
+    })
+}
+
+/// Run `body` on its own thread (the hooks are thread-local) under a watchdog
+/// that only keeps a hang from holding CI; the retry bound is [`retry_guard`]'s.
+///
+/// 120 s, written reason: the row runs a whole store's setup, commit and
+/// refresh, each with fsyncs and DACL work. A 10 s watchdog failed both W-T20
+/// rows on a loaded Windows runner while their module neighbours ran past
+/// 60 s (CI job 148494468886), so the backstop sits at twice that.
 fn with_watchdog(row: &'static str, body: impl FnOnce() + Send + 'static) {
+    const BACKSTOP: std::time::Duration = std::time::Duration::from_secs(120);
     let (done, wait) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
         body();
         let _ = done.send(());
     });
-    match wait.recv_timeout(std::time::Duration::from_secs(10)) {
+    match wait.recv_timeout(BACKSTOP) {
         Ok(()) => worker.join().unwrap(),
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-            panic!("WT-ASSERT {row}: the commit did not finish within 10 s")
+            panic!("WT-ASSERT {row}: the row hung past the {BACKSTOP:?} backstop")
         }
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
             if let Err(panic) = worker.join() {
@@ -328,10 +355,8 @@ fn wt20_external_holder_released_after_one_attempt() {
         let store = reopen(&settings);
         let holder = std::fs::File::open(settings.authority_dir.join("authority.json")).unwrap();
         let holder = std::cell::RefCell::new(Some(holder));
-        instrument::set_hook(Some(Box::new(move |which, _| {
-            if which == Hook::ReplaceRetry {
-                holder.borrow_mut().take();
-            }
+        instrument::set_hook(Some(retry_guard("W-T20/A", move || {
+            holder.borrow_mut().take();
         })));
         let _ = instrument::take_attempts();
         let first = grant();
@@ -352,9 +377,11 @@ fn wt20_external_holder_never_released() {
         let (_root, settings) = committed();
         let store = reopen(&settings);
         let holder = std::fs::File::open(settings.authority_dir.join("authority.json")).unwrap();
+        instrument::set_hook(Some(retry_guard("W-T20/B", || {})));
         let _ = instrument::take_attempts();
         let first = grant();
         let result = store.refresh_tokens(&alice(), &version(&first), &refreshed(&first));
+        instrument::set_hook(None);
         let attempts = instrument::take_attempts();
         assert_eq!(
             result.err(),

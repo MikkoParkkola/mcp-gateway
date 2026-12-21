@@ -53,7 +53,13 @@ struct Access {
 /// new splice, any change to a listed body and a stale entry all fail. A new
 /// fingerprint is accepted only after re-checking that reason against the new
 /// body.
-const SPLICES: [(&str, &str, u64, &str); 7] = [
+const SPLICES: [(&str, &str, u64, &str); 8] = [
+    (
+        "src/config/keychain.rs",
+        "bounded_deletes",
+        0xb078_5591_76fb_91ab,
+        "$to_store maps a keychain error and $first is a no-prompt check, both named by the platform store that expands it; neither touches the read history",
+    ),
     (
         "src/config_reload/diff.rs",
         "sections",

@@ -98,7 +98,6 @@ fn denying_kernel() -> crate::context_integrity::ContextIntegrityKernel {
         guarded_material_decision: D::Deny,
         personal_data_decision: D::Deny,
         destructive_instruction_decision: D::Deny,
-        tool_poisoning_decision: D::Deny,
         high_risk_action_decision: D::Deny,
         allow_benign_read_only: true,
         non_bypassable: false,

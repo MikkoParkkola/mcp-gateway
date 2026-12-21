@@ -51,6 +51,9 @@ pub(crate) use account_strategies::{
 };
 pub(crate) use caller_proof::{CallerProof, CallerProvenance};
 pub use token_exchange::TokenExchangeStrategy;
+/// For fixtures that build an exchange's per-user slot key by hand.
+#[cfg(test)]
+pub(crate) use token_exchange::asserted_facts;
 
 #[cfg(test)]
 #[path = "audit_fail_closed_tests.rs"]
@@ -350,6 +353,7 @@ pub(crate) fn observation_key(
             &config.audience,
             config.token_exchange_endpoint.as_deref().unwrap_or(""),
             config.token_exchange_scope.as_deref().unwrap_or(""),
+            &token_exchange::asserted_facts(identity),
         )),
         PropagationStrategyKind::Vault => None,
     }
@@ -411,8 +415,15 @@ pub struct SignedAssertionStrategy {
 struct AssertionClaims {
     /// Subject — the end user's OIDC subject.
     sub: String,
-    /// Email (informational).
+    /// Email, only when the email-trust rule trusted it ("" otherwise), so
+    /// an untrusted address is never signed into it. Earlier receivers drop
+    /// it anyway: they keep an address only with `email_verified`, which
+    /// this assertion does not carry.
     email: String,
+    /// Marks `email` as trusted by the sender; a receiver trusts an
+    /// assertion's email only with this mark.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    email_trusted: bool,
     /// Issuer — the gateway.
     iss: String,
     /// Audience — the backend.
@@ -475,7 +486,8 @@ impl SignedAssertionStrategy {
         let exp = now + self.ttl_secs;
         let claims = AssertionClaims {
             sub: identity.subject().to_owned(),
-            email: identity.email().to_owned(),
+            email: identity.trusted_email().unwrap_or_default().to_owned(),
+            email_trusted: identity.trusted_email().is_some(),
             iss: Self::ISSUER.to_string(),
             aud: audience.to_string(),
             tenant: identity.issuer().to_owned(),

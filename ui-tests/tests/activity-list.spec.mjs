@@ -617,6 +617,11 @@ const CONTROL = 'Newer activity · show';
 const NEWER_SAID = 'Newer activity is waiting above the list.';
 const MORE_FAILED = 'More calls could not be read.';
 const UNAVAILABLE = 'Activity is unavailable';
+// The error state's heading. Not a text match: the announcer can say the same words ("Activity is
+// unavailable.") in a live-region paragraph for ten seconds. These rows run on a paused page clock,
+// so the announcer writes only when a row moves the clock, and a substring match finds one element
+// or two depending on whether the clock moved before the look.
+const unavailableState = (page) => page.getByRole('heading', { name: UNAVAILABLE, exact: true });
 const NOT_FINAL = 'delivery not yet recorded';
 // The slot's faces and what it says (the frozen spec's words).
 const LOAD_MORE = 'Load more';
@@ -662,6 +667,67 @@ const countDelivered = (page) => page.addInitScript(() => {
   addEventListener('gateway-activity', () => { window.__seen.activity += 1; });
   addEventListener('gateway-reset', () => { window.__seen.reset += 1; });
 });
+/**
+ * Hold the page's IntersectionObserver deliveries until the row lets them go, so a row can
+ * replay a late delivery (register 2478). Test-only: it wraps the browser's observer before the
+ * shell loads; the records stay the browser's own. takeRecords() also drains the held ones,
+ * as the real call drains what the browser has queued. Add before open; returns its controls.
+ */
+const holdableObserver = async (page) => {
+  await page.addInitScript(() => {
+    const Real = window.IntersectionObserver;
+    const all = [];
+    // Every record handed to the page's callback, oldest first, as isIntersecting.
+    const delivered = [];
+    let holding = false;
+    window.IntersectionObserver = class {
+      constructor(callback, options) {
+        this.held = [];
+        this.callback = callback;
+        this.real = new Real((records) => {
+          if (holding) this.held.push(...records);
+          else this.deliver(records);
+        }, options);
+        all.push(this);
+      }
+      deliver(records) {
+        delivered.push(...records.map((r) => r.isIntersecting));
+        this.callback(records, this);
+      }
+      observe(target) { this.real.observe(target); }
+      unobserve(target) { this.real.unobserve(target); }
+      disconnect() { this.held = []; this.real.disconnect(); }
+      takeRecords() {
+        const records = [...this.held, ...this.real.takeRecords()];
+        this.held = [];
+        return records;
+      }
+    };
+    window.__observed = {
+      hold() { holding = true; },
+      /** What is held, oldest first: true for "came into view", false for "left view". */
+      held() { return all.flatMap((o) => o.held.map((r) => r.isIntersecting)); },
+      /** What the page was handed from delivery `from` on, oldest first: true "came into view", false "left view". */
+      delivered(from = 0) { return delivered.slice(from); },
+      release() {
+        holding = false;
+        for (const o of all) {
+          const records = o.held;
+          o.held = [];
+          if (records.length) o.deliver(records);
+        }
+      },
+    };
+  });
+  return {
+    hold: () => page.evaluate(() => window.__observed.hold()),
+    held: () => page.evaluate(() => window.__observed.held()),
+    /** How many records the page has been handed so far; pass it to `since` to see only later ones. */
+    count: () => page.evaluate(() => window.__observed.delivered().length),
+    since: (from) => page.evaluate((k) => window.__observed.delivered(k), from),
+    release: () => page.evaluate(() => window.__observed.release()),
+  };
+};
 /** Filters an Activity address can carry; the list query names the caller where the address says `key`. */
 const FILTERS = { outcome: 'failed', server: 'mail', caller: 'build-bot', q: 'invoice' };
 /** The Activity address that opens with `filters` set. */
@@ -715,6 +781,13 @@ class Screen {
           for (const c of changes) for (const n of c.addedNodes) window.__said.push((n.textContent ?? '').trim());
         }).observe(live, { childList: true, subtree: true, characterData: true });
       });
+    });
+    // The list end in view, measured in the page the way the list measures it: the sentinel after the rows.
+    await page.addInitScript(() => {
+      window.__endInView = () => {
+        const box = document.querySelector('#content .activity-more').getBoundingClientRect();
+        return box.bottom >= 0 && box.top <= innerHeight;
+      };
     });
   }
 
@@ -780,10 +853,7 @@ class Screen {
 
   /** Whether the observer's target after the rows is inside the viewport. */
   endInView() {
-    return this.page.evaluate(() => {
-      const box = document.querySelector('#content .activity-more').getBoundingClientRect();
-      return box.bottom >= 0 && box.top <= innerHeight;
-    });
+    return this.page.evaluate(() => window.__endInView());
   }
 
   /** How many times `text` was said: one announcer entry can join several messages. */
@@ -969,6 +1039,119 @@ test.describe('LE list screen', () => {
     await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE5 shorten: then page 2');
   });
 
+  // Register 2478: where the rows below start. A draw brought the list end into view while the trailing
+  // refresh is out, so the list waits for it. Nobody scrolls the end in: the page rests mid-list (row 30) and a
+  // shorter refresh answer brings the end into view by layout, so the wait is a draw's (a scroll would read on).
+  const drawMadeWait = async (screen, stream) => {
+    const endInView = () => screen.endInView();
+    await (await screen.request(0, 'LE5 back: page 1')).answer({ rows: rowsOf('a', 1, 60), next_cursor: 'c2' });
+    await screen.rows().nth(29).scrollIntoViewIfNeeded();
+    expect(await endInView(), 'LE5 back: premise, mid-list the end is out of view').toBe(false);
+    await stream.send(activityFrame(callRow('a.live1')));
+    const first = await screen.request(1, 'LE5 back: the first live refresh');
+    await stream.send(activityFrame(callRow('a.live2')));
+    // Shorter than page 1: the end comes into view by layout while the trailing refresh is out.
+    await first.answer({ rows: rowsOf('b', 1, 34), next_cursor: 'c2' });
+    const second = await screen.request(2, 'LE5 back: the trailing refresh');
+    await screen.quiet(3, 'LE5 back: the draw-made wait holds');
+    expect(await endInView(), 'LE5 back: premise, the end is in view by layout').toBe(true);
+    return { second, endInView };
+  };
+
+  // Register 2478: the wait a draw set ends when the end leaves view, so scrolling back reads on.
+  test('LE5 after a draw-made wait, scrolling away and back to the end reads on at once', async ({ page, request }, testInfo) => {
+    const { screen, stream } = await screenFor(page, request, testInfo);
+    const observed = await holdableObserver(page);
+    await screen.open(stream);
+    const { second, endInView } = await drawMadeWait(screen, stream);
+    const before = await observed.count();
+    await page.evaluate(() => scrollTo(0, 0));
+    await expect.poll(endInView, { message: 'LE5 back: the end left view' }).toBe(false);
+    // The list hears of the exit only when its observer reports it; scrolling back sooner would test nothing.
+    // Only a report after this scroll counts: an older "left view" could stand in for it.
+    await expect.poll(() => observed.since(before), { message: 'LE5 back: the observer reported this exit' }).toContain(false);
+    // Back to the bottom by a scroll the page makes itself, measured in the same turn: once the list reads on, its
+    // "Reading more" line moves the end below the window again, so a later look would miss the scroll.
+    const back = await page.evaluate(() => { scrollTo(0, document.documentElement.scrollHeight); return window.__endInView(); });
+    expect(back, 'LE5 back: the scroll brought the end into view').toBe(true);
+    await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE5 back: page 2 at once, not after the refresh');
+    await screen.aborted(second, 'LE5 back: the trailing refresh');
+    // The overtaken refresh's news waits behind the newer-activity control, one press away.
+    await expect(screen.control(), 'LE5 back: the control offers the newer activity').toBeVisible();
+    const shown = await screen.texts();
+    await second.answer({ rows: rowsOf('late', 1), next_cursor: null });
+    await screen.quiet(4, 'LE5 back: after the aborted refresh answers late');
+    expect(await screen.texts(), 'LE5 back: its late answer changes no row').toEqual(shown);
+  });
+
+  // Register 2478 replays: the observer's deliveries are held, then let go, so a late report meets a newer state.
+  // Each row fails when a new wait does not drain the reports queued before it (or, the last, when a re-armed one does).
+  test('LE5 replay: an exit held from before a new draw-made wait does not end it', async ({ page, request }, testInfo) => {
+    const { screen, stream } = await screenFor(page, request, testInfo);
+    const observed = await holdableObserver(page);
+    await screen.open(stream);
+    const { second, endInView } = await drawMadeWait(screen, stream);
+    await observed.hold();
+    await page.evaluate(() => scrollTo(0, 0));
+    await expect.poll(observed.held, { message: 'LE5 replay exit: the scroll\'s exit is held' }).toEqual([false]);
+    // Its draw, with the end out of view, ends the old wait; a refresh will trail the one out.
+    await stream.send(activityFrame(callRow('a.live3')));
+    await screen.quiet(3, 'LE5 replay exit: a frame asks nothing while a refresh is out');
+    // Two rows: the end comes back by layout, and the trailing refresh begins a new wait.
+    await second.answer({ rows: rowsOf('c', 1), next_cursor: 'c2' });
+    const third = await screen.request(3, 'LE5 replay exit: the trailing refresh');
+    expect(await endInView(), 'LE5 replay exit: premise, the end is back by layout').toBe(true);
+    await expect.poll(observed.held, { message: 'LE5 replay exit: the new wait drained the exit' }).toEqual([true]);
+    await observed.release();
+    await screen.quiet(4, 'LE5 replay exit: no next page while the new wait stands');
+    await third.answer({ rows: rowsOf('d', 1), next_cursor: 'c2' });
+    await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE5 replay exit: page 2 once it lands');
+  });
+
+  test('LE5 replay: an exit a draw made, held past the draw that brings the end back, does not end the new wait', async ({ page, request }, testInfo) => {
+    const { screen, stream } = await screenFor(page, request, testInfo);
+    const observed = await holdableObserver(page);
+    await screen.open(stream);
+    const { second, endInView } = await drawMadeWait(screen, stream);
+    await observed.hold();
+    await stream.send(activityFrame(callRow('a.live3')));
+    // Sixty rows: the list grows past the window, so a draw takes the end out of view; nobody scrolls.
+    await second.answer({ rows: rowsOf('c', 1, 60), next_cursor: 'c2' });
+    const third = await screen.request(3, 'LE5 replay draws: the next trailing refresh');
+    await expect.poll(observed.held, { message: 'LE5 replay draws: the draw\'s exit is held' }).toEqual([false]);
+    await stream.send(activityFrame(callRow('a.live4')));
+    // Thirty-four rows again: a draw brings the end back, and the trailing refresh begins a new wait.
+    await third.answer({ rows: rowsOf('d', 1, 34), next_cursor: 'c2' });
+    const fourth = await screen.request(4, 'LE5 replay draws: the last trailing refresh');
+    await expect.poll(endInView, { message: 'LE5 replay draws: premise, the end is back by layout' }).toBe(true);
+    await expect.poll(observed.held, { message: 'LE5 replay draws: the new wait drained the exit' }).toEqual([true]);
+    await observed.release();
+    await screen.quiet(5, 'LE5 replay draws: no next page while the new wait stands');
+    await fourth.answer({ rows: rowsOf('e', 1), next_cursor: 'c2' });
+    await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE5 replay draws: page 2 once it lands');
+  });
+
+  test('LE5 replay: a scroll out and back, delivered after a draw re-arms the wait, reads on', async ({ page, request }, testInfo) => {
+    const { screen, stream } = await screenFor(page, request, testInfo);
+    const observed = await holdableObserver(page);
+    await screen.open(stream);
+    const { second, endInView } = await drawMadeWait(screen, stream);
+    await observed.hold();
+    await page.evaluate(() => scrollTo(0, 0));
+    await expect.poll(endInView, { message: 'LE5 replay re-arm: the end left view' }).toBe(false);
+    await expect.poll(observed.held, { message: 'LE5 replay re-arm: the observer recorded the exit' }).toEqual([false]);
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    await expect.poll(observed.held, { message: 'LE5 replay re-arm: the exit and the way back are held' }).toEqual([false, true]);
+    // Its draw finds the end in view with the same refresh out, so the same wait is re-armed, draining nothing.
+    await stream.send(activityFrame(callRow('a.live3')));
+    await screen.quiet(3, 'LE5 replay re-arm: the re-armed wait holds while the reports are held');
+    // A re-arm drains nothing: both reports are still queued for the release.
+    expect(await observed.held(), 'LE5 replay re-arm: the re-arm kept the held reports').toEqual([false, true]);
+    await observed.release();
+    await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE5 replay re-arm: page 2 once the scroll is delivered');
+    await screen.aborted(second, 'LE5 replay re-arm: the trailing refresh');
+  });
+
   // Accepted behaviour: a taller window that shows the list end reads on like a scroll does,
   // and the refresh it overtakes waits behind the control, one press away.
   test('LE5 a window made tall enough to show the end reads on and holds', async ({ page, request }, testInfo) => {
@@ -1069,7 +1252,7 @@ test.describe('LE list screen', () => {
     await (await screen.request(0, 'LE7a page 1')).answer({ rows: rowsOf('a', 1), next_cursor: null });
     await pickOutcome(page, 'failed');
     await (await screen.request(1, 'LE7a filtered page 1')).fail();
-    await expect(page.getByText(UNAVAILABLE), 'LE7a the unavailable state').toBeVisible();
+    await expect(unavailableState(page), 'LE7a the unavailable state').toBeVisible();
     expect(await screen.rows().count(), 'LE7a no rows').toBe(0);
   });
 
@@ -1118,11 +1301,27 @@ test.describe('LE list screen', () => {
     const { screen, stream } = await screenFor(page, request, testInfo);
     await screen.open(stream);
     await (await screen.request(0, 'LE7e page 1')).fail();
-    await expect(page.getByText(UNAVAILABLE), 'LE7e premise, the unavailable state').toBeVisible();
+    await expect(unavailableState(page), 'LE7e premise, the unavailable state').toBeVisible();
     await stream.send(activityFrame(callRow('a.live')));
     await (await screen.request(1, 'LE7e live refresh')).fail();
-    await expect(page.getByText(UNAVAILABLE), 'LE7e still the page-1 state').toBeVisible();
+    await expect(unavailableState(page), 'LE7e still the page-1 state').toBeVisible();
     await expect(page.getByText(STALE_TEXT, { exact: true }), 'LE7e and the stale notice').toBeVisible();
+  });
+
+  test('LE7f the unavailable state is found by its heading while the announcer says the same words', async ({ page, request }, testInfo) => {
+    const { screen, stream } = await screenFor(page, request, testInfo);
+    await screen.open(stream);
+    await (await screen.request(0, 'LE7f page 1')).fail();
+    // The announcer's own entry, as pump() writes it: one paragraph of the sentence in the live
+    // region. Put there by the row, so the two-element state does not depend on when the shell
+    // would have said it.
+    await page.locator('#announcer').evaluate((region, said) => {
+      const entry = document.createElement('p');
+      entry.textContent = `${said}.`;
+      region.append(entry);
+    }, UNAVAILABLE);
+    await expect(page.getByText(UNAVAILABLE), 'LE7f the words are on the page twice or more').not.toHaveCount(1);
+    await expect(unavailableState(page), 'LE7f the heading, by role, is one element').toBeVisible();
   });
 
   for (const held of ['live', 'append']) {

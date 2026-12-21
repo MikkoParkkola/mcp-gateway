@@ -102,6 +102,42 @@ async fn probes_share_the_exposure_of_health() {
     }
 }
 
+/// R15: on the default public paths a probe that presents a credential the
+/// gateway does not accept is refused, like any public path, instead of being
+/// served as the anonymous caller. A key that was removed is one the gateway
+/// no longer knows, so an unknown bearer stands for it; a Basic header is a
+/// scheme the gateway never accepts. The headerless half is the test above.
+#[tokio::test]
+async fn a_probe_presenting_a_credential_that_does_not_validate_is_refused() {
+    let auth = AuthConfig {
+        enabled: true,
+        bearer_token: Some("probe-secret".to_string()),
+        public_paths: vec!["/health".into()],
+        ..AuthConfig::default()
+    };
+    let (state, _store) = test_router_app_state_with_auth(&auth).await;
+    let router = create_router(state);
+    let presented = [
+        ("authorization", "Bearer a-key-since-removed"),
+        ("authorization", "Basic dXNlcjpwYXNz"),
+    ];
+    for path in ["/health", PROBES[0], PROBES[1]] {
+        assert_ne!(
+            get(&router, path, None).await,
+            StatusCode::UNAUTHORIZED,
+            "precondition: {path} is public"
+        );
+        for header in presented {
+            assert_eq!(
+                get(&router, path, Some(header)).await,
+                StatusCode::UNAUTHORIZED,
+                "{path} with {}",
+                header.1
+            );
+        }
+    }
+}
+
 async fn get_json(router: &axum::Router, uri: &str) -> (StatusCode, serde_json::Value) {
     let request = axum::http::Request::builder()
         .method("GET")
@@ -221,7 +257,6 @@ fn metrics_gauge_reads_zero_while_breaker_open() {
 #[cfg(feature = "metrics")]
 fn limited_backend() -> crate::backend::Backend {
     let mut failsafe = crate::config::FailsafeConfig::default();
-    failsafe.rate_limit.enabled = true;
     failsafe.rate_limit.requests_per_second = 1;
     failsafe.rate_limit.burst_size = 1;
     failsafe.retry.max_attempts = 1; // One attempt: `retry.enabled` is retired (MIK-8783).
@@ -412,6 +447,35 @@ async fn readyz_waits_for_the_initial_capability_scan() {
         StatusCode::OK,
         "liveness"
     );
+
+    capabilities.mark_initial_scan_complete();
+    assert_eq!(get(&router, "/readyz", None).await, StatusCode::OK);
+}
+
+/// A scan that keeps failing is not ready and says so: "loading" while the
+/// first attempts run, then a fixed "failed to load, retrying" once five
+/// attempts have failed, with no error text in it (a probe is often reachable
+/// without credentials); only a published scan turns it ready.
+#[tokio::test]
+async fn readyz_says_failed_to_load_without_an_error_once_five_scan_attempts_have_failed() {
+    let (state, _store) = test_router_app_state().await;
+    let capabilities = install_unscanned_capabilities(&state);
+    let router = create_router(state);
+
+    for _ in 1..=4 {
+        capabilities.note_scan_attempt_failed();
+    }
+    let (status, body) = get_text(&router, "/readyz").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(
+        body, "capabilities loading",
+        "four failures are still loading"
+    );
+
+    capabilities.note_scan_attempt_failed();
+    let (status, body) = get_text(&router, "/readyz").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body, "capabilities failed to load, retrying");
 
     capabilities.mark_initial_scan_complete();
     assert_eq!(get(&router, "/readyz", None).await, StatusCode::OK);

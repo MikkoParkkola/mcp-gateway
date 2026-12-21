@@ -8,10 +8,47 @@
 
 use std::path::{Path, PathBuf};
 
+use super::super::lock_place::Observed;
+
 /// A snapshot of the watched capability files: the sorted `(directory index,
 /// relative path, length, mtime)` tuples for every `*.yaml`/`*.yml` under the
 /// watched roots. A `Vec`, not a hash: exact, and the trees are small.
 pub(super) type Fingerprint = Vec<(usize, String, u64, u128)>;
+
+/// One stale-check observation: the watched trees and the lock's state beside
+/// them. `tree` is `None` when the tree walk gave up at its bounds. `lock` is
+/// `None` when the backend has no config path, so there is no lock to watch.
+/// Two snapshots are equal only when both parts are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Snapshot {
+    pub(super) tree: Option<Fingerprint>,
+    pub(super) lock: Option<Observed>,
+}
+
+impl Snapshot {
+    /// Whether this snapshot shows a change from `base`: the lock differs, or
+    /// both trees are known and differ. A tree that is unknown on either side
+    /// is not a difference by itself.
+    pub(super) fn drifted_from(&self, base: &Self) -> bool {
+        self.lock != base.lock
+            || matches!((&self.tree, &base.tree), (Some(now), Some(then)) if now != then)
+    }
+
+    /// The baseline once a complete reload that started from `self` is in:
+    /// its lock always, its tree only when it has one, so a known tree is
+    /// never replaced by an unknown one.
+    pub(super) fn advance(self, base: Option<Self>) -> Self {
+        Self {
+            tree: self.tree.or_else(|| base.and_then(|base| base.tree)),
+            lock: self.lock,
+        }
+    }
+
+    /// Neither a tree nor a lock: nothing was seen.
+    pub(super) fn is_empty(&self) -> bool {
+        self.tree.is_none() && self.lock.is_none()
+    }
+}
 
 /// Deepest level below a watched root the fingerprint descends to. This is
 /// a backstop for deep real trees.
@@ -106,4 +143,57 @@ pub(super) fn fingerprint(dirs: &[String]) -> Option<Fingerprint> {
     // `read_dir` order is unspecified; the comparison needs a canonical one.
     found.sort();
     Some(found)
+}
+
+/// The stale-check snapshot: the watched capability trees, with the lock's
+/// observed state beside them, whether or not the tree walk gave up. `None`
+/// only when there is nothing to compare: no tree and no lock to watch.
+pub(super) fn with_lock(
+    dirs: &[String],
+    lock: Option<(PathBuf, Vec<String>)>,
+    walk: fn(&[String]) -> Option<Fingerprint>,
+) -> Option<Snapshot> {
+    let tree = walk(dirs);
+    let lock = lock.map(|(config, roots)| super::super::lock_place::observe(&config, &roots));
+    Some(Snapshot { tree, lock }).filter(|seen| !seen.is_empty())
+}
+
+/// Whether a file event at `path` is worth a reload: the lock or a
+/// projection's generation link in the lock's directory, or a YAML file. A
+/// YAML file beside the lock is the config's neighbour, not a capability,
+/// unless that directory is itself a root.
+pub(super) fn relevant(lock_dir: Option<&Path>, roots: &[String], path: &Path) -> bool {
+    if lock_dir.is_some_and(|dir| is_lock_path(dir, path)) {
+        return true;
+    }
+    let yaml = path
+        .extension()
+        .is_some_and(|ext| ext == "yaml" || ext == "yml");
+    let neighbour = lock_dir.is_some_and(|dir| {
+        path.parent().is_some_and(|parent| same_dir(parent, dir))
+            && !roots.iter().any(|root| same_dir(Path::new(root), dir))
+    });
+    yaml && !neighbour
+}
+
+/// Whether two paths name one directory. A file event arrives under the
+/// directory's real path (macOS reports `/private/var` for `/var`), while the
+/// watch was registered under the configured spelling, so the two are compared
+/// by what they resolve to when they differ.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    a == b
+        || matches!(
+            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (Ok(real_a), Ok(real_b)) if real_a == real_b
+        )
+}
+
+/// Whether `path` is the lock, or a projection's generation link (`..data`,
+/// its temporary, a `..2026_x` directory), directly in `dir`.
+pub(super) fn is_lock_path(dir: &Path, path: &Path) -> bool {
+    path.parent().is_some_and(|parent| same_dir(parent, dir))
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name == "capabilities.lock" || name.starts_with(".."))
 }

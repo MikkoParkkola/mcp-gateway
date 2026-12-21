@@ -59,7 +59,7 @@ When `code_mode.enabled` is set, this whole set is replaced by two tools, `gatew
 | `gateway_reload_config` | if a reload context is attached | Reload `config.yaml` from disk without restarting. Needs a config path, which both transports have when started from a file |
 | `gateway_webhook_status` | if a webhook registry is attached | Delivery counters for the webhook push pipeline. HTTP transports only; stdio has no registry |
 | `gateway_get_stats` | if `meta_mcp.expose_stats_tool` | Usage stats: invocations, cache hits, top tools, and discovery counts. Opt-in rather than collector-presence: `serve` always attaches a collector, so its presence never gated anything |
-| `gateway_cost_report` | if a cost registry is attached | Current session and API-key spend. Requires the `cost-governance` feature and `cost_governance.enabled` |
+| `gateway_cost_report` | if a cost registry is attached | Current session and API-key spend. Requires the `cost-governance` feature and budgets or tool costs configured |
 | `gateway_run_playbook` | if at least one playbook is registered | Execute a multi-step playbook as a single call. An empty engine has nothing to name |
 | `gateway_set_profile` | if a routing profile is configured | Switch the active routing profile for this session. Refused on MCP 2026-07-28, which has no sessions |
 | `gateway_get_profile` | if a routing profile is configured | Show the active routing profile and what it allows or denies. Refused on MCP 2026-07-28, which has no sessions |

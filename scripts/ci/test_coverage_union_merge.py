@@ -144,23 +144,29 @@ class UnionRows(unittest.TestCase):
 
 
 class MergeRow(unittest.TestCase):
-    def merge_fixture(self, root, rename):
+    def merge_fixture(self, root, rename, stamp_ns=10**9, parts=PARTS):
         copy_scripts(root, ["scripts/ci/coverage_shard_merge.sh",
                             "scripts/ci/coverage_shards.py", "scripts/ci/shard_tests.py",
                             "scripts/ci/lib_union.py"])
         env = fixture_env(root)
         contents = {}
-        for k, part in enumerate(PARTS, 1):
+        for k, part in enumerate(parts, 1):
             leg = root / part
             copy_scripts(leg, ["scripts/ci/lib-parts.sh", "scripts/ci/coverage_shard_bundle.sh",
                                "scripts/ci/coverage_shards.py", "scripts/ci/shard_tests.py",
                                "scripts/ci/lib_union.py"])
             write(leg, "scripts/dev/test-parts-build.rs", "const N: u32 = 5;\n")
             write(leg, "scripts/ci/compile-cgroup.sh", '#!/bin/sh\nexec "$@"\n', True)
-            # The fake run "builds" the lib test executable, as a real run writes it: the helper moves only a binary
-            # newer than the run's start, into deps/pK/ under its own name.
-            write(leg, "fake-runner/python3",
-                  "#!/bin/sh\ntouch target/llvm-cov-target/debug/deps/mcp_gateway-abc123\nexit 0\n", True)
+            # The fake run "builds" the lib test executable by stamping its mtime stamp_ns after the helper's
+            # start marker. A plain touch can land in the marker's clock tick (equal mtimes, not -newer); the
+            # stamp is taken from the marker itself, so the order never depends on the clock.
+            write(leg, "stamp.py",
+                  "import os, pathlib\n"
+                  f"deps = pathlib.Path({str(DEPS)!r})\n"
+                  "start = next(deps.glob('.coverage-start.*')).stat().st_mtime_ns\n"
+                  f"os.utime(deps / 'mcp_gateway-abc123', ns=(start + {stamp_ns},) * 2)\n")
+            write(leg, "fake-runner/python3", f"#!/bin/sh\nexec {shlex.quote(sys.executable)} "
+                  f"{shlex.quote(str(leg / 'stamp.py'))}\n", True)
             content = f"#!/bin/sh\n# distinct coverage executable for part {k}\nexit 0\n"
             write(leg, DEPS / "mcp_gateway-abc123", content, True)
             contents[f"p{k}/mcp_gateway-abc123"] = content
@@ -170,12 +176,13 @@ class MergeRow(unittest.TestCase):
             if rename:
                 helper_env = {**env, "PATH": f"{leg / 'fake-runner'}:{env['PATH']}"}
                 done = run(["bash", "scripts/ci/lib-parts.sh", "cov", "4", part], leg, helper_env)
-                self.assertEqual(done.returncode, 0, f"{part} helper: {done.stdout}{done.stderr}")
+                if done.returncode:
+                    return done, contents
             # Real Python computes and verifies manifests; only the coverage runner is fake.
             done = run(["bash", "scripts/ci/coverage_shard_bundle.sh", part], leg, env)
             self.assertEqual(done.returncode, 0, f"{part} bundle: {done.stdout}{done.stderr}")
             shutil.copytree(leg / "bundle", root / "shards" / f"cov-shard-{part}")
-        done = run(["bash", "scripts/ci/coverage_shard_merge.sh", *PARTS], root, env)
+        done = run(["bash", "scripts/ci/coverage_shard_merge.sh", *parts], root, env)
         return done, contents
 
     def test_m1_rename_bundle_merge_and_collision_control(self):
@@ -194,6 +201,14 @@ class MergeRow(unittest.TestCase):
                 else:
                     self.assertNotEqual(done.returncode, 0, "unmoved colliding executables were accepted")
                     self.assertIn("mcp_gateway-abc123: coverage sections differ between shards", output)
+
+    def test_m2_executable_not_newer_than_the_start_is_refused(self):
+        # Equal mtimes are the clock-tick case: the helper's strict -newer rule must still refuse them. One leg
+        # only, so the refusal can come from no other leg.
+        with TemporaryDirectory() as tmp:
+            done, _ = self.merge_fixture(Path(tmp), True, stamp_ns=0, parts=PARTS[:1])
+            self.assertNotEqual(done.returncode, 0, "an executable as old as the run's start was accepted")
+            self.assertIn("expected one lib test executable, found 0", done.stdout + done.stderr)
 
 
 if __name__ == "__main__":

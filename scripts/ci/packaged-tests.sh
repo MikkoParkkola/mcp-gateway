@@ -36,6 +36,13 @@ version="$(cargo metadata --format-version 1 --no-deps --locked \
   | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "mcp-gateway"))')"
 crate="$target/package/mcp-gateway-$version.crate"
 test -s "$crate"
+# A build from the packaged crate (what `cargo install mcp-gateway` does) is an official release build only through
+# .cargo_vcs_info.json, which cargo writes into the .crate alone (scripts/dev/official-build.rs). grep reads the
+# whole list (no -q), so pipefail never sees tar cut off early.
+if ! tar -tzf "$crate" | grep -xF "mcp-gateway-$version/.cargo_vcs_info.json" >/dev/null; then
+  echo "::error::the packaged crate lists no .cargo_vcs_info.json, so a build from it would not count as official" >&2
+  exit 1
+fi
 
 # Unpacked under the runner's own temp directory, never /tmp: the preview
 # sandbox refuses to bind a program that sits under /tmp (a security rule), and
@@ -46,6 +53,15 @@ trap 'rm -rf -- "$unpacked"' EXIT
 tar -xzf "$crate" -C "$unpacked"
 cd "$unpacked/mcp-gateway-$version"
 
+# The rule, compiled as the crate ships it, must call the unpacked crate official with no marker set.
+probe="$unpacked/official-probe"
+printf '#[path = "%s"]\nmod official_build;\nfn main() {\n    let here = std::env::current_dir().expect("cwd");\n    std::process::exit(i32::from(!official_build::is_official(None, &here)));\n}\n' \
+  "$PWD/scripts/dev/official-build.rs" >"$probe.rs"
+rustc --edition 2021 -A dead_code -o "$probe" "$probe.rs"
+if ! "$probe"; then
+  echo "::error::the unpacked crate is not an official build by scripts/dev/official-build.rs" >&2
+  exit 1
+fi
 if [ "$mode" = install-unlocked ]; then
   out="${UNLOCKED_INSTALL_OUT:?set UNLOCKED_INSTALL_OUT to the evidence directory}"
   mkdir -p "$out"

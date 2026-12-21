@@ -32,7 +32,7 @@ fn crossing(scope: &str, percent: u8) -> BudgetCrossing {
 fn each_threshold_is_reported_once_on_the_spend_that_crosses_it() {
     let seen = crate::test_day::same_utc_day(|| {
         let mut cfg = CostGovernanceConfig {
-            enabled: true,
+            enabled: Some(true),
             ..Default::default()
         };
         cfg.budgets.daily = Some(1.0);
@@ -55,7 +55,7 @@ fn each_threshold_is_reported_once_on_the_spend_that_crosses_it() {
 #[test]
 fn a_key_budget_names_its_key_and_one_spend_can_cross_every_threshold() {
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     cfg.budgets.per_key.insert("dev".into(), 1.0);

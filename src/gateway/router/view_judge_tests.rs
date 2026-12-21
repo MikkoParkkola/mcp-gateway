@@ -48,3 +48,30 @@ async fn an_empty_registry_baseline_still_carries_the_served_digest() {
     assert!(!carried.served.is_empty());
     assert!(carried.shown.is_empty(), "it shows nothing of any backend");
 }
+
+/// An open stream asks which backends its held credential may still read.
+/// With authentication on and no credential held, nothing resolves: the
+/// answer is `None` (the stream ends), never the public identity's view.
+#[tokio::test]
+async fn a_credential_that_no_longer_resolves_has_no_live_backends() {
+    use crate::gateway::streaming::ViewSubject;
+    let (state, _store) = crate::gateway::router::tests::test_router_app_state().await;
+    let subject = ViewSubject::default();
+    let open = super::live_backends(&state, (None, &subject), "", vec!["alpha".to_owned()]).await;
+    assert!(
+        open.is_some(),
+        "control: with authentication off it resolves"
+    );
+    let config = crate::config::AuthConfig {
+        enabled: true,
+        ..crate::config::AuthConfig::default()
+    };
+    let (guarded, _guarded_store) =
+        crate::gateway::router::tests::test_router_app_state_with_auth(&config).await;
+    let closed =
+        super::live_backends(&guarded, (None, &subject), "", vec!["alpha".to_owned()]).await;
+    assert!(
+        closed.is_none(),
+        "with authentication on, no credential is dead"
+    );
+}

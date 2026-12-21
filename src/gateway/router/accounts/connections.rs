@@ -38,7 +38,7 @@ pub(super) fn api_route(revocation: Arc<dyn AccountRevocation>) -> Router<Arc<Ap
         ) else {
             return refusal(StatusCode::UNAUTHORIZED, "unauthenticated", None);
         };
-        super::revoke_for(&state, &*revocation, &identity, account_id).await
+        super::revoke_for(state, revocation, &identity, account_id).await
     };
     Router::new().route(routes::ACCOUNTS_CONNECTION, delete(handler))
 }
@@ -109,7 +109,7 @@ async fn dispatch(
                 revocation,
                 account_id,
             } = caller;
-            super::revoke_for(&state, &*revocation, &identity, account_id).await
+            super::revoke_for(state, revocation, &identity, account_id).await
         }
         (false, true, ..) => refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable", None),
         (false, false, ..) => refusal(StatusCode::UNAUTHORIZED, "unauthenticated", None),

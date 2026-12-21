@@ -27,7 +27,7 @@
 //! | D.5 | Override hook     | [`descriptor`]          |
 //! | D.6 | Documentation     | `docs/runtime/`         |
 //! | D.7 | Attestation (B1)  | [`descriptor`]          |
-//! | D.8 | Hebb bridge (B2)  | [`descriptor`]          |
+//! | D.8 | Memory bridge (B2) | [`descriptor`]          |
 //! | D.9 | Checkpoint (B3)   | [`descriptor`]          |
 //! |D.10 | OCI std (B4)      | [`compiler`]            |
 
@@ -47,7 +47,7 @@ pub use compiler::{
     AppleVmNetwork, AppleVmSpec, CompiledBundle, Compiler, OciBundle, VirtioFsMount,
 };
 pub use descriptor::{
-    AttestationConfig, CheckpointPolicy, HebbBridgeConfig, MountSpec, MountType,
+    AttestationConfig, CheckpointPolicy, MemoryBridgeConfig, MountSpec, MountType,
     NetworkEgressPolicy, ResourceSpec, SandboxDescriptor,
 };
 pub use divergence::{DivergenceRecord, DivergenceRegistry};

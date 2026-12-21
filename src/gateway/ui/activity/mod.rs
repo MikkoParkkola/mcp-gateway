@@ -16,6 +16,7 @@ mod export;
 pub(in crate::gateway::ui) mod forward;
 mod joiner;
 mod key_lookup;
+mod read_state;
 mod reader;
 mod receipt;
 mod receipt_scan;
@@ -38,9 +39,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use self::access::{Access, Refused};
-use self::answer::{DELIVERY_WINDOW, Effect, Joined, SCOPE_LABEL, SUPPORTED_EFFECTS};
-use self::joiner::Joiner;
-use self::reader::{Limits, Look, read_page_joined};
+use self::answer::{DELIVERY_WINDOW, Effect, SCOPE_LABEL, SUPPORTED_EFFECTS};
+use self::reader::Limits;
 use self::rows::{FeedOutcome, Filter, row};
 use super::AppState;
 use super::errors::{auth_required, flat_error};
@@ -408,38 +408,35 @@ fn list_page(logs: &Logs, access: &Access, query: &ListQuery) -> Response {
         bytes: PAGE_SCAN_BYTES,
     };
     let check = logs.check();
-    let joiner = std::cell::RefCell::new(Joiner::new(&check));
-    let mut answers: Vec<Joined> = Vec::new();
-    let mut fold = |line: &reader::Line, above: u64| {
-        joiner.borrow_mut().observe(line, above);
+    // Read before the head is opened: the read's `as_of` is a floor.
+    let start = read_state::read_start();
+    let read = |cursor: Option<&reader::Cursor>| {
+        read_state::list_read(logs, &check, access, &parsed.filter, limits, cursor)
     };
-    let keep = |line: &reader::Line, seen: reader::Seen| {
-        let Some((kind, this)) = joiner.borrow_mut().admit(line, seen, access) else {
-            return false;
-        };
-        let hit = parsed.filter.matches(line, kind, &this);
-        if hit {
-            answers.push(this);
+    // Only a caller who may see save rows is handed the open set; anyone else
+    // gets a token marked as made without it. A seeing caller who presents
+    // such a token restarts at the head: continuing with no set would list a
+    // save whose outcome that read passed as unfinished.
+    let sees_saves = match access {
+        Access::All => true,
+        Access::Own { .. } | Access::Scoped { .. } => false,
+    };
+    let withheld = sees_saves && parsed.cursor.as_ref().is_some_and(|c| c.open_withheld);
+    let mut cursor_reset = withheld;
+    let mut first = read(parsed.cursor.as_ref().filter(|_| !withheld));
+    // A token whose segment is gone restarts at the head: a new read, so
+    // none of the saves the token left open is above it. Read again with
+    // none open, rather than pair against ids from the abandoned read.
+    if let Ok((page, ..)) = &first
+        && page.cursor_reset
+    {
+        cursor_reset = true;
+        if parsed.cursor.as_ref().is_some_and(|c| !c.open.is_empty()) {
+            first = read(None);
         }
-        hit
-    };
-    let look = if parsed.cursor.is_some() {
-        Look::Fold(&mut fold)
-    } else {
-        Look::Carried(reader::Seen {
-            above: 0,
-            head_covered: true,
-        })
-    };
-    let page = match read_page_joined(
-        &logs.invocation,
-        logs.governance.as_deref(),
-        parsed.cursor.as_ref(),
-        limits,
-        look,
-        keep,
-    ) {
-        Ok(page) => page,
+    }
+    let (page, answers, counts) = match first {
+        Ok(read) => read,
         Err(error) => {
             tracing::warn!(%error, "activity read failed");
             return flat_error(
@@ -449,26 +446,42 @@ fn list_page(logs: &Logs, access: &Access, query: &ListQuery) -> Response {
             .into_response();
         }
     };
+    let continued = parsed.cursor.as_ref().filter(|_| !cursor_reset);
+    let as_of = read_state::as_of(continued, start);
     debug_assert_eq!(answers.len(), page.lines.len());
     let rows: Vec<Value> = page
         .lines
         .iter()
         .zip(&answers)
-        .filter_map(|(line, j)| row(line, &check, j))
+        .filter_map(|(line, j)| {
+            let mut built = row(line, &check, j)?;
+            read_state::stamp(&mut built, line, as_of);
+            Some(built)
+        })
         .collect();
-    let counts = joiner.into_inner();
+    let next_cursor = page.next.clone().map(|mut next| {
+        if sees_saves {
+            next.open = counts.open_ids();
+        } else {
+            next.open_withheld = true;
+        }
+        next.as_of = as_of.map(|t| t.to_rfc3339());
+        cursor::encode(&next)
+    });
     Json(json!({
         // Which Access this page applied. Status's admin flag does not say so.
         "access": access.scope(),
         "rows": rows,
+        // When this read began: an unfinished save's age is judged against it.
+        "as_of": as_of.map(|t| t.to_rfc3339()),
         // Log-wide, even when every row here is valid.
         "signing_anchor": {
             "invocation": check.report(reader::Which::Invocation),
             "governance": check.report(reader::Which::Governance),
         },
-        "next_cursor": page.next.as_ref().map(cursor::encode),
+        "next_cursor": next_cursor,
         "scan_exhausted": page.scan_exhausted,
-        "cursor_reset": page.cursor_reset || parsed.token_reset,
+        "cursor_reset": cursor_reset || parsed.token_reset,
         "unreadable_lines": page.unreadable.len(),
         "order": "recorded",
         "join_incomplete": counts.join_incomplete,
@@ -750,3 +763,7 @@ mod sigstate_tests;
 #[cfg(test)]
 #[path = "key_lookup_route_tests.rs"]
 mod key_lookup_route_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "save_rows_tests.rs"]
+mod save_rows_tests;

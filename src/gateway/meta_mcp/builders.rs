@@ -11,6 +11,7 @@ use super::{
 };
 #[cfg(feature = "cost-governance")]
 use super::{BudgetEnforcer, CostRegistry};
+use crate::personal_accounts::reserved_clients::ReservedClients;
 
 // ============================================================================
 // Builder methods
@@ -85,7 +86,7 @@ impl MetaMcp {
     /// project whenever a capability declares a spec, or `experimental` to run
     /// the A/B split, sticky per caller key.
     #[must_use]
-    pub fn with_projection_mode(mut self, mode: crate::projection::ProjectionMode) -> Self {
+    pub(crate) fn with_projection_mode(mut self, mode: crate::projection::ProjectionMode) -> Self {
         self.projection_mode = mode;
         self
     }
@@ -122,14 +123,26 @@ impl MetaMcp {
     /// Set which caller identity headers are honoured (`security.caller_identity`).
     #[must_use]
     pub fn with_caller_identity(
+        self,
+        config: crate::security::caller_identity::CallerIdentityConfig,
+    ) -> Self {
+        self.with_caller_identity_reserving(config, ReservedClients::default())
+    }
+
+    /// As [`Self::with_caller_identity`], refusing assertions that name a
+    /// reserved consent client. The boot path uses this one.
+    #[must_use]
+    pub(crate) fn with_caller_identity_reserving(
         mut self,
         config: crate::security::caller_identity::CallerIdentityConfig,
+        reserved: ReservedClients,
     ) -> Self {
         self.access_verifier = (config.mode
             == crate::security::caller_identity::CallerIdentityMode::CloudflareAccess)
             .then(|| {
                 Arc::new(crate::key_server::OidcVerifier::cloudflare_access(
                     &config.cloudflare_access,
+                    reserved,
                 ))
             });
         if config.mode == crate::security::caller_identity::CallerIdentityMode::TrustedProxy {
@@ -147,8 +160,9 @@ impl MetaMcp {
     }
 
     /// Attach a context integrity kernel for live tool-result wrapping.
+    #[cfg(test)]
     #[must_use]
-    pub fn with_context_integrity_kernel(mut self, kernel: ContextIntegrityKernel) -> Self {
+    pub(crate) fn with_context_integrity_kernel(mut self, kernel: ContextIntegrityKernel) -> Self {
         self.context_integrity_kernel = RwLock::new(kernel);
         self
     }
@@ -577,7 +591,7 @@ impl MetaMcp {
     }
 
     /// Replace the context integrity kernel.
-    pub fn set_context_integrity_kernel(&self, kernel: ContextIntegrityKernel) {
+    pub(crate) fn set_context_integrity_kernel(&self, kernel: ContextIntegrityKernel) {
         *self.context_integrity_kernel.write() = kernel;
     }
 
@@ -616,7 +630,7 @@ impl MetaMcp {
     pub(crate) fn with_spend_refusing_for_test(self, tool: &str) -> Self {
         use crate::cost_accounting::config::CostGovernanceConfig;
         let mut governance = CostGovernanceConfig {
-            enabled: true,
+            enabled: Some(true),
             ..Default::default()
         };
         governance.tool_costs.insert(tool.to_owned(), 2.0);
@@ -626,9 +640,9 @@ impl MetaMcp {
         self.with_cost_governance(gate, ledger)
     }
 
-    /// Expose the kill switch for external introspection or testing.
+    /// Expose the kill switch inside the crate.
     #[allow(dead_code)]
-    pub fn kill_switch(&self) -> Arc<KillSwitch> {
+    pub(crate) fn kill_switch(&self) -> Arc<KillSwitch> {
         Arc::clone(&self.kill_switch)
     }
 
@@ -659,12 +673,12 @@ impl MetaMcp {
     }
 
     /// Override the error-budget configuration.
-    pub fn set_error_budget_config(&self, config: ErrorBudgetConfig) {
+    pub(crate) fn set_error_budget_config(&self, config: ErrorBudgetConfig) {
         *self.error_budget_config.write() = config;
     }
 
     /// Override the per-capability error-budget configuration.
-    pub fn set_capability_budget_config(&self, config: CapabilityErrorBudgetConfig) {
+    pub(crate) fn set_capability_budget_config(&self, config: CapabilityErrorBudgetConfig) {
         *self.capability_budget_config.write() = config;
     }
 }

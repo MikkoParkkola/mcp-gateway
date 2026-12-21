@@ -8,7 +8,6 @@
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::protocol::Tool;
 use crate::transform::{TransformConfig, TransformPipeline};
 use crate::{Result, provider::Transform};
 
@@ -19,19 +18,6 @@ use crate::{Result, provider::Transform};
 /// - **rename**: rename fields in the response.
 /// - **redact**: replace sensitive patterns with placeholders.
 /// - **format**: flatten / template the response.
-///
-/// # Example
-///
-/// ```rust
-/// use mcp_gateway::provider::transforms::ResponseTransform;
-/// use mcp_gateway::transform::TransformConfig;
-///
-/// let config = TransformConfig {
-///     project: vec!["id".to_string(), "subject".to_string()],
-///     ..Default::default()
-/// };
-/// let t = ResponseTransform::new(&config);
-/// ```
 pub struct ResponseTransform {
     pipeline: TransformPipeline,
 }
@@ -48,16 +34,6 @@ impl ResponseTransform {
 
 #[async_trait]
 impl Transform for ResponseTransform {
-    async fn transform_tools(&self, tools: Vec<Tool>) -> Result<Vec<Tool>> {
-        // Response transforms do not modify tool definitions.
-        Ok(tools)
-    }
-
-    async fn transform_invoke(&self, tool: &str, args: Value) -> Result<Option<(String, Value)>> {
-        // Response transforms do not intercept the invocation request.
-        Ok(Some((tool.to_string(), args)))
-    }
-
     async fn transform_result(&self, _tool: &str, result: Value) -> Result<Value> {
         if self.pipeline.is_noop() {
             return Ok(result);
@@ -106,46 +82,6 @@ mod tests {
         // THEN: only "id" remains
         assert_eq!(result.get("id"), Some(&json!("abc")));
         assert!(result.get("secret").is_none() || result["secret"].is_null());
-    }
-
-    #[tokio::test]
-    async fn response_transform_tool_list_unchanged() {
-        // GIVEN: any transform
-        let t = ResponseTransform::new(&TransformConfig::default());
-        let tools = vec![crate::protocol::Tool {
-            name: "x".to_string(),
-            title: None,
-            description: None,
-            input_schema: json!({}),
-            output_schema: None,
-            annotations: None,
-            role: None,
-            projection: None,
-        }];
-
-        // WHEN: transforming tools
-        let result = t.transform_tools(tools.clone()).await.unwrap();
-
-        // THEN: unchanged
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].name, "x");
-    }
-
-    #[tokio::test]
-    async fn response_transform_invoke_passes_through() {
-        // GIVEN: any transform
-        let t = ResponseTransform::new(&TransformConfig::default());
-
-        // WHEN: transform_invoke called
-        let result = t
-            .transform_invoke("my_tool", json!({"arg": 1}))
-            .await
-            .unwrap();
-
-        // THEN: unchanged passthrough
-        let (tool, args) = result.unwrap();
-        assert_eq!(tool, "my_tool");
-        assert_eq!(args["arg"], 1);
     }
 
     #[tokio::test]

@@ -35,8 +35,7 @@ mod mutant_macro;
 pub(crate) mod a2a;
 #[doc(hidden)]
 pub mod attestation;
-#[doc(hidden)]
-pub mod autotag;
+pub(crate) mod autotag;
 #[doc(hidden)]
 pub mod backend;
 #[doc(hidden)]
@@ -44,7 +43,6 @@ pub mod cache;
 #[doc(hidden)]
 pub mod capability;
 #[doc(hidden)]
-pub mod chains;
 #[doc(hidden)]
 pub mod cli;
 #[doc(hidden)]
@@ -57,10 +55,7 @@ pub mod config;
 pub mod config_persistence;
 #[doc(hidden)]
 pub mod config_reload;
-#[doc(hidden)]
-pub mod context_compression;
-#[doc(hidden)]
-pub mod context_integrity;
+pub(crate) mod context_integrity;
 #[doc(hidden)]
 pub mod control_plane;
 #[doc(hidden)]
@@ -76,6 +71,7 @@ pub(crate) mod random_secret;
 #[cfg(test)]
 #[path = "random_secret_tests.rs"]
 mod random_secret_tests;
+pub(crate) mod ui_api_version;
 // The decision set serves only the web UI's routes and stream.
 #[cfg(feature = "webui")]
 mod decisions;
@@ -95,6 +91,9 @@ pub mod gateway;
 mod hashing;
 // The daily anonymous heartbeat (docs/PRIVACY.md, "Daily heartbeat").
 mod heartbeat;
+// A private directory held by handle: judged and used through one fd.
+#[cfg(unix)]
+pub(crate) mod held_dir;
 pub(crate) mod home_dir;
 #[doc(hidden)]
 pub mod honest_task_tokens;
@@ -111,8 +110,7 @@ pub mod identity_propagation;
 mod jitter;
 #[doc(hidden)]
 pub mod key_server;
-#[doc(hidden)]
-pub mod kill_switch;
+pub(crate) mod kill_switch;
 #[doc(hidden)]
 pub mod kubernetes;
 pub(crate) mod local_day;
@@ -140,6 +138,8 @@ pub mod preview_sandbox;
 #[cfg(tp3)]
 #[cfg(test)]
 mod print_sites_tests;
+// Owner-only file reads: the personal-account and CLI credential stores share them.
+pub(crate) mod private_read;
 
 // The preview sandbox's test seams must never ship: a release build with them
 // fails here, and CI proves it with a build that must fail.
@@ -147,16 +147,13 @@ mod print_sites_tests;
 compile_error!(
     "the sandbox-fixtures feature is for tests only and cannot be built without debug_assertions"
 );
-#[doc(hidden)]
-pub mod projection;
+pub(crate) mod projection;
 #[doc(hidden)]
 pub mod protocol;
-#[doc(hidden)]
-pub mod protocol_imports;
+pub(crate) mod protocol_imports;
 #[doc(hidden)]
 pub mod protocol_revision_telemetry;
-#[doc(hidden)]
-pub mod provider;
+pub(crate) mod provider;
 #[doc(hidden)]
 pub mod ranking;
 #[doc(hidden)]
@@ -167,8 +164,7 @@ mod restart;
 pub mod routing_profile;
 #[doc(hidden)]
 pub mod runtime;
-#[doc(hidden)]
-pub mod scheduler;
+pub(crate) mod scheduler;
 #[doc(hidden)]
 pub mod secret_injection;
 // The UI save core is its first caller (ADR-024); until then only tests use it.
@@ -184,8 +180,7 @@ mod secret_store;
 // The one read-only view `mcp-gateway doctor` takes of the store.
 #[doc(hidden)]
 pub use secret_store::{SecretStoreReport, doctor_report};
-#[doc(hidden)]
-pub mod secrets;
+pub(crate) mod secrets;
 #[doc(hidden)]
 pub mod security;
 #[cfg(feature = "semantic-search")]
@@ -218,6 +213,11 @@ mod test_pause;
 #[cfg(test)]
 mod test_ports;
 #[cfg(test)]
+pub(crate) mod test_process_alive;
+#[cfg(test)]
+#[allow(dead_code, reason = "parts without a reload row never call it")]
+pub(crate) mod test_reload;
+#[cfg(test)]
 #[allow(dead_code, reason = "parts without a scan never call it")]
 pub(crate) mod test_source_files;
 #[cfg(tp3)]
@@ -228,6 +228,9 @@ pub(crate) mod test_source_text;
 #[cfg(tp3)]
 #[cfg(test)]
 mod test_source_text_tests;
+// Its only callers (discovery::listing, gateway::ui) are webui-only.
+#[cfg(all(test, feature = "webui"))]
+pub(crate) mod test_stall_bound;
 #[cfg(all(test, unix))]
 pub(crate) mod test_stub;
 #[cfg(tp3)]
@@ -243,8 +246,6 @@ pub mod tool_profiles;
 #[doc(hidden)]
 pub mod tool_registry;
 #[doc(hidden)]
-pub mod tracing_context;
-#[doc(hidden)]
 pub mod transform;
 #[doc(hidden)]
 pub mod transition;
@@ -257,10 +258,8 @@ pub mod trust;
 #[cfg(tp3)]
 #[cfg(test)]
 mod unsafe_allowlist_tests;
-/// The 4.0.0 upgrade-notice data. Crate-internal API for the CLI binary, not
-/// supported for external use.
-#[doc(hidden)]
-pub mod upgrade_notice;
+/// The 4.0.0 upgrade-notice data, crate-internal.
+pub(crate) mod upgrade_notice;
 #[doc(hidden)]
 pub mod validator;
 // Windows owner-only store custody and Credential Manager: `win_acl` and
@@ -275,6 +274,10 @@ mod win_cred;
 #[cfg(all(test, windows))]
 mod win_cred_tests;
 mod wiped_bytes;
+/// Row W13: what a caller can see of the wiping owners.
+#[cfg(tp3)]
+#[cfg(test)]
+mod wiped_bytes_surface_tests;
 /// The one YAML seam (MIK-8425); crate-private.
 pub(crate) mod yaml;
 

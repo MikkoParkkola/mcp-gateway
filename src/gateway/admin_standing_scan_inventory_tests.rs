@@ -165,6 +165,12 @@ const ADMIN_READERS: &[(&str, &str, usize, &str)] = &[
         "AdminStanding passed through",
     ),
     (
+        ".admin",
+        "src/gateway/router/handlers/events.rs",
+        2,
+        "w3f's own lines: the row sets its client's admin and reads the caller's",
+    ),
+    (
         "CallerStanding::of_client(",
         "src/gateway/router/handlers.rs",
         1,
@@ -256,7 +262,7 @@ const ADMIN_READERS: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "is_gateway_admin",
-        "src/gateway/router/handlers.rs",
+        "src/gateway/router/handlers/events.rs",
         1,
         "Gateway: the events listing admin flag",
     ),

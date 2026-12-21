@@ -13,8 +13,23 @@ use tracing::debug;
 ///
 /// Returns an error if the YAML content cannot be parsed into a capability definition.
 pub fn parse_capability(content: &str) -> Result<CapabilityDefinition> {
+    #[cfg(test)]
+    PARSES.with(|count| count.set(count.get() + 1));
     crate::yaml::from_str(content)
         .map_err(|e| Error::Config(format!("Failed to parse capability YAML: {e}")))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many capability texts this thread has parsed: a row proves the
+    /// parser was never reached for a listed file whose digest differs.
+    static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Capability texts this thread has parsed so far.
+#[cfg(test)]
+pub(crate) fn parses_on_this_thread() -> usize {
+    PARSES.with(std::cell::Cell::get)
 }
 
 /// Parse a capability definition from a file.
@@ -34,7 +49,21 @@ pub fn parse_capability(content: &str) -> Result<CapabilityDefinition> {
 /// Returns an error if the file cannot be read, is not valid YAML, or its
 /// embedded `sha256:` pin does not match the current file contents.
 pub async fn parse_capability_file(path: &std::path::Path) -> Result<CapabilityDefinition> {
-    let content = tokio::fs::read_to_string(path).await.map_err(|e| {
+    // The capability reader: never blocks on a FIFO, a regular file only,
+    // within the size bound. Off the async workers.
+    let owned = path.to_path_buf();
+    let bytes = tokio::task::spawn_blocking(move || {
+        super::reader::read_one(&owned, &super::reader::Bounds::DEFAULT)
+    })
+    .await
+    .map_err(|e| Error::Config(format!("Capability file read stopped: {e}")))?
+    .map_err(|why| {
+        Error::Config(format!(
+            "Failed to read capability file {}: {why:?}",
+            path.display()
+        ))
+    })?;
+    let content = String::from_utf8(bytes).map_err(|e| {
         Error::Config(format!(
             "Failed to read capability file {}: {e}",
             path.display()
@@ -55,6 +84,31 @@ pub(crate) fn parse_capability_text(
     content: &str,
     path: &std::path::Path,
 ) -> Result<CapabilityDefinition> {
+    parse_text(content, path, PinCheck::InFile)
+}
+
+/// Whether a file's own `sha256:` line is checked against its content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PinCheck {
+    /// The 3.x check: a mismatching pin refuses the file, a matching one makes
+    /// it `Verified`. Used where no lock is in force.
+    InFile,
+    /// The line is inert text. With a lock in force approval is the lock's, and
+    /// a verified definition is made by [`set_verified`] alone.
+    Ignored,
+}
+
+/// [`parse_capability_text`] with the in-file pin handled as `pins` says.
+///
+/// # Errors
+///
+/// As [`parse_capability_text`], except that no pin can refuse the file when
+/// `pins` is [`PinCheck::Ignored`].
+pub(crate) fn parse_text(
+    content: &str,
+    path: &std::path::Path,
+    pins: PinCheck,
+) -> Result<CapabilityDefinition> {
     super::definition::maps_rules::check_raw(path, content)?;
     let mut capability = parse_capability(content)?;
     super::definition::maps_rules::check_parsed(path, &capability)?;
@@ -64,26 +118,27 @@ pub(crate) fn parse_capability_text(
     // Computed over the file content with CRLF read as LF and the top-level
     // `sha256:` line stripped, so pinning is stable across `cap pin` rewrites
     // and line-ending conversion.
-    let actual_hash = compute_capability_hash(content);
-    match capability.sha256.as_deref() {
-        Some(expected) if !expected.eq_ignore_ascii_case(&actual_hash) => {
-            return Err(Error::CapabilityHashMismatch {
-                expected: expected.to_string(),
-                actual: actual_hash,
-                file: path.display().to_string(),
-            });
-        }
-        Some(_) => {
-            // Pin verified — nothing to log at load time. Loader reports.
-            // The only place a definition becomes `Verified` (MIK-7782).
-            capability.providers.integrity = crate::capability::Integrity::Verified;
-        }
-        None => {
-            debug!(
-                path = %path.display(),
-                sha256 = %actual_hash,
-                "unpinned capability loaded, compute hash: {actual_hash} — add `sha256: {actual_hash}` to pin",
-            );
+    if pins == PinCheck::InFile {
+        let actual_hash = compute_capability_hash(content);
+        match capability.sha256.as_deref() {
+            Some(expected) if !expected.eq_ignore_ascii_case(&actual_hash) => {
+                return Err(Error::CapabilityHashMismatch {
+                    expected: expected.to_string(),
+                    actual: actual_hash,
+                    file: path.display().to_string(),
+                });
+            }
+            Some(_) => {
+                // Pin verified — nothing to log at load time. Loader reports.
+                capability.providers.integrity = crate::capability::Integrity::Verified;
+            }
+            None => {
+                debug!(
+                    path = %path.display(),
+                    sha256 = %actual_hash,
+                    "unpinned capability loaded, compute hash: {actual_hash} — add `sha256: {actual_hash}` to pin",
+                );
+            }
         }
     }
 
@@ -106,10 +161,19 @@ pub(crate) fn parse_capability_text(
     // Last, over the definition as returned, so admission and the cache can
     // tell it from any later edit or substitute (MIK-7814).
     if capability.providers.integrity == crate::capability::Integrity::Verified {
-        capability.providers.pinned = capability.fingerprint();
+        set_verified(&mut capability);
     }
 
     Ok(capability)
+}
+
+/// The one place a definition's trust is assigned: `Verified`, and the
+/// fingerprint of the definition as it now stands, which the process gate
+/// compares on every call. Both the in-file pin and a
+/// lock's approval come through here, after the name is settled.
+pub(crate) fn set_verified(capability: &mut CapabilityDefinition) {
+    capability.providers.integrity = crate::capability::Integrity::Verified;
+    capability.providers.pinned = capability.fingerprint();
 }
 
 /// Validate a capability definition

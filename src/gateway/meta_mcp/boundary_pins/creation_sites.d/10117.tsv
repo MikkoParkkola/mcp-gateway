@@ -1,0 +1,2 @@
+# file	function	kind	count	class	reason
+src/cli/credential/files.rs	replace	helper:write_atomic	1	helper	calls the crate's write_atomic (FileMode::Private, Symlink::Replace) for a CLI key or profile, then syncs the directory

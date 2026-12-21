@@ -1,0 +1,1 @@
+src/gateway/task_service/store_unix.rs	mode_is	1	critical	borderline	mode_is	Exact permission-bits predicate shared by the path check and the handle check behind UnsafeStore refusals

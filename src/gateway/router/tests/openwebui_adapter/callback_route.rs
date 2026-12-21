@@ -117,6 +117,8 @@ mod abort;
 mod complete_page;
 #[path = "callback_delete.rs"]
 mod delete;
+#[path = "callback_google.rs"]
+mod google;
 #[path = "callback_refusals.rs"]
 mod refusals;
 

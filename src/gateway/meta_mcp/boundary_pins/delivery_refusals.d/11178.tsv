@@ -1,0 +1,3 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/gateway/router/accounts.rs	revoke_for	refusal	2	no-record	the account disconnect route (DELETE /accounts/v1/connections): no tool call delivery
+src/gateway/router/accounts.rs	revoke_holding	refusal	1	no-record	the disconnect's locked task: its storage refusal is the DELETE answer, no tool call delivery
