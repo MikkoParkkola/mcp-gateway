@@ -54,29 +54,14 @@ pub(crate) trait Group: Send {
     fn kill(&mut self) -> bool;
 }
 
-/// The right to reap the preview's group leader: the handle its spawn
-/// returned. While the watchdog holds it, nobody else can wait on (reap) the
-/// leader, so the leader's pid, which is the group id, cannot be handed to
-/// another process while the watchdog may signal the group.
+/// The right to reap the preview's group leader is its child handle, the one
+/// the launch path holds (`tokio::process::Child`). The watchdog takes that
+/// handle, so nobody else can wait on (reap) the leader while it lives, and
+/// the leader's pid, which is the group id, cannot be handed to another
+/// process while the watchdog may signal the group. Only a real child handle
+/// is accepted: nothing that merely names a pid can stand in for it.
 #[cfg(target_os = "macos")]
-pub(crate) trait Leader: Send + 'static {
-    /// The leader's pid; `None` once the handle has reaped it.
-    fn pid(&self) -> Option<u32>;
-}
-
-#[cfg(target_os = "macos")]
-impl Leader for std::process::Child {
-    fn pid(&self) -> Option<u32> {
-        Some(self.id())
-    }
-}
-
-#[cfg(target_os = "macos")]
-impl Leader for tokio::process::Child {
-    fn pid(&self) -> Option<u32> {
-        self.id()
-    }
-}
+pub(crate) type Leader = tokio::process::Child;
 
 /// What finishing a watchdog gives back.
 #[derive(Debug)]
@@ -98,19 +83,19 @@ pub(crate) struct Watchdog<L = ()> {
 }
 
 #[cfg(target_os = "macos")]
-impl<L: Leader> Watchdog<L> {
+impl Watchdog<Leader> {
     /// Watch the process group `leader` leads, every `every` against `bound`.
     /// The watchdog owns `leader` until [`Self::finish`] hands it back, so
     /// the group cannot be reaped, and its id reused, under a kill. Refused,
-    /// with the handle back, when `leader` does not lead its own group (it
-    /// must be spawned with `process_group(0)`) or its start time cannot be
-    /// read.
+    /// with the handle back, when `leader` was already reaped (tokio's `id()`
+    /// is then `None`), does not lead its own group (it must be spawned with
+    /// `process_group(0)`), or its start time cannot be read.
     pub(crate) fn over(
-        leader: L,
+        leader: Leader,
         bound: u64,
         every: Duration,
-    ) -> Result<Self, (L, std::io::Error)> {
-        let Some(group) = leader.pid().and_then(ProcessGroup::led_by) else {
+    ) -> Result<Self, (Leader, std::io::Error)> {
+        let Some(group) = leader.id().and_then(ProcessGroup::led_by) else {
             let err =
                 std::io::Error::other("the preview's leader does not lead its own process group");
             return Err((leader, err));
@@ -320,11 +305,12 @@ impl Group for ProcessGroup {
         crate::transport::footprint(pid)
     }
 
-    /// A leader that has ended reads as `None`, and is no reuse: under
-    /// [`Watchdog::start`]'s contract the caller has not reaped it, so its
-    /// pid, and with it the group id, is still taken and the members left
-    /// are still the preview's. A start time that differs is a contract
-    /// break, and the group is then left alone.
+    /// A leader that has ended reads as `None`, and is no reuse: the watchdog
+    /// itself holds the leader's handle ([`Watchdog::over`]), so the leader
+    /// is not reaped and its pid, and with it the group id, is still taken;
+    /// the members left are still the preview's. A start time that differs
+    /// cannot happen while the handle is held, and the group is then left
+    /// alone.
     fn same_leader(&mut self) -> bool {
         crate::transport::leader_start(self.pgid).is_none_or(|start| start == self.leader_start)
     }

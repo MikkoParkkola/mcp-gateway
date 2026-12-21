@@ -257,11 +257,11 @@ fn finishing_it_ends_it_within_a_pass() {
     assert_eq!(kills(&script), 0);
 }
 
-/// A process in a group of its own that holds `mib` MiB, then sleeps.
+/// A process in a group of its own that holds `mib` MiB, then sleeps; the
+/// handle is tokio's, as the launch path's is.
 #[cfg(target_os = "macos")]
-fn holder(mib: u32, sleep_secs: u32) -> std::process::Child {
-    use std::os::unix::process::CommandExt as _;
-    std::process::Command::new("/usr/bin/perl")
+fn holder(mib: u32, sleep_secs: u32) -> tokio::process::Child {
+    tokio::process::Command::new("/usr/bin/perl")
         .arg("-e")
         .arg(format!(
             "my $x = 'a' x ({mib} * 1024 * 1024); sleep {sleep_secs}"
@@ -272,8 +272,8 @@ fn holder(mib: u32, sleep_secs: u32) -> std::process::Child {
 }
 
 #[cfg(target_os = "macos")]
-#[test]
-fn a_real_group_past_a_lowered_bound_is_killed_and_one_under_it_ends_unharmed() {
+#[tokio::test]
+async fn a_real_group_past_a_lowered_bound_is_killed_and_one_under_it_ends_unharmed() {
     use std::os::unix::process::ExitStatusExt as _;
     const MIB: u64 = 1024 * 1024;
 
@@ -284,7 +284,7 @@ fn a_real_group_past_a_lowered_bound_is_killed_and_one_under_it_ends_unharmed() 
         Watchdog::over(holder(400, 60), 256 * MIB, EVERY).expect("the leader leads its group");
     let why = stopped(&dog);
     let mut grower = dog.finish().leader;
-    let status = grower.wait().expect("reap the grower");
+    let status = grower.wait().await.expect("reap the grower");
     assert!(
         matches!(why, Some(Stop::OverBound { seen }) if seen > 256 * MIB),
         "{why:?}"
@@ -292,7 +292,7 @@ fn a_real_group_past_a_lowered_bound_is_killed_and_one_under_it_ends_unharmed() 
     assert_eq!(status.signal(), Some(9), "the group was killed");
 
     let small = holder(16, 1);
-    let pid = small.id();
+    let pid = small.id().expect("not yet reaped");
     let dog = Watchdog::over(small, 256 * MIB, EVERY).expect("the leader leads its group");
     // Wait until the group holds no live member (an unreaped leader is a
     // zombie, which the listing leaves out), then finish and reap.
@@ -304,16 +304,16 @@ fn a_real_group_past_a_lowered_bound_is_killed_and_one_under_it_ends_unharmed() 
     let finished = dog.finish();
     assert_eq!(finished.stop, None, "nothing was stopped");
     let mut small = finished.leader;
-    let status = small.wait().expect("reap the small one");
+    let status = small.wait().await.expect("reap the small one");
     assert!(status.success(), "under the bound it runs to its end");
 }
 
-/// A process that does not lead its own group is refused, and its handle
-/// comes back unharmed.
+/// A process that does not lead its own group, or a handle already reaped,
+/// is refused, and its handle comes back.
 #[cfg(target_os = "macos")]
-#[test]
-fn a_leader_that_is_not_its_groups_leader_is_refused_with_its_handle() {
-    let child = std::process::Command::new("/bin/sleep")
+#[tokio::test]
+async fn a_leader_not_leading_its_group_or_already_reaped_is_refused_with_its_handle() {
+    let child = tokio::process::Command::new("/bin/sleep")
         .arg("5")
         .spawn()
         .expect("start sleep");
@@ -322,6 +322,11 @@ fn a_leader_that_is_not_its_groups_leader_is_refused_with_its_handle() {
         Err(refused) => refused,
     };
     assert!(err.to_string().contains("own process group"), "{err}");
-    child.kill().expect("end sleep");
-    child.wait().expect("reap sleep");
+    child.kill().await.expect("end and reap sleep");
+
+    // Reaped: its pid may already belong to another process.
+    match Watchdog::over(child, super::BOUND, EVERY) {
+        Ok(_) => panic!("a reaped handle must be refused"),
+        Err((child, _)) => assert_eq!(child.id(), None),
+    }
 }
