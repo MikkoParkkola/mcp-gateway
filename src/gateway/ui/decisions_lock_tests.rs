@@ -95,16 +95,16 @@ impl Bench {
     pub(super) async fn start_edited(
         extra: &[(&str, String)],
         listed: &[(&str, &str)],
-        start: Start<'_>,
+        startup: Start<'_>,
     ) -> Self {
-        Self::build(extra, listed, LockFile::Listed, start, |store| store).await
+        Self::build(extra, listed, LockFile::Listed, startup, |store| store).await
     }
 
     async fn build(
         extra: &[(&str, String)],
         listed: &[(&str, &str)],
         lock: LockFile,
-        start: Start<'_>,
+        startup: Start<'_>,
         wrap: impl FnOnce(
             Arc<dyn crate::control_plane::ControlPlaneStore>,
         ) -> Arc<dyn crate::control_plane::ControlPlaneStore>,
@@ -149,11 +149,11 @@ impl Bench {
                 std::fs::write(cfg.path().join("capabilities.lock"), bytes).expect("lock");
             }
         }
-        for (rel, text) in start.edited {
+        for (rel, text) in startup.edited {
             std::fs::write(root.path().join(rel), text).expect("edited before the first load");
         }
         #[cfg(unix)]
-        for rel in start.unreadable {
+        for rel in startup.unreadable {
             use std::os::unix::fs::PermissionsExt as _;
             std::fs::set_permissions(
                 root.path().join(rel),
@@ -162,14 +162,17 @@ impl Bench {
             .expect("made unreadable before the first load");
         }
         #[cfg(not(unix))]
-        assert!(start.unreadable.is_empty(), "unreadable rows are unix-only");
+        assert!(
+            startup.unreadable.is_empty(),
+            "unreadable rows are unix-only"
+        );
         let backend = Arc::new(
             CapabilityBackend::new("locked", Arc::new(CapabilityExecutor::new()))
                 .with_config_path(config),
         );
         backend.register_directories(&[root_text]);
         backend.reload().await.expect("loads");
-        if start.scan == Scan::AfterLoad {
+        if startup.scan == Scan::AfterLoad {
             backend.detect_rug_pulls().await;
         }
         let folder = crate::test_dir_keep::kept_tempdir();
