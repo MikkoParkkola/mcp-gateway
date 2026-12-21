@@ -73,13 +73,6 @@ pub struct DirectoryLoad {
     /// caller records both with [`CapabilityBackend::note_unreadable`], which
     /// is what makes the served part partial.
     pub unreadable: Vec<String>,
-    /// The directory's walk stopped at a bound: entries under it were not
-    /// examined, so the catalogue built from it is partial. The startup load
-    /// notes it and marks the catalogue partial itself; a caller of the
-    /// incremental load records it.
-    // Red-proof stub only: the stubbed startup load leaves this unread.
-    #[allow(dead_code)]
-    pub(crate) partial: bool,
 }
 
 /// What the staged startup load did with its roots.

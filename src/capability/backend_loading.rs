@@ -68,7 +68,6 @@ impl CapabilityBackend {
                 .iter()
                 .map(|failure| failure.path.clone())
                 .collect(),
-            partial: loaded.partial,
         };
 
         // Register directory for future hot-reloads.
@@ -349,7 +348,6 @@ impl CapabilityBackend {
             admitted: loaded.files.len(),
             rejected: Vec::new(),
             unreadable: loaded.failures.iter().map(|f| f.path.clone()).collect(),
-            partial: loaded.partial,
         };
         for path in &report.unreadable {
             self.note_unreadable(path);
