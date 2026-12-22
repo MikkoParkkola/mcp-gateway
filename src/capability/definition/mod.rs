@@ -11,6 +11,7 @@ use crate::identity_grants::{CapabilityExposure, GrantSubject};
 use crate::protocol::ToolAnnotations;
 use crate::transform::TransformConfig;
 
+pub(crate) mod address_marker;
 mod caller_state;
 pub(crate) mod maps_rules;
 mod process;
