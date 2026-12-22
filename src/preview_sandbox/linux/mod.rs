@@ -264,7 +264,7 @@ fn launch(unshare: &Path, helper: &Path, plan: &Plan) -> Result<tokio::process::
             "private",
             "--pid",
             "--fork",
-            "--kill-child",
+            // MUTANT m-reap-unshare-only (proof only): no --kill-child.
             "--mount-proc",
             "--net",
             "--ipc",
