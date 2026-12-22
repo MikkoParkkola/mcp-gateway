@@ -105,7 +105,8 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
     // Before the write and with no await since the scope check: a copy of
     // this request queued on the resolve mutex sees a stale digest, even if
     // this one is dropped while the write runs.
-    job.decisions.update(|set| set.bump_lock_epoch());
+    job.decisions
+        .update(crate::decisions::DecisionSet::bump_lock_epoch);
     let done = tokio::task::spawn_blocking(move || {
         let target = Target {
             root: &found.root,

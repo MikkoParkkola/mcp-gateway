@@ -96,7 +96,8 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
         .collect();
     let named = operation.clone();
     // Before the write, as an add's accept does it (`accept::accept`).
-    job.decisions.update(|set| set.bump_lock_epoch());
+    job.decisions
+        .update(crate::decisions::DecisionSet::bump_lock_epoch);
     let done = tokio::task::spawn_blocking(move || {
         let picks: Vec<Chosen<'_>> = chosen
             .iter()
