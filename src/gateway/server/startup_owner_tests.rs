@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use tokio::sync::broadcast;
 
-use super::{backoff, own_startup};
+use super::{Bound, ScanEnd, backoff, own_startup};
 use crate::capability::{CapabilityBackend, CapabilityExecutor};
 
 fn scanning_backend() -> Arc<CapabilityBackend> {
@@ -53,13 +53,13 @@ async fn a_panicking_attempt_is_retried_and_only_a_publish_completes_the_scan() 
         let (backend, calls) = (Arc::clone(&backend), Arc::clone(&calls));
         tokio::spawn(async move {
             let publisher = Arc::clone(&backend);
-            own_startup(&backend, rx, move || {
+            own_startup(&backend, rx, Bound::Forever, move || {
                 let n = calls.fetch_add(1, Ordering::SeqCst);
                 let publisher = Arc::clone(&publisher);
                 async move {
                     assert!(n > 0, "test: the first attempt panics");
                     publisher.mark_initial_scan_complete();
-                    Ok(())
+                    Ok(ScanEnd::Published)
                 }
             })
             .await
@@ -95,11 +95,11 @@ async fn five_failed_attempts_make_the_backend_say_failed_to_load_without_the_er
     let owner = {
         let (backend, calls) = (Arc::clone(&backend), Arc::clone(&calls));
         tokio::spawn(async move {
-            own_startup(&backend, rx, move || {
+            own_startup(&backend, rx, Bound::Forever, move || {
                 let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
                 async move {
                     assert!(n == 0, "boom {n}");
-                    Ok(())
+                    Ok(ScanEnd::Published)
                 }
             })
             .await
@@ -141,11 +141,11 @@ async fn the_operation_lock_is_free_while_the_owner_waits() {
     let owner = {
         let (backend, calls) = (Arc::clone(&backend), Arc::clone(&calls));
         tokio::spawn(async move {
-            own_startup(&backend, rx, move || {
+            own_startup(&backend, rx, Bound::Forever, move || {
                 let n = calls.fetch_add(1, Ordering::SeqCst);
                 async move {
                     assert!(n > 99, "test: every attempt panics");
-                    Ok(())
+                    Ok(ScanEnd::Published)
                 }
             })
             .await
@@ -171,11 +171,11 @@ async fn shutdown_stops_the_owner_during_a_backoff() {
     let owner = {
         let (backend, calls) = (Arc::clone(&backend), Arc::clone(&calls));
         tokio::spawn(async move {
-            own_startup(&backend, rx, move || {
+            own_startup(&backend, rx, Bound::Forever, move || {
                 let n = calls.fetch_add(1, Ordering::SeqCst);
                 async move {
                     assert!(n > 99, "test: every attempt panics");
-                    Ok(())
+                    Ok(ScanEnd::Published)
                 }
             })
             .await
@@ -211,7 +211,7 @@ async fn shutdown_during_an_attempt_drops_the_attempt_before_the_owner_returns()
             Arc::clone(&probe),
         );
         tokio::spawn(async move {
-            let outcome = own_startup(&backend, rx, move || {
+            let outcome = own_startup(&backend, rx, Bound::Forever, move || {
                 let (held, started) = (Arc::clone(&held), Arc::clone(&started));
                 async move {
                     assert!(
@@ -219,7 +219,7 @@ async fn shutdown_during_an_attempt_drops_the_attempt_before_the_owner_returns()
                         "test: the attempt holds the probe"
                     );
                     started.notify_one();
-                    std::future::pending::<crate::Result<()>>().await
+                    std::future::pending::<crate::Result<ScanEnd>>().await
                 }
             })
             .await;
@@ -257,7 +257,7 @@ async fn a_refusal_is_returned_and_not_retried() {
     let calls = Arc::new(AtomicUsize::new(0));
     let (_tx, rx) = broadcast::channel(1);
     let seen = Arc::clone(&calls);
-    let outcome = own_startup(&backend, rx, move || {
+    let outcome = own_startup(&backend, rx, Bound::Forever, move || {
         seen.fetch_add(1, Ordering::SeqCst);
         async { Err(crate::Error::Config("refused".to_owned())) }
     })
@@ -265,4 +265,213 @@ async fn a_refusal_is_returned_and_not_retried() {
 
     assert!(outcome.is_err(), "the refusal is handed back");
     assert_eq!(calls.load(Ordering::SeqCst), 1, "and not retried");
+}
+
+/// A discarded attempt (the lock changed while the roots were read, nothing
+/// installed) is retried after the same backoff, and only the attempt that
+/// publishes completes the scan, once.
+/// Mutants: `Discarded` handled as `Published` (the owner returns after the
+/// first attempt and the scan never completes); `Discarded` handled as final
+/// (the owner returns the discard). Not checked by deleting them: nothing is
+/// compiled here.
+#[tokio::test(start_paused = true)]
+async fn a_discarded_attempt_is_retried_and_the_next_one_publishes() {
+    let backend = scanning_backend();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (_tx, rx) = broadcast::channel(1);
+    let owner = {
+        let (backend, calls) = (Arc::clone(&backend), Arc::clone(&calls));
+        tokio::spawn(async move {
+            let publisher = Arc::clone(&backend);
+            own_startup(&backend, rx, Bound::Forever, move || {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                let publisher = Arc::clone(&publisher);
+                async move {
+                    if n == 0 {
+                        return Ok(ScanEnd::Discarded);
+                    }
+                    publisher.mark_initial_scan_complete();
+                    Ok(ScanEnd::Published)
+                }
+            })
+            .await
+        })
+    };
+
+    until_failed(&backend, 1).await;
+    assert!(
+        !backend.initial_scan_complete(),
+        "a discard completes nothing"
+    );
+    tokio::time::advance(Duration::from_secs(1)).await;
+    owner.await.expect("the owner ends").expect("no refusal");
+
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "one retry");
+    assert_eq!(
+        backend.scan_completions(),
+        1,
+        "completed once, by the publish"
+    );
+}
+
+/// Discards and panics share one count and one backoff: a mix of five of them
+/// gives the fixed readiness text with nothing of either in it, and shutdown in
+/// the next backoff starts no further attempt.
+/// Mutant: discards counted apart from panics (the text then comes only after
+/// five of one kind).
+#[tokio::test(start_paused = true)]
+async fn discards_and_panics_share_one_count_and_one_backoff() {
+    let backend = scanning_backend();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (tx, rx) = broadcast::channel(1);
+    let owner = {
+        let (backend, calls) = (Arc::clone(&backend), Arc::clone(&calls));
+        tokio::spawn(async move {
+            own_startup(&backend, rx, Bound::Forever, move || {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    // Attempts 0, 2 and 4 are discarded; 1 and 3 panic.
+                    assert!(n % 2 == 0, "test: odd attempts panic");
+                    Ok(ScanEnd::Discarded)
+                }
+            })
+            .await
+        })
+    };
+
+    for (made, wait) in [(1_u32, 1), (2, 2), (3, 4), (4, 8)] {
+        until_failed(&backend, made).await;
+        assert_eq!(backend.scan_failure_reason(), None, "after {made} failures");
+        tokio::time::advance(Duration::from_secs(wait)).await;
+    }
+    until_failed(&backend, 5).await;
+    assert_eq!(
+        backend.scan_failure_reason(),
+        Some("capabilities failed to load, retrying"),
+        "five mixed failures give the fixed text and nothing else"
+    );
+
+    tx.send(()).expect("the owner listens");
+    owner.await.expect("the owner ends").expect("no refusal");
+    let after_shutdown = calls.load(Ordering::SeqCst);
+    tokio::time::advance(Duration::from_secs(60)).await;
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        after_shutdown,
+        "no attempt starts after shutdown"
+    );
+}
+
+/// An attempt that is discarded and then, after its retry, refused: the refusal
+/// is final, handed back, and no third attempt runs.
+/// Mutant: a refusal after a discard retried like a discard.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_after_a_discard_is_final() {
+    let backend = scanning_backend();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (_tx, rx) = broadcast::channel(1);
+    let owner = {
+        let (backend, calls) = (Arc::clone(&backend), Arc::clone(&calls));
+        tokio::spawn(async move {
+            own_startup(&backend, rx, Bound::Forever, move || {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    if n == 0 {
+                        Ok(ScanEnd::Discarded)
+                    } else {
+                        Err(crate::Error::Config("refused".to_owned()))
+                    }
+                }
+            })
+            .await
+        })
+    };
+    until_failed(&backend, 1).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let outcome = owner.await.expect("the owner ends");
+
+    assert!(outcome.is_err(), "the refusal is handed back");
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "no third attempt");
+}
+
+/// The account-bound HTTP path and stdio run the same loop with a bound of five
+/// attempts. A panic on the first attempt is now retried, which 5961's single
+/// inline attempt was not (it failed startup at once): the second attempt
+/// publishes and startup succeeds. This row is the behaviour change the PR body
+/// and the changelog name.
+/// Mutant: `Attempts(5)` behaving as one attempt (the owner returns the panic).
+#[tokio::test(start_paused = true)]
+async fn a_bounded_owner_retries_a_panic_within_its_attempts() {
+    let backend = scanning_backend();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (_tx, rx) = broadcast::channel(1);
+    let owner = {
+        let (backend, calls) = (Arc::clone(&backend), Arc::clone(&calls));
+        tokio::spawn(async move {
+            let publisher = Arc::clone(&backend);
+            own_startup(&backend, rx, Bound::Attempts(5), move || {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                let publisher = Arc::clone(&publisher);
+                async move {
+                    assert!(n > 0, "test: the first attempt panics");
+                    publisher.mark_initial_scan_complete();
+                    Ok(ScanEnd::Published)
+                }
+            })
+            .await
+        })
+    };
+    until_failed(&backend, 1).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    owner
+        .await
+        .expect("the owner ends")
+        .expect("startup succeeds");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "the panic was retried once"
+    );
+}
+
+/// Five attempts that all fail end the bounded owner with an error that names
+/// the lock's directory, after four waits of 1, 2, 4 and 8 s and no fifth wait.
+/// Mutant: the bound counted as retries (a sixth attempt runs), or the final
+/// error without the lock path.
+#[tokio::test(start_paused = true)]
+async fn a_bounded_owner_fails_after_five_attempts_naming_the_lock() {
+    let config = std::path::PathBuf::from("/srv/gateway-lock-dir/gateway.yaml");
+    let backend = Arc::new(
+        CapabilityBackend::new("caps", Arc::new(CapabilityExecutor::new()))
+            .with_config_path(config),
+    );
+    backend.begin_initial_scan();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (_tx, rx) = broadcast::channel(1);
+    let owner = {
+        let (backend, calls) = (Arc::clone(&backend), Arc::clone(&calls));
+        tokio::spawn(async move {
+            own_startup(&backend, rx, Bound::Attempts(5), move || {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    assert!(n > 99, "test: every attempt panics");
+                    Ok(ScanEnd::Published)
+                }
+            })
+            .await
+        })
+    };
+    for (made, wait) in [(1_u32, 1), (2, 2), (3, 4), (4, 8)] {
+        until_failed(&backend, made).await;
+        tokio::time::advance(Duration::from_secs(wait)).await;
+    }
+    let outcome = owner.await.expect("the owner ends");
+
+    let error = outcome.expect_err("the bounded owner fails when its attempts are spent");
+    assert!(
+        error.to_string().contains("/srv/gateway-lock-dir"),
+        "the final error names the lock: {error}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 5, "five attempts, no sixth");
+    assert!(!backend.initial_scan_complete(), "nothing published");
 }
