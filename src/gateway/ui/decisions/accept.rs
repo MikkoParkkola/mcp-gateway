@@ -158,15 +158,12 @@ pub(super) struct Recorder {
 }
 
 impl Recorder {
-    /// Append the event for `stage`; whether it was recorded. The intent is
-    /// the writer's last step before the write, once every check before it
-    /// passed, so it first makes every capability scope digest issued so far
-    /// stale: inside the blocking job, a dropped request cannot skip it, and
-    /// a write that fails or panics after this point is covered too.
+    /// Append the event for `stage`; whether it was recorded. A recorded
+    /// intent is the writer's last step before the write, once every check
+    /// before it passed, so it then makes every capability scope digest
+    /// issued so far stale: inside the blocking job, a dropped request cannot
+    /// skip it, and a write that fails or panics after this point is covered.
     pub(super) fn record(&self, plan: &Plan, stage: &Stage) -> bool {
-        if let (Some(decisions), Stage::Intent) = (&self.decisions, stage) {
-            decisions.update(crate::decisions::DecisionSet::bump_lock_epoch);
-        }
         let entry = LockEntryRecord {
             sha256: plan.entry.sha256.clone(),
             name: plan.entry.name.clone(),
@@ -235,7 +232,11 @@ impl Recorder {
             ui_decision: None,
             capability_approval: Some(record),
         };
-        self.store.append_audit(&event).is_ok()
+        let recorded = self.store.append_audit(&event).is_ok();
+        if let (true, Some(decisions), Stage::Intent) = (recorded, &self.decisions, stage) {
+            decisions.update(crate::decisions::DecisionSet::bump_lock_epoch);
+        }
+        recorded
     }
 }
 
