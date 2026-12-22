@@ -1060,6 +1060,9 @@ fn open_browser(url: &str) -> bool {
 mod tests;
 
 #[cfg(test)]
+mod refresh_tests;
+
+#[cfg(test)]
 mod cwe532_debug_redaction {
     use super::*;
 
