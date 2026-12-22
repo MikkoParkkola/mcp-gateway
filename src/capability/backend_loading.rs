@@ -180,8 +180,9 @@ impl CapabilityBackend {
         };
         let mut findings = Vec::new();
 
-        for dir in &dirs {
-            match CapabilityLoader::load_directory_judged(dir, lock.as_deref()).await {
+        let reads = self.read_roots(&dirs, lock.as_deref()).await;
+        for (dir, read) in dirs.iter().zip(reads) {
+            match read {
                 Ok(loaded) => {
                     total += loaded.files.len();
                     findings.extend(loaded.findings);
@@ -470,6 +471,11 @@ impl CapabilityBackend {
         // wrote them, and the partial flag are seen together.
         caps.unread = self.recording.lock().clone();
         self.set_catalogue_partial(partial);
+        // A whole install gives the next root that fails to open a retry span.
+        if !partial {
+            self.retry_span_used
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
         self.bump_catalogue_generation(&caps);
         self.executor.bump_policy_epoch();
         self.executor
