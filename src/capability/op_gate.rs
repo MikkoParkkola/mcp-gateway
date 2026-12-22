@@ -88,11 +88,20 @@ thread_local! {
     /// When each armed step was reached on this thread, on tokio's clock: a
     /// paused runtime's virtual time, so a row can check when a read came.
     static REACHED_AT: RefCell<Vec<tokio::time::Instant>> = const { RefCell::new(Vec::new()) };
+    /// This thread's reaches stay out of the shared arrival log, so a row that
+    /// gates many reads never shows up in another row's operation order.
+    static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The times this thread reached its armed steps, in order, since the last call.
 pub(crate) fn take_reached_at() -> Vec<tokio::time::Instant> {
     REACHED_AT.with(|times| std::mem::take(&mut *times.borrow_mut()))
+}
+
+/// [`arm`], with this thread's reaches kept out of the shared arrival log.
+pub(crate) fn arm_quiet(gates: Vec<Gate>) {
+    QUIET.with(|quiet| quiet.set(true));
+    arm(gates);
 }
 
 /// Replace this thread's armed steps. A reload runs on the thread that armed
@@ -116,7 +125,9 @@ pub(crate) fn reach(step: Step) {
     };
     // Before the wait, so the order is when the operation arrived, not when
     // the test let it go.
-    record_arrival(step);
+    if !QUIET.with(std::cell::Cell::get) {
+        record_arrival(step);
+    }
     REACHED_AT.with(|times| times.borrow_mut().push(tokio::time::Instant::now()));
     gate.arrived
         .send(())
