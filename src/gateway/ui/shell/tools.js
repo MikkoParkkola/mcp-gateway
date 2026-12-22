@@ -18,7 +18,7 @@ import { spark, isCount, localTime } from '/ui/assets/chart.js';
 export const TREND_WORDS = {
   none: 'No trend yet',
   partial: 'the latest half hour is not over yet',
-  note: 'The last point of each line is the half hour now in progress, so it may read low until that half hour ends.',
+  note: 'The newest half hour is still being counted, so a line that reaches it may read low there until it ends.',
 };
 
 /** One element: attributes set through setAttribute, children appended as nodes or text. */
@@ -178,8 +178,9 @@ const HALF_HOUR = 1800;
 /**
  * The trend column's period from the answer's two times (frame 48s): null when no line can
  * be drawn (no series_start, or fewer than two half hours were counted whole); else the header's
- * words and the first entry kept. Entry i covers [start + i·30 min, +30 min). A half hour counted for
- * only part of its length is not drawn: the line starts at the first whole one, and the header names it.
+ * words and the first entry kept. Entry i covers [start + i·30 min, +30 min). A half hour already under
+ * way when counting began is not drawn: the line starts at the first whole one, and the header names it.
+ * The newest half hour, still being counted, is kept.
  */
 function trendPeriod({ start, since }) {
   if (start === null) return null;

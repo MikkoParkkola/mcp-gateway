@@ -485,13 +485,13 @@ test.describe('trend column', () => {
   const CASES = [
     // [case, times, now, values, header, points (null: no line), the text alternative's [lowest, highest, direction, first, last]]
     ['counting began before the series', SERIES_TIMES, NOW, V, 'Since 08:30', 12, [3, 9, 'falling', 5, 3]],
-    // A half hour counted for only part of its length is not drawn: the line starts at the first whole one.
+    // A half hour already under way when counting began is not drawn: the line starts at the first whole one.
     ['counting began 70 minutes ago', at(NOW / 1000 - 70 * 60), NOW, late, 'Since 13:30', 2, [2, 6, 'falling', 6, 2]],
     ['the series began yesterday evening', { series_start: Date.UTC(2026, 10, 27, 19, 30) / 1000, counts_since: Date.UTC(2026, 10, 27, 12, 0) / 1000 }, Date.UTC(2026, 10, 28, 1, 15), V, 'Since 27 Nov 21:30', 12, null],
     ['no counter store', { series_start: null, counts_since: null }, NOW, V, 'Trend', null, null],
     ['counting began exactly as the ninth entry ended', at(NEWEST - 2 * HALF), NOW, V, 'Since 13:00', 3, null],
     ['counting began one second before the ninth entry ended', at(NEWEST - 2 * HALF - 1), NOW, V, 'Since 13:00', 3, null],
-    ['counting began ten seconds into the eighth entry', at(NEWEST - 3 * HALF + 10), NOW, V, 'Since 13:00', 3, null],
+    ['counting began ten seconds into the ninth entry', at(NEWEST - 3 * HALF + 10), NOW, V, 'Since 13:00', 3, null],
     ['no counts_since', at(null), NOW, V, 'Since 08:30', 12, null],
     ['counting began exactly as the newest half hour', at(NEWEST), NOW, V, 'Trend', null, null],
     ['counting began one second before the newest half hour', at(NEWEST - 1), NOW, V, 'Trend', null, null],
