@@ -330,6 +330,20 @@ mod http {
         assert_eq!(body["result"]["cacheScope"], "private", "{body}");
     }
 
+    #[tokio::test]
+    async fn discovery_carries_private_cache_hints_at_the_list_ttl() {
+        // A strict 2026-07-28 client rejects a discovery result without both
+        // fields, so the HTTP answer is read here, not only the shaper's rows.
+        let (status, body) = post_modern("server/discover", 7).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            body["result"]["ttlMs"],
+            mcp_gateway::protocol::cacheable::LIST_TTL_MS,
+            "discovery states the table's list TTL: {body}"
+        );
+        assert_eq!(body["result"]["cacheScope"], "private", "{body}");
+    }
+
     /// `resources/read` for a gateway-owned guide: the one URI the fixture can
     /// answer successfully, because the gateway serves it without a backend.
     async fn post_guide_read(id: i64) -> (StatusCode, Value) {

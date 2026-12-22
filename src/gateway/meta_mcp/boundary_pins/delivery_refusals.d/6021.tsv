@@ -1,0 +1,2 @@
+src/capability/backend_loading.rs	drop_unpaced	unpaced_protocol_refusal	1	no-record	the staged startup refuses a GraphQL or JSON-RPC file on a paced host before it installs; no call delivery
+src/capability/backend_loading.rs	stage_root	unpaced_protocol_refusal	1	no-record	the staged startup refuses a GraphQL or JSON-RPC file on a paced host as each root is read; no call delivery

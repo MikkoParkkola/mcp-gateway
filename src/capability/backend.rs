@@ -73,10 +73,16 @@ pub struct DirectoryLoad {
     /// caller records both with [`CapabilityBackend::note_unreadable`], which
     /// is what makes the served part partial.
     pub unreadable: Vec<String>,
-    /// The directory's walk stopped at a bound: entries under it were not
-    /// examined, so the catalogue built from it is partial. The caller records
-    /// it with `CapabilityBackend::mark_directory_partial`.
-    pub(crate) partial: bool,
+}
+
+/// What the staged startup load did with its roots.
+pub(crate) enum StartupLoad {
+    /// Installed. Each root's report in order, or the reason it could not be
+    /// read; the others installed anyway.
+    Installed(Vec<(String, std::result::Result<DirectoryLoad, String>)>),
+    /// The lock changed while the roots were read: nothing was installed, and
+    /// neither the lock state nor the findings were written.
+    Discarded,
 }
 
 /// Backend that exposes capabilities as MCP tools

@@ -402,3 +402,57 @@ async fn a_startup_scan_that_panics_is_retried_until_it_publishes_whole() {
     })
     .await;
 }
+
+/// A scan attempt that panics after its catalogue is installed and before it
+/// publishes is retried whole by the owner: the retry installs again (an
+/// idempotent replace) and publishes, the scan completes once, and the
+/// catalogue lists the capability once. The panic is armed through the
+/// gateway's test seam `capability_scan_panics`, which fires once the staged
+/// load has installed its roots, before the scan is spawned and fires once.
+/// Mutants: the owner treating the installed catalogue as published (the scan
+/// never completes); the install held across the retry so the capability is
+/// listed twice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_scan_that_panics_after_installing_is_retried_and_publishes_once() {
+    let root = tempfile::tempdir().expect("VOID: a temp dir");
+    let file = [
+        "name: a",
+        "description: after the install",
+        "providers:",
+        "  primary:",
+        "    service: rest",
+        "    config:",
+        "      base_url: https://example.invalid",
+        "      path: /after",
+    ]
+    .join("\n");
+    std::fs::write(root.path().join("a.yaml"), file + "\n").expect("VOID: write a");
+    let started = Box::pin(http_startup(&[root.path()], |gateway| {
+        gateway
+            .test_seams
+            .capability_scan_panics
+            .store(true, std::sync::atomic::Ordering::Release);
+    }))
+    .await;
+    let backend = started
+        .meta
+        .capabilities
+        .read()
+        .clone()
+        .expect("VOID: installed");
+    eventually("the retried scan publishes", || {
+        backend.initial_scan_complete()
+    })
+    .await;
+    assert_eq!(
+        backend.scan_completions(),
+        1,
+        "completed once, by the retry's publish"
+    );
+    let listed: Vec<String> = backend
+        .list_capabilities()
+        .into_iter()
+        .map(|cap| cap.name)
+        .collect();
+    assert_eq!(listed, ["a"], "the capability is listed once");
+}
