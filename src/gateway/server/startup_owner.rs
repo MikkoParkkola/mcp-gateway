@@ -101,9 +101,12 @@ where
             }
         };
         let error = match joined {
-            Ok(Ok(ScanEnd::Published | ScanEnd::Discarded)) => return Ok(()),
+            Ok(Ok(ScanEnd::Published)) => return Ok(()),
             // A refusal the scan returns is final, handed back untried again.
             Ok(Err(refusal)) => return Err(refusal),
+            Ok(Ok(ScanEnd::Discarded)) => {
+                "the capability lock changed while the roots were read".to_owned()
+            }
             Err(error) => {
                 let error = describe(error);
                 // A panic after the publish leaves the catalogue as published:
@@ -118,7 +121,6 @@ where
         failed += 1;
         backend.note_scan_attempt_failed();
         if let Bound::Attempts(limit) = bound
-            && limit == 0
             && failed >= limit
         {
             let lock = backend.lock_dir().map_or_else(String::new, |dir| {

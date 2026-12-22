@@ -264,8 +264,10 @@ impl CapabilityBackend {
     /// it. The caller holds the operation lock and publishes afterwards.
     /// Nothing is installed or written on a discard.
     pub(crate) async fn load_startup(&self, dirs: &[String]) -> StartupLoad {
-        // Red-proof stub: no set of its own for this attempt (the notes land
-        // on whatever the previous attempt stored).
+        // This attempt's unreadable set is its own until the install stores it
+        // with the catalogue: a discarded attempt leaves the coverage of the
+        // catalogue it did not replace as it was.
+        self.begin_reload_coverage();
         let lock_snapshot = self.snapshot_lock(dirs).await;
         let lock = match &lock_snapshot {
             Some(snapshot) => snapshot.in_force(),
@@ -318,7 +320,7 @@ impl CapabilityBackend {
             .await;
         let Some(installed) = installed else {
             warn!(backend = %self.name, "Capability startup discarded: the capability lock changed while it was read");
-            return StartupLoad::Installed(outcomes);
+            return StartupLoad::Discarded;
         };
         self.note_admitted(staged.trusted, false);
         if let Some(observed) = &installed.lock_log {
@@ -612,15 +614,32 @@ impl Staged {
     /// the admitted list and the trusted paths together, and its name joins the
     /// refused set; the names and reasons.
     fn drop_unpaced(&mut self) -> Vec<(String, String)> {
-        // Red-proof stub: the pass as it was before this change. Only the
-        // admitted list is filtered; the trusted paths and refused names are
-        // left.
         let intervals =
             crate::capability::pacing::declared_intervals(self.admitted.iter().map(|(cap, _)| cap));
-        self.admitted.retain(|(cap, _)| {
-            crate::capability::pacing::unpaced_protocol_refusal(cap, &intervals).is_none()
-        });
-        Vec::new()
+        let refusals: Vec<Option<String>> = self
+            .admitted
+            .iter()
+            .map(|(cap, _)| crate::capability::pacing::unpaced_protocol_refusal(cap, &intervals))
+            .collect();
+        let dropped: Vec<(String, String)> = self
+            .admitted
+            .iter()
+            .zip(&refusals)
+            .filter_map(|((cap, _), reason)| {
+                reason.clone().map(|reason| (cap.name.clone(), reason))
+            })
+            .collect();
+        if dropped.is_empty() {
+            return dropped;
+        }
+        // `admitted` and `trusted` are pushed together, one entry per file.
+        let mut keep = refusals.iter().map(Option::is_none);
+        self.admitted.retain(|_| keep.next().unwrap_or(true));
+        let mut keep = refusals.iter().map(Option::is_none);
+        self.trusted.retain(|_| keep.next().unwrap_or(true));
+        self.refused
+            .extend(dropped.iter().map(|(name, _)| name.clone()));
+        dropped
     }
 }
 

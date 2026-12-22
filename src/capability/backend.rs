@@ -82,8 +82,6 @@ pub(crate) enum StartupLoad {
     Installed(Vec<(String, std::result::Result<DirectoryLoad, String>)>),
     /// The lock changed while the roots were read: nothing was installed, and
     /// neither the lock state nor the findings were written.
-    // Red-proof stub only: the stubbed load never constructs this.
-    #[allow(dead_code)]
     Discarded,
 }
 
