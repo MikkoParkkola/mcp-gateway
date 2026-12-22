@@ -460,6 +460,7 @@ async fn an_approval_with_no_reload_is_followed_by_the_stale_check() {
         file_digest: &digest,
         lock_digest: &lock_digest,
         prior_digest: None,
+        confirmed: None,
     };
     let written = approve(&fx.config, &roots, &target, &mut |_, _| true).expect("approved");
     drop(written);

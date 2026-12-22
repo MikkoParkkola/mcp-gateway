@@ -11,19 +11,21 @@ use axum::response::Response;
 use super::accept::{Accepting, accept, not_available_yet, shadowed};
 use super::resolve::ResolveRequest;
 use crate::control_plane::ControlPlaneActor;
-use crate::decisions::{CapabilityChange, CapabilityFinding, ChangeReason, FindingKind, Shared};
+use crate::decisions::{CapabilityFinding, CapabilityHit, ChangeReason, FindingKind, Shared};
 use crate::gateway::router::AppState;
 
-/// Accept `change`, the change item `id` lists for `backend`.
+/// Accept the change the changed item `id` lists, as `hit` found it.
 pub(super) async fn accept_change(
     state: &Arc<AppState>,
     decisions: &Shared,
     actor: &ControlPlaneActor,
     id: &str,
-    backend: &str,
-    change: &CapabilityChange,
+    hit: &CapabilityHit,
     request: &ResolveRequest,
 ) -> Response {
+    let Some((backend, change)) = &hit.change else {
+        return not_available_yet();
+    };
     // No lock key: a pin mismatch, which the lock-state items answer for.
     let Some(key) = &change.key else {
         return not_available_yet();
@@ -50,6 +52,7 @@ pub(super) async fn accept_change(
         backend,
         found: &found,
         replace: Some(&key.expected),
+        epoch: hit.epoch,
         request,
     })
     .await

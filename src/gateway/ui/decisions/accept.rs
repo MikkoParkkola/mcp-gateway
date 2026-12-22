@@ -34,6 +34,8 @@ pub(super) struct Accepting<'a> {
     /// For a changed item, the digest of the lock entry it replaces as the
     /// item was listed; `None` for an item that adds an entry.
     pub(super) replace: Option<&'a str>,
+    /// The lock epoch the item was listed at: the writer refuses a stale one.
+    pub(super) epoch: u64,
     pub(super) request: &'a ResolveRequest,
 }
 
@@ -101,8 +103,8 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
         operation: operation.clone(),
         backend: backend_name,
         reason,
-        decisions: job.state.meta_mcp.decisions().cloned(),
     };
+    let (epoch, seen) = (job.decisions.lock_epoch(), job.epoch);
     let done = tokio::task::spawn_blocking(move || {
         let target = Target {
             root: &found.root,
@@ -110,6 +112,7 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
             file_digest: &found.digest,
             lock_digest: &found.lock_digest,
             prior_digest: replace.as_deref(),
+            confirmed: Some((&epoch, seen)),
         };
         approve(&config, &roots, &target, &mut |plan, stage| {
             recorder.record(plan, stage)
@@ -153,16 +156,10 @@ pub(super) struct Recorder {
     pub(super) operation: String,
     pub(super) backend: String,
     pub(super) reason: String,
-    /// The set whose lock epoch the intent bumps.
-    pub(super) decisions: Option<Arc<Shared>>,
 }
 
 impl Recorder {
-    /// Append the event for `stage`; whether it was recorded. A recorded
-    /// intent is the writer's last step before the write, once every check
-    /// before it passed, so it then makes every capability scope digest
-    /// issued so far stale: inside the blocking job, a dropped request cannot
-    /// skip it, and a write that fails or panics after this point is covered.
+    /// Append the event for `stage`; whether it was recorded.
     pub(super) fn record(&self, plan: &Plan, stage: &Stage) -> bool {
         let entry = LockEntryRecord {
             sha256: plan.entry.sha256.clone(),
@@ -232,11 +229,7 @@ impl Recorder {
             ui_decision: None,
             capability_approval: Some(record),
         };
-        let recorded = self.store.append_audit(&event).is_ok();
-        if let (true, Some(decisions), Stage::Intent) = (recorded, &self.decisions, stage) {
-            decisions.update(crate::decisions::DecisionSet::bump_lock_epoch);
-        }
-        recorded
+        self.store.append_audit(&event).is_ok()
     }
 }
 
@@ -271,9 +264,7 @@ pub(super) async fn committed(
             set.set_capability_unreadable(job.backend, unjudged);
             set.set_capability_changes(job.backend, changes, now);
         }
-        // Republished under a new epoch: a digest listed while the write ran
-        // named the state from before it, and is stale now as well.
-        set.bump_lock_epoch();
+        set.republish();
     });
     // Only an event that was appended is cited; otherwise the intent stands
     // and the lock file is the ground truth.

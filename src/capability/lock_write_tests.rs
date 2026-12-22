@@ -75,6 +75,7 @@ impl Fixture {
             file_digest: &self.file_digest,
             lock_digest: &self.lock_digest,
             prior_digest: None,
+            confirmed: None,
         };
         approve_with(
             &self.config(),
@@ -236,6 +237,7 @@ fn a_write_that_fails_after_the_intent_leaves_the_old_lock() {
         file_digest: &fixture.file_digest,
         lock_digest: &fixture.lock_digest,
         prior_digest: None,
+        confirmed: None,
     };
     let result = approve_with(
         &fixture.config(),
@@ -281,6 +283,7 @@ fn the_public_entry_point_uses_the_production_wait_and_identity() {
         file_digest: &fixture.file_digest,
         lock_digest: &fixture.lock_digest,
         prior_digest: None,
+        confirmed: None,
     };
     let result = approve(&fixture.config(), &fixture.roots, &target, &mut |_, _| true);
     assert!(result.is_ok(), "{:?}", result.as_ref().err());
@@ -301,6 +304,7 @@ fn a_key_not_as_shown_is_refused_for_both_an_add_and_a_replace() {
         file_digest: &fixture.file_digest,
         lock_digest: &fixture.lock_digest,
         prior_digest: Some(&approved_digest),
+        confirmed: None,
     };
     let add_listed = Target {
         root: &fixture.roots[0],
@@ -308,6 +312,7 @@ fn a_key_not_as_shown_is_refused_for_both_an_add_and_a_replace() {
         file_digest: &approved_digest,
         lock_digest: &fixture.lock_digest,
         prior_digest: None,
+        confirmed: None,
     };
     for target in [&replace_unlisted, &add_listed] {
         let result = approve(&fixture.config(), &fixture.roots, target, &mut |_, _| true);
@@ -334,6 +339,7 @@ fn a_file_edited_after_the_writers_read_is_not_approved() {
         file_digest: &fixture.file_digest,
         lock_digest: &fixture.lock_digest,
         prior_digest: None,
+        confirmed: None,
     };
     let path = Path::new(&fixture.roots[0]).join("b.yaml");
     let late = std::cell::Cell::new(false);
@@ -378,6 +384,7 @@ fn a_replace_edited_after_the_writers_read_is_not_written() {
         file_digest: &confirmed,
         lock_digest: &fixture.lock_digest,
         prior_digest: Some(&shown_entry),
+        confirmed: None,
     };
     let late = std::cell::Cell::new(false);
     let result = approve_with(

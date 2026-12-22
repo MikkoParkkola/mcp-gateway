@@ -3,6 +3,9 @@
 //! What the lock leaves for an operator to look at, as the decision set
 //! holds it: one finding per file, and the raw parts an approval acts on.
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+
 use serde_json::Value;
 
 /// The item kinds a lock's verdicts list: the ones an approval acts on.
@@ -23,18 +26,20 @@ impl super::Shared {
     pub(crate) fn digest_key(&self) -> [u8; 32] {
         self.set.read().key
     }
+
+    /// The set's count of lock writes, for the writer to check and advance
+    /// under the sidecar: a confirmation listed before the last write there is
+    /// refused, so a copy of one is never applied twice, even after the lock
+    /// is put back by hand.
+    pub(crate) fn lock_epoch(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.set.read().lock_epoch)
+    }
 }
 
 impl super::DecisionSet {
-    /// Start a lock write: every capability scope digest issued before this is
-    /// stale, so a copy of a confirmation is never applied twice, even after
-    /// the lock is put back by hand. Called at the writer's audit intent, its
-    /// last step before the write, and once more when the answer lists what was
-    /// written (so never solely afterwards): a request dropped
-    /// while the write runs must not leave the old digests valid. A write
-    /// refused before its intent changes nothing here.
-    pub(crate) fn bump_lock_epoch(&mut self) {
-        self.lock_epoch += 1;
+    /// Build the shown items again at once, so what a change under this lock
+    /// did is in the answer that follows it.
+    pub(crate) fn republish(&mut self) {
         self.refresh();
     }
 }
@@ -109,4 +114,7 @@ pub(crate) struct CapabilityHit {
     /// Backend name and change, read from the same set as the item, for an
     /// edited approved file's item; `None` for every other kind.
     pub(crate) change: Option<(String, super::CapabilityChange)>,
+    /// The lock epoch the item's scope digest was built at: what the writer
+    /// checks under the sidecar.
+    pub(crate) epoch: u64,
 }

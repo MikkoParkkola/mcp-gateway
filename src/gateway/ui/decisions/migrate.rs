@@ -88,9 +88,9 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
         operation: operation.clone(),
         backend: job.backend.to_owned(),
         reason: job.request.reason.trim().to_owned(),
-        decisions: job.state.meta_mcp.decisions().cloned(),
     };
     let (key, shown) = (job.decisions.digest_key(), shown.clone());
+    let (epoch, seen) = (job.decisions.lock_epoch(), job.epoch);
     let chosen: Vec<(String, String, String)> = files
         .iter()
         .map(|file| (file.root.clone(), file.path.clone(), file.digest.clone()))
@@ -107,6 +107,7 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
             chosen: &picks,
             is_shown: &is_shown,
             operation: &named,
+            confirmed: Some((&epoch, seen)),
         };
         migrate(&config, &roots, &plan, &mut |step, stage| {
             recorder.record(step, stage)

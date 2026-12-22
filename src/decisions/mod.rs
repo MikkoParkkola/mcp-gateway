@@ -207,8 +207,11 @@ pub(crate) struct DecisionSet {
     discovery_generation: Option<u64>,
     first_seen: BTreeMap<String, DateTime<Utc>>,
     items: Vec<Value>,
-    /// Lock writes started here: a part of every capability scope digest.
-    lock_epoch: u64,
+    /// Lock writes done here, advanced by the writer under the sidecar.
+    lock_epoch: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// The `lock_epoch` the shown items were built at: every capability
+    /// scope digest carries it, and a writer is handed this one.
+    items_epoch: u64,
 }
 
 impl DecisionSet {
@@ -232,7 +235,8 @@ impl DecisionSet {
             discovery_generation: None,
             first_seen: BTreeMap::new(),
             items: Vec::new(),
-            lock_epoch: 0,
+            lock_epoch: std::sync::Arc::default(),
+            items_epoch: 0,
         }
     }
 
@@ -412,6 +416,7 @@ impl DecisionSet {
 
     /// Rebuild the items; the revision rises only if what is shown changed.
     fn refresh(&mut self) {
+        self.items_epoch = self.lock_epoch.load(std::sync::atomic::Ordering::SeqCst);
         let items = items::build(self);
         if items != self.items {
             self.items = items;
@@ -752,6 +757,7 @@ impl Shared {
                         item: item.clone(),
                         found: items::finding_of(&set, id),
                         change: items::change_of(&set, id),
+                        epoch: set.items_epoch,
                     }))
                 } else {
                     Lookup::Other

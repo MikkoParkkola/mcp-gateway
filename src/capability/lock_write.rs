@@ -8,6 +8,7 @@
 //! every check passed, and the audit intent is recorded before the write.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use super::lock::{Entry, Lock, MAX_LOCK_BYTES};
@@ -37,6 +38,32 @@ pub(crate) struct Target<'a> {
     /// For a replace, the digest of the entry at this key as shown; `None` for
     /// an add. The key must hold exactly that entry (replace) or none (add).
     pub(crate) prior_digest: Option<&'a str>,
+    /// The set's lock epoch and the value the confirmation was listed at;
+    /// `None` for a write that names no listed confirmation.
+    pub(crate) confirmed: Confirmed<'a>,
+}
+
+/// A lock epoch and the value a confirmation was listed at: a writer holding
+/// the sidecar refuses a stale one as changed and, through [`Advance`],
+/// counts its own write, so a copy of an applied confirmation never writes.
+pub(crate) type Confirmed<'a> = Option<(&'a AtomicU64, u64)>;
+
+/// Whether a confirmation was listed before the last lock write.
+pub(super) fn stale(confirmed: Confirmed<'_>) -> bool {
+    confirmed.is_some_and(|(epoch, seen)| epoch.load(Ordering::SeqCst) != seen)
+}
+
+/// Advances the epoch when dropped. Made just before the write, after the
+/// sidecar: it counts the write after the rename, an error or a panic alike,
+/// before the sidecar is let go.
+pub(super) struct Advance<'a>(pub(super) Confirmed<'a>);
+
+impl Drop for Advance<'_> {
+    fn drop(&mut self) {
+        if let Some((epoch, _)) = self.0 {
+            epoch.fetch_add(1, Ordering::SeqCst);
+        }
+    }
 }
 
 /// What an accept is about to write, as an audit record names it.
@@ -290,6 +317,9 @@ fn approve_with(
         Err(other) => return Err(other),
     };
     let lock = current_lock(&here, roots, target.lock_digest)?;
+    if stale(target.confirmed) {
+        return Err(Refusal::Changed);
+    }
     let (entry, prior, next, text) = chosen(&lock, target)?;
     let plan = Plan {
         root: target.root.to_owned(),
@@ -301,6 +331,7 @@ fn approve_with(
     if !record(&plan, &Stage::Intent) {
         return Err(Refusal::Audit);
     }
+    let _advance = Advance(target.confirmed);
     let seen = std::cell::Cell::new(None);
     let still_shown = || {
         let result = recheck(&here, roots, &lock_path, target, known);
