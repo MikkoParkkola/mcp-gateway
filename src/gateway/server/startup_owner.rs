@@ -54,19 +54,40 @@ async fn stopped(shutdown: &mut broadcast::Receiver<()>) {
     }
 }
 
+/// How an attempt ended when it returned: the scan published, or the lock
+/// changed while the roots were read and nothing was installed or written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScanEnd {
+    Published,
+    Discarded,
+}
+
+/// How many attempts the owner makes. The background HTTP scan retries with no
+/// end; the paths that wait for it before serving (an account-bound gateway,
+/// stdio) stop after five and fail startup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Bound {
+    Forever,
+    Attempts(u32),
+}
+
 /// Run `attempt` until it publishes. A refusal the scan returns (the account
-/// gate) is final and handed back; a panic or join failure is noted on the
-/// backend and retried after its backoff. No lock is held between attempts.
-/// Shutdown ends the owner: a scan that never published stays incomplete, as
-/// the gateway is going away and nothing may announce an empty catalogue.
+/// gate) is final and handed back. A panic (in builds that unwind), a join
+/// failure or a discarded
+/// attempt is noted on the backend and retried after its backoff, one rule for
+/// all three; a bounded owner whose attempts are spent fails with the lock's
+/// directory named. No lock is held between attempts. Shutdown ends the owner:
+/// a scan that never published stays incomplete, as the gateway is going away
+/// and nothing may announce an empty catalogue.
 pub(super) async fn own_startup<F, Fut>(
     backend: &Arc<CapabilityBackend>,
     mut shutdown: broadcast::Receiver<()>,
+    bound: Bound,
     mut attempt: F,
 ) -> crate::Result<()>
 where
     F: FnMut() -> Fut,
-    Fut: Future<Output = crate::Result<()>> + Send + 'static,
+    Fut: Future<Output = crate::Result<ScanEnd>> + Send + 'static,
 {
     let mut failed: u32 = 0;
     loop {
@@ -79,8 +100,13 @@ where
                 return Ok(());
             }
         };
-        match joined {
-            Ok(outcome) => return outcome,
+        let error = match joined {
+            Ok(Ok(ScanEnd::Published)) => return Ok(()),
+            // A refusal the scan returns is final, handed back untried again.
+            Ok(Err(refusal)) => return Err(refusal),
+            Ok(Ok(ScanEnd::Discarded)) => {
+                "the capability lock changed while the roots were read".to_owned()
+            }
             Err(error) => {
                 let error = describe(error);
                 // A panic after the publish leaves the catalogue as published:
@@ -89,16 +115,27 @@ where
                     warn!(%error, "capability startup scan failed after publishing; not retried");
                     return Ok(());
                 }
-                failed += 1;
-                let wait = backoff(failed);
-                // The operator log keeps the error; readiness never shows it.
-                warn!(attempt = failed, %error, retry_in = ?wait, "capability startup scan failed; retrying");
-                backend.note_scan_attempt_failed();
-                tokio::select! {
-                    () = tokio::time::sleep(wait) => {}
-                    () = stopped(&mut shutdown) => return Ok(()),
-                }
+                error
             }
+        };
+        failed += 1;
+        backend.note_scan_attempt_failed();
+        if let Bound::Attempts(limit) = bound
+            && failed >= limit
+        {
+            let lock = backend.lock_dir().map_or_else(String::new, |dir| {
+                format!(" (lock directory {})", dir.display())
+            });
+            return Err(crate::Error::Internal(format!(
+                "the capability startup scan failed {failed} times{lock}: {error}"
+            )));
+        }
+        let wait = backoff(failed);
+        // The operator log keeps the error; readiness never shows it.
+        warn!(attempt = failed, %error, retry_in = ?wait, "capability startup scan failed; retrying");
+        tokio::select! {
+            () = tokio::time::sleep(wait) => {}
+            () = stopped(&mut shutdown) => return Ok(()),
         }
     }
 }

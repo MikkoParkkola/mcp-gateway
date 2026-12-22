@@ -112,6 +112,9 @@ pub(crate) mod snapshot;
 #[cfg(tp1)]
 #[cfg(test)]
 mod stage_install_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod staged_startup_tests;
 // The tenant guard it drives is part of the `firewall` feature.
 #[cfg(tp1)]
 #[cfg(all(test, feature = "firewall"))]
@@ -141,6 +144,7 @@ mod watcher;
 pub(crate) use attribution::apply_attribution;
 #[cfg(test)]
 pub(crate) use backend::RugPullReason;
+pub(crate) use backend::StartupLoad;
 pub use backend::{CapabilityBackend, CapabilityBackendStatus, DirectoryLoad, RugPullRecord};
 pub use definition::ProtocolConfig;
 pub use definition::*;

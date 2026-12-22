@@ -542,3 +542,45 @@ fn r24_stale_publish_after_attach_is_dropped() {
         "seq 2 was delivered once"
     );
 }
+
+/// PUB.7, debug builds: a panic while an attached scan delivers its part leaves
+/// the scan published and unready, and so not retried by the owner (which
+/// retries only before a publish). The shipped build never gets here:
+/// `[profile.release]` sets `panic = "abort"` (Cargo.toml), so the panic ends
+/// the process and no scan is left published with its owner gone. The panic is
+/// made at the delivery step by dropping that step's release end.
+/// One line that makes it fail: moving the `scan = Ended` assignment in
+/// `publish_and_end` to after the delivery (the scan would then be left
+/// unpublished, which is the other behaviour this row exists to tell apart).
+/// Not checked by deleting it: nothing is compiled here.
+#[test]
+fn a_delivery_panic_in_a_debug_build_leaves_the_scan_published_and_unready() {
+    let started = scanning(scan_part());
+    started.backend.attach_revision(Arc::clone(&started.live));
+    let (gate, arrived, release) = StepGate::open(Step::Deliver);
+    let backend = Arc::clone(&started.backend);
+    let part = started.part.clone();
+    let scan = std::thread::spawn(move || {
+        arm(gate);
+        backend.handoff().publish_and_end(1, part)
+    });
+    arrived
+        .recv_timeout(HANG)
+        .expect("the scan reached its delivery");
+    drop(release);
+    assert!(scan.join().is_err(), "the delivery panicked");
+    assert_eq!(
+        started.backend.handoff().scan(),
+        super::Scan::Ended,
+        "the scan was recorded as published before it delivered"
+    );
+    assert!(
+        started.backend.initial_scan_published(),
+        "so the owner would not retry it"
+    );
+    assert!(
+        !started.backend.initial_scan_complete(),
+        "and readiness never turns true"
+    );
+    assert_eq!(started.backend.scan_completions(), 0, "completed nowhere");
+}
