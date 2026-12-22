@@ -15,8 +15,6 @@
 1149 scripts/ci/test_repeat_harness.py
 1091 scripts/ci/check-request-panics.py
 1056 scripts/ci/cache_writers.py
-927 scripts/release/test_critical_function_coverage.py
-905 scripts/ci/test_compile_cgroup.py
 870 scripts/release/test_check_surface_inventory.py
 833 scripts/dev/cwe532-leak-lint.py
 826 scripts/dev/test_parts.py
