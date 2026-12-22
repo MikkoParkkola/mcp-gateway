@@ -434,3 +434,84 @@ async fn a_shadowing_change_without_a_held_finding_says_name_taken() {
         "{reply}"
     );
 }
+
+/// Put the lock back to `bytes` by hand, let the gateway read it as its file
+/// watcher would, and wait until `item` is listed again under its own id.
+async fn reopened(bench: &Bench, bytes: &str, item: &Value) -> Value {
+    std::fs::write(bench.cfg.path().join("capabilities.lock"), bytes).expect("restore");
+    bench.backend.refresh_lock().await;
+    bench.backend.reload().await.expect("reloads");
+    bench.backend.detect_rug_pulls().await;
+    let kind = item["kind"].as_str().expect("a kind");
+    let same = |body: &Value| -> Option<Value> {
+        of_kind(body, kind)
+            .into_iter()
+            .find(|listed| listed["id"] == item["id"])
+            .cloned()
+    };
+    let body = served_when(&bench.state, |body| same(body).is_some()).await;
+    same(&body).expect("listed again")
+}
+
+/// An accept is used once. After it committed, a hand restore of the lock to
+/// the bytes it was confirmed against reopens the same item; a delayed copy of
+/// the first request is refused as changed and writes nothing. Fails if the
+/// commit count is dropped from the parts of `lock_findings`' scope digest.
+#[tokio::test]
+async fn a_replayed_add_after_a_hand_restore_of_the_lock_writes_nothing() {
+    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let item = first_of(&bench.listed(NEW).await, NEW);
+    let before = lock_text(&bench);
+    let (status, reply) = accepted(&bench, &item).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    reopened(&bench, &before, &item).await;
+    let (status, reply) = accepted(&bench, &item).await;
+    assert_eq!(
+        (status, reply["error"].clone()),
+        (StatusCode::CONFLICT, json!("scope_changed")),
+        "{reply}"
+    );
+    assert_eq!(lock_text(&bench), before, "no entry written");
+    assert_eq!(committed(&bench), 1, "one committed record");
+}
+
+/// The same for a replace: the delayed copy of a changed item's accept, after
+/// the lock was put back by hand, is refused and the lock keeps the old entry.
+/// Fails if the lock epoch is dropped from the parts of
+/// `changed_capabilities`' scope digest.
+#[tokio::test]
+async fn a_replayed_replace_after_a_hand_restore_of_the_lock_writes_nothing() {
+    let bench = Bench::start(&[], &[]).await;
+    let before = lock_text(&bench);
+    let item = changed(&bench, &cap("approved", "reviewed edit")).await;
+    let (status, reply) = accepted(&bench, &item).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    reopened(&bench, &before, &item).await;
+    let (status, reply) = accepted(&bench, &item).await;
+    assert_eq!(
+        (status, reply["error"].clone()),
+        (StatusCode::CONFLICT, json!("scope_changed")),
+        "{reply}"
+    );
+    assert_eq!(lock_text(&bench), before, "the old entry kept");
+    assert_eq!(committed(&bench), 1, "one committed record");
+}
+
+/// The control: the reopened item, accepted with the digest it is listed at
+/// now, is written again. Fails if a resolve refuses every capability id it
+/// resolved before (`if decisions.recorded_kind(id).is_some()` returning
+/// `already_resolved()` in `resolve_capability`).
+#[tokio::test]
+async fn a_fresh_accept_of_the_reopened_item_is_written() {
+    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let item = first_of(&bench.listed(NEW).await, NEW);
+    let before = lock_text(&bench);
+    let (status, reply) = accepted(&bench, &item).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let fresh = reopened(&bench, &before, &item).await;
+    let (status, reply) = accepted(&bench, &fresh).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let text = lock_text(&bench);
+    assert!(text.contains("b.yaml"), "{text}");
+    assert_eq!(committed(&bench), 2, "two committed records");
+}
