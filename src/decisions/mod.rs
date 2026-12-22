@@ -19,12 +19,14 @@ use crate::identity_grants::{
 };
 
 mod capability;
+mod change_key;
 mod display;
 mod items;
 mod record;
 pub(crate) use capability::{
     CAPABILITY_KINDS, CapabilityFinding, CapabilityHit, FindingKind, keyed_digest,
 };
+pub(crate) use change_key::{ChangeKey, ChangeReason};
 pub(crate) use items::OpenRequest;
 pub(crate) use record::{decision_record, decisions_from_record, decisions_of, event_id};
 
@@ -107,6 +109,7 @@ pub(crate) struct CapabilityChange {
     /// The text that read hashed to `actual`; only a safe summary of it is
     /// ever shown.
     pub(crate) content: String,
+    pub(crate) key: Option<ChangeKey>,
 }
 
 /// A changed capability's file that one pass could neither read nor parse:
@@ -755,6 +758,7 @@ impl Shared {
                     Lookup::Capability(Box::new(CapabilityHit {
                         item: item.clone(),
                         found: items::finding_of(&set, id),
+                        change: items::change_of(&set, id),
                     }))
                 } else {
                     Lookup::Other

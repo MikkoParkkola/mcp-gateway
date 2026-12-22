@@ -92,4 +92,7 @@ pub(crate) struct CapabilityHit {
     pub(crate) item: Value,
     /// Backend name and finding; `None` for an edited approved file's item.
     pub(crate) found: Option<(String, CapabilityFinding)>,
+    /// Backend name and change, read from the same set as the item, for an
+    /// edited approved file's item; `None` for every other kind.
+    pub(crate) change: Option<(String, super::CapabilityChange)>,
 }

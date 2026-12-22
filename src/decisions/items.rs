@@ -10,7 +10,10 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
-use super::{AccessKey, CapabilityFinding, DecisionSet, FindingKind, LogPos, display};
+use super::{
+    AccessKey, CapabilityChange, CapabilityFinding, ChangeKey, DecisionSet, FindingKind, LogPos,
+    display,
+};
 use crate::identity_grants::GrantScope;
 
 /// An opaque id: a keyed digest of the kind and its identifying tuple, in
@@ -237,7 +240,16 @@ fn changed_capabilities(set: &mut DecisionSet, live: &mut Vec<String>) -> (Vec<D
                 "kind": "capability_changed",
                 "scope_digest": capability_digest(
                     &key,
-                    &["capability_changed", backend, file, &change.actual],
+                    &[
+                        "capability_changed",
+                        backend,
+                        file,
+                        key_part(change, |at| &at.root),
+                        key_part(change, |at| &at.relative),
+                        key_part(change, |at| &at.expected),
+                        &change.actual,
+                        key_part(change, |at| &at.lock_digest),
+                    ],
                 ),
                 "backend": display::name(&key, backend),
                 "tool": tool,
@@ -258,6 +270,24 @@ fn changed_capabilities(set: &mut DecisionSet, live: &mut Vec<String>) -> (Vec<D
         ));
     }
     (changed, blocks)
+}
+
+/// One part of a change's lock key for its scope digest: empty for a change
+/// with none (a pin mismatch), so its digest still depends on what it has.
+fn key_part(change: &CapabilityChange, part: impl Fn(&ChangeKey) -> &String) -> &str {
+    change.key.as_ref().map_or("", |at| part(at).as_str())
+}
+
+/// The backend and change whose changed item has `item_id`, if it is one.
+pub(super) fn change_of(set: &DecisionSet, item_id: &str) -> Option<(String, CapabilityChange)> {
+    set.changes.iter().find_map(|((backend, file), change)| {
+        let listed = id(
+            &set.key,
+            "capability_changed",
+            &json!([backend, file, change.actual]),
+        );
+        (listed == item_id).then(|| (backend.clone(), change.clone()))
+    })
 }
 
 /// One item per changed capability file its pass could not read or parse:

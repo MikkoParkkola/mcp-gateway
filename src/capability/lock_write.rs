@@ -34,6 +34,9 @@ pub(crate) struct Target<'a> {
     pub(crate) file_digest: &'a str,
     /// The digest of the lock as shown: the state the write is checked against.
     pub(crate) lock_digest: &'a str,
+    /// For a replace, the digest of the entry at this key as shown; `None` for
+    /// an add. The key must hold exactly that entry (replace) or none (add).
+    pub(crate) prior_digest: Option<&'a str>,
 }
 
 /// What an accept is about to write, as an audit record names it.
@@ -149,13 +152,19 @@ fn current_lock(config: &Path, roots: &[String], shown: &str) -> Result<Lock, Re
 }
 
 /// The entry to approve, from the file as it is now: its bytes must be the
-/// ones shown, its key not yet listed and its name not yet taken.
-fn chosen(lock: &Lock, target: &Target) -> Result<(Entry, Lock, String), Refusal> {
+/// ones shown, its key as shown (listed at the digest shown for a replace,
+/// not listed for an add), and its name its own old one or not yet taken.
+/// Also the entry replaced, when there is one.
+fn chosen(lock: &Lock, target: &Target) -> Result<(Entry, Option<Entry>, Lock, String), Refusal> {
     let entry = read_approved(target)?;
-    if lock.get(target.root, target.relative).is_some() {
-        return Err(Refusal::Changed);
+    let prior = lock.get(target.root, target.relative).cloned();
+    match (&prior, target.prior_digest) {
+        (None, None) => {}
+        (Some(old), Some(shown)) if old.sha256 == shown => {}
+        _ => return Err(Refusal::Changed),
     }
-    if lock.has_name(&entry.name) {
+    let own_name = prior.as_ref().is_some_and(|old| old.name == entry.name);
+    if !own_name && lock.has_name(&entry.name) {
         return Err(Refusal::NameTaken);
     }
     let next = lock.with_entry(target.root, target.relative, entry.clone());
@@ -163,7 +172,7 @@ fn chosen(lock: &Lock, target: &Target) -> Result<(Entry, Lock, String), Refusal
     if text.len() as u64 > MAX_LOCK_BYTES {
         return Err(Refusal::TooLarge);
     }
-    Ok((entry, next, text))
+    Ok((entry, prior, next, text))
 }
 
 /// The refusal for a lock the gateway cannot write. The lock line to add by
@@ -176,11 +185,14 @@ fn unwritable(config: &Path, roots: &[String], target: &Target) -> Refusal {
         Ok(lock) => lock,
         Err(other) => return other,
     };
-    let (entry, _, _) = match chosen(&lock, target) {
+    let (entry, _, _, _) = match chosen(&lock, target) {
         Ok(chosen) => chosen,
         Err(other) => return other,
     };
     match current_lock(config, roots, target.lock_digest) {
+        // A replace offers no line: the key exists, so a line to add would be
+        // wrong, and the list shows no path to name the line to change.
+        Ok(_) if target.prior_digest.is_some() => Refusal::NotWritable(None),
         Ok(_) => Refusal::NotWritable(Some(entry.line(target.relative))),
         Err(other) => other,
     }
@@ -278,12 +290,12 @@ fn approve_with(
         Err(other) => return Err(other),
     };
     let lock = current_lock(&here, roots, target.lock_digest)?;
-    let (entry, next, text) = chosen(&lock, target)?;
+    let (entry, prior, next, text) = chosen(&lock, target)?;
     let plan = Plan {
         root: target.root.to_owned(),
         relative: target.relative.to_owned(),
         entry: entry.clone(),
-        prior: None,
+        prior,
         prior_lock_digest: lock.digest().to_owned(),
     };
     if !record(&plan, &Stage::Intent) {
@@ -291,7 +303,7 @@ fn approve_with(
     }
     let seen = std::cell::Cell::new(None);
     let still_shown = || {
-        let result = recheck(&here, roots, &lock_path, target.lock_digest, known);
+        let result = recheck(&here, roots, &lock_path, target, known);
         seen.set(result.as_ref().err().copied());
         result.map_err(|_| std::io::Error::other("target-changed"))
     };
@@ -308,7 +320,7 @@ fn approve_with(
         // shown, or no longer one the gateway manages: a refusal, not a
         // failed write.
         return Err(match seen.get() {
-            Some(Moved::Lock) => Refusal::Changed,
+            Some(Moved::Lock | Moved::File) => Refusal::Changed,
             Some(Moved::Unmanageable) => unwritable(&here, roots, target),
             None => Refusal::Io(error),
         });
@@ -325,19 +337,31 @@ fn approve_with(
 enum Moved {
     /// The lock is not the one shown.
     Lock,
+    /// The file is not the one shown.
+    File,
     /// The lock is no longer one the gateway manages.
     Unmanageable,
 }
 
-/// The last look before the rename, under the sidecar: the lock is still the
-/// one shown, and still one the gateway manages.
+/// The last look before the rename, under the sidecar: the file is still the
+/// one shown (read first, so the lock check is the final one), the lock is
+/// still the one shown, and still one the gateway manages.
 fn recheck(
     config: &Path,
     roots: &[String],
     lock_path: &Path,
-    shown: &str,
+    target: &Target,
     known: Known,
 ) -> Result<(), Moved> {
+    let file = read_in(
+        Path::new(target.root),
+        Path::new(target.relative),
+        &Bounds::DEFAULT,
+    );
+    if !file.is_ok_and(|bytes| crate::hashing::sha256_hex(&bytes) == target.file_digest) {
+        return Err(Moved::File);
+    }
+    let shown = target.lock_digest;
     if !matches!(observe(config, roots), Observed::Present(lock) if lock.digest() == shown) {
         return Err(Moved::Lock);
     }
