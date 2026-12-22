@@ -8,6 +8,12 @@
 //! (the fixture's own parent). Then it pulls the trigger and looks again.
 //! The fixture sleeps once stdin closes instead of exiting, so the route's
 //! teardown is the only thing that can end it.
+//!
+//! Known limit of r29c: a Busy released before teardown ends is seen only
+//! while the escapee outlives the start of the admitted preview's marker
+//! child. When the escapee dies before that child is forked, `/proc` holds
+//! no trace of the overlap; seeing it needs ordering evidence from the
+//! product side.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
