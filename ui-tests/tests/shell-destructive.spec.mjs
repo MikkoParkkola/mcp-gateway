@@ -278,6 +278,9 @@ test.describe('unconfirmed', () => {
       expect(await read(status, { error: 'Nothing is there.' }), `a flat sentence at ${status}`).toEqual({ code: null, serverMessage: 'Nothing is there.' });
       // Lowercase prose is still prose: it is the spaces, not the first letter, that make it a sentence.
       expect(await read(status, { error: 'nothing is there' }), `a lowercase flat sentence at ${status}`).toEqual({ code: null, serverMessage: 'nothing is there' });
+      // Only a lowercase bare identifier is a code. An upper-case or mixed one (E_DENIED) is not
+      // recognised, so it stays the sentence, as the changelog entry says.
+      expect(await read(status, { error: 'E_DENIED' }), `an upper-case flat code at ${status}`).toEqual({ code: null, serverMessage: 'E_DENIED' });
       // A code beside a message: both kept (server-page reads the code, the screens the sentence).
       expect(await read(status, { error: 'no_such_thing', message: 'Nothing is there.' }), `a code and a message at ${status}`).toEqual({ code: 'no_such_thing', serverMessage: 'Nothing is there.' });
     }
