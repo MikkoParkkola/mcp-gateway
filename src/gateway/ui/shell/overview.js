@@ -12,7 +12,7 @@
 // draws from the calls series and the markers with the shared chart module. The
 // flow map is its own slice; every panel takes its place through place().
 import { register, go, el as h } from '/ui/assets/shell.js';
-import { chart, spark, isCount } from '/ui/assets/chart.js';
+import { chart, spark, isCount, localTime } from '/ui/assets/chart.js';
 
 const NOT_YET = 'Not available yet';
 const CLOCK = "Not available right now: the counter clock can't be read";
@@ -42,9 +42,9 @@ const uncounted = (data) => !COUNTER_FIELDS.some((f) => carries(data, f) || degr
 const absent = (data, field) => (uncounted(data) ? UNCOUNTED : degraded(data, field) ? CLOCK : NOT_YET);
 
 /** "19 Nov, 09:15" in the browser's zone. */
-const when = (secs) => new Date(secs * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const when = (secs) => { const t = localTime(secs); return `${t.day}, ${t.clock}`; };
 /** "14:00" in the browser's zone. */
-const clock = (secs) => new Date(secs * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+const clock = (secs) => localTime(secs).clock;
 
 /** The context line of a counted tile: the comparison, else when counting began, else nothing. */
 function compared(kpi, name) {
@@ -121,7 +121,7 @@ function serverPath(name) {
 function stamp(text) {
   const t = Date.parse(typeof text === 'string' ? text : '');
   if (Number.isNaN(t)) return '';
-  return new Date(t).toDateString() === new Date().toDateString() ? clock(t / 1000) : when(t / 1000);
+  return localTime(t / 1000).today ? clock(t / 1000) : when(t / 1000);
 }
 const str = (v) => (typeof v === 'string' ? v : '');
 const TO_DO = `/ui/${'to'}${'do'}/status`;

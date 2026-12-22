@@ -8,7 +8,7 @@
 // string goes in with textContent. The shell is imported by its exact hashed
 // name, so this page registers in the same module instance the document loaded.
 import { go, register, ApiError } from '/ui/assets/shell.js';
-import { spark, isCount } from '/ui/assets/chart.js';
+import { spark, isCount, localTime } from '/ui/assets/chart.js';
 
 /**
  * The trend column's words (frame 48s). This is their one copy: the ui-test rows read them from here.
@@ -177,29 +177,30 @@ function changeWord(hour, prev) {
 const HALF_HOUR = 1800;
 /**
  * The trend column's period from the answer's two times (frame 48s): null when no line can
- * be drawn (no series_start, or counting began at or after the start of the newest half hour);
- * else the header's words and the first entry kept. Entry i covers [start + i·30 min, +30 min); an
- * entry whose half hour ended at or before counting began is a zero from before it, and is left out.
+ * be drawn (no series_start, or fewer than two half hours were counted whole); else the header's
+ * words and the first entry kept. Entry i covers [start + i·30 min, +30 min). A half hour counted for
+ * only part of its length is not drawn: the line starts at the first whole one, and the header names it.
  */
 function trendPeriod({ start, since }) {
   if (start === null) return null;
-  if (since !== null && since >= start + 11 * HALF_HOUR) return null;
-  const from = since === null ? start : Math.max(start, since);
-  const first = since === null ? 0 : Math.max(0, Math.floor((since - start) / HALF_HOUR));
-  const at = new Date(from * 1000);
-  const clock = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const first = since === null ? 0 : Math.max(0, Math.ceil((since - start) / HALF_HOUR));
+  if (first >= 11) return null;
+  const t = localTime(start + first * HALF_HOUR);
   // The date only when the start is not today, in the browser's own zone.
-  const day = at.toDateString() === new Date().toDateString() ? '' : `${at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} `;
-  return { header: `Since ${day}${clock}`, first };
+  return { header: `Since ${t.today ? '' : `${t.day} `}${t.clock}`, first };
 }
 
 /** One row's trend cell: the shared sparkline when two counts are left, else the no-trend words. */
 function trendCell(t, period) {
   const kept = period && Array.isArray(t.calls_series) ? t.calls_series.slice(period.first).map((v) => (isCount(v) ? v : null)) : [];
   const counts = kept.filter((v) => v !== null);
-  if (counts.length < 2) return { cell: h('td', { class: 'tools-trend' }, h('span', { class: 'sr-only' }, TREND_WORDS.none)), drawn: false };
-  const label = `${period.header}: between ${Math.min(...counts)} and ${Math.max(...counts)}; ${TREND_WORDS.partial}`;
-  return { cell: h('td', { class: 'tools-trend' }, spark(kept, { unit: { words: 'calls per 30 min' }, label })), drawn: true };
+  if (counts.length < 2) return { cell: h('td', { class: 'tools-trend' }, h('span', { class: 'sr-only' }, TREND_WORDS.none)), drawn: false, newest: false };
+  // The newest half hour is the one still being counted, so its words belong only to a line that draws it.
+  const newest = kept.at(-1) !== null;
+  const [from, to] = [counts[0], counts.at(-1)];
+  const direction = to > from ? 'rising' : to < from ? 'falling' : 'flat';
+  const label = `${period.header}: ${direction}, from ${from} to ${to}, between ${Math.min(...counts)} and ${Math.max(...counts)}${newest ? `; ${TREND_WORDS.partial}` : ''}`;
+  return { cell: h('td', { class: 'tools-trend' }, spark(kept, { unit: { words: 'calls per 30 min' }, label })), drawn: true, newest };
 }
 
 function mostCalled(body, read) {
@@ -251,7 +252,7 @@ function mostCalled(body, read) {
         trends[i].cell,
         h('td', {}, changeWord(t.calls_1h, t.calls_prev_1h))))))));
     // Said once under the table, in plain sight: the hidden text says it per line.
-    if (trends.some((x) => x.drawn)) section.append(h('p', { class: 't3 tools-trend-note' }, TREND_WORDS.note));
+    if (trends.some((x) => x.newest)) section.append(h('p', { class: 't3 tools-trend-note' }, TREND_WORDS.note));
   }
   section.append(h('i', { class: 'c1', 'aria-hidden': 'true' }), h('i', { class: 'c2', 'aria-hidden': 'true' }));
   body.append(h('div', { class: 'tools-bar' }, search, loadNote()), section);

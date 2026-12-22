@@ -483,16 +483,18 @@ test.describe('trend column', () => {
   const late = [0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 6, 2];
   const at = (sec) => ({ series_start: SERIES_TIMES.series_start, counts_since: sec });
   const CASES = [
-    // [case, times, now, values, header, points (null: no line), lowest and highest in the hidden text]
-    ['counting began before the series', SERIES_TIMES, NOW, V, 'Since 08:30', 12, [3, 9]],
-    ['counting began 70 minutes ago', at(NOW / 1000 - 70 * 60), NOW, late, 'Since 13:05', 3, [2, 6]],
+    // [case, times, now, values, header, points (null: no line), the text alternative's [lowest, highest, direction, first, last]]
+    ['counting began before the series', SERIES_TIMES, NOW, V, 'Since 08:30', 12, [3, 9, 'falling', 5, 3]],
+    // A half hour counted for only part of its length is not drawn: the line starts at the first whole one.
+    ['counting began 70 minutes ago', at(NOW / 1000 - 70 * 60), NOW, late, 'Since 13:30', 2, [2, 6, 'falling', 6, 2]],
     ['the series began yesterday evening', { series_start: Date.UTC(2026, 10, 27, 19, 30) / 1000, counts_since: Date.UTC(2026, 10, 27, 12, 0) / 1000 }, Date.UTC(2026, 10, 28, 1, 15), V, 'Since 27 Nov 21:30', 12, null],
     ['no counter store', { series_start: null, counts_since: null }, NOW, V, 'Trend', null, null],
     ['counting began exactly as the ninth entry ended', at(NEWEST - 2 * HALF), NOW, V, 'Since 13:00', 3, null],
-    ['counting began one second before the ninth entry ended', at(NEWEST - 2 * HALF - 1), NOW, V, 'Since 12:59', 4, null],
+    ['counting began one second before the ninth entry ended', at(NEWEST - 2 * HALF - 1), NOW, V, 'Since 13:00', 3, null],
+    ['counting began ten seconds into the eighth entry', at(NEWEST - 3 * HALF + 10), NOW, V, 'Since 13:00', 3, null],
     ['no counts_since', at(null), NOW, V, 'Since 08:30', 12, null],
     ['counting began exactly as the newest half hour', at(NEWEST), NOW, V, 'Trend', null, null],
-    ['counting began one second before the newest half hour', at(NEWEST - 1), NOW, V, 'Since 13:59', 2, null],
+    ['counting began one second before the newest half hour', at(NEWEST - 1), NOW, V, 'Trend', null, null],
     ['counting began ten minutes into the newest half hour', at(NEWEST + 600), NOW, V, 'Trend', null, null],
   ];
   for (const [name, times, now, values, header, count, range] of CASES) {
@@ -513,7 +515,7 @@ test.describe('trend column', () => {
       expect(await points(panelRow(page, 'ash'))).toHaveLength(count);
       await expect(cell.locator('svg')).toHaveAttribute('aria-hidden', 'true');
       await expect(cell.locator('.sr-only')).toContainText(header);
-      if (range) await expect(cell.locator('.sr-only')).toHaveText(`${header}: between ${range[0]} and ${range[1]}; ${words.partial}, calls per 30 min`);
+      if (range) await expect(cell.locator('.sr-only')).toHaveText(`${header}: ${range[2]}, from ${range[3]} to ${range[4]}, between ${range[0]} and ${range[1]}; ${words.partial}, calls per 30 min`);
       await expect(mostCalled(page).getByText(words.note)).toHaveCount(1);
     });
   }
@@ -526,6 +528,51 @@ test.describe('trend column', () => {
       await expect(mostCalled(page).locator('thead th').nth(3)).toHaveText(header);
     });
   });
+
+  // The direction is said, not only the range (A11Y.1): a rising and a falling series with the same lowest and
+  // highest counts read differently, and each says where it starts and ends.
+  test('M25 the text alternative says the direction and the first and last counts', async ({ page }) => {
+    const up = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+    const down = [...up].reverse();
+    const flat = Array(12).fill(4);
+    await trend(page, [series('up', up), series('down', down), series('flat', flat)]);
+    const text = (n) => trendCell(panelRow(page, n)).locator('.sr-only').textContent();
+    expect(await text('up')).toContain('rising, from 2 to 13, between 2 and 13');
+    expect(await text('down')).toContain('falling, from 13 to 2, between 2 and 13');
+    expect(await text('flat')).toContain('flat, from 4 to 4, between 4 and 4');
+    expect(await text('up')).not.toBe(await text('down'));
+  });
+
+  // The "latest half hour is not over yet" words are said only when the newest entry is drawn (TREND.2).
+  test('M26 a series with no count in the newest half hour does not claim a partial last point', async ({ page }) => {
+    const words = () => wordsOf(page);
+    const noNewest = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, null];
+    await trend(page, [series('ash', V), series('gone', noNewest)]);
+    const w = await words();
+    await expect(trendCell(panelRow(page, 'ash')).locator('.sr-only')).toContainText(w.partial);
+    await expect(trendCell(panelRow(page, 'gone')).locator('.sr-only')).not.toContainText(w.partial);
+    // The note under the table is about the newest half hour: one row that draws it is enough.
+    await expect(mostCalled(page).getByText(w.note)).toHaveCount(1);
+  });
+  test('M26 when no drawn row has a count in the newest half hour, the note is not shown', async ({ page }) => {
+    const noNewest = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, null];
+    await trend(page, [series('gone', noNewest), series('also', noNewest)]);
+    const w = await wordsOf(page);
+    await expect(trendCell(panelRow(page, 'gone')).locator('svg')).toHaveCount(1);
+    await expect(mostCalled(page).getByText(w.note)).toHaveCount(0);
+  });
+
+  // A count between gaps is drawn (TREND.1): a run of one point is a dot, not an invisible segment.
+  test('M27 a lone count between gaps is drawn as a mark', async ({ page }) => {
+    await trend(page, [series('lone', [1, null, 2, null, 3, 4, 5, 6, 7, 8, 9, 10]), series('allone', [1, null, 2, null, 3, null, 4, null, 5, null, 6, null])]);
+    const runs = (n) => trendCell(panelRow(page, n)).locator('svg polyline').evaluateAll((ls) => ls.map((l) => l.getAttribute('points').trim().split(/\s+/).length));
+    // The lone runs are two equal points (a zero-length line): with a round cap that is a dot.
+    expect(await runs('lone')).toEqual([2, 2, 8]);
+    expect(await runs('allone')).toEqual([2, 2, 2, 2, 2, 2]);
+    const cap = await trendCell(panelRow(page, 'lone')).locator('svg polyline').first().evaluate((l) => getComputedStyle(l).strokeLinecap);
+    expect(cap).toBe('round');
+  });
+
 
   // SPARK.3: a row with no trend says so and keeps the height of a row with a line. A series the trimming
   // cuts to one entry cannot share an answer with a line (the two times are the answer's): that is M23's
