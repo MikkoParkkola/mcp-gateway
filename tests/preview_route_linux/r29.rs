@@ -143,13 +143,13 @@ async fn see_escapee(marker: &str, gateway: &Gateway) -> u32 {
     }
 }
 
-/// Fail unless every `sleep <marker>` is gone within `bound`.
-async fn assert_gone(marker: &str, bound: Duration, what: &str) {
+/// Fail unless every `sleep <marker>` is gone within `GONE`.
+async fn assert_gone(marker: &str, what: &str) {
     let started = Instant::now();
     while !sleeping(marker).is_empty() {
         let left: Vec<(u32, Option<Stat>)> =
             sleeping(marker).iter().map(|p| (*p, stat(*p))).collect();
-        assert!(started.elapsed() < bound, "{what}: still running: {left:?}");
+        assert!(started.elapsed() < GONE, "{what}: still running: {left:?}");
         tokio::time::sleep(POLL).await;
     }
 }
@@ -270,7 +270,7 @@ async fn escapee_gone_after(row: u8, ending: Ending, expected: u16) {
         }
     };
     let ((status, answer), ()) = tokio::join!(preview, watch);
-    assert_gone(&mark, GONE, &format!("{ending:?}")).await;
+    assert_gone(&mark, &format!("{ending:?}")).await;
     assert_eq!(status, expected, "{answer}\n{}", rig.gateway.logs());
     rig.gateway.stop().await;
 }
@@ -312,6 +312,8 @@ async fn r29c_a_double_forked_escapee_is_gone_after_a_client_disconnect() {
     // second preview serves every try.
     let confirm = described(&rig.gateway, &request("r29-control", &second)).await;
     let began = Instant::now();
+    // The same hang guard as a deadline, the form a poll's guard takes.
+    let released_by = Instant::now() + RELEASED;
     let dropped = post(rig.gateway.port, first);
     see_escapee(&mark, &rig.gateway).await;
 
@@ -342,7 +344,7 @@ async fn r29c_a_double_forked_escapee_is_gone_after_a_client_disconnect() {
         let attempt = post(rig.gateway.port, confirm.clone());
         while !attempt.is_finished() {
             assert!(
-                began.elapsed() < RELEASED,
+                Instant::now() < released_by,
                 "Busy was never released\n{}",
                 rig.gateway.logs()
             );
@@ -366,7 +368,7 @@ async fn r29c_a_double_forked_escapee_is_gone_after_a_client_disconnect() {
         .expect("the second preview answered")
         .expect("the second preview's task");
     assert_eq!(status, 200, "{answer}\n{}", rig.gateway.logs());
-    assert_gone(&mark, GONE, "after the disconnect").await;
+    assert_gone(&mark, "after the disconnect").await;
     rig.gateway.stop().await;
 }
 
