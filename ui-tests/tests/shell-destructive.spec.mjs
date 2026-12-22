@@ -281,6 +281,9 @@ test.describe('unconfirmed', () => {
       // Only a lowercase bare identifier is a code. An upper-case or mixed one (E_DENIED) is not
       // recognised, so it stays the sentence, as the changelog entry says.
       expect(await read(status, { error: 'E_DENIED' }), `an upper-case flat code at ${status}`).toEqual({ code: null, serverMessage: 'E_DENIED' });
+      // The first character must be a lowercase letter: a leading digit or underscore is text too.
+      expect(await read(status, { error: '2fa_required' }), `a digit-leading flat code at ${status}`).toEqual({ code: null, serverMessage: '2fa_required' });
+      expect(await read(status, { error: '_denied' }), `an underscore-leading flat code at ${status}`).toEqual({ code: null, serverMessage: '_denied' });
       // A code beside a message: both kept (server-page reads the code, the screens the sentence).
       expect(await read(status, { error: 'no_such_thing', message: 'Nothing is there.' }), `a code and a message at ${status}`).toEqual({ code: 'no_such_thing', serverMessage: 'Nothing is there.' });
     }
