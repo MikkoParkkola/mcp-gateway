@@ -661,6 +661,10 @@ mod cwe532_debug_redaction;
 #[cfg(test)]
 mod caller_addressed_state_tests;
 
+#[cfg(tp2)]
+#[cfg(test)]
+mod service_loads_address_tests;
+
 /// `value` with every object's keys in sorted order, whatever map type
 /// `serde_json` was built with.
 fn sorted_keys(value: serde_json::Value) -> serde_json::Value {
