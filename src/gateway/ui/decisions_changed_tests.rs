@@ -277,6 +277,25 @@ async fn a_replace_of_bytes_the_loader_refuses_commits_and_is_never_served() {
     assert!(!bench.backend.has_capability("approved"));
 }
 
+/// A file the lock does not list that parses but that the loader refuses (a
+/// hyphen in the name) is listed as not loadable too; its accept names the
+/// problem and writes nothing.
+#[tokio::test]
+async fn accepting_an_unlisted_file_the_loader_refuses_says_why() {
+    let refused = cap("bad-name", "unlisted and refused");
+    let bench = Bench::start(&[("y.yaml", refused)], &[]).await;
+    let item = first_of(&bench.listed(NOT_LOADABLE).await, NOT_LOADABLE);
+    let kept = lock_text(&bench);
+    let (status, reply) = accepted(&bench, &item).await;
+    assert_eq!(
+        (status, reply["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("not_loadable")),
+        "{reply}"
+    );
+    assert_eq!(lock_text(&bench), kept);
+    assert!(approval_events(&bench).is_empty());
+}
+
 /// A confirmation taken before the lock moved fails after the item was
 /// published again: the scope digest names the lock it was judged against.
 #[tokio::test]
