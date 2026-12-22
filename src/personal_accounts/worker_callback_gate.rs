@@ -26,6 +26,7 @@ impl CallbackSerial {
 
     /// How long a revoke holds exchanges back: the fixed window.
     #[cfg(not(test))]
+    #[allow(clippy::unused_self)] // only a test may shorten it
     pub(super) fn window(&self) -> Duration {
         HOLD_WINDOW
     }
@@ -33,13 +34,20 @@ impl CallbackSerial {
     /// Tests may shorten the window so an ordering row need not wait 50 s.
     #[cfg(test)]
     pub(super) fn window(&self) -> Duration {
-        let set = *self.window.lock().unwrap_or_else(|e| e.into_inner());
+        let set = *self
+            .window
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         set.unwrap_or(HOLD_WINDOW)
     }
 
     #[cfg(test)]
     pub(in super::super) fn set_window(&self, window: Duration) {
-        *self.window.lock().unwrap_or_else(|e| e.into_inner()) = Some(window);
+        let mut held = self
+            .window
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *held = Some(window);
     }
 
     /// The hold, if one was ever set; it may be over already.
