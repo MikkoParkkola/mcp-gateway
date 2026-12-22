@@ -356,3 +356,43 @@ fn a_file_edited_after_the_writers_read_is_not_approved() {
     );
     assert_eq!(fixture.lock_text(), before, "nothing was written");
 }
+
+/// The same for a replace: the key holds the entry shown and the bytes
+/// confirmed are a reviewed edit; a further edit before the rename is refused
+/// and the lock is untouched.
+#[test]
+fn a_replace_edited_after_the_writers_read_is_not_written() {
+    let fixture = Fixture::new();
+    let before = fixture.lock_text();
+    let path = Path::new(&fixture.roots[0]).join("a.yaml");
+    let reviewed = format!("{}# reviewed\n", capability("approved"));
+    std::fs::write(&path, &reviewed).expect("the reviewed edit");
+    let shown_entry = crate::hashing::sha256_hex(capability("approved").as_bytes());
+    let confirmed = crate::hashing::sha256_hex(reviewed.as_bytes());
+    let target = Target {
+        root: &fixture.roots[0],
+        relative: "a.yaml",
+        file_digest: &confirmed,
+        lock_digest: &fixture.lock_digest,
+        prior_digest: Some(&shown_entry),
+    };
+    let result = approve_with(
+        &fixture.config(),
+        &fixture.roots,
+        &target,
+        &mut |_, stage| {
+            if matches!(stage, Stage::Intent) {
+                std::fs::write(&path, format!("{reviewed}# and again\n")).expect("a late edit");
+            }
+            true
+        },
+        SIDECAR_WAIT,
+        identity_known,
+    );
+    assert!(
+        matches!(result, Err(Refusal::Changed)),
+        "{:?}",
+        result.as_ref().err()
+    );
+    assert_eq!(fixture.lock_text(), before, "nothing was written");
+}
