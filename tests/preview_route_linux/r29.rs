@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 
 use super::marker_scan::{Stat, argv, pids, sleeping, sleeping_each, stat};
 use super::{
-    BEARER, FIXTURE, Gateway, PREVIEW, SudoDir, elf_fixture, gateway_bin, sandbox_runs, sudo,
-    sudo_dir, write_config,
+    BEARER, FIXTURE, Gateway, PREVIEW, SudoDir, elf_fixture, gateway_bin, sandbox_runs, sudo_dir,
+    write_config,
 };
 
 /// How long a row waits for the escapee's whole shape to show.
@@ -37,14 +37,21 @@ fn marker(row: u8) -> String {
     format!("120.{}{row}", std::process::id())
 }
 
+/// A shell loop that waits until `go` exists, giving up after about a
+/// minute: a fixture left behind by a red run ends on its own, so no row
+/// has to find and kill processes on the host.
+fn wait_for(go: &str) -> String {
+    format!("i=0; until [ -e '{go}' ] || [ $i -ge 600 ]; do sleep 0.1; i=$((i+1)); done\n")
+}
+
 /// The fixture at `dir/name`: it leaves the escapee behind, waits until `go`
 /// exists, then serves like [`FIXTURE`]; when stdin ends it sleeps on.
 fn escaping(dir: &Path, name: &str, marker: &str, go: &Path) -> PathBuf {
     let go = go.to_str().expect("UTF-8 go path");
     let prelude = format!(
         "setsid sh -c 'exec 0</dev/null 1>/dev/null 2>&1; sleep {marker} & exit' \
-         0</dev/null 1>/dev/null 2>&1 &\n\
-         until [ -e '{go}' ]; do sleep 0.1; done\n"
+         0</dev/null 1>/dev/null 2>&1 &\n{}",
+        wait_for(go)
     );
     program(dir, name, &prelude)
 }
@@ -53,7 +60,7 @@ fn escaping(dir: &Path, name: &str, marker: &str, go: &Path) -> PathBuf {
 /// child that shows it has started, then a wait on its own `go`.
 fn control(dir: &Path, marker: &str, go: &Path) -> PathBuf {
     let go = go.to_str().expect("UTF-8 go path");
-    let prelude = format!("sleep {marker} &\nuntil [ -e '{go}' ]; do sleep 0.1; done\n");
+    let prelude = format!("sleep {marker} &\n{}", wait_for(go));
     program(dir, "control", &prelude)
 }
 
@@ -129,15 +136,11 @@ async fn assert_gone(marker: &str, bound: Duration, what: &str) {
     }
 }
 
-/// At the row's end, ends whatever a red run left: it writes every `go`, so
-/// no fixture waits on one forever, then kills, through sudo, every process
-/// whose command line names one of the row's markers (the sleepers and the
-/// fixture shells; with the fixture gone its helper, the namespace's init,
-/// ends too). Each command line is read again just before its kill, so a
-/// pid reused in between is left alone; the window that remains is the
-/// signal's own.
+/// At the row's end, writes every `go` the row named, so a fixture a red run
+/// left behind stops waiting at once instead of after its minute. Nothing is
+/// killed: every wait and sleep in the fixtures is bounded, so what a red
+/// run leaves ends on its own within about three minutes.
 struct Leftovers {
-    markers: Vec<String>,
     gos: Vec<PathBuf>,
 }
 
@@ -145,15 +148,6 @@ impl Drop for Leftovers {
     fn drop(&mut self) {
         for go in &self.gos {
             let _ = std::fs::write(go, b"");
-        }
-        let names_a_marker = |pid: u32| {
-            let line = argv(pid).join(" ");
-            self.markers.iter().any(|m| line.contains(m.as_str()))
-        };
-        for pid in pids().into_iter().filter(|p| names_a_marker(*p)) {
-            if names_a_marker(pid) {
-                let _ = sudo(&["kill", "-KILL", &pid.to_string()]);
-            }
         }
     }
 }
@@ -237,7 +231,6 @@ async fn escapee_gone_after(row: u8, ending: Ending, expected: u16) {
     let mark = marker(row);
     let go = rig.bind.path().join(format!("go-{row}"));
     let _leftovers = Leftovers {
-        markers: vec![mark.clone()],
         gos: vec![go.clone()],
     };
     let fixture = escaping(
@@ -287,7 +280,6 @@ async fn r29c_a_double_forked_escapee_is_gone_after_a_client_disconnect() {
     let bin = rig.bind.path().join("bin");
     let (never, go) = (rig.bind.path().join("go-3"), rig.bind.path().join("go-4"));
     let _leftovers = Leftovers {
-        markers: vec![mark.clone(), started_mark.clone()],
         gos: vec![never.clone(), go.clone()],
     };
     let fixture = escaping(&bin, "r29-3", &mark, &never);
