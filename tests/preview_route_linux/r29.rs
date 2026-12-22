@@ -34,7 +34,21 @@ const POLL: Duration = Duration::from_millis(100);
 /// One row's sleep length, unique to this test process and row and short
 /// enough that a survivor of a red run ends by itself in about two minutes.
 fn marker(row: u8) -> String {
-    format!("120.{}{row}", std::process::id())
+    marker_of(std::process::id(), row)
+}
+
+/// Fixed width (a Linux pid has at most 7 digits, a row at most 3), so every
+/// marker has one length and none can sit inside another: `fixture_pid`'s
+/// search of a script's text finds only its own fixture.
+fn marker_of(pid: u32, row: u8) -> String {
+    format!("120.{pid:07}{row:03}")
+}
+
+#[test]
+fn no_marker_is_inside_another() {
+    let (short, long) = (marker_of(1234, 1), marker_of(12341, 1));
+    assert_eq!(short.len(), long.len());
+    assert!(!long.contains(&short) && !short.contains(&long));
 }
 
 /// A shell loop that waits until `go` exists, giving up after about a
