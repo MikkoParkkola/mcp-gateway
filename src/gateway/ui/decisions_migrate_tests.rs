@@ -497,7 +497,8 @@ async fn a_misplaced_lock_offers_relocation_only() {
 /// A repair is used once too: after it committed and the corrupt bytes were
 /// put back by hand, the repair item reopens under its id, and a delayed copy
 /// of the first accept is refused as changed; the restored bytes stay. Fails
-/// if the lock epoch is not bumped before the write in `migrate::accept`.
+/// if the repair's recorder carries no decision set (`decisions: None` in
+/// `migrate::accept`), so its intent never bumps the lock epoch.
 #[tokio::test]
 async fn a_replayed_repair_after_a_hand_restore_writes_nothing() {
     let bench = Bench::start_with_lock(&files(), LockFile::Bytes(BROKEN.as_bytes().to_vec())).await;

@@ -101,12 +101,8 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
         operation: operation.clone(),
         backend: backend_name,
         reason,
+        decisions: job.state.meta_mcp.decisions().cloned(),
     };
-    // Before the write and with no await since the scope check: a copy of
-    // this request queued on the resolve mutex sees a stale digest, even if
-    // this one is dropped while the write runs.
-    job.decisions
-        .update(crate::decisions::DecisionSet::bump_lock_epoch);
     let done = tokio::task::spawn_blocking(move || {
         let target = Target {
             root: &found.root,
@@ -157,11 +153,20 @@ pub(super) struct Recorder {
     pub(super) operation: String,
     pub(super) backend: String,
     pub(super) reason: String,
+    /// The set whose lock epoch the intent bumps.
+    pub(super) decisions: Option<Arc<Shared>>,
 }
 
 impl Recorder {
-    /// Append the event for `stage`; whether it was recorded.
+    /// Append the event for `stage`; whether it was recorded. The intent is
+    /// the writer's last step before the write, once every check before it
+    /// passed, so it first makes every capability scope digest issued so far
+    /// stale: inside the blocking job, a dropped request cannot skip it, and
+    /// a write that fails or panics after this point is covered too.
     pub(super) fn record(&self, plan: &Plan, stage: &Stage) -> bool {
+        if let (Some(decisions), Stage::Intent) = (&self.decisions, stage) {
+            decisions.update(crate::decisions::DecisionSet::bump_lock_epoch);
+        }
         let entry = LockEntryRecord {
             sha256: plan.entry.sha256.clone(),
             name: plan.entry.name.clone(),
@@ -354,7 +359,7 @@ pub(super) fn refusal(why: &Refusal) -> Response {
         Refusal::Busy => (
             StatusCode::CONFLICT,
             "busy",
-            "the lock is being changed; reload the item and retry",
+            "the lock is being changed; retry",
         ),
         Refusal::NotWritable(line) => return not_writable(line.as_deref()),
         Refusal::TooLarge => (

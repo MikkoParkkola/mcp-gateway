@@ -88,6 +88,7 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
         operation: operation.clone(),
         backend: job.backend.to_owned(),
         reason: job.request.reason.trim().to_owned(),
+        decisions: job.state.meta_mcp.decisions().cloned(),
     };
     let (key, shown) = (job.decisions.digest_key(), shown.clone());
     let chosen: Vec<(String, String, String)> = files
@@ -95,9 +96,6 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
         .map(|file| (file.root.clone(), file.path.clone(), file.digest.clone()))
         .collect();
     let named = operation.clone();
-    // Before the write, as an add's accept does it (`accept::accept`).
-    job.decisions
-        .update(crate::decisions::DecisionSet::bump_lock_epoch);
     let done = tokio::task::spawn_blocking(move || {
         let picks: Vec<Chosen<'_>> = chosen
             .iter()
