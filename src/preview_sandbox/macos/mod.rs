@@ -9,3 +9,5 @@
 )]
 
 pub(super) mod profile;
+
+pub(super) mod watchdog;

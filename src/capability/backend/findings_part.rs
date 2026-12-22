@@ -88,14 +88,25 @@ impl CapabilityBackend {
     }
 
     /// Keep `findings` as the result of loading `root`; with no root, as the
-    /// result of loading every root.
+    /// result of loading every root. Each mismatch among them is also recorded
+    /// as a rug-pull record, so the To-do list shows an edit nothing scanned.
+    /// The guard on the findings is released first: the marks take the file
+    /// map and the record map after it, never inside it.
     pub(crate) fn store_findings(&self, root: Option<&str>, findings: Vec<Finding>) {
-        let mut kept = self.findings.lock();
-        match root {
-            Some(root) => kept.retain(|finding| finding.root != root),
-            None => kept.clear(),
+        let mismatches: Vec<Finding> = findings
+            .iter()
+            .filter(|finding| finding.verdict == Verdict::Mismatch)
+            .cloned()
+            .collect();
+        {
+            let mut kept = self.findings.lock();
+            match root {
+                Some(root) => kept.retain(|finding| finding.root != root),
+                None => kept.clear(),
+            }
+            kept.extend(findings);
         }
-        kept.extend(findings);
+        self.mark_load_mismatches(&mismatches);
     }
 
     /// One line for the load: INFO when every file is approved and admitted,
