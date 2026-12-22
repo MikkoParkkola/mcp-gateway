@@ -218,6 +218,8 @@ fn camel_case_and_snake_case_names_are_listed() {
         "sample": {"type": "string", "examples": ["http://example.com/y"]},
         "page-href": {"type": "string"},
         "media_links": {"type": "array", "items": {"type": "string"}},
+        "mirror_uris": {"type": "array", "items": {"type": "string"}},
+        "help_link": {"type": "string"},
         "curl_flags": {"type": "string"},
         "hurl": {"type": "string"},
         "linkedin_id": {"type": "string"},
@@ -230,6 +232,8 @@ fn camel_case_and_snake_case_names_are_listed() {
         "iconUrl",
         "image_url",
         "media_links",
+        "mirror_uris",
+        "help_link",
         "page-href",
         "page_URL",
         "reference",
@@ -342,6 +346,17 @@ fn the_inventory_comes_from_the_markers() {
         loaded_addresses(&typo),
         vec![("target".to_owned(), ServiceLoads::LoadAndRun)]
     );
+    // The description follows the markers too, not the name heuristic.
+    assert!(description(&def).contains(&loads_line("target")));
+    assert!(description(&typo).contains(&runs_line("target")));
+    let run = capability(
+        "run",
+        &json!({"target": marked(json!("load_and_run"))}),
+        "/n",
+    );
+    assert!(description(&run).contains(&runs_line("target")));
+    // The key clients read is pinned by its literal name.
+    assert_eq!(MARKER_KEY, "service_loads_address");
 }
 
 fn loads_line(property: &str) -> String {
@@ -448,6 +463,12 @@ fn the_sentence_survives_search_detail() {
     assert!(when_to_use(&text).contains(&loads_line("url")), "L1");
     assert!(!one_line_purpose(&text).contains("This request"), "L0");
     assert!(text.contains(&loads_line("url")), "L2 and the listing");
+    // A short opening sentence, then a first paragraph past the L1 cap.
+    let mut long = capability("long", &json!({"url": marked(json!("load"))}), "/l");
+    long.description = format!("Short lead. {}\n\nNext.", "filler words ".repeat(30));
+    let text = description(&long);
+    assert!(text.find("\n\n").expect("two paragraphs") > 280, "{text}");
+    assert!(when_to_use(&text).contains(&loads_line("url")), "{text}");
     // Every shipped marked definition, wayback_save (whose first paragraph
     // is longer than the L1 cap) among them.
     let Some(defs) = shipped() else { return };
