@@ -44,8 +44,8 @@ fn description(def: &CapabilityDefinition) -> String {
 }
 
 /// Every capability definition under `root`; the directories, entries and
-/// files that cannot be listed, read or parsed, named, when any cannot. A
-/// YAML file that is not a capability (no `providers:`) is not one of them.
+/// files that cannot be listed, read or parsed, named, when any cannot. Every
+/// `.yaml` file under the shipped root is a capability, so none is skipped.
 fn walk(root: &Path) -> Result<Vec<CapabilityDefinition>, Vec<String>> {
     let mut found = Vec::new();
     let mut bad = Vec::new();
@@ -73,10 +73,7 @@ fn walk(root: &Path) -> Result<Vec<CapabilityDefinition>, Vec<String>> {
                     Err(error) => bad.push(format!("{}: {error}", path.display())),
                     Ok(text) => match crate::yaml::from_str::<CapabilityDefinition>(&text) {
                         Ok(def) => found.push(def),
-                        Err(error) if text.lines().any(|l| l.starts_with("providers:")) => {
-                            bad.push(format!("{}: {error}", path.display()));
-                        }
-                        Err(_) => {}
+                        Err(error) => bad.push(format!("{}: {error}", path.display())),
                     },
                 }
             }
@@ -130,6 +127,27 @@ fn every_address_property_answers() {
         unanswered.is_empty(),
         "each needs `{MARKER_KEY}`: {unanswered:?}"
     );
+    // The inventory for whoever owns an egress policy, from the markers:
+    // `cargo test every_address_property_answers -- --nocapture` prints it.
+    let mut inventory = Vec::new();
+    for def in &defs {
+        for (property, loads) in loaded_addresses(def) {
+            inventory.push(format!("{}.{property} {loads:?}", def.name));
+        }
+    }
+    inventory.sort();
+    eprintln!(
+        "addresses a request asks a service to load:\n{}",
+        inventory.join("\n")
+    );
+}
+
+/// Fails if a missing walk root reads as an empty corpus.
+#[test]
+fn a_missing_root_fails_the_walk() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let bad = walk(&dir.path().join("absent")).expect_err("a missing root fails the walk");
+    assert!(bad.iter().any(|line| line.contains("absent")), "{bad:?}");
 }
 
 /// Fails if an unset marker is treated as `not_asked`.
@@ -301,6 +319,12 @@ fn the_inventory_comes_from_the_markers() {
         loaded_addresses(&def),
         vec![("target".to_owned(), ServiceLoads::Load)]
     );
+    // An invalid marker is listed as the stronger answer, never dropped.
+    let typo = capability("typo", &json!({"target": marked(json!("fetch"))}), "/n");
+    assert_eq!(
+        loaded_addresses(&typo),
+        vec![("target".to_owned(), ServiceLoads::LoadAndRun)]
+    );
 }
 
 fn loads_line(property: &str) -> String {
@@ -311,7 +335,7 @@ fn loads_line(property: &str) -> String {
 
 fn runs_line(property: &str) -> String {
     format!(
-        "This request asks the service to load and run the page at the address in `{property}` from its own network."
+        "This request asks the service to load the address in `{property}` from its own network, and the service may run what it loads."
     )
 }
 
@@ -319,16 +343,17 @@ fn runs_line(property: &str) -> String {
 /// `load_and_run`.
 fn sentence_for(def: &CapabilityDefinition, property: &str, loads: ServiceLoads) -> String {
     let array = def.schema.input["properties"][property]["type"] == json!("array");
-    match (loads, array) {
-        (ServiceLoads::LoadAndRun, false) => runs_line(property),
-        (ServiceLoads::LoadAndRun, true) => format!(
-            "This request asks the service to load and run the page at each address in `{property}` from its own network."
-        ),
-        (_, false) => loads_line(property),
-        (_, true) => format!(
-            "This request asks the service to load each address in `{property}` from its own network."
-        ),
-    }
+    let what = if array {
+        format!("each address in `{property}`")
+    } else {
+        format!("the address in `{property}`")
+    };
+    let run = if loads == ServiceLoads::LoadAndRun {
+        ", and the service may run what it loads"
+    } else {
+        ""
+    };
+    format!("This request asks the service to load {what} from its own network{run}.")
 }
 
 /// Fails if the sentence goes after the first line instead of the first
@@ -349,7 +374,9 @@ fn the_description_says_it() {
         .iter()
         .find(|d| d.name == "tavily_extract")
         .expect("ships");
-    assert!(description(tavily).contains("the page at each address in `urls`"));
+    assert!(description(tavily).contains(
+        "load each address in `urls` from its own network, and the service may run what it loads."
+    ));
     // Every shipped marked property, not only the named ones.
     for def in &defs {
         for (property, loads) in loaded_addresses(def) {
