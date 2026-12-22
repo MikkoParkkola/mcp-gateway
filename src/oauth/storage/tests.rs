@@ -391,6 +391,7 @@ async fn a_polled_save_gives_up_on_a_held_repair_lock_at_its_bound() {
     // gone the lease would spin on a timer already due and starve an outer
     // timeout, so a regression must fail by running out of steps, never hang.
     let started = tokio::time::Instant::now();
+    // limit-under-test (paused-clock): virtual time, the 200 ms bound is exact and reads no wall clock
     let save = store.save_client_id_polled(backend, resource, "ours", Duration::from_millis(200));
     tokio::pin!(save);
     let mut saved = None;
@@ -405,12 +406,14 @@ async fn a_polled_save_gives_up_on_a_held_repair_lock_at_its_bound() {
             }
             // Our own 50 ms sleep fires together with the lease's, and the
             // timer driver has handled both before this task runs again.
+            // limit-under-test (paused-clock): virtual time, this sleep advances the paused clock
             std::task::Poll::Pending => tokio::time::sleep(Duration::from_millis(50)).await,
         }
     }
     let saved = saved.expect("the polled save must give up by its 200 ms bound");
     assert_eq!(
         started.elapsed(),
+        // limit-under-test (paused-clock): virtual time, the elapsed value is exactly the bound
         Duration::from_millis(200),
         "the save must give up exactly at its bound"
     );
