@@ -155,8 +155,27 @@ fn a_missing_root_fails_the_walk() {
 fn a_new_address_property_must_answer() {
     let def = capability("fetcher", &json!({"url": {"type": "string"}}), "/x");
     assert_eq!(unanswered_address_properties(&def), vec!["url".to_owned()]);
+    // Each detection signal on its own, with a neutral name: format, a
+    // described address, an example address.
+    let signals = capability(
+        "signals",
+        &json!({
+            "callback": {"type": "string", "format": "uri"},
+            "reference": {"type": "string", "description": "see https://example.com/x"},
+            "sample": {"type": "string", "examples": ["http://example.com/y"]},
+            "title": {"type": "string"}
+        }),
+        "/x",
+    );
+    assert_eq!(
+        unanswered_address_properties(&signals),
+        vec![
+            "callback".to_owned(),
+            "reference".to_owned(),
+            "sample".to_owned()
+        ]
+    );
 }
-
 /// Fails if the parser reads leniently.
 #[test]
 fn an_invalid_marker_fails() {
@@ -165,6 +184,7 @@ fn an_invalid_marker_fails() {
         json!("fetch"),
         json!(true),
         json!(""),
+        json!(null),
         json!(" load"),
         json!("Load_And_Run"),
         json!("NOT_ASKED"),
@@ -253,7 +273,7 @@ fn camel_case_and_snake_case_names_are_listed() {
 #[test]
 fn the_name_is_not_the_evidence() {
     let unmarked = capability(
-        "wayback_save_like",
+        "wayback_save",
         &json!({"url": {"type": "string"}}),
         "/save/{url}",
     );
@@ -277,6 +297,9 @@ fn array_properties_are_listed_and_worded() {
         vec!["urls".to_owned()]
     );
     assert!(description(&def).contains("each address in `urls`"));
+    assert!(description(&def).contains(
+        "This request asks the service to load each address in `urls` from its own network.\n"
+    ));
 }
 
 /// Fails if one of these markers is removed.
