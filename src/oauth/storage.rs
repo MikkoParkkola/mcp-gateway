@@ -780,7 +780,7 @@ impl Drop for TempFile {
 }
 
 /// How often a repair lock held by another process is tried again.
-const REPAIR_LOCK_POLL: Duration = Duration::from_millis(50);
+const REPAIR_LOCK_POLL: Duration = Duration::from_millis(40);
 
 /// The most a login waits for another process's `client_id` repair. A repair
 /// is a re-read, a remove and a link: milliseconds. A holder past this is
