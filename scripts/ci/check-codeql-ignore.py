@@ -43,12 +43,14 @@ CFG_NAME = "CODEQL_EXTRACTOR_RUST_OPTION_CARGO_CFG_OVERRIDES"
 def cfg_override_problems(text):
     """CFG_NAME must be a key of `jobs.analyze.env` with the string value `-test`; any other key equal to it, at any
     depth, and any string value naming it (the CodeQL `config:` block, a `run:` script) is refused. The workflow is
-    read by a YAML parser, so quoting and escapes resolve as GitHub reads them; a line match would take `'-test"'`
-    for `-test` and miss a key spelled with escapes. GitHub refuses a workflow with a duplicate key, so the parser's
-    last-wins on duplicates never decides a run. An `env:` that is not a plain mapping (an expression such as
-    `${{ fromJSON(...) }}` that builds the whole mapping at run time) is refused anywhere, since its keys cannot be
-    read here. A YAML merge key (`<<`) is refused anywhere: the parser resolves it before the walk, and GitHub's
-    reader need not. Threat model: this stops accidental drift of the setting. A deliberate bypass means editing codeql.yml
+    read by a YAML parser, so quoting resolves as GitHub reads it. A key spelled with an escape, or a value written as
+    an alias, is refused from the token stream: the parser resolves both to the setting, a reader of the file does not.
+    GitHub refuses a workflow with a duplicate key, so the parser's last-wins on duplicates never decides a run. An
+    `env:` that is not a plain mapping (an expression such as `${{ fromJSON(...) }}` that builds the whole mapping at
+    run time) is refused where GitHub reads an env block as variables, the workflow, a job and a step, since its keys
+    cannot be read here; a key named env anywhere else is only a name. A YAML merge key (`<<`) is refused anywhere:
+    the parser resolves it before the walk, and GitHub's reader need not. Threat model: this stops accidental drift of
+    the setting. A deliberate bypass means editing codeql.yml
     or this script, and pull-request review covers both. A step that writes the variable to $GITHUB_ENV at run time
     is out of reach; the analyze job runs only checkout and the CodeQL actions."""
     import yaml  # hash-pinned in scripts/ci/pyyaml-requirements.txt; local, so the dep-info part stays stdlib
