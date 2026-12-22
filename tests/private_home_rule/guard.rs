@@ -118,6 +118,18 @@ const WRAPPED: &[(&str, &str)] = &[
         "r14_a_command_preview_hides_the_loaded_config_folder",
     ),
     (
+        "preview_route_linux",
+        "r29a_a_double_forked_escapee_is_gone_after_a_200",
+    ),
+    (
+        "preview_route_linux",
+        "r29b_a_double_forked_escapee_is_gone_after_a_504",
+    ),
+    (
+        "preview_route_linux",
+        "r29c_a_double_forked_escapee_is_gone_after_a_client_disconnect",
+    ),
+    (
         "preview_sandbox_inherited_fd",
         "an_inherited_descriptor_makes_the_preview_refuse",
     ),
