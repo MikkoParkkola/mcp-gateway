@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! A root that fails to open on a reload is read again for about 5 s before
-//! the catalogue is published without it. Until then the last complete
-//! catalogue stays served; a root stopped at a reader bound is not read again;
+//! the catalogue is published without it. Until then the catalogue already
+//! published stays served; a root stopped at a reader bound is not read again;
 //! a reload runs one retry span per run of incomplete installs, so any other
 //! change in it waits at most that span.
 //!
@@ -153,7 +153,7 @@ fn reload(fix: &Fixture, mut at: impl FnMut(usize)) -> Reload {
     let backend = Arc::clone(&fix.backend);
     let before = fix.backend.catalogue_generation();
     let run = std::thread::spawn(move || {
-        op_gate::arm(gates);
+        op_gate::arm_quiet(gates);
         paused().block_on(async move {
             let start = tokio::time::Instant::now();
             let refused = backend.reload().await.is_err();
@@ -248,6 +248,11 @@ fn a_root_that_fails_once_then_reads_publishes_one_complete_catalogue() {
         [ms(0), ms(0), ms(250)],
         "a, b, then b again 250 ms after it failed"
     );
+    assert_eq!(
+        run.took,
+        ms(250),
+        "published right after the read that healed"
+    );
     assert_eq!(run.writes, 1, "one publish");
     assert_eq!(
         fix.listed(),
@@ -340,7 +345,13 @@ fn an_approval_removal_is_in_force_after_at_most_the_span() {
     assert!(!first.refused, "the reload installs");
     assert_eq!(first.reads, whole_span_reads(), "one span");
     assert_eq!(first.took, SPAN, "the removal waited the span and no more");
+    assert_eq!(first.writes, 1, "one publish");
     assert!(!a1_approved(&fix), "the removed approval is gone");
+    assert_eq!(
+        fix.listed(),
+        ["a1"],
+        "a1 is still served, now unapproved; b is published without"
+    );
 
     fix.write_lock(&lock_withdrawing_a1());
     let second = reload(&fix, |_| {});
@@ -359,14 +370,17 @@ fn an_approval_removal_is_in_force_after_at_most_the_span() {
 }
 
 /// A reload whose lock changes during the span is discarded, and the span it
-/// started is still used: the reload that follows runs none, even with a
-/// different root failing in it.
+/// started is still used, even though its last build was complete: the reload
+/// that follows runs none, with a different root failing in it.
 #[test]
 fn a_reload_discarded_during_the_span_still_uses_it() {
     let fix = fixture();
     fix.hide_b();
     let first = reload(&fix, |read| {
+        // b's first re-read: b heals, so the build is complete, and the lock
+        // changes, so its install is discarded.
         if read == 2 {
+            fix.restore_b();
             fix.write_lock(&lock_withdrawing_a1());
         }
     });
@@ -377,7 +391,6 @@ fn a_reload_discarded_during_the_span_still_uses_it() {
     assert_eq!(first.writes, 0, "a discarded reload installs nothing");
     assert_eq!(fix.listed(), ["a1", "b1"], "the old catalogue stays served");
 
-    fix.restore_b();
     std::fs::rename(fix.root("a"), fix.root("a-away")).unwrap();
     let second = reload(&fix, |_| {});
     assert!(!second.refused, "the reload installs");
@@ -414,11 +427,32 @@ fn a_root_stopped_at_a_reader_bound_is_not_read_again() {
     let fix = fixture();
     bound_root_a(&fix);
     fix.hide_b();
-    let mixed = reload(&fix, |_| {});
+    let mixed = reload(&fix, |read| {
+        // b's first re-read: b heals, with a new file in it.
+        if read == 2 {
+            std::fs::write(fix.root("b-away").join("b2.yaml"), tiny("b2")).unwrap();
+            fix.restore_b();
+        }
+    });
     assert_eq!(
         mixed.reads,
-        whole_span_reads(),
-        "b is read again after each sleep and a never"
+        // limit-under-test (paused-clock): the clock moves only at the retry sleeps
+        [ms(0), ms(0), ms(250)],
+        "b is read again once and a never"
+    );
+    assert!(
+        fix.listed().contains(&"b2".to_owned()),
+        "b's re-read is served"
+    );
+    assert!(
+        !fix.backend.initial_scan_loaded_every_directory(),
+        "the bound still leaves the install incomplete"
+    );
+    fix.hide_b();
+    assert_eq!(
+        reload(&fix, |_| {}).took,
+        Duration::ZERO,
+        "b healed in the span but the install was partial: the span stays used"
     );
 }
 
