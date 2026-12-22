@@ -7,7 +7,7 @@
 // The fixture's Gateway › Actions row calls ctx.confirm against
 // /ui/api/destroy-probe; a test shapes the call through window.__confirm.
 import { test, expect, blockingViolations } from './base.mjs';
-import { withFixturePages, shellReady, trackTimers, pendingFrom } from './shell.mjs';
+import { withFixturePages, shellReady, trackTimers, pendingFrom, shellModuleUrl } from './shell.mjs';
 
 const PROBE = '**/ui/api/destroy-probe';
 const dialog = (page) => page.locator('dialog.confirm');
@@ -238,6 +238,49 @@ test.describe('unconfirmed', () => {
     await page.clock.runFor(1_000);
     await expect(page.locator('#content .done-notice')).toHaveCount(0);
     await expect(page).toHaveURL(/\/ui\/gateway\/actions$/);
+  });
+
+  // A 5xx body that carries only a code (the revoke route's 500 state_uncertain) is never shown as
+  // words: the shell's own sentence stands. A body with a real sentence, in either form, still shows it.
+  for (const [name, json, said] of [
+    ['a code alone', { error: 'state_uncertain' }, null],
+    ['a code and a sentence', { error: 'state_uncertain', message: 'The token may already be gone.' }, 'The token may already be gone.'],
+    ['a sentence alone', { error: 'The token may already be gone.' }, 'The token may already be gone.'],
+  ]) {
+    test(`D3h a 500 with ${name} in its body: the unconfirmed state never shows a bare code`, async ({ page }) => {
+      await page.route(PROBE, (r) => r.fulfill({ status: 500, json }));
+      await open(page);
+      await page.click('#remove-probe');
+      await action(page).click();
+      await expect(message(page)).toContainText('The gateway did not confirm the outcome.');
+      await expect(message(page)).not.toContainText('state_uncertain');
+      if (said) await expect(message(page)).toContainText(said);
+    });
+  }
+
+  // The parser itself, for every reader and not only this dialog: a flat bare code is the error's code
+  // and gives no sentence, at any status; a flat sentence is the sentence and gives no code.
+  test('D3i a flat code is a code and a flat sentence a sentence, at 404 and at 500', async ({ page }) => {
+    await open(page);
+    const url = await shellModuleUrl(page);
+    const answers = new Map();
+    await page.route('**/ui/api/words-probe-*', (r) => r.fulfill(answers.get(new URL(r.request().url()).pathname)));
+    const read = (status, json) => {
+      const path = `/ui/api/words-probe-${answers.size}`;
+      answers.set(path, { status, json });
+      return page.evaluate(async ([u, p]) => {
+        const { api } = await import(u);
+        try { await api(p); return null; } catch (err) { return { code: err.code, serverMessage: err.serverMessage }; }
+      }, [url, path]);
+    };
+    for (const status of [404, 500]) {
+      expect(await read(status, { error: 'no_such_thing' }), `a flat code at ${status}`).toEqual({ code: 'no_such_thing', serverMessage: null });
+      expect(await read(status, { error: 'Nothing is there.' }), `a flat sentence at ${status}`).toEqual({ code: null, serverMessage: 'Nothing is there.' });
+      // Lowercase prose is still prose: it is the spaces, not the first letter, that make it a sentence.
+      expect(await read(status, { error: 'nothing is there' }), `a lowercase flat sentence at ${status}`).toEqual({ code: null, serverMessage: 'nothing is there' });
+      // A code beside a message: both kept (server-page reads the code, the screens the sentence).
+      expect(await read(status, { error: 'no_such_thing', message: 'Nothing is there.' }), `a code and a message at ${status}`).toEqual({ code: 'no_such_thing', serverMessage: 'Nothing is there.' });
+    }
   });
 });
 
