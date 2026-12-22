@@ -36,8 +36,11 @@ deploy/helm/mcp-gateway-crds/Chart.yaml	sha256:b300ede5d232e438aecff3f9ab661e83f
 deploy/helm/mcp-gateway/Chart.yaml	sha256:49a6b5892c519db563c539c90466b36c15abdbd6f6361e89bf13227b267941de	#5778
 deploy/helm/mcp-gateway/values.yaml	sha256:e91c4dda0cb269ef1117659dd1a695be76d7609f787931c48a9539ede227f401	#5912
 # The next fourteen (#6056): each address input gains its
-# `service_loads_address` marker (and the pinned ones a new pin); nothing else
-# in them reads differently. Their values are pinned in
+# `service_loads_address` marker (and the pinned ones a new pin). Four also
+# change description wording: wayback_save and wayback_availability gain
+# "only for an address the operator supplied" (wayback_save's endpoint moves
+# out of its first sentence), and firecrawl_scrape and tavily_extract drop the
+# clause the generated sentence now carries. Their markers are pinned in
 # src/capability/definition/service_loads_address_tests.rs.
 capabilities/knowledge/wayback_save.yaml	sha256:7c5f8f94bf294e9e8e435187b4df348c8032dea64c287ef40faf85396cb59bb4	#6056
 capabilities/media/screenshot_url.yaml	sha256:7d0bfb72a12bcd465deb268a886de780b71d7313c0834eb7c13c715b024397c4	#6056
