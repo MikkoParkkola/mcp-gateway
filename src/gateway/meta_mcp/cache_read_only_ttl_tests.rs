@@ -80,6 +80,37 @@ async fn a_capability_declaring_a_positive_ttl_is_still_served_from_the_outer_ca
     assert_eq!(outer.hits, 1, "the second call is the outer cache's hit");
 }
 
+/// Row d, the reload: call 1 stores while the capability declares a positive
+/// ttl; the capability is then replaced by one declaring `ttl: 0` (a fresh
+/// executor, so no inner cache carries over). The outer entry is still there,
+/// so only a gated lookup sends call 2 to the new endpoint. Fails with the
+/// gate on the store alone (row a1 fails with it on the serve alone).
+#[tokio::test]
+async fn a_capability_reloaded_to_ttl_zero_is_not_served_its_cached_answer() {
+    let fx = backend("unrelated", "search", ann(READ_ONLY), false).await;
+    let outer = Arc::new(crate::cache::ResponseCache::new());
+    let meta = MetaMcp::with_features(
+        Arc::clone(&fx.registry),
+        Some(Arc::clone(&outer)),
+        None,
+        None,
+        Duration::from_secs(300),
+    );
+    let positive = "cache:\n  strategy: exact\n  ttl: 60\n";
+    let before = counting_capability(&meta, "get_issue", &declaring(positive)).await;
+    invoke(&meta, "capabilities", "get_issue").await;
+    assert_eq!(before.load(Ordering::SeqCst), 1, "premise: call 1 ran");
+    assert_eq!(outer.stats().size, 1, "premise: call 1 was stored");
+    let zero = "cache:\n  strategy: exact\n  ttl: 0\n";
+    let after = counting_capability(&meta, "get_issue", &declaring(zero)).await;
+    invoke(&meta, "capabilities", "get_issue").await;
+    assert_eq!(
+        after.load(Ordering::SeqCst),
+        1,
+        "a capability now declaring ttl 0 was served its cached answer"
+    );
+}
+
 /// Row c, control: no `cache:` block keeps the gateway default; the inner
 /// cache is off, so one endpoint hit is the outer cache's. Fails with a gate
 /// that treats the absent block (empty strategy, ttl 0) as a declared ttl 0.
