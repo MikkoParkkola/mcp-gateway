@@ -264,10 +264,8 @@ impl CapabilityBackend {
     /// it. The caller holds the operation lock and publishes afterwards.
     /// Nothing is installed or written on a discard.
     pub(crate) async fn load_startup(&self, dirs: &[String]) -> StartupLoad {
-        // This attempt's unreadable set is its own until the install stores it
-        // with the catalogue: a discarded attempt leaves the coverage of the
-        // catalogue it did not replace as it was.
-        self.begin_reload_coverage();
+        // Red-proof stub: no set of its own for this attempt (the notes land
+        // on whatever the previous attempt stored).
         let lock_snapshot = self.snapshot_lock(dirs).await;
         let lock = match &lock_snapshot {
             Some(snapshot) => snapshot.in_force(),
