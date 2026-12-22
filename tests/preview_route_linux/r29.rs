@@ -1,0 +1,321 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! R29 through the route of a running gateway: a process that leaves the
+//! preview's session (`setsid`, then a fork whose parent exits) must not
+//! outlive the preview, whether it ends in a 200, a 504 or a dropped client.
+//! Each row first finds that process on the host with the shape it claims:
+//! exactly one, in a session of its own, orphaned onto the namespace's init
+//! (the fixture's own parent). Then it pulls the trigger and looks again.
+//! The fixture sleeps once stdin closes instead of exiting, so the route's
+//! teardown is the only thing that can end it.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::marker_scan::{Stat, argv, pids, sleeping, stat};
+use super::{
+    BEARER, FIXTURE, Gateway, PREVIEW, SudoDir, elf_fixture, gateway_bin, sandbox_runs, sudo,
+    sudo_dir, write_config,
+};
+
+/// How long a row waits for the escapee's whole shape to show.
+const TOPOLOGY: Duration = Duration::from_secs(10);
+/// How long `/proc` may lag a teardown the route awaited before answering:
+/// the floor for a poll budget in new test code, and a small part of the
+/// 120 s a surviving escapee lives.
+const GONE: Duration = Duration::from_secs(10);
+/// The disconnect row's hang guard: well clear of the preview's deadline and
+/// teardown together, so only a Busy that is never released runs it out.
+const RELEASED: Duration = Duration::from_secs(60);
+const POLL: Duration = Duration::from_millis(100);
+
+/// One row's sleep length, unique to this test process and row and short
+/// enough that a survivor of a red run ends by itself in about two minutes.
+fn marker(row: u8) -> String {
+    format!("120.{}{row}", std::process::id())
+}
+
+/// The fixture at `dir/name`: it leaves the escapee behind, waits until `go`
+/// exists, then serves like [`FIXTURE`]; when stdin ends it sleeps on.
+fn escaping(dir: &Path, name: &str, marker: &str, go: &Path) -> PathBuf {
+    let go = go.to_str().expect("UTF-8 go path");
+    let prelude = format!(
+        "setsid sh -c 'exec 0</dev/null 1>/dev/null 2>&1; sleep {marker} & exit' \
+         0</dev/null 1>/dev/null 2>&1 &\n\
+         until [ -e '{go}' ]; do sleep 0.1; done\n"
+    );
+    program(dir, name, &prelude)
+}
+
+/// The disconnect row's second preview: no escapee, only a `sleep <marker>`
+/// child that shows it has started, then a wait on its own `go`.
+fn control(dir: &Path, marker: &str, go: &Path) -> PathBuf {
+    let go = go.to_str().expect("UTF-8 go path");
+    let prelude = format!("sleep {marker} &\nuntil [ -e '{go}' ]; do sleep 0.1; done\n");
+    program(dir, "control", &prelude)
+}
+
+fn program(dir: &Path, name: &str, prelude: &str) -> PathBuf {
+    let serve = FIXTURE
+        .replace("@CANARY@", "/nonexistent-r29-canary")
+        .replace("@CONTROL@", "/nonexistent-r29-control");
+    std::fs::create_dir_all(dir).expect("the fixture's folder");
+    elf_fixture::sh_elf(dir, name, &format!("{prelude}{serve}\nexec sleep 120\n"))
+}
+
+/// The fixture's own shell: `sh -c` running the script that names `marker`
+/// and calls `setsid` (the short-lived middle shell's script does neither).
+fn fixture_pid(marker: &str) -> Option<u32> {
+    pids().into_iter().find(|pid| {
+        let args = argv(*pid);
+        args.len() >= 3
+            && args[0] == "sh"
+            && args[1] == "-c"
+            && args[2].contains("setsid")
+            && args[2].contains(marker)
+    })
+}
+
+/// The escapee's pid once its whole shape holds, or what is still missing.
+fn escaped(marker: &str) -> Result<u32, String> {
+    let found = sleeping(marker);
+    let [sleeper] = found[..] else {
+        return Err(format!("{} sleepers for {marker}", found.len()));
+    };
+    let fixture = fixture_pid(marker).ok_or("no fixture shell")?;
+    let (Some(s), Some(f)) = (stat(sleeper), stat(fixture)) else {
+        return Err("a stat read failed".into());
+    };
+    if s.session == f.session {
+        return Err(format!("same session as the fixture: {s:?} {f:?}"));
+    }
+    if s.parent != f.parent {
+        return Err(format!("not yet orphaned onto init: {s:?} {f:?}"));
+    }
+    Ok(sleeper)
+}
+
+/// Wait for the escapee's shape, and fail naming what was seen if it never
+/// holds: the ticket's fail-fast, so a host that cannot show it fails here.
+async fn see_escapee(marker: &str, gateway: &Gateway) -> u32 {
+    let started = Instant::now();
+    loop {
+        match escaped(marker) {
+            Ok(pid) => return pid,
+            Err(why) if started.elapsed() >= TOPOLOGY => panic!(
+                "no escapee of the claimed shape within {TOPOLOGY:?}: {why}\n\
+                 sleepers: {:?}\n{}",
+                sleeping(marker)
+                    .iter()
+                    .map(|p| (*p, stat(*p)))
+                    .collect::<Vec<_>>(),
+                gateway.logs()
+            ),
+            Err(_) => tokio::time::sleep(POLL).await,
+        }
+    }
+}
+
+/// Fail unless every `sleep <marker>` is gone within `bound`.
+async fn assert_gone(marker: &str, bound: Duration, what: &str) {
+    let started = Instant::now();
+    while !sleeping(marker).is_empty() {
+        let left: Vec<(u32, Option<Stat>)> =
+            sleeping(marker).iter().map(|p| (*p, stat(*p))).collect();
+        assert!(started.elapsed() < bound, "{what}: still running: {left:?}");
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+/// At the row's end, kills anything still running for its markers (through
+/// sudo), so a red run leaves nothing on the runner.
+struct Leftovers(Vec<String>);
+
+impl Drop for Leftovers {
+    fn drop(&mut self) {
+        for marker in &self.0 {
+            for pid in sleeping(marker) {
+                let _ = sudo(&["kill", "-KILL", &pid.to_string()]);
+            }
+        }
+    }
+}
+
+/// The sudo-made bind with a config in it, and a gateway on that config.
+struct Rig {
+    bind: SudoDir,
+    gateway: Gateway,
+    _state: tempfile::TempDir,
+}
+
+async fn rig() -> Option<Rig> {
+    if !sandbox_runs(Path::new(gateway_bin::path())).await {
+        return None;
+    }
+    let bind = sudo_dir()?;
+    // The route hides the loaded config's folder from the preview, so the
+    // config gets a folder of its own: the fixtures and `go` files stay
+    // readable in the bind around it.
+    let hidden = bind.path().join("hidden");
+    std::fs::create_dir(&hidden).expect("a folder for the r29 config");
+    let yaml = hidden.join("r29.yaml");
+    write_config(&yaml);
+    let state = tempfile::tempdir().expect("a home for the r29 gateway");
+    let gateway = Gateway::start(state.path(), &yaml).await;
+    Some(Rig {
+        bind,
+        gateway,
+        _state: state,
+    })
+}
+
+fn request(name: &str, program: &Path) -> Value {
+    json!({"name": name, "command": program.to_str().expect("UTF-8")})
+}
+
+/// One admin request to the preview route on a task of its own, with no
+/// client timeout, so the row can drop it mid-flight.
+fn post(port: u16, body: Value) -> tokio::task::JoinHandle<(u16, Value)> {
+    tokio::spawn(async move {
+        let response = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("an HTTP client")
+            .post(format!("http://127.0.0.1:{port}{PREVIEW}"))
+            .bearer_auth(BEARER)
+            .json(&body)
+            .send()
+            .await
+            .expect("the preview request");
+        let status = response.status().as_u16();
+        let text = response.text().await.unwrap_or_default();
+        let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        (status, value)
+    })
+}
+
+/// Describe `body` and return it with the confirmation the answer carried.
+async fn described(gateway: &Gateway, body: &Value) -> Value {
+    let (status, answer) = gateway.preview(body).await;
+    assert_eq!(status, 202, "describe step: {answer}\n{}", gateway.logs());
+    let mut confirm = body.clone();
+    confirm["confirm"] = answer["confirm"].clone();
+    confirm
+}
+
+/// How a run of the escaping fixture ends.
+#[derive(Clone, Copy, Debug)]
+enum Ending {
+    /// `go` is written once the escapee is seen: the preview answers 200.
+    Answered,
+    /// `go` is never written: the preview runs out its deadline, 504.
+    Deadline,
+}
+
+/// Run the escaping fixture to `ending`; the escapee must be gone when the
+/// answer comes (the route awaits its teardown first), before the status is
+/// even looked at, so a survivor fails the row whatever the status.
+async fn escapee_gone_after(row: u8, ending: Ending, expected: u16) {
+    let Some(rig) = rig().await else { return };
+    let mark = marker(row);
+    let _leftovers = Leftovers(vec![mark.clone()]);
+    let go = rig.bind.path().join(format!("go-{row}"));
+    let fixture = escaping(
+        &rig.bind.path().join("bin"),
+        &format!("r29-{row}"),
+        &mark,
+        &go,
+    );
+    let body = request("r29", &fixture);
+    let preview = rig.gateway.confirmed(&body);
+    let watch = async {
+        see_escapee(&mark, &rig.gateway).await;
+        if let Ending::Answered = ending {
+            std::fs::write(&go, b"").expect("the go file");
+        }
+    };
+    let ((status, answer), ()) = tokio::join!(preview, watch);
+    assert_gone(&mark, GONE, &format!("{ending:?}")).await;
+    assert_eq!(status, expected, "{answer}\n{}", rig.gateway.logs());
+    rig.gateway.stop().await;
+}
+
+/// R29a: after a 200.
+#[tokio::test]
+async fn r29a_a_double_forked_escapee_is_gone_after_a_200() {
+    require_private_home!();
+    escapee_gone_after(1, Ending::Answered, 200).await;
+}
+
+/// R29b: after a 504, the preview's deadline run out.
+#[tokio::test]
+async fn r29b_a_double_forked_escapee_is_gone_after_a_504() {
+    require_private_home!();
+    escapee_gone_after(2, Ending::Deadline, 504).await;
+}
+
+/// R29c: after the client drops its request. The run goes on to its
+/// deadline holding Busy; a second, harmless preview is refused as Busy
+/// while the escapee lives, and starts only once it is gone. Starting with
+/// the escapee still there would mean two previews overlapped.
+#[tokio::test]
+async fn r29c_a_double_forked_escapee_is_gone_after_a_client_disconnect() {
+    require_private_home!();
+    let Some(rig) = rig().await else { return };
+    let (mark, started_mark) = (marker(3), marker(4));
+    let _leftovers = Leftovers(vec![mark.clone(), started_mark.clone()]);
+    let bin = rig.bind.path().join("bin");
+    let never = rig.bind.path().join("go-3");
+    let fixture = escaping(&bin, "r29-3", &mark, &never);
+    let confirm = described(&rig.gateway, &request("r29", &fixture)).await;
+    let began = Instant::now();
+    let dropped = post(rig.gateway.port, confirm);
+    see_escapee(&mark, &rig.gateway).await;
+    dropped.abort();
+    assert!(dropped.await.is_err(), "the dropped request was cancelled");
+
+    let go = rig.bind.path().join("go-4");
+    let second = control(&bin, &started_mark, &go);
+    let confirm = described(&rig.gateway, &request("r29-control", &second)).await;
+    let mut busy_with_escapee = 0;
+    let running = loop {
+        assert!(
+            began.elapsed() < RELEASED,
+            "Busy was never released\n{}",
+            rig.gateway.logs()
+        );
+        // Busy is checked before the token is spent, so one confirmation
+        // serves every try.
+        let attempt = post(rig.gateway.port, confirm.clone());
+        while !attempt.is_finished() && sleeping(&started_mark).is_empty() {
+            tokio::time::sleep(POLL).await;
+        }
+        if !sleeping(&started_mark).is_empty() {
+            break attempt;
+        }
+        let (status, answer) = attempt.await.expect("the refused attempt");
+        assert_eq!(status, 409, "{answer}");
+        assert_eq!(
+            answer["error"], "a preview is already running",
+            "only Busy may turn the second preview away here"
+        );
+        if !sleeping(&mark).is_empty() {
+            busy_with_escapee += 1;
+        }
+        tokio::time::sleep(POLL).await;
+    };
+    assert!(
+        busy_with_escapee > 0,
+        "no Busy answer while the escapee lived"
+    );
+    assert!(
+        sleeping(&mark).is_empty(),
+        "the second preview started while the escapee still ran"
+    );
+    std::fs::write(&go, b"").expect("the control's go file");
+    let (status, answer) = running.await.expect("the second preview");
+    assert_eq!(status, 200, "{answer}\n{}", rig.gateway.logs());
+    rig.gateway.stop().await;
+}

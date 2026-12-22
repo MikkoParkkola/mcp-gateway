@@ -15,6 +15,8 @@ mod private_home;
 
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
+#[path = "../src/preview_sandbox/linux/marker_scan.rs"]
+mod marker_scan;
 #[path = "common/preview_sandbox.rs"]
 mod preview_sandbox_common;
 
@@ -234,17 +236,7 @@ async fn a_setsid_descendant_is_gone_after_teardown() {
 /// A host process is `sleep <marker>`, matched on its own argument vector, so
 /// the marker inside `unshare`'s serialized plan never counts.
 fn host_has(marker: &str) -> bool {
-    std::fs::read_dir("/proc")
-        .unwrap()
-        .filter_map(Result::ok)
-        .any(|e| {
-            std::fs::read(e.path().join("cmdline")).is_ok_and(|c| {
-                let mut argv = c.split(|&b| b == 0);
-                let program = argv.next().unwrap_or_default();
-                program.rsplit(|&b| b == b'/').next() == Some(b"sleep".as_slice())
-                    && argv.next() == Some(marker.as_bytes())
-            })
-        })
+    !marker_scan::sleeping(marker).is_empty()
 }
 
 /// The host root is gone: no old root, no host file through /proc/self/root,
