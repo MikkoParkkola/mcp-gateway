@@ -212,6 +212,14 @@ async fn accepting_a_shadowing_item_says_what_to_do() {
     );
     assert_eq!(lock_text(&bench), kept);
     assert!(approval_events(&bench).is_empty());
+    // The warning stays: the approved file an alias may duplicate is never
+    // the one to delete.
+    assert!(
+        reply["message"]
+            .as_str()
+            .is_some_and(|text| text.contains("never the approved file")),
+        "{reply}"
+    );
     let text = reply.to_string();
     for secret in [
         bench.root.path().to_string_lossy().into_owned(),
@@ -222,25 +230,51 @@ async fn accepting_a_shadowing_item_says_what_to_do() {
     }
 }
 
-/// A not-loadable item's accept names the problem and writes nothing: for an
-/// approved file the loader rejects, and for an unlisted one it rejects.
+/// An approved file the loader rejects is listed as not loadable; its accept
+/// names the problem and writes nothing. (An unlisted file that does not
+/// parse gets no finding at all today, so it has no item to accept.)
 #[tokio::test]
 async fn accepting_a_not_loadable_item_says_what_to_do() {
     let broken = "name: broken\n  : [unclosed".to_owned();
-    let approved = Bench::start(&[("x.yaml", broken.clone())], &[("x.yaml", "broken")]).await;
-    let unlisted = Bench::start(&[("y.yaml", broken)], &[]).await;
-    for bench in [&approved, &unlisted] {
-        let item = first_of(&bench.listed(NOT_LOADABLE).await, NOT_LOADABLE);
-        let kept = lock_text(bench);
-        let (status, reply) = accepted(bench, &item).await;
-        assert_eq!(
-            (status, reply["error"].clone()),
-            (StatusCode::UNPROCESSABLE_ENTITY, json!("not_loadable")),
-            "{reply}"
-        );
-        assert_eq!(lock_text(bench), kept);
-        assert!(approval_events(bench).is_empty());
-    }
+    let bench = Bench::start(&[("x.yaml", broken)], &[("x.yaml", "broken")]).await;
+    let item = first_of(&bench.listed(NOT_LOADABLE).await, NOT_LOADABLE);
+    let kept = lock_text(&bench);
+    let (status, reply) = accepted(&bench, &item).await;
+    assert_eq!(
+        (status, reply["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("not_loadable")),
+        "{reply}"
+    );
+    assert_eq!(lock_text(&bench), kept);
+    assert!(approval_events(&bench).is_empty());
+}
+
+/// Bytes that parse but that the loader refuses (a hyphen in the name): the
+/// accept commits, the next load lists the file as not loadable, no change
+/// item is left, and nothing is served for it, neither the new name nor the
+/// old one.
+#[tokio::test]
+async fn a_replace_of_bytes_the_loader_refuses_commits_and_is_never_served() {
+    let bench = Bench::start(&[], &[]).await;
+    let refused = cap("bad-name", "parses, does not load");
+    let item = changed(&bench, &refused).await;
+    let before = entries(&bench);
+    let (status, reply) = accepted(&bench, &item).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["reloaded"], json!(true), "{reply}");
+    let text = lock_text(&bench);
+    assert_eq!(entries(&bench), before, "replaced, not added: {text}");
+    let line = text
+        .lines()
+        .find(|line| line.contains("a.yaml"))
+        .unwrap_or_default();
+    assert!(line.contains(&digest(&refused)), "{text}");
+    // The answer's own refresh publishes both changes: read at once.
+    let (_, listed) = get(&bench.state, true).await;
+    assert_eq!(of_kind(&listed, NOT_LOADABLE).len(), 1, "{listed}");
+    assert!(of_kind(&listed, CHANGED).is_empty(), "{listed}");
+    assert!(!bench.backend.has_capability("bad-name"));
+    assert!(!bench.backend.has_capability("approved"));
 }
 
 /// A confirmation taken before the lock moved fails after the item was
@@ -305,6 +339,48 @@ async fn a_pin_mismatch_changed_item_keeps_not_available_yet() {
         (StatusCode::UNPROCESSABLE_ENTITY, json!("not_available_yet")),
         "{reply}"
     );
+}
+
+/// A lock text over `root` listing each (path, bytes, name) as an entry.
+fn lock_over(root: &str, entries: &[(&str, String, &str)]) -> String {
+    use std::fmt::Write as _;
+    let mut text = format!(
+        "version: 1\nroots:\n  {}:\n",
+        crate::yaml::double_quoted(root)
+    );
+    for (path, bytes, name) in entries {
+        writeln!(
+            text,
+            "    \"{path}\": {{sha256: \"{}\", name: {name}}}",
+            digest(bytes)
+        )
+        .expect("a string takes the write");
+    }
+    text
+}
+
+/// The last load held a file as shadowing; a hand-edited lock now lists it at
+/// other bytes under another name, with no reload yet. The scan finds a
+/// mismatch: one changed item, and the older shadowing item gives way.
+#[tokio::test]
+async fn a_fresh_mismatch_replaces_a_held_shadowing_finding_for_the_file() {
+    let bench = Bench::start(&[("s.yaml", cap("approved", "an impostor"))], &[]).await;
+    bench.listed(SHADOWS).await;
+    let root = bench.root.path().to_string_lossy().into_owned();
+    let entries = [
+        ("a.yaml", approved_text(), "approved"),
+        ("s.yaml", cap("other", "bytes the lock lists"), "other"),
+    ];
+    let lock_file = bench.cfg.path().join("capabilities.lock");
+    std::fs::write(lock_file, lock_over(&root, &entries)).expect("a new lock");
+    bench.backend.detect_rug_pulls().await;
+    let listed = bench.listed(CHANGED).await;
+    let counts = (
+        listed["decisions"].as_array().map_or(0, Vec::len),
+        of_kind(&listed, CHANGED).len(),
+        of_kind(&listed, SHADOWS).len(),
+    );
+    assert_eq!(counts, (1, 1, 0), "{listed}");
 }
 
 /// A change whose verdict is shadowing, with no held shadowing finding for the
