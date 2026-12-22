@@ -77,11 +77,16 @@ def cfg_override_problems(text):
         elif isinstance(node, yaml.SequenceNode):
             nodes += node.value
 
+    def env_position(path):
+        """Where GitHub reads an `env:` block as the variables of a run: the workflow, a job or a step. An `env`
+        key anywhere else is a variable that happens to be named env, or another feature's own block."""
+        return path == [] or (path[:1] == ["jobs"] and (len(path) == 2 or (len(path) == 4 and path[2] == "steps")))
+
     def walk(node, path):
         if isinstance(node, dict):
             for key, value in node.items():
                 here = path + [str(key)]
-                if key == "env" and value is not None and not isinstance(value, dict):
+                if key == "env" and env_position(path) and value is not None and not isinstance(value, dict):
                     problems.append(f"{WORKFLOW}: the env at {'.'.join(here)} is not a plain mapping, so {CFG_NAME} "
                                     f"in it cannot be checked; {want}, and only there")
                 if key == CFG_NAME:
