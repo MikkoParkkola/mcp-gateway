@@ -617,7 +617,16 @@ async fn a_copy_of_an_accept_dropped_after_its_rename_writes_nothing() {
     let before = lock_text(&bench);
     dropped_mid_write(&bench, &item, at_gate).await;
     go.send(()).expect("the write still waits");
-    served_when(&bench.state, |_| committed(&bench) == 1).await;
+    let epoch = bench
+        .state
+        .meta_mcp
+        .decisions()
+        .expect("a set")
+        .lock_epoch();
+    served_when(&bench.state, |_| {
+        epoch.load(std::sync::atomic::Ordering::SeqCst) == 1
+    })
+    .await;
     std::fs::write(bench.cfg.path().join("capabilities.lock"), &before).expect("restore");
     let (status, reply) = accepted(&bench, &item).await;
     assert_eq!(

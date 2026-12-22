@@ -30,7 +30,9 @@ impl super::Shared {
     /// The set's count of lock writes, for the writer to check and advance
     /// under the sidecar: a confirmation listed before the last write there is
     /// refused, so a copy of one is never applied twice, even after the lock
-    /// is put back by hand.
+    /// is put back by hand. It starts at 0 in every process, which is safe:
+    /// the set's key is random per process, so no digest from before a
+    /// restart matches one listed after it.
     pub(crate) fn lock_epoch(&self) -> Arc<AtomicU64> {
         Arc::clone(&self.set.read().lock_epoch)
     }
