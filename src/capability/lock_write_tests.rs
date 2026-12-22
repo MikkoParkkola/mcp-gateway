@@ -283,3 +283,39 @@ fn the_public_entry_point_uses_the_production_wait_and_identity() {
     assert!(result.is_ok(), "{:?}", result.as_ref().err());
     assert!(fixture.lock_text().contains("b.yaml"));
 }
+
+/// A file edited after the writer read it and before the lock is renamed is
+/// not approved: the last look under the sidecar compares the file's digest
+/// as well as the lock's, so the digest the operator confirmed is the only
+/// one the commit can write.
+#[test]
+fn a_file_edited_after_the_writers_read_is_not_approved() {
+    let fixture = Fixture::new();
+    let before = fixture.lock_text();
+    let target = Target {
+        root: &fixture.roots[0],
+        relative: "b.yaml",
+        file_digest: &fixture.file_digest,
+        lock_digest: &fixture.lock_digest,
+    };
+    let path = Path::new(&fixture.roots[0]).join("b.yaml");
+    let result = approve_with(
+        &fixture.config(),
+        &fixture.roots,
+        &target,
+        &mut |_, stage| {
+            if matches!(stage, Stage::Intent) {
+                std::fs::write(&path, capability("edited later")).expect("a late edit");
+            }
+            true
+        },
+        SIDECAR_WAIT,
+        identity_known,
+    );
+    assert!(
+        matches!(result, Err(Refusal::Changed)),
+        "{:?}",
+        result.as_ref().err()
+    );
+    assert_eq!(fixture.lock_text(), before, "nothing was written");
+}
