@@ -258,10 +258,19 @@ async fn a_replace_of_bytes_the_loader_refuses_commits_and_is_never_served() {
     let bench = Bench::start(&[], &[]).await;
     let refused = cap("bad-name", "parses, does not load");
     let item = changed(&bench, &refused).await;
+    let before = entries(&bench);
     let (status, reply) = accepted(&bench, &item).await;
     assert_eq!(status, StatusCode::OK, "{reply}");
-    assert!(lock_text(&bench).contains(&digest(&refused)));
-    let listed = bench.listed(NOT_LOADABLE).await;
+    assert_eq!(reply["reloaded"], json!(true), "{reply}");
+    let text = lock_text(&bench);
+    assert_eq!(entries(&bench), before, "replaced, not added: {text}");
+    let line = text
+        .lines()
+        .find(|line| line.contains("a.yaml"))
+        .unwrap_or_default();
+    assert!(line.contains(&digest(&refused)), "{text}");
+    // The answer's own refresh publishes both changes: read at once.
+    let (_, listed) = get(&bench.state, true).await;
     assert_eq!(of_kind(&listed, NOT_LOADABLE).len(), 1, "{listed}");
     assert!(of_kind(&listed, CHANGED).is_empty(), "{listed}");
     assert!(!bench.backend.has_capability("bad-name"));
