@@ -299,7 +299,7 @@ impl CapabilityBackend {
         // A later root can put a paced host on an earlier root's file: the end
         // state must not depend on the order of the roots. No root's count is
         // adjusted, as in the incremental startup.
-        let unloaded = staged.drop_unpaced_winners();
+        let unloaded = staged.drop_unpaced();
         let served: std::collections::HashSet<&str> = staged
             .trusted
             .iter()
@@ -607,15 +607,15 @@ struct Staged {
 }
 
 impl Staged {
-    /// Take out every served definition that puts a GraphQL or JSON-RPC
-    /// provider on a host the staged catalogue paces, with every file of its
-    /// name; the names and reasons. Judged on what the install will serve (the
-    /// last file of a name): a shadowed file declares no pace and is not
-    /// refused, as the incremental sweep judges the served definitions only.
-    fn drop_unpaced_winners(&mut self) -> Vec<(String, String)> {
-        // Red-proof stub: the pass as it was before this change. Intervals
-        // from every admitted file, shadowed ones too; only the admitted list
-        // is filtered, the trusted paths and refused names are left.
+    /// Take out every staged file that puts a GraphQL or JSON-RPC provider on a
+    /// host the staged catalogue paces, as a reload does: judged on every
+    /// admitted file, so the order of the roots decides nothing. The file leaves
+    /// the admitted list and the trusted paths together, and its name joins the
+    /// refused set; the names and reasons.
+    fn drop_unpaced(&mut self) -> Vec<(String, String)> {
+        // Red-proof stub: the pass as it was before this change. Only the
+        // admitted list is filtered; the trusted paths and refused names are
+        // left.
         let intervals =
             crate::capability::pacing::declared_intervals(self.admitted.iter().map(|(cap, _)| cap));
         self.admitted.retain(|(cap, _)| {
