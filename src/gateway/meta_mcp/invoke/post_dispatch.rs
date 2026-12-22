@@ -259,9 +259,20 @@ impl MetaMcp {
         // the backend's claim rather than "was a continuation minted" also
         // covers the shapes `from_result` declines, which mint nothing and are
         // not answers either.
+        // A capability whose own `cache:` block declines caching (`ttl: 0` or
+        // `strategy: none`) is never stored: a read after a write would get
+        // the pre-write copy. An absent block (empty strategy) keeps the
+        // default; a bare `ttl: 0` with no strategy reads as absent.
+        let declines = self.caller_capabilities().is_some_and(|capabilities| {
+            server == capabilities.name
+                && capabilities.get(tool).is_some_and(|definition| {
+                    !definition.cache.strategy.is_empty() && !definition.cache_configured()
+                })
+        });
         if !want_full
             && !stopped_to_ask
             && !chained
+            && !declines
             && protocol_revision.is_some()
             && let Some(ref cache) = self.cache
             && let Some(cache_key) = response_cache_key_for(
