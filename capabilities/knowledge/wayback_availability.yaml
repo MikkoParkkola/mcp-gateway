@@ -9,7 +9,8 @@ description: |
 
   Use this to confirm a durable, court-admissible evidence snapshot exists for
   a source URL (link-rot prophylaxis, patent/prior-art evidence locking). Pair
-  with wayback_save to capture-then-confirm.
+  with wayback_save to capture-then-confirm, only for an address the operator
+  supplied.
 
 schema:
   input:
@@ -19,6 +20,8 @@ schema:
         type: string
         description: The URL to look up in the Wayback Machine
         examples: ["https://arxiv.org/abs/2401.00001", "https://example.com"]
+        # An index lookup: the Archive is asked about the address, not to load it.
+        service_loads_address: not_asked
       timestamp:
         type: string
         description: >

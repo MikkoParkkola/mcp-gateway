@@ -1,4 +1,4 @@
-sha256: 90302e82561e2a02dbbd57d2166fabb7a4b130e8c01f4ac9d64ce2df23db6794
+sha256: 0c2d88c64d90afafa8527e8905d353f35d74badd9515e051be5987d3437371df
 fulcrum: "1.0"
 name: notion_create_page
 description: Create a new page in a Notion workspace under a specified parent page or database
@@ -29,6 +29,8 @@ schema:
       cover_url:
         type: string
         description: "External image URL to use as the page cover"
+        # Schema only: the request never sends it.
+        service_loads_address: not_asked
       properties:
         type: object
         description: "Additional database property values when parent is a database (key = property name, value = Notion property value object)"
