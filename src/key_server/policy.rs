@@ -189,7 +189,7 @@ fn scope_matches(policy_item: &str, request_item: &str) -> bool {
     if let Some(prefix) = policy_item.strip_suffix('*') {
         // A requested glob is compared by its own prefix: "x*" covers every
         // name starting "x", which a "x**" policy (prefix "x*") does not.
-        let requested = request_item.strip_suffix('*').unwrap_or(request_item);
+        let requested = request_item;
         requested.starts_with(prefix)
     } else {
         policy_item == request_item
