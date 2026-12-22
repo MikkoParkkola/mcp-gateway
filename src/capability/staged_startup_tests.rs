@@ -429,8 +429,8 @@ async fn a_graphql_file_on_a_host_a_later_root_paces_is_neither_served_nor_recor
 #[tokio::test]
 async fn a_host_paced_only_by_a_shadowed_file_leaves_an_earlier_root_alone() {
     let fx = Fx::new(3);
-    fx.write(0, "gq.yaml", &graphql_yaml("gq", "http://pace.test:9/g"));
-    fx.write(1, "p.yaml", &paced_yaml("p", "http://pace.test:9"));
+    fx.write(0, "gq.yaml", &graphql_yaml("gq", "http://shadow.test:9/g"));
+    fx.write(1, "p.yaml", &paced_yaml("p", "http://shadow.test:9"));
     fx.write(2, "p.yaml", &cap_yaml("p", "unpaced"));
     let dirs: Vec<String> = (0..3).map(|index| fx.root(index)).collect();
     let backend = backend_for(&fx);
@@ -487,5 +487,36 @@ async fn an_attempts_unreadable_set_is_its_own() {
     assert!(
         matches!(backend.capability_snapshot(), CapabilityPart::Loaded(_)),
         "the retry read every file: nothing of the first attempt's coverage remains"
+    );
+}
+
+/// The converse: a discarded attempt that met an unreadable file does not mark
+/// the complete catalogue it did not replace as partial.
+/// Mutant: the load records its notes on the live set.
+#[tokio::test]
+async fn a_discarded_attempt_that_met_an_unreadable_file_leaves_a_complete_catalogue_complete() {
+    use crate::config_reload::revision::CapabilityPart;
+
+    let fx = Fx::new(1);
+    fx.write(0, "a.yaml", &cap_yaml("one", "d1"));
+    fx.lock(&[(0, "other.yaml", &cap_yaml("other", "d"), "other")]);
+    let dirs = vec![fx.root(0)];
+    let backend = Arc::new(backend_for(&fx));
+    let StartupLoad::Installed(_) = backend.load_startup(&dirs).await else {
+        panic!("the first attempt installs");
+    };
+    assert!(
+        matches!(backend.capability_snapshot(), CapabilityPart::Loaded(_)),
+        "premise: nothing was unreadable"
+    );
+
+    fx.write(0, "broken.yaml", &text(None));
+    let discarded = startup_holding(&backend, &dirs, || {
+        fx.lock(&[(0, "elsewhere.yaml", &cap_yaml("two", "d"), "two")]);
+    });
+    assert!(discarded, "the lock changed while the root was read");
+    assert!(
+        matches!(backend.capability_snapshot(), CapabilityPart::Loaded(_)),
+        "the unreadable file belongs to the attempt that was thrown away"
     );
 }
