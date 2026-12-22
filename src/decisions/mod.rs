@@ -317,12 +317,6 @@ impl DecisionSet {
         }
     }
 
-    /// Rebuild the items now, so a change made under the same lock shows
-    /// before the caller answers.
-    pub(crate) fn republish(&mut self) {
-        self.refresh();
-    }
-
     /// Replace one backend's capability changes; the source is `Ready` once
     /// a backend has reported.
     pub(crate) fn set_capability_changes(

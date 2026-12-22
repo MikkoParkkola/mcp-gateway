@@ -271,7 +271,9 @@ pub(super) async fn committed(
             set.set_capability_unreadable(job.backend, unjudged);
             set.set_capability_changes(job.backend, changes, now);
         }
-        set.republish();
+        // Republished under a new epoch: a digest listed while the write ran
+        // named the state from before it, and is stale now as well.
+        set.bump_lock_epoch();
     });
     // Only an event that was appended is cited; otherwise the intent stands
     // and the lock file is the ground truth.

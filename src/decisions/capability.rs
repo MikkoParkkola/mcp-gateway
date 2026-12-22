@@ -29,7 +29,8 @@ impl super::DecisionSet {
     /// Start a lock write: every capability scope digest issued before this is
     /// stale, so a copy of a confirmation is never applied twice, even after
     /// the lock is put back by hand. Called at the writer's audit intent, its
-    /// last step before the write, never after the write: a request dropped
+    /// last step before the write, and once more when the answer lists what was
+    /// written (so never solely afterwards): a request dropped
     /// while the write runs must not leave the old digests valid. A write
     /// refused before its intent changes nothing here.
     pub(crate) fn bump_lock_epoch(&mut self) {
