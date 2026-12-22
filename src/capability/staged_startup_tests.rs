@@ -34,18 +34,15 @@ fn fixture(roots: &[Root]) -> (Fx, Vec<String>) {
     let fx = Fx::new(roots.len());
     let mut dirs = Vec::new();
     for (index, root) in roots.iter().enumerate() {
-        match root {
-            Some(files) => {
-                for (rel, spec) in files {
-                    fx.write(index, rel, &text(*spec));
-                }
-                dirs.push(fx.root(index));
+        if let Some(files) = root {
+            for (rel, spec) in files {
+                fx.write(index, rel, &text(*spec));
             }
-            None => {
-                let gone = fx.root(index);
-                std::fs::remove_dir_all(&gone).unwrap();
-                dirs.push(gone);
-            }
+            dirs.push(fx.root(index));
+        } else {
+            let gone = fx.root(index);
+            std::fs::remove_dir_all(&gone).unwrap();
+            dirs.push(gone);
         }
     }
     (fx, dirs)
@@ -67,7 +64,7 @@ fn served(backend: &CapabilityBackend) -> Vec<(String, String)> {
     all
 }
 
-/// The incremental startup as run_steps.rs ran it before: one load per root.
+/// The incremental startup as `run_steps.rs` ran it before: one load per root.
 async fn incremental(
     backend: &CapabilityBackend,
     dirs: &[String],
@@ -251,7 +248,7 @@ async fn a_lock_edited_while_the_roots_are_read_discards_the_whole_startup() {
 
 /// A backend whose executor knows no account descriptors, so a capability that
 /// names an account is refused by the admission gate. The fixture is the one
-/// backend_snapshot_tests.rs builds (`admitting`, line 72, and the
+/// `backend_snapshot_tests.rs` builds (`admitting`, line 72, and the
 /// `auth: account: missing` text of line 382).
 fn admitting_backend(fx: &Fx) -> Arc<CapabilityBackend> {
     let registry = Arc::new(crate::identity_propagation::AccountStrategyRegistry::default());
