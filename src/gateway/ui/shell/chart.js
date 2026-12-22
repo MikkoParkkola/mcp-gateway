@@ -53,7 +53,7 @@ export function spark(values, { unit, label } = {}) {
     if (run.length) {
       const line = document.createElementNS(SVG, 'polyline');
       // A run of one count is the same point twice: a zero-length line, drawn as a dot by the round cap.
-      line.setAttribute('points', (run.length === 1 ? [run[0], run[0]] : run).join(' '));
+      line.setAttribute('points', run.join(' '));
       svg.append(line);
     }
     run = [];

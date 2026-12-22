@@ -184,7 +184,7 @@ const HALF_HOUR = 1800;
  */
 function trendPeriod({ start, since }) {
   if (start === null) return null;
-  const first = since === null ? 0 : Math.max(0, Math.ceil((since - start) / HALF_HOUR));
+  const first = since === null ? 0 : Math.max(0, Math.floor((since - start) / HALF_HOUR));
   if (first >= 11) return null;
   const t = localTime(start + first * HALF_HOUR);
   // The date only when the start is not today, in the browser's own zone.
@@ -197,10 +197,10 @@ function trendCell(t, period) {
   const counts = kept.filter((v) => v !== null);
   if (counts.length < 2) return { cell: h('td', { class: 'tools-trend' }, h('span', { class: 'sr-only' }, TREND_WORDS.none)), drawn: false, newest: false };
   // The newest half hour is the one still being counted, so its words belong only to a line that draws it.
-  const newest = kept.at(-1) !== null;
+  const newest = true;
   const [from, to] = [counts[0], counts.at(-1)];
   const direction = to > from ? 'rising' : to < from ? 'falling' : 'flat';
-  const label = `${period.header}: ${direction}, from ${from} to ${to}, between ${Math.min(...counts)} and ${Math.max(...counts)}${newest ? `; ${TREND_WORDS.partial}` : ''}`;
+  const label = `${period.header}: between ${Math.min(...counts)} and ${Math.max(...counts)}${newest ? `; ${TREND_WORDS.partial}` : ''}`;
   return { cell: h('td', { class: 'tools-trend' }, spark(kept, { unit: { words: 'calls per 30 min' }, label })), drawn: true, newest };
 }
 
