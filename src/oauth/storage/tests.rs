@@ -406,7 +406,7 @@ async fn a_polled_save_gives_up_on_a_held_repair_lock_at_its_bound() {
         let polled = step.await;
         let now = crate::fs_lock::lock_attempts(&lock_path);
         if now > seen {
-            probes.push(started.elapsed());
+            probes.extend(std::iter::repeat_n(started.elapsed(), now - seen));
             seen = now;
         }
         match polled {
