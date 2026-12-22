@@ -64,6 +64,15 @@ fn served(backend: &CapabilityBackend) -> Vec<(String, String)> {
     all
 }
 
+/// The path the loader records for `rel` under root `index`, with the
+/// platform's separator.
+fn in_root(fx: &Fx, index: usize, rel: &str) -> String {
+    std::path::Path::new(&fx.root(index))
+        .join(rel)
+        .display()
+        .to_string()
+}
+
 /// The incremental startup as `run_steps.rs` ran it before: one load per root.
 async fn incremental(
     backend: &CapabilityBackend,
@@ -347,7 +356,7 @@ fn a_reload_stores_its_findings_before_it_records_the_served_names() {
     arrived
         .recv_timeout(crate::test_wait::HANG_BOUND)
         .expect("the reload reached the gap before its publish");
-    let two_path = format!("{}/b.yaml", fx.root(0));
+    let two_path = in_root(&fx, 0, "b.yaml");
     let findings_name_two = backend
         .lock_findings()
         .iter()
@@ -412,11 +421,11 @@ async fn a_graphql_file_on_a_host_a_later_root_paces_is_neither_served_nor_recor
     assert_eq!(served_names(&backend), ["pacer"], "gq is unloaded");
     let recorded = backend.served_names_recorded();
     assert!(
-        !recorded.contains_key(&format!("{}/gq.yaml", fx.root(0))),
+        !recorded.contains_key(&in_root(&fx, 0, "gq.yaml")),
         "the unloaded file is not a served file"
     );
     assert!(
-        recorded.contains_key(&format!("{}/pacer.yaml", fx.root(1))),
+        recorded.contains_key(&in_root(&fx, 1, "pacer.yaml")),
         "the served one is"
     );
 }
