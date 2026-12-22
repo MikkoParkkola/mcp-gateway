@@ -368,31 +368,72 @@ fn saving_a_token_replaces_the_file_rather_than_writing_into_it() {
 
 /// MIK-8344: the async save gives up on a repair lock another process never
 /// releases, at its bound, and leaves the final and no temp file behind.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_polled_save_gives_up_on_a_held_repair_lock_at_its_bound() {
     let dir = tempfile::tempdir().unwrap();
     let store = TokenStorage::new(dir.path().to_path_buf()).expect("create store");
     let (backend, resource) = ("held", "http://127.0.0.1:1/mcp");
     let path = store.client_path(backend, resource);
     std::fs::write(&path, "not json").unwrap();
-    let _held =
-        crate::fs_lock::ExclusiveFileLock::acquire(&store.client_lock_path(backend, resource))
-            .expect("another process holds the repair lock");
+    let lock_path = store.client_lock_path(backend, resource);
+    // Taken with one non-blocking probe: `acquire` reads the real clock on Windows.
+    let Ok(crate::fs_lock::Attempt::Taken(_held)) =
+        crate::fs_lock::ExclusiveFileLock::try_lease(&lock_path)
+    else {
+        panic!("the fresh repair lock must be free for the fixture to hold it");
+    };
+    let before = crate::fs_lock::lock_attempts(&lock_path);
 
-    // The 200 ms bound lives only in the lease deadline: without it this
-    // await would hang, so an outer wall-clock bound fails the regression
-    // in about 10 s instead (the real-clock timing floor).
-    let started = std::time::Instant::now();
-    let saved = tokio::time::timeout(
-        Duration::from_secs(10),
-        store.save_client_id_polled(backend, resource, "ours", Duration::from_millis(200)),
-    )
-    .await
-    .expect("the polled save never answered");
-    let (elapsed, bound) = (started.elapsed(), Duration::from_millis(200 + 50 + 1_000)); // + poll + slack
-    assert!(
-        (Duration::from_millis(200)..=bound).contains(&elapsed),
-        "a stretched bound answers late: {elapsed:?}"
+    // The 200 ms bound and the 50 ms poll live only in the lease. The clock is
+    // paused, so the row reads no wall clock. The save is stepped by hand, one
+    // millisecond of virtual time at a time, instead of awaited. After each
+    // step the lock's probe count is read, so the row records the virtual
+    // instant of every probe and of the give-up. They come from the lease's own
+    // timers, not from our step: a 175 or 199 ms deadline, or a 40 or 60 ms poll
+    // interval, each moves an instant and turns this row red. And with the
+    // deadline check gone the lease would spin on a timer already due and
+    // starve an outer timeout, so a regression must fail by running out of
+    // steps, never hang.
+    let started = tokio::time::Instant::now();
+    // limit-under-test (paused-clock): virtual time, the 200 ms bound is exact and reads no wall clock
+    let save = store.save_client_id_polled(backend, resource, "ours", Duration::from_millis(200));
+    tokio::pin!(save);
+    let (mut saved, mut seen, mut probes) = (None, before, Vec::new());
+    for _ in 0..250 {
+        let step = std::future::poll_fn(|cx| {
+            std::task::Poll::Ready(std::future::Future::poll(save.as_mut(), cx))
+        });
+        let polled = step.await;
+        let now = crate::fs_lock::lock_attempts(&lock_path);
+        if now > seen {
+            probes.extend(std::iter::repeat_n(started.elapsed(), now - seen));
+            seen = now;
+        }
+        match polled {
+            std::task::Poll::Ready(result) => {
+                saved = Some(result);
+                break;
+            }
+            // Our own 1 ms sleep advances the paused clock; the lease's timers
+            // fire at their own instants on the way, and the timer driver has
+            // handled every one due before this task runs again.
+            // limit-under-test (paused-clock): virtual time, this sleep advances the paused clock
+            std::task::Poll::Pending => tokio::time::sleep(Duration::from_millis(1)).await,
+        }
+    }
+    let saved = saved.expect("the polled save must give up by its 200 ms bound");
+    assert_eq!(
+        started.elapsed(),
+        // limit-under-test (paused-clock): virtual time, the elapsed value is exactly the bound
+        Duration::from_millis(200),
+        "the save must give up exactly at its bound"
+    );
+    // One probe at the start, one per 50 ms poll, and the last at the deadline.
+    // limit-under-test (paused-clock): virtual time, each probe lands on its own instant
+    let want = [0, 50, 100, 150, 200].map(Duration::from_millis);
+    assert_eq!(
+        probes, want,
+        "the lease probes every 50 ms until its 200 ms bound"
     );
 
     assert!(
