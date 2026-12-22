@@ -77,6 +77,20 @@ def cfg_override_problems(text):
         elif isinstance(node, yaml.SequenceNode):
             nodes += node.value
 
+    # The setting's key written with an escape, or its value written as an alias, reads as the setting to the parser
+    # but not to anyone reading the file; the token stream still has the source text, so it is refused from there.
+    events = list(yaml.parse(text, Loader=yaml.SafeLoader))
+    for index, event in enumerate(events):
+        if not (isinstance(event, yaml.ScalarEvent) and event.value == CFG_NAME):
+            continue
+        written = text[event.start_mark.index:event.end_mark.index]
+        if written.strip("'\"") != CFG_NAME:
+            problems.append(f"{WORKFLOW}: {CFG_NAME} is spelled with an escape at line {event.start_mark.line + 1}; "
+                            f"{want}, spelled out plainly")
+        if index + 1 < len(events) and isinstance(events[index + 1], yaml.AliasEvent):
+            problems.append(f"{WORKFLOW}: the value of {CFG_NAME} is an alias at line {event.start_mark.line + 1}; "
+                            f"{want}, written out where it is set")
+
     def env_position(path):
         """Where GitHub reads an `env:` block as the variables of a run: the workflow, a job or a step. An `env`
         key anywhere else is a variable that happens to be named env, or another feature's own block."""
