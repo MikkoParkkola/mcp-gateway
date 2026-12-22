@@ -32,7 +32,11 @@ impl Stat {
 /// name in parentheses may hold spaces, so the fields are read after its
 /// last closing parenthesis.
 pub(crate) fn stat(pid: u32) -> Option<Stat> {
-    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    parse_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// The state, parent and session in one `/proc/<pid>/stat` text.
+fn parse_stat(text: &str) -> Option<Stat> {
     let (_, after_name) = text.rsplit_once(')')?;
     let mut fields = after_name.split_ascii_whitespace();
     let state = fields.next()?.chars().next()?;
@@ -55,12 +59,13 @@ pub(crate) fn argv(pid: u32) -> Vec<String> {
         .collect()
 }
 
-/// Every pid `/proc` lists now. A `/proc` that cannot be read fails the row:
-/// an empty answer would read as "every process is gone".
+/// Every pid `/proc` lists now. A listing that cannot be read, or an entry
+/// it cannot return, fails the row: a short answer would read as "those
+/// processes are gone".
 pub(crate) fn pids() -> Vec<u32> {
     std::fs::read_dir("/proc")
         .expect("/proc lists the processes")
-        .flatten()
+        .map(|entry| entry.expect("every /proc entry reads"))
         .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
         .collect()
 }
@@ -100,24 +105,33 @@ pub(crate) fn sleeping_each(markers: &[&str]) -> Vec<Vec<u32>> {
         let Some(at) = markers.iter().position(|m| args[1] == m.as_bytes()) else {
             continue;
         };
-        match stat(pid) {
-            Some(s) if s.live() => found[at].push(pid),
-            Some(_) => {}
-            None => exited_or_fail(
-                pid,
-                "stat",
-                &std::io::Error::other("unreadable or unparsable"),
-            ),
+        let text = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Ok(text) => text,
+            Err(err) => {
+                exited_or_fail(pid, "stat", &err);
+                continue;
+            }
+        };
+        let Some(s) = parse_stat(&text) else {
+            panic!("/proc/{pid}/stat does not parse: {text:?}");
+        };
+        if s.live() {
+            found[at].push(pid);
         }
     }
     found
 }
 
-/// A read of `pid`'s `what` failed: fine when the pid is gone from `/proc`
-/// (it exited after the listing), a failed row otherwise.
+/// A read of `pid`'s `what` failed: fine only when `/proc/<pid>` is now
+/// absent (it exited after the listing). Still there, or no clear answer
+/// either way, fails the row.
 fn exited_or_fail(pid: u32, what: &str, err: &std::io::Error) {
-    assert!(
-        !std::path::Path::new(&format!("/proc/{pid}")).exists(),
-        "/proc/{pid}/{what} could not be read while the pid is still listed: {err}"
-    );
+    match std::fs::symlink_metadata(format!("/proc/{pid}")) {
+        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(_) => panic!("/proc/{pid}/{what} could not be read while the pid is listed: {err}"),
+        Err(unclear) => panic!(
+            "/proc/{pid}/{what} could not be read ({err}), and whether the pid is gone \
+             is unclear: {unclear}"
+        ),
+    }
 }
