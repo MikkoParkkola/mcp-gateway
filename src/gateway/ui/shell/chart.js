@@ -11,6 +11,22 @@
 // would land after the first paint and move the chart under the reader.
 import { el as h } from '/ui/assets/shell.js';
 
+/** A count from an answer: a whole number, zero or more. Every screen that charts counts checks them with this. */
+export const isCount = (v) => Number.isInteger(v) && v >= 0;
+
+/**
+ * A time in the browser's zone as its pieces, so each screen keeps its own punctuation: `clock` is "14:33"
+ * (24 hours), `day` is "19 Nov", and `today` says whether the time is on the browser's current day.
+ */
+export function localTime(secs) {
+  const at = new Date(secs * 1000);
+  return {
+    clock: at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+    day: at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }),
+    today: at.toDateString() === new Date().toDateString(),
+  };
+}
+
 /** The unit's words, or a TypeError: a chart that cannot say what it counts is not drawn. */
 function unitWords(unit, who) {
   if (typeof unit?.words !== 'string' || !unit.words.trim()) throw new TypeError(`${who}: unit.words is required (a unit says what the chart counts)`);
@@ -36,7 +52,8 @@ export function spark(values, { unit, label } = {}) {
   const flush = () => {
     if (run.length) {
       const line = document.createElementNS(SVG, 'polyline');
-      line.setAttribute('points', run.join(' '));
+      // A run of one count is the same point twice: a zero-length line, drawn as a dot by the round cap.
+      line.setAttribute('points', (run.length === 1 ? [run[0], run[0]] : run).join(' '));
       svg.append(line);
     }
     run = [];
