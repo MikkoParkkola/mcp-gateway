@@ -102,6 +102,10 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
         backend: backend_name,
         reason,
     };
+    // Before the write and with no await since the scope check: a copy of
+    // this request queued on the resolve mutex sees a stale digest, even if
+    // this one is dropped while the write runs.
+    job.decisions.update(|set| set.bump_lock_epoch());
     let done = tokio::task::spawn_blocking(move || {
         let target = Target {
             root: &found.root,
@@ -349,7 +353,7 @@ pub(super) fn refusal(why: &Refusal) -> Response {
         Refusal::Busy => (
             StatusCode::CONFLICT,
             "busy",
-            "the lock is being changed; retry",
+            "the lock is being changed; reload the item and retry",
         ),
         Refusal::NotWritable(line) => return not_writable(line.as_deref()),
         Refusal::TooLarge => (

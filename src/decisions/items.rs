@@ -196,7 +196,7 @@ fn unreadable_files(set: &mut DecisionSet, live: &mut Vec<String>) -> Vec<Dated>
 
 /// The changed capabilities, and which trusted name each one blocks.
 fn changed_capabilities(set: &mut DecisionSet, live: &mut Vec<String>) -> (Vec<Dated>, Blocks) {
-    let (key, now) = (set.key, now(set));
+    let (key, now, epoch) = (set.key, now(set), set.lock_epoch.to_string());
     let mut blocks: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut changed: Vec<Dated> = Vec::new();
     for ((backend, file), change) in &set.changes {
@@ -256,6 +256,7 @@ fn changed_capabilities(set: &mut DecisionSet, live: &mut Vec<String>) -> (Vec<D
                         key_part(change, |at| &at.expected),
                         &change.actual,
                         key_part(change, |at| &at.lock_digest),
+                        &epoch,
                     ],
                 ),
                 "backend": display::name(&key, backend),
@@ -380,7 +381,7 @@ pub(super) fn finding_of(set: &DecisionSet, item_id: &str) -> Option<(String, Ca
 /// keyed label (it was read from the file's bytes), a digest of what an
 /// approval would pin, never the path or the bytes.
 fn lock_findings(set: &mut DecisionSet, live: &mut Vec<String>) -> Vec<Dated> {
-    let (key, now) = (set.key, now(set));
+    let (key, now, epoch) = (set.key, now(set), set.lock_epoch.to_string());
     let mut listed = Vec::new();
     for ((backend, file), found) in &set.findings {
         // One file is one item. A change or an unreadable item for a file is
@@ -421,6 +422,7 @@ fn lock_findings(set: &mut DecisionSet, live: &mut Vec<String>) -> Vec<Dated> {
                         &found.relative,
                         &found.digest,
                         &found.lock_digest,
+                        &epoch,
                     ],
                 ),
                 "observed_at": time(observed),

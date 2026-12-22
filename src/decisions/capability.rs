@@ -25,6 +25,18 @@ impl super::Shared {
     }
 }
 
+impl super::DecisionSet {
+    /// Start a lock write: every capability scope digest issued before this is
+    /// stale, so a copy of a confirmation is never applied twice, even after
+    /// the lock is put back by hand. Called before the write, never after it:
+    /// a request dropped while the write runs must not leave the old digests
+    /// valid. A refused write costs each open capability item one reload.
+    pub(crate) fn bump_lock_epoch(&mut self) {
+        self.lock_epoch += 1;
+        self.refresh();
+    }
+}
+
 /// A keyed digest over `parts`, as a capability item's scope digest is made: a
 /// reader of an answer cannot test a guess against it, nor match it across
 /// installations.

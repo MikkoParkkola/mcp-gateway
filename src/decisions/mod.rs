@@ -207,6 +207,8 @@ pub(crate) struct DecisionSet {
     discovery_generation: Option<u64>,
     first_seen: BTreeMap<String, DateTime<Utc>>,
     items: Vec<Value>,
+    /// Lock writes started here: a part of every capability scope digest.
+    lock_epoch: u64,
 }
 
 impl DecisionSet {
@@ -230,6 +232,7 @@ impl DecisionSet {
             discovery_generation: None,
             first_seen: BTreeMap::new(),
             items: Vec::new(),
+            lock_epoch: 0,
         }
     }
 
@@ -750,11 +753,7 @@ impl Shared {
             .iter()
             .find(|item| item.get("id").and_then(Value::as_str) == Some(id))
             .map(|item| {
-                let capability = item
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .is_some_and(|kind| CAPABILITY_KINDS.contains(&kind));
-                if capability {
+                if CAPABILITY_KINDS.contains(&item["kind"].as_str().unwrap_or_default()) {
                     Lookup::Capability(Box::new(CapabilityHit {
                         item: item.clone(),
                         found: items::finding_of(&set, id),
