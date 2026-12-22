@@ -301,7 +301,7 @@ impl CapabilityBackend {
         // A later root can put a paced host on an earlier root's file: the end
         // state must not depend on the order of the roots. No root's count is
         // adjusted, as in the incremental startup.
-        let unloaded = staged.drop_unpaced_winners();
+        let unloaded = staged.drop_unpaced();
         let served: std::collections::HashSet<&str> = staged
             .trusted
             .iter()
@@ -609,41 +609,37 @@ struct Staged {
 }
 
 impl Staged {
-    /// Take out every served definition that puts a GraphQL or JSON-RPC
-    /// provider on a host the staged catalogue paces, with every file of its
-    /// name; the names and reasons. Judged on what the install will serve (the
-    /// last file of a name): a shadowed file declares no pace and is not
-    /// refused, as the incremental sweep judges the served definitions only.
-    fn drop_unpaced_winners(&mut self) -> Vec<(String, String)> {
-        let last: std::collections::HashMap<&str, usize> = self
+    /// Take out every staged file that puts a GraphQL or JSON-RPC provider on a
+    /// host the staged catalogue paces, as a reload does: judged on every
+    /// admitted file, so the order of the roots decides nothing. The file leaves
+    /// the admitted list and the trusted paths together, and its name joins the
+    /// refused set; the names and reasons.
+    fn drop_unpaced(&mut self) -> Vec<(String, String)> {
+        let intervals =
+            crate::capability::pacing::declared_intervals(self.admitted.iter().map(|(cap, _)| cap));
+        let refusals: Vec<Option<String>> = self
             .admitted
             .iter()
-            .enumerate()
-            .map(|(position, (cap, _))| (cap.name.as_str(), position))
+            .map(|(cap, _)| crate::capability::pacing::unpaced_protocol_refusal(cap, &intervals))
             .collect();
-        let intervals = crate::capability::pacing::declared_intervals(
-            last.values().map(|&position| &self.admitted[position].0),
-        );
-        let mut dropped: Vec<(String, String)> = last
-            .values()
-            .filter_map(|&position| {
-                let cap = &self.admitted[position].0;
-                crate::capability::pacing::unpaced_protocol_refusal(cap, &intervals)
-                    .map(|reason| (cap.name.clone(), reason))
+        let dropped: Vec<(String, String)> = self
+            .admitted
+            .iter()
+            .zip(&refusals)
+            .filter_map(|((cap, _), reason)| {
+                reason.clone().map(|reason| (cap.name.clone(), reason))
             })
             .collect();
-        dropped.sort();
         if dropped.is_empty() {
             return dropped;
         }
-        let names: std::collections::HashSet<&str> =
-            dropped.iter().map(|(name, _)| name.as_str()).collect();
-        self.admitted
-            .retain(|(cap, _)| !names.contains(cap.name.as_str()));
-        self.trusted
-            .retain(|(_, name)| !names.contains(name.as_str()));
+        // `admitted` and `trusted` are pushed together, one entry per file.
+        let mut keep = refusals.iter().map(Option::is_none);
+        self.admitted.retain(|_| keep.next().unwrap_or(true));
+        let mut keep = refusals.iter().map(Option::is_none);
+        self.trusted.retain(|_| keep.next().unwrap_or(true));
         self.refused
-            .extend(names.iter().map(|name| (*name).to_owned()));
+            .extend(dropped.iter().map(|(name, _)| name.clone()));
         dropped
     }
 }

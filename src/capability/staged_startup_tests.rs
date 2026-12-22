@@ -421,31 +421,6 @@ async fn a_graphql_file_on_a_host_a_later_root_paces_is_neither_served_nor_recor
     );
 }
 
-/// A host paced only by a file that a later root shadows is not paced: the
-/// shadowed file is not served, so it declares no interval and an earlier
-/// root's GraphQL file on that host stays.
-/// Mutant: the pacing pass reads the intervals of every admitted file, not the
-/// served ones (gq is then unloaded).
-#[tokio::test]
-async fn a_host_paced_only_by_a_shadowed_file_leaves_an_earlier_root_alone() {
-    let fx = Fx::new(3);
-    fx.write(0, "gq.yaml", &graphql_yaml("gq", "http://shadow.test:9/g"));
-    fx.write(1, "p.yaml", &paced_yaml("p", "http://shadow.test:9"));
-    fx.write(2, "p.yaml", &cap_yaml("p", "unpaced"));
-    let dirs: Vec<String> = (0..3).map(|index| fx.root(index)).collect();
-    let backend = backend_for(&fx);
-
-    let StartupLoad::Installed(_) = backend.load_startup(&dirs).await else {
-        panic!("a stable lock installs");
-    };
-
-    assert_eq!(
-        served_names(&backend),
-        ["gq", "p"],
-        "the later `p` is served and paces nothing, so gq stays"
-    );
-}
-
 /// An attempt's unreadable set is its own: a discarded attempt leaves the
 /// coverage of the catalogue it did not replace, and a clean retry installs a
 /// catalogue with none of the earlier attempt's.
