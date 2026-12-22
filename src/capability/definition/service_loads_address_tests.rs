@@ -165,6 +165,9 @@ fn an_invalid_marker_fails() {
         json!("fetch"),
         json!(true),
         json!(""),
+        json!(" load"),
+        json!("Load_And_Run"),
+        json!("NOT_ASKED"),
     ] {
         assert!(
             service_loads(&marked(bad.clone())).is_err(),
@@ -212,6 +215,9 @@ fn camel_case_and_snake_case_names_are_listed() {
         "url": {"type": "string"},
         "callback": {"type": "string", "format": "uri"},
         "reference": {"type": "string", "description": "see https://example.com/x"},
+        "sample": {"type": "string", "examples": ["http://example.com/y"]},
+        "page-href": {"type": "string"},
+        "media_links": {"type": "array", "items": {"type": "string"}},
         "curl_flags": {"type": "string"},
         "hurl": {"type": "string"},
         "linkedin_id": {"type": "string"},
@@ -223,8 +229,11 @@ fn camel_case_and_snake_case_names_are_listed() {
         "callback",
         "iconUrl",
         "image_url",
+        "media_links",
+        "page-href",
         "page_URL",
         "reference",
+        "sample",
         "target_uri",
         "targetUri",
         "url",
@@ -283,6 +292,14 @@ fn the_known_loads_are_marked() {
             Some(expected),
             "{name}.{property}"
         );
+        // The inventory carries it too, and so does the description.
+        let def = defs.iter().find(|d| d.name == name).expect("ships");
+        assert!(
+            loaded_addresses(def).contains(&(property.to_owned(), expected)),
+            "{name}.{property} is in the inventory"
+        );
+        let sentence = sentence_for(def, property, expected);
+        assert!(description(def).contains(&sentence), "{name}: {sentence}");
     }
 }
 
@@ -401,6 +418,15 @@ fn the_description_says_it() {
     let b = text.find(&loads_line("b_url")).expect("b_url is named");
     assert!(first_break < a && a < b, "{text}");
     assert!(b < text.find("\n\n").expect("two paragraphs"), "{text}");
+    // Exactly: the first sentence, then one line per sentence, sorted.
+    assert!(
+        text.starts_with(&format!(
+            "Lead paragraph of the capability.\n{}\n{}\n\n",
+            runs_line("a_url"),
+            loads_line("b_url")
+        )),
+        "{text}"
+    );
     // A first sentence that wraps across lines is not split.
     let mut wrapped = capability("wrapped", &json!({"url": marked(json!("load"))}), "/w");
     wrapped.description =
