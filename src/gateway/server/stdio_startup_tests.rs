@@ -165,8 +165,8 @@ async fn a_stdio_startup_that_hits_a_bound_leaves_the_catalogue_partial() {
 /// A stdio startup attempt whose capability lock changes while the root is read
 /// installs nothing and ends `Discarded`: the owner then starts it again. The
 /// attempt that follows, with the lock stable, publishes.
-/// Mutant: a discard handled as a publish (the first attempt serves what it
-/// read under the old lock, and the scan counts as done).
+/// Mutant: the attempt installs without the lock-change check (it then serves
+/// `alpha`, read under the lock that approved it, and the scan counts as done).
 #[tokio::test(flavor = "current_thread")]
 async fn a_stdio_scan_whose_lock_changes_while_the_roots_are_read_is_discarded() {
     use crate::capability::op_gate::{self, Gate, Step};
@@ -189,18 +189,19 @@ async fn a_stdio_scan_whose_lock_changes_while_the_roots_are_read_is_discarded()
         "",
     ]
     .join("\n");
-    std::fs::write(root.path().join("alpha.yaml"), capability).expect("VOID: the capability file");
-    // A lock whose only entry reserves the name `alpha` for `file`.
-    let lock_naming = |file: &str| {
+    std::fs::write(root.path().join("alpha.yaml"), &capability).expect("VOID: the capability file");
+    // A lock whose only entry names `alpha`: `file` is the file it approves,
+    // with the digest of `approved`.
+    let lock_naming = |file: &str, approved: &str| {
         format!(
             "version: 1\nroots:\n  {}:\n    {}: {{sha256: \"{}\", name: alpha}}\n",
             crate::yaml::double_quoted(&root.path().display().to_string()),
             crate::yaml::double_quoted(file),
-            crate::hashing::sha256_hex(file.as_bytes())
+            crate::hashing::sha256_hex(approved.as_bytes())
         )
     };
     let lock_path = config_dir.path().join("capabilities.lock");
-    std::fs::write(&lock_path, lock_naming("other.yaml")).expect("VOID: the lock");
+    std::fs::write(&lock_path, lock_naming("alpha.yaml", &capability)).expect("VOID: the lock");
     let backend = Arc::new(
         crate::capability::CapabilityBackend::new(
             "caps",
@@ -226,13 +227,17 @@ async fn a_stdio_scan_whose_lock_changes_while_the_roots_are_read_is_discarded()
                 .block_on(super::stdio_scan(&backend, &dirs))
         })
     };
-    arrived
-        .recv_timeout(crate::test_wait::HANG_BOUND)
-        .expect("the attempt reached its first root");
-    std::fs::write(&lock_path, lock_naming("elsewhere.yaml")).expect("VOID: the lock edit");
-    release.send(()).expect("the attempt is waiting");
-    let ended = held
-        .join()
+    // Every step's result is kept until the worker has been joined, so a
+    // failure here never leaves it running over a removed fixture.
+    let reached = arrived.recv_timeout(crate::test_wait::HANG_BOUND);
+    // The operator now reserves `alpha` for another file: alpha.yaml is held back.
+    let edited = std::fs::write(&lock_path, lock_naming("elsewhere.yaml", "elsewhere"));
+    let released = release.send(());
+    let joined = held.join();
+    reached.expect("the attempt reached its first root");
+    edited.expect("VOID: the lock edit");
+    released.expect("the attempt is waiting");
+    let ended = joined
         .expect("the attempt thread ends")
         .expect("a discard is not an error");
     assert!(
