@@ -85,6 +85,14 @@ impl Gate {
 
 thread_local! {
     static GATES: RefCell<Vec<Gate>> = const { RefCell::new(Vec::new()) };
+    /// When each armed step was reached on this thread, on tokio's clock: a
+    /// paused runtime's virtual time, so a row can check when a read came.
+    static REACHED_AT: RefCell<Vec<tokio::time::Instant>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The times this thread reached its armed steps, in order, since the last call.
+pub(crate) fn take_reached_at() -> Vec<tokio::time::Instant> {
+    REACHED_AT.with(|times| std::mem::take(&mut *times.borrow_mut()))
 }
 
 /// Replace this thread's armed steps. A reload runs on the thread that armed
@@ -109,6 +117,7 @@ pub(crate) fn reach(step: Step) {
     // Before the wait, so the order is when the operation arrived, not when
     // the test let it go.
     record_arrival(step);
+    REACHED_AT.with(|times| times.borrow_mut().push(tokio::time::Instant::now()));
     gate.arrived
         .send(())
         .expect("the test stopped waiting for this step");
