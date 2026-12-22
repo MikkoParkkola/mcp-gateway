@@ -212,6 +212,14 @@ async fn accepting_a_shadowing_item_says_what_to_do() {
     );
     assert_eq!(lock_text(&bench), kept);
     assert!(approval_events(&bench).is_empty());
+    // The warning stays: the approved file an alias may duplicate is never
+    // the one to delete.
+    assert!(
+        reply["message"]
+            .as_str()
+            .is_some_and(|text| text.contains("never the approved file")),
+        "{reply}"
+    );
     let text = reply.to_string();
     for secret in [
         bench.root.path().to_string_lossy().into_owned(),
@@ -239,6 +247,25 @@ async fn accepting_a_not_loadable_item_says_what_to_do() {
     );
     assert_eq!(lock_text(&bench), kept);
     assert!(approval_events(&bench).is_empty());
+}
+
+/// Bytes that parse but that the loader refuses (a hyphen in the name): the
+/// accept commits, the next load lists the file as not loadable, no change
+/// item is left, and nothing is served for it, neither the new name nor the
+/// old one.
+#[tokio::test]
+async fn a_replace_of_bytes_the_loader_refuses_commits_and_is_never_served() {
+    let bench = Bench::start(&[], &[]).await;
+    let refused = cap("bad-name", "parses, does not load");
+    let item = changed(&bench, &refused).await;
+    let (status, reply) = accepted(&bench, &item).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert!(lock_text(&bench).contains(&digest(&refused)));
+    let listed = bench.listed(NOT_LOADABLE).await;
+    assert_eq!(of_kind(&listed, NOT_LOADABLE).len(), 1, "{listed}");
+    assert!(of_kind(&listed, CHANGED).is_empty(), "{listed}");
+    assert!(!bench.backend.has_capability("bad-name"));
+    assert!(!bench.backend.has_capability("approved"));
 }
 
 /// A confirmation taken before the lock moved fails after the item was

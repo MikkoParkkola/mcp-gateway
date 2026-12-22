@@ -336,6 +336,7 @@ fn a_file_edited_after_the_writers_read_is_not_approved() {
         prior_digest: None,
     };
     let path = Path::new(&fixture.roots[0]).join("b.yaml");
+    let late = std::cell::Cell::new(false);
     let result = approve_with(
         &fixture.config(),
         &fixture.roots,
@@ -343,12 +344,14 @@ fn a_file_edited_after_the_writers_read_is_not_approved() {
         &mut |_, stage| {
             if matches!(stage, Stage::Intent) {
                 std::fs::write(&path, capability("edited later")).expect("a late edit");
+                late.set(true);
             }
             true
         },
         SIDECAR_WAIT,
         identity_known,
     );
+    assert!(late.get(), "the late edit was made at the intent");
     assert!(
         matches!(result, Err(Refusal::Changed)),
         "{:?}",
@@ -376,6 +379,7 @@ fn a_replace_edited_after_the_writers_read_is_not_written() {
         lock_digest: &fixture.lock_digest,
         prior_digest: Some(&shown_entry),
     };
+    let late = std::cell::Cell::new(false);
     let result = approve_with(
         &fixture.config(),
         &fixture.roots,
@@ -383,12 +387,14 @@ fn a_replace_edited_after_the_writers_read_is_not_written() {
         &mut |_, stage| {
             if matches!(stage, Stage::Intent) {
                 std::fs::write(&path, format!("{reviewed}# and again\n")).expect("a late edit");
+                late.set(true);
             }
             true
         },
         SIDECAR_WAIT,
         identity_known,
     );
+    assert!(late.get(), "the late edit was made at the intent");
     assert!(
         matches!(result, Err(Refusal::Changed)),
         "{:?}",

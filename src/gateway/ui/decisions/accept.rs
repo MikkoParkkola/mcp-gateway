@@ -53,8 +53,8 @@ pub(super) fn shadowed() -> Response {
         StatusCode::CONFLICT,
         "name_taken",
         "another entry in the lock owns this file's name. Change the name in this file, \
-         delete this copy (never the approved file it duplicates), or edit the other entry \
-         by hand. Nothing was written",
+         delete it if it is only a copy (never the approved file), or edit the other \
+         entry by hand. Nothing was written",
     )
 }
 
