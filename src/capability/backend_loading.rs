@@ -327,7 +327,6 @@ impl CapabilityBackend {
             self.log_committed_lock(observed);
         }
         self.log_summary(&staged.findings);
-        self.warn_shadowed(&installed.shadowed);
         for (name, reason) in &unloaded {
             warn!(
                 backend = %self.name,
