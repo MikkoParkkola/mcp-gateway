@@ -43,20 +43,29 @@ fn description(def: &CapabilityDefinition) -> String {
         .expect("a capability tool carries a description")
 }
 
-/// Every capability definition under `root`; the files that cannot be read or
-/// parsed, named, when any cannot. A YAML file that is not a capability (no
-/// `providers:`) is not one of them.
+/// Every capability definition under `root`; the directories, entries and
+/// files that cannot be listed, read or parsed, named, when any cannot. A
+/// YAML file that is not a capability (no `providers:`) is not one of them.
 fn walk(root: &Path) -> Result<Vec<CapabilityDefinition>, Vec<String>> {
     let mut found = Vec::new();
     let mut bad = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            bad.push(format!("{}: the directory cannot be read", dir.display()));
-            continue;
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                bad.push(format!("{}: {error}", dir.display()));
+                continue;
+            }
         };
-        for entry in entries.flatten() {
-            let path = entry.path();
+        for entry in entries {
+            let path = match entry {
+                Ok(entry) => entry.path(),
+                Err(error) => {
+                    bad.push(format!("{}: an entry: {error}", dir.display()));
+                    continue;
+                }
+            };
             if path.is_dir() {
                 stack.push(path);
             } else if path.extension().is_some_and(|e| e == "yaml") {
@@ -64,7 +73,7 @@ fn walk(root: &Path) -> Result<Vec<CapabilityDefinition>, Vec<String>> {
                     Err(error) => bad.push(format!("{}: {error}", path.display())),
                     Ok(text) => match crate::yaml::from_str::<CapabilityDefinition>(&text) {
                         Ok(def) => found.push(def),
-                        Err(error) if text.contains("\nproviders:") => {
+                        Err(error) if text.lines().any(|l| l.starts_with("providers:")) => {
                             bad.push(format!("{}: {error}", path.display()));
                         }
                         Err(_) => {}
@@ -101,6 +110,7 @@ fn marker_of(defs: &[CapabilityDefinition], name: &str, property: &str) -> Optio
         .unwrap_or_else(|e| panic!("{name}.{property}: {e}"))
 }
 
+/// Fails if one shipped marker is removed.
 #[test]
 fn every_address_property_answers() {
     let Some(defs) = shipped() else { return };
@@ -122,12 +132,14 @@ fn every_address_property_answers() {
     );
 }
 
+/// Fails if an unset marker is treated as `not_asked`.
 #[test]
 fn a_new_address_property_must_answer() {
     let def = capability("fetcher", &json!({"url": {"type": "string"}}), "/x");
     assert_eq!(unanswered_address_properties(&def), vec!["url".to_owned()]);
 }
 
+/// Fails if the parser reads leniently.
 #[test]
 fn an_invalid_marker_fails() {
     for bad in [
@@ -143,6 +155,18 @@ fn an_invalid_marker_fails() {
     }
     let def = capability("typo", &json!({"url": marked(json!("fetch"))}), "/x");
     assert_eq!(unanswered_address_properties(&def), vec!["url".to_owned()]);
+    // An invalid marker reads as the stronger wording, never as `not_asked`.
+    assert!(
+        description(&def).contains(&runs_line("url")),
+        "{}",
+        description(&def)
+    );
+    // A marker is checked on any property, not only an address-shaped one.
+    let neutral = capability("typo2", &json!({"target": marked(json!("fetch"))}), "/x");
+    assert_eq!(
+        unanswered_address_properties(&neutral),
+        vec!["target".to_owned()]
+    );
     assert_eq!(service_loads(&json!({"type": "string"})), Ok(None));
     assert_eq!(
         service_loads(&marked(json!("not_asked"))),
@@ -158,6 +182,7 @@ fn an_invalid_marker_fails() {
     );
 }
 
+/// Fails if names match lower-case only or by substring.
 #[test]
 fn camel_case_and_snake_case_names_are_listed() {
     let input = json!({"properties": {
@@ -171,6 +196,7 @@ fn camel_case_and_snake_case_names_are_listed() {
         "reference": {"type": "string", "description": "see https://example.com/x"},
         "curl_flags": {"type": "string"},
         "hurl": {"type": "string"},
+        "linkedin_id": {"type": "string"},
         "unfurl_links": {"type": "boolean"}
     }});
     let mut listed = address_properties(&input);
@@ -192,6 +218,7 @@ fn camel_case_and_snake_case_names_are_listed() {
     assert_eq!(listed, expected);
 }
 
+/// Fails if the name is read as the evidence.
 #[test]
 fn the_name_is_not_the_evidence() {
     let unmarked = capability(
@@ -207,6 +234,7 @@ fn the_name_is_not_the_evidence() {
     );
 }
 
+/// Fails if array properties are skipped.
 #[test]
 fn array_properties_are_listed_and_worded() {
     let mut urls = marked(json!("load"));
@@ -220,14 +248,15 @@ fn array_properties_are_listed_and_worded() {
     assert!(description(&def).contains("each address in `urls`"));
 }
 
+/// Fails if one of these markers is removed.
 #[test]
 fn the_known_loads_are_marked() {
     let Some(defs) = shipped() else { return };
     for (name, property, expected) in [
         ("wayback_save", "url", ServiceLoads::LoadAndRun),
         ("screenshot_url", "url", ServiceLoads::LoadAndRun),
-        ("firecrawl_scrape", "url", ServiceLoads::Load),
-        ("tavily_extract", "urls", ServiceLoads::Load),
+        ("firecrawl_scrape", "url", ServiceLoads::LoadAndRun),
+        ("tavily_extract", "urls", ServiceLoads::LoadAndRun),
         ("image_to_text", "image_url", ServiceLoads::Load),
         ("audio_transcribe", "audio_url", ServiceLoads::Load),
     ] {
@@ -239,6 +268,7 @@ fn the_known_loads_are_marked() {
     }
 }
 
+/// Fails if one of these is marked `load`.
 #[test]
 fn the_known_not_asked_are_marked() {
     let Some(defs) = shipped() else { return };
@@ -261,6 +291,7 @@ fn the_known_not_asked_are_marked() {
     }
 }
 
+/// Fails if the inventory is built from the heuristic.
 #[test]
 fn the_inventory_comes_from_the_markers() {
     // A neutral name the heuristic does not list: the marker still counts.
@@ -273,27 +304,65 @@ fn the_inventory_comes_from_the_markers() {
 }
 
 fn loads_line(property: &str) -> String {
-    format!("The service loads the address in `{property}` from its own network.")
+    format!(
+        "This request asks the service to load the address in `{property}` from its own network."
+    )
 }
 
 fn runs_line(property: &str) -> String {
     format!(
-        "The service loads and runs the page at the address in `{property}` from its own network."
+        "This request asks the service to load and run the page at the address in `{property}` from its own network."
     )
 }
 
+/// The sentence the description carries for one property marked `load` or
+/// `load_and_run`.
+fn sentence_for(def: &CapabilityDefinition, property: &str, loads: ServiceLoads) -> String {
+    let array = def.schema.input["properties"][property]["type"] == json!("array");
+    match (loads, array) {
+        (ServiceLoads::LoadAndRun, false) => runs_line(property),
+        (ServiceLoads::LoadAndRun, true) => format!(
+            "This request asks the service to load and run the page at each address in `{property}` from its own network."
+        ),
+        (_, false) => loads_line(property),
+        (_, true) => format!(
+            "This request asks the service to load each address in `{property}` from its own network."
+        ),
+    }
+}
+
+/// Fails if the sentence goes after the first line instead of the first
+/// sentence (and if the generation is dropped).
 #[test]
 fn the_description_says_it() {
     let Some(defs) = shipped() else { return };
     for (name, expected) in [
         ("wayback_save", runs_line("url")),
         ("screenshot_url", runs_line("url")),
-        ("firecrawl_scrape", loads_line("url")),
+        ("firecrawl_scrape", runs_line("url")),
+        ("image_to_text", loads_line("image_url")),
     ] {
         let def = defs.iter().find(|d| d.name == name).expect("ships");
         assert!(description(def).contains(&expected), "{name}");
     }
-    // Parameters in sorted order, on the line after the first line.
+    let tavily = defs
+        .iter()
+        .find(|d| d.name == "tavily_extract")
+        .expect("ships");
+    assert!(description(tavily).contains("the page at each address in `urls`"));
+    // Every shipped marked property, not only the named ones.
+    for def in &defs {
+        for (property, loads) in loaded_addresses(def) {
+            let expected = sentence_for(def, &property, loads);
+            assert!(
+                description(def).contains(&expected),
+                "{}.{property}",
+                def.name
+            );
+        }
+    }
+    // Properties in sorted order, each on its own line after the first
+    // sentence, inside the first paragraph.
     let def = capability(
         "two",
         &json!({"b_url": marked(json!("load")), "a_url": marked(json!("load_and_run"))}),
@@ -305,8 +374,18 @@ fn the_description_says_it() {
     let b = text.find(&loads_line("b_url")).expect("b_url is named");
     assert!(first_break < a && a < b, "{text}");
     assert!(b < text.find("\n\n").expect("two paragraphs"), "{text}");
+    // A first sentence that wraps across lines is not split.
+    let mut wrapped = capability("wrapped", &json!({"url": marked(json!("load"))}), "/w");
+    wrapped.description =
+        "Lead sentence that wraps\nonto a second line. More text.\n\nNext.".into();
+    let text = description(&wrapped);
+    assert!(
+        text.contains(&format!("onto a second line.\n{}", loads_line("url"))),
+        "{text}"
+    );
 }
 
+/// Fails if the sentence goes at the end of the first paragraph.
 #[test]
 fn the_sentence_survives_search_detail() {
     use crate::gateway::search_disclosure::{one_line_purpose, when_to_use};
@@ -314,17 +393,33 @@ fn the_sentence_survives_search_detail() {
     let def = capability("one", &json!({"url": marked(json!("load"))}), "/o");
     let text = description(&def);
     assert!(when_to_use(&text).contains(&loads_line("url")), "L1");
-    assert!(!one_line_purpose(&text).contains("The service"), "L0");
+    assert!(!one_line_purpose(&text).contains("This request"), "L0");
     assert!(text.contains(&loads_line("url")), "L2 and the listing");
-    // The real first paragraph is long: the line still fits inside the L1 cap.
+    // Every shipped marked definition, wayback_save (whose first paragraph
+    // is longer than the L1 cap) among them.
     let Some(defs) = shipped() else { return };
-    let save = defs
-        .iter()
-        .find(|d| d.name == "wayback_save")
-        .expect("ships");
-    assert!(when_to_use(&description(save)).contains(&runs_line("url")));
+    let mut checked = Vec::new();
+    for def in &defs {
+        let text = description(def);
+        for (property, loads) in loaded_addresses(def) {
+            let expected = sentence_for(def, &property, loads);
+            assert!(
+                when_to_use(&text).contains(&expected),
+                "{}.{property} L1",
+                def.name
+            );
+            assert!(
+                !one_line_purpose(&text).contains("This request"),
+                "{} L0",
+                def.name
+            );
+            checked.push(def.name.clone());
+        }
+    }
+    assert!(checked.contains(&"wayback_save".to_owned()), "{checked:?}");
 }
 
+/// Fails if unknown property keys are stripped.
 #[test]
 fn the_marker_is_in_the_advertised_schema() {
     let mut input = json!({
@@ -355,13 +450,16 @@ fn the_marker_is_in_the_advertised_schema() {
     );
 }
 
+/// Fails if a sentence is appended for every address property.
 #[test]
 fn not_asked_changes_nothing() {
     let asked = capability("same", &json!({"url": marked(json!("not_asked"))}), "/s");
     let unmarked = capability("same", &json!({"url": {"type": "string"}}), "/s");
     assert_eq!(description(&asked), description(&unmarked));
+    assert!(!description(&asked).contains("from its own network"));
 }
 
+/// Fails if a reachability filter is added.
 #[test]
 fn a_bound_and_a_schema_only_input_answer_alike() {
     let input = json!({"url": {"type": "string"}});
@@ -377,6 +475,7 @@ fn a_bound_and_a_schema_only_input_answer_alike() {
     );
 }
 
+/// Fails if the walk skips an unparseable capability silently.
 #[test]
 fn an_unreadable_definition_fails_the_walk() {
     let dir = tempfile::tempdir().expect("a temp dir");
