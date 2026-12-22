@@ -780,8 +780,8 @@ jobs:
       # --ignore-installed so a copy already present cannot skip the hash
       # check (--force-reinstall would try to remove the system package).
       # --only-binary=:all: refuses the source archive, whose isolated build
-      # could fetch build dependencies outside the hash lock. The
-      # import line fails the step if another PyYAML build is the one that loads.
+      # could fetch build dependencies outside the hash lock. The import line
+      # is a version check: it fails the step if the PyYAML that loads is not 6.0.3.
       - name: CodeQL paths-ignore hides no product file (MIK-8490)
         if: *not-docs-only
         run: |
