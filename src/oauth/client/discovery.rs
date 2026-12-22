@@ -124,6 +124,44 @@ fn quoted_string(s: &str) -> Option<(String, &str)> {
     None
 }
 
+/// Whether `s` is `scheme://host[:port]` with at most one `/` after it, read
+/// as raw text: userinfo, a path, a query or a fragment disqualifies it.
+fn bare_origin(s: &str) -> bool {
+    let Some((_, authority)) = s.split_once("://") else {
+        return false;
+    };
+    let authority = authority.strip_suffix('/').unwrap_or(authority);
+    !authority.is_empty() && !authority.contains(['/', '\\', '?', '#', '@'])
+}
+
+/// Whether `pin` respells `advertised`: the same string, or for two bare
+/// origins the same text with or without one trailing `/`. Never parsed, so
+/// case, ports and encodings must already agree.
+fn respells(pin: &str, advertised: &str) -> bool {
+    pin == advertised
+        || (bare_origin(pin)
+            && bare_origin(advertised)
+            && (pin.strip_suffix('/') == Some(advertised)
+                || advertised.strip_suffix('/') == Some(pin)))
+}
+
+/// Accept an `oauth.issuer` pin only as a respelling of the authorization
+/// server the resource advertises ([`respells`]), on `https` or loopback
+/// `http`. A pin is never a discovery target of its own, so with nothing
+/// advertised it is refused. The refusal names no URL.
+pub(super) fn check_pin(pin: &str, advertised: Option<&str>) -> Result<()> {
+    #[allow(unreachable_code)]
+    return Ok(()); // RED-STUB
+    let why = match (url::Url::parse(pin), advertised) {
+        (Err(_), _) => "it is not an absolute URL",
+        (Ok(url), _) if !crate::gateway::is_tls_or_loopback(&url) => "it must be https",
+        (Ok(_), None) => "the resource advertises no authorization server to respell",
+        (Ok(_), Some(adv)) if respells(pin, adv) => return Ok(()),
+        (Ok(_), Some(_)) => "it names another authorization server than the resource advertises",
+    };
+    Err(Error::OAuth(format!("OAuth issuer pin refused: {why}")))
+}
+
 /// What one candidate URL answered. Only a found document is held to §3.3;
 /// a destination refusal is not an outcome here but an error that ends the
 /// walk.
@@ -135,6 +173,13 @@ enum Fetched {
 }
 
 impl OAuthClient {
+    /// This client with the operator's `oauth.issuer` pin, if any.
+    #[must_use]
+    pub(crate) fn with_pinned_issuer(mut self, pin: Option<String>) -> Self {
+        self.pinned_issuer = pin;
+        self
+    }
+
     /// The metadata document describing this backend, or `None` when no
     /// candidate has one (the caller then uses the origin, as before).
     ///
@@ -308,6 +353,37 @@ mod tests {
             names("https://h/mcp", "https://H/mcp"),
             "the configured URL as serialized"
         );
+    }
+
+    #[test]
+    fn a_pin_respells_only_a_bare_origin_and_only_by_one_slash() {
+        let pin = |p: &str, adv: &str| check_pin(p, Some(adv)).is_ok();
+        assert!(pin("https://idp", "https://idp/"), "Google's shape");
+        assert!(pin("https://idp/", "https://idp"));
+        assert!(pin("https://idp/t", "https://idp/t"), "the same string");
+        assert!(!pin("https://idp/t", "https://idp/t/"), "a path is not an origin");
+        assert!(!pin("https://idp/", "https://idp//"));
+        assert!(!pin("https://idp?x", "https://idp?x/"));
+        assert!(!pin("https://idp#f", "https://idp#f/"));
+        assert!(!pin("https://u@idp", "https://u@idp/"));
+        assert!(!pin("https://idp\\x", "https://idp\\x/"));
+        assert!(!pin("https://IDP", "https://idp/"), "compared as text");
+        assert!(!pin("https://other", "https://idp/"));
+    }
+
+    #[test]
+    fn a_pin_must_be_https_off_this_machine_and_name_no_url_when_refused() {
+        let e = check_pin("http://idp.test", Some("http://idp.test")).unwrap_err();
+        assert!(e.to_string().contains("must be https"), "{e}");
+        assert!(check_pin("http://127.0.0.1:1", Some("http://127.0.0.1:1/")).is_ok());
+        assert!(check_pin("not a url", Some("https://idp/")).is_err());
+        let e = check_pin("https://hunter2.test", Some("https://idp/")).unwrap_err();
+        assert!(!e.to_string().contains("hunter2"), "leaked: {e}");
+    }
+
+    #[test]
+    fn a_pin_with_nothing_advertised_is_refused() {
+        assert!(check_pin("https://accounts.google.com", None).is_err());
     }
 
     fn hint(values: &[&str]) -> Option<String> {

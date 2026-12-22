@@ -200,6 +200,18 @@ pub struct OAuthConfig {
     /// ignores this flag — the sole caller always owns the token.
     #[serde(default)]
     pub shared_account: bool,
+    /// The authorization server's issuer, fixed by the operator.
+    ///
+    /// Leave it unset: discovery takes the issuer the resource advertises and
+    /// holds the server's metadata to it exactly. It exists for a provider
+    /// that spells its own issuer two ways. Google's resources advertise
+    /// `https://accounts.google.com/` and its metadata says
+    /// `https://accounts.google.com`, so a Google backend sets the latter.
+    /// Discovery refuses a pin that is not `https`, that differs from the
+    /// advertised issuer by more than one trailing `/` on an origin, or that
+    /// the fetched metadata does not repeat exactly.
+    #[serde(default)]
+    pub issuer: Option<String>,
 }
 
 // Manual `Debug` that redacts the fixed OAuth client secret (CWE-532, mirrors
@@ -218,6 +230,7 @@ impl std::fmt::Debug for OAuthConfig {
             .field("callback_path", &self.callback_path)
             .field("token_refresh_buffer_secs", &self.token_refresh_buffer_secs)
             .field("shared_account", &self.shared_account)
+            .field("issuer", &self.issuer) // RED-STUB
             .finish()
     }
 }

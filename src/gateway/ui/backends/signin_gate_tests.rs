@@ -73,6 +73,7 @@ async fn state() -> (Arc<AppState>, crate::gateway::router::tests::FixtureDir) {
             callback_path: None,
             token_refresh_buffer_secs: None,
             shared_account: false,
+            issuer: None,
         }),
         ..BackendConfig::default()
     };

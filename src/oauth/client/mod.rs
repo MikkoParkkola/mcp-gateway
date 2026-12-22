@@ -59,6 +59,9 @@ pub struct OAuthClient {
     /// OAuth server base URL (discovered from metadata)
     oauth_base_url: Option<String>,
 
+    /// The operator's `oauth.issuer` pin, if any (see `discovery::check_pin`).
+    pinned_issuer: Option<String>,
+
     /// Authorization server metadata
     auth_metadata: Option<AuthorizationServerMetadata>,
 
@@ -254,6 +257,7 @@ impl OAuthClient {
             login_gate: None,
             resource_url,
             oauth_base_url: None,
+            pinned_issuer: None,
             auth_metadata: None,
             resource_metadata: None,
             storage,

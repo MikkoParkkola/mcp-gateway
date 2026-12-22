@@ -218,6 +218,7 @@ pub(super) async fn gateway_oauth_backend() -> Arc<Backend> {
             oauth: Some(OAuthConfig {
                 enabled: true,
                 shared_account: false,
+                issuer: None,
                 scopes: vec![],
                 client_id: None,
                 client_secret: None,

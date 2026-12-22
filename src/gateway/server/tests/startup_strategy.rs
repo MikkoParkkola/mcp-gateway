@@ -146,6 +146,7 @@ fn backend_with_oauth(enabled: bool, shared: bool) -> BackendConfig {
             callback_path: None,
             token_refresh_buffer_secs: Some(300),
             shared_account: shared,
+            issuer: None,
         }),
         ..BackendConfig::default()
     }

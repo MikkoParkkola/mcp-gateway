@@ -547,6 +547,64 @@ mod tests {
             Unresolved::Malformed
         );
     }
+
+    type Backends = std::collections::HashMap<String, crate::config::BackendConfig>;
+
+    fn oauth_backend(enabled: bool, client_id: &str, client_secret: &str) -> Backends {
+        let oauth = crate::config::OAuthConfig {
+            enabled,
+            client_id: Some(client_id.into()),
+            client_secret: Some(client_secret.into()),
+            ..Default::default()
+        };
+        let backend = crate::config::BackendConfig {
+            oauth: Some(oauth),
+            ..Default::default()
+        };
+        Backends::from([("g".to_string(), backend)])
+    }
+
+    fn evaluate(backends: &mut Backends, overlay: &EnvOverlay) -> Vec<String> {
+        let mut unresolved = Vec::new();
+        evaluate_backends(backends, overlay, &mut unresolved, &mut Default::default());
+        unresolved
+    }
+
+    fn client(backends: &Backends) -> (Option<&str>, Option<&str>) {
+        let oauth = backends["g"].oauth.as_ref().expect("oauth");
+        (oauth.client_id.as_deref(), oauth.client_secret.as_deref())
+    }
+
+    #[test]
+    fn oauth_client_credentials_resolve_whole_value_references() {
+        let (_d, o) = overlay("SR_G_ID=cid-1\nSR_G_SECRET=s3cr3t\n");
+        let mut backends = oauth_backend(true, "env:SR_G_ID", "env:SR_G_SECRET");
+        assert_eq!(evaluate(&mut backends, &o), Vec::<String>::new());
+        assert_eq!(client(&backends), (Some("cid-1"), Some("s3cr3t")));
+    }
+
+    /// Only whole-value references: a literal is kept as written, `${` and
+    /// all, as these fields were before references reached them.
+    #[test]
+    fn an_unresolvable_oauth_reference_is_refused_naming_its_field() {
+        let (_d, o) = overlay("SR_OTHER=x\n");
+        let mut backends = oauth_backend(true, "id-${SR_KEPT}", "env:SR_G_UNSET");
+        let unresolved = evaluate(&mut backends, &o);
+        assert_eq!(unresolved.len(), 1, "{unresolved:?}");
+        assert!(
+            unresolved[0].contains("backends.g.oauth.client_secret"),
+            "{unresolved:?}"
+        );
+        assert_eq!(client(&backends).0, Some("id-${SR_KEPT}"));
+    }
+
+    #[test]
+    fn a_disabled_oauth_stanza_keeps_its_references_verbatim() {
+        let (_d, o) = overlay("SR_OTHER=x\n");
+        let mut backends = oauth_backend(false, "env:SR_G_ID", "env:SR_G_UNSET");
+        assert_eq!(evaluate(&mut backends, &o), Vec::<String>::new());
+        assert_eq!(client(&backends), (Some("env:SR_G_ID"), Some("env:SR_G_UNSET")));
+    }
 }
 
 // MIK-8365: the transparency-log HMAC key resolves like every other secret.

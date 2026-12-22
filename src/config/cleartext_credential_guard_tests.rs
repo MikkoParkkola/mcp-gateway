@@ -33,6 +33,7 @@ fn with_oauth(mut backend: BackendConfig) -> BackendConfig {
         callback_path: None,
         token_refresh_buffer_secs: Some(300),
         shared_account: false,
+        issuer: None,
     });
     backend
 }

@@ -114,6 +114,7 @@ impl Backend {
             },
         )
         .with_login_gate(Arc::clone(&self.login_gate))
+        .with_pinned_issuer(oauth_config.issuer.clone())
         .with_sign_in_status(Arc::clone(&self.sign_in.status));
 
         #[cfg(test)]

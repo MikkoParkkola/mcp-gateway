@@ -138,6 +138,7 @@ async fn hardened_backend_oauth_discovery_is_pinned() {
                 callback_path: None,
                 token_refresh_buffer_secs: Some(300),
                 shared_account: false,
+                issuer: None,
             }),
             ..BackendConfig::default()
         };
@@ -568,6 +569,7 @@ fn refused_before_connecting() -> Arc<Backend> {
         callback_path: None,
         token_refresh_buffer_secs: Some(300),
         shared_account: false,
+        issuer: None,
     };
     Arc::new(Backend::new(
         "b",
@@ -663,6 +665,7 @@ async fn oauth_at_loopback() -> (Arc<Backend>, Arc<AtomicUsize>) {
                 callback_path: None,
                 token_refresh_buffer_secs: Some(300),
                 shared_account: false,
+                issuer: None,
             }),
             ..BackendConfig::default()
         },

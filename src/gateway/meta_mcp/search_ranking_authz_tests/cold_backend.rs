@@ -324,6 +324,7 @@ async fn a_cache_read_never_fills_an_identity_bound_backend() {
         oauth: Some(OAuthConfig {
             enabled: true,
             shared_account: false,
+            issuer: None,
             scopes: vec![],
             client_id: None,
             client_secret: None,

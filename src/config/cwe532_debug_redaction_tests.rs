@@ -52,6 +52,7 @@ fn oauth_config_debug_redacts_client_secret() {
         callback_path: None,
         token_refresh_buffer_secs: Some(300),
         shared_account: false,
+        issuer: None,
     };
     let dbg = format!("{cfg:?}");
     assert!(!dbg.contains(SENTINEL), "leaked client_secret: {dbg}");
@@ -63,4 +64,18 @@ fn oauth_config_debug_redacts_client_secret() {
         dbg.contains("client-123"),
         "client_id should stay visible: {dbg}"
     );
+}
+
+// An issuer pin is a URL, and a URL can carry userinfo, a query or a tenant
+// path: Debug shows its origin only.
+#[cfg(tp3)]
+#[test]
+fn oauth_config_debug_shows_only_the_origin_of_an_issuer_pin() {
+    let cfg = OAuthConfig {
+        issuer: Some(format!("https://u:{SENTINEL}@idp.test/{SENTINEL}?k={SENTINEL}")),
+        ..OAuthConfig::default()
+    };
+    let dbg = format!("{cfg:?}");
+    assert!(!dbg.contains(SENTINEL), "leaked issuer pin: {dbg}");
+    assert!(dbg.contains("https://idp.test"), "the origin stays: {dbg}");
 }

@@ -94,6 +94,7 @@ fn oauth_requires_per_user_isolation_reflects_config() {
         callback_path: None,
         token_refresh_buffer_secs: Some(300),
         shared_account: shared,
+        issuer: None,
     };
     // Enabled, gateway-held, not blessed shared → guard MUST fire.
     assert!(
@@ -130,6 +131,7 @@ fn create_oauth_client_refuses_identity_propagation_backends() {
         callback_path: None,
         token_refresh_buffer_secs: Some(300),
         shared_account: false,
+        issuer: None,
     };
     let idp = |strategy: crate::identity_propagation::PropagationStrategyKind| {
         crate::identity_propagation::IdentityPropagationConfig {

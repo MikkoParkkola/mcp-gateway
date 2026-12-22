@@ -105,6 +105,7 @@ async fn a_refused_backend_keeps_its_state_and_still_needs_sign_in() {
             callback_path: None,
             token_refresh_buffer_secs: None,
             shared_account: false,
+            issuer: None,
         }),
         ..crate::config::BackendConfig::default()
     };

@@ -231,6 +231,7 @@ async fn a_session_whose_minting_key_a_reload_removed_cannot_sign_in() {
                     callback_path: None,
                     token_refresh_buffer_secs: None,
                     shared_account: false,
+                    issuer: None,
                 }),
                 ..BackendConfig::default()
             },

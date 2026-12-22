@@ -88,6 +88,7 @@ fn oauth_block() -> OAuthConfig {
         callback_path: None,
         token_refresh_buffer_secs: None,
         shared_account: false,
+        issuer: None,
     }
 }
 

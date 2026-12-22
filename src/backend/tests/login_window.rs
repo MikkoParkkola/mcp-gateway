@@ -151,6 +151,7 @@ pub(crate) fn login_backend_with(
                 callback_path: None,
                 token_refresh_buffer_secs: Some(300),
                 shared_account: matches!(account, Account::Shared),
+                issuer: None,
             }),
             ..BackendConfig::default()
         },

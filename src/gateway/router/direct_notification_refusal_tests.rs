@@ -321,6 +321,7 @@ async fn a_shared_personal_login_refuses_on_a_multi_user_gateway() {
         callback_path: None,
         token_refresh_buffer_secs: Some(300),
         shared_account: false,
+        issuer: None,
     };
     let gw = gateway(
         BackendConfig {
@@ -486,6 +487,7 @@ fn shared_login() -> BackendConfig {
         callback_path: None,
         token_refresh_buffer_secs: Some(300),
         shared_account: false,
+        issuer: None,
     };
     BackendConfig {
         oauth: Some(oauth),
