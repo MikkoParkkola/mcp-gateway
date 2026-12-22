@@ -274,8 +274,10 @@ async fn a_write_answer_is_never_stored() {
 // --- The capability route (r3/r5: the capability's own `read_only`) ---------
 
 /// A capability `name` on the capability backend `capabilities`, reached at a
-/// counting fixture-host endpoint. No `cache:` block, so the executor's own
-/// cache is off and any hit is the outer response cache's (r4, muse H2).
+/// counting fixture-host endpoint. With no `cache:` block the executor's own
+/// cache is off and any hit is the outer response cache's (r4, muse H2); the
+/// ttl rows splice a block in through `metadata`, and the executor's cache
+/// then follows that declaration.
 async fn counting_capability(meta: &MetaMcp, name: &str, metadata: &str) -> Arc<AtomicUsize> {
     let hits = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&hits);
@@ -419,6 +421,10 @@ async fn a_call_to_a_removed_backend_is_never_answered_from_cache() {
 
 #[path = "cache_read_only_slot_tests.rs"]
 mod slot;
+
+/// A capability's declared `ttl: 0` or `strategy: none` reaches this cache.
+#[path = "cache_read_only_ttl_tests.rs"]
+mod ttl;
 
 /// A cache hit stored before a value was marked secret is scrubbed
 /// when it is served.
