@@ -327,7 +327,7 @@ pub(super) fn answer(
 fn not_writable(line: Option<&str>) -> Response {
     let mut body = json!({
         "error": "lock_not_writable",
-        "message": "the gateway cannot write this lock",
+        "message": "the gateway cannot write this lock; once it can, open the item again",
     });
     if let Some(line) = line {
         body["message"] = json!("the gateway cannot write this lock; add the entry by hand");

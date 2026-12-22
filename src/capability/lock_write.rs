@@ -156,13 +156,13 @@ fn current_lock(config: &Path, roots: &[String], shown: &str) -> Result<Lock, Re
 /// not listed for an add), and its name its own old one or not yet taken.
 /// Also the entry replaced, when there is one.
 fn chosen(lock: &Lock, target: &Target) -> Result<(Entry, Option<Entry>, Lock, String), Refusal> {
-    let entry = read_approved(target)?;
     let prior = lock.get(target.root, target.relative).cloned();
     match (&prior, target.prior_digest) {
         (None, None) => {}
         (Some(old), Some(shown)) if old.sha256 == shown => {}
         _ => return Err(Refusal::Changed),
     }
+    let entry = read_approved(target)?;
     let own_name = prior.as_ref().is_some_and(|old| old.name == entry.name);
     if !own_name && lock.has_name(&entry.name) {
         return Err(Refusal::NameTaken);
