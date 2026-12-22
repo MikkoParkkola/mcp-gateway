@@ -515,3 +515,145 @@ async fn a_fresh_accept_of_the_reopened_item_is_written() {
     assert!(text.contains("b.yaml"), "{text}");
     assert_eq!(committed(&bench), 2, "two committed records");
 }
+
+/// Store calls a gated row does not hold, handed to the store it wraps.
+macro_rules! handed_on {
+    ($($call:ident($($arg:ident: $kind:ty),*) -> $out:ty;)*) => {
+        $(fn $call(&self, $($arg: $kind),*) -> $out { self.inner.$call($($arg),*) })*
+    };
+}
+
+/// A governance store that holds the first committed approval record until
+/// the row lets it go: the writer has renamed the lock by then and still
+/// holds the sidecar.
+struct Gated {
+    inner: Arc<dyn crate::control_plane::ControlPlaneStore>,
+    reached: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    go: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl crate::control_plane::ControlPlaneStore for Gated {
+    handed_on! {
+        list_grants() -> crate::control_plane::StoreResult<Vec<crate::control_plane::ControlPlaneGrant>>;
+        get_grant(id: &str) -> crate::control_plane::StoreResult<Option<crate::control_plane::ControlPlaneGrant>>;
+        put_grant(grant: crate::control_plane::ControlPlaneGrant) -> crate::control_plane::StoreResult<()>;
+        delete_grant(id: &str) -> crate::control_plane::StoreResult<()>;
+        list_policies() -> crate::control_plane::StoreResult<Vec<crate::control_plane::ControlPlanePolicy>>;
+        get_policy(id: &str) -> crate::control_plane::StoreResult<Option<crate::control_plane::ControlPlanePolicy>>;
+        put_policy(policy: crate::control_plane::ControlPlanePolicy) -> crate::control_plane::StoreResult<()>;
+        delete_policy(id: &str) -> crate::control_plane::StoreResult<()>;
+        read_audit(filter: &crate::control_plane::AuditFilter) -> crate::control_plane::StoreResult<crate::control_plane::AuditPage>;
+    }
+
+    fn append_audit(
+        &self,
+        event: &crate::control_plane::ControlPlaneAuditEvent,
+    ) -> crate::control_plane::StoreResult<()> {
+        let first = event
+            .event_id
+            .ends_with("-committed")
+            .then(|| self.reached.lock().expect("the gate").take())
+            .flatten();
+        if let Some(reached) = first {
+            let _ = reached.send(());
+            // The row's own bound: it sends `go` or drops the sender.
+            let _ = self.go.lock().expect("the gate").recv();
+        }
+        self.inner.append_audit(event)
+    }
+}
+
+/// A bench over `b.yaml` whose first committed record waits at the gate; the
+/// receiver fires when a write reaches it, the sender lets it go.
+async fn gated() -> (
+    Bench,
+    tokio::sync::oneshot::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let (reached, at_gate) = tokio::sync::oneshot::channel();
+    let (go, wait) = std::sync::mpsc::channel();
+    let bench = Bench::start_over(
+        &[("b.yaml", cap("fresh", "a new one"))],
+        &[],
+        move |inner| {
+            Arc::new(Gated {
+                inner,
+                reached: std::sync::Mutex::new(Some(reached)),
+                go: std::sync::Mutex::new(wait),
+            })
+        },
+    )
+    .await;
+    (bench, at_gate, go)
+}
+
+/// The accept of `item`, dropped once its write has renamed the lock: the
+/// request is gone, its blocking write goes on.
+async fn dropped_mid_write(
+    bench: &Bench,
+    item: &Value,
+    at_gate: tokio::sync::oneshot::Receiver<()>,
+) {
+    let mut request = Box::pin(accepted(bench, item));
+    tokio::select! {
+        (status, reply) = &mut request => panic!("answered before the gate: {status} {reply}"),
+        reached = at_gate => reached.expect("the write reaches the gate"),
+    }
+    drop(request);
+}
+
+/// A request dropped after its write renamed the lock still makes its
+/// confirmation stale: the blocking write finishes, and the writer advances
+/// the epoch under the sidecar. The lock is then put back by hand and a copy
+/// of the dropped request sent at once, with nothing reloaded, so the listed
+/// item still carries the old digest and only the writer can refuse it. It
+/// is refused as changed and writes nothing. Fails if the advance moves out
+/// of the writer into `committed()`, which a dropped request never reaches,
+/// or if the request takes the live epoch instead of the listed one.
+#[tokio::test]
+async fn a_copy_of_an_accept_dropped_after_its_rename_writes_nothing() {
+    let (bench, at_gate, go) = gated().await;
+    let item = first_of(&bench.listed(NEW).await, NEW);
+    let before = lock_text(&bench);
+    dropped_mid_write(&bench, &item, at_gate).await;
+    go.send(()).expect("the write still waits");
+    served_when(&bench.state, |_| committed(&bench) == 1).await;
+    std::fs::write(bench.cfg.path().join("capabilities.lock"), &before).expect("restore");
+    let (status, reply) = accepted(&bench, &item).await;
+    assert_eq!(
+        (status, reply["error"].clone()),
+        (StatusCode::CONFLICT, json!("scope_changed")),
+        "{reply}"
+    );
+    assert_eq!(lock_text(&bench), before, "no entry written");
+    assert_eq!(committed(&bench), 1, "one committed record");
+}
+
+/// A copy admitted after the first request was dropped mid-write passes the
+/// listing's check (nothing was republished) and waits for the sidecar. The
+/// lock is put back by hand before the copy gets it, so only the epoch,
+/// checked under the sidecar, says the confirmation was used: the copy is
+/// refused as changed and writes nothing. Fails if the writer's epoch check
+/// is removed.
+#[tokio::test]
+async fn a_queued_copy_of_an_applied_accept_writes_nothing() {
+    let (bench, at_gate, go) = gated().await;
+    let item = first_of(&bench.listed(NEW).await, NEW);
+    let before = lock_text(&bench);
+    dropped_mid_write(&bench, &item, at_gate).await;
+    let mut copy = Box::pin(accepted(&bench, &item));
+    assert!(
+        futures::poll!(copy.as_mut()).is_pending(),
+        "the copy waits on the first write's sidecar"
+    );
+    std::fs::write(bench.cfg.path().join("capabilities.lock"), &before).expect("restore");
+    go.send(()).expect("the write still waits");
+    let (status, reply) = copy.await;
+    assert_eq!(
+        (status, reply["error"].clone()),
+        (StatusCode::CONFLICT, json!("scope_changed")),
+        "{reply}"
+    );
+    assert_eq!(lock_text(&bench), before, "no entry written");
+    assert_eq!(committed(&bench), 1, "one committed record");
+}
