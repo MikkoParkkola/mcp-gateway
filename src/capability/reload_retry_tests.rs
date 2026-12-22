@@ -424,8 +424,7 @@ fn a_root_stopped_at_a_reader_bound_is_not_read_again() {
         "the bounded root leaves the reload incomplete"
     );
 
-    let fix = fixture();
-    bound_root_a(&fix);
+    // The same backend: the bound-only reload used no span, so this one has it.
     fix.hide_b();
     let mixed = reload(&fix, |read| {
         // b's first re-read: b heals, with a new file in it.

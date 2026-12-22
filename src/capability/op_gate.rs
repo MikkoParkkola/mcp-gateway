@@ -100,13 +100,16 @@ pub(crate) fn take_reached_at() -> Vec<tokio::time::Instant> {
 
 /// [`arm`], with this thread's reaches kept out of the shared arrival log.
 pub(crate) fn arm_quiet(gates: Vec<Gate>) {
-    QUIET.with(|quiet| quiet.set(true));
     arm(gates);
+    QUIET.with(|quiet| quiet.set(true));
 }
 
 /// Replace this thread's armed steps. A reload runs on the thread that armed
-/// them: the reaches are synchronous, before that thread's next await.
+/// them: the reaches are synchronous, before that thread's next await. Its
+/// reaches are logged again and its reach times start afresh.
 pub(crate) fn arm(gates: Vec<Gate>) {
+    QUIET.with(|quiet| quiet.set(false));
+    REACHED_AT.with(|times| times.borrow_mut().clear());
     GATES.with(|slot| *slot.borrow_mut() = gates);
 }
 
