@@ -8,6 +8,18 @@
 // string goes in with textContent. The shell is imported by its exact hashed
 // name, so this page registers in the same module instance the document loaded.
 import { go, register, ApiError } from '/ui/assets/shell.js';
+import { spark, isCount, localTime } from '/ui/assets/chart.js';
+
+/**
+ * The trend column's words (frame 48s). This is their one copy: the ui-test rows read them from here.
+ * Composed fresh for the frozen design's meaning (frame 48s): the newest half hour is still being
+ * counted, so a line's last point can read low.
+ */
+export const TREND_WORDS = {
+  none: 'No trend yet',
+  partial: 'the latest half hour is not over yet',
+  note: 'The newest half hour is still being counted, so a line that reaches it may read low there until it ends.',
+};
 
 /** One element: attributes set through setAttribute, children appended as nodes or text. */
 function h(tag, attrs = {}, ...children) {
@@ -55,12 +67,14 @@ function catalogueLink(text, narrowing) {
 
 /** Read every tool, sorted A to Z, with the server list beside it. */
 async function readTools(api) {
-  const { tools } = await api('/ui/api/tools');
+  const { tools, series_start: start, counts_since: since } = await api('/ui/api/tools');
   const list = (Array.isArray(tools) ? tools : [])
     .filter((t) => t && typeof t.name === 'string' && typeof t.server === 'string')
     .sort(BYNAME);
   const servers = [...new Set(list.map((t) => t.server))].sort((a, b) => a.localeCompare(b));
-  return { list, servers };
+  // The series' two times, as served (unix seconds, or null with no counter store).
+  const when = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  return { list, servers, times: { start: when(start), since: when(since) } };
 }
 
 const plural = (n, one, many) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
@@ -160,6 +174,36 @@ function changeWord(hour, prev) {
   return `${hour > prev ? '↗' : '↘'} ${d}% vs hour before`;
 }
 
+const HALF_HOUR = 1800;
+/**
+ * The trend column's period from the answer's two times (frame 48s): null when no line can
+ * be drawn (no series_start, or fewer than two half hours were counted whole); else the header's
+ * words and the first entry kept. Entry i covers [start + i·30 min, +30 min). A half hour already under
+ * way when counting began is not drawn: the line starts at the first whole one, and the header names it.
+ * The newest half hour, still being counted, is kept.
+ */
+function trendPeriod({ start, since }) {
+  if (start === null) return null;
+  const first = since === null ? 0 : Math.max(0, Math.ceil((since - start) / HALF_HOUR));
+  if (first >= 11) return null;
+  const t = localTime(start + first * HALF_HOUR);
+  // The date only when the start is not today, in the browser's own zone.
+  return { header: `Since ${t.today ? '' : `${t.day} `}${t.clock}`, first };
+}
+
+/** One row's trend cell: the shared sparkline when two counts are left, else the no-trend words. */
+function trendCell(t, period) {
+  const kept = period && Array.isArray(t.calls_series) ? t.calls_series.slice(period.first).map((v) => (isCount(v) ? v : null)) : [];
+  const counts = kept.filter((v) => v !== null);
+  if (counts.length < 2) return { cell: h('td', { class: 'tools-trend' }, h('span', { class: 'sr-only' }, TREND_WORDS.none)), drawn: false, newest: false };
+  // The newest half hour is the one still being counted, so its words belong only to a line that draws it.
+  const newest = kept.at(-1) !== null;
+  const [from, to] = [counts[0], counts.at(-1)];
+  const direction = to > from ? 'rising' : to < from ? 'falling' : 'flat';
+  const label = `${period.header}: ${direction}, from ${from} to ${to}, between ${Math.min(...counts)} and ${Math.max(...counts)}${newest ? `; ${TREND_WORDS.partial}` : ''}`;
+  return { cell: h('td', { class: 'tools-trend' }, spark(kept, { unit: { words: 'calls per 30 min' }, label })), drawn: true, newest };
+}
+
 function mostCalled(body, read) {
   const { list } = read;
   // Starts empty: a query left from an earlier catalogue visit would claim a
@@ -195,16 +239,21 @@ function mostCalled(body, read) {
     section.append(h('div', { class: 'tools-called-empty' },
       h('p', { class: 'muted' }, unmeasured ? 'No count for the last hour yet.' : 'No tool calls in the last hour.')));
   } else {
+    const period = trendPeriod(read.times ?? { start: null, since: null });
+    const trends = rows.map((t) => trendCell(t, period));
     // Scrolls in its own region on a narrow screen, reachable from the keyboard.
     section.append(h('div', { class: 'tools-scroll', tabindex: 0, role: 'region', 'aria-label': 'Most called tools' }, h('table', { class: 't tools-called' },
       h('thead', {}, h('tr', {},
         h('th', { scope: 'col' }, 'Tool'), h('th', { scope: 'col' }, 'Server'),
-        h('th', { scope: 'col' }, 'Calls, last hour'), h('th', { scope: 'col' }, 'Change'))),
-      h('tbody', {}, ...rows.map((t) => h('tr', {},
+        h('th', { scope: 'col' }, 'Calls, last hour'), h('th', { scope: 'col' }, period ? period.header : 'Trend'), h('th', { scope: 'col' }, 'Change'))),
+      h('tbody', {}, ...rows.map((t, i) => h('tr', {},
         h('td', {}, h('a', { href: toolPath(t) }, t.name)),
         h('td', { class: 't2' }, t.server),
         h('td', {}, t.calls_1h.toLocaleString('en')),
+        trends[i].cell,
         h('td', {}, changeWord(t.calls_1h, t.calls_prev_1h))))))));
+    // Said once under the table, in plain sight: the hidden text says it per line.
+    if (trends.some((x) => x.newest)) section.append(h('p', { class: 't3 tools-trend-note' }, TREND_WORDS.note));
   }
   section.append(h('i', { class: 'c1', 'aria-hidden': 'true' }), h('i', { class: 'c2', 'aria-hidden': 'true' }));
   body.append(h('div', { class: 'tools-bar' }, search, loadNote()), section);
