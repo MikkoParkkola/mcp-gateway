@@ -350,6 +350,10 @@ async fn r29c_a_double_forked_escapee_is_gone_after_a_client_disconnect() {
             );
             let seen = sleeping_each(&[&mark, &started_mark]);
             if !seen[1].is_empty() {
+                // One pass suffices: `pids()` lists `/proc` whole before any
+                // read, so a control in the listing already existed when the
+                // escapee was read, and an escapee read live then (born
+                // first) was alive beside it.
                 assert!(
                     seen[0].is_empty(),
                     "the second preview started beside the escapee: {seen:?}"

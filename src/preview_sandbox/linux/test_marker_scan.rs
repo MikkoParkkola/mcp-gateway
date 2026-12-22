@@ -35,6 +35,17 @@ pub(crate) fn stat(pid: u32) -> Option<Stat> {
     parse_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
 }
 
+/// Whether a `/proc/<pid>/stat` text names a program other than `sleep`;
+/// `false` unless the whole record parses, so the caller stays fail-closed.
+fn names_other_than_sleep(text: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(text);
+    let name = text
+        .split_once('(')
+        .and_then(|(_, rest)| rest.rsplit_once(')'))
+        .map(|(name, _)| name);
+    parse_stat(&text).is_some() && name.is_some_and(|name| name != "sleep")
+}
+
 /// The state, parent and session in one `/proc/<pid>/stat` text.
 fn parse_stat(text: &str) -> Option<Stat> {
     let (_, after_name) = text.rsplit_once(')')?;
@@ -92,8 +103,10 @@ pub(crate) fn sleeping(marker: &str) -> Vec<u32> {
 ///
 /// No read error may count as "gone". A pid whose `cmdline` or `stat` cannot
 /// be read counts as gone only when `/proc` no longer lists it, the normal
-/// race with a process that exited between the listing and the read; any
-/// other failed read fails the row, naming the pid and the error.
+/// race with a process that exited between the listing and the read. An
+/// unreadable `cmdline` beside a `stat` that parses and names a program
+/// other than `sleep` is not counted: that pid is never a marked sleeper.
+/// Any other failed read fails the row, naming the pid and the error.
 pub(crate) fn sleeping_each(markers: &[&str]) -> Vec<Vec<u32>> {
     let mut found = vec![Vec::new(); markers.len()];
     for pid in pids() {
@@ -138,7 +151,8 @@ enum Judged {
 }
 
 /// The decision, with no I/O: a failed read is an exit only when the probe
-/// answered `NotFound`; any other answer fails the row.
+/// answered `NotFound`, and an unreadable `cmdline` is not counted when the
+/// parsed `stat` names another program; any other answer fails the row.
 fn judge(
     markers: &[&str],
     cmdline: &Result<Vec<u8>, String>,
@@ -155,6 +169,11 @@ fn judge(
     };
     let raw = match cmdline {
         Ok(raw) => raw,
+        // `stat` is world-readable: a pid it names as another program is
+        // never a marked sleeper, whatever keeps its command line from us.
+        Err(_) if stat.as_ref().is_ok_and(|t| names_other_than_sleep(t)) => {
+            return Judged::NotCounted;
+        }
         Err(err) => return after_failed("cmdline", err),
     };
     let args: Vec<&[u8]> = raw.split(|b| *b == 0).filter(|a| !a.is_empty()).collect();
@@ -217,6 +236,21 @@ mod judged {
     fn a_cmdline_read_failure_with_the_pid_still_found_fails() {
         let failed = Err("EIO".to_owned());
         let judged = judge(&[MARK], &failed, &stat_in('S'), Some(&Probe::Found));
+        assert!(matches!(judged, Judged::Fail(_)), "{judged:?}");
+    }
+
+    #[test]
+    fn another_program_with_an_unreadable_cmdline_is_not_counted() {
+        let failed = Err("EACCES".to_owned());
+        let other = ok("88 (sshd) S 1 88 88 0 -1");
+        let judged = judge(&[MARK], &failed, &other, Some(&Probe::Found));
+        assert_eq!(judged, Judged::NotCounted);
+    }
+
+    #[test]
+    fn an_unreadable_cmdline_beside_an_unparseable_stat_fails() {
+        let failed = Err("EACCES".to_owned());
+        let judged = judge(&[MARK], &failed, &ok("88 (sshd)"), Some(&Probe::Found));
         assert!(matches!(judged, Judged::Fail(_)), "{judged:?}");
     }
 
