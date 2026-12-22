@@ -597,7 +597,7 @@ async fn readiness_stops_when_the_gateway_has_exited() {
     );
 }
 
-#[path = "../src/preview_sandbox/linux/marker_scan.rs"]
+#[path = "../src/preview_sandbox/linux/test_marker_scan.rs"]
 mod marker_scan;
 // R29's rows: their own file, the harness above shared through `super`.
 #[path = "preview_route_linux/r29.rs"]

@@ -18,7 +18,7 @@ use super::fetch_rows::{
     GUARD, TestDialer, TestResolve, gateway_bin, marked, package, preview, sandbox_runs,
 };
 use super::launcher::{Phase, Prepared, launch_prepared, prepare};
-use super::marker_scan::sleeping;
+use super::test_marker_scan::sleeping;
 use super::plan::{Fault, Plan};
 use super::{Ambient, launch};
 use crate::preview_sandbox::control::{CONTROL_BOUNDS, accept_helper, serve_control};

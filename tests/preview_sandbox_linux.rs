@@ -15,7 +15,7 @@ mod private_home;
 
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
-#[path = "../src/preview_sandbox/linux/marker_scan.rs"]
+#[path = "../src/preview_sandbox/linux/test_marker_scan.rs"]
 mod marker_scan;
 #[path = "common/preview_sandbox.rs"]
 mod preview_sandbox_common;

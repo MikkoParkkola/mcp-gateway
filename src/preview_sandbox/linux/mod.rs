@@ -772,12 +772,12 @@ mod fetch_uv_real_rows;
 #[cfg(test)]
 mod fetch_uv_rows;
 #[cfg(test)]
-pub(crate) mod marker_scan;
-#[cfg(test)]
 #[cfg(feature = "webui")]
 pub(crate) mod route_seam_tests;
 #[cfg(test)]
 mod start_rows;
+#[cfg(test)]
+pub(crate) mod test_marker_scan;
 // The rows plant the plan's fault, which only a debug build has.
 #[cfg(all(test, debug_assertions))]
 mod status_rows;
