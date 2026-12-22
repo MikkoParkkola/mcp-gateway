@@ -73,22 +73,51 @@ pub(crate) fn sleeping(marker: &str) -> Vec<u32> {
     sleeping_each(&[marker]).swap_remove(0)
 }
 
-/// [`sleeping`] for each marker, from one pass over `/proc`, so the answers
-/// describe the same moment.
+/// [`sleeping`] for each marker, from one pass over `/proc` (one listing,
+/// then each pid read in turn).
+///
+/// No read error may count as "gone". A pid whose `cmdline` or `stat` cannot
+/// be read counts as gone only when `/proc` no longer lists it, the normal
+/// race with a process that exited between the listing and the read; any
+/// other failed read fails the row, naming the pid and the error.
 pub(crate) fn sleeping_each(markers: &[&str]) -> Vec<Vec<u32>> {
     let mut found = vec![Vec::new(); markers.len()];
     for pid in pids() {
-        let args = argv(pid);
-        let program = args.first().map(|p| p.rsplit('/').next().unwrap_or(p));
-        if program != Some("sleep") || args.len() != 2 {
+        let raw = match std::fs::read(format!("/proc/{pid}/cmdline")) {
+            Ok(raw) => raw,
+            Err(err) => {
+                exited_or_fail(pid, "cmdline", &err);
+                continue;
+            }
+        };
+        let args: Vec<&[u8]> = raw.split(|b| *b == 0).filter(|a| !a.is_empty()).collect();
+        let program = args
+            .first()
+            .map(|p| p.rsplit(|b| *b == b'/').next().unwrap_or(*p));
+        if program != Some(b"sleep".as_slice()) || args.len() != 2 {
             continue;
         }
-        let Some(at) = markers.iter().position(|m| args[1] == *m) else {
+        let Some(at) = markers.iter().position(|m| args[1] == m.as_bytes()) else {
             continue;
         };
-        if stat(pid).is_some_and(Stat::live) {
-            found[at].push(pid);
+        match stat(pid) {
+            Some(s) if s.live() => found[at].push(pid),
+            Some(_) => {}
+            None => exited_or_fail(
+                pid,
+                "stat",
+                &std::io::Error::other("unreadable or unparsable"),
+            ),
         }
     }
     found
+}
+
+/// A read of `pid`'s `what` failed: fine when the pid is gone from `/proc`
+/// (it exited after the listing), a failed row otherwise.
+fn exited_or_fail(pid: u32, what: &str, err: &std::io::Error) {
+    assert!(
+        !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+        "/proc/{pid}/{what} could not be read while the pid is still listed: {err}"
+    );
 }
