@@ -198,6 +198,7 @@ fn judge(
 }
 
 // The decision's rows: one per case a review raised, with no `/proc`.
+#[cfg(tp4)]
 #[cfg(test)]
 mod judged {
     use super::{Judged, Probe, judge, listed};

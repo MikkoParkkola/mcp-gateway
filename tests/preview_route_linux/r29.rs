@@ -35,6 +35,7 @@ const GONE: Duration = Duration::from_secs(10);
 /// The disconnect row's hang guard: well clear of the preview's deadline and
 /// teardown together, so only a Busy that is never released runs it out.
 const RELEASED: Duration = Duration::from_secs(60);
+// limit-under-test (absorbed-by: GONE): it only paces polls, each bounded by GONE, TOPOLOGY or RELEASED
 const POLL: Duration = Duration::from_millis(100);
 
 /// One row's sleep length, unique to this test process and row and short
