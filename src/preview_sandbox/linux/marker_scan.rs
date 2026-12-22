@@ -63,11 +63,20 @@ pub(crate) fn argv(pid: u32) -> Vec<String> {
 /// it cannot return, fails the row: a short answer would read as "those
 /// processes are gone".
 pub(crate) fn pids() -> Vec<u32> {
-    std::fs::read_dir("/proc")
-        .expect("/proc lists the processes")
-        .map(|entry| entry.expect("every /proc entry reads"))
-        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
-        .collect()
+    let entries = std::fs::read_dir("/proc").expect("/proc lists the processes");
+    let names = entries.map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()));
+    listed(names.map(|n| n.map_err(|e| e.to_string()))).unwrap_or_else(|why| panic!("{why}"))
+}
+
+/// The pids among `/proc`'s entry names; any entry that failed to read
+/// fails the whole listing.
+fn listed(names: impl Iterator<Item = Result<String, String>>) -> Result<Vec<u32>, String> {
+    let mut pids = Vec::new();
+    for name in names {
+        let name = name.map_err(|e| format!("a /proc entry could not be read: {e}"))?;
+        pids.extend(name.parse::<u32>().ok());
+    }
+    Ok(pids)
 }
 
 /// The live processes whose argument vector is exactly `sleep <marker>`,
@@ -88,50 +97,161 @@ pub(crate) fn sleeping(marker: &str) -> Vec<u32> {
 pub(crate) fn sleeping_each(markers: &[&str]) -> Vec<Vec<u32>> {
     let mut found = vec![Vec::new(); markers.len()];
     for pid in pids() {
-        let raw = match std::fs::read(format!("/proc/{pid}/cmdline")) {
-            Ok(raw) => raw,
-            Err(err) => {
-                exited_or_fail(pid, "cmdline", &err);
-                continue;
+        let read =
+            |what: &str| std::fs::read(format!("/proc/{pid}/{what}")).map_err(|e| e.to_string());
+        let (cmdline, stat) = (read("cmdline"), read("stat"));
+        let probe = (cmdline.is_err() || stat.is_err()).then(|| {
+            match std::fs::symlink_metadata(format!("/proc/{pid}")) {
+                Ok(_) => Probe::Found,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Probe::NotFound,
+                Err(e) => Probe::OtherError(e.to_string()),
             }
-        };
-        let args: Vec<&[u8]> = raw.split(|b| *b == 0).filter(|a| !a.is_empty()).collect();
-        let program = args
-            .first()
-            .map(|p| p.rsplit(|b| *b == b'/').next().unwrap_or(*p));
-        if program != Some(b"sleep".as_slice()) || args.len() != 2 {
-            continue;
-        }
-        let Some(at) = markers.iter().position(|m| args[1] == m.as_bytes()) else {
-            continue;
-        };
-        let text = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-            Ok(text) => text,
-            Err(err) => {
-                exited_or_fail(pid, "stat", &err);
-                continue;
-            }
-        };
-        let Some(s) = parse_stat(&text) else {
-            panic!("/proc/{pid}/stat does not parse: {text:?}");
-        };
-        if s.live() {
-            found[at].push(pid);
+        });
+        match judge(markers, &cmdline, &stat, probe.as_ref()) {
+            Judged::Counted(at) => found[at].push(pid),
+            Judged::NotCounted | Judged::Exited => {}
+            Judged::Fail(why) => panic!("/proc/{pid}: {why}"),
         }
     }
     found
 }
 
-/// A read of `pid`'s `what` failed: fine only when `/proc/<pid>` is now
-/// absent (it exited after the listing). Still there, or no clear answer
-/// either way, fails the row.
-fn exited_or_fail(pid: u32, what: &str, err: &std::io::Error) {
-    match std::fs::symlink_metadata(format!("/proc/{pid}")) {
-        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => {}
-        Ok(_) => panic!("/proc/{pid}/{what} could not be read while the pid is listed: {err}"),
-        Err(unclear) => panic!(
-            "/proc/{pid}/{what} could not be read ({err}), and whether the pid is gone \
-             is unclear: {unclear}"
-        ),
+/// What the existence probe of `/proc/<pid>` answered after a failed read.
+#[derive(Debug)]
+enum Probe {
+    Found,
+    NotFound,
+    OtherError(String),
+}
+
+/// What one pid's reads mean for the scan.
+#[derive(Debug, PartialEq, Eq)]
+enum Judged {
+    /// A live `sleep <markers[i]>`.
+    Counted(usize),
+    /// Some other process, or a zombie.
+    NotCounted,
+    /// A read failed because the process exited after the listing.
+    Exited,
+    /// Nothing can be said safely; the row fails.
+    Fail(String),
+}
+
+/// The decision, with no I/O: a failed read is an exit only when the probe
+/// answered `NotFound`; any other answer fails the row.
+fn judge(
+    markers: &[&str],
+    cmdline: &Result<Vec<u8>, String>,
+    stat: &Result<Vec<u8>, String>,
+    probe: Option<&Probe>,
+) -> Judged {
+    let after_failed = |what: &str, err: &str| match probe {
+        Some(Probe::NotFound) => Judged::Exited,
+        Some(Probe::Found) => Judged::Fail(format!("{what} unreadable while listed: {err}")),
+        Some(Probe::OtherError(p)) => {
+            Judged::Fail(format!("{what} unreadable ({err}), probe: {p}"))
+        }
+        None => Judged::Fail(format!("{what} unreadable ({err}), not probed")),
+    };
+    let raw = match cmdline {
+        Ok(raw) => raw,
+        Err(err) => return after_failed("cmdline", err),
+    };
+    let args: Vec<&[u8]> = raw.split(|b| *b == 0).filter(|a| !a.is_empty()).collect();
+    let program = args
+        .first()
+        .map(|p| p.rsplit(|b| *b == b'/').next().unwrap_or(*p));
+    let marked = (program == Some(b"sleep".as_slice()) && args.len() == 2)
+        .then(|| markers.iter().position(|m| args[1] == m.as_bytes()))
+        .flatten();
+    let Some(at) = marked else {
+        return Judged::NotCounted;
+    };
+    let text = match stat {
+        Ok(text) => String::from_utf8_lossy(text),
+        Err(err) => return after_failed("stat", err),
+    };
+    match parse_stat(&text) {
+        Some(s) if s.live() => Judged::Counted(at),
+        Some(_) => Judged::NotCounted,
+        None => Judged::Fail(format!("stat does not parse: {text:?}")),
+    }
+}
+
+// The decision's rows: one per case a review raised, with no `/proc`.
+#[cfg(test)]
+mod judged {
+    use super::{Judged, Probe, judge, listed};
+
+    const MARK: &str = "120.42";
+
+    fn ok(bytes: &str) -> Result<Vec<u8>, String> {
+        Ok(bytes.as_bytes().to_vec())
+    }
+
+    fn sleeper() -> Result<Vec<u8>, String> {
+        ok(&format!("/bin/sleep\0{MARK}\0"))
+    }
+
+    fn stat_in(state: char) -> Result<Vec<u8>, String> {
+        ok(&format!("77 (sleep) {state} 1 77 77 0 -1"))
+    }
+
+    #[test]
+    fn a_healthy_sleeper_is_counted() {
+        assert_eq!(
+            judge(&[MARK], &sleeper(), &stat_in('S'), None),
+            Judged::Counted(0)
+        );
+    }
+
+    #[test]
+    fn a_zombie_is_not_counted() {
+        assert_eq!(
+            judge(&[MARK], &sleeper(), &stat_in('Z'), None),
+            Judged::NotCounted
+        );
+    }
+
+    #[test]
+    fn a_cmdline_read_failure_with_the_pid_still_found_fails() {
+        let failed = Err("EIO".to_owned());
+        let judged = judge(&[MARK], &failed, &stat_in('S'), Some(&Probe::Found));
+        assert!(matches!(judged, Judged::Fail(_)), "{judged:?}");
+    }
+
+    #[test]
+    fn a_cmdline_read_failure_with_the_pid_not_found_is_an_exit() {
+        let failed = Err("ESRCH".to_owned());
+        let judged = judge(
+            &[MARK],
+            &failed,
+            &Err("ESRCH".to_owned()),
+            Some(&Probe::NotFound),
+        );
+        assert_eq!(judged, Judged::Exited);
+    }
+
+    #[test]
+    fn a_probe_that_errors_fails() {
+        let probe = Probe::OtherError("EACCES".to_owned());
+        let judged = judge(&[MARK], &sleeper(), &Err("EACCES".to_owned()), Some(&probe));
+        assert!(matches!(judged, Judged::Fail(_)), "{judged:?}");
+    }
+
+    #[test]
+    fn an_unreadable_listing_entry_fails_the_listing() {
+        let names = vec![
+            Ok("1".to_owned()),
+            Err("EIO".to_owned()),
+            Ok("2".to_owned()),
+        ];
+        assert!(listed(names.into_iter()).is_err());
+        let names = vec![
+            Ok("1".to_owned()),
+            Ok("self".to_owned()),
+            Ok("2".to_owned()),
+        ];
+        assert_eq!(listed(names.into_iter()), Ok(vec![1, 2]));
     }
 }
