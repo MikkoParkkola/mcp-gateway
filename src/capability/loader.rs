@@ -102,6 +102,24 @@ fn judge_read(
     }
 }
 
+/// The finding for a file the lock lists and the walk could not read: held as
+/// not loadable, under the lock's name, with no digest because no bytes were
+/// read. A file the lock does not list gets none.
+fn unread_finding(lock: &Lock, root: &str, path: &Path) -> Option<Finding> {
+    let relative = relative_of(root, path);
+    let entry = lock.get(root, &relative)?;
+    Some(Finding {
+        root: root.to_owned(),
+        path: source_path(root, path),
+        digest: String::new(),
+        expected: entry.sha256.clone(),
+        name: entry.name.clone(),
+        verdict: Verdict::Approved,
+        admission: Admission::Rejected("the file could not be read".to_owned()),
+        relative,
+    })
+}
+
 /// `file`'s path below the configured `root`, with `/` separators: the lock's
 /// second key. A file the prefix does not contain keeps its full display.
 pub(crate) fn relative_of(root: &str, file: &Path) -> String {
@@ -232,6 +250,9 @@ impl CapabilityLoader {
             failures.push(FileFailure {
                 path: source_path(root, &unread.path),
             });
+            if let Some(lock) = lock {
+                findings.extend(unread_finding(lock, root, &unread.path));
+            }
         }
         for read in walk.files {
             // Large catalogues load in the background at startup; yield
