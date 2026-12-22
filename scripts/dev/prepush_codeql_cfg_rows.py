@@ -147,3 +147,32 @@ class CodeqlCfg(unittest.TestCase):
         # An unclosed flow list at the end, far from the setting: without its own refusal the parse error would end
         # the run as a traceback, which names neither the file's fault nor the setting.
         self.refused(self.with_job_env() + "x-broken: [\n", "a workflow that does not parse", "does not parse as YAML")
+
+    # H1: a variable that is merely named env is not an env block.
+    def test_h1_a_variable_named_env_beside_the_setting_passes(self):
+        code, out = self.run_on(self.insert(f'      {CFG_NAME}: "-test"\n', "      env: a-string\n", self.with_job_env()))
+        self.assertNotIn("not a plain mapping", out)
+        self.assertIn("`false check", out, f"stopped before the build\n{out}")
+
+    def test_h1_a_workflow_env_that_is_not_a_mapping_is_refused(self):
+        expr = "${{ fromJSON('{}') }}"
+        self.refused(self.insert("\npermissions:\n  contents: read\n", f"env: {expr}\n", self.with_job_env()),
+                     "env expression at the workflow", "is not a plain mapping")
+
+    def test_h1_a_job_env_that_is_not_a_mapping_is_refused(self):
+        expr = "${{ fromJSON('{}') }}"
+        self.refused(self.insert("    runs-on: ubuntu-latest\n", f"    env: {expr}\n"), "env expression at the job",
+                     "is not a plain mapping")
+
+    # H2: spellings the parser resolves but the guard documents as refused.
+    def test_h2_an_alias_as_the_value_is_refused(self):
+        # The value is anchored elsewhere, so the setting's own line never reads -test; the parser resolves it to -test.
+        text = self.insert("\npermissions:\n  contents: read\n", 'x-test: &t "-test"\n')
+        self.refused(self.insert("    runs-on: ubuntu-latest\n", f"    env:\n      {CFG_NAME}: *t\n", text),
+                     "an alias as the value", "alias")
+
+    def test_h2_an_escaped_key_at_the_job_env_is_refused(self):
+        # YAML reads "\x43ODEQL..." as the variable's name; at the job's own env it satisfied the check unseen.
+        hidden = '"\\x43' + CFG_NAME[1:] + '"'
+        self.refused(self.insert("    runs-on: ubuntu-latest\n", f'    env:\n      {hidden}: "-test"\n'),
+                     "an escaped key at the job env", "escape")
