@@ -38,10 +38,14 @@ fn marker(row: u8) -> String {
 }
 
 /// A shell loop that waits until `go` exists, giving up after about a
-/// minute: a fixture left behind by a red run ends on its own, so no row
-/// has to find and kill processes on the host.
+/// minute. A fixture that gave up never serves: it goes straight to its
+/// final bounded sleep, so one left behind by a red run ends on its own and
+/// no row has to find and kill processes on the host.
 fn wait_for(go: &str) -> String {
-    format!("i=0; until [ -e '{go}' ] || [ $i -ge 600 ]; do sleep 0.1; i=$((i+1)); done\n")
+    format!(
+        "i=0; until [ -e '{go}' ] || [ $i -ge 600 ]; do sleep 0.1; i=$((i+1)); done\n\
+         [ -e '{go}' ] || exec sleep 120\n"
+    )
 }
 
 /// The fixture at `dir/name`: it leaves the escapee behind, waits until `go`
@@ -223,9 +227,12 @@ enum Ending {
     Deadline,
 }
 
-/// Run the escaping fixture to `ending`; the escapee must be gone when the
-/// answer comes (the route awaits its teardown first), before the status is
-/// even looked at, so a survivor fails the row whatever the status.
+/// Run the escaping fixture to `ending`. The route awaits its teardown
+/// before it answers, so the escapee should be gone at the answer already;
+/// the row allows [`GONE`] (10 s, the timing check's floor for a poll budget
+/// in new test code) for `/proc` to show it, against the 120 s a survivor
+/// lives. That is checked before the status, so a survivor fails the row
+/// whatever the status.
 async fn escapee_gone_after(row: u8, ending: Ending, expected: u16) {
     let Some(rig) = rig().await else { return };
     let mark = marker(row);
@@ -270,8 +277,10 @@ async fn r29b_a_double_forked_escapee_is_gone_after_a_504() {
 
 /// R29c: after the client drops its request. The run goes on to its
 /// deadline holding Busy; a second, harmless preview is refused as Busy
-/// while the escapee lives, and starts only once it is gone. Starting with
-/// the escapee still there would mean two previews overlapped.
+/// while the escapee lives, and once admitted, the escapee must be gone. A
+/// sampled check also fails the row if the two are ever seen running at
+/// once (sampled every 100 ms: it catches an overlap longer than a sample,
+/// not a proof of none).
 #[tokio::test]
 async fn r29c_a_double_forked_escapee_is_gone_after_a_client_disconnect() {
     require_private_home!();
@@ -310,9 +319,11 @@ async fn r29c_a_double_forked_escapee_is_gone_after_a_client_disconnect() {
         "the first request was not cancelled: {cancelled:?}"
     );
 
-    // Refused while Busy is held; admitted once the run is torn down. Each
-    // poll reads both markers from one pass over `/proc`: the second
-    // preview's sleeper seen beside the escapee means two previews overlapped.
+    // Refused while Busy is held; admitted once the run is torn down. The
+    // overlap check is sampled every 100 ms: it catches an overlap longer
+    // than a sample, not a proof of none. Each poll reads both markers from
+    // one pass over `/proc`, and the second preview's sleeper seen beside the
+    // escapee fails the row.
     let running = 'admitted: loop {
         let attempt = post(rig.gateway.port, confirm.clone());
         while !attempt.is_finished() {
