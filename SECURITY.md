@@ -94,6 +94,12 @@ install scripts or on a native build may fail when its server starts, not at the
 A `uvx` server is not previewed yet: the preview is refused with "uvx previews are not enabled in
 this build".
 
+Memory is bounded at 4 GiB. On Linux that is a hard per-process limit (`RLIMIT_AS`). macOS
+refuses that limit, so once macOS previews are enabled the bound is kept by polling instead: every
+100 ms the gateway adds up the physical memory of the preview's process group and stops the whole
+group when the total passes 4 GiB. Between two polls a fast allocation can go over the bound
+briefly, and a process that left the preview's process group is not counted.
+
 Hosts that cannot provide it refuse every command preview with the reason; the server can still
 be added without a preview:
 
