@@ -144,8 +144,8 @@ mod watcher;
 pub(crate) use attribution::apply_attribution;
 #[cfg(test)]
 pub(crate) use backend::RugPullReason;
-pub use backend::{CapabilityBackend, CapabilityBackendStatus, DirectoryLoad, RugPullRecord};
 pub(crate) use backend::StartupLoad;
+pub use backend::{CapabilityBackend, CapabilityBackendStatus, DirectoryLoad, RugPullRecord};
 pub use definition::ProtocolConfig;
 pub use definition::*;
 #[cfg(feature = "discovery")]
