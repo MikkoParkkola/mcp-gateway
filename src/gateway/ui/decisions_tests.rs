@@ -591,6 +591,8 @@ async fn the_count_is_the_lists_length_and_revision_for_an_admin_only() {
 
 #[path = "decisions_accept_tests.rs"]
 mod accept;
+#[path = "decisions_edited_tests.rs"]
+mod edited;
 #[path = "decisions_lock_tests.rs"]
 mod lock;
 #[path = "decisions_migrate_tests.rs"]
@@ -601,3 +603,5 @@ mod onefile;
 mod refusal;
 #[path = "decisions_resolve_tests.rs"]
 mod resolve;
+#[path = "decisions_rollback_tests.rs"]
+mod rollback;

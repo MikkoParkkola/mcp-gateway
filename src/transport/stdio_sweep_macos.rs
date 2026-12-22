@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The macOS [`ProcessTable`]: libproc for the tree, the start times and the
 //! process state; signals by pid after an identity re-read. ADR-030 allows
-//! `unsafe` here, for `proc_listallpids` and `proc_pidinfo` only.
+//! `unsafe` here, for `proc_listallpids`, `proc_pidinfo` and (its amendment,
+//! for the preview's memory watchdog) `proc_pid_rusage` only.
 //!
 //! macOS has no pidfd, so the sweep reaches every process by bare pid: it stops
 //! the process first, re-reads its identity, and only then kills (the sweep's
@@ -298,34 +299,87 @@ impl MacTable {
     /// Whether process group `pgid` still holds a member that is not a zombie:
     /// read after a group kill answers EPERM, which macOS's killpg gives for a
     /// group of zombies, so the kill is told apart from one that failed.
-    /// `None` when the pid listing fails. A
-    /// group lives in one session, so another session's process (getpgid
-    /// refused) is never a member; a member we may not read (another user's)
-    /// counts as live.
+    /// `None` when the pid listing fails.
     pub(in crate::transport::stdio) fn group_has_live_member(pgid: u32) -> Option<bool> {
-        let group = i32::try_from(pgid)
+        group_members(pgid).map(|members| !members.is_empty())
+    }
+}
+
+/// When `pid` started, in microseconds; `None` when it cannot be read. The
+/// preview's watchdog compares it pass by pass, so a group id whose leader's
+/// pid was taken by a later process is never killed as the preview's.
+#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the macOS preview's memory watchdog reads it once the preview is wired"
+    )
+)]
+pub(crate) fn leader_start(pid: u32) -> Option<u64> {
+    MacTable::identity_of(pid).map(|id| id.start)
+}
+
+/// The members of process group `pgid` that are not zombies, `None` when the
+/// pid listing fails. A group lives in one session, so another session's
+/// process (getpgid refused) is never a member; a member we may not read
+/// (another user's) counts as live.
+#[cfg(target_os = "macos")]
+pub(crate) fn group_members(pgid: u32) -> Option<Vec<u32>> {
+    let group = i32::try_from(pgid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)?;
+    let mut members = Vec::new();
+    for pid in Libproc.list()? {
+        let Some(member) = i32::try_from(pid)
             .ok()
-            .and_then(rustix::process::Pid::from_raw)?;
-        for pid in Libproc.list()? {
-            let Some(member) = i32::try_from(pid)
-                .ok()
-                .and_then(rustix::process::Pid::from_raw)
-            else {
-                continue;
-            };
-            if rustix::process::getpgid(Some(member)) != Ok(group) {
-                continue;
-            }
-            match Libproc.info(pid) {
-                Lookup::Found(info) if matches!(info.state, ProcState::Zombie) => {}
-                Lookup::Missing(Miss::Gone) => {}
-                Lookup::Found(_) | Lookup::Missing(Miss::Foreign | Miss::Failed) => {
-                    return Some(true);
-                }
+            .and_then(rustix::process::Pid::from_raw)
+        else {
+            continue;
+        };
+        if rustix::process::getpgid(Some(member)) != Ok(group) {
+            continue;
+        }
+        match Libproc.info(pid) {
+            Lookup::Found(info) if matches!(info.state, ProcState::Zombie) => {}
+            Lookup::Missing(Miss::Gone) => {}
+            Lookup::Found(_) | Lookup::Missing(Miss::Foreign | Miss::Failed) => {
+                members.push(pid);
             }
         }
-        Some(false)
     }
+    Some(members)
+}
+
+/// A process's physical footprint in bytes (`ri_phys_footprint`: resident
+/// plus compressed and swapped pages, so it cannot be held low by having
+/// pages compressed); `None` when it cannot be read. ADR-030's amendment for
+/// the preview's memory watchdog: the one libproc call added.
+#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the macOS preview's memory watchdog reads it once the preview is wired"
+    )
+)]
+pub(crate) fn footprint(pid: u32) -> Option<u64> {
+    let pid = i32::try_from(pid).ok()?;
+    let mut record = std::mem::MaybeUninit::<libc::rusage_info_v0>::zeroed();
+    let buffer = record.as_mut_ptr().cast();
+    // SAFETY: contract 1 and 8: `buffer` is `record`'s address, a live,
+    // writable, properly aligned `rusage_info_v0`, the record flavor
+    // `RUSAGE_INFO_V0` names, so the kernel writes at most its size; libc
+    // types the buffer as a pointer to `rusage_info_t`, hence the cast.
+    let returned = unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V0, buffer) };
+    if returned != 0 {
+        return None;
+    }
+    // SAFETY: contract 8: the call returned 0, so the record was filled; it
+    // is plain integers and a byte array, for which the zeroed start state is
+    // valid in any case.
+    let record = unsafe { record.assume_init() };
+    Some(record.ri_phys_footprint)
 }
 
 /// One reading for the sweep: the whole table, with the seeds a complete scan

@@ -151,14 +151,22 @@ impl CapabilityBackend {
     ///
     /// # Errors
     ///
-    /// Returns an error if reloading fails for all directories.
+    /// Returns an error when the capability lock changed while the catalogue
+    /// was built: nothing is installed or written. The watcher reads it as a
+    /// failed reload and retries on its next stale tick when stale checking is
+    /// on, and the lock's own file event reloads it either way; a direct
+    /// caller is told and reloads again. A directory that cannot be read does
+    /// not fail the reload; it leaves the catalogue partial.
     pub async fn reload(&self) -> Result<usize> {
         // Held through the publish; this reload's log lines are written after
         // it is released, so a blocked log write never holds up the next
         // catalogue operation.
         let operation = self.lock_operation().await;
-        self.refresh_lock().await;
+        // Read, not written: the lock state is committed with the catalogue
+        // built under it, or not at all. The roots are taken once: the build
+        // and both looks at the lock use this list.
         let dirs: Vec<String> = self.directories.read().clone();
+        let lock_snapshot = self.snapshot_lock(&dirs).await;
         let mut failed_dirs: Vec<(String, String)> = Vec::new();
 
         // Before any note, so this reload's set is not the one still stored
@@ -175,7 +183,10 @@ impl CapabilityBackend {
         // and that file is simply not served. Coverage hears both.
         let mut partial = false;
 
-        let lock = self.lock_in_force();
+        let lock = match &lock_snapshot {
+            Some(snapshot) => snapshot.in_force(),
+            None => self.lock_in_force(),
+        };
         let mut findings = Vec::new();
 
         for dir in &dirs {
@@ -213,31 +224,36 @@ impl CapabilityBackend {
         } = self.admit_reloaded(loaded_files, &mut total);
         let served: std::collections::HashSet<&str> =
             trusted.iter().map(|(path, _)| path.as_str()).collect();
-        self.settle_and_store(None, &mut findings, &served);
+        // Settled here, kept only if the install commits.
+        Self::settle_findings(&mut findings, &served);
 
         // Atomic swap: rebuild index and tool cache in one write lock, then
         // bump the shared policy epoch while that lock is still held.
         // The seq and the snapshot are taken here, after install, and the
         // publish below runs only once this guard has dropped.
-        let (seq, part, shadowed) = {
+        // Taken before the catalogue lock (lock order in `commit_lock`) and
+        // kept through the commit, so no in-flight refresh writes an older
+        // observation after it.
+        let refresh_guard = self.hold_lock_refresh().await;
+        let installed = 'install: {
             let mut caps = self.capabilities.write();
-            let incoming: HashMap<&str, &CapabilityDefinition> = admitted
-                .iter()
-                .map(|(cap, _)| (cap.name.as_str(), cap))
-                .collect();
-            // Revoke the in-flight calls of a capability that is gone OR edited,
-            // and stop its children: a call holding the old definition must not
-            // start or replace a child under the new one.
-            let mut revoked = std::collections::HashSet::new();
-            for (name, &pos) in &caps.index {
-                if incoming
-                    .get(name.as_str())
-                    .is_none_or(|new| definition_changed(&caps.entries[pos], new))
-                {
-                    self.executor.bump_mcp_generation(name);
-                    revoked.insert(name.clone());
-                }
-            }
+            // A row holds the reload here, with the catalogue write lock held
+            // and the lock state not yet taken.
+            #[cfg(test)]
+            super::super::op_gate::reach(super::super::op_gate::Step::Commit);
+            // The last look at the lock, under the catalogue lock, and the
+            // commit of its state in one step: a lock changed after the build
+            // discards it, and then neither the lock state nor the findings
+            // are written. With no config path there is no lock to look at.
+            let lock_log = match lock_snapshot {
+                Some(snapshot) => match self.commit_lock(snapshot, &refresh_guard) {
+                    Ok(logged) => logged,
+                    Err(_) => break 'install None,
+                },
+                None => None,
+            };
+            self.store_findings(None, findings.clone());
+            let revoked = self.revoke_changed(&caps, &admitted);
             // A row holds the swap here, before the catalogue is replaced,
             // while this write lock is still held.
             #[cfg(test)]
@@ -265,7 +281,12 @@ impl CapabilityBackend {
             // after it; and a partial reload's unread files, still in the
             // file map, are not this load's.
             let shadowed = Self::shadowed_in(&caps, trusted.clone());
-            (seq, part, shadowed)
+            Some((seq, part, shadowed, lock_log))
+        };
+        drop(refresh_guard);
+        let Some((seq, part, shadowed, lock_log)) = installed else {
+            drop(operation);
+            return Err(self.discarded_error());
         };
         // The catalogue lock is released. A row holds this gap. The publish
         // runs with that lock free; the operation lock is still held.
@@ -275,16 +296,31 @@ impl CapabilityBackend {
         self.catalogue_changed();
         self.note_admitted(trusted, !partial);
         drop(operation);
+        if let Some(observed) = &lock_log {
+            self.log_committed_lock(observed);
+        }
         self.log_summary(&findings);
 
         self.warn_shadowed(&shadowed);
-        if dirs.is_empty() {
+        self.log_reload_outcome(dirs.len(), &failed_dirs, &refused_logs, total);
+        Ok(total)
+    }
+
+    /// The lines a finished reload writes once its locks are released.
+    fn log_reload_outcome(
+        &self,
+        directories: usize,
+        failed_dirs: &[(String, String)],
+        refused_logs: &[(String, String)],
+        total: usize,
+    ) {
+        if directories == 0 {
             debug!(backend = %self.name, "No directories to reload");
         }
-        for (dir, error) in &failed_dirs {
+        for (dir, error) in failed_dirs {
             warn!(backend = %self.name, directory = %dir, error = %error, "Failed to reload directory");
         }
-        for (capability, error) in &refused_logs {
+        for (capability, error) in refused_logs {
             warn!(
                 backend = %self.name,
                 capability = %capability,
@@ -292,8 +328,43 @@ impl CapabilityBackend {
                 "Capability refused on reload: its account binding does not resolve"
             );
         }
-        info!(backend = %self.name, count = total, directories = dirs.len(), "Hot-reloaded capabilities");
-        Ok(total)
+        info!(backend = %self.name, count = total, directories, "Hot-reloaded capabilities");
+    }
+
+    /// Calls in flight on a capability that is gone or edited are revoked, and
+    /// its children stop: a call holding the old definition must not start or
+    /// replace a child under the new one. The names revoked.
+    fn revoke_changed(
+        &self,
+        caps: &super::IndexedCapabilities,
+        admitted: &[(CapabilityDefinition, Option<super::indexed::ServedSource>)],
+    ) -> std::collections::HashSet<String> {
+        let incoming: HashMap<&str, &CapabilityDefinition> = admitted
+            .iter()
+            .map(|(cap, _)| (cap.name.as_str(), cap))
+            .collect();
+        let mut revoked = std::collections::HashSet::new();
+        for (name, &pos) in &caps.index {
+            if incoming
+                .get(name.as_str())
+                .is_none_or(|new| definition_changed(&caps.entries[pos], new))
+            {
+                self.executor.bump_mcp_generation(name);
+                revoked.insert(name.clone());
+            }
+        }
+        revoked
+    }
+
+    /// What a reload returns when the lock changed while it was built.
+    fn discarded_error(&self) -> crate::Error {
+        warn!(
+            backend = %self.name,
+            "Capability reload discarded: the capability lock changed while it was built"
+        );
+        crate::Error::Internal(
+            "the capability lock changed during the reload; nothing was installed".to_owned(),
+        )
     }
 
     /// [`Self::shadowed_in`] the files a startup load admitted: the file

@@ -40,6 +40,28 @@ fn r_a1_quote_escapes_or_refuses() {
     }
 }
 
+/// Kills "a non-normal spelling reaches the profile": Seatbelt compares the
+/// text, so `/a/../b` or `/a//b` would name a path the rule does not mean.
+/// Every `.`, `..` or empty component is refused wherever it sits, while a
+/// name that merely holds dots is an ordinary name. The trailing `..` case
+/// is `/a/b/..`, not `/a/..`: the shipped-reads pin resolves this file's
+/// literals against the crate root, and on Windows `a/..` names the root.
+#[test]
+fn r_a1_quote_refuses_a_path_that_is_not_normal() {
+    for bad in [
+        "/a/./b", "/a/../b", "/a/.", "/a/b/..", "/./a", "/../a", "/a//b", "/a/", "//home", "//",
+    ] {
+        assert_eq!(quote(Path::new(bad), "home"), refused("home"), "{bad}");
+    }
+    for good in ["/a/.b", "/a/b.", "/a/..b", "/a/b..", "/a/...", "/"] {
+        assert_eq!(
+            quote(Path::new(good), "home"),
+            Ok(format!("\"{good}\"")),
+            "{good}"
+        );
+    }
+}
+
 /// A run profile for home `/h` with one protected path `/p`.
 fn run_profile() -> super::Profile {
     let protected = [PathBuf::from("/p")];
@@ -65,9 +87,11 @@ fn at(text: &str, line: &str) -> usize {
 
 /// Kills any rule moved, dropped or added: "a protected deny placed before
 /// the home allow" (the home allow would reopen it), "a system allow after
-/// the system denies", "the security-service lookup denies dropped" and "the
-/// run profile gets a network rule". The run profile is this list, whole and
-/// in order; the fetch profile is the same list plus the one proxy rule.
+/// the system denies", "the security-service lookup denies dropped", "the
+/// home's mode and flag denies dropped, or placed before the home allow
+/// that would reopen them" and "the run profile gets a network rule". The
+/// run profile is this list, whole and in order; the fetch profile is the
+/// same list plus the one proxy rule.
 #[test]
 fn r_a2_rules_come_in_the_adr_order() {
     let run = [
@@ -91,6 +115,8 @@ fn r_a2_rules_come_in_the_adr_order() {
         r#"(deny file-read* file-write* (subpath "/Users"))"#,
         r#"(deny file-read* file-write* (subpath "/System/Volumes"))"#,
         r#"(allow file-read* file-write* (subpath "/h"))"#,
+        r#"(deny file-write-mode (literal "/h"))"#,
+        r#"(deny file-write-flags (literal "/h"))"#,
         r#"(deny file-read* file-write* (subpath "/p"))"#,
     ];
     let text = run_profile().text;

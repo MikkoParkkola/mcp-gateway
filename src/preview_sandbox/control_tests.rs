@@ -496,3 +496,33 @@ fn u_steps_every_step_has_its_own_words() {
         assert_eq!(step.describe(), want, "{step:?}");
     }
 }
+
+/// N13, kills "the session shuts the caller's write direction" (the macOS
+/// launch writes its go and the target's requests on the same end): served
+/// on borrowed halves of one end of a pair, the session answers the
+/// helper's done status, and afterwards the caller still writes on that end
+/// and the helper's end reads it, byte for byte.
+#[tokio::test]
+async fn n13_a_session_on_borrowed_halves_leaves_the_callers_end_open() {
+    use tokio::io::AsyncReadExt as _;
+    let (gateway, mut helper) = tokio::net::UnixStream::pair().expect("a socket pair");
+    helper
+        .write_all(b"{\"setup_done\":true}\n")
+        .await
+        .expect("the status");
+    helper.shutdown().await.expect("the helper shuts its side");
+    let (read, mut write) = gateway.into_split();
+    let mut read = BufReader::new(read);
+    let status = super::serve_control_on(&mut read, &mut write, None, far(), CONTROL_BOUNDS).await;
+    assert!(matches!(status, Ok(super::SetupStatus::Done)), "{status:?}");
+    write
+        .write_all(b"after\n")
+        .await
+        .expect("the caller's end still writes");
+    let mut got = [0_u8; 6];
+    helper
+        .read_exact(&mut got)
+        .await
+        .expect("the helper's end reads it");
+    assert_eq!(&got, b"after\n");
+}

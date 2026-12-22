@@ -192,7 +192,7 @@ async fn a_listed_file_edited_while_down_is_recorded_before_readiness() {
 /// recorded by the time the scan reports complete (readiness waits on it),
 /// and the decision set lists it with no history.
 /// Mutants: the HTTP startup detection dropped: no record, no item; moved
-/// after `finish_initial_scan`: no record at readiness.
+/// after the scan's complete mark: no record at readiness.
 #[cfg(feature = "webui")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_capability_changed_while_down_reaches_the_decisions_after_http_startup() {

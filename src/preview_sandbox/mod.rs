@@ -11,8 +11,12 @@
 #[cfg(unix)]
 mod control;
 #[cfg(unix)]
+mod control_client;
+#[cfg(unix)]
 mod control_msg;
 mod fetch;
+#[cfg(unix)]
+mod launch;
 #[cfg(target_os = "linux")]
 mod linux;
 // Compiled in every unix test build too, so its pure rows (test part 1)
@@ -99,7 +103,14 @@ pub struct Isolation {
     pub writable: Vec<String>,
     pub network: Network,
     pub cleanup: &'static str,
+    /// How the 4 GiB memory bound is held on this system, in fixed words.
+    pub(crate) memory: &'static str,
 }
+
+/// The Linux memory bound, as the report states it.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_MEMORY: &str =
+    "a hard limit: no process of the preview can map more than 4 GiB (RLIMIT_AS)";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Network {
@@ -127,6 +138,7 @@ impl Isolation {
                 .into(),
             network: Network { fetch, run: "none" },
             cleanup: "process namespace killed",
+            memory: LINUX_MEMORY,
         }
     }
 }
@@ -208,7 +220,11 @@ pub(crate) fn check(target: &Target) -> Result<(), Refusal> {
 
 /// How long a refused start waits for its killed `unshare` to be reaped
 /// before it hands the process back unreaped.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(dead_code, reason = "the macOS flip uses it")
+)]
 pub(crate) const TEARDOWN_CAP: Duration = Duration::from_secs(5);
 
 /// A start refused once `unshare` existed: the refusal, and the killed

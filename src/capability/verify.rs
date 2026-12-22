@@ -42,11 +42,17 @@ pub(crate) struct Judged {
 /// parse are both of `bytes`: nothing here reads the file again.
 pub(crate) fn judge(lock: &Lock, root: &str, relative: &str, path: &str, bytes: &[u8]) -> Judged {
     let digest = crate::hashing::sha256_hex(bytes);
+    // The digest of the entry that judges this file, empty for an unlisted one.
+    let expected = lock
+        .get(root, relative)
+        .map(|entry| entry.sha256.clone())
+        .unwrap_or_default();
     let at = |name: String, verdict, admission| Finding {
         root: root.to_owned(),
         relative: relative.to_owned(),
         path: path.to_owned(),
         digest: digest.clone(),
+        expected: expected.clone(),
         name,
         verdict,
         admission,
@@ -198,6 +204,10 @@ pub(crate) struct Finding {
     pub(crate) path: String,
     /// SHA-256 of the bytes judged: what an approval of this file would pin.
     pub(crate) digest: String,
+    /// SHA-256 the lock approved this file at: empty for a file it does not
+    /// list. Kept with the finding so a record made from it names the entry
+    /// that judged it, not the lock in force when it was stored.
+    pub(crate) expected: String,
     /// The lock's name for a Mismatch, the parsed name otherwise.
     pub(crate) name: String,
     pub(crate) verdict: Verdict,
