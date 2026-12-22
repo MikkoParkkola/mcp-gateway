@@ -205,6 +205,10 @@ mod judged {
 
     const MARK: &str = "120.42";
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "judge takes each read as a Result; the wrapper spares Ok(...) at every row"
+    )]
     fn ok(bytes: &str) -> Result<Vec<u8>, String> {
         Ok(bytes.as_bytes().to_vec())
     }
