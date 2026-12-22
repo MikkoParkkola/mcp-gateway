@@ -55,12 +55,11 @@ pub(crate) fn argv(pid: u32) -> Vec<String> {
         .collect()
 }
 
-/// Every pid `/proc` lists now.
+/// Every pid `/proc` lists now. A `/proc` that cannot be read fails the row:
+/// an empty answer would read as "every process is gone".
 pub(crate) fn pids() -> Vec<u32> {
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return Vec::new();
-    };
-    entries
+    std::fs::read_dir("/proc")
+        .expect("/proc lists the processes")
         .flatten()
         .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
         .collect()
@@ -71,15 +70,25 @@ pub(crate) fn pids() -> Vec<u32> {
 /// the helper carry the marker inside their own longer command lines, so
 /// they never count.
 pub(crate) fn sleeping(marker: &str) -> Vec<u32> {
-    pids()
-        .into_iter()
-        .filter(|pid| {
-            let args = argv(*pid);
-            let program = args.first().map(|p| p.rsplit('/').next().unwrap_or(p));
-            program == Some("sleep")
-                && args.len() == 2
-                && args[1] == marker
-                && stat(*pid).is_some_and(Stat::live)
-        })
-        .collect()
+    sleeping_each(&[marker]).swap_remove(0)
+}
+
+/// [`sleeping`] for each marker, from one pass over `/proc`, so the answers
+/// describe the same moment.
+pub(crate) fn sleeping_each(markers: &[&str]) -> Vec<Vec<u32>> {
+    let mut found = vec![Vec::new(); markers.len()];
+    for pid in pids() {
+        let args = argv(pid);
+        let program = args.first().map(|p| p.rsplit('/').next().unwrap_or(p));
+        if program != Some("sleep") || args.len() != 2 {
+            continue;
+        }
+        let Some(at) = markers.iter().position(|m| args[1] == *m) else {
+            continue;
+        };
+        if stat(pid).is_some_and(Stat::live) {
+            found[at].push(pid);
+        }
+    }
+    found
 }

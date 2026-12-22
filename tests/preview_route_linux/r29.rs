@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::marker_scan::{Stat, argv, pids, sleeping, stat};
+use super::marker_scan::{Stat, argv, pids, sleeping, sleeping_each, stat};
 use super::{
     BEARER, FIXTURE, Gateway, PREVIEW, SudoDir, elf_fixture, gateway_bin, sandbox_runs, sudo,
     sudo_dir, write_config,
@@ -129,14 +129,29 @@ async fn assert_gone(marker: &str, bound: Duration, what: &str) {
     }
 }
 
-/// At the row's end, kills anything still running for its markers (through
-/// sudo), so a red run leaves nothing on the runner.
-struct Leftovers(Vec<String>);
+/// At the row's end, ends whatever a red run left: it writes every `go`, so
+/// no fixture waits on one forever, then kills, through sudo, every process
+/// whose command line names one of the row's markers (the sleepers and the
+/// fixture shells; with the fixture gone its helper, the namespace's init,
+/// ends too). Each command line is read again just before its kill, so a
+/// pid reused in between is left alone; the window that remains is the
+/// signal's own.
+struct Leftovers {
+    markers: Vec<String>,
+    gos: Vec<PathBuf>,
+}
 
 impl Drop for Leftovers {
     fn drop(&mut self) {
-        for marker in &self.0 {
-            for pid in sleeping(marker) {
+        for go in &self.gos {
+            let _ = std::fs::write(go, b"");
+        }
+        let names_a_marker = |pid: u32| {
+            let line = argv(pid).join(" ");
+            self.markers.iter().any(|m| line.contains(m.as_str()))
+        };
+        for pid in pids().into_iter().filter(|p| names_a_marker(*p)) {
+            if names_a_marker(pid) {
                 let _ = sudo(&["kill", "-KILL", &pid.to_string()]);
             }
         }
@@ -220,16 +235,20 @@ enum Ending {
 async fn escapee_gone_after(row: u8, ending: Ending, expected: u16) {
     let Some(rig) = rig().await else { return };
     let mark = marker(row);
-    let _leftovers = Leftovers(vec![mark.clone()]);
     let go = rig.bind.path().join(format!("go-{row}"));
+    let _leftovers = Leftovers {
+        markers: vec![mark.clone()],
+        gos: vec![go.clone()],
+    };
     let fixture = escaping(
         &rig.bind.path().join("bin"),
         &format!("r29-{row}"),
         &mark,
         &go,
     );
-    let body = request("r29", &fixture);
-    let preview = rig.gateway.confirmed(&body);
+    // Described first, so the topology's clock starts with the run itself.
+    let confirm = described(&rig.gateway, &request("r29", &fixture)).await;
+    let preview = rig.gateway.preview(&confirm);
     let watch = async {
         see_escapee(&mark, &rig.gateway).await;
         if let Ending::Answered = ending {
@@ -265,57 +284,90 @@ async fn r29c_a_double_forked_escapee_is_gone_after_a_client_disconnect() {
     require_private_home!();
     let Some(rig) = rig().await else { return };
     let (mark, started_mark) = (marker(3), marker(4));
-    let _leftovers = Leftovers(vec![mark.clone(), started_mark.clone()]);
     let bin = rig.bind.path().join("bin");
-    let never = rig.bind.path().join("go-3");
+    let (never, go) = (rig.bind.path().join("go-3"), rig.bind.path().join("go-4"));
+    let _leftovers = Leftovers {
+        markers: vec![mark.clone(), started_mark.clone()],
+        gos: vec![never.clone(), go.clone()],
+    };
     let fixture = escaping(&bin, "r29-3", &mark, &never);
-    let confirm = described(&rig.gateway, &request("r29", &fixture)).await;
-    let began = Instant::now();
-    let dropped = post(rig.gateway.port, confirm);
-    see_escapee(&mark, &rig.gateway).await;
-    dropped.abort();
-    assert!(dropped.await.is_err(), "the dropped request was cancelled");
-
-    let go = rig.bind.path().join("go-4");
+    let first = described(&rig.gateway, &request("r29", &fixture)).await;
     let second = control(&bin, &started_mark, &go);
+    // Busy is checked before the token is spent, so one confirmation of the
+    // second preview serves every try.
     let confirm = described(&rig.gateway, &request("r29-control", &second)).await;
-    let mut busy_with_escapee = 0;
-    let running = loop {
-        assert!(
-            began.elapsed() < RELEASED,
-            "Busy was never released\n{}",
-            rig.gateway.logs()
-        );
-        // Busy is checked before the token is spent, so one confirmation
-        // serves every try.
+    let began = Instant::now();
+    let dropped = post(rig.gateway.port, first);
+    see_escapee(&mark, &rig.gateway).await;
+
+    // While the first run surely holds Busy: one refusal, with the escapee
+    // seen alive after it.
+    let (status, answer) = until_answered(post(rig.gateway.port, confirm.clone()), began).await;
+    assert_busy(status, &answer);
+    assert!(
+        !sleeping(&mark).is_empty(),
+        "the escapee ended before the disconnect"
+    );
+
+    dropped.abort();
+    let cancelled = dropped.await;
+    assert!(
+        cancelled
+            .as_ref()
+            .is_err_and(tokio::task::JoinError::is_cancelled),
+        "the first request was not cancelled: {cancelled:?}"
+    );
+
+    // Refused while Busy is held; admitted once the run is torn down. Each
+    // poll reads both markers from one pass over `/proc`: the second
+    // preview's sleeper seen beside the escapee means two previews overlapped.
+    let running = 'admitted: loop {
         let attempt = post(rig.gateway.port, confirm.clone());
-        while !attempt.is_finished() && sleeping(&started_mark).is_empty() {
+        while !attempt.is_finished() {
+            assert!(
+                began.elapsed() < RELEASED,
+                "Busy was never released\n{}",
+                rig.gateway.logs()
+            );
+            let seen = sleeping_each(&[&mark, &started_mark]);
+            if !seen[1].is_empty() {
+                assert!(
+                    seen[0].is_empty(),
+                    "the second preview started beside the escapee: {seen:?}"
+                );
+                break 'admitted attempt;
+            }
             tokio::time::sleep(POLL).await;
         }
-        if !sleeping(&started_mark).is_empty() {
-            break attempt;
-        }
         let (status, answer) = attempt.await.expect("the refused attempt");
-        assert_eq!(status, 409, "{answer}");
-        assert_eq!(
-            answer["error"], "a preview is already running",
-            "only Busy may turn the second preview away here"
-        );
-        if !sleeping(&mark).is_empty() {
-            busy_with_escapee += 1;
-        }
+        assert_busy(status, &answer);
         tokio::time::sleep(POLL).await;
     };
-    assert!(
-        busy_with_escapee > 0,
-        "no Busy answer while the escapee lived"
-    );
-    assert!(
-        sleeping(&mark).is_empty(),
-        "the second preview started while the escapee still ran"
-    );
     std::fs::write(&go, b"").expect("the control's go file");
-    let (status, answer) = running.await.expect("the second preview");
+    let (status, answer) = tokio::time::timeout(RELEASED, running)
+        .await
+        .expect("the second preview answered")
+        .expect("the second preview's task");
     assert_eq!(status, 200, "{answer}\n{}", rig.gateway.logs());
+    assert_gone(&mark, GONE, "after the disconnect").await;
     rig.gateway.stop().await;
+}
+
+/// Only Busy may turn the second preview away here; any other refusal (a
+/// bad, expired or spent confirmation) fails the row.
+fn assert_busy(status: u16, answer: &Value) {
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["error"], "a preview is already running", "{answer}");
+}
+
+/// Wait for an attempt's answer, within the row's hang guard.
+async fn until_answered(
+    attempt: tokio::task::JoinHandle<(u16, Value)>,
+    began: Instant,
+) -> (u16, Value) {
+    while !attempt.is_finished() {
+        assert!(began.elapsed() < RELEASED, "no answer within {RELEASED:?}");
+        tokio::time::sleep(POLL).await;
+    }
+    attempt.await.expect("the attempt's task")
 }
