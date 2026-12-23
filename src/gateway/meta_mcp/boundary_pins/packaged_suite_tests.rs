@@ -4,7 +4,7 @@
 //! published crate and so sees what a pull request's checkout run cannot.
 //!
 //! 1. The workspace's other crates (`crates/`) are not in the published crate (cargo packages each member on its
-//!    own), so a test that walks them must go through `test_wait::nested_crate_sources`, which skips there. A plain
+//!    own), so a test that walks them must go through `test_wait::nested_crates_dir`, which skips there. A plain
 //!    `root.join` of that folder panics in the packaged run, or, with a lenient walk, passes over nothing in a checkout.
 //! 2. A tool an integration test needs through `common/required.rs` fails its rows in required mode when the
 //!    packaged run's runner lacks it, so each one is installed by the packaged job before its test step, or is
@@ -48,7 +48,7 @@ fn only_the_shared_reader_names_the_nested_crates_folder() {
     naming.sort();
     assert!(
         naming.is_empty(),
-        "these name the nested crates' folder; walk it through test_wait::nested_crate_sources, which skips in the \
+        "these name the nested crates' folder; reach it through test_wait::nested_crates_dir, which skips in the \
          packaged crate: {naming:?}"
     );
 }
@@ -76,17 +76,16 @@ fn slash_rel(root: &Path, file: &Path) -> String {
 const NEEDS_TOOLS: [(&str, &[&str]); 1] =
     [("tests/completion_shells.rs", &["fish", "pwsh", "bash"])];
 
-/// Each other user, and what its required skips are about instead of a program.
-const NEEDS_NO_TOOL: [(&str, &str); 5] = [
+/// Each other test target using it, and what its required skips are about instead of a program.
+const NEEDS_NO_TOOL: [(&str, &str); 4] = [
     (
         "tests/integration_tests.rs",
         "a running gateway and its admin key",
     ),
     (
         "tests/private_home_rule.rs",
-        "includes it for private_home_rule/refusals.rs",
+        "Windows 8.3 short names (its refusals module)",
     ),
-    ("tests/private_home_rule/refusals.rs", "Windows short names"),
     ("tests/setup_export_url.rs", "an IPv6 loopback"),
     ("tests/tls_refuse_existing.rs", "a non-root user"),
 ];
@@ -105,14 +104,69 @@ const RUNNER_IMAGE: [(&str, &str, &str); 2] = [
 /// The step the packaged tests run in; check_swap_jobs.py finds the job by the same name.
 const TEST_STEP: &str = "- name: Run the tests from the packaged crate";
 
-/// Whether `workflow` installs `tool` with apt before its test step: a line holding `apt-get install` and the tool
-/// as one word, above [`TEST_STEP`]. The file holds the one packaged job.
+/// Whether `workflow` installs `tool` with apt before its test step: in an unconditional step (no `if:`) above
+/// [`TEST_STEP`], a line that is not a comment holds `apt-get install` and the tool as one word. The file holds the
+/// one packaged job, so a step above the test step is in that job.
 fn installs_before_tests(workflow: &str, tool: &str) -> bool {
-    let before = workflow.split(TEST_STEP).next().unwrap_or_default();
-    workflow.contains(TEST_STEP)
-        && before.lines().any(|line| {
-            line.contains("apt-get install") && line.split_whitespace().any(|word| word == tool)
-        })
+    let Some(at) = workflow.find(TEST_STEP) else {
+        return false;
+    };
+    let step_indent = workflow[..at].len() - workflow[..at].trim_end_matches(' ').len();
+    let mut steps: Vec<Vec<&str>> = Vec::new();
+    for line in workflow[..at].lines() {
+        let indent = line.len() - line.trim_start().len();
+        if indent == step_indent && line.trim_start().starts_with("- ") {
+            steps.push(Vec::new());
+        }
+        if let Some(step) = steps.last_mut() {
+            step.push(line.trim());
+        }
+    }
+    steps.iter().any(|step| {
+        let conditional = step
+            .iter()
+            .any(|line| line.trim_start_matches("- ").starts_with("if:"));
+        !conditional
+            && step.iter().any(|line| {
+                !line.starts_with('#')
+                    && line.contains("apt-get install")
+                    && line.split_whitespace().any(|word| word == tool)
+            })
+    })
+}
+
+/// The installer's own cases: an unconditional step installs; a commented line, a conditional step and a step below
+/// the test step do not.
+#[test]
+fn the_install_check_reads_unconditional_steps_above_the_test_step() {
+    let job = |steps: &str| format!("    steps:\n{steps}      {TEST_STEP}\n        run: go\n");
+    let plain =
+        job("      - name: Install\n        run: |\n          sudo apt-get install -y fish\n");
+    let commented =
+        job("      - name: Install\n        run: |\n          # sudo apt-get install -y fish\n");
+    let gated = job(
+        "      - name: Install\n        if: matrix.x\n        run: sudo apt-get install -y fish\n",
+    );
+    let below = format!(
+        "{}      - name: Late\n        run: sudo apt-get install -y fish\n",
+        job("")
+    );
+    assert!(installs_before_tests(&plain, "fish"));
+    for (case, text) in [("commented", commented), ("gated", gated), ("below", below)] {
+        assert!(!installs_before_tests(&text, "fish"), "{case}");
+    }
+}
+
+/// The census key of a test source: its test target (`tests/<name>.rs`), so a module reached through a parent
+/// (`tests/<name>/<module>.rs`) is classified by the target that compiles it. `tests/common/` is shared by every
+/// target and is not one.
+fn test_target(rel: &str) -> Option<String> {
+    let inner = rel.strip_prefix("tests/")?;
+    match inner.split_once('/') {
+        None => Some(rel.to_owned()),
+        Some(("common", _)) => None,
+        Some((target, _)) => Some(format!("tests/{target}.rs")),
+    }
 }
 
 /// The packaged job's `runs-on` value.
@@ -137,19 +191,27 @@ fn every_tool_a_required_skip_names_reaches_the_packaged_run() {
                 std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
             text.contains("common/required.rs") || text.contains("required::skip_or_fail")
         })
-        .map(|file| slash_rel(root, file))
-        .filter(|rel| rel != "tests/common/required.rs")
+        .filter_map(|file| test_target(&slash_rel(root, file)))
         .collect();
     users.sort();
+    users.dedup();
     let mut census: Vec<String> = NEEDS_TOOLS
         .iter()
         .map(|(file, _)| (*file).to_owned())
         .chain(NEEDS_NO_TOOL.iter().map(|(file, _)| (*file).to_owned()))
         .collect();
     census.sort();
+    let listed = census.len();
+    census.dedup();
+    assert_eq!(
+        listed,
+        census.len(),
+        "a test target is in both lists, or twice in one"
+    );
+    // Both ways: a target that uses required mode is listed, and a listed target still uses it.
     assert_eq!(
         users, census,
-        "every file using common/required.rs is classified in NEEDS_TOOLS or NEEDS_NO_TOOL"
+        "every test target using common/required.rs is classified in NEEDS_TOOLS or NEEDS_NO_TOOL, and only those"
     );
     let Some(workflow) = repo_file(PinnedFile::PackagedSuiteWorkflow) else {
         return;

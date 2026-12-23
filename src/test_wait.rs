@@ -135,20 +135,22 @@ pub(crate) fn packaged_crate_at(root: &std::path::Path) -> bool {
     root.join("Cargo.toml.orig").exists() && !root.join(".git").exists()
 }
 
-/// Every `.rs` file of the workspace's other crates (`crates/` under `root`), the one way a test walks them: the
-/// unpacked published crate has no such folder (cargo packages each member on its own), so there it skips through
-/// [`skip_unshipped`] and gives `None`. In a checkout a missing folder panics in `rust_files`, so a scan cannot pass
-/// over nothing.
-pub(crate) fn nested_crate_sources(root: &std::path::Path) -> Option<Vec<std::path::PathBuf>> {
+/// The workspace's other crates' folder (`crates/` under `root`), the one way a test reaches it: the unpacked
+/// published crate has no such folder (cargo packages each member on its own), so there it skips through
+/// [`skip_unshipped`] and gives `None`. In a checkout it panics when the folder is missing or holds no folder, so a
+/// scan cannot pass over nothing.
+pub(crate) fn nested_crates_dir(root: &std::path::Path) -> Option<std::path::PathBuf> {
     let packaged = packaged_crate_at(root);
     if packaged {
         skip_unshipped(packaged, "crates/, the workspace's other crates");
         return None;
     }
-    let mut files = Vec::new();
-    crate::test_source_files::rust_files(&root.join("crates"), &mut files);
-    assert!(!files.is_empty(), "no .rs file under crates/ in a checkout");
-    Some(files)
+    let dir = root.join("crates");
+    let listing =
+        std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("cannot list {}: {e}", dir.display()));
+    let has_crate = listing.flatten().any(|entry| entry.path().is_dir());
+    assert!(has_crate, "{} holds no crate in a checkout", dir.display());
+    Some(dir)
 }
 
 /// [`skip_unshipped`]'s rule, apart so its rows can state every case. In the unpacked published crate a file the

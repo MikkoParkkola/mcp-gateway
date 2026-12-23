@@ -321,7 +321,9 @@ fn every_production_text_layer_goes_through_escaping() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     crate::test_source_files::rust_files(&root.join("src"), &mut files);
-    files.extend(crate::test_wait::nested_crate_sources(root).unwrap_or_default());
+    if let Some(nested) = crate::test_wait::nested_crates_dir(root) {
+        crate::test_source_files::rust_files(&nested, &mut files);
+    }
     let mut stray = Vec::new();
     for path in files {
         let rel = path

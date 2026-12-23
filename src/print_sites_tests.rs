@@ -31,7 +31,7 @@ const PRINT_MACROS: [&str; 5] = ["println", "eprintln", "print", "eprint", "dbg"
 const STREAMS: [&str; 2] = ["stdout", "stderr"];
 
 // The trees scanned, from the crate's manifest directory: `src`, and the workspace's other crates through
-// `test_wait::nested_crate_sources` (the packaged crate has none).
+// `test_wait::nested_crates_dir` (the packaged crate has none).
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Site {
@@ -336,7 +336,9 @@ fn production_sites() -> Vec<Site> {
     let mut parsed = Vec::new();
     let mut paths = Vec::new();
     rust_files(&base.join("src"), &mut paths);
-    paths.extend(crate::test_wait::nested_crate_sources(base).unwrap_or_default());
+    if let Some(nested) = crate::test_wait::nested_crates_dir(base) {
+        rust_files(&nested, &mut paths);
+    }
     for file in paths {
         let rel = slash_path(base, &file);
         let source = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{rel}: {e}"));
