@@ -16,6 +16,7 @@ use mcp_gateway::gateway::auth::AuthenticatedClient;
 fn test_no_tool_restrictions() {
     let client = AuthenticatedClient {
         principal: String::new(),
+        quota_key: None,
         name: "unrestricted".to_string(),
         rate_limit: 0,
         backends: vec![],
@@ -36,6 +37,7 @@ fn test_no_tool_restrictions() {
 fn test_allowlist_exact_match() {
     let client = AuthenticatedClient {
         principal: String::new(),
+        quota_key: None,
         name: "frontend".to_string(),
         rate_limit: 0,
         backends: vec![],
@@ -75,6 +77,7 @@ fn test_allowlist_exact_match() {
 fn test_allowlist_glob_patterns() {
     let client = AuthenticatedClient {
         principal: String::new(),
+        quota_key: None,
         name: "search_only".to_string(),
         rate_limit: 0,
         backends: vec![],
@@ -105,6 +108,7 @@ fn test_allowlist_glob_patterns() {
 fn test_denylist_exact_match() {
     let client = AuthenticatedClient {
         principal: String::new(),
+        quota_key: None,
         name: "no_writes".to_string(),
         rate_limit: 0,
         backends: vec![],
@@ -147,6 +151,7 @@ fn test_denylist_exact_match() {
 fn test_denylist_glob_patterns() {
     let client = AuthenticatedClient {
         principal: String::new(),
+        quota_key: None,
         name: "no_filesystem".to_string(),
         rate_limit: 0,
         backends: vec![],
@@ -180,6 +185,7 @@ fn test_denylist_glob_patterns() {
 fn test_qualified_name_matching() {
     let client = AuthenticatedClient {
         principal: String::new(),
+        quota_key: None,
         name: "specific_server".to_string(),
         rate_limit: 0,
         backends: vec![],
@@ -214,6 +220,7 @@ fn test_qualified_name_matching() {
 fn test_allowlist_and_denylist_combination() {
     let client = AuthenticatedClient {
         principal: String::new(),
+        quota_key: None,
         name: "complex".to_string(),
         rate_limit: 0,
         backends: vec![],
@@ -276,6 +283,7 @@ fn test_api_key_config_with_tool_scopes() {
 fn test_empty_allowlist() {
     let client = AuthenticatedClient {
         principal: String::new(),
+        quota_key: None,
         name: "deny_all".to_string(),
         rate_limit: 0,
         backends: vec![],
@@ -295,6 +303,7 @@ fn test_empty_allowlist() {
 fn test_empty_denylist() {
     let client = AuthenticatedClient {
         principal: String::new(),
+        quota_key: None,
         name: "allow_all".to_string(),
         rate_limit: 0,
         backends: vec![],
@@ -314,6 +323,7 @@ fn test_empty_denylist() {
 fn test_pattern_matching_edge_cases() {
     let client = AuthenticatedClient {
         principal: String::new(),
+        quota_key: None,
         name: "edge_cases".to_string(),
         rate_limit: 0,
         backends: vec![],

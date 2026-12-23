@@ -181,3 +181,138 @@ fn distinct_secrets_with_one_fingerprint_are_refused() {
     assert!(!claim_principal(&mut seen, "fp", "secret-a").unwrap());
     assert!(claim_principal(&mut seen, "fp", "secret-b").is_err());
 }
+
+/// The client a fresh key-server exchange yields for `issuer`/`subject`,
+/// with a quota of one call a minute.
+async fn exchanged_client(
+    key_server: &crate::key_server::KeyServer,
+    issuer: &str,
+    subject: &str,
+) -> AuthenticatedClient {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the host clock reads")
+        .as_secs();
+    let token = crate::key_server::TemporaryToken {
+        jti: crate::key_server::InMemoryTokenStore::generate_jti(),
+        token: crate::key_server::InMemoryTokenStore::generate_bearer(),
+        identity: crate::key_server::oidc::VerifiedIdentity::new(
+            subject.to_string(),
+            String::new(),
+            None,
+            vec![],
+            issuer.to_string(),
+        ),
+        scopes: crate::key_server::store::TokenScopes {
+            backends: vec!["*".to_string()],
+            tools: vec![],
+            rate_limit: 1,
+        },
+        iat: now,
+        exp: now + 3600,
+        client_ip: None,
+    };
+    let bearer = token.token.clone();
+    key_server.store.insert(token).await;
+    key_server
+        .validate_token(&bearer)
+        .await
+        .expect("the stored token validates")
+        .0
+}
+
+/// A second exchange by the same person is a new token, not a new quota or
+/// a closed breaker: the state follows the verified issuer and subject.
+#[tokio::test]
+async fn two_exchanges_by_one_person_share_one_bucket() {
+    let cfg = resolved(vec![]);
+    let key_server = crate::key_server::KeyServer::new(crate::config::KeyServerConfig::default());
+    let first = exchanged_client(&key_server, "https://idp.test", "alice").await;
+    let second = exchanged_client(&key_server, "https://idp.test", "alice").await;
+
+    assert!(cfg.check_authenticated_client_rate_limit(&first));
+    assert!(
+        !cfg.check_authenticated_client_rate_limit(&second),
+        "a fresh exchange must not bring a fresh quota"
+    );
+    cfg.record_client_failure(&first);
+    assert!(!cfg.check_client_circuit_breaker(&second));
+}
+
+/// The same subject at two issuers is two people.
+#[tokio::test]
+async fn one_subject_at_two_issuers_has_two_buckets() {
+    let cfg = resolved(vec![]);
+    let key_server = crate::key_server::KeyServer::new(crate::config::KeyServerConfig::default());
+    let at_a = exchanged_client(&key_server, "https://idp-a.test", "alice").await;
+    let at_b = exchanged_client(&key_server, "https://idp-b.test", "alice").await;
+
+    assert!(cfg.check_authenticated_client_rate_limit(&at_a));
+    assert!(cfg.check_authenticated_client_rate_limit(&at_b));
+    cfg.record_client_failure(&at_a);
+    assert!(!cfg.check_client_circuit_breaker(&at_a));
+    assert!(cfg.check_client_circuit_breaker(&at_b));
+}
+
+/// A configured key never shares a person's bucket, even when its secret is
+/// that person's actor id.
+#[tokio::test]
+async fn an_api_key_and_a_person_never_share_a_bucket() {
+    let actor = "oidc:16:https://idp.test:5:alice";
+    let cfg = resolved(vec![key(actor, "lookalike", 1)]);
+    let key_server = crate::key_server::KeyServer::new(crate::config::KeyServerConfig::default());
+    let person = exchanged_client(&key_server, "https://idp.test", "alice").await;
+    assert_eq!(person.name, actor, "the fixture names the actor id");
+    let api_key = client(&cfg, actor);
+
+    assert!(cfg.check_authenticated_client_rate_limit(&api_key));
+    assert!(cfg.check_authenticated_client_rate_limit(&person));
+    cfg.record_client_failure(&api_key);
+    assert!(!cfg.check_client_circuit_breaker(&api_key));
+    assert!(cfg.check_client_circuit_breaker(&person));
+}
+
+/// Two subjects at one issuer are two people.
+#[tokio::test]
+async fn two_subjects_at_one_issuer_have_two_buckets() {
+    let cfg = resolved(vec![]);
+    let key_server = crate::key_server::KeyServer::new(crate::config::KeyServerConfig::default());
+    let alice = exchanged_client(&key_server, "https://idp.test", "alice").await;
+    let bob = exchanged_client(&key_server, "https://idp.test", "bob").await;
+
+    assert!(cfg.check_authenticated_client_rate_limit(&alice));
+    assert!(cfg.check_authenticated_client_rate_limit(&bob));
+    cfg.record_client_failure(&alice);
+    assert!(cfg.check_client_circuit_breaker(&bob));
+}
+
+/// A person's bucket is their `oidc:` actor id, and a configured key's is a
+/// hex digest, so the two spaces cannot meet.
+#[tokio::test]
+async fn a_person_and_a_key_are_keyed_in_separate_spaces() {
+    let cfg = resolved(vec![key("secret-a", "a", 1)]);
+    let key_server = crate::key_server::KeyServer::new(crate::config::KeyServerConfig::default());
+    let person = exchanged_client(&key_server, "https://idp.test", "alice").await;
+    let api_key = client(&cfg, "secret-a");
+
+    assert!(person.state_key().starts_with("oidc:"));
+    assert!(
+        api_key.state_key().bytes().all(|b| b.is_ascii_hexdigit()),
+        "a key's bucket is its digest: {}",
+        api_key.state_key()
+    );
+}
+
+/// Sessions stay owned by the token: the router keys a session's owner on
+/// `principal`, so a second token of the same person cannot attach to a
+/// session the first one opened, even though both share one quota.
+#[tokio::test]
+async fn two_tokens_of_one_person_keep_separate_session_owners() {
+    let key_server = crate::key_server::KeyServer::new(crate::config::KeyServerConfig::default());
+    let first = exchanged_client(&key_server, "https://idp.test", "alice").await;
+    let second = exchanged_client(&key_server, "https://idp.test", "alice").await;
+
+    assert_eq!(first.state_key(), second.state_key());
+    assert_ne!(first.principal, second.principal);
+    assert!(!first.principal.is_empty() && !second.principal.is_empty());
+}

@@ -2293,6 +2293,7 @@ fn scoped_client(
         denied_tools: None,
         admin: false,
         principal: format!("principal-{name}"),
+        quota_key: None,
         authenticated: true,
     }
 }

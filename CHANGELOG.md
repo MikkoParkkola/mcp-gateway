@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **One person's key-server tokens draw on one rate limit and one breaker.**
+  Each new token exchange used to start a fresh quota and a closed breaker for
+  the same person. A temporary token is now counted against its verified
+  issuer and subject, like a delegated bearer for that person.
+
 - **Per-client rate limits and circuit breakers are keyed by the credential,
   not the display name.** API keys that shared a name, or had none, shared one
   rate-limit bucket and one breaker, so one noisy key could lock out the
