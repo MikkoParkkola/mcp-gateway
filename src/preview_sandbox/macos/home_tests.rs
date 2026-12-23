@@ -12,6 +12,7 @@ use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
 use super::{ImageDisk, PreviewDir, PreviewHome, Root, Unheld, under_root};
+use crate::preview_sandbox::macos::home_info::{Attached, Binding};
 
 /// Evidence for a directory no attach was ever tried in.
 fn unheld(dir: &PreviewDir) -> Unheld {
@@ -176,7 +177,7 @@ fn a_plain_directory_is_not_a_mounted_home() {
     let dir = PreviewDir::make(&root, &gateway(&path), "p").expect("a preview directory");
     let mount = dir.make_mount_point().expect("an unmounted mount point");
     assert!(
-        PreviewHome::mounted(&dir).is_err(),
+        PreviewHome::from_snapshot(&dir, &dir.mount()).is_err(),
         "a directory with nothing mounted on it is refused"
     );
     reopen(&mount);
@@ -203,15 +204,25 @@ fn evidence_needs_its_fact_and_its_own_directory() {
     );
     // A disk can only be named as our attach printed it.
     let missing = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
+    let nowhere = Binding::Entries(Vec::new());
     #[cfg(target_os = "macos")]
     {
         let present = ImageDisk::from_attach_output(b"/dev/disk0\tGUID\n").expect("a disk");
         assert!(
-            Unheld::device_gone(&dir, &present).is_none(),
+            Unheld::device_gone(&dir, &present, &nowhere).is_none(),
             "an existing node is not gone"
         );
     }
-    let gone = Unheld::device_gone(&dir, &missing).expect("a missing node");
+    // A missing node alone is not enough: the binding must list the image
+    // nowhere, and a read that could not be trusted lists nothing.
+    assert!(Unheld::device_gone(&dir, &missing, &Binding::Unknown).is_none());
+    let listed = Binding::Entries(vec![Attached {
+        disk: PathBuf::from("/dev/disk987654"),
+        disks: vec![PathBuf::from("/dev/disk987654")],
+        mounts: Vec::new(),
+    }]);
+    assert!(Unheld::device_gone(&dir, &missing, &listed).is_none());
+    let gone = Unheld::device_gone(&dir, &missing, &nowhere).expect("a missing node, listed nowhere");
     // Evidence gathered for one preview is refused by another's teardown.
     assert_eq!(other.teardown(&gone), Err(super::Left::Image));
     assert!(other.path().is_dir(), "the other preview is untouched");
@@ -262,6 +273,27 @@ fn removal_goes_through_the_held_directory_never_the_path() {
         Err(super::Left::Directory),
         "a renamed directory still exists"
     );
+
+    // Removed by someone else (it was empty): already gone, so done.
+    let dir = PreviewDir::make(&root, &gateway, "s").expect("a preview directory");
+    std::fs::remove_dir(dir.path()).expect("removed from outside");
+    assert_eq!(dir.teardown(&unheld(&dir)), Ok(()), "a removed directory is done");
+}
+
+#[test]
+fn a_bare_mount_point_is_a_directory_of_ours_with_no_mode_bit() {
+    use rustix::fs::{FileType, Mode};
+    let uid = 501;
+    assert!(super::bare_mount_point(FileType::Directory, Mode::empty(), uid, uid));
+    for bits in [0o700, 0o001, 0o1000, 0o4000] {
+        assert!(
+            !super::bare_mount_point(FileType::Directory, Mode::from_raw_mode(bits), uid, uid),
+            "{bits:o}"
+        );
+    }
+    assert!(!super::bare_mount_point(FileType::RegularFile, Mode::empty(), uid, uid));
+    assert!(!super::bare_mount_point(FileType::Symlink, Mode::empty(), uid, uid));
+    assert!(!super::bare_mount_point(FileType::Directory, Mode::empty(), 0, uid), "not ours");
 }
 
 #[test]

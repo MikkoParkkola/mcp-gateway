@@ -100,6 +100,13 @@ refuses that limit, so once macOS previews are enabled the bound is kept by poll
 group when the total passes 4 GiB. Between two polls a fast allocation can go over the bound
 briefly, and a process that left the preview's process group is not counted.
 
+On macOS, once enabled, the preview's home is a 1 GiB disk image that the gateway attaches for
+that preview and detaches afterwards; a preview starts only with at least 3 GiB free on the
+volume. If the gateway itself ends while a preview runs, the image can stay attached and its
+folder stays under the preview root. Nothing removes it automatically: at the next preview, the
+gateway logs one warning per leftover folder with its path, whether the image is still attached,
+and the command that removes it.
+
 Hosts that cannot provide it refuse every command preview with the reason; the server can still
 be added without a preview:
 
