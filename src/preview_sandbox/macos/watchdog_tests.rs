@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::{BOUND, EVERY, Group, Killing, Stop, Watchdog};
+use super::{BOUND, EVERY, Group, Kill, Killing, Stop, Watchdog};
 
 /// The longest a row waits for an event that a working watchdog gives within
 /// a few passes.
@@ -111,15 +111,15 @@ impl Group for Fake {
         !reused
     }
 
-    fn kill(&mut self) -> bool {
+    fn kill(&mut self) -> Kill {
         let tried = self.0.kills.fetch_add(1, Ordering::SeqCst);
         assert_ne!(
             *self.0.panicking_kill.lock().expect("lock"),
             Some(tried),
             "the scripted kill panics"
         );
-        let took = self.0.kill_sees_empty.load(Ordering::SeqCst)
-            || !self.0.failing_kills.lock().expect("lock").contains(&tried);
+        let seen_empty = self.0.kill_sees_empty.load(Ordering::SeqCst);
+        let took = seen_empty || !self.0.failing_kills.lock().expect("lock").contains(&tried);
         if took {
             self.0.took_once.store(true, Ordering::SeqCst);
             let outlived = self
@@ -137,7 +137,11 @@ impl Group for Fake {
         if let Some(go_on) = hold {
             let _ = go_on.recv_timeout(PATIENCE);
         }
-        took
+        match (seen_empty, took) {
+            (true, _) => Kill::SeenEmpty,
+            (false, true) => Kill::Signalled,
+            (false, false) => Kill::NotTaken,
+        }
     }
 }
 
