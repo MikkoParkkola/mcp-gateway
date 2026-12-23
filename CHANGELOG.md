@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The `-full` image no longer carries npm's vulnerable `http-cache-semantics`
+  (CVE-2026-93750).** npm's copy is replaced with 4.3.0, checked against a
+  pinned hash. Replace a `-full` image with one built from this release; the
+  default image is not affected.
+
 - **A configured key presented on a public path such as `/mcp` is held to its
   own rate limit and circuit breaker.** The public-path branch skipped both
   checks, so a key with a low quota could bypass it by calling a public path.
