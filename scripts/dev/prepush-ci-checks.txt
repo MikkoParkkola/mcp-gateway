@@ -159,6 +159,7 @@ python3 scripts/release/test_surface_docs.py	0	closed
 python3 scripts/release/test_surface_shipped.py	0	closed
 python3 scripts/release/test_surface_upgrading.py	0	closed
 python3 scripts/release/test_upgrading_fragments.py	4	closed
+python3 scripts/release/test_windows_defender_exclusion.py	0	closed
 python3 scripts/release/test_windows_job_scope.py	0	closed
 python3 scripts/release/upgrading_fragments.py assemble --dry-run > <TMP>/UPGRADING-4.0.md	1	closed
 python3 scripts/release/upgrading_fragments.py check	1	closed
