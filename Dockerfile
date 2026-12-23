@@ -106,7 +106,12 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
     CMD wget --spider -q http://127.0.0.1:39400/livez || exit 1
 
 ENTRYPOINT ["mcp-gateway"]
-CMD ["--config", "/config.yaml"]
+# The default config is /etc/mcp-gateway/gateway.yaml, a mount point owned by
+# the gateway user (uid 1001). A lockfile kept beside it lands there; it
+# survives a container restart but is lost when the container is replaced
+# unless the directory is mounted, and saving an approval needs uid 1001 to be
+# able to write to the mounted directory.
+CMD ["--config", "/etc/mcp-gateway/gateway.yaml"]
 
 # ---------------------------------------------------------------------------
 # Stage 3: Runtime + stdio backend runtimes (`:latest-full`)
@@ -149,11 +154,12 @@ RUN echo "apt cache bust: ${APT_CACHE_BUST}" \
 # `npx --version` run. Registry fetches and launching a package are not
 # checked. tar 8.0.0 and 8.1.1 (fixes for the node-tar CVEs of 2026-12-02)
 # fail the first with npm 12.0.2 ("source.once is not a function"), so tar
-# stays at 7.5.21 and those CVEs are in .trivyignore until npm works with a
-# fixed tar.
+# stays at 7.5.21 and those CVEs are in .github/trivyignore-full.yaml (scoped
+# to npm's tar path) until npm works with a fixed tar.
 RUN cd /tmp && mkdir npm-patch && cd npm-patch \
     && pins="npm@12.0.2:sha512-uIXokLlBj6FpNUTQX1PmT5pz7BlIN9QlixX+zdaSNHsd0qUXsbDLr50xzY6Sw7cJVr0uzHKDOle0swmPW/p5Qw== \
 brace-expansion@5.0.12:sha512-YovQ3rzhaLMIrDjNDMkNS01tea93qhEhG5xy8f6+R0l+dw3Ki+5sCoIoI942iuLZTHWogWktgwVDhU09iNEimQ== \
+http-cache-semantics@4.3.0:sha512-M5t5LlJpS1UHMjvwRQVdFHvPISGeLAxNcrWuJkeGh0KxsqCHZ1O3NXZU/8x7cD0BDcGW8kapxMKTvwlqrNkHkA== \
 ip-address@10.3.1:sha512-1e9d3kb97NHJTIJDZW9rKqW2h6+dFa50Dy0fpPSMQp2ADje5gvKsXmdiK6dwY5t76TaTt5+P5N1Y/LoToIxP6g== \
 tar@7.5.21:sha512-XdhtCvlMywwxpCW8YEq3lOXBJpUPTR2OHHcwLPO3HwsJqOHa2Ok/oJ7ruGzp+JrKoRPVCzJwAdEjqLW/vNRPHA== \
 undici@6.29.1:sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsNDh4lTFHhTr2XOZjKkYgueD12ZmGA==" \
@@ -206,7 +212,7 @@ COPY --chmod=0755 docker/entrypoint-full.sh /usr/local/bin/entrypoint-full.sh
 # reaches it instead of waiting for it to return; tini also reaps orphans and
 # exits with the entrypoint's (later the gateway's) status.
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/bin/entrypoint-full.sh"]
-CMD ["--config", "/config.yaml"]
+CMD ["--config", "/etc/mcp-gateway/gateway.yaml"]
 
 # The variant's own start period: an EXTRA_APT_PACKAGES install runs before
 # the gateway starts, so it gets up to a minute before an unanswered probe

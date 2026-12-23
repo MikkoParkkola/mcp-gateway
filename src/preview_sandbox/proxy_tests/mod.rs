@@ -23,10 +23,13 @@ mod bounds;
 mod credential;
 mod deny;
 mod deny_vectors;
+mod front;
 mod hardening;
 mod host_addresses;
+mod host_addresses_macos;
 mod session;
 mod session_table;
+mod socket_path;
 mod teardown;
 mod tunnels;
 

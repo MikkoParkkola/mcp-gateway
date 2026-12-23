@@ -3,26 +3,18 @@
 # may cross, except a move (a new row with `# moved-from <path>` above it,
 # naming a row that shrank or left) or a file already that long at the base.
 # Delete a row once the file drops under.
-# 25 files, 12577 lines of excess.
 4170 scripts/release/test_check_tag_manifest.py
 2405 scripts/release/test_workflow_wiring_mutations.py
 2068 scripts/ci/shard_tests.py
 1641 scripts/ci/mutants/run_mutants.py
-1417 scripts/dev/test_prepush_ci_checks.py
 1319 scripts/ci/check_swap_jobs.py
 1298 scripts/release/check_surface_inventory.py
 1222 scripts/release/test_surface_shipped.py
-1183 scripts/dev/test_check_timing_asserts.py
 1172 scripts/release/c6_resolve.py
 1171 scripts/release/surface_shipped.py
 1149 scripts/ci/test_repeat_harness.py
-1145 scripts/release/test_scope_acceptance.py
-1141 scripts/dev/test_run_prepush_ci_checks.py
-1113 scripts/release/test_c6_resolve.py
 1091 scripts/ci/check-request-panics.py
 1056 scripts/ci/cache_writers.py
-927 scripts/release/test_critical_function_coverage.py
-905 scripts/ci/test_compile_cgroup.py
 870 scripts/release/test_check_surface_inventory.py
 833 scripts/dev/cwe532-leak-lint.py
 826 scripts/dev/test_parts.py

@@ -19,6 +19,7 @@ use super::fetch_rows::{
 };
 use super::launcher::{Phase, Prepared, launch_prepared, prepare};
 use super::plan::{Fault, Plan};
+use super::test_marker_scan::sleeping;
 use super::{Ambient, launch};
 use crate::preview_sandbox::control::{CONTROL_BOUNDS, accept_helper, serve_control};
 use crate::preview_sandbox::control_msg::{SetupStatus, SetupStep};
@@ -101,37 +102,6 @@ fn children_of(parent: u32) -> Vec<u32> {
             .and_then(|(_, rest)| rest.split_whitespace().nth(1))
             .and_then(|p| p.parse::<u32>().ok());
         if its_parent == Some(parent) {
-            found.push(pid);
-        }
-    }
-    found
-}
-
-/// The live processes that are exactly `sleep <marker>`: the target itself,
-/// never `unshare` or the helper, whose own command lines carry the plan and
-/// so the marker too (`marked` counts those, for the whole-namespace checks).
-fn sleeping(marker: &str) -> Vec<u32> {
-    let mut found = Vec::new();
-    for entry in std::fs::read_dir("/proc").expect("/proc").flatten() {
-        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
-            continue;
-        };
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-        let state = stat
-            .rsplit_once(") ")
-            .and_then(|(_, rest)| rest.split_whitespace().next());
-        if !matches!(state, Some(s) if !matches!(s, "Z" | "X" | "x")) {
-            continue;
-        }
-        let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-        let argv: Vec<&[u8]> = cmdline
-            .split(|b| *b == 0)
-            .filter(|a| !a.is_empty())
-            .collect();
-        let is_sleep = argv
-            .first()
-            .is_some_and(|a| a.rsplit(|b| *b == b'/').next() == Some(b"sleep".as_slice()));
-        if is_sleep && argv.len() == 2 && argv[1] == marker.as_bytes() {
             found.push(pid);
         }
     }

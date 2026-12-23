@@ -1,4 +1,4 @@
-sha256: 19a4be0064483629a6d2e52bf24a7cb38f0aee4d1f8657dade8af520fd0e910f
+sha256: f0630b2a8e08bf005823110deaefb11396d7c102616f1263a594120e8de79290
 fulcrum: "1.0"
 name: trawl_extract
 description: Structured web data extraction using LLM-derived CSS selectors. Extracts tables, lists, and repeating data from any webpage. Uses LLM once to derive strategy, then applies at speed. Self-healing when sites redesign. Not executable yet - held until trawl refuses private addresses at connect time (MIK-7788).
@@ -11,6 +11,8 @@ schema:
         type: string
         description: URL of the page to extract data from
         egress: true
+        # A local command fetches it; no outside service is asked to.
+        service_loads_address: not_asked
       fields:
         type: string
         description: "Comma-separated field names to extract (e.g., 'name, price, rating, url')"

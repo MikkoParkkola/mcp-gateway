@@ -19,10 +19,14 @@ use crate::identity_grants::{
 };
 
 mod capability;
+mod change_key;
 mod display;
 mod items;
 mod record;
-pub(crate) use capability::{CapabilityFinding, CapabilityHit, FindingKind};
+pub(crate) use capability::{
+    CAPABILITY_KINDS, CapabilityFinding, CapabilityHit, FindingKind, keyed_digest,
+};
+pub(crate) use change_key::{ChangeKey, ChangeReason};
 pub(crate) use items::OpenRequest;
 pub(crate) use record::{decision_record, decisions_from_record, decisions_of, event_id};
 
@@ -105,6 +109,7 @@ pub(crate) struct CapabilityChange {
     /// The text that read hashed to `actual`; only a safe summary of it is
     /// ever shown.
     pub(crate) content: String,
+    pub(crate) key: Option<ChangeKey>,
 }
 
 /// A changed capability's file that one pass could neither read nor parse:
@@ -202,6 +207,11 @@ pub(crate) struct DecisionSet {
     discovery_generation: Option<u64>,
     first_seen: BTreeMap<String, DateTime<Utc>>,
     items: Vec<Value>,
+    /// Lock writes done here, advanced by the writer under the sidecar.
+    lock_epoch: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// The `lock_epoch` the shown items were built at: every capability
+    /// scope digest carries it, and a writer is handed this one.
+    items_epoch: u64,
 }
 
 impl DecisionSet {
@@ -225,6 +235,8 @@ impl DecisionSet {
             discovery_generation: None,
             first_seen: BTreeMap::new(),
             items: Vec::new(),
+            lock_epoch: std::sync::Arc::default(),
+            items_epoch: 0,
         }
     }
 
@@ -307,12 +319,6 @@ impl DecisionSet {
             self.findings
                 .insert((backend.to_string(), finding.file.clone()), finding);
         }
-    }
-
-    /// Rebuild the items now, so a change made under the same lock shows
-    /// before the caller answers.
-    pub(crate) fn republish(&mut self) {
-        self.refresh();
     }
 
     /// Replace one backend's capability changes; the source is `Ready` once
@@ -410,6 +416,7 @@ impl DecisionSet {
 
     /// Rebuild the items; the revision rises only if what is shown changed.
     fn refresh(&mut self) {
+        self.items_epoch = self.lock_epoch.load(std::sync::atomic::Ordering::SeqCst);
         let items = items::build(self);
         if items != self.items {
             self.items = items;
@@ -666,6 +673,9 @@ pub(crate) enum OutcomeKind {
     Access,
     /// A capability's approval into the lock.
     Capability,
+    /// A missing lock's migration: never replayed, since a retry may name
+    /// other files than the recorded one did.
+    Migration,
 }
 
 /// What an open decision id names.
@@ -677,14 +687,6 @@ pub(crate) enum Lookup {
     /// Another kind of decision, which a resolve does not take.
     Other,
 }
-
-/// The item kinds a lock's verdicts list: the ones an approval acts on.
-const CAPABILITY_KINDS: [&str; 4] = [
-    "capability_unapproved",
-    "capability_shadows",
-    "capability_not_loadable",
-    "capability_changed",
-];
 
 impl Shared {
     /// A handle over a set keyed by `key`.
@@ -750,14 +752,12 @@ impl Shared {
             .iter()
             .find(|item| item.get("id").and_then(Value::as_str) == Some(id))
             .map(|item| {
-                let capability = item
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .is_some_and(|kind| CAPABILITY_KINDS.contains(&kind));
-                if capability {
+                if CAPABILITY_KINDS.contains(&item["kind"].as_str().unwrap_or_default()) {
                     Lookup::Capability(Box::new(CapabilityHit {
                         item: item.clone(),
                         found: items::finding_of(&set, id),
+                        change: items::change_of(&set, id),
+                        epoch: set.items_epoch,
                     }))
                 } else {
                     Lookup::Other

@@ -9,6 +9,49 @@ use super::super::lock::Lock;
 use super::super::lock_place::{Observed, Unreadable, observe};
 use super::{super::lock_state::LockMode, CapabilityBackend};
 
+/// The key a backend's lock finding is held under: no file has this name.
+#[cfg(feature = "webui")]
+pub(crate) const LOCK_FINDING_KEY: &str = "<capability lock>";
+
+/// Proof that the refresh mutex is held. Only `hold_lock_refresh` makes one
+/// (the field is private to this module), so a commit that takes it cannot be
+/// reached without the guard, and not with another mutex's guard of the same
+/// shape.
+pub(crate) struct RefreshGuard<'a> {
+    _held: tokio::sync::MutexGuard<'a, ()>,
+}
+
+/// The lock changed (or moved) since a reload read it: nothing was written.
+#[derive(Debug)]
+pub(crate) struct Discarded;
+
+/// What one reload read of the lock: what the disk held, the lock mode that
+/// puts in force, the mode that was in force when it started, and the inputs it
+/// was read from, so the commit can look again.
+pub(crate) struct LockSnapshot {
+    observed: Observed,
+    produced: LockMode,
+    base: LockMode,
+    inputs: (PathBuf, Vec<String>),
+}
+
+impl LockSnapshot {
+    /// The lock this build judges files against; `None` is degraded-open.
+    pub(crate) fn in_force(&self) -> Option<std::sync::Arc<Lock>> {
+        self.produced.lock()
+    }
+}
+
+/// One look at the lock beside `config`, on the blocking pool. A failed task
+/// reads as an unreadable lock.
+async fn observe_off_thread(config: PathBuf, roots: Vec<String>) -> Observed {
+    tokio::task::spawn_blocking(move || observe(&config, &roots))
+        .await
+        .unwrap_or(Observed::Unreadable(Unreadable::Io(
+            std::io::ErrorKind::Other,
+        )))
+}
+
 impl CapabilityBackend {
     /// The config file this gateway was started with: the lock sits beside it.
     #[must_use]
@@ -24,10 +67,7 @@ impl CapabilityBackend {
 
     /// The lock in force, if any: `None` is degraded-open.
     pub(crate) fn lock_in_force(&self) -> Option<std::sync::Arc<Lock>> {
-        match self.lock_mode() {
-            LockMode::Enforced(lock) => Some(lock),
-            LockMode::DegradedOpen => None,
-        }
+        self.lock_mode().lock()
     }
 
     /// Each file's verdict and admission from the last load of its root, in
@@ -48,7 +88,8 @@ impl CapabilityBackend {
             .lock_in_force()
             .map(|lock| lock.digest().to_owned())
             .unwrap_or_default();
-        self.findings
+        let mut held: Vec<CapabilityFinding> = self
+            .findings
             .lock()
             .iter()
             .filter_map(|found| {
@@ -72,13 +113,152 @@ impl CapabilityBackend {
                     kind,
                 })
             })
-            .collect()
+            .collect();
+        held.extend(self.lock_state_finding());
+        held
+    }
+
+    /// The lock itself as a finding, when the disk holds no usable lock: none
+    /// (a lock is in place), a missing lock with capabilities loaded (the 3.x
+    /// upgrade), a corrupt, unusable or misplaced one. Its `digest` is the
+    /// shown state: `missing`, the SHA-256 of the corrupt bytes, or the reason.
+    #[cfg(feature = "webui")]
+    fn lock_state_finding(&self) -> Option<crate::decisions::CapabilityFinding> {
+        use crate::decisions::{CapabilityFinding, FindingKind};
+        let (config, _) = self.lock_inputs()?;
+        // A copy, so no lock-state guard is held while the catalogue is read:
+        // a reload holds the catalogue write lock and then writes the state.
+        let (kind, digest) = match &self.lock_observed() {
+            Observed::Present(_) => return None,
+            Observed::Missing if self.list_capabilities().is_empty() => return None,
+            Observed::Missing => (FindingKind::LockMissing, "missing".to_owned()),
+            Observed::Unreadable(Unreadable::Parse(_)) => {
+                let bytes = super::super::lock_place::lock_bytes(&config)?;
+                (FindingKind::LockCorrupt, crate::hashing::sha256_hex(&bytes))
+            }
+            Observed::Unreadable(why) => (FindingKind::LockUnusable, format!("{why:?}")),
+            Observed::Misplaced(why) => (FindingKind::LockMisplaced, format!("{why:?}")),
+        };
+        Some(CapabilityFinding {
+            file: LOCK_FINDING_KEY.to_owned(),
+            root: String::new(),
+            relative: String::new(),
+            digest,
+            lock_digest: String::new(),
+            name: "capability lock".to_owned(),
+            kind,
+        })
+    }
+
+    /// The state the disk holds the lock in right now, as a finding's digest
+    /// names it: `missing`, or the SHA-256 of a corrupt lock's bytes; `None`
+    /// for any other state. A fresh look, not the last refresh, for a caller
+    /// about to act on what a finding showed.
+    #[cfg(feature = "webui")]
+    pub(crate) fn lock_state_now(&self) -> Option<String> {
+        let (config, roots) = self.lock_inputs()?;
+        match observe(&config, &roots) {
+            Observed::Missing => Some("missing".to_owned()),
+            Observed::Unreadable(Unreadable::Parse(_)) => {
+                let bytes = super::super::lock_place::lock_bytes(&config)?;
+                Some(crate::hashing::sha256_hex(&bytes))
+            }
+            _ => None,
+        }
     }
 
     /// What the disk held at the last refresh.
-    #[cfg(test)]
     pub(crate) fn lock_observed(&self) -> Observed {
         self.lock.read().observed().clone()
+    }
+
+    /// The lock a fresh look at the disk puts in force: the lock the rug-pull
+    /// scan judged its records by, which may not be committed with a catalogue
+    /// yet. A lock the disk does not hold whole leaves the one in force.
+    /// Blocking.
+    #[cfg(feature = "webui")]
+    pub(crate) fn lock_on_disk_now(&self) -> Option<std::sync::Arc<Lock>> {
+        if let Some((config, roots)) = self.lock_inputs()
+            && let Observed::Present(lock) = observe(&config, &roots)
+        {
+            return Some(std::sync::Arc::new(lock));
+        }
+        self.lock_in_force()
+    }
+
+    /// Read the lock for one reload, from the roots the reload will build
+    /// from, and judge nothing by it yet: the lock state is not written. The
+    /// reload builds under the lock the snapshot would put in force, and
+    /// commits the state only with its catalogue. `None` when the backend has
+    /// no config path.
+    pub(crate) async fn snapshot_lock(&self, roots: &[String]) -> Option<LockSnapshot> {
+        let config = self.config_path.clone()?;
+        let inputs = (config, roots.to_vec());
+        let (config, roots) = inputs.clone();
+        let observed = observe_off_thread(config, roots).await;
+        let (base, mut state) = {
+            let live = self.lock.read();
+            (live.mode(), live.clone())
+        };
+        state.refresh(observed.clone());
+        Some(LockSnapshot {
+            observed,
+            produced: state.mode(),
+            base,
+            inputs,
+        })
+    }
+
+    /// Commit the lock state a reload read, together with its catalogue, when
+    /// nothing moved: the disk still holds what the snapshot read, and the lock
+    /// in force is the one it started from or produced. `Err` is a discard,
+    /// with nothing written; `Ok` holds the observation to log if it changed.
+    /// The check and the write share one lock-state guard. Edits landing after
+    /// the disk read are the named limit the next reload picks up. The refresh
+    /// guard is a parameter of a type only `hold_lock_refresh` makes, so no
+    /// caller can commit without having taken it.
+    ///
+    /// Lock order, for every code path: the refresh guard
+    /// (`hold_lock_refresh`), then the catalogue lock, then the lock state,
+    /// never the reverse. A reload holds the catalogue write lock when it
+    /// calls this, so no code may hold a lock-state guard while it waits for
+    /// the catalogue (copy what it needs first, as `lock_observed` does).
+    pub(crate) fn commit_lock(
+        &self,
+        snapshot: LockSnapshot,
+        _refresh: &RefreshGuard<'_>,
+    ) -> Result<Option<Observed>, Discarded> {
+        let (config, roots) = &snapshot.inputs;
+        // The disk read stays outside the lock-state guard.
+        if observe(config, roots) != snapshot.observed {
+            return Err(Discarded);
+        }
+        // Check and write under one guard: no refresh lands between them.
+        let mut live = self.lock.write();
+        let mode = live.mode();
+        if mode != snapshot.base && mode != snapshot.produced {
+            return Err(Discarded);
+        }
+        let changed = live.is_news(&snapshot.observed);
+        live.refresh(snapshot.observed.clone());
+        Ok(changed.then_some(snapshot.observed))
+    }
+
+    /// Hold off every other refresh of the lock state. A reload takes this
+    /// before the catalogue lock and keeps it through its commit, so a refresh
+    /// that read an older disk cannot write after the commit and put the older
+    /// observation back. Lock order, for every code path: this refresh guard,
+    /// then the catalogue lock, then the lock state, never the reverse. A
+    /// refresh holds only this guard and the lock state, never the catalogue.
+    pub(crate) async fn hold_lock_refresh(&self) -> RefreshGuard<'_> {
+        RefreshGuard {
+            _held: self.lock_refresh.lock().await,
+        }
+    }
+
+    /// Log a lock observation [`Self::commit_lock`] returned.
+    pub(crate) fn log_committed_lock(&self, observed: &Observed) {
+        self.log_lock(observed);
     }
 
     /// Re-read the lock from disk into the lock state. Never writes it.
@@ -90,16 +270,13 @@ impl CapabilityBackend {
     }
 
     /// The read and the state write, one refresh at a time: a later read
-    /// always lands last. The observation, when it differs from the last.
+    /// always lands last. Returns the observation when it is news: the first
+    /// look (even when it equals the initial `Missing`) or a change from the last.
     async fn read_lock_once(&self) -> Option<Observed> {
         let (config, roots) = self.lock_inputs()?;
-        let _one_at_a_time = self.lock_refresh.lock().await;
-        let observed = tokio::task::spawn_blocking(move || observe(&config, &roots))
-            .await
-            .unwrap_or(Observed::Unreadable(Unreadable::Io(
-                std::io::ErrorKind::Other,
-            )));
-        let changed = self.lock.read().observed() != &observed;
+        let _one_at_a_time = self.hold_lock_refresh().await;
+        let observed = observe_off_thread(config, roots).await;
+        let changed = self.lock.read().is_news(&observed);
         self.lock.write().refresh(observed.clone());
         changed.then_some(observed)
     }

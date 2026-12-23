@@ -15,6 +15,7 @@ use crate::events::{EventsHub, Judged, RpcError, StreamGate, StreamOpen};
 use crate::gateway::auth::live::HeldCredential;
 use crate::gateway::outbound::{StreamJudge, sse_data};
 use crate::gateway::router::AppState;
+use crate::gateway::router::helpers::{build_response, unframed};
 use crate::gateway::streaming::ViewSubject;
 use crate::protocol::era::HEADER_MISMATCH;
 use crate::protocol::{JsonRpcResponse, RequestId};
@@ -54,8 +55,8 @@ impl StreamGate for Gate {
     }
 
     async fn admits(&self, frame: Value, hidden: Option<ReadAttribution>) -> bool {
-        // Judged and dropped unwritten: no record, and nothing committed.
-        self.judge.judge_frame(frame, hidden.as_ref()).is_some()
+        // Judged and dropped unwritten: no record, no audit, nothing committed.
+        self.judge.would_admit(frame, hidden.as_ref())
     }
 }
 
@@ -82,11 +83,7 @@ fn refuse(id: RequestId, error: RpcError, session_id: &str) -> axum::response::R
         Some(data) => JsonRpcResponse::error_with_data(Some(id), error.code, error.message, data),
         None => JsonRpcResponse::error(Some(id), error.code, error.message),
     };
-    let mut response = crate::gateway::router::helpers::build_response(rpc, session_id, status);
-    response
-        .extensions_mut()
-        .insert(crate::gateway::streaming::Unframed);
-    response
+    unframed(build_response(rpc, session_id, status))
 }
 
 /// Serve one `events/stream`: a refusal as JSON, or the stream's response.
@@ -109,13 +106,8 @@ pub(in crate::gateway::router::handlers) async fn serve(
         Ok(caller) => caller,
         Err(why) => {
             let rpc = JsonRpcResponse::error(Some(id), INTERNAL_ERROR, why);
-            let mut response =
-                crate::gateway::router::helpers::build_response(rpc, session_id, StatusCode::OK);
             // Plain JSON like every other refusal here, never framed as SSE.
-            response
-                .extensions_mut()
-                .insert(crate::gateway::streaming::Unframed);
-            return response;
+            return unframed(build_response(rpc, session_id, StatusCode::OK));
         }
     };
     let open = StreamOpen {

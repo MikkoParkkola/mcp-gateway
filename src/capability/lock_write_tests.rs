@@ -74,6 +74,8 @@ impl Fixture {
             relative: "b.yaml",
             file_digest: &self.file_digest,
             lock_digest: &self.lock_digest,
+            prior_digest: None,
+            confirmed: None,
         };
         approve_with(
             &self.config(),
@@ -234,6 +236,8 @@ fn a_write_that_fails_after_the_intent_leaves_the_old_lock() {
         relative: "b.yaml",
         file_digest: &fixture.file_digest,
         lock_digest: &fixture.lock_digest,
+        prior_digest: None,
+        confirmed: None,
     };
     let result = approve_with(
         &fixture.config(),
@@ -278,8 +282,130 @@ fn the_public_entry_point_uses_the_production_wait_and_identity() {
         relative: "b.yaml",
         file_digest: &fixture.file_digest,
         lock_digest: &fixture.lock_digest,
+        prior_digest: None,
+        confirmed: None,
     };
     let result = approve(&fixture.config(), &fixture.roots, &target, &mut |_, _| true);
     assert!(result.is_ok(), "{:?}", result.as_ref().err());
     assert!(fixture.lock_text().contains("b.yaml"));
+}
+
+/// The key's state must be the one shown, both ways: a replace of a key the
+/// lock no longer lists, and an add of a key it now lists, are both refused
+/// and write nothing (the lock digest is fresh in both).
+#[test]
+fn a_key_not_as_shown_is_refused_for_both_an_add_and_a_replace() {
+    let fixture = Fixture::new();
+    let before = fixture.lock_text();
+    let approved_digest = crate::hashing::sha256_hex(capability("approved").as_bytes());
+    let replace_unlisted = Target {
+        root: &fixture.roots[0],
+        relative: "b.yaml",
+        file_digest: &fixture.file_digest,
+        lock_digest: &fixture.lock_digest,
+        prior_digest: Some(&approved_digest),
+        confirmed: None,
+    };
+    let add_listed = Target {
+        root: &fixture.roots[0],
+        relative: "a.yaml",
+        file_digest: &approved_digest,
+        lock_digest: &fixture.lock_digest,
+        prior_digest: None,
+        confirmed: None,
+    };
+    for target in [&replace_unlisted, &add_listed] {
+        let result = approve(&fixture.config(), &fixture.roots, target, &mut |_, _| true);
+        assert!(
+            matches!(result, Err(Refusal::Changed)),
+            "{:?}",
+            result.as_ref().err()
+        );
+    }
+    assert_eq!(fixture.lock_text(), before, "nothing was written");
+}
+
+/// A file edited after the writer read it and before the lock is renamed is
+/// not approved: the last look under the sidecar compares the file's digest
+/// as well as the lock's, so the digest the operator confirmed is the only
+/// one the commit can write.
+#[test]
+fn a_file_edited_after_the_writers_read_is_not_approved() {
+    let fixture = Fixture::new();
+    let before = fixture.lock_text();
+    let target = Target {
+        root: &fixture.roots[0],
+        relative: "b.yaml",
+        file_digest: &fixture.file_digest,
+        lock_digest: &fixture.lock_digest,
+        prior_digest: None,
+        confirmed: None,
+    };
+    let path = Path::new(&fixture.roots[0]).join("b.yaml");
+    let late = std::cell::Cell::new(false);
+    let result = approve_with(
+        &fixture.config(),
+        &fixture.roots,
+        &target,
+        &mut |_, stage| {
+            if matches!(stage, Stage::Intent) {
+                std::fs::write(&path, capability("edited later")).expect("a late edit");
+                late.set(true);
+            }
+            true
+        },
+        SIDECAR_WAIT,
+        identity_known,
+    );
+    assert!(late.get(), "the late edit was made at the intent");
+    assert!(
+        matches!(result, Err(Refusal::Changed)),
+        "{:?}",
+        result.as_ref().err()
+    );
+    assert_eq!(fixture.lock_text(), before, "nothing was written");
+}
+
+/// The same for a replace: the key holds the entry shown and the bytes
+/// confirmed are a reviewed edit; a further edit before the rename is refused
+/// and the lock is untouched.
+#[test]
+fn a_replace_edited_after_the_writers_read_is_not_written() {
+    let fixture = Fixture::new();
+    let before = fixture.lock_text();
+    let path = Path::new(&fixture.roots[0]).join("a.yaml");
+    let reviewed = format!("{}# reviewed\n", capability("approved"));
+    std::fs::write(&path, &reviewed).expect("the reviewed edit");
+    let shown_entry = crate::hashing::sha256_hex(capability("approved").as_bytes());
+    let confirmed = crate::hashing::sha256_hex(reviewed.as_bytes());
+    let target = Target {
+        root: &fixture.roots[0],
+        relative: "a.yaml",
+        file_digest: &confirmed,
+        lock_digest: &fixture.lock_digest,
+        prior_digest: Some(&shown_entry),
+        confirmed: None,
+    };
+    let late = std::cell::Cell::new(false);
+    let result = approve_with(
+        &fixture.config(),
+        &fixture.roots,
+        &target,
+        &mut |_, stage| {
+            if matches!(stage, Stage::Intent) {
+                std::fs::write(&path, format!("{reviewed}# and again\n")).expect("a late edit");
+                late.set(true);
+            }
+            true
+        },
+        SIDECAR_WAIT,
+        identity_known,
+    );
+    assert!(late.get(), "the late edit was made at the intent");
+    assert!(
+        matches!(result, Err(Refusal::Changed)),
+        "{:?}",
+        result.as_ref().err()
+    );
+    assert_eq!(fixture.lock_text(), before, "nothing was written");
 }

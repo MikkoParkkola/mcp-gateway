@@ -550,3 +550,46 @@ async fn r12s_the_first_call_after_the_exchange_waits_250_ms_after_the_notificat
     // limit-under-test (paused-clock): the settle wait itself, pinned exactly on tokio's paused clock
     assert_eq!(waited, Duration::from_millis(250));
 }
+
+/// N12, kills "the pipe needs a child's own stdin": the same fake server,
+/// its standard input one end of a socket pair (the macOS sandbox's shape),
+/// answers a request the pipe writes on the other end, and the server read
+/// exactly that one request.
+#[tokio::test]
+async fn n12_the_pipe_writes_through_one_end_of_a_socket_pair() {
+    let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("a socket pair");
+    let folder = tempfile::tempdir().expect("server folder");
+    std::fs::write(folder.path().join("server.sh"), LOOP).expect("write the loop");
+    let answer = line(r#"{"jsonrpc":"2.0","id":1,"result":{"which":"ours"}}"#);
+    std::fs::write(folder.path().join("out.1"), answer).expect("write the answer");
+    let step = "cat out.1; exec sleep 30";
+    std::fs::write(folder.path().join("step.1"), step).expect("write a step");
+    let mut child = std::process::Command::new("sh")
+        .arg("server.sh")
+        .current_dir(folder.path())
+        .stdin(std::process::Stdio::from(std::os::fd::OwnedFd::from(
+            theirs,
+        )))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("start sh");
+    let stdout = child.stdout.take().expect("stdout");
+    ours.set_nonblocking(true).expect("a non-blocking end");
+    let pipe = PreviewPipe::new(
+        tokio::net::UnixStream::from_std(ours).expect("an async end"),
+        tokio::process::ChildStdout::from_std(stdout).expect("async stdout"),
+    );
+    let server = Server {
+        child,
+        pipe,
+        folder,
+    };
+    let answer = ask(&server, "initialize").await.expect("our answer");
+    assert_eq!(answer.id, Some(RequestId::Number(1)));
+    assert_eq!(answer.result, Some(json!({"which": "ours"})));
+    assert_eq!(server.pipe.failure(), None);
+    let record = server.record();
+    assert_eq!(record.len(), 1, "one request went out: {record:?}");
+    assert!(record[0].contains(r#""method":"initialize""#), "{record:?}");
+}

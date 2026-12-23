@@ -31,12 +31,15 @@ pub(super) struct Accepting<'a> {
     pub(super) id: &'a str,
     pub(super) backend: &'a str,
     pub(super) found: &'a CapabilityFinding,
+    /// For a changed item, the digest of the lock entry it replaces as the
+    /// item was listed; `None` for an item that adds an entry.
+    pub(super) replace: Option<&'a str>,
+    /// The lock epoch the item was listed at: the writer refuses a stale one.
+    pub(super) epoch: u64,
     pub(super) request: &'a ResolveRequest,
 }
 
-/// The answer for an item an accept does not write: a changed, shadowing or
-/// not-loadable one (a later slice, or never: a shadowing file's name is
-/// already reserved and a not-loadable file's digest is already approved).
+/// The answer for an item no accept writes (a pin mismatch has no lock key).
 pub(super) fn not_available_yet() -> Response {
     resolve_error(
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -45,10 +48,40 @@ pub(super) fn not_available_yet() -> Response {
     )
 }
 
+/// A shadowing file has no entry to write: another entry owns its name. The
+/// fix is outside the lock's API, so the answer says where.
+pub(super) fn shadowed() -> Response {
+    resolve_error(
+        StatusCode::CONFLICT,
+        "name_taken",
+        "another entry in the lock owns this file's name. Change the name in this file, \
+         delete it if it is only a copy (never the approved file), or edit the other \
+         entry by hand. Nothing was written",
+    )
+}
+
+/// A file that does not load gets no entry from an accept; the log says why.
+pub(super) fn unloadable() -> Response {
+    resolve_error(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "not_loadable",
+        "this file does not load: the gateway log says why. Fix or delete the file. \
+         Nothing was written",
+    )
+}
+
 /// Accept a new capability into the lock.
 pub(super) async fn accept(job: Accepting<'_>) -> Response {
-    if job.found.kind != FindingKind::Unapproved {
-        return not_available_yet();
+    match job.found.kind {
+        FindingKind::Unapproved => {}
+        FindingKind::LockMissing | FindingKind::LockCorrupt => {
+            return super::migrate::accept(job).await;
+        }
+        FindingKind::LockUnusable | FindingKind::LockMisplaced => {
+            return super::migrate::guidance(job.found.kind);
+        }
+        FindingKind::Shadowing => return shadowed(),
+        FindingKind::NotLoadable => return unloadable(),
     }
     let backend = job.state.meta_mcp.capabilities.read().clone();
     let Some(backend) = backend.filter(|backend| backend.name == job.backend) else {
@@ -62,6 +95,7 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
     };
     let operation = operation_id(job.id, &job.request.scope_digest);
     let (found, actor_id) = (job.found.clone(), job.actor.actor_id.clone());
+    let replace = job.replace.map(str::to_owned);
     let (reason, backend_name) = (job.request.reason.trim().to_owned(), job.backend.to_owned());
     let recorder = Recorder {
         store,
@@ -70,12 +104,15 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
         backend: backend_name,
         reason,
     };
+    let (epoch, seen) = (job.decisions.lock_epoch(), job.epoch);
     let done = tokio::task::spawn_blocking(move || {
         let target = Target {
             root: &found.root,
             relative: &found.relative,
             file_digest: &found.digest,
             lock_digest: &found.lock_digest,
+            prior_digest: replace.as_deref(),
+            confirmed: Some((&epoch, seen)),
         };
         approve(&config, &roots, &target, &mut |plan, stage| {
             recorder.record(plan, stage)
@@ -97,7 +134,7 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
 /// attempt, whatever the clock says, by a process counter. The random nonce
 /// keeps two ids apart across a restart with a failed clock; it is not a
 /// secret and never authorises anything.
-fn operation_id(item_id: &str, scope_digest: &str) -> String {
+pub(super) fn operation_id(item_id: &str, scope_digest: &str) -> String {
     use rand::RngExt as _;
     static ATTEMPTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let attempt = ATTEMPTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -113,17 +150,17 @@ fn operation_id(item_id: &str, scope_digest: &str) -> String {
 }
 
 /// Writes an approval's audit events to the governance audit.
-struct Recorder {
-    store: Arc<dyn ControlPlaneStore>,
-    actor_id: String,
-    operation: String,
-    backend: String,
-    reason: String,
+pub(super) struct Recorder {
+    pub(super) store: Arc<dyn ControlPlaneStore>,
+    pub(super) actor_id: String,
+    pub(super) operation: String,
+    pub(super) backend: String,
+    pub(super) reason: String,
 }
 
 impl Recorder {
     /// Append the event for `stage`; whether it was recorded.
-    fn record(&self, plan: &Plan, stage: &Stage) -> bool {
+    pub(super) fn record(&self, plan: &Plan, stage: &Stage) -> bool {
         let entry = LockEntryRecord {
             sha256: plan.entry.sha256.clone(),
             name: plan.entry.name.clone(),
@@ -151,11 +188,42 @@ impl Recorder {
             action: ControlPlaneAction::ApproveServer,
             target_id: format!("capability_lock:{}", self.backend),
             reason: format!("capability approval {word}: {}", self.reason),
-            rollback: ControlPlaneRollbackPlan {
-                summary: "remove the approved entry from the capability lock".to_owned(),
-                step: "restart the gateway to reset the sticky lock after restoring the prior \
-                       lock; the typed record names the prior entry and the written lock's digest"
-                    .to_owned(),
+            rollback: if plan.root.is_empty() && plan.prior_lock_digest != "missing" {
+                ControlPlaneRollbackPlan {
+                    summary: "undo the capability lock repair".to_owned(),
+                    step: format!(
+                        "stop the gateway; if capabilities.lock still has the digest the \
+                         committed record names, replace it with the kept copy \
+                         capabilities.lock.prior-{}, otherwise it was edited since and is \
+                         yours to judge; then start the gateway",
+                        self.operation
+                    ),
+                }
+            } else if plan.root.is_empty() {
+                ControlPlaneRollbackPlan {
+                    summary: "undo the capability lock migration".to_owned(),
+                    step: "stop the gateway; if capabilities.lock still has the digest the \
+                           committed record names, remove it to return to no lock, otherwise it \
+                           was edited since and is yours to judge; then start the gateway"
+                        .to_owned(),
+                }
+            } else if plan.prior.is_some() {
+                ControlPlaneRollbackPlan {
+                    summary: "restore the prior entry of the capability lock".to_owned(),
+                    step: "stop the gateway; if capabilities.lock still has the digest this \
+                           operation's committed record names, put back the prior entry that \
+                           record names for this key and no other change, otherwise the lock \
+                           was edited since and is yours to judge first; then start the gateway"
+                        .to_owned(),
+                }
+            } else {
+                ControlPlaneRollbackPlan {
+                    summary: "remove the approved entry from the capability lock".to_owned(),
+                    step: "restart the gateway to reset the sticky lock after restoring the prior \
+                           lock; the typed record names the prior entry and the written lock's \
+                           digest"
+                        .to_owned(),
+                }
             },
             grant_change: None,
             ui_decision: None,
@@ -168,7 +236,7 @@ impl Recorder {
 /// After the write: refresh and reload from the lock just written while the
 /// sidecar is still held, drop the item from the set before the answer, and
 /// remember the outcome for a retry whose answer was lost.
-async fn committed(
+pub(super) async fn committed(
     job: &Accepting<'_>,
     backend: &Arc<crate::capability::CapabilityBackend>,
     written: Written,
@@ -182,8 +250,20 @@ async fn committed(
             false
         }
     };
+    // The scan reads files: off the async workers. A failed read leaves the
+    // changes as they were rather than emptying them.
+    let current = tokio::task::spawn_blocking({
+        let backend = Arc::clone(backend);
+        move || super::capability_changes(&backend)
+    })
+    .await
+    .ok();
     job.decisions.update(|set| {
         set.set_capability_findings(job.backend, backend.held_lock_files());
+        if let (Some((changes, unjudged)), Ok(now)) = (current, crate::clock::utc_now()) {
+            set.set_capability_unreadable(job.backend, unjudged);
+            set.set_capability_changes(job.backend, changes, now);
+        }
         set.republish();
     });
     // Only an event that was appended is cited; otherwise the intent stands
@@ -196,7 +276,11 @@ async fn committed(
     job.decisions.remember(
         job.id,
         Outcome {
-            kind: OutcomeKind::Capability,
+            kind: if job.found.kind.about_the_lock() {
+                OutcomeKind::Migration
+            } else {
+                OutcomeKind::Capability
+            },
             event_id: event_id.clone(),
             scope_digest: job.request.scope_digest.clone(),
             status: Some(ApprovalStatus {
@@ -248,7 +332,7 @@ pub(super) fn answer(
 fn not_writable(line: Option<&str>) -> Response {
     let mut body = json!({
         "error": "lock_not_writable",
-        "message": "the gateway cannot write this lock",
+        "message": "the gateway cannot write this lock; once it can, open the item again",
     });
     if let Some(line) = line {
         body["message"] = json!("the gateway cannot write this lock; add the entry by hand");
@@ -259,7 +343,7 @@ fn not_writable(line: Option<&str>) -> Response {
 
 /// The answer for a refusal: always 409 where what the operator saw is no
 /// longer what is there, and nothing was written.
-fn refusal(why: &Refusal) -> Response {
+pub(super) fn refusal(why: &Refusal) -> Response {
     let (status, code, message) = match why {
         Refusal::Changed | Refusal::NotConfigured => (
             StatusCode::CONFLICT,
@@ -290,6 +374,11 @@ fn refusal(why: &Refusal) -> Response {
                 "the file does not parse as a capability; nothing was written",
             )
         }
+        Refusal::NotSelectable => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "not_selectable",
+            "a chosen file is not one the snapshot offers, or does not parse; nothing was written",
+        ),
         Refusal::Audit => return audit_unavailable(),
         Refusal::Io(error) => {
             tracing::warn!(%error, "the capability lock could not be written");

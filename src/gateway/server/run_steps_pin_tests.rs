@@ -192,7 +192,7 @@ async fn a_listed_file_edited_while_down_is_recorded_before_readiness() {
 /// recorded by the time the scan reports complete (readiness waits on it),
 /// and the decision set lists it with no history.
 /// Mutants: the HTTP startup detection dropped: no record, no item; moved
-/// after `finish_initial_scan`: no record at readiness.
+/// after the scan's complete mark: no record at readiness.
 #[cfg(feature = "webui")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_capability_changed_while_down_reaches_the_decisions_after_http_startup() {
@@ -330,13 +330,15 @@ async fn a_scan_with_a_failed_directory_still_lets_a_later_edit_reload() {
     .await;
 }
 
-/// A startup scan that panics part way is still completed, marked partial,
-/// by its exit guard, so a later edit reloads and readiness does not wait
-/// forever. The panic is armed through the gateway's test seam before the
-/// scan is spawned.
-/// Mutant: the exit guard removed: the scan never completes, no reload.
+/// A startup scan that panics part way is not completed by its exit: the
+/// startup owner retries it after a backoff, and only the attempt that
+/// publishes completes the scan, whole, so a later edit reloads. The panic is
+/// armed through the gateway's test seam before the scan is spawned and fires
+/// once.
+/// Mutant: the exit guard completes a panicked scan: it is ready, partial, and
+/// the retry never runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_startup_scan_that_panics_is_completed_and_a_later_edit_reloads() {
+async fn a_startup_scan_that_panics_is_retried_until_it_publishes_whole() {
     let first = tempfile::tempdir().expect("VOID: a temp dir");
     let second = tempfile::tempdir().expect("VOID: a temp dir");
     let yaml = |desc: &str| {
@@ -359,15 +361,20 @@ async fn a_startup_scan_that_panics_is_completed_and_a_later_edit_reloads() {
     .await;
     let meta = &started.meta;
     let backend = meta.capabilities.read().clone().expect("VOID: installed");
-    eventually("the panicked scan is completed", || {
+    eventually("the retried scan publishes", || {
         backend.initial_scan_complete()
     })
     .await;
     assert!(
-        !backend.initial_scan_loaded_every_directory(),
-        "a scan that did not finish is marked partial"
+        backend.initial_scan_loaded_every_directory(),
+        "the attempt that published read every directory"
     );
-    // `finish_initial_scan` marks the scan complete, then nudges: wait for it.
+    assert_eq!(
+        backend.scan_completions(),
+        1,
+        "completed once, by a publish"
+    );
+    // The publish marks the scan complete, then nudges: wait for it.
     let name = backend.name.clone();
     tokio::time::timeout(crate::test_wait::HANG_BOUND, async {
         while let Some(nudge) = nudges.recv().await {
@@ -394,4 +401,58 @@ async fn a_startup_scan_that_panics_is_completed_and_a_later_edit_reloads() {
         description().as_deref() == Some("v2-much-longer")
     })
     .await;
+}
+
+/// A scan attempt that panics after its catalogue is installed and before it
+/// publishes is retried whole by the owner: the retry installs again (an
+/// idempotent replace) and publishes, the scan completes once, and the
+/// catalogue lists the capability once. The panic is armed through the
+/// gateway's test seam `capability_scan_panics`, which fires once the staged
+/// load has installed its roots, before the scan is spawned and fires once.
+/// Mutants: the owner treating the installed catalogue as published (the scan
+/// never completes); the install held across the retry so the capability is
+/// listed twice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_scan_that_panics_after_installing_is_retried_and_publishes_once() {
+    let root = tempfile::tempdir().expect("VOID: a temp dir");
+    let file = [
+        "name: a",
+        "description: after the install",
+        "providers:",
+        "  primary:",
+        "    service: rest",
+        "    config:",
+        "      base_url: https://example.invalid",
+        "      path: /after",
+    ]
+    .join("\n");
+    std::fs::write(root.path().join("a.yaml"), file + "\n").expect("VOID: write a");
+    let started = Box::pin(http_startup(&[root.path()], |gateway| {
+        gateway
+            .test_seams
+            .capability_scan_panics
+            .store(true, std::sync::atomic::Ordering::Release);
+    }))
+    .await;
+    let backend = started
+        .meta
+        .capabilities
+        .read()
+        .clone()
+        .expect("VOID: installed");
+    eventually("the retried scan publishes", || {
+        backend.initial_scan_complete()
+    })
+    .await;
+    assert_eq!(
+        backend.scan_completions(),
+        1,
+        "completed once, by the retry's publish"
+    );
+    let listed: Vec<String> = backend
+        .list_capabilities()
+        .into_iter()
+        .map(|cap| cap.name)
+        .collect();
+    assert_eq!(listed, ["a"], "the capability is listed once");
 }

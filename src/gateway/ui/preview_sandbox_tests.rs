@@ -127,6 +127,7 @@ fn isolation() -> Isolation {
             run: "none",
         },
         cleanup: "process namespace killed",
+        memory: "a hard limit: no process of the preview can map more than 4 GiB (RLIMIT_AS)",
     }
 }
 
@@ -397,6 +398,7 @@ async fn r3_run_lists_tools_and_shows_only_the_returned_isolation() {
             "writable": ["/home/preview"],
             "network": {"fetch": "registry.npmjs.org", "run": "none"},
             "cleanup": "process namespace killed",
+            "memory": "a hard limit: no process of the preview can map more than 4 GiB (RLIMIT_AS)",
         })
     );
     assert!(body["preview"]["teardown"]["ms"].is_u64(), "teardown time");

@@ -6,8 +6,9 @@
 use std::collections::BTreeMap;
 
 use super::{
-    CapabilityBackend, CapabilityDefinition, CapabilityLoader, DirectoryLoad, HashMap, Result,
-    debug, definition_changed, info, part_from, validate_capability_account_binding, warn,
+    CapabilityBackend, CapabilityDefinition, CapabilityLoader, CapabilityPart, DirectoryLoad,
+    HashMap, PartDigest, Result, StartupLoad, debug, definition_changed, info, part_from,
+    validate_capability_account_binding, warn,
 };
 
 impl CapabilityBackend {
@@ -30,15 +31,6 @@ impl CapabilityBackend {
         }
     }
 
-    /// Record that the startup load of `dir` stopped at a bound
-    /// (`DirectoryLoad::partial`): the directory is noted unreadable and the
-    /// catalogue is marked partial, as a reload of the same directory does.
-    /// The loader has already logged the bound it stopped at.
-    pub(crate) fn mark_directory_partial(&self, dir: &str) {
-        self.note_unreadable(dir);
-        self.set_catalogue_partial(true);
-    }
-
     /// Load capabilities from a directory
     ///
     /// # Errors
@@ -52,9 +44,9 @@ impl CapabilityBackend {
     /// account admission gate refused.
     ///
     /// `load_from_directory` keeps its log-and-drop behaviour for the hot-reload
-    /// and account-less paths. Startup uses this variant so an invalid
-    /// `auth.account` binding present in the INITIAL catalogue can be turned
-    /// into a startup failure instead of a warning behind a serving listener.
+    /// and account-less paths. This variant is for a caller that must turn a
+    /// refusal into a failure (the staged startup, [`Self::load_startup`],
+    /// reads the same gates for every root at once).
     ///
     /// # Errors
     ///
@@ -76,7 +68,6 @@ impl CapabilityBackend {
                 .iter()
                 .map(|failure| failure.path.clone())
                 .collect(),
-            partial: loaded.partial,
         };
 
         // Register directory for future hot-reloads.
@@ -151,14 +142,22 @@ impl CapabilityBackend {
     ///
     /// # Errors
     ///
-    /// Returns an error if reloading fails for all directories.
+    /// Returns an error when the capability lock changed while the catalogue
+    /// was built: nothing is installed or written. The watcher reads it as a
+    /// failed reload and retries on its next stale tick when stale checking is
+    /// on, and the lock's own file event reloads it either way; a direct
+    /// caller is told and reloads again. A directory that cannot be read does
+    /// not fail the reload; it leaves the catalogue partial.
     pub async fn reload(&self) -> Result<usize> {
         // Held through the publish; this reload's log lines are written after
         // it is released, so a blocked log write never holds up the next
         // catalogue operation.
         let operation = self.lock_operation().await;
-        self.refresh_lock().await;
+        // Read, not written: the lock state is committed with the catalogue
+        // built under it, or not at all. The roots are taken once: the build
+        // and both looks at the lock use this list.
         let dirs: Vec<String> = self.directories.read().clone();
+        let lock_snapshot = self.snapshot_lock(&dirs).await;
         let mut failed_dirs: Vec<(String, String)> = Vec::new();
 
         // Before any note, so this reload's set is not the one still stored
@@ -175,11 +174,15 @@ impl CapabilityBackend {
         // and that file is simply not served. Coverage hears both.
         let mut partial = false;
 
-        let lock = self.lock_in_force();
+        let lock = match &lock_snapshot {
+            Some(snapshot) => snapshot.in_force(),
+            None => self.lock_in_force(),
+        };
         let mut findings = Vec::new();
 
-        for dir in &dirs {
-            match CapabilityLoader::load_directory_judged(dir, lock.as_deref()).await {
+        let reads = self.read_roots(&dirs, lock.as_deref()).await;
+        for (dir, read) in dirs.iter().zip(reads) {
+            match read {
                 Ok(loaded) => {
                     total += loaded.files.len();
                     findings.extend(loaded.findings);
@@ -213,59 +216,29 @@ impl CapabilityBackend {
         } = self.admit_reloaded(loaded_files, &mut total);
         let served: std::collections::HashSet<&str> =
             trusted.iter().map(|(path, _)| path.as_str()).collect();
-        self.settle_and_store(None, &mut findings, &served);
+        // Settled here, kept only if the install commits. Load-bearing order:
+        // before `note_admitted` below, so a mark made at the findings reads
+        // the trusted name as it stood before this load.
+        Self::settle_findings(&mut findings, &served);
 
-        // Atomic swap: rebuild index and tool cache in one write lock, then
-        // bump the shared policy epoch while that lock is still held.
-        // The seq and the snapshot are taken here, after install, and the
-        // publish below runs only once this guard has dropped.
-        let (seq, part, shadowed) = {
-            let mut caps = self.capabilities.write();
-            let incoming: HashMap<&str, &CapabilityDefinition> = admitted
-                .iter()
-                .map(|(cap, _)| (cap.name.as_str(), cap))
-                .collect();
-            // Revoke the in-flight calls of a capability that is gone OR edited,
-            // and stop its children: a call holding the old definition must not
-            // start or replace a child under the new one.
-            let mut revoked = std::collections::HashSet::new();
-            for (name, &pos) in &caps.index {
-                if incoming
-                    .get(name.as_str())
-                    .is_none_or(|new| definition_changed(&caps.entries[pos], new))
-                {
-                    self.executor.bump_mcp_generation(name);
-                    revoked.insert(name.clone());
-                }
-            }
-            // A row holds the swap here, before the catalogue is replaced,
-            // while this write lock is still held.
-            #[cfg(test)]
-            super::super::op_gate::reach(super::super::op_gate::Step::Swap);
-            caps.install(admitted);
-            caps.settle_absent(refused);
-            crate::capability::pacing::seed_from(self.pacing_owner, &caps.entries);
-            // With the entries, under the same lock: the part names this
-            // catalogue and the coverage of the operation that wrote it.
-            caps.unread = self.recording.lock().clone();
-            // With the swap, under the same lock: `catalogue_snapshot` never
-            // sees one without the other.
-            self.set_catalogue_partial(partial);
-            self.bump_catalogue_generation(&caps);
-            self.executor.bump_policy_epoch();
-            self.executor.stop_unloaded_mcp(&|name| {
-                !revoked.contains(name) && caps.index.contains_key(name)
-            });
-            // After install, still under this lock: the seq and the part name
-            // the catalogue this swap wrote, not the one it replaced.
-            let seq = self.alloc_seq();
-            let part = part_from(&caps);
-            // Under the swap lock, from this reload's own files: each name's
-            // served file is the one this swap installed, whatever registers
-            // after it; and a partial reload's unread files, still in the
-            // file map, are not this load's.
-            let shadowed = Self::shadowed_in(&caps, trusted.clone());
-            (seq, part, shadowed)
+        let Some(Installed {
+            seq,
+            part,
+            shadowed,
+            lock_log,
+        }) = self
+            .install_built(
+                lock_snapshot,
+                &findings,
+                admitted,
+                refused,
+                &trusted,
+                partial,
+            )
+            .await
+        else {
+            drop(operation);
+            return Err(self.discarded_error());
         };
         // The catalogue lock is released. A row holds this gap. The publish
         // runs with that lock free; the operation lock is still held.
@@ -275,16 +248,177 @@ impl CapabilityBackend {
         self.catalogue_changed();
         self.note_admitted(trusted, !partial);
         drop(operation);
+        if let Some(observed) = &lock_log {
+            self.log_committed_lock(observed);
+        }
         self.log_summary(&findings);
 
         self.warn_shadowed(&shadowed);
-        if dirs.is_empty() {
+        self.log_reload_outcome(dirs.len(), &failed_dirs, &refused_logs, total);
+        Ok(total)
+    }
+
+    /// The startup scan's roots, read under one lock snapshot and installed in
+    /// one step, with the per-root report the incremental startup gave: a root
+    /// that cannot be read is an error text in its slot and the others still
+    /// install; a lock that changed while the roots were read discards all of
+    /// it. The caller holds the operation lock and publishes afterwards.
+    /// Nothing is installed or written on a discard.
+    pub(crate) async fn load_startup(&self, dirs: &[String]) -> StartupLoad {
+        // This attempt's unreadable set is its own until the install stores it
+        // with the catalogue: a discarded attempt leaves the coverage of the
+        // catalogue it did not replace as it was.
+        self.begin_reload_coverage();
+        let lock_snapshot = self.snapshot_lock(dirs).await;
+        let lock = match &lock_snapshot {
+            Some(snapshot) => snapshot.in_force(),
+            None => self.lock_in_force(),
+        };
+        {
+            // The roots are registered for later reloads, as a load does.
+            let mut known = self.directories.write();
+            for dir in dirs {
+                if !known.contains(dir) {
+                    known.push(dir.clone());
+                }
+            }
+        }
+        let mut staged = Staged::default();
+        let mut outcomes = Vec::with_capacity(dirs.len());
+        for dir in dirs {
+            let outcome = match CapabilityLoader::load_directory_judged(dir, lock.as_deref()).await
+            {
+                Ok(loaded) => Ok(self
+                    .stage_root(dir, loaded, lock.as_deref(), &mut staged)
+                    .await),
+                Err(error) => {
+                    self.note_unreadable(dir);
+                    staged.partial = true;
+                    Err(error.to_string())
+                }
+            };
+            outcomes.push((dir.clone(), outcome));
+        }
+        // A later root can put a paced host on an earlier root's file: the end
+        // state must not depend on the order of the roots. No root's count is
+        // adjusted, as in the incremental startup.
+        let unloaded = staged.drop_unpaced();
+        let served: std::collections::HashSet<&str> = staged
+            .trusted
+            .iter()
+            .map(|(path, _)| path.as_str())
+            .collect();
+        Self::settle_findings(&mut staged.findings, &served);
+        let installed = self
+            .install_built(
+                lock_snapshot,
+                &staged.findings,
+                staged.admitted,
+                staged.refused,
+                &staged.trusted,
+                staged.partial,
+            )
+            .await;
+        let Some(installed) = installed else {
+            warn!(backend = %self.name, "Capability startup discarded: the capability lock changed while it was read");
+            return StartupLoad::Discarded;
+        };
+        self.note_admitted(staged.trusted, false);
+        if let Some(observed) = &installed.lock_log {
+            self.log_committed_lock(observed);
+        }
+        self.log_summary(&staged.findings);
+        for (name, reason) in &unloaded {
+            warn!(
+                backend = %self.name,
+                capability = %name,
+                error = %reason,
+                "Capability unloaded: a GraphQL or JSON-RPC provider on a paced host"
+            );
+        }
+        StartupLoad::Installed(outcomes)
+    }
+
+    /// One root's files through the same gates the incremental load applies,
+    /// into `staged`; the root's report.
+    async fn stage_root(
+        &self,
+        dir: &str,
+        mut loaded: crate::capability::loader::DirectoryFiles,
+        lock: Option<&crate::capability::lock::Lock>,
+        staged: &mut Staged,
+    ) -> DirectoryLoad {
+        let mut findings = std::mem::take(&mut loaded.findings);
+        Self::drop_alias_routes(lock, &mut findings, &mut loaded.files);
+        staged.findings.extend(findings);
+        let mut report = DirectoryLoad {
+            admitted: loaded.files.len(),
+            rejected: Vec::new(),
+            unreadable: loaded.failures.iter().map(|f| f.path.clone()).collect(),
+        };
+        for path in &report.unreadable {
+            self.note_unreadable(path);
+        }
+        if loaded.partial {
+            self.note_unreadable(dir);
+            staged.partial = true;
+        }
+        // Judged on the whole catalogue these files join, as a load does.
+        let intervals = crate::capability::pacing::declared_intervals(
+            staged
+                .admitted
+                .iter()
+                .map(|(cap, _)| cap)
+                .chain(loaded.files.iter().map(|file| &file.definition)),
+        );
+        for file in loaded.files {
+            let capability = file.definition.name.clone();
+            if let Some(reason) =
+                crate::capability::pacing::unpaced_protocol_refusal(&file.definition, &intervals)
+            {
+                warn!(backend = %self.name, capability = %capability, error = %reason, "Failed to load capability");
+                report.admitted -= 1;
+                report.unreadable.push(file.path.clone());
+                self.note_unreadable(&file.path);
+                continue;
+            }
+            match validate_capability_account_binding(
+                &file.definition,
+                self.executor.account_strategies(),
+            ) {
+                Ok(()) => {
+                    let source = self.source_of(&file.path, &file.bytes);
+                    staged.trusted.push((file.path, capability));
+                    staged.admitted.push((file.definition, Some(source)));
+                }
+                Err(error) => {
+                    warn!(backend = %self.name, capability = %capability, error = %error, "Capability refused: its account binding does not resolve");
+                    report.admitted -= 1;
+                    self.note_refused(&capability);
+                    report.rejected.push(format!("{capability}: {error}"));
+                    staged.refused.insert(capability);
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+        report
+    }
+
+    /// The lines a finished reload writes once its locks are released.
+    fn log_reload_outcome(
+        &self,
+        directories: usize,
+        failed_dirs: &[(String, String)],
+        refused_logs: &[(String, String)],
+        total: usize,
+    ) {
+        if directories == 0 {
             debug!(backend = %self.name, "No directories to reload");
         }
-        for (dir, error) in &failed_dirs {
+        for (dir, error) in failed_dirs {
             warn!(backend = %self.name, directory = %dir, error = %error, "Failed to reload directory");
         }
-        for (capability, error) in &refused_logs {
+        for (capability, error) in refused_logs {
             warn!(
                 backend = %self.name,
                 capability = %capability,
@@ -292,8 +426,108 @@ impl CapabilityBackend {
                 "Capability refused on reload: its account binding does not resolve"
             );
         }
-        info!(backend = %self.name, count = total, directories = dirs.len(), "Hot-reloaded capabilities");
-        Ok(total)
+        info!(backend = %self.name, count = total, directories, "Hot-reloaded capabilities");
+    }
+
+    /// Install a built catalogue, or discard it. The shared end of a reload and
+    /// of the staged startup. The refresh guard is taken first, before the
+    /// catalogue lock, and held to the end so no refresh writes an older lock
+    /// observation after the commit; the order is written at `commit_lock`.
+    /// `None` is a discard: the lock changed while the catalogue was built, and
+    /// neither the lock state, nor the findings, nor the catalogue were written.
+    async fn install_built(
+        &self,
+        lock_snapshot: Option<super::lock_part::LockSnapshot>,
+        findings: &[super::super::verify::Finding],
+        admitted: Vec<(CapabilityDefinition, Option<super::indexed::ServedSource>)>,
+        refused: std::collections::HashSet<String>,
+        trusted: &[(String, String)],
+        partial: bool,
+    ) -> Option<Installed> {
+        let refresh_guard = self.hold_lock_refresh().await;
+        let mut caps = self.capabilities.write();
+        // A row holds the reload here: catalogue write lock held, lock state
+        // not yet taken.
+        #[cfg(test)]
+        super::super::op_gate::reach(super::super::op_gate::Step::Commit);
+        // The last look at the lock and the commit of its state, one step. With
+        // no config path there is no lock to look at. The order of what follows
+        // is load-bearing: the findings are stored here and the served names
+        // are recorded by the caller after the publish, so a mark made at the
+        // findings reads the trusted name as it stood before this load.
+        let lock_log = match lock_snapshot {
+            Some(snapshot) => self.commit_lock(snapshot, &refresh_guard).ok()?,
+            None => None,
+        };
+        self.store_findings(None, findings.to_vec());
+        let revoked = self.revoke_changed(&caps, &admitted);
+        // A row holds the swap here, before the catalogue is replaced.
+        #[cfg(test)]
+        super::super::op_gate::reach(super::super::op_gate::Step::Swap);
+        caps.install(admitted);
+        caps.settle_absent(refused);
+        crate::capability::pacing::seed_from(self.pacing_owner, &caps.entries);
+        // Under the same lock: the entries, the coverage of the operation that
+        // wrote them, and the partial flag are seen together.
+        caps.unread = self.recording.lock().clone();
+        self.set_catalogue_partial(partial);
+        // A whole install gives the next root that fails to open a retry span.
+        if !partial {
+            self.retry_span_used
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
+        self.bump_catalogue_generation(&caps);
+        self.executor.bump_policy_epoch();
+        self.executor
+            .stop_unloaded_mcp(&|name| !revoked.contains(name) && caps.index.contains_key(name));
+        // The seq and the part name the catalogue this install wrote.
+        let seq = self.alloc_seq();
+        let part = part_from(&caps);
+        // From this build's own files: each name's served file is the one this
+        // install wrote, whatever registers after it.
+        let shadowed = Self::shadowed_in(&caps, trusted.to_vec());
+        Some(Installed {
+            seq,
+            part,
+            shadowed,
+            lock_log,
+        })
+    }
+
+    /// Calls in flight on a capability that is gone or edited are revoked, and
+    /// its children stop: a call holding the old definition must not start or
+    /// replace a child under the new one. The names revoked.
+    fn revoke_changed(
+        &self,
+        caps: &super::IndexedCapabilities,
+        admitted: &[(CapabilityDefinition, Option<super::indexed::ServedSource>)],
+    ) -> std::collections::HashSet<String> {
+        let incoming: HashMap<&str, &CapabilityDefinition> = admitted
+            .iter()
+            .map(|(cap, _)| (cap.name.as_str(), cap))
+            .collect();
+        let mut revoked = std::collections::HashSet::new();
+        for (name, &pos) in &caps.index {
+            if incoming
+                .get(name.as_str())
+                .is_none_or(|new| definition_changed(&caps.entries[pos], new))
+            {
+                self.executor.bump_mcp_generation(name);
+                revoked.insert(name.clone());
+            }
+        }
+        revoked
+    }
+
+    /// What a reload returns when the lock changed while it was built.
+    fn discarded_error(&self) -> crate::Error {
+        warn!(
+            backend = %self.name,
+            "Capability reload discarded: the capability lock changed while it was built"
+        );
+        crate::Error::Internal(
+            "the capability lock changed during the reload; nothing was installed".to_owned(),
+        )
     }
 
     /// [`Self::shadowed_in`] the files a startup load admitted: the file
@@ -363,6 +597,65 @@ pub(crate) struct ShadowedName {
     name: String,
     served: String,
     shadowed: Vec<String>,
+}
+
+/// What the startup scan has built so far across its roots, before any of it
+/// is installed.
+#[derive(Default)]
+struct Staged {
+    admitted: Vec<(CapabilityDefinition, Option<super::indexed::ServedSource>)>,
+    /// Each admitted file's path and capability name.
+    trusted: Vec<(String, String)>,
+    /// Capabilities the account gate refused.
+    refused: std::collections::HashSet<String>,
+    findings: Vec<super::super::verify::Finding>,
+    /// A root could not be read, or its walk stopped at a bound.
+    partial: bool,
+}
+
+impl Staged {
+    /// Take out every staged file that puts a GraphQL or JSON-RPC provider on a
+    /// host the staged catalogue paces, as a reload does: judged on every
+    /// admitted file, so the order of the roots decides nothing. The file leaves
+    /// the admitted list and the trusted paths together, and its name joins the
+    /// refused set; the names and reasons.
+    fn drop_unpaced(&mut self) -> Vec<(String, String)> {
+        let intervals =
+            crate::capability::pacing::declared_intervals(self.admitted.iter().map(|(cap, _)| cap));
+        let refusals: Vec<Option<String>> = self
+            .admitted
+            .iter()
+            .map(|(cap, _)| crate::capability::pacing::unpaced_protocol_refusal(cap, &intervals))
+            .collect();
+        let dropped: Vec<(String, String)> = self
+            .admitted
+            .iter()
+            .zip(&refusals)
+            .filter_map(|((cap, _), reason)| {
+                reason.clone().map(|reason| (cap.name.clone(), reason))
+            })
+            .collect();
+        if dropped.is_empty() {
+            return dropped;
+        }
+        // `admitted` and `trusted` are pushed together, one entry per file.
+        let mut keep = refusals.iter().map(Option::is_none);
+        self.admitted.retain(|_| keep.next().unwrap_or(true));
+        let mut keep = refusals.iter().map(Option::is_none);
+        self.trusted.retain(|_| keep.next().unwrap_or(true));
+        self.refused
+            .extend(dropped.iter().map(|(name, _)| name.clone()));
+        dropped
+    }
+}
+
+/// What an install wrote: the sequence and part to publish, the names the
+/// install left shadowed, and the lock observation to log once the guards drop.
+struct Installed {
+    seq: u64,
+    part: CapabilityPart<PartDigest>,
+    shadowed: Vec<ShadowedName>,
+    lock_log: Option<super::super::lock_place::Observed>,
 }
 
 /// What a reload's admission gate let through, and what it refused.

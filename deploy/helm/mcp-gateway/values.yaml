@@ -81,6 +81,11 @@ configVolume:
   # 0440. Any world bit, or group write, is refused at startup.
   defaultMode: 288
 
+# The capability lock's content, for a cluster that keeps its approvals in Git.
+# Rendered into the ConfigMap beside gateway.yaml, so the pod reads it read-only
+# from /etc/mcp-gateway/capabilities.lock. Empty: no lock file is rendered.
+capabilitiesLock: ""
+
 # The `state` emptyDir holds HOME (task store, npm/uv caches). Past this size
 # the kubelet evicts the pod instead of letting it fill the node's disk.
 stateVolume:

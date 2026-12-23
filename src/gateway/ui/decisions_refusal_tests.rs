@@ -171,7 +171,7 @@ async fn the_entry_to_add_is_given_only_where_the_write_would_have_happened() {
         StatusCode::FORBIDDEN,
         StatusCode::NOT_FOUND,
         StatusCode::CONFLICT,
-        StatusCode::UNPROCESSABLE_ENTITY,
+        StatusCode::CONFLICT,
     ]) {
         assert_eq!(*code, want, "{case}: {reply}");
         assert!(

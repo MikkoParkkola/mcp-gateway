@@ -5,14 +5,12 @@
 //! helper reports over and, for a fetch, the preview's proxy. [`launch_prepared`]
 //! spawns `unshare` and returns only once the helper has sent its setup
 //! status and closed the connection; any refusal after the spawn kills
-//! `unshare` and waits up to [`TEARDOWN_CAP`] for it.
+//! `unshare` and waits up to [`TEARDOWN_CAP`](crate::preview_sandbox::TEARDOWN_CAP) for it.
 
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::Arc;
 
-use tokio::process::{Child, ChildStderr};
+use tokio::process::Child;
 
 use super::plan::{FetchPaths, Plan};
 use super::{
@@ -22,8 +20,10 @@ use crate::preview_sandbox::control::{
     CONTROL_BOUNDS, ControlBounds, Ended, accept_helper, serve_control_marked,
 };
 use crate::preview_sandbox::control_msg::SetupStatus;
-use crate::preview_sandbox::proxy::{AllowlistProxy, Connect, Resolve, System};
-use crate::preview_sandbox::{Isolation, Refusal, StartFailed, Started, TEARDOWN_CAP, Target};
+use crate::preview_sandbox::proxy::{
+    AllowlistProxy, CONTROL_SOCKET_NAME, Connect, Resolve, System,
+};
+use crate::preview_sandbox::{Isolation, Refusal, StartFailed, Started, Target};
 
 /// Whether a preview has a fetch phase, and if so the resolver and dialer
 /// its proxy uses: production passes `System`, only the rows' fakes others.
@@ -109,14 +109,14 @@ pub(super) fn prepare(
             let dir = ControlDir::new(runtime_dir).map_err(|e| {
                 Refusal::Step(format!("making the control socket's directory ({e})"))
             })?;
-            (dir.0.join("control.sock"), None, Some(dir))
+            (dir.0.join(CONTROL_SOCKET_NAME), None, Some(dir))
         }
         Phase::Fetch { resolve, connect } => {
             let proxy = AllowlistProxy::bind(runtime_dir, resolve, connect, Arc::new(System))
                 .map_err(|e| Refusal::Step(format!("starting the fetch proxy ({e})")))?;
             // Beside the proxy socket, in the proxy's owner-only directory,
             // removed with it when the proxy drops.
-            let control = proxy.unix_path().with_file_name("control.sock");
+            let control = proxy.unix_path().with_file_name(CONTROL_SOCKET_NAME);
             (control, Some(proxy), None)
         }
     };
@@ -152,33 +152,9 @@ pub(super) fn prepare(
     })
 }
 
-/// How a refused launch ended, for the one caller that may read stderr.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum How {
-    /// A status, a session error or a fetch that had begun decided it.
-    Reported,
-    /// `unshare` ended first, with no status and no credential out: the host
-    /// refused before any helper step could be reported.
-    EndedSilently,
-}
-
-/// A refused launch's ending: how it ended and the child's untouched
-/// stderr, taken before the kill. Only the probe reads that stderr.
-pub(super) struct Ending {
-    pub(super) how: How,
-    pub(super) stderr: Option<ChildStderr>,
-}
-
-/// The wait a refused launch gives its killed `unshare`: production waits
-/// for the exit; rows pass futures that never end or end on cue.
-pub(super) type Reap = for<'c> fn(&'c mut Child) -> Pin<Box<dyn Future<Output = ()> + Send + 'c>>;
-
-/// The production [`Reap`]: the child's own exit.
-pub(super) fn reap_exit(child: &mut Child) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-    Box::pin(async move {
-        let _ = child.wait().await;
-    })
-}
+pub(super) use crate::preview_sandbox::launch::{
+    Ending, How, Reap, ended_first, reap_exit, tear_down,
+};
 
 /// Spawn `unshare` with the helper and serve the helper's session to its
 /// status. A run never reads the child's stderr: it may hold package output.
@@ -279,37 +255,6 @@ pub(super) async fn launch_with(
     let stderr = child.stderr.take();
     let failed = tear_down(child, refusal, reap).await;
     (Err(failed), Some(Ending { how, stderr }))
-}
-
-/// The refusal when `unshare` ended before any status: fixed words, since
-/// once a credential was out its stderr may hold npm output, URLs or paths,
-/// and before that it may hold what a queued helper wrote for the target.
-pub(super) fn ended_first(credential_issued: bool) -> (Refusal, How) {
-    if credential_issued {
-        (
-            Refusal::Step("the fetch (the sandbox ended before it finished)".into()),
-            How::Reported,
-        )
-    } else {
-        (
-            Refusal::Step("the sandbox helper sent no valid status".into()),
-            How::EndedSilently,
-        )
-    }
-}
-
-/// Kill `child` and give `reap` up to [`TEARDOWN_CAP`]: reaped in time, the
-/// refusal alone; not, the killed process rides back with it.
-pub(super) async fn tear_down(mut child: Child, refusal: Refusal, reap: Reap) -> StartFailed {
-    // Ignored: unshare may already be gone.
-    let _ = child.start_kill();
-    let reaped = tokio::time::timeout(TEARDOWN_CAP, reap(&mut child))
-        .await
-        .is_ok();
-    StartFailed {
-        refusal,
-        unreaped: (!reaped).then_some(child),
-    }
 }
 
 #[cfg(tp4)]

@@ -162,7 +162,6 @@ src/gateway/server/route_matrix_driver_tests/playbook_drivers.rs	stdio_playbook_
 src/gateway/server/route_matrix_driver_tests/playbook_drivers.rs	stdio_playbook_over	-	test-only (the module is cfg(test))
 src/gateway/server/route_matrix_driver_tests/playbook_drivers.rs	stdio_playbook_runs	-	test-only (the module is cfg(test))
 src/gateway/server/run.rs	run	-	the HTTP serve mode's startup and shutdown loop, started once; per-request work is in the router it builds
-src/gateway/server/run_steps.rs	drop	-	startup step of Gateway::run, once per serve: the capability scan's exit guard
 src/gateway/server/run_steps.rs	generate_gateway_key_pair	-	startup step of Gateway::run, once per serve
 src/gateway/server/run_steps.rs	managed_recovery_adapters	-	startup step of Gateway::run, once per serve
 src/gateway/server/run_steps.rs	start_capability_watcher	-	startup step of Gateway::run, once per serve
@@ -183,6 +182,10 @@ src/gateway/server/run_wiring.rs	warn_cold_surfaced_tools	-	startup step of Gate
 src/gateway/server/start_checks.rs	clock	-	startup clock check, before serving
 src/gateway/server/start_checks.rs	http	-	startup HTTP config check, before serving
 src/gateway/server/start_checks.rs	new_evaluated	-	Gateway construction, once at startup
+src/gateway/server/startup_owner.rs	backoff	-	startup scan retry schedule, once per failed attempt at startup
+src/gateway/server/startup_owner.rs	describe	-	startup scan failure text for the log, once per failed attempt at startup
+src/gateway/server/startup_owner.rs	own_startup	-	startup step of Gateway::run, once per serve: runs and retries the capability scan
+src/gateway/server/startup_owner.rs	stopped	-	startup scan owner's wait for shutdown, once per serve
 src/gateway/server/stdio_catalogue.rs	dispatch	-	stdio catalogue methods (prompts/resources) only, not the tools/call path
 src/gateway/server/stdio_catalogue.rs	dispatch_catalogue	-	stdio catalogue methods (prompts/resources) only, not the tools/call path
 src/gateway/server/stdio_catalogue.rs	operator	-	stdio catalogue methods (prompts/resources) only, not the tools/call path
@@ -267,6 +270,7 @@ src/gateway/server/stdio_single.rs	stdio_take_merged_client_meta	-	on-path, unti
 src/gateway/server/stdio_startup.rs	install_stdio_startup_catalogue	-	startup step of the stdio loop, once per serve
 src/gateway/server/stdio_startup.rs	key_error	-	startup error of the stdio loop, once per serve
 src/gateway/server/stdio_startup.rs	log_capability_dirs	-	startup log of the stdio loop's capability directories, once per serve
+src/gateway/server/stdio_startup.rs	stdio_scan	-	startup attempt of the stdio loop, once per attempt and up to five per serve (the owner retries when the lock changes while the roots are read)
 src/gateway/server/stdio_tasks.rs	advertised	-	initialize and server/discover answers only
 src/gateway/server/stdio_tasks.rs	default_auth	-	builds stdio's auth once at session start
 src/gateway/server/stdio_tasks.rs	degraded	-	task store open failure at session start

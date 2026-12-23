@@ -48,6 +48,21 @@ pub(super) struct ResolveRequest {
     ttl_seconds: Option<u64>,
     #[serde(default)]
     permanent: bool,
+    /// The snapshot the caller reviewed, for a lock-state item's accept.
+    pub(super) snapshot_digest: Option<String>,
+    /// The files to put into the lock, for a lock-state item's accept.
+    pub(super) files: Option<Vec<FileChoice>>,
+}
+
+/// One file an accept of a lock-state item chooses.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FileChoice {
+    pub(super) root: String,
+    pub(super) path: String,
+    /// What the caller was shown for this file: the write refuses a file that
+    /// is no longer that.
+    pub(super) digest: String,
 }
 
 /// The longest reason a resolve takes, in characters.
@@ -63,6 +78,9 @@ pub(super) fn resolve_error(status: StatusCode, code: &str, message: &str) -> Re
 
 /// The body's own rules, apart from the open item it names.
 fn check_resolve(request: &ResolveRequest) -> Result<(), &'static str> {
+    if request.action == ResolveAction::Deny && names_files(request) {
+        return Err("a deny takes no files and no snapshot_digest");
+    }
     // Control characters are refused anywhere, a trailing newline too:
     // the check reads the reason as sent, before any trim.
     if request.reason.chars().any(char::is_control) {
@@ -91,6 +109,15 @@ fn check_resolve(request: &ResolveRequest) -> Result<(), &'static str> {
 }
 
 /// An access request's accept: a ttl in range, or permanent, not both.
+/// Whether the body names files or a snapshot: only a lock migration's accept
+/// does.
+fn names_files(request: &ResolveRequest) -> bool {
+    request.files.is_some() || request.snapshot_digest.is_some()
+}
+
+/// The answer to a body that names files where no file is to be chosen.
+const NO_FILES: &str = "this decision takes no files and no snapshot_digest";
+
 fn check_grant_terms(request: &ResolveRequest) -> Result<(), &'static str> {
     match (request.ttl_seconds, request.permanent) {
         (Some(ttl), false) if (1..=TTL_MAX_SECONDS).contains(&ttl) => Ok(()),
@@ -219,6 +246,9 @@ pub(super) async fn resolve_held(
     {
         return resolve_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", message);
     }
+    if names_files(&request) {
+        return resolve_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", NO_FILES);
+    }
     // A later refusal reopens a denied request under the same id with a new
     // digest: a retry naming the old digest gets the old outcome, and the
     // reopened request can be denied afresh.
@@ -258,7 +288,7 @@ fn answer_gone(decisions: &Shared, id: &str, request: &ResolveRequest, held: Hel
     };
     let permitted = match kind {
         OutcomeKind::Access => held.grant,
-        OutcomeKind::Capability => held.approve,
+        OutcomeKind::Capability | OutcomeKind::Migration => held.approve,
     };
     if !permitted {
         return resolve_error(
@@ -272,6 +302,15 @@ fn answer_gone(decisions: &Shared, id: &str, request: &ResolveRequest, held: Hel
         && let Err(message) = check_grant_terms(request)
     {
         return resolve_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", message);
+    }
+    // Files and a snapshot digest belong to a lock migration alone.
+    if matches!(kind, OutcomeKind::Access | OutcomeKind::Capability) && names_files(request) {
+        return resolve_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", NO_FILES);
+    }
+    // A migration is never replayed: a retry may name other files than the
+    // recorded one did, and the recorded outcome says nothing of which.
+    if kind == OutcomeKind::Migration {
+        return already_resolved();
     }
     // A capability accept takes neither a ttl nor `permanent`, retried or not.
     if kind == OutcomeKind::Capability
@@ -357,9 +396,19 @@ async fn resolve_capability(
     if let Some(changed) = scope_conflict(&hit.item, &request.scope_digest) {
         return changed;
     }
+    if hit.change.is_some() {
+        if names_files(request) {
+            return resolve_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", NO_FILES);
+        }
+        return super::change::accept_change(state, decisions, actor, id, hit, request).await;
+    }
     let Some((backend, found)) = &hit.found else {
         return super::accept::not_available_yet();
     };
+    // Files and a snapshot digest belong to the lock-state items alone.
+    if !found.kind.about_the_lock() && names_files(request) {
+        return resolve_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", NO_FILES);
+    }
     super::accept::accept(super::accept::Accepting {
         state,
         decisions,
@@ -367,6 +416,8 @@ async fn resolve_capability(
         id,
         backend,
         found,
+        replace: None,
+        epoch: hit.epoch,
         request,
     })
     .await

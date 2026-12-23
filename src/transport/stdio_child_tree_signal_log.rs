@@ -469,7 +469,7 @@ async fn after_the_kill(pid: Pid) -> Vec<Sent> {
 /// a due SIGTERM: the stop's slack past the reap deadline, less SIGTERM's
 /// minimum phase. Computed here from the constants, not read from the record,
 /// so a skip whose own lateness does not justify it fails.
-fn skip_threshold() -> std::time::Duration {
+pub(crate) fn skip_threshold() -> std::time::Duration {
     super::super::reaper::KILL_RESERVE
         .saturating_sub(super::REAP_DEADLINE)
         .saturating_sub(super::super::reaper::MIN_PHASE)

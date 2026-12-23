@@ -642,3 +642,9 @@ mod scan_gate;
 
 #[path = "watcher_backoff_tests.rs"]
 mod backoff_tests;
+
+#[path = "watcher_basis_tests.rs"]
+mod basis_tests;
+
+#[path = "watcher_discard_tests.rs"]
+mod discard_tests;

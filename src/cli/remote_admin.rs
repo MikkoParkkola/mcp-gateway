@@ -73,6 +73,9 @@ pub(crate) enum BackendsCommand {
         /// Clear this field; may be repeated
         #[arg(long, value_enum, value_name = "FIELD")]
         unset: Vec<UnsetField>,
+        /// Send to the saved login's gateway without asking
+        #[arg(long)]
+        yes: bool,
         /// Where to send the request.
         #[command(flatten)]
         remote: RemoteArgs,
@@ -105,6 +108,9 @@ pub(crate) enum BackendsCommand {
     Revive {
         /// Backend name
         name: String,
+        /// Send to the saved login's gateway without asking
+        #[arg(long)]
+        yes: bool,
         /// Where to send the request.
         #[command(flatten)]
         remote: RemoteArgs,
@@ -134,6 +140,9 @@ pub(crate) enum DiscoveryCommand {
         /// Where the finds come from
         #[arg(long, value_enum)]
         source: DiscoverySource,
+        /// Send to the saved login's gateway without asking
+        #[arg(long)]
+        yes: bool,
         /// Where to send the request.
         #[command(flatten)]
         remote: RemoteArgs,
@@ -151,6 +160,9 @@ pub(crate) enum DiscoveryCommand {
         /// The revision `discovery list` printed, unchanged
         #[arg(long)]
         revision: String,
+        /// Send to the saved login's gateway without asking
+        #[arg(long)]
+        yes: bool,
         /// Where to send the request.
         #[command(flatten)]
         remote: RemoteArgs,
@@ -170,6 +182,9 @@ pub(crate) enum ConfigCommand {
     /// Reload a running gateway's config from its file
     #[command(after_help = "Examples:\n  mcp-gateway config reload\n")]
     Reload {
+        /// Send to the saved login's gateway without asking
+        #[arg(long)]
+        yes: bool,
         /// Where to send the request.
         #[command(flatten)]
         remote: RemoteArgs,
@@ -206,6 +221,9 @@ pub(crate) enum CapRemoteCommand {
         /// Capability YAML to send; `-` reads standard input
         #[arg(long, value_name = "FILE")]
         file: String,
+        /// Send to the saved login's gateway without asking
+        #[arg(long)]
+        yes: bool,
         /// Where to send the request.
         #[command(flatten)]
         remote: RemoteArgs,
@@ -223,6 +241,9 @@ pub(crate) enum CapRemoteCommand {
         /// The revision `cap remote show` printed, unchanged
         #[arg(long, value_name = "REVISION")]
         if_match: String,
+        /// Send to the saved login's gateway without asking
+        #[arg(long)]
+        yes: bool,
         /// Where to send the request.
         #[command(flatten)]
         remote: RemoteArgs,
@@ -237,6 +258,9 @@ pub(crate) enum CapRemoteCommand {
         /// The revision `cap remote show` printed, unchanged
         #[arg(long, value_name = "REVISION")]
         if_match: String,
+        /// Send to the saved login's gateway without asking
+        #[arg(long)]
+        yes: bool,
         /// Where to send the request.
         #[command(flatten)]
         remote: RemoteArgs,

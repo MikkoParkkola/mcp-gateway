@@ -7,7 +7,7 @@ src/backend/package_cache.rs	discard_tombstone	spawn-blocking	1	no-refusal-insid
 src/backend/package_cache.rs	retire_cache_dir	spawn-blocking	1	no-refusal-inside	renames a package cache dir to a tombstone on the blocking pool; Retired outcome returned to the awaiting caller
 src/backend/package_cache.rs	sweep_tombstones_once	spawn-blocking	1	no-refusal-inside	once-per-root sweep deleting leftover package cache tombstones
 src/backend/restart.rs	close_after_last_owner	spawn	1	no-refusal-inside	polls until the old transport's last owner drops, then closes it
-src/capability/backend/lock_part.rs	read_lock_once	spawn-blocking	1	no-refusal-inside	reads the capability lock beside the config file on the blocking pool; an unreadable or misplaced lock is an observed state, never an error to a caller
+src/capability/backend/lock_part.rs	observe_off_thread	spawn-blocking	1	no-refusal-inside	reads the capability lock beside the config file on the blocking pool; an unreadable or misplaced lock is an observed state, never an error to a caller
 src/capability/backend_listing.rs	spawn_listing_watch	spawn	1	outside-calls	background watch that re-lists capabilities when a listing expiry passes
 src/capability/backend_rug_pull.rs	detect_rug_pulls_in_dir	spawn-blocking	1	no-refusal-inside	confined, bounded walk of one capability directory for the rug-pull scan; the walk refuses nothing a caller sees, it only skips files
 src/capability/executor/cli_run.rs	run	spawn	1	no-refusal-inside	writes the CLI tool's stdin bytes to the child and closes it
@@ -63,6 +63,7 @@ src/gateway/server/listener.rs	serve	spawn	1	outside-calls	bridges the shutdown 
 src/gateway/server/persistence.rs	spawn_periodic_save	spawn	1	outside-calls	periodic state save loop
 src/gateway/server/run.rs	run	spawn	1	outside-calls	waits for shutdown and cancels the reload token
 src/gateway/server/run_steps.rs	start_capability_watcher	spawn	1	outside-calls	start-up capability scan run in the background; refusals only logged
+src/gateway/server/startup_owner.rs	own_startup	spawn	1	outside-calls	each start-up capability scan attempt as a child task the owner joins; a panic is logged and retried, a refusal is returned to the owner and logged
 src/gateway/server/stdio_loop.rs	run_stdio_on	spawn	1	no-refusal-inside	stdio stdout writer: writes already-decided answer frames from the queue to stdout
 src/gateway/server/stop_checkpoints.rs	start	spawn	1	no-refusal-inside	the stop's checkpoint loop: one pass a second until the last pass aborts it; each write runs on its own thread and only logs
 src/gateway/server/tools_changed.rs	spawn_drain	spawn	1	no-refusal-inside	tools/list_changed notification fan-out for HTTP sessions
@@ -93,6 +94,9 @@ src/gateway/ui/decisions.rs	start_discovery	spawn	1	outside-calls	keeps the web 
 src/gateway/ui/decisions.rs	start_with	spawn	4	outside-calls	the web UI decision source's background readers (the access log and the governance audit's decision records) and hand-off queue
 src/gateway/ui/decisions.rs	start_with	spawn-blocking	1	outside-calls	the web UI decision source's blocking log reader
 src/gateway/ui/decisions/accept.rs	accept	spawn-blocking	1	raised-at-join	writes one capability lock entry off the async workers under the config sidecar; the resolve request awaits it and answers its refusal or its commit, and a panicked write is a JoinError answered as the fixed 503; not a tool call
+src/gateway/ui/decisions/accept.rs	committed	spawn-blocking	1	no-refusal-inside	re-scans the capability directory after an accepted write so the answer drops the item; a failed scan leaves the changes as they were and refuses nothing a caller sees; not a tool call
+src/gateway/ui/decisions/migrate.rs	accept	spawn-blocking	1	raised-at-join	creates the whole capability lock from the chosen files off the async workers under the config sidecar; the resolve request awaits it and answers its refusal or its commit, and a panicked write is a JoinError answered as the fixed 503; not a tool call
+src/gateway/ui/decisions/migrate.rs	candidates_decision	spawn-blocking	1	raised-at-join	reads every eligible capability file and encodes the candidates answer on the blocking pool under the one-scan permit; a panicked scan is a JoinError answered as the fixed 503; not a tool call
 src/gateway/ui/discovery.rs	list_discovery	spawn-blocking	1	no-refusal-inside	reads gateway.yaml off the async workers for the discovery list; a read failure returns as a 503
 src/gateway/ui/discovery_adopt.rs	adopt_discovery	spawn-blocking	1	no-refusal-inside	reads gateway.yaml off the async workers before an adopt; a read failure returns as a 503
 src/gateway/ui/keys.rs	keys	spawn-blocking	1	no-refusal-inside	reads gateway.yaml off the async workers for the key list; a read failure lists the live keys as file unloadable
@@ -125,11 +129,13 @@ src/personal_accounts/worker.rs	offload	spawn-blocking	1	raised-at-join	personal
 src/personal_accounts/worker.rs	refresh_after_rejection	spawn-blocking	1	raised-at-join	refreshes a personal-account credential lease; a refusal returns as AccountServiceError through the join
 src/personal_accounts/worker.rs	refresh_if_expired	spawn-blocking	1	raised-at-join	refreshes a credential lease if expired; a refusal returns as AccountServiceError through the join
 src/personal_accounts/worker.rs	release_by	spawn-blocking	1	no-refusal-inside	standalone custody shutdown whose release thread could not start: drops the account store on the blocking pool, and the call waits for its done signal
-src/preview_sandbox/linux/mod.rs	start_with	spawn-blocking	1	outside-calls	a command preview's prepare (plan, version probes, socket binds) on the blocking pool; its refusal returns at the join to the web UI preview route, not to a tool call
+src/preview_sandbox/launch.rs	start_with	spawn-blocking	1	outside-calls	a command preview's prepare (plan, version probes, socket binds) on the blocking pool; its refusal returns at the join to the web UI preview route, not to a tool call
 src/preview_sandbox/mod.rs	check_with	spawn	1	outside-calls	the preview availability probe, which holds the one-probe lock until its sandbox is cleaned up; its answer goes to the web UI preview route, not to a tool call
 src/preview_sandbox/proxy.rs	begin_fetch	spawn	1	outside-calls	the preview fetch's deadline timer: revokes that fetch's proxy credential at the deadline; no call's answer waits on it
 src/preview_sandbox/proxy.rs	bind	spawn	1	outside-calls	the preview proxy's accept loop over its Unix socket, aborted when the proxy drops; it hands each connection to serve_connection, and no call's answer waits on it
 src/preview_sandbox/proxy.rs	serve_connection	spawn	1	outside-calls	serves one connection to the preview sandbox's allowlist proxy (the fetch's npm/uv traffic); its 407/403 answers go to the sandbox, not to a tool call
+src/preview_sandbox/proxy/front.rs	bind	spawn	1	outside-calls	the macOS preview front's accept loops, one per loopback listener, aborted when the front drops; each connection goes to the attached proxy, or gets a 407 when none is attached, and no call waits on them
+src/preview_sandbox/proxy/front.rs	hand_over	spawn	1	outside-calls	answers 407 and closes a loopback connection the macOS preview front took while no proxy was attached; no tool call waits on it
 src/security/message_signing.rs	spawn_nonce_cleanup_task	spawn	1	outside-calls	nonce cache cleanup timer
 src/security/transparency_log_bounded.rs	dispatch_bounded	spawn-blocking	1	raised-at-join	bounded transparency-log append; the joined result, a join failure or a timeout returns as a dispatch phase: append_bounded raises it as an io error the caller refuses with AuditUnavailable under FailClosed, settle as Refused or Unconfirmed
 src/skills/installer.rs	kept_blocking	spawn-blocking	1	raised-at-join	a single blocking install-path file operation that holds a clone of the regen loop keep while it runs; an io error comes back with the join, which maps it

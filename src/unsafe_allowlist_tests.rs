@@ -217,6 +217,33 @@ fn every_unsafe_block_in_the_macos_process_table_names_its_contract() {
     every_unsafe_block_names_its_contract("src/transport/stdio_sweep_macos.rs");
 }
 
+/// ADR-030 and its one amendment name every libproc call the macOS process
+/// table may make; a new one needs a new amendment, so this list fails first.
+#[test]
+fn the_macos_process_table_calls_only_the_libproc_functions_adr_030_names() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/transport/stdio_sweep_macos.rs");
+    let text = std::fs::read_to_string(&path).expect("read the macOS process table");
+    let mut called = BTreeSet::new();
+    for (at, _) in text.match_indices("libc::proc_") {
+        let rest = &text[at + "libc::".len()..];
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        // A call, not a type such as `libc::proc_bsdinfo`.
+        if rest[name.len()..].starts_with('(') {
+            called.insert(name);
+        }
+    }
+    let named: BTreeSet<String> = ["proc_listallpids", "proc_pid_rusage", "proc_pidinfo"]
+        .map(String::from)
+        .into();
+    assert_eq!(
+        called, named,
+        "libproc calls beyond ADR-030 and its amendment"
+    );
+}
+
 fn every_unsafe_block_names_its_contract(file: &str) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
     let text = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("read {file}"));
