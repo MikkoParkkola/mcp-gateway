@@ -634,6 +634,3 @@ fn outside_unmount(mount: &Path) -> bool {
 #[cfg(target_os = "macos")]
 #[path = "home_image_live_tests.rs"]
 mod live;
-
-
-
