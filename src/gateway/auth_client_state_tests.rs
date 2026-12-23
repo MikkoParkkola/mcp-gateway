@@ -112,6 +112,7 @@ fn identity_without_a_credential_falls_back_to_a_label_key() {
     let cfg = resolved(vec![]);
     let mut anon = client(&cfg, "the-bearer");
     anon.principal = String::new();
+    anon.quota_principal = None;
     anon.name = "bearer".to_string();
 
     cfg.record_client_failure(&anon);
@@ -180,4 +181,76 @@ fn distinct_secrets_with_one_fingerprint_are_refused() {
     assert!(claim_principal(&mut seen, "fp", "secret-a").unwrap());
     assert!(!claim_principal(&mut seen, "fp", "secret-a").unwrap());
     assert!(claim_principal(&mut seen, "fp", "secret-b").is_err());
+}
+
+/// The client a fresh key-server exchange yields for `issuer`/`subject`,
+/// with a quota of one call a minute.
+async fn exchanged_client(
+    key_server: &crate::key_server::KeyServer,
+    issuer: &str,
+    subject: &str,
+) -> AuthenticatedClient {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the host clock reads")
+        .as_secs();
+    let token = crate::key_server::TemporaryToken {
+        jti: crate::key_server::InMemoryTokenStore::generate_jti(),
+        token: crate::key_server::InMemoryTokenStore::generate_bearer(),
+        identity: crate::key_server::oidc::VerifiedIdentity::new(
+            subject.to_string(),
+            String::new(),
+            None,
+            vec![],
+            issuer.to_string(),
+        ),
+        scopes: crate::key_server::store::TokenScopes {
+            backends: vec!["*".to_string()],
+            tools: vec![],
+            rate_limit: 1,
+        },
+        iat: now,
+        exp: now + 3600,
+        client_ip: None,
+    };
+    let bearer = token.token.clone();
+    key_server.store.insert(token).await;
+    key_server
+        .validate_token(&bearer)
+        .await
+        .expect("the stored token validates")
+        .0
+}
+
+/// A second exchange by the same person is a new token, not a new quota or
+/// a closed breaker: the state follows the verified issuer and subject.
+#[tokio::test]
+async fn two_exchanges_by_one_person_share_one_bucket() {
+    let cfg = resolved(vec![]);
+    let key_server = crate::key_server::KeyServer::new(crate::config::KeyServerConfig::default());
+    let first = exchanged_client(&key_server, "https://idp.test", "alice").await;
+    let second = exchanged_client(&key_server, "https://idp.test", "alice").await;
+
+    assert!(cfg.check_authenticated_client_rate_limit(&first));
+    assert!(
+        !cfg.check_authenticated_client_rate_limit(&second),
+        "a fresh exchange must not bring a fresh quota"
+    );
+    cfg.record_client_failure(&first);
+    assert!(!cfg.check_client_circuit_breaker(&second));
+}
+
+/// The same subject at two issuers is two people.
+#[tokio::test]
+async fn one_subject_at_two_issuers_has_two_buckets() {
+    let cfg = resolved(vec![]);
+    let key_server = crate::key_server::KeyServer::new(crate::config::KeyServerConfig::default());
+    let at_a = exchanged_client(&key_server, "https://idp-a.test", "alice").await;
+    let at_b = exchanged_client(&key_server, "https://idp-b.test", "alice").await;
+
+    assert!(cfg.check_authenticated_client_rate_limit(&at_a));
+    assert!(cfg.check_authenticated_client_rate_limit(&at_b));
+    cfg.record_client_failure(&at_a);
+    assert!(!cfg.check_client_circuit_breaker(&at_a));
+    assert!(cfg.check_client_circuit_breaker(&at_b));
 }

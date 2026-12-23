@@ -74,6 +74,9 @@ impl LiveServer {
                 email_trusted: true,
             }],
             policies,
+            // The middleware accepts an assertion as a delegated bearer only
+            // with this on; the other tests call the verifier directly.
+            delegated_bearer: true,
             ..KeyServerConfig::default()
         };
 
@@ -381,4 +384,109 @@ async fn exchange_and_delegated_bearer_judge_email_rules_alike() {
         "https://corp-idp.example".to_string(),
     );
     assert_eq!(granted_on_both_routes(&untrusted).await, (None, None));
+}
+
+/// Alice's domain rule with a quota of one call a minute.
+fn one_call_policy() -> KeyServerPolicyConfig {
+    let mut policy = allow_all_policy();
+    policy.scopes.rate_limit = 1;
+    policy
+}
+
+/// Gateway auth with `/mcp` public, as on the starter config.
+fn public_mcp_auth() -> Arc<crate::gateway::auth::ResolvedAuthConfig> {
+    Arc::new(crate::gateway::auth::ResolvedAuthConfig::from_config(
+        &crate::config::AuthConfig {
+            enabled: true,
+            public_paths: vec!["/mcp".to_string()],
+            ..crate::config::AuthConfig::default()
+        },
+    ))
+}
+
+// One person's exchanged token and their delegated bearer are one identity,
+// so they draw on one quota.
+#[tokio::test]
+async fn an_exchanged_token_and_a_delegated_bearer_share_one_quota() {
+    let key = Arc::new(GatewayKeyPair::generate().expect("keygen"));
+    let live = LiveServer::start(&key, vec![one_call_policy()]).await;
+    let alice = identity("alice@corp.example");
+
+    let strategy =
+        TokenExchangeStrategy::with_http_client(Arc::clone(&key), 300, reqwest::Client::new());
+    let cred = strategy
+        .propagate(&alice, &backend(&live.token_exchange_endpoint()))
+        .await
+        .expect("the exchange succeeds");
+    let header = cred.headers.iter().find(|(k, _)| k == "Authorization");
+    let bearer = header
+        .and_then(|(_, v)| v.strip_prefix("Bearer "))
+        .expect("bearer");
+    let (exchanged, _) = live
+        .key_server
+        .validate_token(bearer)
+        .await
+        .expect("the minted token validates");
+
+    let (assertion, _) = super::SignedAssertionStrategy::new(Arc::clone(&key), 300)
+        .mint(&alice, "https://mail.internal")
+        .expect("mint");
+    let (delegated, _) = live
+        .key_server
+        .verify_bearer_identity(&assertion)
+        .await
+        .expect("the assertion verifies");
+    live.kill();
+
+    let auth = public_mcp_auth();
+    assert!(auth.check_authenticated_client_rate_limit(&exchanged));
+    assert!(
+        !auth.check_authenticated_client_rate_limit(&delegated),
+        "the bearer drew on a quota of its own"
+    );
+}
+
+// A delegated bearer presented on the public `/mcp` path is held to the quota
+// its policy grants.
+#[tokio::test]
+async fn a_delegated_bearer_on_the_public_path_meets_its_quota() {
+    use tower::ServiceExt;
+
+    let key = Arc::new(GatewayKeyPair::generate().expect("keygen"));
+    let live = LiveServer::start(&key, vec![one_call_policy()]).await;
+    let (assertion, _) = super::SignedAssertionStrategy::new(Arc::clone(&key), 300)
+        .mint(&identity("alice@corp.example"), "https://mail.internal")
+        .expect("mint");
+    let state = crate::gateway::auth::AuthState {
+        auth_config: public_mcp_auth(),
+        key_server: Some(Arc::clone(&live.key_server)),
+        dashboard_bootstrap: Arc::new(crate::gateway::auth::DashboardBootstrap::new()),
+        tls_enabled: false,
+    };
+    let app = Router::new()
+        .route("/mcp", get(|| async { "served" }))
+        .layer(axum::middleware::from_fn_with_state(
+            state,
+            crate::gateway::auth::auth_middleware,
+        ));
+
+    let mut statuses = Vec::new();
+    for _ in 0..2 {
+        let request = axum::http::Request::builder()
+            .uri("/mcp")
+            .header("authorization", format!("Bearer {assertion}"))
+            .body(axum::body::Body::empty())
+            .expect("request builds");
+        let response = app.clone().oneshot(request).await.expect("infallible");
+        statuses.push(response.status());
+    }
+    live.kill();
+
+    assert_eq!(
+        statuses,
+        [
+            axum::http::StatusCode::OK,
+            axum::http::StatusCode::TOO_MANY_REQUESTS
+        ]
+    );
 }
