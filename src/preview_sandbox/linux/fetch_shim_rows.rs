@@ -7,15 +7,12 @@
 //! way out of the root's tmpfs.
 
 use std::ffi::OsString;
-use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use super::fetch_rows::{GUARD, at_step, gateway_bin, lines, preview, sandbox_runs};
+use super::test_npm_shim::{LOCK, run_bin_in};
 use crate::preview_sandbox::{Refusal, Target};
-
-/// The lock the shim's first step writes: one registry tarball.
-const LOCK: &str = r#"{"lockfileVersion":3,"packages":{"":{"dependencies":{"mcp-shim":"1.0.0"}},"node_modules/mcp-shim":{"version":"1.0.0","resolved":"https://registry.npmjs.org/mcp-shim/-/mcp-shim-1.0.0.tgz"}}}"#;
 
 /// The installed bin: every record the npm steps left, then its arguments.
 /// The run's PATH holds only node's and the install's bin directories, so it
@@ -28,57 +25,6 @@ for f in install.argv install.env ci.argv ci.env report; do
 done
 echo "bin-ran $*"
 "#;
-
-/// npm as a shell script: `--version` answers on the host; `install` and
-/// `ci` record their argv and exact environment, write `lock` or the bin,
-/// then run `hook` with `$step` set. The fetch's PATH holds only node's and
-/// npm's directories, so the shim names the system tools' directories after
-/// reading its own environment (`/proc/$$/environ` keeps the exec'd one).
-fn npm_shim(tree: &Path, lock: &str, hook: &str) -> String {
-    let run_bin = run_bin_in(tree);
-    format!(
-        r#"#!/bin/sh
-case "$1" in
---version) echo 10.2.0; exit 0;;
-install|ci) step=$1;;
-*) echo "shim: unexpected $1" >&2; exit 2;;
-esac
-PATH=/usr/bin:/bin
-export PATH
-home=${{SHIM_HOME:-/preview-home}}
-obs=$home/obs
-pkg=$home/pkg
-mkdir -p "$obs"
-printf '%s\n' "$@" > "$obs/$step.argv"
-tr '\0' '\n' < /proc/$$/environ | LC_ALL=C sort > "$obs/$step.env"
-if [ "$step" = install ]; then
-  printf '%s' '{lock}' > "$pkg/package-lock.json"
-else
-  # As npm ci lays it out: the package with its manifest naming its bin, and
-  # the .bin link; the run's entry point is read from the manifest.
-  mkdir -p "$pkg/node_modules/mcp-shim" "$pkg/node_modules/.bin"
-  printf '%s' '{{"name":"mcp-shim","version":"1.0.0","bin":{{"mcp-shim":"cli.sh"}}}}' \
-    > "$pkg/node_modules/mcp-shim/package.json"
-  cp "{run_bin}" "$pkg/node_modules/mcp-shim/cli.sh"
-  chmod 755 "$pkg/node_modules/mcp-shim/cli.sh"
-  ln -sf ../mcp-shim/cli.sh "$pkg/node_modules/.bin/mcp-shim"
-fi
-{hook}
-exit 0
-"#,
-        run_bin = run_bin.display()
-    )
-}
-
-/// Where the run bin lives: inside npm's package, the one directory of the
-/// tree besides node's file that the root shows.
-fn run_bin_in(tree: &Path) -> PathBuf {
-    tree.join("lib/node_modules/npm/run-bin.sh")
-}
-
-fn script(path: &Path, body: &str) {
-    crate::test_stub::write_executable(path, body);
-}
 
 /// A fake node install outside `/tmp` (the plan refuses to bind a program
 /// there), shaped like an NVM version: the root shows its node file and
@@ -96,17 +42,7 @@ impl Shim {
     /// The shim, its first step writing `lock` (no single quote in it).
     fn with_lock(lock: &str, hook: &str) -> Self {
         let scratch = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("scratch");
-        let tree = scratch.path().join(".nvm/versions/node/v20.0.0");
-        let bin = tree.join("bin");
-        let npm_pkg = tree.join("lib/node_modules/npm/bin");
-        std::fs::create_dir_all(&bin).expect("bin");
-        std::fs::create_dir_all(&npm_pkg).expect("npm package");
-        script(&run_bin_in(&tree), RUN_BIN);
-        script(&npm_pkg.join("npm-cli.js"), &npm_shim(&tree, lock, hook));
-        script(&npm_pkg.join("npx-cli.js"), "#!/bin/sh\nexit 3\n");
-        script(&bin.join("node"), "#!/bin/sh\nexit 3\n");
-        symlink(npm_pkg.join("npm-cli.js"), bin.join("npm")).expect("npm link");
-        symlink(npm_pkg.join("npx-cli.js"), bin.join("npx")).expect("npx link");
+        let bin = super::test_npm_shim::build(scratch.path(), lock, hook, RUN_BIN);
         Self {
             _scratch: scratch,
             bin,
@@ -287,8 +223,13 @@ async fn l_deadline2_a_fetch_past_the_preview_deadline_never_runs() {
 fn the_shim_writes_a_checked_lock_and_a_bin_that_prints_its_records() {
     let shim = Shim::new("echo hook-ran > \"$obs/report\"");
     let home = tempfile::tempdir().expect("home");
-    std::fs::create_dir_all(home.path().join("pkg")).expect("pkg");
-    for args in [&["install", "--package-lock-only"][..], &["ci"]] {
+    let pkg = home.path().join("pkg");
+    std::fs::create_dir_all(&pkg).expect("pkg");
+    let pkg = pkg.to_str().expect("UTF-8 pkg");
+    for args in [
+        &["install", "--package-lock-only", "--prefix", pkg][..],
+        &["ci", "--prefix", pkg],
+    ] {
         let status = std::process::Command::new(shim.bin.join("npm"))
             .args(args)
             .env("SHIM_HOME", home.path())
@@ -305,7 +246,7 @@ fn the_shim_writes_a_checked_lock_and_a_bin_that_prints_its_records() {
         .output()
         .expect("bin");
     let out = String::from_utf8(out.stdout).expect("utf-8");
-    assert_eq!(record(&out, "ci.argv"), ["ci"], "{out}");
+    assert_eq!(record(&out, "ci.argv"), ["ci", "--prefix", pkg], "{out}");
     assert_eq!(record(&out, "report"), ["hook-ran"], "{out}");
     let env = record(&out, "install.env");
     assert!(env.iter().any(|l| l.starts_with("SHIM_HOME=")), "{out}");
