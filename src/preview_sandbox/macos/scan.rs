@@ -266,11 +266,17 @@ pub(crate) struct Host {
     origin: std::time::Instant,
 }
 
+/// The whole environment entry a preview's processes carry,
+/// `MCP_PREVIEW_MARK=<preview id>`: the one exact entry the scan matches.
+pub(crate) fn marker_entry(preview_id: &str) -> Vec<u8> {
+    format!("{}={preview_id}", super::MARK).into_bytes()
+}
+
 #[cfg(target_os = "macos")]
 impl Host {
     pub(crate) fn new(preview_id: &str) -> Self {
         Self {
-            entry: format!("{}={preview_id}", super::MARK).into_bytes(),
+            entry: marker_entry(preview_id),
             origin: std::time::Instant::now(),
         }
     }

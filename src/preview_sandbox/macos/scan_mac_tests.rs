@@ -23,7 +23,7 @@ fn preview_id(row: &str) -> String {
 }
 
 fn entry(id: &str) -> Vec<u8> {
-    format!("{}={id}", super::super::MARK).into_bytes()
+    super::marker_entry(id)
 }
 
 /// A `sleep 60` child with the marker for `id` and `extra` in its

@@ -72,6 +72,8 @@ struct Fake {
     procs: BTreeMap<u32, Proc>,
     /// Pids whose every read fails.
     unreadable_info: Vec<u32>,
+    /// Pids the table may not read: another user's processes.
+    foreign: Vec<u32>,
     /// Every listing fails.
     listing_fails: bool,
     clock: Duration,
@@ -102,6 +104,9 @@ impl Table for Fake {
         self.clock += self.per_read;
         if self.unreadable_info.contains(&pid) {
             return Seen::Failed;
+        }
+        if self.foreign.contains(&pid) {
+            return Seen::Foreign;
         }
         let Some(p) = self.procs.get(&pid) else {
             return Seen::Live {
@@ -251,6 +256,18 @@ fn another_users_process_is_skipped() {
     let found = run(&mut table);
     assert!(table.sent.is_empty());
     assert!(found.clean);
+
+    // One the table may not read at all is another user's too.
+    let mut table = fake(&[(12, marked(SINCE + 5))]);
+    table.foreign = vec![12];
+    let found = run(&mut table);
+    assert!(table.sent.is_empty());
+    assert!(found.clean, "{found:?}");
+}
+
+#[test]
+fn the_marker_entry_is_the_whole_name_and_value() {
+    assert_eq!(super::marker_entry("p1"), b"MCP_PREVIEW_MARK=p1".to_vec());
 }
 
 #[test]
