@@ -44,6 +44,8 @@ async fn mid_page(f: &Fixture) -> Reader {
     }
     let params = json!({ "name": NAME, "cursor": from, "heartbeatMs": 5000 });
     let reader = Reader::of(f.open_as(caller("alice"), params).await.expect("opened"));
+    // On the callers' paused clock: lets the task run to its wait for room.
+    // timing: precondition
     tokio::time::sleep(Duration::from_millis(1)).await;
     assert_eq!(
         f.hub.stream_reserves_pending(),
@@ -77,6 +79,8 @@ async fn checks_while_writing(wait: Duration) -> usize {
     let f = fixture();
     let mut reader = mid_page(&f).await;
     let before = checks(&f);
+    // On the callers' paused clock: at least `wait` passes, exactly.
+    // timing: lower-bound
     tokio::time::sleep(wait).await;
     for n in 1..=5 {
         let frame = reader.frame().await;
@@ -201,7 +205,10 @@ async fn source_refusal_mid_page_ends_before_the_next_frame() {
 #[tokio::test(start_paused = true)]
 async fn a_fresh_check_writes_frames_without_another() {
     // The page's check ran a millisecond before the wait: 999 ms in all.
-    let ran = undisturbed(|| checks_while_writing(AGE - Duration::from_millis(2))).await;
+    let wait = AGE
+        .checked_sub(Duration::from_millis(2))
+        .expect("the age is over 2 ms");
+    let ran = undisturbed(|| checks_while_writing(wait)).await;
     assert_eq!(ran, 0, "no full check under a second");
 }
 
@@ -261,7 +268,10 @@ async fn a_second_old_check_is_stale() {
     let (fresh, stale) = undisturbed(|| async {
         let f = fixture();
         let seen = Seen::now(&f.hub, NAME);
-        tokio::time::advance(AGE - Duration::from_nanos(1)).await;
+        let under = AGE
+            .checked_sub(Duration::from_nanos(1))
+            .expect("the age is over 1 ns");
+        tokio::time::advance(under).await;
         let fresh = !seen.moved(&f.hub, NAME);
         tokio::time::advance(Duration::from_nanos(1)).await;
         (fresh, seen.moved(&f.hub, NAME))
