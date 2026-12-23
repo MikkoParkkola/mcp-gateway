@@ -383,7 +383,8 @@ pub struct AuthenticatedClient {
     pub admin: bool,
     /// Stable identifier for the principal behind this identity.
     ///
-    /// A digest of the validated secret, not the display name: `name` is
+    /// A digest of the validated secret, or of the verified issuer and subject
+    /// for a key-server caller, not the display name: `name` is
     /// operator-chosen and two API keys may share one, which would let them
     /// attach to each other's sessions. Empty for an identity that presented
     /// no credential.

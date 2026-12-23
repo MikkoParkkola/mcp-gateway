@@ -103,9 +103,11 @@ impl KeyServer {
 
         let client = AuthenticatedClient {
             name: oidc_client_identity_key(&temp.identity),
-            // A temporary token identifies one principal; its own key is the
-            // stable identifier.
-            principal: crate::gateway::auth::principal_of(&temp.token),
+            // The verified issuer and subject, as for a delegated bearer below:
+            // a person's next exchange must not bring a fresh quota or breaker.
+            principal: crate::gateway::auth::principal_of(&oidc_client_identity_key(
+                &temp.identity,
+            )),
             rate_limit: temp.scopes.rate_limit,
             backends: temp.scopes.backends.clone(),
             allowed_tools: if temp.scopes.tools.is_empty() {
