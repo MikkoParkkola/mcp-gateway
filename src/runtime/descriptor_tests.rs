@@ -38,7 +38,7 @@ fn descriptor_all_fields_present() {
             },
         ],
         attestation: None,
-        hebb_bridge: None,
+        memory_bridge: None,
         checkpoint_policy: None,
         substrate_override: None,
     };
@@ -122,7 +122,7 @@ fn descriptor_carries_memory_bridge_config() {
         name: "mem-bridged".into(),
         image: "img".into(),
         resources: ResourceSpec::default(),
-        hebb_bridge: Some(MemoryBridgeConfig {
+        memory_bridge: Some(MemoryBridgeConfig {
             endpoint: "http://memory:8080".into(),
             namespace: "sandbox-ns".into(),
             max_entries: 5000,
@@ -130,7 +130,7 @@ fn descriptor_carries_memory_bridge_config() {
         ..Default::default()
     };
 
-    let h = d.hebb_bridge.as_ref().unwrap();
+    let h = d.memory_bridge.as_ref().unwrap();
     assert_eq!(h.endpoint, "http://memory:8080");
     assert_eq!(h.namespace, "sandbox-ns");
     assert_eq!(h.max_entries, 5000);
@@ -371,7 +371,7 @@ fn descriptor_json_round_trip() {
             signer: "ci@symphony.dev".into(),
             rekor_url: None,
         }),
-        hebb_bridge: Some(MemoryBridgeConfig {
+        memory_bridge: Some(MemoryBridgeConfig {
             endpoint: "http://memory:8080".into(),
             namespace: "rt-ns".into(),
             max_entries: 10_000,
@@ -402,7 +402,7 @@ fn descriptor_defaults_on_minimal_json() {
     assert!(d.env.is_empty());
     assert!(d.mounts.is_empty());
     assert!(d.attestation.is_none());
-    assert!(d.hebb_bridge.is_none());
+    assert!(d.memory_bridge.is_none());
     assert!(d.checkpoint_policy.is_none());
     assert!(d.substrate_override.is_none());
 }

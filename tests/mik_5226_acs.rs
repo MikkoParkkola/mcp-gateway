@@ -53,17 +53,17 @@ fn minimal_descriptor() -> SandboxDescriptor {
         env: HashMap::new(),
         mounts: Vec::new(),
         attestation: None,
-        hebb_bridge: None,
+        memory_bridge: None,
         checkpoint_policy: None,
         substrate_override: None,
     }
 }
 
-// ── AC.1: MIK-NEW.RUNTIME-D.1 symphony+ Sandbox descriptor schema ────────
+// ── AC.1: MIK-NEW.RUNTIME-D.1 Sandbox descriptor schema ─────────────────
 
-/// MIK-NEW.RUNTIME-D.1 symphony+ Sandbox descriptor schema published: name, image, resources, capabilities, network_egress, env, mounts (read-only + writable overlay)
+/// MIK-NEW.RUNTIME-D.1 Sandbox descriptor schema published: name, image, resources, capabilities, network_egress, env, mounts (read-only + writable overlay)
 #[test]
-fn ac_1_mik_new_runtime_d_1_symphony_sandbox_descriptor() {
+fn ac_1_mik_new_runtime_d_1_sandbox_descriptor() {
     let d = SandboxDescriptor {
         name: "agent-sandbox-01".into(),
         image: "ghcr.io/symphony/agent-runtime:v2".into(),
@@ -93,7 +93,7 @@ fn ac_1_mik_new_runtime_d_1_symphony_sandbox_descriptor() {
             },
         ],
         attestation: None,
-        hebb_bridge: None,
+        memory_bridge: None,
         checkpoint_policy: None,
         substrate_override: None,
     };
@@ -148,7 +148,7 @@ fn ac_2_mik_new_runtime_d_2_compiler_descriptor_gviso() {
             target: "/data".into(),
         }],
         attestation: None,
-        hebb_bridge: None,
+        memory_bridge: None,
         checkpoint_policy: None,
         substrate_override: None,
     };
@@ -252,7 +252,7 @@ fn ac_3_mik_new_runtime_d_3_test_matrix_same_10_task_ag() {
                 signer: format!("task-{i}@symphony.dev"),
                 rekor_url: None,
             }),
-            hebb_bridge: Some(MemoryBridgeConfig {
+            memory_bridge: Some(MemoryBridgeConfig {
                 endpoint: "http://memory:8080".into(),
                 namespace: format!("task-{i}-mem"),
                 max_entries: 10_000,
@@ -285,9 +285,9 @@ fn ac_3_mik_new_runtime_d_3_test_matrix_same_10_task_ag() {
 
         // Memory bridge: identical config flows through
         assert_eq!(
-            apple.hebb_bridge.as_ref().unwrap().namespace,
+            apple.memory_bridge.as_ref().unwrap().namespace,
             format!("task-{i}-mem"),
-            "task {i}: hebb namespace mismatch"
+            "task {i}: memory namespace mismatch"
         );
 
         // Audit trail: checkpoint policy flows through
@@ -543,7 +543,7 @@ fn ac_7_b1_ident_descriptor_carries_attestation_require() {
 #[test]
 fn ac_8_b2_mem_descriptor_carries_memory_bridge_config_s() {
     let d = SandboxDescriptor {
-        hebb_bridge: Some(MemoryBridgeConfig {
+        memory_bridge: Some(MemoryBridgeConfig {
             endpoint: "https://memory.symphony.dev/api".into(),
             namespace: "sandbox-memory-ns".into(),
             max_entries: 20_000,
@@ -552,7 +552,7 @@ fn ac_8_b2_mem_descriptor_carries_memory_bridge_config_s() {
     };
 
     // Descriptor carries memory-bridge config (B2-MEM)
-    let hb = d.hebb_bridge.as_ref().unwrap();
+    let hb = d.memory_bridge.as_ref().unwrap();
     assert_eq!(hb.endpoint, "https://memory.symphony.dev/api");
     assert_eq!(hb.namespace, "sandbox-memory-ns");
     assert_eq!(hb.max_entries, 20_000);
@@ -560,7 +560,7 @@ fn ac_8_b2_mem_descriptor_carries_memory_bridge_config_s() {
     // Substrate enforces: memory bridge flows through to compiled output
     let compiler = Compiler::new();
     let spec = compiler.compile_apple_vm(&d);
-    let compiled_hb = spec.hebb_bridge.as_ref().unwrap();
+    let compiled_hb = spec.memory_bridge.as_ref().unwrap();
     assert_eq!(compiled_hb.endpoint, "https://memory.symphony.dev/api");
     assert_eq!(compiled_hb.namespace, "sandbox-memory-ns");
     assert_eq!(compiled_hb.max_entries, 20_000);
@@ -568,7 +568,7 @@ fn ac_8_b2_mem_descriptor_carries_memory_bridge_config_s() {
     // Without a memory bridge, compiled output has None
     let no_hb = minimal_descriptor();
     let spec_no_hb = compiler.compile_apple_vm(&no_hb);
-    assert!(spec_no_hb.hebb_bridge.is_none());
+    assert!(spec_no_hb.memory_bridge.is_none());
 }
 
 // ── AC.9: B3-DURABLE Checkpoint Policy ───────────────────────────────────

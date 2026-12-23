@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! symphony+ Sandbox descriptor schema.
+//! Sandbox descriptor schema.
 //!
 //! **AC.1 (MIK-NEW.RUNTIME-D.1)**: schema published with fields:
 //! `name`, `image`, `resources`, `capabilities`, `network_egress`, `env`,
@@ -39,7 +39,13 @@ use super::substrate::Substrate;
 /// * `network_egress` — egress policy for the sandbox.
 /// * `env` — environment variables injected into the sandbox.
 /// * `mounts` — filesystem mounts (read-only and writable overlay).
+///
+/// An unknown top-level key is refused, never dropped: serde's error names
+/// it and lists the valid keys, so a typo or a renamed key cannot silently
+/// lose a setting such as an attestation requirement. Nested blocks still
+/// ignore unknown keys.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
 pub struct SandboxDescriptor {
     /// Human-readable sandbox instance name.
     pub name: String,
@@ -47,7 +53,7 @@ pub struct SandboxDescriptor {
     /// OCI image reference.
     ///
     /// Examples: `"docker.io/library/ubuntu:22.04"`,
-    /// `"ghcr.io/symphony/agent-runtime:v2"`.
+    /// `"ghcr.io/example/agent-runtime:v2"`.
     pub image: String,
 
     /// CPU, memory, and disk resource limits.
@@ -88,7 +94,7 @@ pub struct SandboxDescriptor {
     /// When `Some`, the substrate MUST wire the sandbox into the
     /// memory bridge so agent session memory is persisted and retrievable.
     #[serde(default)]
-    pub hebb_bridge: Option<MemoryBridgeConfig>,
+    pub memory_bridge: Option<MemoryBridgeConfig>,
 
     /// Checkpoint policy (B3-DURABLE).
     ///
@@ -229,11 +235,11 @@ pub struct MemoryBridgeConfig {
     pub namespace: String,
 
     /// Maximum memory entries to retain.
-    #[serde(default = "default_hebb_max_entries")]
+    #[serde(default = "default_memory_max_entries")]
     pub max_entries: usize,
 }
 
-fn default_hebb_max_entries() -> usize {
+fn default_memory_max_entries() -> usize {
     10_000
 }
 

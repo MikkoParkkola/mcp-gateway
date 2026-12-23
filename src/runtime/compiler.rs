@@ -260,7 +260,7 @@ pub struct AppleVmSpec {
 
     /// Memory bridge config (from descriptor).
     #[serde(default)]
-    pub hebb_bridge: Option<super::descriptor::MemoryBridgeConfig>,
+    pub memory_bridge: Option<super::descriptor::MemoryBridgeConfig>,
 
     /// Checkpoint policy (from descriptor).
     #[serde(default)]
@@ -577,7 +577,7 @@ impl Compiler {
             egress,
             entitlements: descriptor.capabilities.clone(),
             attestation: descriptor.attestation.clone(),
-            hebb_bridge: descriptor.hebb_bridge.clone(),
+            memory_bridge: descriptor.memory_bridge.clone(),
             checkpoint_policy: descriptor.checkpoint_policy.clone(),
         }
     }

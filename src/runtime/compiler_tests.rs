@@ -46,7 +46,7 @@ fn make_descriptor() -> SandboxDescriptor {
             },
         ],
         attestation: None,
-        hebb_bridge: None,
+        memory_bridge: None,
         checkpoint_policy: None,
         substrate_override: None,
     }
@@ -307,14 +307,14 @@ fn attestation_flows_through_to_apple_vm_spec() {
 fn memory_bridge_flows_through_to_apple_vm_spec() {
     let compiler = Compiler::new();
     let mut descriptor = make_descriptor();
-    descriptor.hebb_bridge = Some(super::super::descriptor::MemoryBridgeConfig {
+    descriptor.memory_bridge = Some(super::super::descriptor::MemoryBridgeConfig {
         endpoint: "http://memory:8080".into(),
         namespace: "test-ns".into(),
         max_entries: 5000,
     });
 
     let spec = compiler.compile_apple_vm(&descriptor);
-    let hb = spec.hebb_bridge.as_ref().unwrap();
+    let hb = spec.memory_bridge.as_ref().unwrap();
     assert_eq!(hb.endpoint, "http://memory:8080");
     assert_eq!(hb.namespace, "test-ns");
     assert_eq!(hb.max_entries, 5000);
