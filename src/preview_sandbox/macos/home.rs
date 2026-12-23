@@ -385,6 +385,10 @@ pub(crate) enum Mount {
     /// Nothing: the mount point is missing or on its parent's device.
     None,
     /// A volume, by the device it is mounted from.
+    #[cfg_attr(
+        all(test, not(target_os = "macos")),
+        expect(dead_code, reason = "only macOS mounts a volume")
+    )]
     Volume {
         /// The whole disk the volume belongs to (`/dev/diskN`), what a
         /// detach names.
@@ -522,6 +526,10 @@ fn gone_or(removed: rustix::io::Result<()>, left: Left) -> Result<(), Left> {
 /// from a [`PreviewDir`].
 #[derive(Debug)]
 pub(crate) struct PreviewHome {
+    #[cfg_attr(
+        all(test, not(target_os = "macos")),
+        expect(dead_code, reason = "a home is only ever mounted on macOS")
+    )]
     path: PathBuf,
 }
 
@@ -543,6 +551,10 @@ impl PreviewHome {
     }
 
     /// The home's canonical path.
+    #[cfg_attr(
+        all(test, not(target_os = "macos")),
+        expect(dead_code, reason = "a home is only ever mounted on macOS")
+    )]
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
