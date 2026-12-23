@@ -27,9 +27,8 @@ the operator writes one spec.
 | `checkpoint_policy` | [`CheckpointPolicy?`](#checkpointpolicy) | No | Snapshot/persistence policy (B3-DURABLE) |
 | `substrate_override` | [`Substrate?`](#substrate) | No | Pin to specific substrate (AC.5) |
 
-Any other top-level key is an error that names the key and lists the valid
-ones, so a misspelt key (`attestaton:`) cannot silently drop a setting.
-Keys inside the nested blocks below are not checked this way.
+An unknown key, at the top or inside a block, is an error that names the key
+and lists the valid ones, so a misspelt key cannot silently drop a setting.
 
 ### ResourceSpec
 

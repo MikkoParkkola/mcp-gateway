@@ -522,6 +522,21 @@ fn yaml_unknown_top_level_key_is_refused_with_the_valid_keys() {
     );
 }
 
+// Mutant: drop `deny_unknown_fields` from `AttestationConfig` (the misspelt
+// optional key is then ignored and the transparency log is never set).
+#[test]
+fn yaml_misspelt_optional_nested_key_is_refused() {
+    let yaml = "name: typo\nimage: img\nresources: {}\nattestation:\n  method: cosign\n  signer: ci@example.com\n  rekor_ur: https://rekor.sigstore.dev\n";
+    let parsed: Result<SandboxDescriptor, _> = crate::yaml::from_str(yaml);
+    assert!(
+        matches!(&parsed, Err(e) if {
+            let msg = e.to_string();
+            msg.contains("unknown field `rekor_ur`") && msg.contains("`rekor_url`")
+        }),
+        "a misspelt nested key must be refused: {parsed:?}"
+    );
+}
+
 // Mutant: an example in docs/runtime/descriptor_spec.md carries a key that is
 // no field (the old memory key, a typo): it no longer parses.
 #[test]

@@ -40,10 +40,9 @@ use super::substrate::Substrate;
 /// * `env` — environment variables injected into the sandbox.
 /// * `mounts` — filesystem mounts (read-only and writable overlay).
 ///
-/// An unknown top-level key is refused, never dropped: serde's error names
-/// it and lists the valid keys, so a typo or a renamed key cannot silently
-/// lose a setting such as an attestation requirement. Nested blocks still
-/// ignore unknown keys.
+/// An unknown key, at the top or inside a block, is refused, never dropped:
+/// serde's error names it and lists the valid keys, so a typo or a renamed
+/// key cannot silently lose a setting such as an attestation requirement.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxDescriptor {
@@ -117,6 +116,7 @@ pub struct SandboxDescriptor {
 
 /// CPU, memory, and disk resource limits for a sandbox.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct ResourceSpec {
     /// CPU cores (can be fractional, e.g. `0.5` for half a core).
     #[serde(default = "default_cpu_cores")]
@@ -176,6 +176,7 @@ pub enum NetworkEgressPolicy {
 
 /// A filesystem mount specification.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct MountSpec {
     /// Mount type: read-only or writable overlay.
     #[serde(rename = "type")]
@@ -207,6 +208,7 @@ pub enum MountType {
 /// The substrate MUST verify the sandbox image against these rules before
 /// starting the sandbox.  If verification fails, the sandbox is refused.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct AttestationConfig {
     /// Required attestation method (e.g. `"cosign"`, `"notary"`).
     pub method: String,
@@ -227,6 +229,7 @@ pub struct AttestationConfig {
 /// bridge so agent session memory is persisted and retrievable across
 /// sandbox restarts.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct MemoryBridgeConfig {
     /// Memory database endpoint URL.
     pub endpoint: String,
@@ -250,6 +253,7 @@ fn default_memory_max_entries() -> usize {
 /// The substrate periodically snapshots the sandbox according to this
 /// policy and resumes from the latest snapshot on restart.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct CheckpointPolicy {
     /// Interval between snapshots, in seconds.
     #[serde(deserialize_with = "crate::duration_bound::secs")]
