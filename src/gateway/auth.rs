@@ -383,8 +383,8 @@ pub struct AuthenticatedClient {
     pub admin: bool,
     /// Stable identifier for the principal behind this identity.
     ///
-    /// A digest of the validated secret, or of the verified issuer and subject
-    /// for a key-server caller, not the display name: `name` is
+    /// A digest of the validated secret, or for a key-server caller the
+    /// `oidc:`-prefixed issuer-and-subject actor id, not the display name: `name` is
     /// operator-chosen and two API keys may share one, which would let them
     /// attach to each other's sessions. Empty for an identity that presented
     /// no credential.
@@ -402,9 +402,9 @@ pub struct AuthenticatedClient {
 impl AuthenticatedClient {
     /// Key for per-client rate-limit and circuit-breaker state.
     ///
-    /// The credential digest, so keys sharing (or lacking) a display name keep
-    /// separate buckets. An identity with no credential falls back to a
-    /// `label:`-prefixed name, which cannot equal a digest.
+    /// One per configured key (its secret's digest) or per verified person
+    /// (the `oidc:` actor id), never per display name. An identity with no
+    /// credential falls back to a `label:` name, which equals neither.
     fn state_key(&self) -> String {
         if self.principal.is_empty() {
             format!("label:{}", self.name)

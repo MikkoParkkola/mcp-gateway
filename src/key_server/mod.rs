@@ -105,9 +105,7 @@ impl KeyServer {
             name: oidc_client_identity_key(&temp.identity),
             // The verified issuer and subject, as for a delegated bearer below:
             // a person's next exchange must not bring a fresh quota or breaker.
-            principal: crate::gateway::auth::principal_of(&oidc_client_identity_key(
-                &temp.identity,
-            )),
+            principal: oidc_client_identity_key(&temp.identity),
             rate_limit: temp.scopes.rate_limit,
             backends: temp.scopes.backends.clone(),
             allowed_tools: if temp.scopes.tools.is_empty() {
@@ -160,8 +158,9 @@ impl KeyServer {
             .resolve_scopes(&identity, &RequestedScopes::default())?;
 
         let client = AuthenticatedClient {
-            // The verified subject identifies this principal.
-            principal: crate::gateway::auth::principal_of(&oidc_client_identity_key(&identity)),
+            // The verified issuer and subject identify this principal. The
+            // `oidc:` actor id itself, never a digest, so no key digest equals it.
+            principal: oidc_client_identity_key(&identity),
             name: oidc_client_identity_key(&identity),
             rate_limit: scopes.rate_limit,
             backends: scopes.backends.clone(),

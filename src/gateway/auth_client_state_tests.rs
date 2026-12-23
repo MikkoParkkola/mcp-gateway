@@ -253,3 +253,21 @@ async fn one_subject_at_two_issuers_has_two_buckets() {
     assert!(!cfg.check_client_circuit_breaker(&at_a));
     assert!(cfg.check_client_circuit_breaker(&at_b));
 }
+
+/// A configured key never shares a person's bucket, even when its secret is
+/// that person's actor id.
+#[tokio::test]
+async fn an_api_key_and_a_person_never_share_a_bucket() {
+    let actor = "oidc:16:https://idp.test:5:alice";
+    let cfg = resolved(vec![key(actor, "lookalike", 1)]);
+    let key_server = crate::key_server::KeyServer::new(crate::config::KeyServerConfig::default());
+    let person = exchanged_client(&key_server, "https://idp.test", "alice").await;
+    assert_eq!(person.name, actor, "the fixture names the actor id");
+    let api_key = client(&cfg, actor);
+
+    assert!(cfg.check_authenticated_client_rate_limit(&api_key));
+    assert!(cfg.check_authenticated_client_rate_limit(&person));
+    cfg.record_client_failure(&api_key);
+    assert!(!cfg.check_client_circuit_breaker(&api_key));
+    assert!(cfg.check_client_circuit_breaker(&person));
+}

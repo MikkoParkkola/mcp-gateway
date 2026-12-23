@@ -137,7 +137,8 @@ fn session_owner(client: Option<&AuthenticatedClient>) -> String {
         || "unauthenticated:anonymous".to_string(),
         |c| {
             if c.authenticated && !c.principal.is_empty() {
-                // A digest of the validated secret. Two API keys configured
+                // A digest of the validated secret, or a key-server caller's
+                // actor id. Two API keys configured
                 // with the same display name are different principals, and
                 // keying on the name would let either attach to the other's
                 // sessions.
