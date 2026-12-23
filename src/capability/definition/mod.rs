@@ -11,6 +11,7 @@ use crate::identity_grants::{CapabilityExposure, GrantSubject};
 use crate::protocol::ToolAnnotations;
 use crate::transform::TransformConfig;
 
+mod address_marker;
 mod caller_state;
 pub(crate) mod maps_rules;
 mod process;
@@ -556,7 +557,8 @@ impl CapabilityDefinition {
     }
 
     /// Build the MCP tool description, appending keyword tags and schema field
-    /// names when present.
+    /// names when present. A property the request has an outside service fetch
+    /// gets a sentence after the first sentence (`address_marker`).
     ///
     /// The suffixes have the forms:
     /// - `[keywords: tag1, tag2, ...]`
@@ -579,7 +581,10 @@ impl CapabilityDefinition {
             format!(" [schema: {}]", schema_fields.join(", "))
         };
 
-        format!("{}{keyword_suffix}{schema_suffix}", self.description)
+        format!(
+            "{}{keyword_suffix}{schema_suffix}",
+            address_marker::described(self)
+        )
     }
 
     /// Collect all schema field tokens from input and output schemas combined,
@@ -660,6 +665,10 @@ mod cwe532_debug_redaction;
 #[cfg(tp2)]
 #[cfg(test)]
 mod caller_addressed_state_tests;
+
+#[cfg(tp2)]
+#[cfg(test)]
+mod service_loads_address_tests;
 
 /// `value` with every object's keys in sorted order, whatever map type
 /// `serde_json` was built with.

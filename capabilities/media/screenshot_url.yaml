@@ -1,4 +1,4 @@
-sha256: a9c935f326f5b9541183e1d5c129ec002b4bf2b2f1d0ff55c12158df8f8ade3f
+sha256: c518134b3ef4ba17b583c4770248e4ade419f9f2724d088d3767a98088acb40f
 fulcrum: "1.0"
 name: screenshot_url
 description: >
@@ -14,6 +14,8 @@ schema:
         description: Full URL to screenshot (must include https://)
         examples:
           - "https://example.com"
+        # A screenshot renders the page in the service's browser.
+        service_loads_address: load_and_run
       width:
         type: integer
         description: Viewport width in pixels

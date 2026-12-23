@@ -1,12 +1,13 @@
-sha256: 0076ba8814e01fc4a8d1926d56828208642840e62aad4cb9d81dfbd466cec3bc
+sha256: 7b5454cac258bfa278b18ff0b91e855a4c9f085b71e98225510c9470d707c4c5
 fulcrum: "1.0"
 name: wayback_save
 description: |
   Capture a URL into the Internet Archive Wayback Machine via the authenticated
-  "Save Page Now" (SPN2) endpoint (POST https://web.archive.org/save/{url}).
-  Triggers a fresh archival crawl. Use at URL-triage time for link-rot
-  prophylaxis and to lock durable, timestamped evidence of a source before it
-  changes or disappears.
+  "Save Page Now" (SPN2) endpoint.
+  Triggers a fresh archival crawl, POST https://web.archive.org/save/{url}.
+  Use at URL-triage time, only for an address the operator supplied, for
+  link-rot prophylaxis and to lock durable, timestamped evidence of a source
+  before it changes or disappears.
 
   Requires an IA S3 credential (IA_S3_AUTH env var) — IA retired anonymous
   saving in 2024 (GET /save/<url> now 404s, unauthenticated POST returns 401).
@@ -22,6 +23,9 @@ schema:
         type: string
         description: The fully-qualified URL to capture (include the scheme)
         examples: ["https://arxiv.org/abs/2401.00001", "https://news.ycombinator.com/item?id=1"]
+        # The capture loads the page in the Archive's browser and runs its
+        # scripts there: https://cygient.com/research/ai-agents-attacking-through-web-archive
+        service_loads_address: load_and_run
     required:
       - url
   output:
