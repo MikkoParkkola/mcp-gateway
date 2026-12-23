@@ -153,7 +153,13 @@ RUN echo "apt cache bust: ${APT_CACHE_BUST}" \
 # (the registry's `dist.integrity`, compared as written) and the program is put
 # where the wrapper looks first, so nothing is downloaded at first run.
 # The image scan cannot look inside the native program: whoever bumps the
-# version checks pnpm's own advisories (github.com/pnpm/pnpm/security) first.
+# version checks pnpm's own advisories (github.com/pnpm/pnpm/security) first,
+# and the tar code it vendors. At 12.30.1 that is tar-rs 0.4.46 (Cargo.toml
+# [patch.crates-io] -> vendor/tar, see vendor/tar/PNPM_PATCH.md), which reads
+# entries into the content-addressed store and never unpacks to archive paths.
+# No advisory affects 0.4.46: every one in rustsec.org/packages/tar.html and
+# github.com/advisories?query=ecosystem:rust+tar covers 0.4.45 or older
+# (checked 2026-12-23). node-tar's advisories are another library's.
 ARG TARGETARCH
 RUN case "${TARGETARCH}" in amd64) exe=x64 ;; arm64) exe=arm64 ;; \
       *) echo "no pinned pnpm for TARGETARCH '${TARGETARCH}'" >&2; exit 1 ;; esac \
