@@ -146,7 +146,8 @@ RUN echo "apt cache bust: ${APT_CACHE_BUST}" \
     && ! command -v npm && ! command -v corepack
 
 # No npm here: it bundles a node-tar with HIGH advisories that only tar 8 fixes,
-# and npm cannot run tar 8. `npx` is docker/npx-shim.sh over `pnpm dlx`.
+# and npm cannot run tar 8. `npx` is docker/npx.js, which installs into a
+# throwaway pnpm project per start so dependency install scripts run as under npx.
 # pnpm 12 is a native program; the `pnpm` wrapper package carries its dist/
 # (node-gyp and a tar 8 it builds addons with), and @pnpm/exe.linux-<arch>
 # carries the program. Both tarballs are checked against the sha512 pinned here
@@ -186,7 +187,12 @@ exe.linux-arm64:sha512-3SiAKy6D4+Fs7jy3xNIdL1bt1Ag9DD8K5FGBhEV5ouMZXJ8XBcBEdqZrd
     && cd / && rm -rf /tmp/pnpm-dl \
     && test "$(pnpm --version)" = "${v}"
 
-COPY --chmod=0755 docker/npx-shim.sh /usr/local/bin/npx
+COPY --chmod=0755 docker/npx.js /usr/local/bin/npx
+
+# The shim replaces itself with the program through process.execve (Node 22.15+,
+# still marked experimental), which keeps the backend's pid. A Node without it
+# fails the build, not a backend.
+RUN node -e 'process.exit(typeof process.execve === "function" ? 0 : 1)'
 
 # Proof that pnpm runs with no network: the native program is already in place.
 RUN --network=none test "$(HOME=/tmp/offline pnpm --version)" = 12.30.1 && rm -rf /tmp/offline
