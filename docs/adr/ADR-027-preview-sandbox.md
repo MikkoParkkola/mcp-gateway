@@ -80,13 +80,15 @@ Every phase, on every OS, also gets:
   process that leaves the group is not counted, and the refused `RLIMIT_AS` is recorded, not a refusal of the
   preview (ADR-030's amendment adds the one call that reads the footprint). `RLIMIT_NPROC` counts the uid host-wide, which is a known limit: a pids cgroup would
   be exact but needs privileges the gateway does not have. On macOS every limit's hard value equals its soft
-  one, and `RLIMIT_CPU` is the preview's time limit plus a margin: the only bound left if the gateway crashes
-  mid-preview, since no gateway process stays to enforce the 30 s or the 4 GiB. Measured on macOS 27.2: past
-  the CPU limit the kernel sends `SIGXCPU`, which ends a process that keeps that signal's default action, and
-  it sends no `SIGKILL` at the hard limit (a spinner ignoring `SIGXCPU` ran 48 s past a 2 s hard limit). So
-  after a gateway crash, a program that deliberately ignores `SIGXCPU`, or sleeps, keeps running under the run
-  profile, without network and without the protected files, until logout or until someone ends it; the next
-  gateway start does not promise to find it. Do not "fix" this with a larger hard limit: it changes nothing.
+  one. If the gateway crashes mid-preview, the per-process limits stay with every process of the preview
+  (`RLIMIT_CPU`, the preview's time limit plus a margin; `RLIMIT_FSIZE`; `RLIMIT_NOFILE`; `RLIMIT_NPROC`), and
+  the preview-wide ones end with the gateway (the 30 s wall clock and the 4 GiB total, both kept by the
+  gateway). Measured on macOS 27.2: past the CPU limit the kernel sends `SIGXCPU`, which ends a process that
+  keeps that signal's default action, and it sends no `SIGKILL` at the hard limit (a spinner ignoring `SIGXCPU`
+  ran 48 s past a 2 s hard limit). So after a gateway crash, a program that deliberately ignores `SIGXCPU`, or
+  sleeps, keeps running under the run profile, without network and without the protected files, until someone
+  ends it; no later gateway start promises to find it, and a logout ends it only if macOS ends that user's
+  processes. Do not "fix" this with a larger hard limit: it changes nothing.
 - **Its own environment**: the launcher builds it; it never calls the stdio path's
   `configure_child_environment` or `assigned_package_cache_dir`, which set the real `HOME` and a persistent
   per-backend cache.
