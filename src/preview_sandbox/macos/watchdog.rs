@@ -57,9 +57,20 @@ pub(crate) trait Group: Send {
     /// The group id still names the process the group was started with (its
     /// leader's pid was not reused).
     fn same_leader(&mut self) -> bool;
-    /// Kill every process in the group; whether that took: the signal was
-    /// delivered, or no live member was left to receive it.
-    fn kill(&mut self) -> bool;
+    /// Kill every process in the group, and say how that went.
+    fn kill(&mut self) -> Kill;
+}
+
+/// What one kill of the group did.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Kill {
+    /// The signal was delivered; the group is not yet seen empty.
+    Signalled,
+    /// The signal was refused, and a listing that worked showed no live
+    /// member: the group is empty.
+    SeenEmpty,
+    /// The kill did not take.
+    NotTaken,
 }
 
 /// The right to reap the preview's group leader is its child handle, the one
@@ -298,12 +309,19 @@ fn watch(
                 let _ = outcome.set(why);
             }
         }
-        if decided.is_some() && group.kill() {
-            // A delivered signal is not yet an empty group: the watchdog
-            // stays, killing again each pass, until a listing that works
-            // shows no live member. A failed listing confirms nothing.
-            if group.members().is_some_and(|left| left.is_empty()) {
-                return Killing::Emptied;
+        if decided.is_some() {
+            match group.kill() {
+                // The kill's own listing already showed the group empty.
+                Kill::SeenEmpty => return Killing::Emptied,
+                // A delivered signal is not yet an empty group: the watchdog
+                // stays, killing again each pass, until a listing that works
+                // shows no live member. A failed listing confirms nothing.
+                Kill::Signalled => {
+                    if group.members().is_some_and(|left| left.is_empty()) {
+                        return Killing::Emptied;
+                    }
+                }
+                Kill::NotTaken => {}
             }
         }
         next = (next + every).max(Instant::now());
@@ -396,18 +414,22 @@ impl Group for ProcessGroup {
         crate::transport::leader_start(self.pgid).is_none_or(|start| start == self.leader_start)
     }
 
-    /// Took when the signal was delivered, or when nothing live is left:
-    /// macOS answers a group of zombies with EPERM, so that answer is
-    /// checked against the listing rather than believed.
-    fn kill(&mut self) -> bool {
+    /// Signalled when the signal was delivered (or the group is gone); seen
+    /// empty when it was refused but nothing live is left: macOS answers a
+    /// group of zombies with EPERM, so that answer is checked against the
+    /// listing rather than believed.
+    fn kill(&mut self) -> Kill {
         use rustix::io::Errno;
         use rustix::process::{Pid, Signal, kill_process_group};
         let Some(group) = i32::try_from(self.pgid).ok().and_then(Pid::from_raw) else {
-            return false;
+            return Kill::NotTaken;
         };
         match kill_process_group(group, Signal::KILL) {
-            Ok(()) | Err(Errno::SRCH) => true,
-            Err(_) => crate::transport::group_members(self.pgid).is_some_and(|m| m.is_empty()),
+            Ok(()) | Err(Errno::SRCH) => Kill::Signalled,
+            Err(_) if crate::transport::group_members(self.pgid).is_some_and(|m| m.is_empty()) => {
+                Kill::SeenEmpty
+            }
+            Err(_) => Kill::NotTaken,
         }
     }
 }
