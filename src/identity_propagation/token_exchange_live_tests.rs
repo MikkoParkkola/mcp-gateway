@@ -382,3 +382,49 @@ async fn exchange_and_delegated_bearer_judge_email_rules_alike() {
     );
     assert_eq!(granted_on_both_routes(&untrusted).await, (None, None));
 }
+
+// One person's exchanged token and their delegated bearer are one identity,
+// so they draw on one quota.
+#[tokio::test]
+async fn an_exchanged_token_and_a_delegated_bearer_share_one_quota() {
+    let mut policy = allow_all_policy();
+    policy.scopes.rate_limit = 1;
+    let key = Arc::new(GatewayKeyPair::generate().expect("keygen"));
+    let live = LiveServer::start(&key, vec![policy]).await;
+    let alice = identity("alice@corp.example");
+
+    let strategy =
+        TokenExchangeStrategy::with_http_client(Arc::clone(&key), 300, reqwest::Client::new());
+    let cred = strategy
+        .propagate(&alice, &backend(&live.token_exchange_endpoint()))
+        .await
+        .expect("the exchange succeeds");
+    let header = cred.headers.iter().find(|(k, _)| k == "Authorization");
+    let bearer = header
+        .and_then(|(_, v)| v.strip_prefix("Bearer "))
+        .expect("bearer");
+    let (exchanged, _) = live
+        .key_server
+        .validate_token(bearer)
+        .await
+        .expect("the minted token validates");
+
+    let (assertion, _) = super::SignedAssertionStrategy::new(Arc::clone(&key), 300)
+        .mint(&alice, "https://mail.internal")
+        .expect("mint");
+    let (delegated, _) = live
+        .key_server
+        .verify_bearer_identity(&assertion)
+        .await
+        .expect("the assertion verifies");
+    live.kill();
+
+    let auth = crate::gateway::auth::ResolvedAuthConfig::from_config(
+        &crate::config::AuthConfig::default(),
+    );
+    assert!(auth.check_authenticated_client_rate_limit(&exchanged));
+    assert!(
+        !auth.check_authenticated_client_rate_limit(&delegated),
+        "the bearer drew on a quota of its own"
+    );
+}
