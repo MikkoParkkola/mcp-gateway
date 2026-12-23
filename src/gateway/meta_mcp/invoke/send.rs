@@ -84,7 +84,8 @@ pub(super) struct Dispatched<'a> {
     pub(super) prompt_cache_key: Option<String>,
     #[cfg(feature = "cost-governance")]
     pub(super) cost_warnings: Vec<String>,
-    pub(super) _wrote: Option<Option<crate::cache::WriteGuard<'a>>>,
+    /// Never read: held so the write guard drops when `deliver` ends.
+    pub(super) _wrote: Option<crate::cache::WriteGuard<'a>>,
 }
 
 /// What the relay check reads of `call`'s egress, the backend it was judged
@@ -308,8 +309,11 @@ impl MetaMcp {
             .map(|(effect, _)| effect);
         // Held across the dispatch and carried out in `Dispatched`: dropped
         // when the call ends, however it ends.
-        let wrote = crate::gateway::recent_writes::counts_as_write(effect)
-            .then(|| self.sending_write(server));
+        let wrote = if crate::gateway::recent_writes::counts_as_write(effect) {
+            self.sending_write(server)
+        } else {
+            None
+        };
         let lent = caller_credential.lent();
         // Boxed: the dispatch future is the largest thing this frame ever
         // holds, and inlining it puts `invoke_tool_traced` over

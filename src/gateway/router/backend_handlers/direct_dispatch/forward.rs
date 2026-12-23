@@ -72,8 +72,11 @@ pub(super) async fn forward_sanitized(
     direct_idempotency::mark(admitted.lease.as_ref());
     // Held across the dispatch: the meta cache's reads of this backend are
     // stranded when the call ends, however it ends.
-    let _wrote = is_recent_write(scope, envelope, propagation, admitted.call.tool)
-        .then(|| state.meta_mcp.sending_write(admitted.call.server));
+    let _wrote = if is_recent_write(scope, envelope, propagation, admitted.call.tool) {
+        state.meta_mcp.sending_write(admitted.call.server)
+    } else {
+        None
+    };
     let cancel_on = admitted.cancel_on.take();
     let forward = Box::pin(dispatch_armed(
         admitted.idem_reservation.as_mut(),
@@ -199,8 +202,11 @@ pub(super) async fn forward_plain(
     direct_idempotency::seams::before_mark().await;
     direct_idempotency::mark(admitted.lease.as_ref());
     // Held across the dispatch, as in the sanitized arm.
-    let _wrote = is_recent_write(scope, envelope, propagation, admitted.call.tool)
-        .then(|| state.meta_mcp.sending_write(admitted.call.server));
+    let _wrote = if is_recent_write(scope, envelope, propagation, admitted.call.tool) {
+        state.meta_mcp.sending_write(admitted.call.server)
+    } else {
+        None
+    };
     let cancel_on = admitted.cancel_on.take();
     let forward = Box::pin(dispatch_armed(
         admitted.idem_reservation.as_mut(),
