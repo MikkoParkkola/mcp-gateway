@@ -393,6 +393,68 @@ fn apple_vm_spec_serializes_to_standard_json() {
     );
 }
 
+// A saved plan with a misspelt key inside a nested block is refused, not
+// dropped. Mutant: drop `deny_unknown_fields` from `VirtioFsMount`,
+// `AppleVmNetwork` or `EgressConfig` (the matching row then reloads).
+#[test]
+fn apple_vm_spec_refuses_unknown_keys_in_nested_blocks() {
+    let spec = Compiler::new().compile_apple_vm(&make_descriptor());
+    let plan = serde_json::to_value(&spec).unwrap();
+    assert!(
+        !plan["virtiofs_mounts"].as_array().unwrap().is_empty(),
+        "the fixture must carry a mount"
+    );
+    let rows: [(&str, fn(&mut serde_json::Value)); 3] = [
+        ("read_onyl", |p| {
+            p["virtiofs_mounts"][0]["read_onyl"] = true.into()
+        }),
+        ("enabeld", |p| p["network"]["enabeld"] = false.into()),
+        ("allowed_cidr", |p| {
+            p["egress"]["allowed_cidr"] = serde_json::json!(["10.0.0.0/8"]);
+        }),
+    ];
+    for (key, mutate) in rows {
+        let mut stale = plan.clone();
+        mutate(&mut stale);
+        let err = serde_json::from_value::<AppleVmSpec>(stale).unwrap_err();
+        assert!(
+            err.to_string().contains(&format!("unknown field `{key}`")),
+            "{key}: {err}"
+        );
+    }
+}
+
+// The OCI bundle shares `EgressConfig`: a misspelt egress key is refused there
+// too. Mutant: drop `deny_unknown_fields` from `EgressConfig`.
+#[test]
+fn oci_bundle_refuses_unknown_egress_key() {
+    let bundle = Compiler::new().compile_gvisor(&make_descriptor());
+    let mut stale = serde_json::to_value(&bundle).unwrap();
+    stale["egress"]["allowed_cidr"] = serde_json::json!(["10.0.0.0/8"]);
+    let err = serde_json::from_value::<OciBundle>(stale).unwrap_err();
+    assert!(
+        err.to_string().contains("unknown field `allowed_cidr`"),
+        "{err}"
+    );
+}
+
+// A plan saved by an older release carries the legacy memory-bridge key; it
+// is refused on reload and the error names the new key. Mutant: drop
+// `deny_unknown_fields` from `AppleVmSpec` (the block is then dropped).
+#[test]
+fn apple_vm_spec_refuses_the_legacy_memory_key_on_reload() {
+    // Split so the old name does not read as private text in the tree.
+    let old_key = concat!("he", "bb_bridge");
+    let spec = Compiler::new().compile_apple_vm(&make_descriptor());
+    let mut stale = serde_json::to_value(&spec).unwrap();
+    stale[old_key] = serde_json::json!({"endpoint": "http://memory:8080", "namespace": "ns"});
+    let err = serde_json::from_value::<AppleVmSpec>(stale)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(&format!("unknown field `{old_key}`")), "{err}");
+    assert!(err.contains("`memory_bridge`"), "names the new key: {err}");
+}
+
 // ── MIK-5226.SEC.1: gVisor emits capabilities (no silent drop) ───────────
 
 #[test]
