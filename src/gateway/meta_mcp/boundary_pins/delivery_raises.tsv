@@ -79,6 +79,7 @@ src/gateway/meta_mcp/response_security/error_answers.rs	error_response_preservin
 src/gateway/meta_mcp/search.rs	list_tools_single_server	refused	2
 src/gateway/meta_mcp/search/chain_exec.rs	resume_fingerprint	withheld	2
 src/gateway/meta_mcp/signing.rs	finalize_gateway_invoke_response	via note	1
+src/gateway/meta_mcp/support.rs	augment_with_cache_marker	via note_written	1
 src/gateway/meta_mcp/support.rs	augment_with_predictions	via insert_noted	1
 src/gateway/meta_mcp/support.rs	augment_with_provenance	via note_written	1
 src/gateway/meta_mcp/support.rs	augment_with_trace	via note_written	1
