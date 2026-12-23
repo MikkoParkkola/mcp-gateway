@@ -1232,9 +1232,9 @@ if table.get("tamper") and key.startswith("base "):
     with open(sys.argv[0], "a") as f:
         f.write("\n# changed after its copy\n")
 if row["status"] == "hang":
-    child = subprocess.Popen(["sleep", "60"])
+    child = subprocess.Popen(["sleep", "600"])
     open(os.environ["FAKE_CHILD"], "w").write(str(child.pid))
-    time.sleep(60)
+    time.sleep(600)
 print("running 1 test")
 print(f"test {test} ... {row['status']}")
 if row["status"] == "FAILED":
@@ -1354,8 +1354,13 @@ def schemata_driver_self_test() -> tuple[int, list[str]]:
             expect("R9 an executable the build did not produce is refused", rc, "aborted")
             rc, _ = run({**killed, "sites": ["B src/x.rs:3"]})
             expect("D6 a spec that does not reconcile refuses before any row", rc, "aborted")
-            TEST_LIMIT = 2
-            rc, _ = run({**killed, "rows": {"A m::t1": {"status": "hang"}}})
+            # D9's limit is 30 s, far under the fake's 600 s hang and far over a loaded host's Python start, and it
+            # bounds this one case: a 2 s limit kept for the cases below once aborted R-KEY at a part's --list.
+            TEST_LIMIT = 30
+            try:
+                rc, _ = run({**killed, "rows": {"A m::t1": {"status": "hang"}}})
+            finally:
+                TEST_LIMIT = saved_limit
             expect("D9 a hung row is ERROR and exits 1", rc, 1)
             pid_file = d / "child.pid"
             expect("D9 the hung row started its child", pid_file.is_file(), True)
