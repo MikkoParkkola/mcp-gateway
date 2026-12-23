@@ -194,10 +194,7 @@ fn int1_discovery_reads_only_the_private_home() {
     );
     command
         .env("MCP_GW_T1_A", a.path())
-        .env("MCP_GW_T1_B", b.path())
-        // Codex's own folder variable would move its file off the private home
-        // a runner exported it for; the row is about routing through the home.
-        .env_remove("CODEX_HOME");
+        .env("MCP_GW_T1_B", b.path());
     let _kept = private_home::run_row_child(
         command,
         &private_home::test_path(module_path!(), ME),

@@ -123,6 +123,38 @@ pub(crate) fn expand_or_cwd(path: &str) -> PathBuf {
     expand_or_cwd_with(path, home_dir())
 }
 
+/// The folder an environment variable such as `CODEX_HOME` names, when it is
+/// followed. Under a test home (the debug override, or any test build) only a
+/// folder inside that home is followed, so a variable a developer or a runner
+/// exported cannot lead a test to a real folder. Paths compare canonical, so
+/// a symlinked temp folder cannot fool the check.
+pub(crate) fn env_folder(var: &str) -> Option<PathBuf> {
+    let dir = std::path::absolute(std::env::var_os(var).filter(|v| !v.is_empty())?).ok()?;
+    let Some(home) = confining_home() else {
+        return Some(dir);
+    };
+    let inside = std::fs::canonicalize(&dir)
+        .ok()?
+        .starts_with(std::fs::canonicalize(home).ok()?);
+    inside.then_some(dir)
+}
+
+/// The home a followed folder must lie in: none in a release build.
+#[cfg(all(not(test), debug_assertions))]
+fn confining_home() -> Option<PathBuf> {
+    std::env::var_os("MCP_GATEWAY_TEST_HOME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+#[cfg(all(not(test), not(debug_assertions)))]
+fn confining_home() -> Option<PathBuf> {
+    None
+}
+#[cfg(test)]
+fn confining_home() -> Option<PathBuf> {
+    home_dir()
+}
+
 /// The OS config directory. Under the test override it follows
 /// `XDG_CONFIG_HOME` (which Windows `dirs` ignores), else `<home>/.config`.
 #[cfg(all(not(test), debug_assertions, not(target_os = "macos")))]

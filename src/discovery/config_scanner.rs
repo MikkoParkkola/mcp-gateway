@@ -568,8 +568,8 @@ impl ConfigScanner {
     /// Get `OpenAI` Codex CLI config path: `config.toml` in `$CODEX_HOME`,
     /// else in `~/.codex`, where Codex keeps its state.
     fn codex_config_path() -> Result<PathBuf> {
-        if let Some(dir) = env::var_os("CODEX_HOME").filter(|d| !d.is_empty()) {
-            return Ok(PathBuf::from(dir).join("config.toml"));
+        if let Some(dir) = crate::home_dir::env_folder("CODEX_HOME") {
+            return Ok(dir.join("config.toml"));
         }
         let home = home_dir()
             .ok_or_else(|| Error::Config("Could not determine home directory".to_string()))?;
