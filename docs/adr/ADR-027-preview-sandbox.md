@@ -297,7 +297,8 @@ in hand, passes the mode and flags denies, and a `chgrp` to another of the user'
 allowed prefix (for example by `MCP_GATEWAY_CONFIG_DIR` under `/usr/local/etc`) stays unreadable.
 
 The helper takes the profile's inputs (the home and the protected paths), never its text, and builds the
-profile with the same builder the report reads; it checks each path is its own canonical form first, since
+profile with the same builder the report reads; it checks each path is its own canonical form first, byte for
+byte (a doubled or trailing `/` or a `/./` is refused too), and builds from the canonical form, since
 Seatbelt matches the text. The target's environment is the plan's plus `MCP_PREVIEW_MARK`, nothing else.
 
 - Fetch profile: network outbound only to the proxy, written `(remote tcp "localhost:<proxy port>")` (Seatbelt host filters accept only

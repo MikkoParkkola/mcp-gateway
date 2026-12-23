@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The rows: descriptors (M1), canaries (M2), not found (M5), environment
-//! (M6), limits (M7); the keychain and the home lock are in `lock.rs`.
+//! (M6), limits (M7), unresolved paths (M8); the keychain and the home lock
+//! are in `lock.rs`, the network and signal reach in `reach.rs`.
 
 #[path = "lock.rs"]
 mod lock;
+#[path = "reach.rs"]
+mod reach;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -132,7 +135,10 @@ impl Drop for Spinner {
 
 fn spinner(cpu: u64) -> Spinner {
     let rig = rig();
-    let target = ["/usr/bin/perl", "-e", "1 while 1"];
+    // A shell loop, which keeps SIGXCPU's default action. (Perl cannot even
+    // start under the run profile: measured on macOS 27.2, it panics on a
+    // refused sysconf.)
+    let target = ["/bin/sh", "-c", "while :; do :; done"];
     let plan = plan(&rig, &target, &[], cpu);
     // The gateway's own isolated home: beside the preview home, in the
     // folder the spinner owns. The shell execs the helper, so the child's
@@ -197,4 +203,35 @@ fn m8_an_unresolved_profile_path_refuses_the_launch() {
     let said = err(&out);
     assert_eq!(out.status.code(), Some(97), "{said}");
     assert!(said.contains("checking the protected path"), "{said}");
+}
+
+/// M8b: Seatbelt compares text, and `Path` equality does not, so a doubled
+/// `/`, a trailing `/` and a `/./` in the home or a protected path are each
+/// refused: none of them is the canonical text byte for byte.
+#[test]
+fn m8b_a_path_spelled_with_extra_slashes_or_dots_refuses_the_launch() {
+    let rig = rig();
+    let spellings = |path: &std::path::Path| {
+        let (parent, name) = (path.parent().unwrap().display(), path.display());
+        let leaf = path.file_name().unwrap().to_str().unwrap().to_owned();
+        [
+            format!("{parent}//{leaf}"),
+            format!("{name}/"),
+            format!("{parent}/./{leaf}"),
+        ]
+    };
+    for spelled in spellings(&rig.home) {
+        let mut odd = plan(&rig, &["/usr/bin/true"], &[], 30);
+        odd["profile"]["home"] = spelled.clone().into();
+        let said = err(&helper(&odd, None));
+        let refused = said.contains("checking the home path (not canonical)");
+        assert!(refused, "home {spelled:?}: {said}");
+    }
+    for spelled in spellings(&rig.protected[0]) {
+        let mut odd = plan(&rig, &["/usr/bin/true"], &[], 30);
+        odd["profile"]["protected"][0] = spelled.clone().into();
+        let said = err(&helper(&odd, None));
+        let refused = said.contains("checking the protected path (not canonical)");
+        assert!(refused, "protected {spelled:?}: {said}");
+    }
 }

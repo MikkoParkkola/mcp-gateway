@@ -89,13 +89,15 @@ fn exec(plan: &Plan) -> Result<Infallible, String> {
     Err(format!("starting {SANDBOX_EXEC} ({error})"))
 }
 
-/// `path` as given, once the file system shows it is its own canonical form:
-/// Seatbelt matches the text, so a symlinked spelling would name a path the
-/// rule does not cover. `role` names it in the refusal, never its bytes.
+/// The canonical form of `path`, once the file system shows the given text
+/// is already exactly that, byte for byte: Seatbelt matches the text, so a
+/// symlinked spelling, a doubled or trailing `/` or a `/./` (which `Path`
+/// equality ignores) would name a path the rule does not cover. The profile
+/// is built from the returned canonical path, never from the input. `role`
+/// names it in the refusal, never its bytes.
 fn canonical(path: &str, role: &str) -> Result<PathBuf, String> {
-    let given = PathBuf::from(path);
-    match fs::canonicalize(&given) {
-        Ok(real) if real == given => Ok(given),
+    match fs::canonicalize(Path::new(path)) {
+        Ok(real) if real.as_os_str() == std::ffi::OsStr::new(path) => Ok(real),
         Ok(_) => Err(format!("checking the {role} path (not canonical)")),
         Err(e) => Err(format!("checking the {role} path ({e})")),
     }
