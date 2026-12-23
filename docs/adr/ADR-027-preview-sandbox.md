@@ -360,11 +360,16 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   closes that), and an inherited ACL entry could grant writes whatever the mode. An entry is inherited
   only from its parent's inheritable entries. So, once per gateway run and before its first preview,
   the root (checked first: ours, 0700, not a link) is cleared with `/bin/chmod -h -N`, and the preview
-  is refused unless `/bin/ls -lde` then shows no entry and no `+`. Everything below is made after that
-  check, so it inherits nothing. An entry added to the root later in the same run is not seen.
+  is refused unless `/bin/ls -lde` then exits 0 and prints exactly one line with no `+`. Everything
+  below is made after that check, so it inherits nothing. The root's device and inode are kept with the
+  result: if the root's path later names another folder, the step runs again. An entry added to the
+  same root later in the run is not seen. The step goes by path, not through a descriptor, because the
+  root is a private folder of the gateway's user: only a process of that same user could swap it, and
+  such a process can already change that user's ACLs.
 - *Free space.* Before the image is made, the volume must have the image plus a 2 GiB reserve free for
-  this user. Nothing is reserved, so two previews racing for the last room end in a refusal or in an
-  image that fills early, never in damage.
+  this user, or the preview is refused before `hdiutil` runs. This is best effort: nothing is reserved,
+  so several previews started at once can still fill the disk between them. Each then ends in a refusal
+  or an image that fills early, never in damage.
 - *Leftovers (known limit).* No sweep. A leftover needs the gateway to end during a preview of at most
   30 s. At the first preview of a gateway run, each preview folder found under the root
   (`<root>/*/*`, no link followed) is logged once at WARN, with its path, whether the listing shows

@@ -49,6 +49,7 @@ fn fake(base: &Path, script: &str) -> Hdiutil {
         info: Duration::from_secs(5),
         chmod: PathBuf::from("/bin/sh"),
         ls: PathBuf::from("/bin/sh"),
+        reserve: 0,
     }
 }
 
@@ -229,6 +230,13 @@ fn an_attach_that_times_out_leaves_the_directory_for_the_sweep() {
 fn reopen_mount_point(preview: &Path) {
     use std::os::unix::fs::PermissionsExt as _;
     let _ = std::fs::set_permissions(preview.join("home"), std::fs::Permissions::from_mode(0o700));
+}
+
+/// Give a mode-0000 folder its owner's access back.
+#[cfg(target_os = "macos")]
+fn reopen_folder(folder: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _ = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700));
 }
 
 #[cfg(target_os = "macos")]
@@ -517,12 +525,40 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
     let tool = Hdiutil::system();
     let (image, temp) = real_image(&tool, dir, temp);
     let home = image.home().path().to_path_buf();
+    // A second image, attached without a mount, so the live listing holds
+    // another entry beside ours.
+    let other = temp.path().join("other.sparseimage");
+    let other_attached = ran(
+        std::process::Command::new("/usr/bin/hdiutil")
+            .args(["create", "-quiet", "-size", "16m", "-type", "SPARSE", "-fs", "APFS"])
+            .arg(&other),
+        Duration::from_secs(30),
+    ) && ran(
+        std::process::Command::new("/usr/bin/hdiutil")
+            .args(["attach", "-quiet", "-nobrowse", "-nomount"])
+            .arg(&other),
+        Duration::from_secs(30),
+    );
     // The live listing binds our image once, at our mount point, on the disk
-    // our attach printed.
+    // our attach printed, and the other image's disk is not ours.
     let live = super::bound(&tool, &path.join("home.sparseimage"));
+    let others = super::bound(&tool, &other);
     let bound_here = live
         .only_at(&home)
         .is_some_and(|one| one.disks.iter().any(|d| d == image.device()));
+    let other_disk = match &others {
+        super::Binding::Entries(entries) => entries.first().map(|e| e.disk.clone()),
+        super::Binding::Unknown => None,
+    };
+    let other_freed = other_disk.as_ref().is_some_and(|disk| {
+        ran(
+            std::process::Command::new("/usr/bin/hdiutil")
+                .args(["detach", "-quiet"])
+                .arg(disk),
+            Duration::from_secs(10),
+        )
+    });
+    let other_separate = other_disk.as_ref().is_some_and(|disk| !live.ties(disk));
     // The volume's own size, read independently of the writes.
     let capacity = rustix::fs::statvfs(&home).map(|s| s.f_blocks * s.f_frsize);
     let (written, ended) = fill(&home, Instant::now() + Duration::from_secs(180));
@@ -535,6 +571,9 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
     }
     assert_eq!(detached, Detached::Plain, "the plain detach ends it");
     assert!(bound_here, "the live listing binds our disk here: {live:?}");
+    assert!(other_attached, "a second image is attached (control)");
+    assert!(other_separate, "the other image is its own entry: {others:?}");
+    assert!(other_freed, "the second image detaches");
     assert!(
         !home.exists() && !path.exists(),
         "home and directory are gone"
@@ -842,6 +881,18 @@ fn an_inheriting_acl_planted_on_the_root_is_cleared_before_any_preview() {
         planted,
         "the inheriting entry is planted (positive control)"
     );
+    // Control: before the root is cleared, the planted entry really lets a
+    // write into a mode-0000 folder made below it.
+    let control = root.path().join("control");
+    std::fs::DirBuilder::new()
+        .mode(0o000)
+        .create(&control)
+        .expect("a mode-0000 control folder");
+    let control_wrote = std::fs::write(control.join("x"), b"x").is_ok();
+    reopen_folder(&control);
+    let _ = std::fs::remove_file(control.join("x"));
+    let _ = std::fs::remove_dir(&control);
+    assert!(control_wrote, "the planted entry grants the write it would leak");
     super::prepare_root(&Hdiutil::system(), &root).expect("the root's ACL is cleared");
     let gateway = root.path().join("g");
     std::fs::DirBuilder::new()

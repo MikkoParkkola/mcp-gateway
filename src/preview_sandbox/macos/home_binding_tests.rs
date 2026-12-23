@@ -52,6 +52,7 @@ fn logging(base: &Path, listing: &str, rest: &str) -> (Hdiutil, PathBuf) {
         info: Duration::from_secs(2),
         chmod: PathBuf::from("/bin/sh"),
         ls: PathBuf::from("/bin/sh"),
+        reserve: 0,
     };
     (tool, calls)
 }
@@ -280,8 +281,8 @@ fn a_timed_out_tool_started_and_is_killed_and_reaped() {
 fn the_free_space_rule_holds_at_its_limit() {
     let limit = super::IMAGE_BYTES + super::RESERVE_BYTES;
     assert_eq!(limit, 3 << 30, "the image plus a 2 GiB reserve");
-    assert!(enough(limit).is_ok());
-    let refused = enough(limit - 1).expect_err("one byte short");
+    assert!(enough(limit, super::RESERVE_BYTES).is_ok());
+    let refused = enough(limit - 1, super::RESERVE_BYTES).expect_err("one byte short");
     let crate::preview_sandbox::Refusal::Step(text) = refused else {
         panic!("a step refusal");
     };
@@ -291,9 +292,31 @@ fn the_free_space_rule_holds_at_its_limit() {
     );
 }
 
-/// A root of its own (the ACL step runs once per root) and a fake whose
-/// `chmod` exits `chmod_exit` and whose `ls` prints `ls_prints`.
-fn acl_fake(chmod_exit: u8, ls_prints: &str) -> (tempfile::TempDir, Root, Hdiutil, PathBuf) {
+#[test]
+fn too_little_space_refuses_before_the_image_is_created() {
+    let (temp, _root, dir) = preview();
+    std::fs::remove_file(dir.image_path()).expect("the make creates its own image");
+    let path = dir.path().to_path_buf();
+    let (mut tool, log) = logging(temp.path(), &listing(&[]), "exit 0");
+    // No volume has this much room.
+    tool.reserve = u64::MAX;
+    let made = super::Image::make(&tool, dir);
+    assert!(
+        matches!(&made, Err(crate::preview_sandbox::Refusal::Step(t)) if t.contains("not enough free space")),
+        "{made:?}"
+    );
+    assert!(calls(&log).is_empty(), "the tool never ran: {:?}", calls(&log));
+    assert!(!path.exists(), "nothing was attached, so the folder is removed");
+}
+
+/// A root of its own (the ACL step runs once per root folder) and a fake
+/// whose `chmod` exits `chmod_exit` and whose `ls` prints `ls_prints` and
+/// exits `ls_exit`.
+fn acl_fake(
+    chmod_exit: u8,
+    ls_exit: u8,
+    ls_prints: &str,
+) -> (tempfile::TempDir, Root, Hdiutil, PathBuf) {
     let temp = tempfile::tempdir().expect("a temporary base");
     let root = Root::open(temp.path()).expect("the root");
     let shown = temp.path().join("ls-output");
@@ -302,7 +325,7 @@ fn acl_fake(chmod_exit: u8, ls_prints: &str) -> (tempfile::TempDir, Root, Hdiuti
         temp.path(),
         &listing(&[]),
         &format!(
-            "[ \"$1\" = -h ] && exit {chmod_exit}\n[ \"$1\" = -lde ] && exec cat '{}'\nexit 0",
+            "[ \"$1\" = -h ] && exit {chmod_exit}\n[ \"$1\" = -lde ] && cat '{}' && exit {ls_exit}\nexit 0",
             shown.display()
         ),
     );
@@ -311,32 +334,51 @@ fn acl_fake(chmod_exit: u8, ls_prints: &str) -> (tempfile::TempDir, Root, Hdiuti
 
 const CLEAN: &str = "drwx------  2 me  staff  64 Dec 23 10:00 /x/mcp-gateway-previews\n";
 
-#[test]
-fn the_root_acl_is_cleared_once_and_a_remaining_entry_refuses() {
-    let (_temp, root, tool, log) = acl_fake(0, CLEAN);
-    assert_eq!(prepare_root(&tool, &root), Ok(()));
-    assert_eq!(prepare_root(&tool, &root), Ok(()), "a second use");
-    let steps: Vec<String> = calls(&log)
+/// The chmod and ls calls in a log.
+fn acl_steps(log: &Path) -> Vec<String> {
+    calls(log)
         .into_iter()
         .filter(|c| c.starts_with('-'))
-        .collect();
+        .collect()
+}
+
+#[test]
+fn the_root_acl_is_cleared_once_per_root_folder() {
+    let (_temp, root, tool, log) = acl_fake(0, 0, CLEAN);
+    assert_eq!(prepare_root(&tool, &root), Ok(()));
+    assert_eq!(prepare_root(&tool, &root), Ok(()), "a second use");
+    let steps = acl_steps(&log);
     assert_eq!(steps.len(), 2, "chmod and ls once per root: {steps:?}");
     assert!(steps[0].starts_with("-h -N "), "{steps:?}");
     assert!(steps[1].starts_with("-lde "), "{steps:?}");
+    // Another folder at the same path is checked again.
+    let moved = root.path().with_file_name("moved-root");
+    std::fs::rename(root.path(), &moved).expect("move the root away");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(root.path())
+        .expect("another root folder at the path");
+    assert_eq!(prepare_root(&tool, &root), Ok(()));
+    assert_eq!(acl_steps(&log).len(), 4, "the new folder is cleared too");
+}
 
+#[test]
+fn a_root_acl_that_may_remain_refuses() {
     let entry =
         format!("{CLEAN} 0: group:everyone allow add_file,file_inherit,directory_inherit\n");
-    for (what, chmod_exit, shown) in [
-        ("chmod fails", 1, CLEAN.to_owned()),
-        ("an entry is still listed", 0, entry),
+    for (what, chmod_exit, ls_exit, shown) in [
+        ("chmod fails", 1, 0, CLEAN.to_owned()),
+        ("an entry is still listed", 0, 0, entry),
         (
             "a plus after the mode",
             0,
+            0,
             CLEAN.replace("drwx------ ", "drwx------+"),
         ),
-        ("nothing listed", 0, String::new()),
+        ("nothing listed", 0, 0, String::new()),
+        ("a clean line but a failing exit", 0, 1, CLEAN.to_owned()),
     ] {
-        let (_temp, root, tool, _log) = acl_fake(chmod_exit, &shown);
+        let (_temp, root, tool, _log) = acl_fake(chmod_exit, ls_exit, &shown);
         assert!(prepare_root(&tool, &root).is_err(), "{what}");
     }
 }

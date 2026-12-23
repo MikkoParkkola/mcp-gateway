@@ -36,6 +36,9 @@ pub(crate) struct Hdiutil {
     /// `lead` comes before their arguments too.
     pub(crate) chmod: PathBuf,
     pub(crate) ls: PathBuf,
+    /// Room that must stay free beside a new image ([`RESERVE_BYTES`]; a
+    /// row raises it to make the free-space check refuse).
+    pub(crate) reserve: u64,
 }
 
 impl Hdiutil {
@@ -53,6 +56,7 @@ impl Hdiutil {
             info: Duration::from_secs(10),
             chmod: PathBuf::from("/bin/chmod"),
             ls: PathBuf::from("/bin/ls"),
+            reserve: RESERVE_BYTES,
         }
     }
 
@@ -178,31 +182,49 @@ fn listing(tool: &Hdiutil) -> Option<Vec<u8>> {
     (ran == Ran::Ok && printed.complete).then_some(printed.bytes)
 }
 
-/// The roots this process has prepared: the ACL step and the leftover
-/// report run once per root in a gateway run.
-static PREPARED: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
-    std::sync::Mutex::new(std::collections::BTreeSet::new());
+/// The roots this process has prepared, each with the device and inode its
+/// ACL step saw: the step and the leftover report run once per root in a
+/// gateway run, and again if the root's path later names another folder.
+static PREPARED: std::sync::Mutex<std::collections::BTreeMap<PathBuf, (u64, u64)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// Before the first preview under `root` in this process: strip the root's
 /// ACL and confirm it is gone (refusing otherwise), then report what earlier
-/// gateway runs left under it. Later calls for the same root do nothing.
+/// gateway runs left under it. Later calls for the same root folder do
+/// nothing.
 pub(crate) fn prepare_root(tool: &Hdiutil, root: &Root) -> Result<(), Refusal> {
+    use std::os::unix::fs::MetadataExt as _;
+    let identity = || {
+        std::fs::symlink_metadata(root.path())
+            .map(|meta| (meta.dev(), meta.ino()))
+            .map_err(|e| Refusal::Step(format!("reading the preview home root ({e})")))
+    };
     let mut prepared = PREPARED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if prepared.contains(root.path()) {
+    let before = identity()?;
+    if prepared.get(root.path()) == Some(&before) {
         return Ok(());
     }
     strip_acl(tool, root)?;
+    // The folder checked must be the folder cleared.
+    if identity()? != before {
+        return Err(Refusal::Step(
+            "the preview home root changed while its access control list was cleared".to_owned(),
+        ));
+    }
     report_leftovers(tool, root);
-    prepared.insert(root.path().to_path_buf());
+    prepared.insert(root.path().to_path_buf(), before);
     Ok(())
 }
 
 /// Remove every ACL entry from the root and refuse unless a listing then
 /// shows none. An entry is inherited only from its parent's inheritable
 /// entries, so nothing made below a clean root gets one. `-h` acts on a link
-/// itself, never its target, and the root is checked before and after. An
+/// itself, never its target, and the root is checked before and after. The
+/// step goes by path, not by descriptor, on purpose: the root is a private
+/// folder of the gateway's user, so only a process of that same user could
+/// swap it, and such a process can already change that user's ACLs. An
 /// entry added after this check is not seen (a stated limit).
 fn strip_acl(tool: &Hdiutil, root: &Root) -> Result<(), Refusal> {
     let refused = || {
@@ -387,7 +409,7 @@ impl Image {
         }
         let image = dir.image_path();
         let mount = dir.mount_path();
-        free_space(dir).map_err(plain)?;
+        free_space(tool, dir).map_err(plain)?;
         ours()?;
         if create(tool, &image) != Ran::Ok {
             return Err(plain(Refusal::Step(
@@ -638,27 +660,28 @@ fn detach_disk(
     }
 }
 
-/// Room kept free beside a new image, so a preview never fills the disk.
+/// Room kept free beside a new image, so one preview never fills the disk.
 const RESERVE_BYTES: u64 = 2 << 30;
 
 /// Refuse before anything is made when the volume holding the preview
-/// folder has less room for this user than the image plus the reserve. No
-/// space is reserved: two previews racing for the last room end in a
+/// folder has less room for this user than the image plus `tool.reserve`.
+/// A best-effort check: nothing is reserved, so several previews started
+/// at once can still fill the disk between them; each then ends in a
 /// refusal or an image that fills early, never in damage.
-fn free_space(dir: &PreviewDir) -> Result<(), Refusal> {
+fn free_space(tool: &Hdiutil, dir: &PreviewDir) -> Result<(), Refusal> {
     let stat = rustix::fs::statvfs(dir.path()).map_err(|e| {
         Refusal::Step(format!(
             "reading the free space for the preview home ({})",
             std::io::Error::from(e)
         ))
     })?;
-    enough(stat.f_bavail.saturating_mul(stat.f_frsize))
+    enough(stat.f_bavail.saturating_mul(stat.f_frsize), tool.reserve)
 }
 
-/// The free-space rule alone: `free` bytes must cover the image and the
-/// reserve.
-fn enough(free: u64) -> Result<(), Refusal> {
-    let needed = IMAGE_BYTES + RESERVE_BYTES;
+/// The free-space rule alone: `free` bytes must cover the image and
+/// `reserve`.
+fn enough(free: u64, reserve: u64) -> Result<(), Refusal> {
+    let needed = IMAGE_BYTES.saturating_add(reserve);
     if free >= needed {
         Ok(())
     } else {
