@@ -458,7 +458,7 @@ impl MetaMcp {
         (want_full, chained): (bool, bool),
         protocol_revision: Option<&'static str>,
         arguments: &Value,
-        (projection_key_suffix, caller_principal): (&str, &CachePrincipal),
+        (projection_key_suffix, caller_principal, writes): (&str, &CachePrincipal, u64),
         (routing_profile, policy_epoch): (&str, u64),
         (arm_key, tool_key): (Option<&str>, &str),
         api_key_name: Option<&str>,
@@ -475,7 +475,7 @@ impl MetaMcp {
                 tool,
                 arguments,
                 projection_key_suffix,
-                caller_principal,
+                (caller_principal, writes),
                 caller.retry,
                 crate::cache::KeyContext {
                     routing_profile,

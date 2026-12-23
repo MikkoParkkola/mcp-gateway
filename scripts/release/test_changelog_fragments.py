@@ -153,6 +153,100 @@ class Assemble(unittest.TestCase):
         self.assertTrue(got.endswith("## [1.0.0] - 2026-01-01\n\n### Added\n\n- old (#0)\n"))
         self.assertIn("### Removed\n\n- gone (#9)\n\n### Fixed", got)
 
+    def test_an_unreleased_heading_inside_a_code_fence_is_not_the_unreleased_section(self):
+        text = "# Changelog\n\n```\n## [Unreleased]\n```\n\n## [1.0.0] - 2026-01-01\n\n- old\n"
+        got = cf.assemble(text, {"5.fixed.md": "- y (#5)\n"})
+        self.assertEqual(
+            got,
+            "# Changelog\n\n```\n## [Unreleased]\n```\n\n## [Unreleased]\n\n### Fixed\n\n- y (#5)\n\n"
+            "## [1.0.0] - 2026-01-01\n\n- old\n",
+        )
+
+    def test_a_repeated_subsection_name_ends_the_first_one_at_the_next_heading(self):
+        text = "## [Unreleased]\n\n### Fixed\n\n- f1\n\n### Added\n\n- a1\n\n### Fixed\n\n- f2\n\n## [1.0.0]\n"
+        got = cf.assemble(text, {"3.added.md": "- a2\n"})
+        self.assertIn("### Added\n\n- a1\n- a2\n\n### Fixed\n\n- f2\n", got)
+
+    def test_a_subsection_heading_inside_a_code_fence_is_not_a_subsection(self):
+        text = "## [Unreleased]\n\n```\n### Added\n```\n\n## [1.0.0]\n"
+        got = cf.assemble(text, {"3.added.md": "- a\n"})
+        self.assertEqual(got, "## [Unreleased]\n\n```\n### Added\n```\n\n### Added\n\n- a\n\n## [1.0.0]\n")
+
+
+class AsSection(unittest.TestCase):
+    """A prerelease's section: the assembled entries under a dated heading, no fragment deleted."""
+
+    FRAGMENTS = {"9.added.md": "- new feature (#9)\n"}
+    PREFACE = "> **Pre-release.** Included again in 1.1.0, which is cumulative; this section is history."
+
+    def section(self, changelog=CHANGELOG, tags=frozenset()):
+        return cf.as_section(changelog, self.FRAGMENTS, "1.1.0-beta.1", "2026-02-02", set(tags))
+
+    def test_the_entries_sit_under_a_dated_heading_with_the_history_preface(self):
+        got = self.section()
+        head = f"## [Unreleased]\n\n<!-- note -->\n\n### Highlights\n\nProse.\n\n### Added\n\n- existing added (#1)\n"
+        self.assertIn(head + "\n### Fixed\n\n- existing fix (#2)\n\n## [1.1.0-beta.1] - 2026-02-02\n\n" + self.PREFACE + "\n\n<!-- note -->", got)
+        self.assertIn("### Added\n\n- existing added (#1)\n- new feature (#9)\n\n### Fixed", got.split("## [1.1.0-beta.1]")[1])
+
+    def test_unreleased_and_the_released_sections_are_as_they_were(self):
+        got = self.section()
+        self.assertTrue(got.startswith(CHANGELOG.split("## [1.0.0]")[0]))
+        self.assertTrue(got.endswith("## [1.0.0] - 2026-01-01\n\n### Added\n\n- old (#0)\n"))
+        self.assertNotIn("new feature", got.split("## [1.1.0-beta.1]")[0])
+
+    def test_a_section_of_that_version_is_replaced_in_place(self):
+        stale = CHANGELOG.replace("## [1.0.0]", "## [1.1.0-beta.1] - 2026-01-15\n\n> old preface\n\nstale entry\n\n## [1.0.0]")
+        got = self.section(stale)
+        self.assertEqual(got.count("## [1.1.0-beta.1]"), 1)
+        self.assertIn("## [1.1.0-beta.1] - 2026-02-02", got)
+        self.assertNotIn("stale entry", got)
+        self.assertLess(got.index("## [1.1.0-beta.1]"), got.index("## [1.0.0]"))
+
+    def test_a_version_with_a_tag_is_refused(self):
+        with self.assertRaises(ValueError) as refused:
+            self.section(tags={"v1.1.0-beta.1"})
+        self.assertIn("v1.1.0-beta.1", str(refused.exception))
+
+    def test_a_heading_inside_a_code_fence_is_not_a_section_boundary(self):
+        fenced = "```\n## not a heading\n```\n"
+        changelog = CHANGELOG.replace("Prose.\n", "Prose.\n\n" + fenced + "after the fence\n")
+        got = self.section(changelog).split("## [1.1.0-beta.1]")[1]
+        self.assertIn("## not a heading\n```\nafter the fence", got)
+        # The fragment lands in the Added subsection, outside the fence, even though a `## ` line precedes it.
+        self.assertIn("### Added\n\n- existing added (#1)\n- new feature (#9)\n", got)
+        self.assertEqual(got.split("### Added")[0].count("new feature"), 0)
+        # An existing section of that version holding a fenced heading is replaced to its real end.
+        stale = changelog.replace("## [1.0.0]", "## [1.1.0-beta.1] - 2026-01-15\n\n" + fenced + "stale tail\n\n## [1.0.0]")
+        got = self.section(stale)
+        self.assertNotIn("stale tail", got)
+        self.assertEqual(got.count("## [1.1.0-beta.1]"), 1)
+        self.assertTrue(got.endswith("## [1.0.0] - 2026-01-01\n\n### Added\n\n- old (#0)\n"))
+
+    def test_a_backtick_fence_with_a_backtick_in_its_info_string_opens_nothing(self):
+        # CommonMark: such a line is not a fence, so the heading after it is a real boundary.
+        odd = CHANGELOG.replace("Prose.\n", "Prose.\n\n```a`b\n")
+        got = self.section(odd)
+        self.assertTrue(got.endswith("## [1.0.0] - 2026-01-01\n\n### Added\n\n- old (#0)\n"))
+        self.assertEqual(got.count("## [1.0.0]"), 1)
+
+    def test_a_changelog_without_unreleased_gets_the_section_above_the_newest_release(self):
+        released = "# Changelog\n\n## [1.0.0] - 2026-01-01\n\n- old\n"
+        got = self.section(released)
+        self.assertEqual(got, f"# Changelog\n\n## [1.1.0-beta.1] - 2026-02-02\n\n{self.PREFACE}\n\n- new feature (#9)\n\n## [1.0.0] - 2026-01-01\n\n- old\n"
+                         .replace("- new feature (#9)", "### Added\n\n- new feature (#9)"))
+
+    def test_an_existing_section_is_found_wherever_it_sits(self):
+        odd = "# Changelog\n\n## [1.1.0-beta.1] - 2026-01-15\n\nstale\n\n## [Unreleased]\n\n### Fixed\n\n- f\n"
+        got = self.section(odd)
+        self.assertEqual(got.count("## [1.1.0-beta.1]"), 1)
+        self.assertNotIn("stale", got)
+
+    def test_a_version_and_a_date_must_be_a_prerelease_and_a_calendar_day(self):
+        for version, date in [("v1.1.0-beta.1", "2026-02-02"), ("1.1.0", "2026-02-02"),
+                              ("1.1.0-beta.1", "2026-13-99"), ("1.1.0-beta.1", "2026-2-2")]:
+            with self.assertRaises(ValueError, msg=(version, date)):
+                cf.as_section(CHANGELOG, self.FRAGMENTS, version, date, set())
+
 
 class Check(unittest.TestCase):
     def test_src_change_without_fragment_fails(self):
@@ -371,12 +465,43 @@ class Cli(unittest.TestCase):
         root = pathlib.Path(self.tmp.name)
         (root / "changelog.d").mkdir()
         (root / "CHANGELOG.md").write_text(CHANGELOG, encoding="utf-8")
-        self.root, self.saved = root, cf.ROOT
-        cf.ROOT = root
+        self.root, self.saved = root, (cf.ROOT, cf._tags)
+        self.tags = set()
+        cf.ROOT, cf._tags = root, lambda: self.tags
 
     def tearDown(self):
-        cf.ROOT = self.saved
+        cf.ROOT, cf._tags = self.saved
         self.tmp.cleanup()
+
+    def as_section(self, *extra):
+        (self.root / "changelog.d/9.added.md").write_text("- n (#9)\n", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            return cf.main(["assemble", "--as-section", "1.1.0-beta.1", "2026-02-02", *extra]), out.getvalue()
+
+    def test_as_section_writes_the_section_and_keeps_every_fragment(self):
+        self.assertEqual(self.as_section()[0], 0)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["CHANGELOG.md", "changelog.d"])
+        text = (self.root / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("## [1.1.0-beta.1] - 2026-02-02", text)
+        self.assertIn("- n (#9)", text.split("## [1.1.0-beta.1]")[1])
+        self.assertNotIn("- n (#9)", text.split("## [1.1.0-beta.1]")[0])
+        self.assertTrue((self.root / "changelog.d/9.added.md").exists())
+
+    def test_the_write_never_touches_a_file_that_is_already_there_beside_the_changelog(self):
+        (self.root / "CHANGELOG.md.tmp").write_text("keep", encoding="utf-8")
+        self.assertEqual(self.as_section()[0], 0)
+        self.assertEqual((self.root / "CHANGELOG.md.tmp").read_text(encoding="utf-8"), "keep")
+
+    def test_as_section_dry_run_prints_and_writes_nothing(self):
+        code, out = self.as_section("--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn("## [1.1.0-beta.1] - 2026-02-02", out)
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(encoding="utf-8"), CHANGELOG)
+
+    def test_as_section_for_a_tagged_version_fails_and_changes_nothing(self):
+        self.tags = {"v1.1.0-beta.1"}
+        self.assertEqual(self.as_section()[0], 1)
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(encoding="utf-8"), CHANGELOG)
 
     def test_dry_run_writes_and_deletes_nothing(self):
         (self.root / "changelog.d/9.added.md").write_text("- n (#9)\n", encoding="utf-8")
@@ -405,6 +530,49 @@ class Cli(unittest.TestCase):
             self.assertEqual(cf.main(["assemble"]), 1)
         self.assertIn("empty fragment", err.getvalue())
         self.assertEqual((self.root / "CHANGELOG.md").read_text(encoding="utf-8"), CHANGELOG)
+
+
+class Tags(unittest.TestCase):
+    """`_tags` reads the tags of this clone and of origin: a stale clone must not pass for an unpublished tag."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = pathlib.Path(self.tmp.name)
+        self.saved = cf.ROOT
+        self.git(self.base, "init", "-q", "--bare", "-b", "base", "remote.git")
+        self.clone = self.fresh_clone("clone")
+        (self.clone / "f").write_text("x", encoding="utf-8")
+        self.git(self.clone, "add", "-A")
+        self.git(self.clone, "commit", "-qm", "base")
+        self.git(self.clone, "push", "-q", "origin", "HEAD:base")
+        cf.ROOT = self.clone
+
+    def tearDown(self):
+        cf.ROOT = self.saved
+        self.tmp.cleanup()
+
+    def git(self, cwd, *args):
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+            cwd=cwd, check=True, capture_output=True,
+        )
+
+    def fresh_clone(self, name):
+        self.git(self.base, "clone", "-q", "remote.git", name)
+        return self.base / name
+
+    def test_a_tag_only_origin_holds_is_read_with_the_local_ones(self):
+        self.git(self.clone, "tag", "v1.0.0-local")
+        other = self.fresh_clone("other")
+        self.git(other, "tag", "v1.0.0-published")
+        self.git(other, "push", "-q", "origin", "v1.0.0-published")
+        self.assertEqual(cf._tags(), {"v1.0.0-local", "v1.0.0-published"})
+
+    def test_an_unreadable_origin_refuses_rather_than_passing(self):
+        self.git(self.clone, "remote", "set-url", "origin", str(self.base / "missing.git"))
+        with self.assertRaises(ValueError) as refused:
+            cf._tags()
+        self.assertIn("ls-remote", str(refused.exception))
 
 
 # A tracker id, built at run time so this file holds none (the public hygiene rule refuses them).
@@ -462,6 +630,8 @@ class DropIds(unittest.TestCase):
             ("text after a parenthetical that spans a line break", f"- e2 (F13, {T}56,\n  #57). Then a note follows.", "- e2 (F13, #57). Then a note follows."),
             ("code on the line outside the parenthetical", f"- r `cmd a,b` fixed (#72, {T}73).", "- r `cmd a,b` fixed (#72)."),
             ("an unclosed backtick in another bullet", f"- p (`open.\n- q (#70, {T}71).", "- p (`open.\n- q (#70)."),
+            ("an id that opens its line", f"- t head\n  ({T}90). Then more.", "- t head. Then more."),
+            ("an acceptance id that opens its line", f"- u head\n  ({T}91.AREA.1). Then more.", "- u head. Then more."),
         ]
         for name, fragment, rendered in shapes:
             with self.subTest(name):
@@ -469,9 +639,13 @@ class DropIds(unittest.TestCase):
                 self.assertEqual(unreleased_fixed(out), ["- existing fix (#2)", *rendered.split("\n")])
                 self.assertEqual(hygiene_ids(out.split("## [1.0.0]")[0]), [])
 
-    def test_acceptance_ids_and_pr_numbers_stay(self):
-        out = cf.assemble(BASE, {"21.fixed.md": f"- f ({T}7.AREA.1, #15, {T}8).\n- g {T}9.AREA.2 holds.\n"})
-        self.assertEqual(unreleased_fixed(out), ["- existing fix (#2)", f"- f ({T}7.AREA.1, #15).", f"- g {T}9.AREA.2 holds."])
+    def test_acceptance_ids_drop_from_parentheticals_and_stay_in_prose(self):
+        out = cf.assemble(BASE, {"21.fixed.md": f"- f ({T}7.AREA.1, #15, {T}8).\n- g {T}9.AREA.2 holds.\n"
+                                                f"- h (C9, {T}10.AREA.3).\n- k (`x`, {T}11.AREA.4).\n"
+                                                f"- m `a\n  b` ({T}12.AREA.5).\n"})
+        self.assertEqual(unreleased_fixed(out), ["- existing fix (#2)", "- f (#15).", f"- g {T}9.AREA.2 holds.",
+                                                 "- h (C9).", f"- k (`x`, {T}11.AREA.4).",
+                                                 "- m `a", f"  b` ({T}12.AREA.5)."])
         # What the fold keeps must pass the hygiene rule the release gate runs.
         self.assertEqual(hygiene_ids(out.split("## [1.0.0]")[0]), [])
 

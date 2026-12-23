@@ -17,12 +17,14 @@
   ],
   "quoting": [
     "npm/run.test.js",
+    "scripts/release/changelog_fragments.py",
     "scripts/release/check_known_issues.py",
     "scripts/release/check_scope_acceptance.py",
     "scripts/release/check_tag_manifest.py",
     "scripts/release/demo/3-personal-accounts.sh",
     "scripts/release/nfr_upgrade_1_rehearsal.sh",
     "scripts/release/scope_acceptance_publish_rows.py",
+    "scripts/release/test_advisory_lines.py",
     "scripts/release/test_check_known_issues.py",
     "scripts/release/test_check_tag_manifest.py",
     "scripts/release/test_workflow_wiring_mutations.py",
@@ -34,19 +36,19 @@
   "quoted_lines": [
     {
       "path": "Cargo.toml",
-      "line": 91,
+      "line": 93,
       "token": "4.0.0-beta.2",
       "digest": "b095930dbc3be1a4"
     },
     {
       "path": "Cargo.toml",
-      "line": 92,
+      "line": 94,
       "token": "4.0.0-beta.3",
       "digest": "96b8779216df030b"
     },
     {
       "path": "Cargo.toml",
-      "line": 93,
+      "line": 95,
       "token": "4.0.0-beta.4",
       "digest": "84ae543d2bfff3f0"
     },
@@ -60,7 +62,7 @@
       "path": "docs/whats-new-4.0.md",
       "line": 17,
       "token": "4.0.0-beta.3",
-      "digest": "d67d6b6d1e41a34f"
+      "digest": "efc8981733b500c6"
     }
   ],
   "counted": [
