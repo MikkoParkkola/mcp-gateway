@@ -43,6 +43,8 @@ mod handoff;
 mod indexed;
 mod initial_scan;
 mod lock_part;
+#[cfg(feature = "webui")]
+mod owner_part;
 mod path_selector;
 mod revision_part;
 
@@ -216,8 +218,9 @@ pub struct RugPullRecord {
     #[serde(skip)]
     #[cfg_attr(not(feature = "webui"), expect(dead_code))]
     pub(crate) relative: String,
-    /// The digest of the lock the web UI's reconcile judged this record by,
-    /// set on the copy it hands the list; empty on a stored record.
+    /// The digest of the lock this record was last judged by: the one a load
+    /// or scan marked it under, or the one the web UI's reconcile rebuilt the
+    /// listed copy under.
     #[serde(skip)]
     #[cfg_attr(not(feature = "webui"), expect(dead_code))]
     pub(crate) lock_digest: String,

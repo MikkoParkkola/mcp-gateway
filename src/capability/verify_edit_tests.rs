@@ -161,9 +161,9 @@ async fn a_mismatch_record_survives_reconciliation_until_restored() {
 /// yet; reconciling its records must judge by that same lock. Under the lock
 /// still in force the file matches and the record would be cleared, losing the
 /// only record of a file the new lock holds back until the next scan.
-/// One line that makes it fail: `current_mismatches` taking `lock_in_force()`
-/// where it takes `lock_on_disk_now()`. Not checked by deleting it: nothing is
-/// compiled here.
+/// One line that makes it fail: the check clearing a record that the lock in
+/// force approves whatever the lock on disk says. Not checked by deleting it:
+/// nothing is compiled here.
 #[cfg(feature = "webui")]
 #[tokio::test]
 async fn a_scan_record_made_under_an_uncommitted_lock_survives_reconciliation() {

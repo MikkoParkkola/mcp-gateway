@@ -139,6 +139,7 @@ async fn an_open_item_of_another_kind_is_not_resolvable() {
             loaded_as: Some("stripe.charges".to_owned()),
             content: "name: stripe.charges\ndescription: d\n".to_owned(),
             key: None,
+            serving: crate::decisions::Serving::Off,
         };
         set.set_capability_changes("caps", vec![change], now);
         set.list()[0]["id"].as_str().expect("an id").to_owned()
