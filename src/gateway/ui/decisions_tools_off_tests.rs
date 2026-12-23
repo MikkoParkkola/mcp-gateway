@@ -4,10 +4,18 @@
 //! from that file. A record by itself refuses no call: a call is dispatched
 //! from the catalogue, and nothing on that path reads the records.
 
-use super::lock::{Bench, CHANGED, cap, of_kind};
+use super::lock::{Bench, CHANGED, of_kind};
 use super::*;
 
-/// The changed item for `a.yaml` once the list holds one.
+/// A capability with a closed input schema: a call with an undeclared
+/// argument is answered by its own argument check, before any request leaves.
+fn checked(name: &str, description: &str) -> String {
+    format!(
+        "name: {name}\ndescription: {description}\nschema:\n  input:\n    type: object\n    properties:\n      q:\n        type: string\nproviders:\n  primary:\n    service: rest\n    config:\n      base_url: https://api.invalid\n      path: /k\n"
+    )
+}
+
+/// The changed item once the list holds one, and the only one.
 async fn changed_item(bench: &Bench) -> Value {
     let body = bench.listed(CHANGED).await;
     let items = of_kind(&body, CHANGED);
@@ -15,52 +23,89 @@ async fn changed_item(bench: &Bench) -> Value {
     items[0].clone()
 }
 
-/// What a real call of `approved` does: `true` when the catalogue dispatches
-/// it, whatever the outbound request then answers (the host is under
-/// `.invalid`, a name that never resolves); `false` when the catalogue refuses
-/// it with no capability found.
-async fn call_goes_through(bench: &Bench) -> bool {
-    match bench
-        .backend
-        .call_tool("approved", serde_json::json!({}))
-        .await
-    {
-        Err(e) => !e.to_string().contains("Capability not found"),
-        Ok(_) => true,
+/// What a real call of `served` gets back: the capability's own refusal of an
+/// undeclared argument when the call is dispatched, the catalogue's "not
+/// found" when it is not.
+#[derive(Debug, PartialEq, Eq)]
+enum Call {
+    Dispatched,
+    NotFound,
+}
+
+async fn call(bench: &Bench) -> Call {
+    let probe = serde_json::json!({ "undeclared_probe": 1 });
+    match bench.backend.call_tool("served", probe).await {
+        Ok(result) => {
+            let text = serde_json::to_string(&result.content).expect("content");
+            assert!(
+                result.is_error && text.contains("undeclared_probe"),
+                "dispatched, but not answered by the argument check: {text}"
+            );
+            Call::Dispatched
+        }
+        Err(e) => {
+            assert_eq!(
+                e.to_string(),
+                "Configuration error: Capability not found: served",
+                "refused some other way"
+            );
+            Call::NotFound
+        }
     }
 }
 
 /// A scan under a lock in force records an edit and unloads nothing: the
-/// approved definition is still served, so the item does not say it is off.
+/// approved definition still answers calls, so the item does not say it is
+/// off.
 #[tokio::test]
 async fn a_changed_item_whose_tool_is_still_served_does_not_say_it_is_off() {
-    let bench = Bench::start(&[], &[]).await;
-    std::fs::write(bench.file("a.yaml"), cap("approved", "edited")).expect("edit");
+    let approved = checked("served", "the approved one");
+    let bench = Bench::start(&[("s.yaml", approved)], &[("s.yaml", "served")]).await;
+    let edited = checked("served", "edited");
+    std::fs::write(bench.file("s.yaml"), edited).expect("edit");
     bench.backend.detect_rug_pulls().await;
-    assert!(
-        bench.backend.has_capability("approved"),
-        "the scan unloads nothing"
-    );
-    assert!(call_goes_through(&bench).await, "a call still goes through");
+    assert_eq!(call(&bench).await, Call::Dispatched, "a call still answers");
     let item = changed_item(&bench).await;
     assert_eq!(item["tools_off"], 0, "{item}");
-    assert!(item["off_since"].is_null(), "{item}");
+    assert_eq!(item.get("off_since"), Some(&Value::Null), "{item}");
 }
 
-/// After the reload that holds the edit back, nothing is served from the
-/// file: the item says its tool is off.
+/// The reload holds the edit back and makes the first record of it (no scan
+/// ran before): nothing is served from the file, a call is refused, and the
+/// item says its tool is off since the change was seen.
 #[tokio::test]
 async fn a_changed_item_whose_tool_is_held_back_says_it_is_off() {
-    let bench = Bench::start(&[], &[]).await;
-    std::fs::write(bench.file("a.yaml"), cap("approved", "edited")).expect("edit");
-    bench.backend.detect_rug_pulls().await;
-    bench.backend.reload().await.expect("reloads");
+    let approved = checked("served", "the approved one");
+    let bench = Bench::start(&[("s.yaml", approved)], &[("s.yaml", "served")]).await;
     assert!(
-        !bench.backend.has_capability("approved"),
-        "the reload holds it back"
+        bench.backend.rug_pull_records().is_empty(),
+        "no record before the edit"
     );
-    assert!(!call_goes_through(&bench).await, "a call is refused");
+    std::fs::write(bench.file("s.yaml"), checked("served", "edited")).expect("edit");
+    bench.backend.reload().await.expect("reloads");
+    assert_eq!(call(&bench).await, Call::NotFound, "a call is refused");
     let item = changed_item(&bench).await;
     assert_eq!(item["tools_off"], 1, "{item}");
-    assert!(item["off_since"].is_string(), "{item}");
+    assert_eq!(item["off_since"], item["observed_at"], "{item}");
+}
+
+/// Another approved file serves the same tool name while the changed file is
+/// held back: the name still answers, but nothing is served from the changed
+/// file, so its item says off.
+#[tokio::test]
+async fn a_changed_item_says_off_while_another_file_serves_the_same_name() {
+    let extra = [
+        ("s.yaml", checked("served", "the approved one")),
+        ("t.yaml", checked("served", "the twin")),
+    ];
+    let bench = Bench::start(&extra, &[("s.yaml", "served"), ("t.yaml", "served")]).await;
+    std::fs::write(bench.file("s.yaml"), checked("served", "edited")).expect("edit");
+    bench.backend.reload().await.expect("reloads");
+    // The name answers from t.yaml, the file not edited.
+    let twin = bench.backend.get("served").map(|cap| cap.description);
+    assert_eq!(twin.as_deref(), Some("the twin"));
+    assert_eq!(call(&bench).await, Call::Dispatched);
+    let item = changed_item(&bench).await;
+    assert_eq!(item["tools_off"], 1, "{item}");
+    assert_eq!(item["off_since"], item["observed_at"], "{item}");
 }

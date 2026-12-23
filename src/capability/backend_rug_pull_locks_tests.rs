@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The check that keeps the changed-file list current judges each record under
 //! two locks: the one in force (what the catalogue serves by) and the one on
-//! disk now. A record is cleared only when both approve the file or neither
-//! lists it, rebuilt only when both refuse it, and kept as it was otherwise.
+//! disk now. A record is cleared only when each lock on its own answers
+//! Approved or NoEntry for the file, rebuilt only when both refuse it, and kept
+//! exactly as it was otherwise.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,6 +32,9 @@ enum Says {
     /// parse; in force, an entry of the same file name under the outer root
     /// whose path cannot be resolved.
     Unavailable,
+    /// Two entries list the file, through the outer and the inner root, both
+    /// with the digest of the bytes: they agree, so this is no ambiguity.
+    Agreeing,
 }
 
 const ALL: [Says; 5] = [
@@ -49,8 +53,9 @@ enum Action {
     Rebuild,
 }
 
-/// The rule under test: clear only where both approve or neither lists the
-/// file, rebuild only where both refuse it, keep every other cell.
+/// The rule under test: clear only where each lock on its own answers Approved
+/// or NoEntry (so one approving and the other listing nothing clears too),
+/// rebuild only where both refuse the bytes, keep every other cell.
 fn expected(in_force: Says, disk: Says) -> Action {
     use Says::{Approved, NoEntry, Unapproved};
     match (in_force, disk) {
@@ -136,6 +141,10 @@ impl Nest {
                 root(&inner, &entry("a.yaml", &approved))
                     + &root(&outer, &entry("gone/a.yaml", refused))
             }
+            Says::Agreeing => {
+                root(&inner, &entry("a.yaml", &approved))
+                    + &root(&outer, &entry("inner/a.yaml", &approved))
+            }
         };
         format!("version: 1\nroots:\n{roots}")
     }
@@ -175,13 +184,20 @@ impl Nest {
             reason,
             root: self.inner_root(),
             relative: "a.yaml".to_owned(),
-            lock_digest: String::new(),
+            lock_digest: planted_lock(),
         });
     }
 
     /// One pass of the check: whether the record is still held, and the
     /// expected digest of the change it lists for the file, if any.
     fn pass(&self) -> (bool, Option<String>) {
+        let seen = self.seen();
+        (seen.stored.is_some(), seen.listed.map(|l| l.expected))
+    }
+
+    /// One pass of the check, and everything it left for the file: the stored
+    /// record's digests, and the listed change's digests, reason and text.
+    fn seen(&self) -> Seen {
         let file = self.file();
         let listed = self
             .backend
@@ -189,14 +205,74 @@ impl Nest {
             .changes
             .into_iter()
             .find(|(record, _, _)| record.file == file)
-            .map(|(record, _, _)| record.expected);
-        let held = self
+            .map(|(record, content, _)| Listed {
+                expected: record.expected,
+                lock_digest: record.lock_digest,
+                reason: record.reason,
+                content,
+            });
+        let stored = self
             .backend
             .rug_pull_records()
-            .iter()
-            .any(|r| r.file == file);
-        (held, listed)
+            .into_iter()
+            .find(|r| r.file == file)
+            .map(|r| (r.expected, r.lock_digest));
+        Seen { stored, listed }
     }
+}
+
+/// What one pass left for the file.
+#[derive(Debug)]
+struct Seen {
+    /// The stored record's expected digest and lock digest.
+    stored: Option<(String, String)>,
+    listed: Option<Listed>,
+}
+
+/// The change one pass listed for the file.
+#[derive(Debug)]
+struct Listed {
+    expected: String,
+    lock_digest: String,
+    reason: RugPullReason,
+    /// The text the item is built from.
+    content: String,
+}
+
+/// The lock digest the planted record carries: no lock in this file has it.
+fn planted_lock() -> String {
+    digest("the lock an earlier pass judged by")
+}
+
+/// The action a pass took, read from what it left. Clear: nothing stored and
+/// nothing listed. Keep: stored and listed exactly as planted, with the bytes
+/// just read. Rebuild: listed with the disk entry's digest and the disk lock's
+/// digest, with the bytes just read.
+fn action_of(seen: &Seen, bytes: &str, disk_text: &str) -> Result<Action, String> {
+    let planted = (RECORDED.to_owned(), planted_lock());
+    let left = || Err(format!("left {seen:?}"));
+    let Some(listed) = &seen.listed else {
+        return if seen.stored.is_none() {
+            Ok(Action::Clear)
+        } else {
+            left()
+        };
+    };
+    if seen.stored.is_none() || listed.content != bytes {
+        return left();
+    }
+    let as_listed = (listed.expected.clone(), listed.lock_digest.clone());
+    if seen.stored.as_ref() == Some(&planted) && as_listed == planted {
+        return Ok(Action::Keep);
+    }
+    let by_disk = (
+        refused_on_disk(),
+        crate::hashing::sha256_hex(disk_text.as_bytes()),
+    );
+    if as_listed == by_disk {
+        return Ok(Action::Rebuild);
+    }
+    left()
 }
 
 /// The digest an entry that refuses the bytes holds in the lock in force, and
@@ -209,26 +285,36 @@ fn refused_on_disk() -> String {
     digest("approved under the lock on disk")
 }
 
-/// One cell: the lock in force committed by a reload, the record planted, the
-/// lock on disk rewritten with no reload after it, one pass. The action the
-/// pass took, read from what it left: the record gone and nothing listed is a
-/// clear; still listed with the old digest is a keep; listed with the disk
-/// entry's digest is a rebuild.
+/// One cell: the lock in force committed by a reload (checked by its digest,
+/// so a fixture that failed to commit names itself), the record planted, the
+/// lock on disk rewritten with no reload after it, one pass.
 async fn run_cell(in_force: Says, disk: Says) -> Result<Action, String> {
     let nest = Nest::new();
-    nest.write_lock(&nest.lock_text(in_force, &refused_in_force(), false));
-    nest.backend
-        .reload()
-        .await
-        .map_err(|e| format!("reload: {e}"))?;
-    nest.forget_records();
+    nest.commit(&nest.lock_text(in_force, &refused_in_force(), false))
+        .await?;
     nest.plant();
-    nest.write_lock(&nest.lock_text(disk, &refused_on_disk(), true));
-    match nest.pass() {
-        (false, None) => Ok(Action::Clear),
-        (true, Some(digest)) if digest == RECORDED => Ok(Action::Keep),
-        (true, Some(digest)) if digest == refused_on_disk() => Ok(Action::Rebuild),
-        other => Err(format!("left {other:?}")),
+    let disk_text = nest.lock_text(disk, &refused_on_disk(), true);
+    nest.write_lock(&disk_text);
+    action_of(&nest.seen(), &nest.bytes, &disk_text)
+}
+
+impl Nest {
+    /// Commit `text` as the lock in force through a reload, check that it is
+    /// the one in force, and drop the records that load made, so the row's
+    /// own record is the only one.
+    async fn commit(&self, text: &str) -> Result<(), String> {
+        self.write_lock(text);
+        self.backend
+            .reload()
+            .await
+            .map_err(|e| format!("reload: {e}"))?;
+        let committed = self.backend.lock_in_force().map(|l| l.digest().to_owned());
+        let wanted = crate::hashing::sha256_hex(text.as_bytes());
+        if committed.as_deref() != Some(wanted.as_str()) {
+            return Err(format!("the lock in force is {committed:?}, not {wanted}"));
+        }
+        self.forget_records();
+        Ok(())
     }
 }
 
@@ -266,70 +352,135 @@ async fn a_lock_missing_from_disk_counts_as_listing_nothing() {
         (Says::Unapproved, Action::Keep),
     ] {
         let nest = Nest::new();
-        nest.write_lock(&nest.lock_text(in_force, &refused_in_force(), false));
-        nest.backend.reload().await.unwrap();
-        nest.forget_records();
+        nest.commit(&nest.lock_text(in_force, &refused_in_force(), false))
+            .await
+            .unwrap();
         nest.plant();
         std::fs::remove_file(lock_path(&nest.config)).unwrap();
-        let got = match nest.pass() {
-            (false, None) => Action::Clear,
-            (true, Some(digest)) if digest == RECORDED => Action::Keep,
-            other => panic!("in force {in_force:?}: left {other:?}"),
-        };
-        assert_eq!(got, want, "in force {in_force:?}, lock removed from disk");
+        let got = action_of(&nest.seen(), &nest.bytes, "");
+        assert_eq!(
+            got,
+            Ok(want),
+            "in force {in_force:?}, lock removed from disk"
+        );
     }
 }
 
-/// A lock that refuses the file as shadowing counts as refusing it. Refused
-/// that way by both locks, the record is rebuilt under the disk lock and stays
-/// a shadowing record, with the load's shadowing finding beside it, so the
-/// list shows a shadowing item, not a changed one. Refused that way in force
-/// while the disk lock approves the file, the record is kept as it was.
+/// Two roots that list the file with the same digest, the digest of the bytes,
+/// agree: that is no ambiguity, and with the other lock approving too the
+/// record clears.
+#[tokio::test]
+async fn two_entries_that_agree_on_the_current_digest_are_not_ambiguous() {
+    for (in_force, disk) in [
+        (Says::Agreeing, Says::Approved),
+        (Says::Approved, Says::Agreeing),
+        (Says::Agreeing, Says::Agreeing),
+    ] {
+        let got = run_cell(in_force, disk).await;
+        assert_eq!(
+            got,
+            Ok(Action::Clear),
+            "in force {in_force:?}, disk {disk:?}"
+        );
+    }
+}
+
+/// How one lock in a shadowing row treats the file.
+#[derive(Clone, Copy, Debug)]
+enum Refusal {
+    /// Its entry lists the file with another digest.
+    Digest,
+    /// It lists no entry for the file but reserves its name.
+    Shadow,
+    /// Its entry approves the bytes.
+    None,
+}
+
+impl Nest {
+    fn refusing(&self, how: Refusal, digest: &str, on_disk: bool) -> String {
+        match how {
+            Refusal::Digest => self.lock_text(Says::Unapproved, digest, on_disk),
+            Refusal::Shadow => self.shadow_lock(digest),
+            Refusal::None => self.lock_text(Says::Approved, digest, on_disk),
+        }
+    }
+}
+
+/// A lock that refuses the file as shadowing counts as refusing it, alone or
+/// mixed with a refusal by digest. Refused by both locks, the record is
+/// rebuilt under the disk lock with the disk verdict's reason; refused as
+/// shadowing by both, it stays a shadowing record with the load's shadowing
+/// finding beside it, so the list shows a shadowing item, not a changed one.
+/// Refused as shadowing in force while the disk lock approves, it is kept as
+/// it was.
 #[tokio::test]
 async fn a_lock_that_refuses_the_file_as_shadowing_counts_as_refusing_it() {
     use crate::decisions::FindingKind;
-    for (disk_shadows, want) in [(true, Action::Rebuild), (false, Action::Keep)] {
+    use RugPullReason::{Mismatch, Shadowing};
+    // In force, on disk, then the listed reason and expected digest, or None
+    // for a keep.
+    let rows = [
+        (
+            Refusal::Shadow,
+            Refusal::Shadow,
+            Some((Shadowing, String::new())),
+        ),
+        (
+            Refusal::Digest,
+            Refusal::Shadow,
+            Some((Shadowing, String::new())),
+        ),
+        (
+            Refusal::Shadow,
+            Refusal::Digest,
+            Some((Mismatch, refused_on_disk())),
+        ),
+        (Refusal::Shadow, Refusal::None, None),
+    ];
+    for (in_force, disk, rebuilt) in rows {
+        let row = format!("in force {in_force:?}, disk {disk:?}");
         let nest = Nest::new();
-        nest.write_lock(&nest.shadow_lock(&refused_in_force()));
-        nest.backend.reload().await.unwrap();
-        nest.forget_records();
-        nest.plant_as(RugPullReason::Shadowing);
-        let disk = if disk_shadows {
-            nest.shadow_lock(&refused_on_disk())
-        } else {
-            nest.lock_text(Says::Approved, "", true)
+        nest.commit(&nest.refusing(in_force, &refused_in_force(), false))
+            .await
+            .unwrap_or_else(|e| panic!("{row}: {e}"));
+        let planted = match in_force {
+            Refusal::Shadow => Shadowing,
+            _ => Mismatch,
         };
-        nest.write_lock(&disk);
-        let file = nest.file();
-        let listed = nest
-            .backend
-            .current_mismatches()
-            .changes
-            .into_iter()
-            .find(|(record, _, _)| record.file == file)
-            .map(|(record, _, _)| record);
-        let row = format!("disk shadows: {disk_shadows}, want {want:?}");
-        let listed = listed.unwrap_or_else(|| panic!("{row}: still listed"));
-        assert_eq!(listed.reason, RugPullReason::Shadowing, "{row}");
-        let judged_by = match want {
-            Action::Rebuild => crate::hashing::sha256_hex(disk.as_bytes()),
-            _ => String::new(),
+        nest.plant_as(planted);
+        let disk_text = nest.refusing(disk, &refused_on_disk(), true);
+        nest.write_lock(&disk_text);
+        let seen = nest.seen();
+        let listed = seen
+            .listed
+            .as_ref()
+            .unwrap_or_else(|| panic!("{row}: still listed, left {seen:?}"));
+        assert!(seen.stored.is_some(), "{row}: the record is kept");
+        assert_eq!(listed.content, nest.bytes, "{row}: the bytes just read");
+        let want = match rebuilt {
+            Some((reason, expected)) => (
+                reason,
+                expected,
+                crate::hashing::sha256_hex(disk_text.as_bytes()),
+            ),
+            None => (planted, RECORDED.to_owned(), planted_lock()),
         };
-        assert_eq!(listed.lock_digest, judged_by, "{row}: which lock judged it");
-        assert!(
-            nest.backend
-                .rug_pull_records()
-                .iter()
-                .any(|r| r.file == file),
-            "{row}: the record is kept"
+        let got = (
+            listed.reason,
+            listed.expected.clone(),
+            listed.lock_digest.clone(),
         );
-        assert!(
-            nest.backend
-                .held_lock_files()
-                .iter()
-                .any(|found| found.file == file && found.kind == FindingKind::Shadowing),
-            "{row}: the shadowing finding stands beside it"
-        );
+        assert_eq!(got, want, "{row}: reason, expected and lock digest");
+        if matches!((in_force, disk), (Refusal::Shadow, Refusal::Shadow)) {
+            let file = nest.file();
+            assert!(
+                nest.backend
+                    .held_lock_files()
+                    .iter()
+                    .any(|found| found.file == file && found.kind == FindingKind::Shadowing),
+                "{row}: the shadowing finding stands beside it"
+            );
+        }
     }
 }
 
@@ -407,6 +558,14 @@ async fn a_lock_on_disk_that_is_not_in_force_clears_no_record() {
     let (held, listed) = nest.pass();
     assert!(held, "the record is kept");
     assert!(listed.is_some(), "the file is still listed as changed");
+
+    // With no lock on disk either, nothing decides: still kept. Only the file
+    // being gone clears it.
+    std::fs::remove_file(lock_path(&nest.config)).unwrap();
+    let (held, listed) = nest.pass();
+    assert!(held && listed.is_some(), "kept with the disk lock gone too");
+    std::fs::remove_file(nest.outer.path().join("inner/a.yaml")).unwrap();
+    assert_eq!(nest.pass(), (false, None), "the file is gone: cleared");
 }
 
 /// A file whose own pin no longer matches, with no lock in force, and the
