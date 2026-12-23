@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Backend-handler responses on the direct route.
 use super::*;
+use pretty_assertions::assert_eq;
 
 #[tokio::test]
 async fn backend_handler_required_mint_without_route_audit_fails_closed_generically() {
