@@ -6,7 +6,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::process::Command;
 
-use super::super::{err, helper, lines, plan, rig};
+use super::super::{MARK, MARK_VALUE, err, helper, lines, plan, rig};
 
 /// A generic-password item made outside for the row, removed on every path.
 struct Item(String);
@@ -57,11 +57,13 @@ fn m3_a_keychain_lookup_is_refused_by_the_sandbox() {
         "-w",
     ];
 
-    let outside = Command::new(lookup[0])
-        .args(&lookup[1..])
-        .env_clear() // spawn-check: not the gateway: the keychain row's own control
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", user_home) // spawn-check: not the gateway: the same HOME as inside
+    // The same environment the helper gives the target, marker included,
+    // so the sandbox is the only difference.
+    let home_var = format!("HOME={user_home}");
+    let mark_var = format!("{MARK}={MARK_VALUE}");
+    let outside = Command::new("/usr/bin/env")
+        .args(["-i", "PATH=/usr/bin:/bin", &home_var, &mark_var])
+        .args(lookup)
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&outside.stderr);
