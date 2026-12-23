@@ -79,10 +79,11 @@ fn m3_a_keychain_lookup_is_refused_by_the_sandbox() {
     assert!(refused, "{stderr}");
 }
 
-/// M4: from inside, the raw ACL call on the home's own entry, with the
-/// qualifier already in hand, is refused, as are its mode and flag changes;
-/// the same ACL call on a file inside the home works, and outside the home
-/// entry keeps its mode and has no ACL.
+/// M4: from inside, the raw ACL call on the home's own entry (the bare
+/// mount point when no image is attached), with the qualifier already in
+/// hand, is refused, as are its mode and flag changes, and so is the same
+/// call on the home's parent (the preview root); the same ACL call on a
+/// file inside the home works, and outside neither entry has an ACL.
 #[test]
 fn m4_the_home_entry_keeps_its_acl_mode_and_flags() {
     let rig = rig();
@@ -125,6 +126,13 @@ fn m4_the_home_entry_keeps_its_acl_mode_and_flags() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    // The home's parent stands in for the preview root: outside the home
+    // allow, so the default deny refuses its ACL change.
+    let root = rig.home.parent().unwrap().to_str().unwrap();
+    let out = run(&[fixture, root, uuid]);
+    let root_listed = Command::new("/bin/ls").args(["-led", root]).output();
+    assert_eq!(lines(&out), ["errno=1"], "the root: {}", err(&out));
+    assert_eq!(lines(&root_listed.unwrap()).len(), 1, "an ACL on the root");
     for target in [
         ["/bin/chmod", "700", home],
         ["/usr/bin/chflags", "nodump", home],
