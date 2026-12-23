@@ -156,6 +156,19 @@ fn an_aliased_root_names_the_same_image() {
         &[entity("/dev/disk6", None)],
     )]);
     assert!(binding(gone.as_bytes(), &file).none());
+    // One that resolves nowhere but ends in our folder's name and our file
+    // name could be ours: the read is untrusted.
+    let folder = file
+        .parent()
+        .and_then(Path::file_name)
+        .expect("a folder name")
+        .to_string_lossy()
+        .into_owned();
+    let lookalike = listing(&[image(
+        &format!("/no/such/{folder}/home.sparseimage"),
+        &[entity("/dev/disk6", None)],
+    )]);
+    assert_eq!(binding(lookalike.as_bytes(), &file), Binding::Unknown);
 }
 
 #[test]

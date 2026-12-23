@@ -60,9 +60,10 @@ impl Binding {
 /// The binding of `image` in `printed`, a complete `hdiutil info -plist`
 /// output. An entry is ours when its unescaped `image-path` equals `image`
 /// after both are resolved (so `/tmp` and `/private/tmp` agree). An entry
-/// whose path cannot be resolved is not ours: ours exists, so an alias of
-/// it would resolve. Our own path failing to resolve, and anything
-/// unexpected in the plist, give `Unknown`.
+/// whose path cannot be resolved is another image (ours exists, so an
+/// alias of it would resolve), unless it ends in our preview folder's name
+/// and our file name: then the read is `Unknown`. Our own path failing to
+/// resolve, and anything unexpected in the plist, give `Unknown`.
 pub(crate) fn binding(printed: &[u8], image: &Path) -> Binding {
     let Ok(image) = std::fs::canonicalize(image) else {
         return Binding::Unknown;
@@ -88,12 +89,28 @@ pub(crate) fn binding(printed: &[u8], image: &Path) -> Binding {
             return Binding::Unknown;
         };
         let same = Path::new(path) == image
-            || std::fs::canonicalize(path).is_ok_and(|resolved| resolved == image);
+            || match std::fs::canonicalize(path) {
+                Ok(resolved) => resolved == image,
+                // Unresolvable and named like ours (the same preview folder
+                // name, which is random, and file name): it could be ours
+                // under a path that no longer resolves, so the read is
+                // untrusted. Any other name is another image.
+                Err(_) if tail(Path::new(path)) == tail(&image) => return Binding::Unknown,
+                Err(_) => false,
+            };
         if same {
             ours.push(attached);
         }
     }
     Binding::Entries(ours)
+}
+
+/// A path's last two components: a preview folder's random name and the
+/// image's file name.
+fn tail(path: &Path) -> Vec<&std::ffi::OsStr> {
+    let mut names: Vec<_> = path.iter().rev().take(2).collect();
+    names.reverse();
+    names
 }
 
 /// An entry's disks and mount points; None when an entity has no disk, a

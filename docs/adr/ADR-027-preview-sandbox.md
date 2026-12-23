@@ -344,9 +344,14 @@ volume went away but its disk remained), cleanup removes nothing and detaches on
 **The binding, the root's ACL and leftovers** (amended 2026-12-23). Prerequisites 2 and 3 above are met
 as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews off.
 - *Binding (prerequisite 2).* `hdiutil info -plist` is the one source that ties a disk to an image path.
-  An entry is ours when its unescaped `image-path` resolves to our image file. Its disk is the first
-  system entity's whole disk. A read that fails, times out, prints more than 16 KiB, or does not parse
-  into the expected shape is unknown: never evidence, never permission to detach. An attach is
+  An entry is ours when its unescaped `image-path` resolves to our image file. An entry whose path no
+  longer resolves is another image, unless it ends in our preview folder's (random) name and our file
+  name; then the read is unknown. Its disk is the first system entity's whole disk. Seen on macOS
+  27.2.1 for an attached APFS image, `image-path` is the resolved path (`/private/...`). Its system
+  entities, in order, are the whole disk (partition scheme), its APFS partition, the synthesized
+  container disk and the container's volume, and only the volume carries `mount-point`. A read that
+  fails, times out, prints more than 1 MiB, or does not parse into the expected shape is unknown:
+  never evidence, never permission to detach. An attach is
   accepted only when the listing shows our image exactly once, mounted at our mount point, on the disk
   our attach printed. Every detach, plain or forced, first takes a fresh read that must still tie the
   disk to our image. The forced detach also still needs our volume mounted here. This closes the

@@ -313,8 +313,11 @@ fn leftover_command(state: &Binding, preview: &std::path::Path) -> (&'static str
     }
 }
 
-/// The most of a tool's output kept: the attach step prints a few lines.
-const OUTPUT_MAX: u64 = 16 * 1024;
+/// The most of a tool's output kept. The attach prints a few lines; the
+/// listing grows with every image attached on the machine (simulator
+/// runtimes and disk images on a developer's Mac), so the cap is generous:
+/// a listing past it is unknown, and previews would refuse.
+const OUTPUT_MAX: u64 = 1 << 20;
 
 /// How a tool step ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

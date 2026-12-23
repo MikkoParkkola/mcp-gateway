@@ -66,17 +66,30 @@ fn calls(log: &Path) -> Vec<String> {
         .collect()
 }
 
-/// A listing with one entry per `(image path, disk, mount point)`.
+/// A listing with one entry per `(image path, disk, mount point)`, each in
+/// the shape seen on macOS 27.2.1 for an attached APFS image: the whole disk
+/// (partition scheme), its APFS partition, the synthesized container disk
+/// (here the disk's name with a 0 added) and the container's volume, the
+/// one entity that carries the mount point.
 fn listing(entries: &[(&Path, &str, Option<&Path>)]) -> String {
     let entry = |(path, disk, mount): &(&Path, &str, Option<&Path>)| {
         let mount = mount.map_or(String::new(), |m| {
             format!("<key>mount-point</key><string>{}</string>", m.display())
         });
+        let hint = |h: &str| format!("<key>content-hint</key><string>{h}</string>");
         format!(
-            "<dict><key>image-path</key><string>{}</string><key>system-entities</key><array>\
-             <dict><key>dev-entry</key><string>{disk}</string></dict>\
-             <dict><key>dev-entry</key><string>{disk}s1</string>{mount}</dict></array></dict>",
-            path.display()
+            "<dict><key>image-path</key><string>{}</string><key>owner-uid</key><integer>501</integer>\
+             <key>system-entities</key><array>\
+             <dict>{}<key>dev-entry</key><string>{disk}</string></dict>\
+             <dict>{}<key>dev-entry</key><string>{disk}s1</string></dict>\
+             <dict>{}<key>dev-entry</key><string>{disk}0</string></dict>\
+             <dict>{}<key>dev-entry</key><string>{disk}0s1</string>{mount}</dict>\
+             </array></dict>",
+            path.display(),
+            hint("GUID_partition_scheme"),
+            hint("Apple_APFS"),
+            hint("container"),
+            hint("volume"),
         )
     };
     let entries: String = entries.iter().map(entry).collect();
@@ -173,7 +186,7 @@ fn an_untrusted_listing_permits_no_detach() {
     let disk = ImageDisk::from_attach_output(b"/dev/disk6\tGUID\n").expect("a disk");
     let ours = listing(&[(&dir.image_path(), "/dev/disk6", Some(&dir.mount_path()))]);
     let cut = ours[..ours.len() / 2].to_owned();
-    let big = format!("{}{}", " ".repeat(20 * 1024), ours);
+    let big = format!("{}{}", " ".repeat((1 << 20) + 1), ours);
     let infos = [
         ("fails", "[ \"$1\" = info ] && exit 1\nexit 0".to_owned()),
         (
