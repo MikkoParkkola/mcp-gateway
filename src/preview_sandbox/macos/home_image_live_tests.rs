@@ -5,6 +5,7 @@
 //! mount point after the volume goes away, and the root's ACL step. The
 //! fixtures and bounded helpers are the parent rows' own.
 
+use std::io::Write as _;
 use std::os::unix::fs::DirBuilderExt as _;
 use std::time::Duration;
 
@@ -31,13 +32,10 @@ fn the_reader_accepts_this_machines_whole_listing() {
         .count();
     // Written to the stderr handle directly: the harness keeps a passing
     // row's eprintln! output out of the log, but not this.
-    {
-        use std::io::Write as _;
-        let _ = writeln!(
-            std::io::stderr(),
-            "hdiutil listing: attached images = {entries}"
-        );
-    }
+    let _ = writeln!(
+        std::io::stderr(),
+        "hdiutil listing: attached images = {entries}"
+    );
     assert_eq!(
         super::super::binding(&printed, &probe),
         super::super::Binding::Entries(Vec::new()),
