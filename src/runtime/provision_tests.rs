@@ -317,9 +317,10 @@ fn wiring_file_entry_reports_parse_error() {
 // ── Unknown top-level keys are refused, not dropped ─────────────────────────
 
 /// A descriptor file holding `body` after a valid header, compiled through
-/// the file entry point; the file is removed afterwards.
+/// the file entry point, in a temp directory of its own.
 fn compile_file_with(file: &str, body: &str) -> Result<CompileReport, ProvisionError> {
-    let path = std::env::temp_dir().join(file);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(file);
     std::fs::write(
         &path,
         format!(
@@ -327,9 +328,7 @@ fn compile_file_with(file: &str, body: &str) -> Result<CompileReport, ProvisionE
         ),
     )
     .unwrap();
-    let result = compile_descriptor_file(&path, false);
-    let _ = std::fs::remove_file(&path);
-    result
+    compile_descriptor_file(&path, false)
 }
 
 // Mutant: drop `deny_unknown_fields` from `SandboxDescriptor` (the old key

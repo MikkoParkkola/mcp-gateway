@@ -212,8 +212,10 @@ pub struct OciLinuxResources {
 ///
 /// This is the macOS-native representation of an OCI-compatible sandbox.
 /// It carries all the semantic information from the OCI bundle in a format
-/// suitable for Apple's Hypervisor.framework APIs.
+/// suitable for Apple's Hypervisor.framework APIs. A saved plan with an
+/// unknown key (one from an older release, a typo) is refused on reload.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct AppleVmSpec {
     /// VM identifier (from SandboxDescriptor.name).
     pub vm_name: String,

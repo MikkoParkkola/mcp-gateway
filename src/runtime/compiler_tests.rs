@@ -381,6 +381,16 @@ fn apple_vm_spec_serializes_to_standard_json() {
     // Round-trip
     let restored: AppleVmSpec = serde_json::from_str(&json).unwrap();
     assert_eq!(spec, restored);
+
+    // A saved plan with a key that is no field is refused, not dropped.
+    // Mutant: drop `deny_unknown_fields` from `AppleVmSpec`.
+    let mut stale: serde_json::Value = serde_json::from_str(&json).unwrap();
+    stale["memory_bridg"] = serde_json::json!({"endpoint": "x", "namespace": "y"});
+    let err = serde_json::from_value::<AppleVmSpec>(stale).unwrap_err();
+    assert!(
+        err.to_string().contains("unknown field `memory_bridg`"),
+        "{err}"
+    );
 }
 
 // ── MIK-5226.SEC.1: gVisor emits capabilities (no silent drop) ───────────
