@@ -534,6 +534,11 @@ fn capability_changes(
         .into_iter()
         .map(|(record, content, actual)| CapabilityChange {
             key: record.change_key(),
+            serving: if backend.serves_file(&record.file) {
+                crate::decisions::Serving::Served
+            } else {
+                crate::decisions::Serving::Off
+            },
             file: record.file,
             actual,
             loaded_as: record.loaded_as,
