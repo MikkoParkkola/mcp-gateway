@@ -143,7 +143,15 @@ fn a_live_double_forked_escapee_is_found_and_killed() {
     );
 }
 
+/// `path` with every symlink resolved. Seatbelt matches the resolved path,
+/// and the temp dir sits under `/var`, a symlink to `/private/var`: a rule
+/// written for the unresolved path never matches.
+fn resolved(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).expect("resolve the temp dir")
+}
+
 /// The run profile for a preview home at `home`, with `protected` denied.
+/// Both must be resolved paths (see [`resolved`]).
 fn run_profile(home: &Path, protected: &[PathBuf]) -> String {
     build(&ProfileInputs {
         home,
@@ -188,8 +196,9 @@ fn answers(out: &Path) -> (u32, String, String) {
 fn an_escapee_that_drops_its_environment_is_not_found_but_stays_confined() {
     let id = preview_id("cleared");
     let dir = tempfile::tempdir().expect("a temp dir");
-    let home = dir.path().join("home");
-    let secret = dir.path().join("secret");
+    let root = resolved(dir.path());
+    let home = root.join("home");
+    let secret = root.join("secret");
     std::fs::create_dir_all(&home).expect("the home");
     std::fs::create_dir_all(&secret).expect("the protected dir");
     let canary = secret.join("canary");
@@ -324,7 +333,7 @@ fn sudo(args: &[&str]) -> bool {
 #[test]
 fn a_set_uid_program_under_the_run_profile_is_refused_or_not_elevated() {
     let dir = tempfile::tempdir().expect("a temp dir");
-    let home = dir.path().join("home");
+    let home = resolved(dir.path()).join("home");
     std::fs::create_dir_all(&home).expect("the home");
     let plain = home.join("plain-sleep");
     std::fs::copy("/bin/sleep", &plain).expect("copy sleep");
