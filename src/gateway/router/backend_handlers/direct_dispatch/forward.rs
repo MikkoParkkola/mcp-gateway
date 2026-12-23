@@ -70,13 +70,9 @@ pub(super) async fn forward_sanitized(
     #[cfg(test)]
     direct_idempotency::seams::before_mark().await;
     direct_idempotency::mark(admitted.lease.as_ref());
-    // Held across the dispatch: the meta cache's reads of this backend are
-    // stranded when the call ends, however it ends.
-    let _wrote = if is_recent_write(scope, envelope, propagation, admitted.call.tool) {
-        state.meta_mcp.sending_write(admitted.call.server)
-    } else {
-        None
-    };
+    // Held across the dispatch (see `write_guard`).
+    let call = &admitted.call;
+    let _wrote = write_guard(scope, envelope, propagation, call.server, call.tool);
     let cancel_on = admitted.cancel_on.take();
     let forward = Box::pin(dispatch_armed(
         admitted.idem_reservation.as_mut(),
@@ -201,12 +197,9 @@ pub(super) async fn forward_plain(
     #[cfg(test)]
     direct_idempotency::seams::before_mark().await;
     direct_idempotency::mark(admitted.lease.as_ref());
-    // Held across the dispatch, as in the sanitized arm.
-    let _wrote = if is_recent_write(scope, envelope, propagation, admitted.call.tool) {
-        state.meta_mcp.sending_write(admitted.call.server)
-    } else {
-        None
-    };
+    // Held across the dispatch (see `write_guard`).
+    let call = &admitted.call;
+    let _wrote = write_guard(scope, envelope, propagation, call.server, call.tool);
     let cancel_on = admitted.cancel_on.take();
     let forward = Box::pin(dispatch_armed(
         admitted.idem_reservation.as_mut(),
@@ -251,15 +244,19 @@ pub(super) async fn forward_plain(
     Ok(answered)
 }
 
-/// Whether this forward is a recent write for the restart warning: a
+/// The write guard for this forward, `None` when it is not a write: a
 /// `tools/call` by what the caller's own slot declares for the tool, any other
-/// method unless it is on the read list.
-fn is_recent_write(
-    scope: Scope<'_>,
+/// method unless it is on the read list. The caller holds the guard until the
+/// call ends, however it ends, so the backend's cached reads are stranded only
+/// after the write is done and a read racing it cannot store a fresh-looking
+/// copy.
+fn write_guard<'a>(
+    scope: Scope<'a>,
     envelope: &Envelope,
     propagation: &Propagation,
+    server: &str,
     tool: &str,
-) -> bool {
+) -> Option<crate::cache::WriteGuard<'a>> {
     let effect = (envelope.method == "tools/call")
         .then(|| {
             scope
@@ -269,4 +266,6 @@ fn is_recent_write(
         })
         .flatten();
     crate::gateway::recent_writes::direct_method_counts(&envelope.method, effect)
+        .then(|| scope.state.meta_mcp.sending_write(server))
+        .flatten()
 }
