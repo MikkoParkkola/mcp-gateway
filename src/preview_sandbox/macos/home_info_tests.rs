@@ -211,7 +211,11 @@ fn anything_unexpected_is_unknown_never_empty() {
             "a key given twice",
             NONE_ATTACHED.replace("<array/>", "<array/><key>images</key><array/>"),
         ),
-        ("no envelope", good.replace("<plist version=\"1.0\">", "").replace("</plist>", "")),
+        (
+            "no envelope",
+            good.replace("<plist version=\"1.0\">", "")
+                .replace("</plist>", ""),
+        ),
         ("an unclosed envelope", good.replace("</plist>", "")),
         ("a second envelope", format!("{good}{good}")),
         ("a value after the envelope", format!("{good}<dict/>")),

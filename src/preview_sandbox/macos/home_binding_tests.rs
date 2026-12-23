@@ -245,9 +245,15 @@ fn a_mount_point_that_lists_an_acl_entry_refuses_before_the_attach() {
         matches!(&made, Err(crate::preview_sandbox::Refusal::Step(t)) if t.contains("access control list")),
         "{made:?}"
     );
-    let attaches = calls(&log).into_iter().filter(|c| c.starts_with("attach")).count();
+    let attaches = calls(&log)
+        .into_iter()
+        .filter(|c| c.starts_with("attach"))
+        .count();
     assert_eq!(attaches, 0, "nothing was attached: {:?}", calls(&log));
-    assert!(!path.exists(), "no attach was tried, so the folder is removed");
+    assert!(
+        !path.exists(),
+        "no attach was tried, so the folder is removed"
+    );
 }
 
 #[test]
@@ -466,7 +472,16 @@ fn leftovers_get_one_warning_with_no_names_and_are_never_deleted() {
     assert_eq!(lines.len(), 1, "exactly one warning: {warnings}");
     assert!(lines[0].contains("folders=2"), "{}", lines[0]);
     assert!(lines[0].contains("still running"), "{}", lines[0]);
-    assert!(!warnings.contains("/dev/disk"), "no device names: {warnings}");
-    assert!(!warnings.contains(" p\n") && !warnings.contains("hdiutil detach"), "{warnings}");
-    assert!(dir.path().is_dir() && image.is_file() && other.path().is_dir(), "nothing is deleted");
+    assert!(
+        !warnings.contains("/dev/disk"),
+        "no device names: {warnings}"
+    );
+    assert!(
+        !warnings.contains(" p\n") && !warnings.contains("hdiutil detach"),
+        "{warnings}"
+    );
+    assert!(
+        dir.path().is_dir() && image.is_file() && other.path().is_dir(),
+        "nothing is deleted"
+    );
 }

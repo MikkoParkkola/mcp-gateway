@@ -301,7 +301,9 @@ fn report_leftovers(root: &Root) {
                     .then(|| entry.path())
             })
     };
-    let found: usize = folders(root.path()).map(|gateway| folders(&gateway).count()).sum();
+    let found: usize = folders(root.path())
+        .map(|gateway| folders(&gateway).count())
+        .sum();
     if found > 0 {
         tracing::warn!(
             root = %root.path().display(),
