@@ -123,22 +123,26 @@ impl CapabilityBackend {
         }
     }
 
-    /// The files the catalogue serves capabilities from now, to ask of every
-    /// file in one listing. By the file, not the name: another file may serve
-    /// the same name. The paths are copied, so no catalogue lock is held
-    /// while the disk is read.
+    /// Whether the catalogue serves a capability loaded from `file`. By the
+    /// file, not the name: another file may serve the same name.
     #[cfg(feature = "webui")]
-    pub(crate) fn served_files(&self) -> ServedFiles {
-        let caps = self.capabilities.read();
-        ServedFiles {
-            paths: caps
-                .sources
-                .iter()
-                .flatten()
-                .map(|source| source.path.clone())
-                .collect(),
-            resolved: std::cell::OnceCell::new(),
-        }
+    pub(crate) fn serves_file(&self, file: &str) -> bool {
+        let served: Vec<String> = {
+            let caps = self.capabilities.read();
+            let mut paths = caps.sources.iter().flatten().map(|source| &source.path);
+            if paths.clone().any(|path| path == file) {
+                return true;
+            }
+            paths.map(Clone::clone).collect()
+        };
+        // Another spelling of the same file (a root reached by a link). Only
+        // when the text matches nothing, so a listing rarely touches the disk.
+        let Ok(wanted) = std::fs::canonicalize(file) else {
+            return false;
+        };
+        served
+            .iter()
+            .any(|path| std::fs::canonicalize(path).is_ok_and(|path| path == wanted))
     }
 
     /// Store `record` for `file` under a fresh mark, in one step and only
@@ -566,37 +570,5 @@ async fn detect_rug_pulls_in_dir(
                 lock_digest: String::new(),
             });
         }
-    }
-}
-
-/// The paths the catalogue served at one moment, from
-/// [`CapabilityBackend::served_files`].
-#[cfg(feature = "webui")]
-pub(crate) struct ServedFiles {
-    paths: Vec<String>,
-    /// The served paths resolved on disk, made at most once per snapshot and
-    /// only when a file's text matches none of them.
-    resolved: std::cell::OnceCell<Vec<std::path::PathBuf>>,
-}
-
-#[cfg(feature = "webui")]
-impl ServedFiles {
-    /// Whether a capability loaded from `file` is served: by the text first,
-    /// then by another spelling of the same file (a root reached by a link).
-    pub(crate) fn serves(&self, file: &str) -> bool {
-        if self.paths.iter().any(|path| path == file) {
-            return true;
-        }
-        let Ok(wanted) = std::fs::canonicalize(file) else {
-            return false;
-        };
-        self.resolved
-            .get_or_init(|| {
-                let paths = self.paths.iter();
-                paths
-                    .filter_map(|path| std::fs::canonicalize(path).ok())
-                    .collect()
-            })
-            .contains(&wanted)
     }
 }
