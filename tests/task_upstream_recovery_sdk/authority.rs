@@ -92,6 +92,9 @@ pub fn write_authenticated_config(
         auto_discover: true,
         audiences: vec![AUDIENCE.to_string()],
         allowed_domains: Vec::new(),
+        // This issuer stands for an IdP that verifies the addresses it signs,
+        // so its verified email may select the owner's policy below.
+        email_trusted: true,
     }];
     config.key_server.policies = grants
         .iter()

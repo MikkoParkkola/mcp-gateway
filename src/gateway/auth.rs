@@ -1430,6 +1430,7 @@ mod tests {
 
         // First two requests should succeed
         let named = |name: &str| AuthenticatedClient {
+            quota_principal: None,
             principal: String::new(),
             name: name.to_string(),
             rate_limit: 0,
