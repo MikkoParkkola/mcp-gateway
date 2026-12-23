@@ -12,7 +12,7 @@ use std::os::unix::process::ExitStatusExt as _;
 use std::process::Child;
 use std::time::{Duration, Instant};
 
-use super::{MARK, MARK_VALUE, Rig, err, gateway_bin, helper, inside, lines, plan, rig};
+use super::{MARK, MARK_VALUE, Rig, err, helper, helper_command, inside, lines, plan, rig};
 use super::{denied_inside, readable_inside};
 
 /// M1: a descriptor inherited without close-on-exec refuses before the
@@ -23,14 +23,14 @@ fn m1_a_stray_descriptor_refuses_before_the_target_runs() {
     let ran = rig.public.join("ran");
     let target = ["/usr/bin/touch", ran.to_str().unwrap()];
     let plan = plan(&rig, &target, &[], 30);
-    let out = helper(&plan, Some(r#"exec 5</dev/null; exec "$0" "$@""#));
+    let out = helper(&plan, Some("exec 5</dev/null; "));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(97), "{stderr}");
     let named = stderr.contains("checking descriptors (inherited: [5])");
     assert!(named, "{stderr}");
     assert!(!ran.exists(), "the target ran");
 
-    let control = helper(&plan, Some(r#"exec "$0" "$@""#));
+    let control = helper(&plan, None);
     assert!(control.status.success(), "{}", err(&control));
     assert!(ran.exists(), "the control's target did not run");
 }
@@ -121,13 +121,12 @@ impl Drop for Spinner {
 fn spinner(cpu: u64) -> Spinner {
     let rig = rig();
     let target = ["/usr/bin/perl", "-e", "1 while 1"];
-    let plan = plan(&rig, &target, &[], cpu).to_string();
+    let plan = plan(&rig, &target, &[], cpu);
     // The gateway's own isolated home: beside the preview home, in the
-    // folder the spinner owns.
+    // folder the spinner owns. The shell execs the helper, so the child's
+    // pid is the spinner's.
     let gateway_home = rig.home.parent().unwrap().join("gateway");
-    let inherit = gateway_bin::Inherit::Nothing;
-    let mut command = gateway_bin::command(&gateway_home, inherit);
-    command.arg("__preview-sandbox").arg(plan);
+    let mut command = helper_command(&plan, &gateway_home, "");
     let child = command.spawn().unwrap(); // spawn-check: waits for exit: Spinner kills and reaps it
     Spinner {
         child,

@@ -86,20 +86,30 @@ pub(crate) fn plan(rig: &Rig, target: &[&str], env: &[(&str, &str)], cpu: u64) -
     })
 }
 
-/// The helper run on `plan` to its end, optionally behind a `/bin/sh`
-/// wrapper `script` that execs it.
-pub(crate) fn helper(plan: &Value, script: Option<&str>) -> Output {
-    let home = tempfile::tempdir().unwrap();
+/// Closes every descriptor above 2 that this test process hands its
+/// children (macOS CI showed 4, 5 and 9 under `cargo test`, most likely the
+/// jobserver's pipes; the helper rightly refuses them), so the helper starts
+/// as a clean gateway would start it. `/bin/sh` closes them, as std cannot
+/// without `unsafe`.
+const CLEAN: &str =
+    r#"for fd in /dev/fd/*; do n=${fd##*/}; if [ "$n" -gt 2 ]; then eval "exec $n>&-"; fi; done; "#;
+
+/// A command for the helper on `plan`, its gateway home `home`: the
+/// descriptors closed first, then `then` (shell text, may be empty), then
+/// the helper.
+pub(crate) fn helper_command(plan: &Value, home: &Path, then: &str) -> std::process::Command {
+    let script = format!(r#"{CLEAN}{then}exec "$0" "$@""#);
     let inherit = gateway_bin::Inherit::Nothing;
-    let mut command = match script {
-        None => gateway_bin::command(home.path(), inherit),
-        Some(script) => gateway_bin::wrapped(&["/bin/sh", "-c", script], home.path(), inherit),
-    };
+    let mut command = gateway_bin::wrapped(&["/bin/sh", "-c", &script], home, inherit);
+    command.arg("__preview-sandbox").arg(plan.to_string());
     command
-        .arg("__preview-sandbox")
-        .arg(plan.to_string())
-        .output()
-        .unwrap()
+}
+
+/// The helper run on `plan` to its end, `then` run in its shell first.
+pub(crate) fn helper(plan: &Value, then: Option<&str>) -> Output {
+    let home = tempfile::tempdir().unwrap();
+    let mut command = helper_command(plan, home.path(), then.unwrap_or(""));
+    command.output().unwrap()
 }
 
 /// `target` run inside `rig`'s profile with the default plan.
