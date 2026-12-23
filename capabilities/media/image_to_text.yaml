@@ -1,4 +1,4 @@
-sha256: 7733e5b0406a2d6912529b56422dbb7b18711daddd26b29cbdfe74c1b873ca10
+sha256: 5750959821ee08038e28e01107c42eec398056ea0e2d57d82f992b3fc965780c
 fulcrum: "1.0"
 name: image_to_text
 description: >
@@ -15,6 +15,8 @@ schema:
         description: Publicly accessible URL of the image to process
         examples:
           - "https://example.com/invoice.png"
+        # A media file the service fetches.
+        service_loads_address: load
       language:
         type: string
         description: OCR language code (ISO 639-1)

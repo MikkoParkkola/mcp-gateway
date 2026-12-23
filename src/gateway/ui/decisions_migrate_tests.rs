@@ -493,3 +493,36 @@ async fn a_misplaced_lock_offers_relocation_only() {
     );
     assert!(prior_files(&bench).is_empty());
 }
+
+/// A repair is used once too: after it committed and the corrupt bytes were
+/// put back by hand, the repair item reopens under its id, and a delayed copy
+/// of the first accept is refused as changed; the restored bytes stay. Fails
+/// if `migrate::accept` hands the migration writer no confirmation
+/// (`confirmed: None`), so the writer neither checks nor advances the epoch.
+#[tokio::test]
+async fn a_replayed_repair_after_a_hand_restore_writes_nothing() {
+    let bench = Bench::start_with_lock(&files(), LockFile::Bytes(BROKEN.as_bytes().to_vec())).await;
+    let first = item(&bench, CORRUPT).await;
+    let id = first["id"].as_str().unwrap();
+    let (_, shown) = candidates(&bench, id).await;
+    let body = accept_of(&bench, &first, &shown, &[("b.yaml", files()[0].1.as_str())]);
+    let (status, reply) = bench.resolve_as(APPROVER, id, &body).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    std::fs::write(lock_path(&bench), BROKEN).expect("the corrupt bytes back");
+    bench.backend.refresh_lock().await;
+    served_when(&bench.state, |listed| {
+        of_kind(listed, CORRUPT)
+            .iter()
+            .any(|again| again["id"] == first["id"])
+    })
+    .await;
+    let (status, reply) = bench.resolve_as(APPROVER, id, &body).await;
+    assert_eq!(
+        (status, reply["error"].clone()),
+        (StatusCode::CONFLICT, json!("scope_changed")),
+        "{reply}"
+    );
+    let text = std::fs::read_to_string(lock_path(&bench)).expect("the lock");
+    assert_eq!(text, BROKEN, "the restored bytes stay");
+    assert_eq!(prior_files(&bench).len(), 1, "{:?}", prior_files(&bench));
+}

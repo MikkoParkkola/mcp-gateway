@@ -212,6 +212,11 @@ pub struct RugPullRecord {
     #[serde(skip)]
     #[cfg_attr(not(feature = "webui"), expect(dead_code))]
     pub(crate) relative: String,
+    /// The digest of the lock the web UI's reconcile judged this record by,
+    /// set on the copy it hands the list; empty on a stored record.
+    #[serde(skip)]
+    #[cfg_attr(not(feature = "webui"), expect(dead_code))]
+    pub(crate) lock_digest: String,
 }
 
 /// Why a rug-pull record exists.
