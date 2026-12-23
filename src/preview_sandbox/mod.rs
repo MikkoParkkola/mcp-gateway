@@ -15,7 +15,9 @@ mod control_client;
 #[cfg(unix)]
 mod control_msg;
 mod fetch;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+// Its users' conditions together: the Linux helper, and the macOS module,
+// which every unix test build compiles too.
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
 mod helper_args;
 #[cfg(unix)]
 mod launch;

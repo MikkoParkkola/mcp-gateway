@@ -11,7 +11,7 @@ use std::ffi::OsString;
 use serde::{Deserialize, Serialize};
 
 use super::MARK;
-use crate::preview_sandbox::helper_args::{PROCESS_HEADROOM, decode};
+use crate::preview_sandbox::helper_args::decode;
 
 /// The helper's whole plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,7 +33,7 @@ pub(crate) struct Plan {
     /// one that catches or ignores SIGXCPU is not ended by this.
     pub(crate) cpu: u64,
     /// The user's process count when the gateway looked; the limit is this
-    /// plus [`PROCESS_HEADROOM`].
+    /// plus the shared headroom (`helper_args::PROCESS_HEADROOM`).
     pub(crate) processes: u64,
 }
 
@@ -60,9 +60,23 @@ pub(crate) fn parse(arg: Option<&OsString>) -> Result<Plan, String> {
     Ok(plan)
 }
 
+/// The largest CPU limit a plan may ask for, in seconds: far past the 30 s
+/// preview, and far below `RLIM_INFINITY`, which would switch the limit off.
+const MAX_CPU_SECONDS: u64 = 3600;
+
+/// The largest process count a plan may carry: past any per-user limit
+/// macOS allows, and far below `RLIM_INFINITY` once the headroom is added.
+const MAX_PROCESSES: u64 = 1_000_000;
+
+/// Environment name prefixes macOS removes when it starts `sandbox-exec`
+/// (a platform binary, so dyld drops them): a plan naming one would hand
+/// the target an environment other than the one it states.
+const STRIPPED: [&str; 2] = ["DYLD_", "__XPC_DYLD_"];
+
 /// Refuse an empty field, a relative program, a NUL anywhere, an
-/// environment entry that is unnamed, holds `=`, repeats or names the
-/// marker, a limit of zero, and a process count the headroom overflows.
+/// environment entry that is unnamed, holds `=`, repeats, names the marker
+/// or one macOS strips, a CPU limit of zero or past [`MAX_CPU_SECONDS`],
+/// and a process count of zero or past [`MAX_PROCESSES`].
 fn check(plan: &Plan) -> Result<(), String> {
     let refused = |why: &str| Err(format!("checking the plan ({why})"));
     let has_nul = |text: &String| text.contains('\0');
@@ -84,6 +98,12 @@ fn check(plan: &Plan) -> Result<(), String> {
         if name == MARK {
             return refused("the environment already holds the marker");
         }
+        if STRIPPED.iter().any(|prefix| name.starts_with(prefix)) {
+            // The name alone: a value may be a secret.
+            return Err(format!(
+                "checking the plan (the environment name {name} is removed by macOS before the target starts)"
+            ));
+        }
         if !names.insert(name) {
             return refused("an environment name given twice");
         }
@@ -102,11 +122,11 @@ fn check(plan: &Plan) -> Result<(), String> {
     if texts.chain(env).chain(&plan.profile.protected).any(has_nul) {
         return refused("a NUL byte");
     }
-    if plan.cpu == 0 {
-        return refused("a CPU limit of zero");
+    if plan.cpu == 0 || plan.cpu > MAX_CPU_SECONDS {
+        return refused("a CPU limit of zero or past an hour");
     }
-    if plan.processes == 0 || plan.processes.checked_add(PROCESS_HEADROOM).is_none() {
-        return refused("a process count of zero or past the largest");
+    if plan.processes == 0 || plan.processes > MAX_PROCESSES {
+        return refused("a process count of zero or past a million");
     }
     Ok(())
 }

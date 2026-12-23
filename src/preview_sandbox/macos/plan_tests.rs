@@ -103,12 +103,40 @@ fn u2_a_nul_byte_is_refused_anywhere() {
 }
 
 #[test]
-fn u2_limits_of_zero_or_an_overflowing_count_are_refused() {
-    no(|p| p["cpu"] = json!(0), "a CPU limit of zero");
+fn u2_limits_out_of_range_are_refused() {
+    let cpu = "a CPU limit of zero or past an hour";
+    no(|p| p["cpu"] = json!(0), cpu);
+    no(|p| p["cpu"] = json!(3601), cpu);
+    // RLIM_INFINITY on macOS, which would switch the limit off.
+    no(|p| p["cpu"] = json!(i64::MAX), cpu);
     no(|p| p["cpu"] = json!(-1), "reading the plan");
-    let mut one = good();
-    one["cpu"] = json!(1);
-    assert_eq!(parsed(&one).unwrap().cpu, 1);
-    no(|p| p["processes"] = json!(0), "a process count");
-    no(|p| p["processes"] = json!(u64::MAX), "a process count");
+    for edge in [1, 3600] {
+        let mut plan = good();
+        plan["cpu"] = json!(edge);
+        assert_eq!(parsed(&plan).unwrap().cpu, edge);
+    }
+    let count = "a process count of zero or past a million";
+    no(|p| p["processes"] = json!(0), count);
+    no(|p| p["processes"] = json!(1_000_001), count);
+    no(|p| p["processes"] = json!(u64::MAX), count);
+    let mut most = good();
+    most["processes"] = json!(1_000_000);
+    assert_eq!(parsed(&most).unwrap().processes, 1_000_000);
+}
+
+#[test]
+fn u2_a_name_macos_strips_is_refused_by_name_alone() {
+    for name in ["DYLD_INSERT_LIBRARIES", "__XPC_DYLD_LIBRARY_PATH"] {
+        let mut plan = good();
+        plan["env"] = json!([["PATH", "/bin"], [name, "secret-value"]]);
+        let e = parsed(&plan).unwrap_err();
+        assert!(
+            e.contains(&format!("the environment name {name} is removed")),
+            "{e}"
+        );
+        assert!(!e.contains("secret-value"), "{e}");
+    }
+    let mut kept = good();
+    kept["env"] = json!([["PATH", "/bin"], ["XDYLD_X", "1"]]);
+    assert!(parsed(&kept).is_ok());
 }
