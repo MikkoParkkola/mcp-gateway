@@ -14,7 +14,7 @@
 
 # THROWAWAY PROBE (never merged): prints pnpm evidence, then fails the build.
 FROM mirror.gcr.io/library/node:24-trixie-slim AS pnpm-probe
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates openssl file binutils
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates openssl file binutils git
 COPY docker/pnpm-probe.sh /pnpm-probe.sh
 COPY docker/pnpm-probe2.sh /pnpm-probe2.sh
 COPY docker/pnpm-probe-offline.sh /pnpm-probe-offline.sh
