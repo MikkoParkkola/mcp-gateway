@@ -218,8 +218,8 @@ impl StreamReader {
                     continue;
                 };
                 // A published config, a revoked credential, a withdrawn type
-                // or a last full check a second old: check again before this
-                // frame, not at the next page.
+                // or a last full check `CATALOGUE_AGE` old: check again before
+                // this frame, not at the next page.
                 if self.seen.moved(&self.hub, &self.name) {
                     match self.checked().await? {
                         Check::Pass => {}
