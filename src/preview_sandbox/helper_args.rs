@@ -21,10 +21,26 @@ pub(crate) const OPEN_FILES: u64 = 1024;
 pub(crate) const PROCESS_HEADROOM: u64 = 256;
 
 /// The one refusal every helper stage gives: `step` on stderr, exit
-/// [`REFUSED`].
+/// [`REFUSED`]. Control characters in `step` (a path, an OS error, a plan
+/// field) are written as `\u{..}` escapes, so the refusal is always one
+/// line the gateway can read and nothing in it can steer a terminal.
 pub(crate) fn refuse(step: &str) -> ExitCode {
+    let step = escape_controls(step);
     eprintln!("preview-sandbox: refused at {step}");
     ExitCode::from(REFUSED)
+}
+
+/// `text` with every control character escaped as `\u{..}`.
+pub(crate) fn escape_controls(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// The JSON plan argument `arg`, or the refusal text.
@@ -81,3 +97,8 @@ pub(crate) fn check_descriptors(listing: &str, exempt: Option<u32>) -> Result<()
         ))
     }
 }
+
+#[cfg(tp1)]
+#[cfg(test)]
+#[path = "helper_args_tests.rs"]
+mod tests;

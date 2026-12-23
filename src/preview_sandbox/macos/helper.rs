@@ -8,13 +8,22 @@
 //!
 //! Nothing outlives the gateway here: the helper becomes the target, so no
 //! process of the gateway's stays to watch it. If the gateway crashes, the
-//! CPU limit's SIGXCPU ends a process that spins with that signal's default
-//! action (macOS sends no SIGKILL at the hard limit). One that catches or
-//! ignores SIGXCPU, one that sleeps, or a forking one whose children each
-//! count their own time runs on with the run profile (no network, none of
-//! the protected paths, writes only in its home) until the next gateway
-//! start's marker scan or logout. A process that drops the marker from its
-//! environment and re-executes is not found by that scan.
+//! per-process limits stay (CPU seconds, file size, descriptors, processes)
+//! and the preview-wide ones end (the wall clock and the total memory, both
+//! kept by the gateway). The CPU limit's SIGXCPU ends a process that spins
+//! with that signal's default action; macOS sends no SIGKILL at the hard
+//! limit. One that catches or ignores SIGXCPU, one that sleeps, or a forking
+//! one whose children each count their own time runs on under the run
+//! profile (no network, none of the protected paths, writes only in its
+//! home) until someone ends it. No later gateway start promises to find it,
+//! and a logout ends it only if macOS ends that user's processes.
+//!
+//! Exit status [`crate::preview_sandbox::helper_args::REFUSED`] means only
+//! "refused before the hand-over to `sandbox-exec`". Once the exec has
+//! happened, `sandbox-exec` itself may fail to start the target (a profile
+//! the kernel will not load, a target the profile cannot read), with its own
+//! status and words; the gateway must treat that start failure as a refusal
+//! too, never as a server that ran.
 
 use std::convert::Infallible;
 use std::fs;
