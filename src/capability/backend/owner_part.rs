@@ -67,14 +67,17 @@ fn resolve_owner<'a>(
 ) -> Result<Option<Owner<'a>>, Answer> {
     let lexical = Path::new(root).join(relative);
     let canonical = std::fs::canonicalize(&lexical).map_err(|_| Answer::Unavailable)?;
+    let own_root = std::fs::canonicalize(root).ok();
     let mut owner: Option<Owner<'a>> = None;
     for (entry_root, entry_relative, resolved) in CapabilityBackend::canonical_entries(lock) {
         let path = Path::new(entry_root).join(entry_relative);
-        let may_own = path.file_name() == lexical.file_name()
-            && (Path::new(root).starts_with(entry_root) || Path::new(entry_root).starts_with(root));
+        let may_own = || {
+            path.file_name() == lexical.file_name()
+                && roots_overlap(own_root.as_deref(), entry_root)
+        };
         match resolved {
             Some(found) if found == canonical => {}
-            None if may_own => return Err(Answer::Unavailable),
+            None if may_own() => return Err(Answer::Unavailable),
             Some(_) | None => continue,
         }
         let sha256 = lock
@@ -95,6 +98,16 @@ fn resolve_owner<'a>(
     Ok(owner)
 }
 
+/// Whether an entry's root may hold the record's file: it contains or lies
+/// inside the record's root once both are resolved. A root that cannot be
+/// resolved may be the same folder by another spelling (a link), so it may.
+fn roots_overlap(own_root: Option<&Path>, entry_root: &str) -> bool {
+    match (own_root, std::fs::canonicalize(entry_root)) {
+        (Some(own), Ok(entry)) => own.starts_with(&entry) || entry.starts_with(own),
+        _ => true,
+    }
+}
+
 /// What `lock` says about `bytes`, read from `root`/`relative` and known as
 /// `file`, and the entry the judgement is made against (the record's own keys
 /// when no entry owns the file).
@@ -108,7 +121,10 @@ pub(crate) fn answer<'a>(
     match resolve_owner(lock, root, relative) {
         Err(why) => (why, (root, relative)),
         Ok(Some(owner)) => {
-            let approved = owner.sha256 == crate::hashing::sha256_hex(bytes);
+            // The loader's own verifier, at the owner's keys.
+            let approved = judge(lock, owner.root, owner.relative, file, bytes)
+                .finding
+                .is_some_and(|found| found.verdict == Verdict::Approved);
             let said = if approved {
                 Answer::Approved
             } else {

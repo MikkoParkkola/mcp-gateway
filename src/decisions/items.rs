@@ -269,9 +269,12 @@ fn changed_capabilities(set: &mut DecisionSet, live: &mut Vec<String>) -> (Vec<D
                 "scan_basis": "inferred",
                 "scan_reason": scan.is_none().then_some("unparsed"),
                 "tools_off": u8::from(change.serving == Serving::Off),
-                // Off since the change was seen: the catalogue keeps no time
-                // of the unload itself.
-                "off_since": (change.serving == Serving::Off).then(|| time(observed)),
+                // Off since this item was first seen with its tool off, which
+                // can be later than the item itself: the catalogue keeps no
+                // time of the unload.
+                "off_since": (change.serving == Serving::Off).then(|| {
+                    time(first_seen(&mut set.first_seen, now, &format!("{item_id}/off"), live))
+                }),
                 "observed_at": time(observed),
                 "refused_calls": null,
                 "refused_calls_reason": "not_linked",

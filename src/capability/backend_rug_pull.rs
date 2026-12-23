@@ -87,7 +87,7 @@ impl CapabilityBackend {
     /// The name an earlier record of `file` kept it under, for display only.
     fn earlier_name(&self, file: &str) -> Option<String> {
         let state = self.rug_pull_state.read();
-        state.get(file).and_then(|old| old.loaded_as.clone())
+        state.get(file).and_then(|(_, old)| old.loaded_as.clone())
     }
 
     /// Record the mismatches a load found, from its own findings: no file is
@@ -127,11 +127,33 @@ impl CapabilityBackend {
     /// file, not the name: another file may serve the same name.
     #[cfg(feature = "webui")]
     pub(crate) fn serves_file(&self, file: &str) -> bool {
-        let caps = self.capabilities.read();
-        caps.sources
+        let served: Vec<String> = {
+            let caps = self.capabilities.read();
+            let mut paths = caps.sources.iter().flatten().map(|source| &source.path);
+            if paths.clone().any(|path| path == file) {
+                return true;
+            }
+            paths.map(Clone::clone).collect()
+        };
+        // Another spelling of the same file (a root reached by a link). Only
+        // when the text matches nothing, so a listing rarely touches the disk.
+        let Ok(wanted) = std::fs::canonicalize(file) else {
+            return false;
+        };
+        served
             .iter()
-            .flatten()
-            .any(|source| source.path == file)
+            .any(|path| std::fs::canonicalize(path).is_ok_and(|path| path == wanted))
+    }
+
+    /// Store `record` for `file` under a fresh mark, in one step and only
+    /// while the stored record is the one under `mark`: a pass that judged
+    /// the older mark then clears nothing.
+    #[cfg(feature = "webui")]
+    fn replace_rug_pull_mark(&self, file: &str, mark: u64, record: RugPullRecord) {
+        let mut state = self.rug_pull_state.write();
+        if let Some(stored) = state.get_mut(file).filter(|(stored, _)| *stored == mark) {
+            *stored = (super::next_mark(), record);
+        }
     }
 
     /// Clear the record for `file` only if its observed hash is still
@@ -141,11 +163,21 @@ impl CapabilityBackend {
         let mut state = self.rug_pull_state.write();
         let current = state
             .get(file)
-            .is_some_and(|record| record.actual == actual);
+            .is_some_and(|(_, record)| record.actual == actual);
         if current {
             state.remove(file);
         }
         current
+    }
+
+    /// Clear the record for `file` only if it is still the one stored under
+    /// `mark`: a newer mark, even of the same bytes, is never dropped.
+    #[cfg(feature = "webui")]
+    fn clear_rug_pull_mark(&self, file: &str, mark: u64) {
+        let mut state = self.rug_pull_state.write();
+        if state.get(file).is_some_and(|(stored, _)| *stored == mark) {
+            state.remove(file);
+        }
     }
 
     /// Each pin mismatch still on disk, with its bytes read once and their
@@ -157,13 +189,16 @@ impl CapabilityBackend {
         let mut mismatches = Mismatches::default();
         // The records first, then the locks: a mark made under a newer lock
         // meanwhile is judged by locks at least as new.
-        let records = self.rug_pull_records();
+        let records = self.rug_pull_marks();
+        #[cfg(test)]
+        super::super::op_gate::reach(super::super::op_gate::Step::TickRecords);
         let in_force = self.lock_in_force();
         let on_disk = self.lock_on_disk_raw();
-        for record in records {
+        for (mark, record) in records {
             // A record made against a lock is judged by both locks again.
             if !record.root.is_empty() {
-                self.reconcile_locked(in_force.as_deref(), &on_disk, record, &mut mismatches);
+                let locks = (in_force.as_deref(), &on_disk);
+                self.reconcile_locked(locks, mark, record, &mut mismatches);
                 continue;
             }
             // Re-read under the configured root it was found in, with the
@@ -182,7 +217,7 @@ impl CapabilityBackend {
                 Ok(Ok(content)) => content,
                 // Gone: nothing is left to decide about.
                 Err(super::super::reader::Why::Failed(std::io::ErrorKind::NotFound)) => {
-                    self.clear_rug_pull_if(&record.file, &record.actual);
+                    self.clear_rug_pull_mark(&record.file, mark);
                     continue;
                 }
                 // Not UTF-8: read, but not judgeable as text.
@@ -214,7 +249,7 @@ impl CapabilityBackend {
                         .as_deref()
                         .is_none_or(|p| p.eq_ignore_ascii_case(&actual)) =>
                 {
-                    self.clear_rug_pull_if(&record.file, &record.actual);
+                    self.clear_rug_pull_mark(&record.file, mark);
                     continue;
                 }
                 Ok(_) => {}
@@ -238,8 +273,8 @@ impl CapabilityBackend {
     #[cfg(feature = "webui")]
     fn reconcile_locked(
         &self,
-        in_force: Option<&Lock>,
-        on_disk: &Result<Option<Lock>, ()>,
+        (in_force, on_disk): (Option<&Lock>, &Result<Option<Lock>, ()>),
+        mark: u64,
         record: RugPullRecord,
         out: &mut Mismatches,
     ) {
@@ -252,7 +287,7 @@ impl CapabilityBackend {
         let bytes = match read {
             Ok(bytes) => bytes,
             Err(Why::Failed(std::io::ErrorKind::NotFound)) => {
-                self.clear_rug_pull_if(&record.file, &record.actual);
+                self.clear_rug_pull_mark(&record.file, mark);
                 return;
             }
             Err(why) => {
@@ -283,7 +318,9 @@ impl CapabilityBackend {
         let content = String::from_utf8_lossy(&bytes).into_owned();
         match decide(in_force_says, disk_says) {
             Action::Clear => {
-                self.clear_rug_pull_if(&record.file, &record.actual);
+                #[cfg(test)]
+                super::super::op_gate::reach(super::super::op_gate::Step::TickClear);
+                self.clear_rug_pull_mark(&record.file, mark);
             }
             Action::Keep => out.changes.push((record, content, actual)),
             Action::Rebuild => {
@@ -301,6 +338,11 @@ impl CapabilityBackend {
                     loaded_as: record.loaded_as.clone(),
                     ..found
                 });
+                // Stored too, so a later pass that keeps the item shows this
+                // judgement, not the older mark; only while that mark stands.
+                if let Some(rebuilt) = &rebuilt {
+                    self.replace_rug_pull_mark(&record.file, mark, rebuilt.clone());
+                }
                 let listed = rebuilt.unwrap_or(record);
                 out.changes.push((listed, content, actual));
             }

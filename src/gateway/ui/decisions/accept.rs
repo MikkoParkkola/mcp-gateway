@@ -348,7 +348,8 @@ pub(super) fn refusal(why: &Refusal) -> Response {
         Refusal::Changed | Refusal::NotConfigured => (
             StatusCode::CONFLICT,
             "scope_changed",
-            "the capability or the lock changed since it was listed; nothing was written",
+            "the capability or the lock changed since it was listed; nothing was written. \
+             Reload the list, then try again",
         ),
         Refusal::Busy => (
             StatusCode::CONFLICT,
