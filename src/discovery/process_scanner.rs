@@ -109,8 +109,10 @@ impl ProcessScanner {
     async fn scan_macos(&self) -> Result<Vec<DiscoveredServer>> {
         use std::process::Stdio;
         // Spawned alone (`spawn_alone`): a backend forked at the same instant
-        // could keep this pipe open until the cache's timeout. Stdio as
-        // `output()` sets it; the child keeps `kill_on_drop` for that timeout.
+        // could keep this pipe open until the cache's timeout. Stdout and
+        // stderr piped as `output()` pipes them; stdin, which tokio's
+        // `output()` left inherited, is /dev/null: `ps` reads none. The child
+        // keeps `kill_on_drop` for that timeout.
         let mut command = listing_command("ps");
         command
             .args(["-ax", "-o", "pid,command"])
