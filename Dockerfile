@@ -12,6 +12,12 @@
 #         publishing to 127.0.0.1 keeps that off-host. See docs/DEPLOYMENT.md.
 # =============================================================================
 
+# THROWAWAY PROBE (never merged): prints pnpm evidence, then fails the build.
+FROM mirror.gcr.io/library/node:24-trixie-slim AS pnpm-probe
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates openssl
+COPY docker/pnpm-probe.sh /pnpm-probe.sh
+RUN bash /pnpm-probe.sh && touch /probe-done
+
 # ---------------------------------------------------------------------------
 # Stage 1: Build
 # ---------------------------------------------------------------------------
@@ -56,6 +62,8 @@ RUN touch src/main.rs && MCP_GATEWAY_OFFICIAL_RELEASE="${MCP_GATEWAY_OFFICIAL_RE
 FROM mirror.gcr.io/library/debian:trixie-slim AS runtime
 
 LABEL io.modelcontextprotocol.server.name="io.github.MikkoParkkola/mcp-gateway"
+
+COPY --from=pnpm-probe /probe-done /probe-done
 
 # Debian ships security updates into the apt archives continuously, but the
 # `debian:trixie-slim` image they are published against is rebuilt far less
