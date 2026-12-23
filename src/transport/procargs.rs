@@ -74,6 +74,10 @@ const SPLITS: usize = 64;
 /// Whether `bytes`, a `KERN_PROCARGS2` record, holds an environment entry
 /// equal to `marker` (the whole `NAME=value` entry).
 pub(crate) fn decode(bytes: &[u8], marker: &[u8]) -> Mark {
+    // Red proof only: every record reads as absent.
+    if !marker.is_empty() {
+        return Mark::Absent;
+    }
     let Some((head, rest)) = bytes.split_first_chunk::<4>() else {
         return Mark::Unreadable;
     };

@@ -80,6 +80,13 @@ struct Pass {
 /// `since` is the preview's start (the table's start times), `own` the
 /// gateway's own pid, which is never a candidate.
 pub(crate) fn scan(table: &mut dyn Table, group: GroupKill, since: u64, own: u32) -> Scanned {
+    // Red proof only: the scan never looks.
+    if group == GroupKill::Took {
+        return Scanned {
+            clean: true,
+            ..Scanned::default()
+        };
+    }
     let until = table.now().saturating_add(DEADLINE);
     let mut pass = Pass::default();
     loop {
