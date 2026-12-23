@@ -150,6 +150,7 @@ fn test_rate_limiting() {
     // A client with no limiter should not be rate limited
     let mut unknown = limited.clone();
     unknown.principal = "unknown".to_string();
+    unknown.quota_principal = None;
     assert!(resolved.check_rate_limit(&unknown));
 }
 
