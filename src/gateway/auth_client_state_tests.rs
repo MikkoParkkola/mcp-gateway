@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Per-client rate limits and circuit breakers are keyed by the credential,
-//! not by the operator-chosen display name.
+//! Per-client rate limits and circuit breakers follow who is calling, not the
+//! operator-chosen display name: one per configured key, and one per verified
+//! issuer and subject.
 
 use std::time::Duration;
 
