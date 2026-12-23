@@ -225,6 +225,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   haystack, which is also what the code-mode path already did for `server:tool`
   queries.
 
+- **Each API key gets its own rate limit and circuit breaker.** Keys that
+  shared a display name, or had none, used to share one bucket, so a busy key
+  could lock out the others. From the release line (#5819), not
+  yet in a 3.5 release.
+
+- **A second `key_server.oidc` entry for the same issuer is reported.** Only
+  the first entry is used, so the gateway now warns on each load that the
+  second one's settings are ignored. Already in 3.5.4.
+
 ### Changed
 - **A tool whose nested `x-mcp-header` declarations are invalid or repeat a
   header name is no longer listed.** Validation now reads `properties` down to
@@ -274,6 +283,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reaching these six until the corresponding feature is configured.
 
 ### Security
+
+- **GHSA-vx6f-j6gr-v958: token exchange stays inside the matched policy.** A
+  request for scopes the policy does not grant now gets 403 instead of a token
+  for every backend and tool, and a requested glob must fit inside the policy's
+  own glob. Already in 3.5.4.
+
+- **GHSA-v6p4-fhpp-5mpc: email and domain rules read only trusted addresses.**
+  Key-server domain allowlists, policy rules and control-plane role mappings
+  now use an email only from a provider marked `email_trusted: true` (Google is
+  trusted without it) and only when the token says the address is verified.
+  After upgrading, check the startup warnings: each one names a rule that can
+  no longer match and how to fix it. A provider with `allowed_domains` refuses
+  sign-ins until you opt it in. The 3.5.4 release notes list the full upgrade
+  steps. Already in 3.5.4.
+
+- **GHSA-r9hh-fq2m-fwh9: backend names cannot run script in the classic web
+  UI.** Buttons now read names from data attributes rather than building click
+  handlers out of them, so a quote in a name no longer breaks out of the
+  attribute. Already in 3.5.2 (#4820).
+
+- **Rate limits and circuit breakers also apply on public paths.** A caller who
+  sends a key, a key-server token or a delegated bearer to a public path such
+  as `/mcp` now meets its own quota and breaker there; anonymous callers and
+  credentials without a limit see no change. From the release line (#5852),
+  not yet in a 3.5 release.
 
 - **The key server no longer recommends ES256 (P-256) for OIDC tokens.** The
   module guidance now points operators who run their own identity provider at
