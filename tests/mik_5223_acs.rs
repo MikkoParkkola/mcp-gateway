@@ -24,7 +24,7 @@ use mcp_gateway::attestation::{
 };
 use mcp_gateway::runtime::Substrate;
 
-#[path = "mik_5223/median_budget.rs"]
+#[path = "forgery_detection/median_budget.rs"]
 mod median_budget;
 
 const KEY: &[u8] = b"mik-5223-integration-test-key";
