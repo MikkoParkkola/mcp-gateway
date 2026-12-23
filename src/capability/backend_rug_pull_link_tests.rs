@@ -113,6 +113,7 @@ fn a_file_served_through_a_linked_root_is_served_under_either_spelling() {
     runtime().block_on(backend.reload()).expect("loads");
     let through =
         super::loader::source_path(&linked, &std::path::Path::new(&linked).join("a.yaml"));
-    assert!(backend.serves_file(&direct_file(&fx)), "served as loaded");
-    assert!(backend.serves_file(&through), "and through the link");
+    let served = backend.served_files();
+    assert!(served.serves(&direct_file(&fx)), "served as loaded");
+    assert!(served.serves(&through), "and through the link");
 }

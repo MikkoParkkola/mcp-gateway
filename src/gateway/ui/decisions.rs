@@ -529,12 +529,13 @@ fn capability_changes(
             reason: fault.reason(),
         })
         .collect();
+    let served = backend.served_files();
     let changes = mismatches
         .changes
         .into_iter()
         .map(|(record, content, actual)| CapabilityChange {
             key: record.change_key(),
-            serving: if backend.serves_file(&record.file) {
+            serving: if served.serves(&record.file) {
                 crate::decisions::Serving::Served
             } else {
                 crate::decisions::Serving::Off
