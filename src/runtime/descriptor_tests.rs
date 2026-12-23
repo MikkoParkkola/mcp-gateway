@@ -521,3 +521,21 @@ fn yaml_unknown_top_level_key_is_refused_with_the_valid_keys() {
         "a misspelt top-level key must be refused: {parsed:?}"
     );
 }
+
+// Mutant: an example in docs/runtime/descriptor_spec.md carries a key that is
+// no field (the old memory key, a typo): it no longer parses.
+#[test]
+fn spec_examples_parse_under_the_strict_key_rule() {
+    let spec = include_str!("../../docs/runtime/descriptor_spec.md");
+    // No newline in the marker: a CRLF checkout must find the same fences.
+    let examples: Vec<&str> = spec
+        .split("```json")
+        .skip(1)
+        .filter_map(|rest| rest.split("```").next())
+        .collect();
+    assert_eq!(examples.len(), 2, "the minimal and the full example");
+    for example in examples {
+        let parsed: Result<SandboxDescriptor, _> = serde_json::from_str(example);
+        assert!(parsed.is_ok(), "{parsed:?}\n{example}");
+    }
+}
