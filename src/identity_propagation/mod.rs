@@ -330,8 +330,14 @@ pub struct SignedAssertionStrategy {
 struct AssertionClaims {
     /// Subject — the end user's OIDC subject.
     sub: String,
-    /// Email (informational).
+    /// Email, only when the email-trust rule trusted it ("" otherwise):
+    /// earlier receivers read this claim as-is, so an untrusted address must
+    /// never be signed into it.
     email: String,
+    /// Marks `email` as trusted by the sender; a receiver trusts an assertion
+    /// email only with this mark.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    email_trusted: bool,
     /// Issuer — the gateway.
     iss: String,
     /// Audience — the backend.
@@ -351,8 +357,9 @@ struct AssertionClaims {
 }
 
 impl SignedAssertionStrategy {
-    /// Gateway issuer value in the minted assertion.
-    const ISSUER: &'static str = "mcp-gateway";
+    /// Gateway issuer value in the minted assertion. A key server receiving
+    /// one trusts its `email` only with the sender's `email_trusted` mark.
+    pub(crate) const ISSUER: &'static str = "mcp-gateway";
 
     /// Create a strategy signing with the gateway key pair. `ttl_secs` is
     /// clamped to a sane short bound (>=1s, <=1h) to keep replay windows small.
@@ -390,7 +397,8 @@ impl SignedAssertionStrategy {
         let exp = now + self.ttl_secs;
         let claims = AssertionClaims {
             sub: identity.subject.clone(),
-            email: identity.email.clone(),
+            email: identity.trusted_email().unwrap_or_default().to_string(),
+            email_trusted: identity.trusted_email().is_some(),
             iss: Self::ISSUER.to_string(),
             aud: audience.to_string(),
             tenant: identity.issuer.clone(),
@@ -636,13 +644,14 @@ mod tests {
     }
 
     fn identity(subject: &str, issuer: &str) -> VerifiedIdentity {
-        VerifiedIdentity {
-            subject: subject.to_string(),
-            email: format!("{subject}@corp"),
-            name: None,
-            groups: vec!["eng".to_string()],
-            issuer: issuer.to_string(),
-        }
+        VerifiedIdentity::new(
+            subject.to_string(),
+            format!("{subject}@corp"),
+            None,
+            vec!["eng".to_string()],
+            issuer.to_string(),
+        )
+        .with_trusted_email()
     }
 
     fn strategy() -> SignedAssertionStrategy {
@@ -831,146 +840,5 @@ mod tests {
     }
 
     // Fail-closed audit hardening — `audit_identity_propagation` unit tests.
-    mod audit_fail_closed {
-        use std::sync::Arc;
-
-        use tempfile::NamedTempFile;
-
-        use super::*;
-        use crate::security::TransparencyLogger;
-        use crate::security::transparency_log::TransparencyLogConfig;
-
-        fn open_logger() -> (NamedTempFile, TransparencyLogger) {
-            let file = NamedTempFile::new().expect("tempfile");
-            let cfg = Arc::new(TransparencyLogConfig {
-                enabled: true,
-                path: file.path().to_string_lossy().to_string(),
-                key_id: "test".to_string(),
-                shared_secret: String::new(),
-            });
-            let logger = TransparencyLogger::open(cfg).expect("logger opens");
-            (file, logger)
-        }
-
-        // `logger = None` (transparency log disabled) is a no-op success, not
-        // a failure — the mint path must not be blocked when the operator has
-        // not configured a transparency log at all.
-        #[test]
-        fn logger_disabled_is_ok_noop() {
-            let result = audit_identity_propagation(
-                None,
-                "idp_mint",
-                "alice",
-                "github",
-                Some("https://github.test.invalid/api"),
-                None,
-            );
-            assert_eq!(result, Ok(()));
-        }
-
-        // A durable write succeeds and reports `Ok(())`.
-        #[test]
-        fn mint_write_success_is_ok() {
-            let (_file, logger) = open_logger();
-            let result = audit_identity_propagation(
-                Some(&logger),
-                "idp_mint",
-                "alice",
-                "github",
-                Some("https://github.test.invalid/api"),
-                None,
-            );
-            assert_eq!(result, Ok(()));
-        }
-
-        // Fail-closed contract: a genuine transparency-log write failure MUST
-        // surface as `Err(PropagationError::AuditFailed)`, never be swallowed.
-        //
-        // Failure-injection technique: POSIX only checks file permissions at
-        // `open(2)`, not at each `write(2)` — verified empirically (chmod and
-        // `chflags uchg` on an already-open fd do NOT make subsequent writes
-        // fail on macOS/Linux). A real write failure is therefore forced with
-        // `RLIMIT_FSIZE=0` (every write becomes `EFBIG`), which is
-        // process-wide and would corrupt any other test in this binary that
-        // touches a file concurrently — so the limited write happens in a
-        // *child process* only. A POSIX shell wrapper (`ulimit -f 0; trap ''
-        // XFSZ; exec ...`) sets the limit and ignores `SIGXFSZ` (whose
-        // default disposition is to kill the process) before re-`exec`ing
-        // this exact test binary/test with an env var that makes the child
-        // branch run the actual assertion and report its outcome over
-        // stdout — no `unsafe` code, no new dependency, isolated to the
-        // child only. Unix-only (the technique is POSIX shell + rlimit).
-        #[cfg(unix)]
-        #[test]
-        fn mint_write_failure_is_fail_closed() {
-            const ENV_VAR: &str = "IDP_AUDIT_FSIZE_CHILD_PATH";
-            const MARK_OK: &str = "AUDIT_WRITE_FAILED_AS_EXPECTED";
-            const TEST_PATH: &str =
-                "identity_propagation::tests::audit_fail_closed::mint_write_failure_is_fail_closed";
-
-            if let Ok(path) = std::env::var(ENV_VAR) {
-                // Child process: RLIMIT_FSIZE=0 + SIGXFSZ ignored are already
-                // active (set by the parent's shell wrapper below), so any
-                // write here returns `Err` (`EFBIG`), never panics/aborts.
-                let cfg = Arc::new(TransparencyLogConfig {
-                    enabled: true,
-                    path,
-                    key_id: "test".to_string(),
-                    shared_secret: String::new(),
-                });
-                // `open()` performs no write (only reads an existing tail, if
-                // any), so it must still succeed under the zero file-size
-                // limit — only the append write below is expected to fail.
-                let logger =
-                    TransparencyLogger::open(cfg).expect("open() writes nothing, must succeed");
-                let result = audit_identity_propagation(
-                    Some(&logger),
-                    "idp_mint",
-                    "alice",
-                    "github",
-                    Some("https://github.test.invalid/api"),
-                    None,
-                );
-                match result {
-                    Err(PropagationError::AuditFailed(_)) => println!("{MARK_OK}"),
-                    other => println!("UNEXPECTED_RESULT:{other:?}"),
-                }
-                return;
-            }
-
-            // Parent: re-exec this exact test in an RLIMIT_FSIZE=0 child and
-            // assert on what it observed.
-            let exe = std::env::current_exe().expect("current test binary path");
-            let file = NamedTempFile::new().expect("tempfile");
-            let path = file.path().to_string_lossy().to_string();
-            let script =
-                format!("ulimit -f 0; trap '' XFSZ; exec \"$0\" '{TEST_PATH}' --exact --nocapture");
-            let output = std::process::Command::new("sh")
-                .arg("-c")
-                .arg(script)
-                .arg(&exe)
-                .env(ENV_VAR, &path)
-                .output()
-                .expect("spawn fsize-limited child process");
-
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(
-                stdout.contains(MARK_OK),
-                "child did not observe a fail-closed AuditFailed error \
-                 (status={:?}, stdout={stdout}, stderr={})",
-                output.status,
-                String::from_utf8_lossy(&output.stderr)
-            );
-            // The child must also EXIT cleanly: a child that prints the marker
-            // and then aborts (panic/abort after the observation) must not read
-            // as a pass.
-            assert!(
-                output.status.success(),
-                "child printed the marker but did not exit successfully \
-                 (status={:?}, stderr={})",
-                output.status,
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-    }
+    mod audit_fail_closed;
 }

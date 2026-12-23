@@ -106,11 +106,12 @@ pub enum OidcError {
 }
 
 /// Verified identity extracted from a valid OIDC ID token.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct VerifiedIdentity {
     /// OIDC `sub` claim (opaque user ID).
     pub subject: String,
-    /// Email address from the token claims.
+    /// Email address from the token claims, as the token states it. For
+    /// display and audit only: authorization reads [`Self::trusted_email`].
     pub email: String,
     /// Display name (optional).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -120,9 +121,70 @@ pub struct VerifiedIdentity {
     pub groups: Vec<String>,
     /// Issuer URL.
     pub issuer: String,
+    /// The address the verifier's email-trust rule accepted, normalised. Set
+    /// only by the verifier; never read from or written to a serialized
+    /// record, so a stored or forged record is untrusted.
+    #[serde(skip)]
+    trusted_email: Option<String>,
+}
+
+/// Names the trusted email by presence only.
+impl std::fmt::Debug for VerifiedIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VerifiedIdentity")
+            .field("subject", &self.subject)
+            .field("email", &self.email)
+            .field("name", &self.name)
+            .field("groups", &self.groups)
+            .field("issuer", &self.issuer)
+            .field("trusted_email", &self.trusted_email.is_some())
+            .finish()
+    }
 }
 
 impl VerifiedIdentity {
+    /// An identity with no trusted email: email and domain rules never
+    /// select it. Only the verifier can produce a trusted one.
+    #[must_use]
+    pub fn new(
+        subject: String,
+        email: String,
+        name: Option<String>,
+        groups: Vec<String>,
+        issuer: String,
+    ) -> Self {
+        Self {
+            subject,
+            email,
+            name,
+            groups,
+            issuer,
+            trusted_email: None,
+        }
+    }
+
+    /// The email address authorization may use: present only when the
+    /// verifier's email-trust rule accepted it. Normalised: the domain is
+    /// lowercase without a trailing dot; the local part is as signed.
+    #[must_use]
+    pub fn trusted_email(&self) -> Option<&str> {
+        self.trusted_email.as_deref()
+    }
+
+    /// The domain of [`Self::trusted_email`].
+    #[must_use]
+    pub fn trusted_domain(&self) -> Option<&str> {
+        Some(self.trusted_email()?.split_once('@')?.1)
+    }
+
+    /// Test fixtures: trust this identity's `email` as if the verifier had.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_trusted_email(mut self) -> Self {
+        self.trusted_email = normalize_email(&self.email);
+        self
+    }
+
     /// Stable, collision-safe actor identifier derived from `issuer` + `subject`.
     ///
     /// A naive `format!("oidc:{issuer}:{subject}")` collides when an issuer
@@ -162,12 +224,90 @@ struct IdTokenClaims {
     /// Email
     #[serde(default)]
     email: Option<String>,
+    /// Whether the provider verified `email` (`true` or `"true"` only).
+    #[serde(default)]
+    email_verified: Option<serde_json::Value>,
+    /// Google's hosted (Workspace) domain.
+    #[serde(default)]
+    hd: Option<serde_json::Value>,
+    /// The gateway's own assertion marks an email its sender trusted.
+    #[serde(default)]
+    email_trusted: Option<serde_json::Value>,
     /// Name
     #[serde(default)]
     name: Option<String>,
     /// Groups (custom claim)
     #[serde(default)]
     groups: Option<Vec<String>>,
+}
+
+/// Turn the claims of a token whose signature, expiry and audience already
+/// passed into the identity the gateway authorizes with: the provider's
+/// `allowed_domains` membership check, then the identity itself. Every claim
+/// that can decide authorization is read here, once, so tests can drive it
+/// with plain claims instead of signed tokens.
+fn identity_from_claims(
+    provider: &KeyServerProviderConfig,
+    claims: IdTokenClaims,
+) -> Result<VerifiedIdentity, OidcError> {
+    // Manual audience check. For an enabled key server, `audiences` is
+    // guaranteed to hold a non-blank entry by `KeyServerConfig::validate`;
+    // the emptiness guard remains only for directly-constructed providers in
+    // unit tests.
+    if !provider.audiences.is_empty() {
+        check_audience(&claims.aud, &provider.audiences)?;
+    }
+    // A list without a non-blank entry proves nothing about whom the token
+    // was for, so it never yields a trusted email.
+    let audience_checked = provider.audiences.iter().any(|a| !a.trim().is_empty());
+    let trusted_email = audience_checked
+        .then(|| trusted_email(provider, &claims))
+        .flatten();
+
+    // Domain allowlist check: membership reads only the trusted address.
+    if !provider.allowed_domains.is_empty() {
+        let domain = trusted_email.as_deref().and_then(|e| e.split_once('@'));
+        let member = domain.is_some_and(|(_, d)| {
+            provider
+                .allowed_domains
+                .iter()
+                .any(|a| normalize_domain(a).as_deref() == Some(d))
+        });
+        if !member {
+            let email = claims.email.as_deref().unwrap_or("");
+            let shown = email.split('@').next_back().unwrap_or("");
+            return Err(OidcError::DomainNotAllowed(shown.to_string()));
+        }
+    }
+
+    Ok(VerifiedIdentity {
+        subject: claims.sub,
+        email: claims.email.unwrap_or_default(),
+        name: claims.name,
+        groups: claims.groups.unwrap_or_default(),
+        issuer: claims.iss,
+        trusted_email,
+    })
+}
+
+#[path = "email_trust.rs"]
+mod email_trust;
+use email_trust::trusted_email;
+pub(crate) use email_trust::{is_google_issuer, normalize_domain, normalize_email};
+
+/// [`identity_from_claims`] over a JSON claims object, for tests elsewhere in
+/// the crate (`IdTokenClaims` stays private).
+///
+/// # Panics
+///
+/// When `claims` is not a valid claims object (a broken test fixture).
+#[cfg(test)]
+pub(crate) fn identity_from_claims_json(
+    provider: &KeyServerProviderConfig,
+    claims: serde_json::Value,
+) -> Result<VerifiedIdentity, OidcError> {
+    let claims: IdTokenClaims = serde_json::from_value(claims).expect("fixture claims");
+    identity_from_claims(provider, claims)
 }
 
 /// Cached JWKS entry.
@@ -446,30 +586,7 @@ impl OidcVerifier {
             );
         }
 
-        // Manual audience check. For an enabled key server, `audiences` is
-        // guaranteed non-empty by `KeyServerConfig::validate` (MIK-6784, GW.4),
-        // so this branch always runs in production; the emptiness guard remains
-        // only for directly-constructed providers in unit tests.
-        if !provider.audiences.is_empty() {
-            check_audience(&claims.aud, &provider.audiences)?;
-        }
-
-        // Domain allowlist check
-        if !provider.allowed_domains.is_empty() {
-            let email = claims.email.as_deref().unwrap_or("");
-            let domain = email.split('@').next_back().unwrap_or("");
-            if !provider.allowed_domains.iter().any(|d| d == domain) {
-                return Err(OidcError::DomainNotAllowed(domain.to_string()));
-            }
-        }
-
-        Ok(VerifiedIdentity {
-            subject: claims.sub,
-            email: claims.email.unwrap_or_default(),
-            name: claims.name,
-            groups: claims.groups.unwrap_or_default(),
-            issuer: claims.iss,
-        })
+        identity_from_claims(provider, claims)
     }
 
     /// Find a decoding key by `kid`, refreshing the JWKS cache if not found.
@@ -565,11 +682,14 @@ fn build_validation(header: &Header) -> Validation {
 
 /// Validate that the token's `aud` claim contains one of the expected audiences.
 fn check_audience(aud_claim: &serde_json::Value, expected: &[String]) -> Result<(), OidcError> {
+    // A blank configured entry names no client, so it never matches: config
+    // validation requires one non-blank entry, not that every entry is.
+    let expected = || expected.iter().filter(|e| !e.trim().is_empty());
     let matches = match aud_claim {
-        serde_json::Value::String(s) => expected.iter().any(|e| e == s),
+        serde_json::Value::String(s) => expected().any(|e| e == s),
         serde_json::Value::Array(arr) => arr
             .iter()
-            .any(|v| v.as_str().is_some_and(|s| expected.iter().any(|e| e == s))),
+            .any(|v| v.as_str().is_some_and(|s| expected().any(|e| e == s))),
         _ => false,
     };
 
@@ -616,179 +736,8 @@ fn validate_discovery_document(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn default_jwks_uri_appends_well_known() {
-        // GIVEN/WHEN: an issuer URL
-        let uri = default_jwks_uri("https://accounts.google.com");
-
-        // THEN: the standard JWKS discovery path is appended
-        assert_eq!(uri, "https://accounts.google.com/.well-known/jwks.json");
-    }
-
-    #[test]
-    fn default_jwks_uri_handles_trailing_slash() {
-        // GIVEN: issuer with trailing slash
-        let uri = default_jwks_uri("https://accounts.google.com/");
-
-        // THEN: no double slash
-        assert_eq!(uri, "https://accounts.google.com/.well-known/jwks.json");
-    }
-
-    #[test]
-    fn default_discovery_url_appends_openid_configuration() {
-        assert_eq!(
-            default_discovery_url("https://accounts.google.com/"),
-            "https://accounts.google.com/.well-known/openid-configuration"
-        );
-    }
-
-    #[test]
-    fn validate_discovery_accepts_matching_issuer_and_https() {
-        let doc = OidcDiscoveryDocument {
-            issuer: "https://accounts.google.com".to_string(),
-            jwks_uri: "https://www.googleapis.com/oauth2/v3/certs".to_string(),
-        };
-        let uri = validate_discovery_document("https://accounts.google.com", doc)
-            .expect("matching issuer + https jwks_uri must be accepted");
-        assert_eq!(uri, "https://www.googleapis.com/oauth2/v3/certs");
-    }
-
-    #[test]
-    fn validate_discovery_rejects_issuer_mismatch() {
-        // Mix-up defense: a document whose issuer differs from the requested one
-        // must be rejected even if it is otherwise well-formed.
-        let doc = OidcDiscoveryDocument {
-            issuer: "https://attacker.invalid".to_string(),
-            jwks_uri: "https://attacker.invalid/jwks".to_string(),
-        };
-        let err = validate_discovery_document("https://accounts.google.com", doc)
-            .expect_err("issuer mismatch must be rejected");
-        assert!(
-            matches!(err, OidcError::IssuerMismatch { .. }),
-            "got {err:?}"
-        );
-    }
-
-    #[test]
-    fn validate_discovery_rejects_non_https_jwks_uri() {
-        let doc = OidcDiscoveryDocument {
-            issuer: "https://accounts.google.com".to_string(),
-            jwks_uri: "http://accounts.google.com/jwks".to_string(),
-        };
-        let err = validate_discovery_document("https://accounts.google.com", doc)
-            .expect_err("non-https jwks_uri must be rejected");
-        assert!(matches!(err, OidcError::InsecureJwksUri(_)), "got {err:?}");
-    }
-
-    #[test]
-    fn check_audience_accepts_string_match() {
-        // GIVEN: string aud claim matching expected
-        let aud = serde_json::json!("my-client-id");
-        let expected = vec!["my-client-id".to_string()];
-
-        // THEN: no error
-        assert!(check_audience(&aud, &expected).is_ok());
-    }
-
-    #[test]
-    fn check_audience_accepts_array_member_match() {
-        // GIVEN: array aud claim where one element matches
-        let aud = serde_json::json!(["other-client", "my-client-id"]);
-        let expected = vec!["my-client-id".to_string()];
-
-        // THEN: no error
-        assert!(check_audience(&aud, &expected).is_ok());
-    }
-
-    #[test]
-    fn check_audience_rejects_no_match() {
-        // GIVEN: aud claim with no matching value
-        let aud = serde_json::json!("wrong-client");
-        let expected = vec!["my-client-id".to_string()];
-
-        // THEN: error
-        assert!(check_audience(&aud, &expected).is_err());
-    }
-
-    #[test]
-    fn check_audience_rejects_empty_array() {
-        // GIVEN: empty aud array
-        let aud = serde_json::json!([]);
-        let expected = vec!["my-client-id".to_string()];
-
-        // THEN: error
-        assert!(check_audience(&aud, &expected).is_err());
-    }
-
-    #[test]
-    fn find_key_rejects_unknown_jwk_types() {
-        let jwks: JwkSet = serde_json::from_value(serde_json::json!({
-            "keys": [{"kid": "future-key", "kty": "FUTURE", "x-vendor": "opaque"}]
-        }))
-        .expect("unknown JWK types should remain deserializable");
-
-        assert!(find_key_in_jwks(&jwks, "future-key").is_none());
-    }
-
-    #[test]
-    fn extract_unverified_claims_rejects_malformed_token() {
-        // GIVEN: a malformed token (not valid base64url parts)
-        let result = extract_unverified_claims("not-a-jwt");
-
-        // THEN: error
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn verified_identity_serializes_to_json() {
-        // GIVEN: a verified identity
-        let identity = VerifiedIdentity {
-            subject: "12345".to_string(),
-            email: "alice@company.com".to_string(),
-            name: Some("Alice".to_string()),
-            groups: vec!["ml-engineers".to_string()],
-            issuer: "https://accounts.google.com".to_string(),
-        };
-
-        // WHEN: serialized to JSON
-        let json = serde_json::to_string(&identity).unwrap();
-
-        // THEN: contains expected fields
-        assert!(json.contains("alice@company.com"));
-        assert!(json.contains("ml-engineers"));
-    }
-
-    // MIK-6702.CP.ID.1 — stable_actor_id is collision-safe when an issuer
-    // contains ':' (the naive "oidc:{issuer}:{subject}" form would collide).
-    #[test]
-    fn stable_actor_id_is_collision_safe() {
-        let a = VerifiedIdentity {
-            subject: "b:c".to_string(),
-            email: "x@y".to_string(),
-            name: None,
-            groups: vec![],
-            issuer: "https://idp/a".to_string(),
-        };
-        let b = VerifiedIdentity {
-            subject: "c".to_string(),
-            email: "x@y".to_string(),
-            name: None,
-            groups: vec![],
-            issuer: "https://idp/a:b".to_string(),
-        };
-        // Naive format collides: "oidc:https://idp/a:b:c" for both.
-        assert_eq!(
-            format!("oidc:{}:{}", a.issuer, a.subject),
-            format!("oidc:{}:{}", b.issuer, b.subject),
-            "precondition: the naive format collides for these inputs"
-        );
-        // Length-prefixed form keeps them distinct.
-        assert_ne!(a.stable_actor_id(), b.stable_actor_id());
-    }
-}
+#[path = "oidc_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "oidc_es256_tests.rs"]

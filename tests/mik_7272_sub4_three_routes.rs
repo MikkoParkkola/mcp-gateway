@@ -265,13 +265,13 @@ async fn post_direct(
 }
 
 fn identity(subject: &str, email: &str) -> VerifiedIdentity {
-    VerifiedIdentity {
-        subject: subject.to_string(),
-        email: email.to_string(),
-        name: None,
-        groups: Vec::new(),
-        issuer: "https://issuer.example".to_string(),
-    }
+    VerifiedIdentity::new(
+        subject.to_string(),
+        email.to_string(),
+        None,
+        Vec::new(),
+        "https://issuer.example".to_string(),
+    )
 }
 
 fn key(value: &str) -> Value {

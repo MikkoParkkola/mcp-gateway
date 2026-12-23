@@ -26,13 +26,21 @@ fn domain_err<T>(result: Result<T, IdentityBindingError>, what: &str) -> Identit
 
 /// A verified principal exactly as the request path produces it.
 fn identity() -> VerifiedIdentity {
-    VerifiedIdentity {
-        subject: SUBJECT.into(),
-        email: "alice@example.com".into(),
-        name: Some("Alice Example".into()),
-        groups: vec!["engineering".into()],
-        issuer: ISSUER.into(),
-    }
+    VerifiedIdentity::new(
+        SUBJECT.into(),
+        "alice@example.com".into(),
+        Some("Alice Example".into()),
+        vec!["engineering".into()],
+        ISSUER.into(),
+    )
+}
+
+/// [`identity`] with one field changed. `VerifiedIdentity` has a private
+/// field, so struct-update syntax is not available outside its module.
+fn identity_with(change: impl FnOnce(&mut VerifiedIdentity)) -> VerifiedIdentity {
+    let mut changed = identity();
+    change(&mut changed);
+    changed
 }
 
 /// The configured descriptor. `descriptor_id` is the `accounts.descriptors` map
@@ -89,39 +97,18 @@ fn display_fields_never_enter_the_key_but_issuer_and_subject_always_do() {
     for (label, mutated) in [
         (
             "email",
-            VerifiedIdentity {
-                email: "alice.example@other.test".into(),
-                ..identity()
-            },
+            identity_with(|i| i.email = "alice.example@other.test".into()),
         ),
         (
             "name",
-            VerifiedIdentity {
-                name: Some("Alice Renamed".into()),
-                ..identity()
-            },
+            identity_with(|i| i.name = Some("Alice Renamed".into())),
         ),
-        (
-            "name cleared",
-            VerifiedIdentity {
-                name: None,
-                ..identity()
-            },
-        ),
+        ("name cleared", identity_with(|i| i.name = None)),
         (
             "groups",
-            VerifiedIdentity {
-                groups: vec!["finance".into()],
-                ..identity()
-            },
+            identity_with(|i| i.groups = vec!["finance".into()]),
         ),
-        (
-            "groups cleared",
-            VerifiedIdentity {
-                groups: Vec::new(),
-                ..identity()
-            },
-        ),
+        ("groups cleared", identity_with(|i| i.groups = Vec::new())),
     ] {
         assert_eq!(
             digest_of(&mutated, &descriptor(), label),
@@ -133,17 +120,11 @@ fn display_fields_never_enter_the_key_but_issuer_and_subject_always_do() {
     for (label, mutated) in [
         (
             "issuer",
-            VerifiedIdentity {
-                issuer: "https://other-idp.example".into(),
-                ..identity()
-            },
+            identity_with(|i| i.issuer = "https://other-idp.example".into()),
         ),
         (
             "subject",
-            VerifiedIdentity {
-                subject: "bob-subject-3c07".into(),
-                ..identity()
-            },
+            identity_with(|i| i.subject = "bob-subject-3c07".into()),
         ),
     ] {
         assert_ne!(
@@ -164,18 +145,12 @@ fn each_of_the_five_tuple_fields_changes_the_digest() {
     let variants = [
         (
             "principal_authority",
-            VerifiedIdentity {
-                issuer: "https://other-idp.example".into(),
-                ..identity()
-            },
+            identity_with(|i| i.issuer = "https://other-idp.example".into()),
             descriptor(),
         ),
         (
             "principal_subject",
-            VerifiedIdentity {
-                subject: "carol-subject-11ab".into(),
-                ..identity()
-            },
+            identity_with(|i| i.subject = "carol-subject-11ab".into()),
             descriptor(),
         ),
         (

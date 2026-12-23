@@ -111,15 +111,38 @@ struct CachedExchange {
 /// string stays collision-safe even if `endpoint` or `scope` embeds the `:`
 /// separator.
 #[must_use]
-fn exchange_cache_key(subject_key: &str, audience: &str, endpoint: &str, scope: &str) -> String {
+fn exchange_cache_key(
+    subject_key: &str,
+    audience: &str,
+    endpoint: &str,
+    scope: &str,
+    asserted: &str,
+) -> String {
     format!(
-        "{}:{}:{}:{}:{}",
+        "{}:{}:{}:{}:{}:{}:{}",
         cache_binding(subject_key, audience),
         endpoint.len(),
         endpoint,
         scope.len(),
         scope,
+        asserted.len(),
+        asserted,
     )
+}
+
+/// What the assertion tells the receiver's policy about `identity`: the
+/// trusted email (empty when none) and the groups, length-prefixed. Part of
+/// the cache key, so a cached exchange never outlives a change in either
+/// (for example, an address that stops being trusted).
+fn asserted_facts(identity: &VerifiedIdentity) -> String {
+    use std::fmt::Write as _;
+    let email = identity.trusted_email().unwrap_or_default();
+    let mut facts = format!("{}:{email}", email.len());
+    for group in &identity.groups {
+        // Writing to a String cannot fail.
+        let _ = write!(facts, ":{}:{group}", group.len());
+    }
+    facts
 }
 
 /// RFC 7523 `private_key_jwt` client-assertion claims. This authenticates the
@@ -373,7 +396,13 @@ impl IdentityPropagation for TokenExchangeStrategy {
 
         let subject_key = identity.stable_actor_id();
         let scope = backend.token_exchange_scope.as_deref().unwrap_or("");
-        let binding = exchange_cache_key(&subject_key, &backend.audience, endpoint, scope);
+        let binding = exchange_cache_key(
+            &subject_key,
+            &backend.audience,
+            endpoint,
+            scope,
+            &asserted_facts(identity),
+        );
 
         if let Some(mut cred) = self.cached(&binding) {
             cred.subject_key = subject_key;
@@ -433,13 +462,14 @@ mod tests {
     use super::*;
 
     fn identity(subject: &str) -> VerifiedIdentity {
-        VerifiedIdentity {
-            subject: subject.to_string(),
-            email: format!("{subject}@corp"),
-            name: None,
-            groups: vec!["eng".to_string()],
-            issuer: "https://idp".to_string(),
-        }
+        VerifiedIdentity::new(
+            subject.to_string(),
+            format!("{subject}@corp"),
+            None,
+            vec!["eng".to_string()],
+            "https://idp".to_string(),
+        )
+        .with_trusted_email()
     }
 
     fn backend(endpoint: Option<&str>) -> BackendDescriptor {
@@ -608,24 +638,28 @@ mod tests {
             "https://mail.internal",
             "https://sts-a/token",
             "read",
+            "",
         );
         let diff_endpoint = exchange_cache_key(
             "alice",
             "https://mail.internal",
             "https://sts-b/token",
             "read",
+            "",
         );
         let diff_scope = exchange_cache_key(
             "alice",
             "https://mail.internal",
             "https://sts-a/token",
             "write",
+            "",
         );
         let same_again = exchange_cache_key(
             "alice",
             "https://mail.internal",
             "https://sts-a/token",
             "read",
+            "",
         );
 
         assert_ne!(
@@ -654,6 +688,7 @@ mod tests {
             "https://mail.internal",
             "https://sts-a/token",
             "read",
+            "",
         );
         s.cache.insert(
             key_a.clone(),
@@ -671,6 +706,7 @@ mod tests {
             "https://mail.internal",
             "https://sts-b/token",
             "read",
+            "",
         );
         assert!(
             s.cached(&key_b).is_none(),
@@ -682,10 +718,41 @@ mod tests {
             "https://mail.internal",
             "https://sts-a/token",
             "write",
+            "",
         );
         assert!(
             s.cached(&key_c).is_none(),
             "a different scope must never reuse another scope's cached token"
         );
+    }
+
+    // A cached exchange was granted on what the assertion told the receiver:
+    // the trusted email and the groups. When either changes (an address that
+    // stops being trusted, a group removed), the cache must miss.
+    #[test]
+    fn cache_key_follows_trusted_email_and_groups() {
+        let key = |identity: &VerifiedIdentity| {
+            exchange_cache_key(
+                &identity.stable_actor_id(),
+                "https://mail.internal",
+                "https://sts/token",
+                "read",
+                &asserted_facts(identity),
+            )
+        };
+        let trusted = identity("alice");
+        let untrusted = VerifiedIdentity::new(
+            trusted.subject.clone(),
+            trusted.email.clone(),
+            None,
+            trusted.groups.clone(),
+            trusted.issuer.clone(),
+        );
+        let mut regrouped = trusted.clone();
+        regrouped.groups.push("admins".to_string());
+
+        assert_ne!(key(&trusted), key(&untrusted), "trust lost");
+        assert_ne!(key(&trusted), key(&regrouped), "groups changed");
+        assert_eq!(key(&trusted), key(&trusted.clone()), "same facts hit");
     }
 }

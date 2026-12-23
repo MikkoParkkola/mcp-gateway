@@ -8,8 +8,13 @@ below hits real HTTP endpoints, no mocks.
 ## What you need first
 
 - A real OIDC ID token for a user in the domain your policy matches
-  (`example.com` in the sample config; edit `key_server.policies[0].match.domain`
-  and `key_server.oidc[0]` to your own IdP tenant before running this).
+  (`example.com` in the sample config; edit the `domain` in both
+  `key_server.policies` rules, `key_server.oidc[0]`, and the first policy's
+  `issuer` (set it to `key_server.oidc[0].issuer`) to your own IdP tenant
+  before running this). An email or domain rule uses the address only when
+  the provider is trusted for email: Google is, for the Workspace domain its
+  `hd` claim names; any other IdP needs `email_trusted: true` on its
+  `key_server.oidc` entry.
 - `GATEWAY_OIDC_CLIENT_ID` set to that IdP's client/audience id.
 - A backend to receive the propagated token. The sample config points
   `backends.mail-svc.http_url` at a placeholder; point it at any MCP server
@@ -82,8 +87,9 @@ the gateway does not forward your `$GATEWAY_TOKEN` to `mail-svc`. Instead
    with `scope=backends:mail-svc tools:mail_read`.
 4. The key server verifies the assertion against the `mcp-gateway` OIDC
    provider entry (JWKS fetched from the gateway's own `/.well-known/jwks.json`),
-   matches the same policy rule (the assertion carries the user's original
-   email through unchanged), and mints a NEW opaque bearer scoped to
+   matches the `mcp-gateway` policy rule (the assertion carries the user's
+   email, marked `email_trusted`, only because the first hop trusted it), and
+   mints a NEW opaque bearer scoped to
    exactly `backends: ["mail-svc"]`, `tools: ["mail_read"]`.
 5. That new bearer is cached in-memory keyed on `(subject, audience)` and
    injected as `Authorization: Bearer <scoped token>` on the outbound call

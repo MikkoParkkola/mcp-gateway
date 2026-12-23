@@ -43,6 +43,26 @@ pub(crate) fn principal_of(token: &str) -> String {
     bearer_token_fingerprint(token)
 }
 
+/// Record `secret` under `principal`. `Ok(true)` = first sighting, `Ok(false)` =
+/// the same secret again (the first entry wins, as in `validate_token`), `Err` =
+/// a different secret with the same fingerprint, which would share state.
+fn claim_principal<'a>(
+    seen: &mut std::collections::HashMap<String, &'a str>,
+    principal: &str,
+    secret: &'a str,
+) -> Result<bool> {
+    match seen.get(principal) {
+        Some(existing) if *existing != secret => Err(crate::Error::Config(
+            "two distinct auth credentials share a fingerprint; change one".to_string(),
+        )),
+        Some(_) => Ok(false),
+        None => {
+            seen.insert(principal.to_string(), secret);
+            Ok(true)
+        }
+    }
+}
+
 fn bearer_token_fingerprint(token: &str) -> String {
     crate::hashing::sha256_hex(token.as_bytes())[..12].to_string()
 }
@@ -151,7 +171,9 @@ impl ResolvedAuthConfig {
     ///
     /// # Errors
     ///
-    /// Returns an error if any `env:VAR_NAME` secret reference cannot be resolved.
+    /// Returns an error if any `env:VAR_NAME` secret reference cannot be resolved,
+    /// or if two different credentials share a fingerprint (they would share
+    /// rate-limit and breaker state).
     pub fn try_from_config(config: &AuthConfig) -> Result<Self> {
         let bearer_token = config.resolve_bearer_token()?;
         let bearer_quota_principal = bearer_token
@@ -191,14 +213,29 @@ impl ResolvedAuthConfig {
             })
             .collect::<Result<Vec<_>>>()?;
 
-        // Pre-create rate limiters for clients with rate limits
+        // Pre-create rate limiters for clients with rate limits, keyed like
+        // `AuthenticatedClient::state_key`. `validate_token` selects the first
+        // entry for a secret (bearer before api keys), so the first one wins
+        // here too. Two different secrets sharing a fingerprint would share
+        // state, so startup refuses that instead.
         let rate_limiters = DashMap::new();
+        let mut seen: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
+        if let Some(ref bearer) = bearer_token {
+            seen.insert(principal_of(bearer), bearer);
+        }
         for key in &api_keys {
+            let principal = principal_of(&key.key);
+            if !claim_principal(&mut seen, &principal, &key.key)? {
+                continue;
+            }
             if key.rate_limit > 0
                 && let Some(quota) = NonZeroU32::new(key.rate_limit)
             {
                 let limiter = RateLimiter::direct(Quota::per_minute(quota));
-                rate_limiters.insert(key.name.clone(), Arc::new(limiter));
+                rate_limiters.insert(
+                    key.quota_principal.as_store_key().to_owned(),
+                    Arc::new(limiter),
+                );
             }
         }
 
@@ -216,7 +253,8 @@ impl ResolvedAuthConfig {
 
     /// Create resolved config from `AuthConfig`.
     ///
-    /// Panics if a configured environment-backed secret is missing. Runtime startup
+    /// Panics if a configured environment-backed secret is missing, or if two
+    /// different credentials share a fingerprint. Runtime startup
     /// paths should prefer [`Self::try_from_config`] so the error is returned.
     #[must_use]
     pub fn from_config(config: &AuthConfig) -> Self {
@@ -305,8 +343,8 @@ impl ResolvedAuthConfig {
 
     /// Check rate limit for a client. Returns true if allowed, false if rate limited.
     #[must_use]
-    pub fn check_rate_limit(&self, client_name: &str) -> bool {
-        if let Some(limiter) = self.rate_limiters.get(client_name) {
+    pub fn check_rate_limit(&self, client: &AuthenticatedClient) -> bool {
+        if let Some(limiter) = self.rate_limiters.get(&client.state_key()) {
             limiter.check().is_ok()
         } else {
             // No rate limiter = unlimited
@@ -329,7 +367,7 @@ impl ResolvedAuthConfig {
         };
         let limiter = self
             .rate_limiters
-            .entry(client.name.clone())
+            .entry(client.state_key())
             .or_insert_with(|| Arc::new(RateLimiter::direct(Quota::per_minute(quota))))
             .clone();
         limiter.check().is_ok()
@@ -337,7 +375,7 @@ impl ResolvedAuthConfig {
 
     /// Check whether this authenticated client's dispatch circuit allows a request.
     #[must_use]
-    pub fn check_client_circuit_breaker(&self, client_name: &str) -> bool {
+    pub fn check_client_circuit_breaker(&self, client: &AuthenticatedClient) -> bool {
         let Some(config) = self.client_circuit_breaker.as_ref() else {
             return true;
         };
@@ -345,50 +383,53 @@ impl ResolvedAuthConfig {
             return true;
         }
 
-        self.client_circuit_breaker_for(client_name, config)
+        self.client_circuit_breaker_for(client, config)
             .can_proceed()
     }
 
     /// Record a successful dispatch for this authenticated client.
-    pub fn record_client_success(&self, client_name: &str) {
-        if let Some(breaker) = self.active_client_circuit_breaker(client_name) {
+    pub fn record_client_success(&self, client: &AuthenticatedClient) {
+        if let Some(breaker) = self.active_client_circuit_breaker(client) {
             breaker.record_success();
         }
     }
 
     /// Record a failed dispatch for this authenticated client.
-    pub fn record_client_failure(&self, client_name: &str) {
-        if let Some(breaker) = self.active_client_circuit_breaker(client_name) {
+    pub fn record_client_failure(&self, client: &AuthenticatedClient) {
+        if let Some(breaker) = self.active_client_circuit_breaker(client) {
             breaker.record_failure("client_dispatch_failure", std::time::Duration::ZERO);
         }
     }
 
     /// Return the current circuit state for tests and observability adapters.
     #[must_use]
-    pub fn client_circuit_state(&self, client_name: &str) -> Option<CircuitState> {
+    pub fn client_circuit_state(&self, client: &AuthenticatedClient) -> Option<CircuitState> {
         self.client_circuit_breakers
-            .get(client_name)
+            .get(&client.state_key())
             .map(|breaker| breaker.state())
     }
 
-    fn active_client_circuit_breaker(&self, client_name: &str) -> Option<Arc<CircuitBreaker>> {
+    fn active_client_circuit_breaker(
+        &self,
+        client: &AuthenticatedClient,
+    ) -> Option<Arc<CircuitBreaker>> {
         let config = self.client_circuit_breaker.as_ref()?;
         if !config.enabled {
             return None;
         }
-        Some(self.client_circuit_breaker_for(client_name, config))
+        Some(self.client_circuit_breaker_for(client, config))
     }
 
     fn client_circuit_breaker_for(
         &self,
-        client_name: &str,
+        client: &AuthenticatedClient,
         config: &CircuitBreakerConfig,
     ) -> Arc<CircuitBreaker> {
         self.client_circuit_breakers
-            .entry(client_name.to_string())
+            .entry(client.state_key())
             .or_insert_with(|| {
                 Arc::new(CircuitBreaker::new(
-                    &format!("client:{client_name}"),
+                    &format!("client:{}", client.name),
                     config,
                 ))
             })
@@ -431,6 +472,17 @@ pub struct AuthenticatedClient {
 }
 
 impl AuthenticatedClient {
+    /// Key for per-client rate-limit and circuit-breaker state.
+    ///
+    /// Keyed by the authenticated quota principal; a client without one uses a
+    /// `label:` name, which no digest can equal.
+    fn state_key(&self) -> String {
+        self.quota_principal.as_ref().map_or_else(
+            || format!("label:{}", self.name),
+            |quota| quota.as_store_key().to_owned(),
+        )
+    }
+
     /// Check if this client can access a backend
     #[must_use]
     pub fn can_access_backend(&self, backend: &str) -> bool {
@@ -569,114 +621,8 @@ impl Default for DashboardBootstrap {
 }
 
 #[cfg(test)]
-mod dashboard_session_tests {
-    use super::DashboardBootstrap;
-
-    /// The link is redeemed only by somebody actually at this machine
-    /// (MIK-7257).
-    ///
-    /// The check used to read the `Host` header, which the caller writes and a
-    /// proxy rewrites — nginx's default for a bare `proxy_pass` is the upstream
-    /// address, so a forwarded request arrived carrying a loopback `Host` and
-    /// was accepted from anywhere. These cases drive the same predicate the
-    /// middleware uses, over the two facts it now reads.
-    #[test]
-    fn a_link_is_redeemed_only_from_this_machine() {
-        // (peer, forwarding header present, may redeem)
-        let cases: [(&str, bool, bool); 6] = [
-            // A browser on this machine: the case the link exists for.
-            ("127.0.0.1:52344", false, true),
-            ("[::1]:52344", false, true),
-            // Straight off the network. Never printed on such a bind, and
-            // refused even if the value leaked.
-            ("10.0.0.7:41000", false, false),
-            ("[2001:db8::1]:41000", false, false),
-            // A same-host reverse proxy forwarding someone else's request: the
-            // peer IS loopback, which is why the peer alone is not the answer.
-            // Refused on the forwarding header a conventional proxy sets.
-            ("127.0.0.1:52344", true, false),
-            // A remote proxy is refused twice over.
-            ("10.0.0.7:41000", true, false),
-        ];
-        for (peer, forwarded, may_redeem) in cases {
-            let addr: std::net::SocketAddr = peer.parse().expect("test peer parses");
-            let peer_is_local = addr.ip().is_loopback();
-            let allowed = peer_is_local && !forwarded;
-            assert_eq!(
-                allowed, may_redeem,
-                "peer {peer} with forwarding={forwarded} was judged wrongly: \
-                 refusing a local browser breaks the only way into the \
-                 dashboard, and admitting a forwarded request hands an admin \
-                 session to whoever holds the link"
-            );
-        }
-    }
-
-    #[test]
-    fn a_handle_is_only_valid_if_this_process_issued_it() {
-        let b = DashboardBootstrap::new();
-        let handle = b.issue_session();
-        assert!(b.session_is_valid(&handle));
-        assert!(!b.session_is_valid("guessed"));
-
-        // A handle from another process is meaningless here, which is the
-        // point of an opaque session over a bearer token in a cookie.
-        let other = DashboardBootstrap::new();
-        assert!(!other.session_is_valid(&handle));
-    }
-
-    #[test]
-    fn handles_are_not_guessable_and_not_reused() {
-        let b = DashboardBootstrap::new();
-        let a = b.issue_session();
-        let c = b.issue_session();
-        assert_ne!(a, c);
-        assert!(a.len() >= 42, "32 random bytes, base64url: {a}");
-    }
-
-    /// The session handle is never the admin credential.
-    ///
-    /// This is the central claim of the opaque-session design — the cookie used
-    /// to carry the bearer token, which is long-lived and, without TLS,
-    /// recoverable from the wire — and nothing asserted it. A change that put
-    /// the credential back in the cookie would have passed every test here.
-    #[test]
-    fn a_session_handle_is_never_the_admin_credential() {
-        let bearer = "mcpgw_a-realistic-looking-admin-credential";
-        let b = DashboardBootstrap::new();
-
-        for _ in 0..8 {
-            let handle = b.issue_session();
-            assert_ne!(
-                handle, bearer,
-                "the cookie must carry an opaque handle, never the credential"
-            );
-            assert!(
-                !handle.contains(bearer) && !bearer.contains(&handle),
-                "and must not embed or be embedded in it: {handle}"
-            );
-            assert!(
-                !handle.starts_with("mcpgw_"),
-                "nor look like one, which would invite pasting it as a token: {handle}"
-            );
-        }
-    }
-
-    /// A bootstrap value is spent exactly once, and a wrong one spends nothing.
-    #[test]
-    fn a_bootstrap_value_is_single_use_and_a_wrong_one_costs_nothing() {
-        let b = DashboardBootstrap::new();
-        let printed = b.peek().expect("a value is issued at startup");
-
-        assert!(!b.consume("not-the-value"), "a wrong value is rejected");
-        assert!(
-            b.consume(&printed),
-            "and rejecting it must not have spent the real one — otherwise a \
-             stray click on a stale link disarms the operator's own"
-        );
-        assert!(!b.consume(&printed), "the real value is spent only once");
-    }
-}
+#[path = "auth_dashboard_session_tests.rs"]
+mod dashboard_session_tests;
 
 /// Name of the browser session cookie the dashboard bootstrap sets.
 ///
@@ -930,6 +876,9 @@ pub async fn auth_middleware(
         && let Some(presented) = presented_credential(request.headers())
     {
         if let Some((client, api_key)) = auth_config.validate_token_with_origin(&presented) {
+            if let Some(deny) = client_preflight(auth_config, &client, path) {
+                return deny;
+            }
             // The adapter allow-list is checked downstream against this, so the
             // provenance has to travel with the request rather than be re-derived.
             if let Some(api_key) = api_key {
@@ -945,6 +894,9 @@ pub async fn auth_middleware(
         // unauthenticated flood can exhaust. Unrecognised input still falls
         // through to the anonymous identity below, exactly as before.
         if let Some((client, identity, via)) = key_server_credential(&state, &presented).await {
+            if let Some(deny) = client_preflight(auth_config, &client, path) {
+                return deny;
+            }
             debug!(client = %client.name, path = %path, "Public path authenticated via {via}");
             request.extensions_mut().insert(identity);
             request.extensions_mut().insert(client);
@@ -1063,7 +1015,7 @@ fn client_preflight(
             client.name
         )));
     }
-    if !auth_config.check_client_circuit_breaker(&client.name) {
+    if !auth_config.check_client_circuit_breaker(client) {
         warn!(client = %client.name, path = %path, "Client circuit breaker open");
         return Some(circuit_open_response(format!(
             "Client '{}' circuit breaker is open. Try again later.",
@@ -1091,6 +1043,14 @@ fn looks_like_jwt(token: &str) -> bool {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         })
 }
+
+#[cfg(test)]
+#[path = "auth_client_state_tests.rs"]
+mod client_state_tests;
+
+#[cfg(test)]
+#[path = "auth_public_preflight_tests.rs"]
+mod public_preflight_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1350,7 +1310,7 @@ mod tests {
         let rate_limiters = DashMap::new();
         // Create a rate limiter with 2 requests per minute for testing
         let limiter = RateLimiter::direct(Quota::per_minute(NonZeroU32::new(2).unwrap()));
-        rate_limiters.insert("limited_client".to_string(), Arc::new(limiter));
+        rate_limiters.insert("label:limited_client".to_string(), Arc::new(limiter));
 
         let config = ResolvedAuthConfig {
             enabled: true,
@@ -1364,12 +1324,23 @@ mod tests {
         };
 
         // First two requests should succeed
-        assert!(config.check_rate_limit("limited_client"));
-        assert!(config.check_rate_limit("limited_client"));
+        let named = |name: &str| AuthenticatedClient {
+            quota_principal: None,
+            principal: String::new(),
+            name: name.to_string(),
+            rate_limit: 0,
+            backends: vec![],
+            allowed_tools: None,
+            denied_tools: None,
+            admin: false,
+            authenticated: false,
+        };
+        assert!(config.check_rate_limit(&named("limited_client")));
+        assert!(config.check_rate_limit(&named("limited_client")));
         // Third request should be rate limited
-        assert!(!config.check_rate_limit("limited_client"));
+        assert!(!config.check_rate_limit(&named("limited_client")));
         // Unknown client (no limiter) should always succeed
-        assert!(config.check_rate_limit("unknown_client"));
+        assert!(config.check_rate_limit(&named("unknown_client")));
     }
 
     #[test]

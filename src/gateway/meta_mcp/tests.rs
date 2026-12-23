@@ -3428,12 +3428,14 @@ async fn an_enforced_transform_refuses_a_malformed_control_field() {
 /// a fixture without one would test the refusal it does not mention instead of
 /// the capability gate it does.
 static NAMED_CALLER: std::sync::LazyLock<crate::key_server::oidc::VerifiedIdentity> =
-    std::sync::LazyLock::new(|| crate::key_server::oidc::VerifiedIdentity {
-        subject: "traveller-1".to_string(),
-        email: "traveller@example.test".to_string(),
-        name: None,
-        groups: vec![],
-        issuer: "https://idp.example.test".to_string(),
+    std::sync::LazyLock::new(|| {
+        crate::key_server::oidc::VerifiedIdentity::new(
+            "traveller-1".to_string(),
+            "traveller@example.test".to_string(),
+            None,
+            vec![],
+            "https://idp.example.test".to_string(),
+        )
     });
 
 /// What a client declared, read through the production parser.
@@ -5840,21 +5842,25 @@ async fn ac_cache_4e_two_protocol_revisions_do_not_share_one_cache_entry() {
 }
 
 static CACHE_PRINCIPAL_ALICE: std::sync::LazyLock<crate::key_server::oidc::VerifiedIdentity> =
-    std::sync::LazyLock::new(|| crate::key_server::oidc::VerifiedIdentity {
-        subject: "alice".to_string(),
-        email: "alice@example.test".to_string(),
-        name: None,
-        groups: vec![],
-        issuer: "https://idp.example.test".to_string(),
+    std::sync::LazyLock::new(|| {
+        crate::key_server::oidc::VerifiedIdentity::new(
+            "alice".to_string(),
+            "alice@example.test".to_string(),
+            None,
+            vec![],
+            "https://idp.example.test".to_string(),
+        )
     });
 
 static CACHE_PRINCIPAL_BOB: std::sync::LazyLock<crate::key_server::oidc::VerifiedIdentity> =
-    std::sync::LazyLock::new(|| crate::key_server::oidc::VerifiedIdentity {
-        subject: "bob".to_string(),
-        email: "bob@example.test".to_string(),
-        name: None,
-        groups: vec![],
-        issuer: "https://idp.example.test".to_string(),
+    std::sync::LazyLock::new(|| {
+        crate::key_server::oidc::VerifiedIdentity::new(
+            "bob".to_string(),
+            "bob@example.test".to_string(),
+            None,
+            vec![],
+            "https://idp.example.test".to_string(),
+        )
     });
 
 /// CACHE.4.c — the two principals of 4.b, through the live cache.

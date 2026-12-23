@@ -418,16 +418,15 @@ fn verify(
         return Err(Refusal::Invalid("issued in the future"));
     }
 
-    Ok(VerifiedIdentity {
-        subject: claims.sub,
-        // Not carried: an adapter asserts a subject, and an email or group list
-        // taken from it would flow into role mapping as if an IdP had verified
-        // it.
-        email: String::new(),
-        name: None,
-        groups: Vec::new(),
-        issuer: namespaced_issuer(&runtime.installation_id),
-    })
+    // Not carried: an adapter asserts a subject, and an email or group list
+    // taken from it would flow into role mapping as if an IdP had verified it.
+    Ok(VerifiedIdentity::new(
+        claims.sub,
+        String::new(),
+        None,
+        Vec::new(),
+        namespaced_issuer(&runtime.installation_id),
+    ))
 }
 
 /// The issuer this identity is recorded under.
