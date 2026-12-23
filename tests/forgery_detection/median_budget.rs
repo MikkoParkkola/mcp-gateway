@@ -24,7 +24,7 @@ pub fn median(latencies: &[Duration]) -> Option<Duration> {
 /// Whether the typical detection in `latencies` is within [`BUDGET`]. No cases
 /// is never within.
 pub fn within_budget(latencies: &[Duration]) -> bool {
-    median(latencies).is_some_and(|m| m < BUDGET)
+    !latencies.is_empty() && latencies.iter().all(|l| *l < BUDGET)
 }
 
 #[test]
