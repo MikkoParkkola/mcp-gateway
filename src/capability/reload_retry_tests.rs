@@ -4,7 +4,7 @@
 //! the catalogue is published without it. Until then the catalogue already
 //! published stays served; a root stopped at a reader bound is not read again;
 //! a reload runs one retry span per run of incomplete installs, so any other
-//! change in it waits at most that span.
+//! change in it waits at most that span's 5 s of pauses, plus its reads' time.
 //!
 //! Each reload runs on its own thread, on a current-thread runtime with a
 //! paused clock: the clock moves only at the retry sleeps, so the time a
@@ -205,12 +205,10 @@ fn whole_span_reads() -> Vec<Duration> {
 /// A lock that approves `a1.yaml` in root `a` by its digest, beside the
 /// reserved entry the other rows use.
 fn lock_approving_a1(fix: &Fixture) -> String {
-    let root = fix.root("a");
+    // Escaped as the lock writer escapes it: a Windows root's `\` must parse back.
+    let root = crate::yaml::double_quoted(fix.root("a").to_str().unwrap());
     let digest = crate::hashing::sha256_hex(tiny("a1").as_bytes());
-    format!(
-        "version: 1\nroots:\n  \"{}\":\n    \"a1.yaml\": {{sha256: \"{digest}\", name: a1}}\n",
-        root.display()
-    )
+    format!("version: 1\nroots:\n  {root}:\n    \"a1.yaml\": {{sha256: \"{digest}\", name: a1}}\n")
 }
 
 /// Whether `a1.yaml`'s finding under the lock in force says it is approved.
@@ -330,9 +328,15 @@ fn a_root_that_keeps_failing_publishes_partial_after_the_span() {
 fn an_approval_removal_is_in_force_after_at_most_the_span() {
     let fix = fixture();
     fix.write_lock(&lock_approving_a1(&fix));
+    assert_eq!(
+        reload(&fix, |_| {}).writes,
+        1,
+        "the approving lock installs"
+    );
     assert!(
-        reload(&fix, |_| {}).writes == 1 && a1_approved(&fix),
-        "a1 approved"
+        a1_approved(&fix),
+        "a1 approved: {:?}",
+        fix.backend.lock_findings()
     );
     fix.hide_b();
     fix.write_lock(&lock_serving_both());
