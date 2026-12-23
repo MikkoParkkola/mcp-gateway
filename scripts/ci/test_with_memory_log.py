@@ -76,28 +76,33 @@ def wait_for(path: Path, limit: float = 30) -> bool:
     return True
 
 
-def run_session(argv: list[str], env: dict[str, str], during, timeout: float = 30) -> tuple[int, str, str, bool]:
-    """(rc, stdout, stderr, group_left) for argv started in its own session, with `during(proc)` run while it runs.
-    rc -1 is a hang at `timeout`. group_left: a process of the session outlived the wrapper (checked by group, with
-    names only, as W7). The whole group is killed afterwards, so nothing is left holding the captured pipes."""
+def run_session(argv: list[str], env: dict[str, str], during=None,
+                timeout: float = 30) -> tuple[int, str, str, bool | None, object]:
+    """(rc, stdout, stderr, left, seen) for argv started in a session of its own. `during(proc)` runs while it runs
+    and its return value comes back as `seen`. rc -1 is a hang at `timeout`. left: True if a process of the session
+    is still there once the wrapper has ended (matched by group, names only, as W7), None if the process listing
+    itself failed, which a row must count as a failure, never as an empty listing. However the row goes, the whole
+    group is killed and the wrapper reaped at the end, so nothing is left holding the captured pipes."""
     p = subprocess.Popen(argv, env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          start_new_session=True)
+    rc, so, se, left, seen = -1, "", "", None, None
     try:
-        during(p)
-        so, se = p.communicate(timeout=timeout)
-        rc = p.returncode
-    except subprocess.TimeoutExpired:
-        rc = -1
-    try:
-        ps = subprocess.run(["ps", "-A", "-o", "pgid=,comm="], capture_output=True, text=True).stdout
-        left = any(f[0] == str(p.pid) for f in map(str.split, ps.splitlines()) if f)
+        seen = during(p) if during else None
+        try:
+            so, se = p.communicate(timeout=timeout)
+            rc = p.returncode
+        except subprocess.TimeoutExpired:
+            pass
+        ps = subprocess.run(["ps", "-A", "-o", "pgid=,comm="], capture_output=True, text=True)
+        if ps.returncode == 0 and ps.stdout.strip():
+            left = any(f[0] == str(p.pid) for f in map(str.split, ps.stdout.splitlines()) if f)
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(p.pid, signal.SIGKILL)
-    if rc == -1:
-        so, se = p.communicate()
-        se += f"\nHUNG past {timeout} s"
-    return rc, so, se, left
+        if rc == -1:
+            so, se = p.communicate()  # the group is gone, so the pipes close
+            se += f"\nHUNG past {timeout} s"
+    return rc, so, se, left, seen
 
 
 class W4Files(NamedTuple):
@@ -405,15 +410,21 @@ def rows() -> list[tuple[str, bool, str]]:
                         f"{se[-200:]}"))
         # W11: the forwarded TERM need not end the command; then the wrapper waits on and reports whatever status the
         # command exits with later. Here the command's trap just notes the TERM, the command loops until that note
-        # exists and then exits 7, so a forward that never happens shows as a hang (rc -1) instead of a pass. The kill
-        # goes out only after the command has written its ready file, which comes after its trap line.
+        # exists and then exits 7, so a forward that never happens shows as a hang (rc -1) instead of a pass. The TERM
+        # goes to the wrapper only after the command has written its ready file, which comes after its trap line.
         ready, got = tmp / "w11-ready", tmp / "w11-got"
-        cmd = (f"set -m; {w} bash -c 'trap \": > {got}\" TERM; : > {ready}; until [ -e {got} ]; do sleep 0.1; done; "
-               f"exit 7' & wp=$!; "
-               f"while [ ! -e {ready} ]; do kill -0 $wp 2>/dev/null || break; sleep 0.1; done; kill -TERM $wp; wait $wp")
-        rc, so, se, t = run(cmd, env, timeout=30)
-        out.append(("W11 TERM survived by the command: it sees it, runs on, rc 7", rc == 7 and "end, exit 7:" in se,
-                    f"rc {rc}, {t:.1f}s, {se[-200:]}"))
+        body = f"trap ': > {got}' TERM; : > {ready}; until [ -e {got} ]; do sleep 0.1; done; exit 7"
+
+        def term_when_ready(p: subprocess.Popen, ready: Path = ready) -> bool:
+            if not wait_for(ready):
+                return False
+            os.kill(p.pid, signal.SIGTERM)
+            return True
+
+        rc, so, se, left, sent = run_session([w, "bash", "-c", body], env, term_when_ready)
+        out.append(("W11 TERM survived by the command: it sees it, runs on, rc 7",
+                    sent is True and rc == 7 and "end, exit 7:" in se and left is False,
+                    f"rc {rc}, sent {sent}, left {left}, {se[-200:]}"))
         # W12: a bad interval falls back to the default (30 s) instead of sampling in a tight loop.
         for bad in ("abc", "00"):
             rc, so, se, t = run(f"{w} sleep 2", dict(env, MEM_LOG_EVERY=bad))
@@ -470,49 +481,75 @@ def rows() -> list[tuple[str, bool, str]]:
         with tempfile.TemporaryDirectory() as d:
             tmp = Path(d)
             env = stubs(tmp)
-            entered, seen = tmp / "entered", tmp / "seen"
+            entered, seen, ready = tmp / "entered", tmp / "seen", tmp / "ready"
             slow = tmp / "bin" / "date"
             slow.write_text(f"#!/bin/sh\n: > {entered}\nuntil [ -e {seen} ]; do sleep 0.05; done\n"
                             f"exec {real_date} \"$@\"\n")
             slow.chmod(0o755)
-            body = f"sleep 40 & c=$!; trap ': > {seen}; kill $c; wait $c; exit 42' TERM; wait $c"
+            # The ready file comes after the command's trap line, so the TERM it gets always finds the trap set.
+            body = f"sleep 40 & c=$!; trap ': > {seen}; kill $c; wait $c; exit 42' TERM; : > {ready}; wait $c"
 
-            def send(p: subprocess.Popen, sig: str = sig, entered: Path = entered) -> None:
-                if wait_for(entered):
-                    os.kill(p.pid, signal.Signals["SIG" + sig])
+            def send(p: subprocess.Popen, sig: str = sig, entered: Path = entered, ready: Path = ready) -> bool:
+                if not (wait_for(entered) and wait_for(ready)):
+                    return False
+                os.kill(p.pid, signal.Signals["SIG" + sig])
+                return True
 
-            rc, so, se, left = run_session([w, "bash", "-c", body], env, send)
+            rc, so, se, left, sent = run_session([w, "bash", "-c", body], env, send)
             out.append((f"W18 {sig} while a sample sits in date: the command gets TERM, exit 42",
-                        rc == 42 and not left, f"rc {rc}, {'a process was left' if left else 'none left'}, "
-                                               f"{se[-200:]}"))
+                        sent is True and rc == 42 and left is False, f"rc {rc}, sent {sent}, left {left}, {se[-200:]}"))
     # W19: once the command has ended, a signal that arrives while the wrapper still waits for a sample changes
-    # nothing: the sample finishes, its line comes before the end line, and no process of the run outlives the wrapper.
-    # The date stub holds only its first caller, the start sample, until released (a later call, the end sample's,
-    # passes at once, so an end line printed too early shows above the start line); the command ends as soon as the
-    # stub is entered, and TERM is sent every 0.1 s for 1.5 s before the release, so one lands in that last wait.
-    with tempfile.TemporaryDirectory() as d:
-        tmp = Path(d)
-        env = stubs(tmp)
-        entered, exited, released = tmp / "entered", tmp / "exited", tmp / "released"
-        slow = tmp / "bin" / "date"
-        slow.write_text(f"#!/bin/sh\n[ -e {entered} ] && exec {real_date} \"$@\"\n: > {entered}\n"
-                        f"until [ -e {released} ]; do sleep 0.05; done\nexec {real_date} \"$@\"\n")
-        slow.chmod(0o755)
-        body = f"until [ -e {entered} ]; do sleep 0.05; done; : > {exited}; exit 3"
+    # nothing: the wrapper stays up until the sample is done, the start line comes before the end line, the end line is
+    # last, and no process of the run outlives the wrapper. The date stub holds only its first caller, the start
+    # sample, until released; a later call (the end sample's) passes at once, so an end line written too early lands
+    # above the start line. The command writes its pid and exits 3 as soon as the stub is entered; the signal is sent
+    # every 0.1 s for 1.5 s once that pid is gone, so one lands in the wrapper's last wait.
+    for sig in ("TERM", "INT", "HUP"):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            env = stubs(tmp)
+            entered, pid_file, released = tmp / "entered", tmp / "cmd.pid", tmp / "released"
+            slow = tmp / "bin" / "date"
+            slow.write_text(f"#!/bin/sh\n[ -e {entered} ] && exec {real_date} \"$@\"\n: > {entered}\n"
+                            f"until [ -e {released} ]; do sleep 0.05; done\nexec {real_date} \"$@\"\n")
+            slow.chmod(0o755)
+            body = f"echo $$ > {pid_file}; until [ -e {entered} ]; do sleep 0.05; done; exit 3"
 
-        def drain(p: subprocess.Popen) -> None:
-            if wait_for(exited):
-                for _ in range(15):
-                    with contextlib.suppress(ProcessLookupError):
-                        os.kill(p.pid, signal.SIGTERM)
-                    time.sleep(0.1)
-            released.touch()
+            def drain(p: subprocess.Popen, sig: str = sig, pid_file: Path = pid_file,
+                      released: Path = released) -> tuple[int, bool]:
+                """(signals delivered, wrapper still up after them); (0, False) if the command never ended."""
+                try:
+                    end = time.monotonic() + 30
+                    while not (pid_file.exists() and pid_file.read_text().strip()):  # written, not just created
+                        if time.monotonic() > end:
+                            return 0, False
+                        time.sleep(0.05)
+                    cmd_pid = int(pid_file.read_text())
+                    while True:  # the command's pid gone: the wrapper has reaped it
+                        try:
+                            os.kill(cmd_pid, 0)
+                        except ProcessLookupError:
+                            break
+                        if time.monotonic() > end:
+                            return 0, False
+                        time.sleep(0.05)
+                    sent = 0
+                    for _ in range(15):
+                        with contextlib.suppress(ProcessLookupError):
+                            os.kill(p.pid, signal.Signals["SIG" + sig])
+                            sent += 1
+                        time.sleep(0.1)
+                    return sent, p.poll() is None
+                finally:
+                    released.touch()
 
-        rc, so, se, left = run_session([w, "bash", "-c", body], env, drain)
-        lines = [l for l in se.splitlines() if l.startswith("memory ")]
-        out.append(("W19 a signal while the last sample drains: the end line is last, nothing outlives the wrapper",
-                    rc == 3 and bool(lines) and "end, exit 3" in lines[-1] and not left,
-                    f"rc {rc}, {'a process was left' if left else 'none left'}, {se[-300:]}"))
+            rc, so, se, left, (sent, up) = run_session([w, "bash", "-c", body], env, drain)
+            lines = [l for l in se.splitlines() if l.startswith("memory ")]
+            starts = [i for i, l in enumerate(lines) if " start: " in l]
+            ordered = bool(starts) and bool(lines) and "end, exit 3" in lines[-1] and starts[0] < len(lines) - 1
+            out.append((f"W19 {sig} while the last sample drains: the wrapper waits, start then end line, none left",
+                        rc == 3 and sent >= 1 and up and ordered and left is False,
+                        f"rc {rc}, sent {sent}, up {up}, left {left}, {se[-300:]}"))
     out.extend(gap_rows())
     out.extend(classifier_rows())
     out.extend(adopter_rows())
@@ -574,33 +611,12 @@ def gap_rows() -> list[tuple[str, bool, str]]:
                 continue
             hook = tmp / f"hook-{n}.sh"
             hook.write_text("case $0 in *with-memory-log.sh) trap '" + body + "' DEBUG ;; esac\n")
-            # Its own session, so the whole group can be killed afterwards: run() kills only its direct child, and a
-            # `sleep 120` left behind would hold the captured pipes open.
-            p = subprocess.Popen([w, "sleep", "120"], env=dict(env, BASH_ENV=str(hook)), cwd=ROOT, text=True,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-            try:
-                so, se = p.communicate(timeout=30)
-                rc = p.returncode
-            except subprocess.TimeoutExpired:
-                rc = -1
-            # Matched by process group, never by name alone: other runs on the host own sleeps too. Names only, as W7:
-            # never a process's arguments. A wrapper that ended has already stopped its own nap, so any sleep still
-            # in the group is the command's.
-            # The group is killed even if the scan itself fails, so nothing is left holding the pipes.
-            try:
-                ps = subprocess.run(["ps", "-A", "-o", "pgid=,comm="], capture_output=True, text=True).stdout
-                left = any(f[0] == str(p.pid) and f[-1].endswith("sleep")
-                           for f in map(str.split, ps.splitlines()) if f)
-            finally:
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(p.pid, signal.SIGKILL)
-            if rc == -1:
-                so, se = p.communicate()
-                se += "\nHUNG past 30 s"
+            # In a session of its own (run_session), so a `sleep 120` the signal never reached is killed with the
+            # group and cannot hold the captured pipes.
+            rc, so, se, left, _ = run_session([w, "sleep", "120"], dict(env, BASH_ENV=str(hook)))
             lines = se.splitlines()
-            ok = (rc == 143 and se.count(said) == 1 and bool(lines) and "end, exit 143" in lines[-1] and not left)
-            out.append((label, ok, f"rc {rc}, hook line {se.count(said)}x, "
-                                   f"{'a sleep was left' if left else 'no sleep left'}, {se[-200:]}"))
+            ok = (rc == 143 and se.count(said) == 1 and bool(lines) and "end, exit 143" in lines[-1] and left is False)
+            out.append((label, ok, f"rc {rc}, hook line {se.count(said)}x, left {left}, {se[-200:]}"))
     return out
 
 
