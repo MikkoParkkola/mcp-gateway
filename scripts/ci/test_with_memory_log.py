@@ -360,8 +360,12 @@ def rows() -> list[tuple[str, bool, str]]:
             out.append((f"W4 {sig} reaches the command as TERM: exit 42, child gone", rc == 42 and gone,
                         f"rc {rc}, {t:.1f}s, child {'gone' if gone else 'still there or never written'}{hung}, "
                         f"{se[-200:]}"))
-        # W11: a command that ignores the forwarded TERM keeps running and its own later status is the result.
-        cmd = (f"set -m; {w} bash -c 'trap \"\" TERM; sleep 2; exit 7' & wp=$!; sleep 0.5; kill -TERM $wp; wait $wp")
+        # W11: a command that ignores the forwarded TERM keeps running and its own later status is the result. TERM is
+        # sent once the command has set its trap and written its marker (as W4): a fixed delay before the kill let a slow
+        # start take the TERM before the trap, and the row then read 143.
+        ready = tmp / "w11-ready"
+        cmd = (f"set -m; {w} bash -c 'trap \"\" TERM; : > {ready}; sleep 2; exit 7' & wp=$!; "
+               f"while [ ! -e {ready} ]; do kill -0 $wp 2>/dev/null || break; sleep 0.1; done; kill -TERM $wp; wait $wp")
         rc, so, se, t = run(cmd, env)
         out.append(("W11 TERM ignored by the command: it finishes, rc 7", rc == 7 and "end, exit 7:" in se and t >= 1.8,
                     f"rc {rc}, {t:.1f}s, {se[-200:]}"))
