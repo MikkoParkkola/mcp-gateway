@@ -22,7 +22,11 @@ fn store(executor: &CapabilityExecutor, key: &str) {
     executor.cache.set_payload(
         key,
         json!({"ok": true}),
-        (None, WriteRecord::default()),
+        (
+            None,
+            WriteRecord::default(),
+            crate::cache::EntryOwner::Shared,
+        ),
         Duration::from_secs(60),
     );
 }

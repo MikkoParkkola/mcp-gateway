@@ -34,6 +34,9 @@ use children::IDLE_STOP;
 use children::MAX_CHILDREN_PER_CAPABILITY;
 pub(crate) use children::McpChildren;
 
+/// The one child every unnamed caller of a single-user gateway shares.
+pub(crate) const SHARED_CHILD: &str = "operator";
+
 /// Which child a call belongs to: the dispatch binding, else the verified
 /// OIDC subject, else the caller's grant subject, else, on a multi-user
 /// gateway, an authenticated caller's credential owner key. A caller none of
@@ -79,7 +82,7 @@ pub(crate) fn principal(
             capability.name
         )));
     }
-    Ok("operator".to_owned())
+    Ok(SHARED_CHILD.to_owned())
 }
 
 /// What `select` resolves for one call.
@@ -495,6 +498,11 @@ mod shipped_capability_tests;
 #[cfg(test)]
 #[path = "mcp_principal_tests.rs"]
 mod principal_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "mcp_cache_owner_tests.rs"]
+mod cache_owner_tests;
 
 impl super::CapabilityExecutor {
     /// Stop every MCP child of one capability, mid-call included (its

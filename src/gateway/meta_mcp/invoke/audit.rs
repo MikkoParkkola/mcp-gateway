@@ -123,6 +123,23 @@ pub(crate) struct DispatchNotes {
     decision: crate::security::decision_record::Noted,
     /// The response firewall refused this call's answer.
     response_refused: bool,
+    /// The capability executor's own cache answered this call: what the
+    /// delivery's marker says.
+    inner_hit: Option<crate::cache::HitMarker>,
+}
+
+/// The capability executor's own cache answered this call with `marker`.
+/// Outside a dispatch scope this does nothing.
+pub(crate) fn note_inner_hit(marker: crate::cache::HitMarker) {
+    note(|notes| notes.inner_hit = Some(marker));
+}
+
+/// What [`note_inner_hit`] noted for this call, if anything.
+pub(super) fn inner_hit() -> Option<crate::cache::HitMarker> {
+    NOTES
+        .try_with(|notes| notes.borrow().inner_hit.clone())
+        .ok()
+        .flatten()
 }
 
 /// A backend send of this call took `elapsed` and ended `end`. A

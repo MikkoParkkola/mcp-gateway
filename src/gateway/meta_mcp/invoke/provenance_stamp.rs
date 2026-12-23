@@ -242,22 +242,32 @@ pub(in crate::gateway::meta_mcp) fn seal_receipt(
     }
 }
 
-/// Lift `_meta.provenance` out of a dispatch result before it is wrapped.
-///
-/// Returns the removed receipt. `_meta` itself is dropped when the removal
-/// leaves it empty, and every other `_meta` member is kept. Without a receipt
-/// nothing is touched, so unstamped results keep their bytes.
-pub(in crate::gateway::meta_mcp) fn lift_receipt(content: &mut Value) -> Option<Value> {
-    let receipt = content
-        .get_mut("_meta")
-        .and_then(Value::as_object_mut)
-        .and_then(|meta| meta.remove("provenance"))?;
-    let meta_empty = content
-        .get("_meta")
-        .and_then(Value::as_object)
-        .is_some_and(serde_json::Map::is_empty);
-    if meta_empty && let Some(object) = content.as_object_mut() {
+/// The `_meta` members the gateway itself writes on a result: the provenance
+/// receipt and the cache marker.
+const LIFTED: [&str; 2] = ["provenance", crate::cache::HitMarker::MEMBER];
+
+/// Take the gateway's own `_meta` members ([`LIFTED`]) out of a dispatch
+/// result before it is wrapped, so they land in the wrapped result's `_meta`
+/// and never in its text. `_meta` is dropped once nothing else is left in
+/// it, and every other member stays. A result carrying none of them keeps
+/// its bytes.
+pub(in crate::gateway::meta_mcp) fn lift_gateway_meta(
+    content: &mut Value,
+) -> serde_json::Map<String, Value> {
+    let mut lifted = serde_json::Map::new();
+    let Some(meta) = content.get_mut("_meta").and_then(Value::as_object_mut) else {
+        return lifted;
+    };
+    for key in LIFTED {
+        if let Some(member) = meta.remove(key) {
+            lifted.insert(key.to_owned(), member);
+        }
+    }
+    if !lifted.is_empty()
+        && meta.is_empty()
+        && let Some(object) = content.as_object_mut()
+    {
         object.remove("_meta");
     }
-    Some(receipt)
+    lifted
 }

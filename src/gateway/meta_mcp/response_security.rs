@@ -469,13 +469,13 @@ pub(super) fn shape_meta_result(
                     }
                     super::interim_promotion::Promotion::Wrap => {
                         let has_output_schema = tool_name == "gateway_search_tools";
-                        let receipt = super::invoke::lift_receipt(&mut content);
+                        let lifted = super::invoke::lift_gateway_meta(&mut content);
                         let mut wrapped = crate::gateway::meta_mcp_helpers::wrap_tool_success(
                             id,
                             &content,
                             has_output_schema,
                         );
-                        if let Some(receipt) = receipt
+                        if !lifted.is_empty()
                             && let Some(result) = wrapped.result.as_mut()
                             && let Some(obj) = result.as_object_mut()
                         {
@@ -483,7 +483,7 @@ pub(super) fn shape_meta_result(
                                 serde_json::Value::Object(serde_json::Map::new())
                             });
                             if let Some(map) = meta.as_object_mut() {
-                                map.insert("provenance".to_owned(), receipt);
+                                map.extend(lifted);
                             }
                         }
                         wrapped

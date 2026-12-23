@@ -21,7 +21,8 @@ use super::{continuation, dispatch_guards, gateway_writes, undeclared_gate, work
 use crate::cost_accounting::suggestions;
 use crate::gateway::meta_mcp::MetaMcp;
 use crate::gateway::meta_mcp::support::{
-    CachePrincipal, augment_with_predictions, augment_with_trace, response_cache_key_for,
+    CachePrincipal, augment_with_cache_marker, augment_with_predictions, augment_with_trace,
+    response_cache_key_for,
 };
 use crate::gateway::recovery::{MetaSurface, RecoveryContext, recovery_for_surface};
 use crate::idempotency::IdempotencyReservation;
@@ -283,7 +284,16 @@ impl MetaMcp {
             && cache.set_read(
                 &cache_key,
                 result.clone(),
-                (self.dispatch_reading(args), written.clone()),
+                (
+                    self.dispatch_reading(args),
+                    written.clone(),
+                    match caller_principal {
+                        CachePrincipal::Caller(_) => crate::cache::EntryOwner::OneCaller,
+                        CachePrincipal::Anonymous | CachePrincipal::Unresolved => {
+                            crate::cache::EntryOwner::Shared
+                        }
+                    },
+                ),
                 self.default_cache_ttl,
             )
         {
@@ -569,8 +579,12 @@ impl MetaMcp {
         #[cfg(feature = "cost-governance")]
         self.inject_cost_advice(&mut result, &cost_warnings, tool, caller, session_id);
         let written = gateway_writes::snapshot_since(writes_mark);
+        // The executor's own cache answered: the answer is marked as a hit,
+        // and not stored again here, which would restart its age and keep it
+        // past the capability's own ttl.
+        let inner_hit = super::audit::inner_hit();
 
-        if read_only {
+        if read_only && inner_hit.is_none() {
             self.store_response(
                 caller,
                 args,
@@ -626,9 +640,16 @@ impl MetaMcp {
             server,
             tool,
             api_key_name,
-            crate::trust::CacheOutcome::Miss,
+            if inner_hit.is_some() {
+                crate::trust::CacheOutcome::Hit
+            } else {
+                crate::trust::CacheOutcome::Miss
+            },
             client_claim.as_ref(),
         );
+        if let Some(marker) = &inner_hit {
+            final_result = augment_with_cache_marker(final_result, marker);
+        }
 
         // `result` passed apply_context_integrity earlier on this path; the steps
         // since then add only gateway-authored metadata. Seal at the delivery

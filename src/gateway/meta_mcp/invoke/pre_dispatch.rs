@@ -16,7 +16,8 @@ use super::{
 use crate::gateway::meta_mcp::MetaMcp;
 use crate::gateway::meta_mcp::prompt_cache::CacheKeyDeriver;
 use crate::gateway::meta_mcp::support::{
-    CachePrincipal, augment_with_predictions, augment_with_trace, response_cache_key_for,
+    CachePrincipal, augment_with_cache_marker, augment_with_predictions, augment_with_trace,
+    response_cache_key_for,
 };
 use crate::idempotency::{GuardOutcome, IdempotencyReservation, enforce};
 use crate::protocol::LoggingLevel;
@@ -486,12 +487,16 @@ impl MetaMcp {
             // Scrubbed on the way out against the values current now (a value
             // marked secret after this entry was stored is removed); a refused
             // scrub serves no hit, and the call goes to the backend.
-            && let Some((cached, read, writes)) =
-                cache.get_read(&cache_key).and_then(|(mut cached, read, writes)| {
-                    self.backends
-                        .scrub_stored_value(&mut cached)
-                        .ok()
-                        .map(|_| (cached, read, writes))
+            && let Some(crate::cache::CacheHit {
+                value: cached,
+                read,
+                writes,
+                marker,
+            }) = cache.get_read(&cache_key).and_then(|mut hit| {
+                self.backends
+                    .scrub_stored_value(&mut hit.value)
+                    .ok()
+                    .map(|_| hit)
                 })
         {
             cache_reads::restore(read.as_ref());
@@ -524,14 +529,15 @@ impl MetaMcp {
             let hit = audit::Answered::CacheHit;
             return Some(GuardedValue::from_cache(cached, hit).augment(|v| {
                 let v = augment_with_trace(augment_with_predictions(v, predictions), trace_id);
-                self.maybe_stamp_provenance(
+                let v = self.maybe_stamp_provenance(
                     v,
                     server,
                     tool,
                     api_key_name,
                     crate::trust::CacheOutcome::Hit,
                     client_claim,
-                )
+                );
+                augment_with_cache_marker(v, &marker)
             }));
         }
         None

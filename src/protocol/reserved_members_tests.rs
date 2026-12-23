@@ -256,6 +256,7 @@ fn the_gateway_only_set_is_pinned() {
         "tools.*.trustCard",
         "_signature",
         "_meta.provenance",
+        "_meta.io.mcp-gateway/cache",
         "_meta.io.mcp-gateway/executionOutcome",
         "_meta.io.mcp-gateway/reason",
         "_recovery",
