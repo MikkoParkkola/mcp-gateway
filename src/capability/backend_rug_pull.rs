@@ -237,10 +237,23 @@ impl CapabilityBackend {
             }
         };
         let judged = judge(lock, &record.root, &record.relative, &record.file, &bytes);
-        match judged.finding.map(|finding| finding.verdict) {
-            Some(Verdict::Mismatch | Verdict::Shadowing) => {
+        match judged.finding {
+            Some(found) if matches!(found.verdict, Verdict::Mismatch | Verdict::Shadowing) => {
                 let actual = crate::hashing::sha256_hex(&bytes);
                 let content = String::from_utf8_lossy(&bytes).into_owned();
+                // What an accept is checked against comes from this same pass:
+                // the entry that judged the bytes, the lock it sits in, and the
+                // verdict now, not the one the record was made with.
+                let record = RugPullRecord {
+                    expected: found.expected,
+                    lock_digest: lock.digest().to_owned(),
+                    reason: if found.verdict == Verdict::Shadowing {
+                        RugPullReason::Shadowing
+                    } else {
+                        RugPullReason::Mismatch
+                    },
+                    ..record
+                };
                 out.changes.push((record, content, actual));
             }
             _ => {
@@ -288,6 +301,27 @@ impl CapabilityBackend {
 mod tests;
 
 use std::path::Path;
+
+/// What an accept of a changed item is checked against, from the record the
+/// reconcile handed the list; none for a pin mismatch, which has no lock key.
+#[cfg(feature = "webui")]
+impl RugPullRecord {
+    pub(crate) fn change_key(&self) -> Option<crate::decisions::ChangeKey> {
+        use crate::decisions::{ChangeKey, ChangeReason};
+        let reason = match self.reason {
+            RugPullReason::Mismatch => ChangeReason::Mismatch,
+            RugPullReason::Shadowing => ChangeReason::Shadowing,
+            RugPullReason::PinMismatch => return None,
+        };
+        Some(ChangeKey {
+            root: self.root.clone(),
+            relative: self.relative.clone(),
+            expected: self.expected.clone(),
+            lock_digest: self.lock_digest.clone(),
+            reason,
+        })
+    }
+}
 
 /// What reconciling the pin mismatches found.
 #[cfg(feature = "webui")]
@@ -369,6 +403,7 @@ fn record_of(finding: &Finding) -> Option<RugPullRecord> {
         reason,
         root: finding.root.clone(),
         relative: finding.relative.clone(),
+        lock_digest: String::new(),
     })
 }
 
@@ -438,6 +473,7 @@ async fn detect_rug_pulls_in_dir(
                 reason: super::RugPullReason::PinMismatch,
                 root: String::new(),
                 relative: String::new(),
+                lock_digest: String::new(),
             });
         }
     }

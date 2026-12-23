@@ -348,9 +348,9 @@ async fn no_new_item_shows_a_path_or_a_digest() {
     }
 }
 
-/// An accept of a shadowing item is recognised and not available (its name is
-/// already reserved, so there is no entry to add); a deny of one is not
-/// resolvable (the design describes the effect of a reject only: it leaves
+/// An accept of a shadowing item says what to do (its name is already
+/// reserved, so there is no entry to add: 409 `name_taken`); a deny of one is
+/// not resolvable (the design describes the effect of a reject only: it leaves
 /// the file refused).
 #[tokio::test]
 async fn a_capability_item_is_recognised_by_accept_and_not_resolvable_by_deny() {
@@ -361,7 +361,7 @@ async fn a_capability_item_is_recognised_by_accept_and_not_resolvable_by_deny() 
     let (status, reply) = bench.resolve(&id, accept(&item)).await;
     assert_eq!(
         (status, reply["error"].clone()),
-        (StatusCode::UNPROCESSABLE_ENTITY, json!("not_available_yet")),
+        (StatusCode::CONFLICT, json!("name_taken")),
         "{reply}"
     );
     let deny = json!({"action": "deny", "reason": "no", "scope_digest": "0".repeat(64)});
@@ -395,7 +395,7 @@ async fn each_decision_kind_needs_its_own_permission() {
         .await;
     assert_eq!(
         (status, reply["error"].clone()),
-        (StatusCode::UNPROCESSABLE_ENTITY, json!("not_available_yet")),
+        (StatusCode::CONFLICT, json!("name_taken")),
         "an approve-only caller reaches the capability answer: {reply}"
     );
     let absent = "0".repeat(64);
@@ -438,8 +438,8 @@ async fn a_capability_accept_with_grant_terms_is_refused() {
 }
 
 /// An edited approved file's item is a capability item: it carries a scope
-/// digest, an approve-only caller reaches the capability answer on it, a
-/// grant-only caller is refused with 403, and a wrong digest is a conflict.
+/// digest, a grant-only caller is refused with 403, a wrong digest is a
+/// conflict, and an approve-only caller's accept replaces the entry.
 #[tokio::test]
 async fn a_changed_capability_is_resolved_as_a_capability() {
     let bench = Bench::start(&[], &[]).await;
@@ -450,14 +450,6 @@ async fn a_changed_capability_is_resolved_as_a_capability() {
     let item = first_of(&body, CHANGED);
     assert!(item["scope_digest"].as_str().is_some_and(|d| d.len() == 64));
     let held = |grant, approve| Held { grant, approve };
-    let (status, reply) = bench
-        .resolve_as(held(false, true), &id, &accept(&item))
-        .await;
-    assert_eq!(
-        (status, reply["error"].clone()),
-        (StatusCode::UNPROCESSABLE_ENTITY, json!("not_available_yet")),
-        "{reply}"
-    );
     let (status, _) = bench
         .resolve_as(held(true, false), &id, &accept(&item))
         .await;
@@ -469,6 +461,10 @@ async fn a_changed_capability_is_resolved_as_a_capability() {
         (StatusCode::CONFLICT, json!("scope_changed")),
         "{reply}"
     );
+    let (status, reply) = bench
+        .resolve_as(held(false, true), &id, &accept(&item))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
 }
 
 /// The scope digest is keyed: two decision sets with different keys list
