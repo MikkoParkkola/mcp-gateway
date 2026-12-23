@@ -22,9 +22,10 @@ use super::types::EventDescriptor;
 /// the stream compares them with the live ones, which costs a few loads, and
 /// runs the full check only when one moved. A change no signal carries (an
 /// in-place schema change, a backend-driven catalogue change, the source's
-/// own refusal) is found once the check is `CATALOGUE_AGE` old: the next
-/// frame then runs it again, so a writing stream finds it within about a
-/// second; an idle one at its next heartbeat.
+/// own refusal) is found by the full check that the first frame written
+/// once the last check is `CATALOGUE_AGE` old starts; a slow check delays
+/// the finding by its own duration. An idle stream is checked at its next
+/// heartbeat.
 pub(super) struct Seen {
     config: Option<Arc<crate::config_reload::Generation>>,
     credentials: watch::Receiver<u64>,

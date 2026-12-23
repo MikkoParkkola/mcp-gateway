@@ -146,58 +146,67 @@ fn steered() -> (Fixture, Arc<Steered>) {
     (f, source)
 }
 
+/// The tags a stream wrote, then its close's frame methods and error code.
+type Ended = (Vec<String>, Vec<String>, i64);
+
+async fn ended(reader: &mut Reader) -> Ended {
+    let (before, close) = reader.until_terminal().await;
+    (
+        tags(&before).into_iter().map(str::to_owned).collect(),
+        methods(&close).into_iter().map(str::to_owned).collect(),
+        code(&close[0]),
+    )
+}
+
+/// What a stream writes, and how it ends, after `change` is made mid-page
+/// and the age then passes. Run undisturbed: a credential change elsewhere
+/// would run the full check with no age rule at all.
+async fn after_change(change: fn(&Fixture, &Steered)) -> Ended {
+    undisturbed(|| async move {
+        let (f, source) = steered();
+        let mut reader = mid_page(&f).await;
+        change(&f, &source);
+        // On the callers' paused clock: the age passes, exactly.
+        // timing: lower-bound
+        tokio::time::sleep(AGE).await;
+        ended(&mut reader).await
+    })
+    .await
+}
+
 // 1: a schema changed in place mid-page ends the stream before the next
 // frame once the last check is a second old, not at the next page.
 #[tokio::test(start_paused = true)]
 async fn schema_change_mid_page_ends_before_the_next_frame() {
-    let f = fixture();
-    let mut reader = mid_page(&f).await;
-    *f.probe.payload_schema.lock() = json!({ "type": "object", "required": ["x"] });
-    tokio::time::sleep(AGE).await;
-    let (before, close) = reader.until_terminal().await;
-    assert_eq!(
-        tags(&before),
-        ["e1"],
-        "only the frame queued before the change"
-    );
-    assert_eq!(methods(&close), [TERMINATED, RESULT]);
-    assert_eq!(code(&close[0]), -32026);
+    let (before, close, error) = after_change(|f, _| {
+        *f.probe.payload_schema.lock() = json!({ "type": "object", "required": ["x"] });
+    })
+    .await;
+    assert_eq!(before, ["e1"], "only the frame queued before the change");
+    assert_eq!(close, [TERMINATED, RESULT]);
+    assert_eq!(error, -32026);
 }
 
 // 2: a type the source stops offering, with no withdrawal counted, ends the
 // stream as not found before the next frame.
 #[tokio::test(start_paused = true)]
 async fn removal_mid_page_ends_before_the_next_frame() {
-    let f = fixture();
-    let mut reader = mid_page(&f).await;
-    f.probe.offered.store(false, Ordering::SeqCst);
-    tokio::time::sleep(AGE).await;
-    let (before, close) = reader.until_terminal().await;
-    assert_eq!(
-        tags(&before),
-        ["e1"],
-        "only the frame queued before the removal"
-    );
-    assert_eq!(methods(&close), [TERMINATED, RESULT]);
-    assert_eq!(code(&close[0]), -32023);
+    let (before, close, error) =
+        after_change(|f, _| f.probe.offered.store(false, Ordering::SeqCst)).await;
+    assert_eq!(before, ["e1"], "only the frame queued before the removal");
+    assert_eq!(close, [TERMINATED, RESULT]);
+    assert_eq!(error, -32023);
 }
 
 // 3: the source's own refusal mid-page ends the stream as revoked before the
 // next frame.
 #[tokio::test(start_paused = true)]
 async fn source_refusal_mid_page_ends_before_the_next_frame() {
-    let f = fixture();
-    let mut reader = mid_page(&f).await;
-    f.probe.forbid.store(true, Ordering::SeqCst);
-    tokio::time::sleep(AGE).await;
-    let (before, close) = reader.until_terminal().await;
-    assert_eq!(
-        tags(&before),
-        ["e1"],
-        "only the frame queued before the refusal"
-    );
-    assert_eq!(methods(&close), [TERMINATED, RESULT]);
-    assert_eq!(code(&close[0]), -32024);
+    let (before, close, error) =
+        after_change(|f, _| f.probe.forbid.store(true, Ordering::SeqCst)).await;
+    assert_eq!(before, ["e1"], "only the frame queued before the refusal");
+    assert_eq!(close, [TERMINATED, RESULT]);
+    assert_eq!(error, -32024);
 }
 
 // 4, control: while the last check is under a second old the frames go out
@@ -224,18 +233,11 @@ async fn the_age_runs_one_full_check_per_second() {
 // cannot see: the stream ends as revoked before the next frame.
 #[tokio::test(start_paused = true)]
 async fn scope_move_mid_page_ends_before_the_next_frame() {
-    let (f, source) = steered();
-    let mut reader = mid_page(&f).await;
-    *source.scope.lock() = "c".to_owned();
-    tokio::time::sleep(AGE).await;
-    let (before, close) = reader.until_terminal().await;
-    assert_eq!(
-        tags(&before),
-        ["e1"],
-        "only the frame queued before the move"
-    );
-    assert_eq!(methods(&close), [TERMINATED, RESULT]);
-    assert_eq!(code(&close[0]), -32024);
+    let (before, close, error) =
+        after_change(|_, source| *source.scope.lock() = "c".to_owned()).await;
+    assert_eq!(before, ["e1"], "only the frame queued before the move");
+    assert_eq!(close, [TERMINATED, RESULT]);
+    assert_eq!(error, -32024);
 }
 
 // 7: a check slower than a second that passes admits its own frame only:
@@ -243,23 +245,22 @@ async fn scope_move_mid_page_ends_before_the_next_frame() {
 // and the stream ends.
 #[tokio::test(start_paused = true)]
 async fn a_slow_passing_check_admits_one_frame() {
-    let (f, source) = steered();
-    let mut reader = mid_page(&f).await;
-    tokio::time::sleep(AGE).await;
-    *source.hold.lock() = Duration::from_millis(1500);
-    // Room for e2: its frame runs a check that waits on the source.
-    let first = reader.frame().await;
-    assert_eq!(tags(&[first]), ["e1"]);
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    *f.probe.payload_schema.lock() = json!({ "type": "object", "required": ["x"] });
-    let (before, close) = reader.until_terminal().await;
-    assert_eq!(
-        tags(&before),
-        ["e2"],
-        "only the frame the slow check admitted"
-    );
-    assert_eq!(methods(&close), [TERMINATED, RESULT]);
-    assert_eq!(code(&close[0]), -32026);
+    let (before, close, error) = undisturbed(|| async {
+        let (f, source) = steered();
+        let mut reader = mid_page(&f).await;
+        tokio::time::sleep(AGE).await;
+        *source.hold.lock() = Duration::from_millis(1500);
+        // Room for e2: its frame runs a check that waits on the source.
+        let first = reader.frame().await;
+        assert_eq!(tags(&[first]), ["e1"]);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        *f.probe.payload_schema.lock() = json!({ "type": "object", "required": ["x"] });
+        ended(&mut reader).await
+    })
+    .await;
+    assert_eq!(before, ["e2"], "only the frame the slow check admitted");
+    assert_eq!(close, [TERMINATED, RESULT]);
+    assert_eq!(error, -32026);
 }
 
 // 8: a check exactly a second old is stale; one step younger is fresh.
