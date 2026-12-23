@@ -22,12 +22,21 @@ use super::types::EventDescriptor;
 /// the stream compares them with the live ones, which costs a few loads, and
 /// runs the full check only when one moved. A change no signal carries (an
 /// in-place schema change, a backend-driven catalogue change, the source's
-/// own refusal) is still found at the next page or heartbeat.
+/// own refusal) is found once the check is `CATALOGUE_AGE` old: the next
+/// frame then runs it again, so a writing stream finds it within about a
+/// second; an idle one at its next heartbeat.
 pub(super) struct Seen {
     config: Option<Arc<crate::config_reload::Generation>>,
     credentials: watch::Receiver<u64>,
     withdrawn: u64,
+    /// When the check that took these began: its age runs from the start,
+    /// so a slow check cannot stretch the window.
+    started: tokio::time::Instant,
 }
+
+/// How old the last full check may get before the next frame runs it again.
+/// A constant: no signal could pick it, and nobody needs to tune it.
+const CATALOGUE_AGE: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl Seen {
     /// The signals as they stand now.
@@ -41,10 +50,12 @@ impl Seen {
                 .map(|services| services.live.generation()),
             credentials,
             withdrawn: hub.tap_generation(name),
+            started: tokio::time::Instant::now(),
         }
     }
 
-    /// Whether any signal moved since `self` was taken.
+    /// Whether any signal moved since `self` was taken, or `self` is
+    /// `CATALOGUE_AGE` old.
     pub(super) fn moved(&self, hub: &EventsHub, name: &str) -> bool {
         let config = hub
             .runtime
@@ -59,6 +70,7 @@ impl Seen {
         !same_config
             || self.credentials.has_changed().unwrap_or(true)
             || self.withdrawn != hub.tap_generation(name)
+            || self.started.elapsed() >= CATALOGUE_AGE
     }
 }
 
