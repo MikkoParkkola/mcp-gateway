@@ -38,9 +38,9 @@ const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
 /// Run the plan: returns only on a refusal.
 pub(super) fn run(plan: &Plan) -> ExitCode {
-    match exec(plan) {
-        Err(step) => refuse(&step),
-    }
+    // Red proof: the helper is not built yet.
+    let _ = (plan, exec);
+    refuse("the macOS helper is not built yet")
 }
 
 fn exec(plan: &Plan) -> Result<Infallible, String> {

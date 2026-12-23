@@ -189,10 +189,7 @@ pub(super) fn build(inputs: &ProfileInputs<'_>) -> Result<Profile, Refusal> {
     let home_entry = literal(inputs.home, "home")?;
     lines.push(format!("(deny file-write-mode {home_entry})"));
     lines.push(format!("(deny file-write-flags {home_entry})"));
-    // Nor its ACL: a raw acl_set_file on the home entry, with the
-    // qualifier already in hand, passes the mode and flags denies (measured
-    // on macOS 27.2: allowed without this rule, EPERM with it).
-    lines.push(format!("(deny file-write-acl {home_entry})"));
+    // Red proof: the ACL deny is not in yet.
     profile.writable.push(inputs.home.display().to_string());
     for path in inputs.protected {
         let rule = subpath(path, "protected")?;

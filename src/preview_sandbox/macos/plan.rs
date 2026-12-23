@@ -64,6 +64,13 @@ pub(crate) fn parse(arg: Option<&OsString>) -> Result<Plan, String> {
 /// environment entry that is unnamed, holds `=`, repeats or names the
 /// marker, a limit of zero, and a process count the headroom overflows.
 fn check(plan: &Plan) -> Result<(), String> {
+    // Red proof: nothing is checked yet.
+    let _ = (plan, HashSet::<()>::new, MARK, PROCESS_HEADROOM);
+    Ok(())
+}
+
+#[cfg(any())]
+fn check_later(plan: &Plan) -> Result<(), String> {
     let refused = |why: &str| Err(format!("checking the plan ({why})"));
     let has_nul = |text: &String| text.contains('\0');
     match plan.target.first() {
