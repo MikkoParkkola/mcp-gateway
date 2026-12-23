@@ -291,7 +291,7 @@ fn ac_5_forgery_detected_and_logged_within_100ms_over_100_cases() {
     for (kind, elapsed) in median_budget::kind_medians(&took) {
         assert!(
             elapsed.as_millis() < 100,
-            "{kind} forgeries: median detection took {elapsed:?} (>100ms)"
+            "{kind} forgeries: median detection took {elapsed:?} (>= 100 ms)"
         );
     }
     // Every forgery attempt was logged with its detection latency.
@@ -309,7 +309,7 @@ fn ac_5_forgery_detected_and_logged_within_100ms_over_100_cases() {
     for (kind, elapsed) in median_budget::kind_medians(&logged) {
         assert!(
             elapsed.as_millis() < 100,
-            "{kind} forgeries: logged median detection {elapsed:?} (>100ms)"
+            "{kind} forgeries: logged median detection {elapsed:?} (>= 100 ms)"
         );
     }
 }

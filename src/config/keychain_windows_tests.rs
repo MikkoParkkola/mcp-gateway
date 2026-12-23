@@ -86,7 +86,12 @@ fn a_delete_that_overran_its_bound_is_tried_again() {
     }
     let store = || WindowsKeychain::with_cred(delete, gone);
     assert_eq!(delete_past_timeouts(store, "forced-overrun"), Ok(()));
-    assert_eq!(CALLS.load(Ordering::SeqCst), 2, "one overrun, one retry");
+    // At least two: if the first worker starts late, a retry can meet the
+    // forced overrun too, and a third try is right. Without the retry it is one.
+    assert!(
+        CALLS.load(Ordering::SeqCst) >= 2,
+        "an overrun, then a retry"
+    );
 }
 
 #[test]
