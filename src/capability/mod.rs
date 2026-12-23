@@ -37,7 +37,15 @@ mod backend;
 #[cfg(tp1)]
 #[cfg(test)]
 #[cfg(feature = "webui")]
+mod backend_rug_pull_link_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+#[cfg(feature = "webui")]
 mod backend_rug_pull_locks_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+#[cfg(feature = "webui")]
+mod backend_rug_pull_marks_tests;
 #[cfg(test)]
 pub(crate) mod op_gate;
 #[cfg(test)]

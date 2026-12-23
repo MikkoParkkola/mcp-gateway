@@ -607,5 +607,7 @@ mod refusal;
 mod resolve;
 #[path = "decisions_rollback_tests.rs"]
 mod rollback;
+#[path = "decisions_shadow_listed_tests.rs"]
+mod shadow_listed;
 #[path = "decisions_tools_off_tests.rs"]
 mod tools_off;
