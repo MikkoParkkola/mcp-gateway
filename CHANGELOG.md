@@ -259,8 +259,8 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   entries by the raw id or its fingerprint (a fingerprint can collide). Breaking for library users: `first_session_id` is removed from
   `NotificationMultiplexer` and `ProxyManager`, and `get_or_create_session_for` is no
   longer public. See UPGRADING-4.0 item 58.
-- **The direct route `POST /mcp/{name}` writes the audit log's invocation record**
-  (MIK-7570.AUDIT.2). Every `tools/call` on it, refused, failed or malformed included,
+- **The direct route `POST /mcp/{name}` writes the audit log's invocation record.**
+  Every `tools/call` on it, refused, failed or malformed included,
   now writes the same `schema_version: 2` record as `gateway_invoke`, with `route:
   "direct"`; meta-route records carry `route: "meta"`. With auth on, a failed append
   withholds the result (503, -32005). The backend-scope check now runs after the body is
@@ -2417,8 +2417,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   that admission refuses (a key reused for other arguments, a key still in flight, no execution owner) was
   refused after its signing nonce had been admitted, and kept the nonce spent: re-sending the honest call under
   that nonce was refused as a replay. Admission now gives the nonce back on both transports, since nothing has
-  acted yet. A call admission answers from its stored run keeps the nonce, as a delivered call does. A relay refusal and any task call's refusal still keep the nonce for now
- .
+  acted yet. A call admission answers from its stored run keeps the nonce, as a delivered call does. A relay refusal and any task call's refusal still keep the nonce for now.
   Affects: 4.0.0 pre-releases only. Operator action: none.
 - **One `gateway.yaml` reached two ways now has one lock, and a save keeps a symlink.** A
   config named through a symlink and through its target, or by a relative and an absolute
@@ -3069,8 +3068,8 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   entries by the raw id or its fingerprint (a fingerprint can collide). Breaking for library users: `first_session_id` is removed from
   `NotificationMultiplexer` and `ProxyManager`, and `get_or_create_session_for` is no
   longer public. See UPGRADING-4.0 item 58.
-- **The direct route `POST /mcp/{name}` writes the audit log's invocation record**
-  (MIK-7570.AUDIT.2). Every `tools/call` on it, refused, failed or malformed included,
+- **The direct route `POST /mcp/{name}` writes the audit log's invocation record.**
+  Every `tools/call` on it, refused, failed or malformed included,
   now writes the same `schema_version: 2` record as `gateway_invoke`, with `route:
   "direct"`; meta-route records carry `route: "meta"`. With auth on, a failed append
   withholds the result (503, -32005). The backend-scope check now runs after the body is
@@ -3078,8 +3077,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   A direct-route `tools/call` naming no tool is refused (400, -32602) instead of being
   forwarded without the per-tool authorization check.
   See UPGRADING-4.0 item 43.
-- **Attestation `enforce` covers every method on the direct route (breaking)**
- . `POST /mcp/{name}` now refuses, with -32002 and HTTP 403,
+- **Attestation `enforce` covers every method on the direct route (breaking)**. `POST /mcp/{name}` now refuses, with -32002 and HTTP 403,
   any forwarded method whose token is missing or does not grant its target:
   `resources/read`, `resources/subscribe` and `resources/unsubscribe` match the
   URI, `prompts/get` the prompt name, list methods need an authentic token, and
@@ -3869,8 +3867,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   gateway printed it, the receipt was rebuilt from the escaped wrapper text (`\n` as two
   characters), so relaying the delivered text went undetected and the gateway's own members
   came back into the receipt. Such an answer now keeps the receipt staged from the
-  backend's value and keeps it to the delivered text read as the caller reads it
- .
+  backend's value and keeps it to the delivered text read as the caller reads it.
   Affects: 4.0.0 pre-releases only; 3.x unaffected. Operator action: none.
 - **A webhook `base_path` may not overlap a gateway route.** With the receiver enabled,
   `webhooks.base_path` was mounted unchecked, so a path such as `/mcp/hooks` put a webhook
@@ -4158,8 +4155,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   now answers exactly as a name that matches no tool (the same code, message and HTTP
   status), keeps no idempotency key and gives the signing nonce back, on `/mcp` and stdio.
   One record per refused call stays in the operator log. Not yet covered: a schema invalid
-  only in one user's per-user catalogue is judged on the shared catalogue for calls by name
- .
+  only in one user's per-user catalogue is judged on the shared catalogue for calls by name.
   Affects: deployments that surface tools and restrict who may invoke them.
   Operator action: none; see the upgrade note on audit under `FailClosed`.
 - **The per-backend route `/mcp/{name}` re-checks every `tools/call` at dispatch, as `/mcp`

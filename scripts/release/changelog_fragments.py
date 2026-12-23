@@ -251,6 +251,9 @@ def drop_ids(text: str) -> tuple[str, list[str]]:
                 if end == len(text) and start and not blanks:
                     start -= 1  # the text ends on those lines: their line break goes too
                 text = text[:start] + blanks + text[end + 1:]
+            elif start and not text[start:o].strip():
+                # It opens its line: what follows it joins the line above, so no line starts with a stray `.`.
+                text = text[:start - 1] + text[c + 1:]
             else:
                 text = text[: o - 1 if o and text[o - 1] == " " else o] + text[c + 1:]
         # The invariant behind every code rule above: a drop leaves each code span as it was.

@@ -630,6 +630,8 @@ class DropIds(unittest.TestCase):
             ("text after a parenthetical that spans a line break", f"- e2 (F13, {T}56,\n  #57). Then a note follows.", "- e2 (F13, #57). Then a note follows."),
             ("code on the line outside the parenthetical", f"- r `cmd a,b` fixed (#72, {T}73).", "- r `cmd a,b` fixed (#72)."),
             ("an unclosed backtick in another bullet", f"- p (`open.\n- q (#70, {T}71).", "- p (`open.\n- q (#70)."),
+            ("an id that opens its line", f"- t head\n  ({T}90). Then more.", "- t head. Then more."),
+            ("an acceptance id that opens its line", f"- u head\n  ({T}91.AREA.1). Then more.", "- u head. Then more."),
         ]
         for name, fragment, rendered in shapes:
             with self.subTest(name):
