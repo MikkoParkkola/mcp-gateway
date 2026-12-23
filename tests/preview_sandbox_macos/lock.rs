@@ -3,7 +3,7 @@
 //! The keychain (M3) and the home lock (M4) rows.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::process::Command;
 
 use super::super::{MARK, MARK_VALUE, err, helper, lines, plan, rig};
@@ -52,11 +52,12 @@ fn m3_a_keychain_lookup_is_refused_by_the_sandbox() {
 
 /// M4: from inside, the raw ACL call on the home's own entry (the bare
 /// mount point when no image is attached), with the qualifier already in
-/// hand, is refused, as are its mode and flag changes, and so is the same
-/// call on the home's parent (the preview root); the same ACL call on a
-/// file inside the home works, and outside neither entry has an ACL.
+/// hand, is refused, as are its mode, flag and group changes, and so is the
+/// same ACL call on the home's parent (the preview root); the same ACL call
+/// on a file inside the home works, outside neither entry has an ACL, and
+/// outside the group change works.
 #[test]
-fn m4_the_home_entry_keeps_its_acl_mode_and_flags() {
+fn m4_the_home_entry_keeps_its_acl_mode_flags_and_owner() {
     let rig = rig();
     let fixture = rig.public.join("acl_fixture");
     let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/acl_fixture.c");
@@ -128,4 +129,23 @@ fn m4_the_home_entry_keeps_its_acl_mode_and_flags() {
         "an ACL entry: {:?}",
         lines(&listed)
     );
+
+    // The group, by number (a name lookup is itself refused inside): another
+    // of the user's groups. Refused inside; outside, the same call works.
+    let gid = fs::metadata(&rig.home).unwrap().gid();
+    let groups = rustix::process::getgroups().unwrap();
+    let other = groups.iter().map(|g| g.as_raw()).find(|g| *g != gid);
+    let other = other.expect("the user has a second group").to_string();
+    let out = run(&["/usr/bin/chgrp", &other, home]);
+    assert!(!out.status.success(), "chgrp inside: {}", err(&out));
+    assert_eq!(
+        fs::metadata(&rig.home).unwrap().gid(),
+        gid,
+        "the group moved"
+    );
+    let outside = Command::new("/usr/bin/chgrp")
+        .args([other.as_str(), home])
+        .output()
+        .unwrap();
+    assert!(outside.status.success(), "chgrp outside: {}", err(&outside));
 }

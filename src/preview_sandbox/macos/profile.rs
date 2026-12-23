@@ -129,7 +129,7 @@ fn literal(path: &Path, role: &str) -> Result<String, Refusal> {
 /// The profile for `inputs`, in ADR-027's order (the last matching rule
 /// wins): deny by default; processes; the system baseline; the
 /// security-service denies; the system denies; the home, then the lock on
-/// the home's own mode, flags and ACL; the protected denies last; then the
+/// the home's own mode, flags, ACL and owner; the protected denies last; then the
 /// network rule of the fetch phase alone.
 ///
 /// # Errors
@@ -193,6 +193,10 @@ pub(super) fn build(inputs: &ProfileInputs<'_>) -> Result<Profile, Refusal> {
     // qualifier already in hand, passes the mode and flags denies (measured
     // on macOS 27.2: allowed without this rule, EPERM with it).
     lines.push(format!("(deny file-write-acl {home_entry})"));
+    // Nor its owner or group: a chgrp to another of the user's groups, by
+    // number, passes every rule above (measured on macOS 27.2: allowed
+    // without this rule, EPERM with it; the same call outside works).
+    lines.push(format!("(deny file-write-owner {home_entry})"));
     profile.writable.push(inputs.home.display().to_string());
     for path in inputs.protected {
         let rule = subpath(path, "protected")?;

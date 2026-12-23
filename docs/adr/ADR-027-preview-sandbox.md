@@ -287,10 +287,10 @@ reopen; nothing a preview needs lives only there); then allow reads of the comma
 interpreter's binary directory plus the library directories it needs (never a whole Homebrew prefix, and an
 NVM `node` under the user's own home is allowed back here, after the home deny), and reads and writes of the
 preview home, whose disk image is attached outside every denied path; right after that allow, denies of
-`file-write-mode`, `file-write-flags` and `file-write-acl` on the home's own entry, so the home keeps its mode,
-flags and ACL (measured on macOS 27.2: a raw `acl_set_file` on the home entry, with the qualifier UUID already
-in hand, passes the mode and flags denies; only the `file-write-acl` deny refuses it, while the same call on a
-file inside the home still works); then, **last**, `deny file-read*` and
+`file-write-mode`, `file-write-flags`, `file-write-acl` and `file-write-owner` on the home's own entry, so the home keeps its mode,
+flags, ACL, owner and group (measured on macOS 27.2: a raw `acl_set_file` on the home entry, with the qualifier UUID already
+in hand, passes the mode and flags denies, and a `chgrp` to another of the user's groups by number passes all three; only the
+`file-write-acl` and `file-write-owner` denies refuse them, while the same calls on a file inside the home still work); then, **last**, `deny file-read*` and
 `deny file-write*` on the resolved gateway state, config and data paths, so a state directory placed under an
 allowed prefix (for example by `MCP_GATEWAY_CONFIG_DIR` under `/usr/local/etc`) stays unreadable.
 
