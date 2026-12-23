@@ -155,7 +155,7 @@ const WRAPPED: &[(&str, &str)] = &[
     ),
     (
         "preview_route_linux",
-        "r31_body_the_lock_refusal_is_the_gateways_own_words",
+        "r31_registry_name_a_quotable_name_stays_out_of_the_422",
     ),
     (
         "preview_sandbox_inherited_fd",

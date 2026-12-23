@@ -14,6 +14,17 @@
 /// Both halves of the canary name, each of which must stay out of a refusal.
 pub(crate) const CANARIES: [&str; 2] = ["x y", "<b>"];
 
+/// A canary inside npm's name grammar, so the lock check's own reason does
+/// quote it: only the control socket keeps it from the answer.
+pub(crate) const REGISTRY_CANARY: &str = "r31-registry-canary";
+
+/// An entry key with no `resolved`, named [`REGISTRY_CANARY`].
+pub(crate) const REGISTRY_NAME: Slot = Slot {
+    name: "registry-name",
+    lock: r#"{"lockfileVersion":3,"packages":{"":{"dependencies":{"ok":"1.0.0"}},"node_modules/ok":{"version":"1.0.0","resolved":"https://registry.npmjs.org/ok/-/ok-1.0.0.tgz"},"node_modules/r31-registry-canary":{"version":"1.0.0"}}}"#,
+    reason: "the install holds node_modules/r31-registry-canary, which is not from the registry",
+};
+
 /// One lock, and the reason the check gives for it (after "cannot be
 /// previewed: ").
 pub(crate) struct Slot {
@@ -23,7 +34,7 @@ pub(crate) struct Slot {
 }
 
 /// Key, peer, dependency range, missing dependency: one per refusing branch.
-pub(crate) const SLOTS: [Slot; 4] = [
+pub(crate) static SLOTS: [Slot; 4] = [
     Slot {
         name: "key",
         lock: r#"{"lockfileVersion":3,"packages":{"":{"dependencies":{"ok":"1.0.0"}},"node_modules/ok":{"version":"1.0.0","resolved":"https://registry.npmjs.org/ok/-/ok-1.0.0.tgz"},"node_modules/x y<b>":{"version":"1.0.0"}}}"#,

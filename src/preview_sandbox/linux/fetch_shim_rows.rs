@@ -223,8 +223,13 @@ async fn l_deadline2_a_fetch_past_the_preview_deadline_never_runs() {
 fn the_shim_writes_a_checked_lock_and_a_bin_that_prints_its_records() {
     let shim = Shim::new("echo hook-ran > \"$obs/report\"");
     let home = tempfile::tempdir().expect("home");
-    std::fs::create_dir_all(home.path().join("pkg")).expect("pkg");
-    for args in [&["install", "--package-lock-only"][..], &["ci"]] {
+    let pkg = home.path().join("pkg");
+    std::fs::create_dir_all(&pkg).expect("pkg");
+    let pkg = pkg.to_str().expect("UTF-8 pkg");
+    for args in [
+        &["install", "--package-lock-only", "--prefix", pkg][..],
+        &["ci", "--prefix", pkg],
+    ] {
         let status = std::process::Command::new(shim.bin.join("npm"))
             .args(args)
             .env("SHIM_HOME", home.path())
@@ -241,7 +246,7 @@ fn the_shim_writes_a_checked_lock_and_a_bin_that_prints_its_records() {
         .output()
         .expect("bin");
     let out = String::from_utf8(out.stdout).expect("utf-8");
-    assert_eq!(record(&out, "ci.argv"), ["ci"], "{out}");
+    assert_eq!(record(&out, "ci.argv"), ["ci", "--prefix", pkg], "{out}");
     assert_eq!(record(&out, "report"), ["hook-ran"], "{out}");
     let env = record(&out, "install.env");
     assert!(env.iter().any(|l| l.starts_with("SHIM_HOME=")), "{out}");

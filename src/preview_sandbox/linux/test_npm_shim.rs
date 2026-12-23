@@ -20,10 +20,12 @@ use crate::test_stub;
 pub(crate) const LOCK: &str = r#"{"lockfileVersion":3,"packages":{"":{"dependencies":{"mcp-shim":"1.0.0"}},"node_modules/mcp-shim":{"version":"1.0.0","resolved":"https://registry.npmjs.org/mcp-shim/-/mcp-shim-1.0.0.tgz"}}}"#;
 
 /// npm as a shell script: `--version` answers on the host; `install` and
-/// `ci` record their argv and exact environment, write `lock` or the bin,
-/// then run `hook` with `$step` set. The fetch's PATH holds only node's and
-/// npm's directories, so the shim names the system tools' directories after
-/// reading its own environment (`/proc/$$/environ` keeps the exec'd one).
+/// `ci` record their argv and exact environment, write `lock` or the bin
+/// under the `--prefix` they were given, then run `hook` with `$step` and
+/// `$pkg` set. A missing prefix or a failed lock write fails the step. The
+/// fetch's PATH holds only node's and npm's directories, so the shim names
+/// the system tools' directories after reading its own environment
+/// (`/proc/$$/environ` keeps the exec'd one).
 fn npm_shim(tree: &Path, lock: &str, hook: &str) -> String {
     let run_bin = run_bin_in(tree);
     format!(
@@ -37,12 +39,15 @@ PATH=/usr/bin:/bin
 export PATH
 home=${{SHIM_HOME:-/preview-home}}
 obs=$home/obs
-pkg=$home/pkg
+pkg=
+prev=
+for a in "$@"; do [ "$prev" = --prefix ] && pkg=$a; prev=$a; done
+[ -n "$pkg" ] || {{ echo "shim: $step without --prefix" >&2; exit 4; }}
 mkdir -p "$obs"
 printf '%s\n' "$@" > "$obs/$step.argv"
 tr '\0' '\n' < /proc/$$/environ | LC_ALL=C sort > "$obs/$step.env"
 if [ "$step" = install ]; then
-  printf '%s' '{lock}' > "$pkg/package-lock.json"
+  printf '%s' '{lock}' > "$pkg/package-lock.json" || {{ echo "shim: writing the lock failed" >&2; exit 5; }}
 else
   # As npm ci lays it out: the package with its manifest naming its bin, and
   # the .bin link; the run's entry point is read from the manifest.

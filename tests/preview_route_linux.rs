@@ -252,6 +252,13 @@ impl Gateway {
 
     /// One admin request to the preview route: its status and JSON body.
     async fn preview(&self, body: &Value) -> (u16, Value) {
+        let (status, text) = self.preview_text(body).await;
+        let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        (status, value)
+    }
+
+    /// [`Self::preview`] with the body exactly as the route sent it.
+    async fn preview_text(&self, body: &Value) -> (u16, String) {
         let response = reqwest::Client::builder()
             .timeout(REQUEST_BOUND)
             .no_proxy()
@@ -264,21 +271,55 @@ impl Gateway {
             .await
             .unwrap_or_else(|e| panic!("POST {PREVIEW} failed: {e}\n{}", self.logs()));
         let status = response.status().as_u16();
-        let text = response.text().await.expect("the route's body");
-        let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
-        (status, value)
+        (status, response.text().await.expect("the route's body"))
     }
 
     /// Describe, then confirm with the token it returned. Called only after
     /// the sandbox probe passed, so describe must answer 202: a 422 here is
     /// the route's own refusal, never a host to skip.
     async fn confirmed(&self, body: &Value) -> (u16, Value) {
+        let (status, text) = self.confirmed_text(body).await;
+        let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        (status, value)
+    }
+
+    /// [`Self::confirmed`] with the run's body exactly as the route sent it.
+    async fn confirmed_text(&self, body: &Value) -> (u16, String) {
         let (status, described) = self.preview(body).await;
         assert_eq!(status, 202, "describe step: {described}\n{}", self.logs());
         let mut confirm = body.clone();
         confirm["confirm"] = described["confirm"].clone();
-        self.preview(&confirm).await
+        self.preview_text(&confirm).await
     }
+}
+
+/// The sudo-made bind, with the config in a folder of its own (the route
+/// hides the loaded config's folder from the preview, so what a row puts in
+/// the bind around it stays readable), and a gateway on that config. `path`
+/// is given the bind and answers the gateway's `PATH`, `None` to inherit it.
+struct Rig {
+    bind: SudoDir,
+    gateway: Gateway,
+    _state: tempfile::TempDir,
+}
+
+async fn rig(name: &str, path: impl FnOnce(&Path) -> Option<std::ffi::OsString>) -> Option<Rig> {
+    if !sandbox_runs(Path::new(gateway_bin::path())).await {
+        return None;
+    }
+    let bind = sudo_dir()?;
+    let hidden = bind.path().join("hidden");
+    std::fs::create_dir(&hidden).expect("a folder for the config");
+    let yaml = hidden.join(format!("{name}.yaml"));
+    write_config(&yaml);
+    let path = path(bind.path());
+    let state = tempfile::tempdir().expect("a home for the gateway");
+    let gateway = Gateway::start_on(state.path(), &yaml, path.as_deref()).await;
+    Some(Rig {
+        bind,
+        gateway,
+        _state: state,
+    })
 }
 
 /// A stdio MCP server whose two tools report, in their descriptions, what it
