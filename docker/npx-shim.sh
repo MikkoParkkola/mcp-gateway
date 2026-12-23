@@ -118,7 +118,10 @@ mkdir "${proj}"
 # ends, on every path, since nothing reads it afterwards.
 trap 'rm -f "${proj}/.npmrc"' EXIT
 printf '%s\n' '{"name":"npx-run","private":true}' > "${proj}/package.json"
-yaml=('minimumReleaseAge: 0' 'managePackageManagerVersions: false' 'updateNotifier: false')
+yaml=('managePackageManagerVersions: false' 'updateNotifier: false')
+# npx takes a version as soon as it is published; a user who sets pnpm's
+# minimum release age (a protection against fresh, unvetted releases) keeps it.
+[[ ${pnpm_set} == *" minimum-release-age "* ]] || yaml+=('minimumReleaseAge: 0')
 scripts=()
 if [ -n "${ignore_scripts}" ]; then scripts=(--ignore-scripts); else yaml+=('dangerouslyAllowAllBuilds: true'); fi
 printf '%s\n' "${yaml[@]}" > "${proj}/pnpm-workspace.yaml"
