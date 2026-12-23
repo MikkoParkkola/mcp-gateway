@@ -211,6 +211,7 @@ impl std::fmt::Debug for IdTokenClaims {
             )
             .field("nonce", &shown(self.nonce.is_some()))
             .field("azp", &shown(self.azp.is_some()))
+            .field("tenant", &shown(self.tenant.is_some()))
             .finish()
     }
 }
