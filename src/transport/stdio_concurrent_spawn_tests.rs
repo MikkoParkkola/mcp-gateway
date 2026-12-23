@@ -25,8 +25,11 @@ use std::time::Instant;
 const THREADS: usize = 8;
 /// Children per thread.
 const PER_THREAD: usize = 600;
-/// Prints `p<n>` for a pipe and `o<n>` for anything else at descriptor `n`.
-const SCRIPT: &str = "n=3; while [ $n -lt 256 ]; do if [ -p /dev/fd/$n ]; then printf 'p%s ' $n; elif [ -e /dev/fd/$n ]; then printf 'o%s ' $n; fi; n=$((n+1)); done";
+/// Prints `p<n>` for a pipe and `o<n>` for anything else at descriptor `n`,
+/// then [`DONE`], so a scan cut short is told from a clean one.
+const SCRIPT: &str = "n=3; while [ $n -lt 256 ]; do if [ -p /dev/fd/$n ]; then printf 'p%s ' $n; elif [ -e /dev/fd/$n ]; then printf 'o%s ' $n; fi; n=$((n+1)); done; printf END";
+/// The last word of a finished scan.
+const DONE: &str = "END";
 
 /// The descriptors one child holds, by number, `true` for a pipe. Started the
 /// way a backend is: a bare name, a backend's environment (PATH included),
@@ -47,11 +50,24 @@ fn held_descriptors(handle: &tokio::runtime::Handle) -> BTreeMap<u32, bool> {
     let output = handle
         .block_on(Box::into_pin(child.wait_with_output()))
         .expect("the child's report");
-    String::from_utf8_lossy(&output.stdout)
+    let report = String::from_utf8_lossy(&output.stdout);
+    // A shell that failed or ended early reports nothing: that must fail the
+    // row, never count as a child with no foreign descriptor.
+    assert!(
+        output.status.success() && report.split_whitespace().last() == Some(DONE),
+        "a child's descriptor scan did not finish: {}, stdout {report:?}, stderr {:?}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    report
         .split_whitespace()
-        .filter_map(|item| {
+        .filter(|item| *item != DONE)
+        .map(|item| {
             let (kind, number) = item.split_at(1);
-            Some((number.parse().ok()?, kind == "p"))
+            let number = number
+                .parse::<u32>()
+                .unwrap_or_else(|_| panic!("an unreadable report item {item:?} in {report:?}"));
+            (number, kind == "p")
         })
         .collect()
 }
