@@ -13,6 +13,8 @@ schema:
         type: string
         description: Direct video URL returned by video_get
         format: uri
+        # The gateway dials this address itself, under its own address policy.
+        service_loads_address: not_asked
     required:
       - video_url
   output:
