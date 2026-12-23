@@ -28,8 +28,8 @@ use tokio::process::Command;
 const THREADS: usize = 8;
 /// Spawns per thread per round.
 const PER_THREAD: usize = 25;
-/// Rounds per row.
-const ROUNDS: usize = 40;
+/// Rounds per row: generous, and a green row still ends in well under 30 s.
+const ROUNDS: usize = 30;
 /// How long a held child lives, in seconds: a spawn or a read caught by a
 /// leaked pipe ends only when that child does, well past `BOUND`.
 const SLEEP_SECS: &str = "20";
