@@ -49,13 +49,15 @@ fn u2_a_whole_plan_is_accepted() {
 
 #[test]
 fn u2_unknown_and_missing_fields_are_refused() {
-    no(|p| p["sandbox_exec"] = json!("/tmp/x"), "unknown field");
-    no(|p| p["profile"]["reach"] = json!("any"), "unknown field");
-    for field in ["target", "env", "mark", "profile", "cpu", "processes"] {
-        no(|p| remove(p, field), "missing field");
+    // The decoder names the kind of fault, never the field it saw.
+    let field = "a field missing, unknown or of the wrong type or value";
+    no(|p| p["sandbox_exec"] = json!("/tmp/x"), field);
+    no(|p| p["profile"]["reach"] = json!("any"), field);
+    for name in ["target", "env", "mark", "profile", "cpu", "processes"] {
+        no(|p| remove(p, name), field);
     }
-    no(|p| remove(&mut p["profile"], "home"), "missing field");
-    no(|p| remove(&mut p["profile"], "protected"), "missing field");
+    no(|p| remove(&mut p["profile"], "home"), field);
+    no(|p| remove(&mut p["profile"], "protected"), field);
 }
 
 #[test]

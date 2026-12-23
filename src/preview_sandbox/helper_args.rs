@@ -30,11 +30,18 @@ pub(crate) fn refuse(step: &str) -> ExitCode {
     ExitCode::from(REFUSED)
 }
 
-/// `text` with every control character escaped as `\u{..}`.
+/// `text` with every control character escaped as `\u{..}`, and with them
+/// the line and paragraph separators and the bidirectional controls, which
+/// are not `Cc` but can still break a line or reorder what a reader sees.
 pub(crate) fn escape_controls(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if c.is_control() {
+        let steering = matches!(
+            c,
+            '\u{2028}' | '\u{2029}' | '\u{061c}' | '\u{200e}' | '\u{200f}'
+                | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        );
+        if c.is_control() || steering {
             out.extend(c.escape_unicode());
         } else {
             out.push(c);
@@ -43,12 +50,28 @@ pub(crate) fn escape_controls(text: &str) -> String {
     out
 }
 
-/// The JSON plan argument `arg`, or the refusal text.
+/// The JSON plan argument `arg`, or the refusal text. A plan can carry
+/// secrets (an environment value, a path), so a decode error is reported by
+/// its kind and position alone: never serde's own words, which quote the
+/// offending value or field name.
 pub(crate) fn decode<T: serde::de::DeserializeOwned>(arg: Option<&OsString>) -> Result<T, String> {
+    use serde_json::error::Category;
     let arg = arg
         .and_then(|a| a.to_str())
         .ok_or("a missing plan argument")?;
-    serde_json::from_str(arg).map_err(|e| format!("reading the plan ({e})"))
+    serde_json::from_str(arg).map_err(|e| {
+        let kind = match e.classify() {
+            Category::Syntax => "malformed JSON",
+            Category::Data => "a field missing, unknown or of the wrong type or value",
+            Category::Eof => "JSON that ends too early",
+            Category::Io => "an argument that could not be read",
+        };
+        format!(
+            "reading the plan ({kind} at line {} column {})",
+            e.line(),
+            e.column()
+        )
+    })
 }
 
 /// The descriptors above 2 in `open` other than `exempt`, sorted: what the

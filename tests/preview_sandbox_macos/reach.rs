@@ -1,14 +1,29 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! What a process under the run profile cannot reach: a loopback listener
-//! (M9), a closed port, which it cannot even ask (M9b), a path beside its
-//! home (M11) and a process outside the sandbox (M10). Each with its
-//! control outside.
+//! (M9), this machine's own address (M9b), a path beside its home (M11) and
+//! a process outside the sandbox (M10). Each row proves the program inside
+//! ran and tried (`denied_with`), and has its control outside.
 
 use std::net::{IpAddr, TcpListener, UdpSocket};
 use std::process::{Child, Command, Stdio};
 
-use super::super::{err, inside, required, rig};
+use super::super::{Rig, denied_with, err, required, rig};
+
+/// `nc -v -z` to `host:port`, inside: it ran, tried and failed in its own
+/// words, naming the port; the listener, if any, saw nothing.
+fn nc_denied(rig: &Rig, host: &str, port: &str) -> String {
+    let connect = ["/usr/bin/nc", "-v", "-z", "-w", "2", host, port];
+    denied_with(rig, &connect, "nc", &[port])
+}
+
+/// The same `nc` outside, for the controls.
+fn nc_outside(host: &str, port: &str) -> std::process::Output {
+    Command::new("/usr/bin/nc")
+        .args(["-v", "-z", "-w", "2", host, port])
+        .output()
+        .unwrap()
+}
 
 /// M9: the run profile has no network rule, so a connect to a listener on
 /// loopback is refused; the listener sees no connection. Outside, the same
@@ -19,17 +34,12 @@ fn m9_the_run_phase_cannot_reach_a_loopback_listener() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port().to_string();
-    let connect = ["/usr/bin/nc", "-z", "-w", "2", "127.0.0.1", port.as_str()];
-
-    let out = inside(&rig, &connect);
-    assert!(!out.status.success(), "connected inside: {}", err(&out));
-    let reached = listener.accept().is_ok();
-    assert!(!reached, "the listener saw a connection from inside");
-
-    let outside = Command::new(connect[0])
-        .args(&connect[1..])
-        .output()
-        .unwrap();
+    nc_denied(&rig, "127.0.0.1", &port);
+    assert!(
+        listener.accept().is_err(),
+        "the listener saw a connection from inside"
+    );
+    let outside = nc_outside("127.0.0.1", &port);
     assert!(outside.status.success(), "control: {}", err(&outside));
 }
 
@@ -66,21 +76,9 @@ fn m9b_the_run_phase_cannot_reach_its_own_address() {
         .unwrap()
         .port()
         .to_string();
-    let ask = [
-        "/usr/bin/nc",
-        "-v",
-        "-z",
-        "-w",
-        "2",
-        host.as_str(),
-        closed.as_str(),
-    ];
-    let outside = Command::new(ask[0]).args(&ask[1..]).output().unwrap();
-    let nobody = err(&outside);
+    let nobody = err(&nc_outside(&host, &closed));
     assert!(nobody.contains("Connection refused"), "control: {nobody}");
-    let out = inside(&rig, &ask);
-    let said = err(&out);
-    assert!(!out.status.success(), "connected inside: {said}");
+    let said = nc_denied(&rig, &host, &closed);
     assert!(
         !said.contains("Connection refused"),
         "inside got an answer: {said}"
@@ -89,30 +87,26 @@ fn m9b_the_run_phase_cannot_reach_its_own_address() {
     let listener = TcpListener::bind((ip, 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let open = listener.local_addr().unwrap().port().to_string();
-    let reach = ["/usr/bin/nc", "-z", "-w", "2", host.as_str(), open.as_str()];
-    let out = inside(&rig, &reach);
-    assert!(!out.status.success(), "connected inside: {}", err(&out));
+    nc_denied(&rig, &host, &open);
     assert!(
         listener.accept().is_err(),
         "the listener saw a connection from inside"
     );
-    let outside = Command::new(reach[0]).args(&reach[1..]).output().unwrap();
+    let outside = nc_outside(&host, &open);
     assert!(outside.status.success(), "control: {}", err(&outside));
 }
 
-/// M11: a write outside the home, beside it, is refused and leaves no file;
-/// outside, the same write works.
+/// M11: a write outside the home, beside it, is refused in `touch`'s own
+/// words naming the path, and leaves no file; outside, the same write works.
 #[test]
 fn m11_the_run_phase_cannot_write_outside_its_home() {
     let rig = rig();
     let beside = rig.home.parent().unwrap().join("written-from-inside");
-    let write = ["/usr/bin/touch", beside.to_str().unwrap()];
-    let out = inside(&rig, &write);
-    let said = err(&out);
-    assert!(!out.status.success(), "wrote outside the home: {said}");
+    let path = beside.to_str().unwrap();
+    let said = denied_with(&rig, &["/usr/bin/touch", path], "touch", &[path]);
     assert!(said.contains("Operation not permitted"), "{said}");
     assert!(!beside.exists(), "the file exists");
-    let outside = Command::new(write[0]).args(&write[1..]).output().unwrap();
+    let outside = Command::new("/usr/bin/touch").arg(path).output().unwrap();
     assert!(outside.status.success(), "control: {}", err(&outside));
     assert!(beside.exists(), "the control wrote nothing");
 }
@@ -128,8 +122,8 @@ impl Drop for Outsider {
 }
 
 /// M10: signals reach only the same sandbox, so even a liveness probe
-/// (`kill -0`) of a process outside is refused; outside, the same probe of
-/// that process works.
+/// (`kill -0`) of a process outside is refused in `kill`'s own words naming
+/// the pid; outside, the same probe of that process works.
 #[test]
 fn m10_the_run_phase_cannot_signal_a_process_outside() {
     let rig = rig();
@@ -141,15 +135,10 @@ fn m10_the_run_phase_cannot_signal_a_process_outside() {
     let mut outsider = Outsider(sleeper);
     let pid = outsider.0.id().to_string();
     let probe = ["/bin/kill", "-0", pid.as_str()];
-
-    let out = inside(&rig, &probe);
-    let said = err(&out);
-    assert!(!out.status.success(), "signalled from inside: {said}");
+    let said = denied_with(&rig, &probe, "kill", &[pid.as_str()]);
     assert!(said.contains("Operation not permitted"), "{said}");
-    assert!(
-        outsider.0.try_wait().unwrap().is_none(),
-        "the outsider ended"
-    );
+    let alive = outsider.0.try_wait().unwrap().is_none();
+    assert!(alive, "the outsider ended");
 
     let outside = Command::new(probe[0]).args(&probe[1..]).output().unwrap();
     assert!(outside.status.success(), "control: {}", err(&outside));

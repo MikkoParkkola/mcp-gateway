@@ -18,12 +18,15 @@
 //! home) until someone ends it. No later gateway start promises to find it,
 //! and a logout ends it only if macOS ends that user's processes.
 //!
-//! Exit status [`crate::preview_sandbox::helper_args::REFUSED`] means only
-//! "refused before the hand-over to `sandbox-exec`". Once the exec has
-//! happened, `sandbox-exec` itself may fail to start the target (a profile
-//! the kernel will not load, a target the profile cannot read), with its own
-//! status and words; the gateway must treat that start failure as a refusal
-//! too, never as a server that ran.
+//! Exit status [`crate::preview_sandbox::helper_args::REFUSED`] is the
+//! helper's own refusal before the hand-over to `sandbox-exec`, but the
+//! program run after the hand-over may also return it, so a 97 alone proves
+//! nothing about where a launch stopped: the launch needs independent
+//! evidence that the target started. After the hand-over, `sandbox-exec`
+//! itself may fail to start the target (a profile the kernel will not load,
+//! a target the profile cannot read), with its own status and words; the
+//! gateway must treat that start failure as a refusal too, never as a
+//! server that ran.
 
 use std::convert::Infallible;
 use std::fs;

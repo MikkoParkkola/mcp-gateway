@@ -6,7 +6,7 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::process::Command;
 
-use super::super::{MARK, MARK_VALUE, err, helper, lines, plan, rig};
+use super::super::{MARK, MARK_VALUE, denied_with, err, helper, lines, plan, required, rig};
 
 /// The refusal the keychain search gets under the profile (measured on
 /// macOS 27.2): the search itself is refused before any item is looked up.
@@ -131,13 +131,26 @@ fn m4_the_home_entry_keeps_its_acl_mode_flags_and_owner() {
     );
 
     // The group, by number (a name lookup is itself refused inside): another
-    // of the user's groups. Refused inside; outside, the same call works.
+    // of the user's groups. Inside, the change works on a file in the home,
+    // which shows the user is in that group; on the home entry it is denied
+    // in chgrp's own words (BSD chgrp reports EPERM as "not a member").
+    // Outside, the same call on the home works.
     let gid = fs::metadata(&rig.home).unwrap().gid();
     let groups = rustix::process::getgroups().unwrap();
-    let other = groups.iter().map(|g| g.as_raw()).find(|g| *g != gid);
-    let other = other.expect("the user has a second group").to_string();
-    let out = run(&["/usr/bin/chgrp", &other, home]);
-    assert!(!out.status.success(), "chgrp inside: {}", err(&out));
+    let Some(other) = groups.iter().map(|g| g.as_raw()).find(|g| *g != gid) else {
+        required::skip_or_fail("a second group for this user (M4's group case)");
+        return;
+    };
+    let other = other.to_string();
+    let within = run(&["/usr/bin/chgrp", &other, inner.to_str().unwrap()]);
+    assert!(
+        within.status.success(),
+        "chgrp inside the home: {}",
+        err(&within)
+    );
+    let said = denied_with(&rig, &["/usr/bin/chgrp", &other, home], "chgrp", &[&other]);
+    let denied = said.contains(&format!("not a member of group {other}"));
+    assert!(denied, "not chgrp's denial: {said}");
     assert_eq!(
         fs::metadata(&rig.home).unwrap().gid(),
         gid,

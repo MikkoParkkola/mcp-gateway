@@ -151,3 +151,46 @@ pub(crate) fn lines(out: &Output) -> Vec<String> {
         .map(ToOwned::to_owned)
         .collect()
 }
+
+/// The shell every "denied inside" row runs: a start line, the command,
+/// then the command's own exit status.
+const REPORTING: &str = r#"echo ran-inside; "$@"; echo "exit=$?""#;
+
+/// `command` run inside `rig`'s profile behind a shell that reports it
+/// ran, then its status; `Some(stderr)` when the command itself ran and
+/// failed. A launch that never reached the command (the helper refusing,
+/// `sandbox-exec` not starting) fails the row, so a refusal that stopped
+/// the launch can never pass as the command's own denial.
+pub(crate) fn failed_inside(rig: &Rig, command: &[&str]) -> String {
+    let mut target = vec!["/bin/sh", "-c", REPORTING, "sh"];
+    target.extend_from_slice(command);
+    let out = inside(rig, &target);
+    let (stdout, stderr) = (lines(&out), err(&out));
+    let launched = stdout.first().map(String::as_str) == Some("ran-inside");
+    assert!(launched, "{command:?} never ran: {stdout:?} {stderr}");
+    let status = stdout.last().and_then(|l| l.strip_prefix("exit="));
+    assert!(
+        status.is_some_and(|s| s != "0"),
+        "{command:?} did not fail: {stdout:?}"
+    );
+    assert!(!stderr.contains("preview-sandbox:"), "{stderr}");
+    stderr
+}
+
+/// `command` ran inside and failed with its own message, which starts with
+/// its tool's name (`tool:`) and names every one of `names` (the pid, path,
+/// port or group it tried).
+pub(crate) fn denied_with(rig: &Rig, command: &[&str], tool: &str, names: &[&str]) -> String {
+    let said = failed_inside(rig, command);
+    assert!(
+        said.contains(&format!("{tool}:")),
+        "not {tool}'s own words: {said}"
+    );
+    for name in names {
+        assert!(
+            said.contains(name),
+            "{command:?} does not name {name}: {said}"
+        );
+    }
+    said
+}
