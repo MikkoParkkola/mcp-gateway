@@ -317,7 +317,9 @@ fn bounded(command: &mut std::process::Command, limit: Duration) -> Ended {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => return Ended::Ok,
             Ok(Some(_)) => return Ended::Failed,
-            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) if Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
             _ => {
                 // Killed, then reaped on a thread of its own: the row waits
                 // only a short grace for the exit, never without bound.

@@ -193,7 +193,7 @@ impl PreviewDir {
         // name still names what was made, nothing is removed.
         let (dir, stat) = opened.map_err(failed)?;
         let mine = stat.st_uid == rustix::process::geteuid().as_raw();
-        if !mine || u32::from(stat.st_mode) & 0o7777 != 0o700 {
+        if !mine || stat.st_mode & 0o7777 != 0o700 {
             return Err(Refusal::Step(
                 "a new preview directory is not a private directory of this user".to_owned(),
             ));
@@ -234,22 +234,16 @@ impl PreviewDir {
     /// Make the empty mount point in the held directory with mode 0000: a
     /// mounted volume's own root covers it, and if the volume goes away
     /// while the preview runs, nothing can be written into the bare folder.
+    /// The make alone gives mode 0000: the umask can only take permission
+    /// bits away, and a mode of none has nothing left to take (no follow-up
+    /// chmod, which Linux refuses without following a link).
     pub(crate) fn make_mount_point(&self) -> Result<PathBuf, Refusal> {
-        rustix::fs::mkdirat(&self.dir, MOUNT_NAME, Mode::empty())
-            .and_then(|()| {
-                rustix::fs::chmodat(
-                    &self.dir,
-                    MOUNT_NAME,
-                    Mode::empty(),
-                    AtFlags::SYMLINK_NOFOLLOW,
-                )
-            })
-            .map_err(|e| {
-                Refusal::Step(format!(
-                    "making the preview home's mount point ({})",
-                    std::io::Error::from(e)
-                ))
-            })?;
+        rustix::fs::mkdirat(&self.dir, MOUNT_NAME, Mode::empty()).map_err(|e| {
+            Refusal::Step(format!(
+                "making the preview home's mount point ({})",
+                std::io::Error::from(e)
+            ))
+        })?;
         Ok(self.mount_path())
     }
 
