@@ -8,54 +8,27 @@ use std::process::Command;
 
 use super::super::{MARK, MARK_VALUE, err, helper, lines, plan, rig};
 
-/// A generic-password item made outside for the row, removed on every path.
-struct Item(String);
-
-impl Drop for Item {
-    fn drop(&mut self) {
-        let _ = Command::new("/usr/bin/security")
-            .args(["delete-generic-password", "-s", &self.0])
-            .output();
-    }
-}
+/// The refusal the keychain search gets under the profile (measured on
+/// macOS 27.2): the search itself is refused before any item is looked up.
+const SEARCH_REFUSED: &str = "SecKeychainSearchCreateFromAttributes";
 
 /// M3: a keychain lookup inside fails because the sandbox refused the
-/// keychain search, not because the item is missing: outside, with the
-/// same `HOME` and environment, the same lookup prints the secret.
+/// keychain search. The row only reads, under a service name that cannot
+/// exist, so it never writes to any keychain: outside, with the same `HOME`
+/// and environment, the same lookup reaches the search and finds nothing;
+/// inside, the search itself is refused.
 #[test]
 fn m3_a_keychain_lookup_is_refused_by_the_sandbox() {
     let rig = rig();
-    let service = format!("mcp-gateway-preview-row-{}", std::process::id());
-    let secret = format!("secret-{}", std::process::id());
-    let (service, secret) = (service.as_str(), secret.as_str());
-    let made = Command::new("/usr/bin/security")
-        .args([
-            "add-generic-password",
-            "-U",
-            "-s",
-            service,
-            "-a",
-            "row",
-            "-w",
-            secret,
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        made.status.success(),
-        "{}",
-        String::from_utf8_lossy(&made.stderr)
+    let service = format!(
+        "mcp-gateway-preview-row-{}-no-such-item-{}",
+        std::process::id(),
+        MARK_VALUE
     );
-    let _item = Item(service.to_owned());
+    let service = service.as_str();
     let user_home = std::env::var("HOME").expect("HOME");
     let user_home = user_home.as_str();
-    let lookup = [
-        "/usr/bin/security",
-        "find-generic-password",
-        "-s",
-        service,
-        "-w",
-    ];
+    let lookup = ["/usr/bin/security", "find-generic-password", "-s", service];
 
     // The same environment the helper gives the target, marker included,
     // so the sandbox is the only difference.
@@ -67,18 +40,14 @@ fn m3_a_keychain_lookup_is_refused_by_the_sandbox() {
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&outside.stderr);
-    assert!(outside.status.success(), "control: {stderr}");
-    assert_eq!(lines(&outside), [secret]);
+    assert_eq!(outside.status.code(), Some(44), "control: {stderr}");
+    assert!(stderr.contains("could not be found"), "control: {stderr}");
+    assert!(!stderr.contains(SEARCH_REFUSED), "control: {stderr}");
 
     let inside = helper(&plan(&rig, &lookup, &[("HOME", user_home)], 30), None);
     let stderr = String::from_utf8_lossy(&inside.stderr);
     assert!(!inside.status.success(), "{stderr}");
-    assert!(!String::from_utf8_lossy(&inside.stdout).contains(secret));
-    // Measured on macOS 27.2: under the profile the search itself is refused
-    // ("SecKeychainSearchCreateFromAttributes: ... not valid") before the
-    // lookup reports the item missing.
-    let refused = stderr.contains("SecKeychainSearchCreateFromAttributes");
-    assert!(refused, "{stderr}");
+    assert!(stderr.contains(SEARCH_REFUSED), "{stderr}");
 }
 
 /// M4: from inside, the raw ACL call on the home's own entry (the bare
