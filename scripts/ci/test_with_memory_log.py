@@ -177,15 +177,24 @@ def bound_read(pid: int, parents: set[int], low: float, high: float, held: dict[
 
 
 def orphan_adopter(excluded: set[int | None]) -> int | None:
-    """The process that adopts this row's orphans, measured (D3): a short sleep whose shell has exited, read for its
-    new parent. It shares the row's ancestry, and no shell between is a subreaper, so the row's orphans go there too.
-    Never one of `excluded` (this Python and the pids the run itself started): those give None."""
-    with contextlib.suppress(OSError, ValueError, IndexError):
-        sh = subprocess.run(["sh", "-c", "sleep 2 >/dev/null 2>&1 & echo $!"], capture_output=True, text=True)
-        orphan = int(sh.stdout.split()[0])
-        adopter = int(Path(f"/proc/{orphan}/stat").read_text().rsplit(")", 1)[1].split()[1])
-        return None if adopter in excluded | {os.getpid()} else adopter
-    return None
+    """The process that adopts this row's orphans, measured (D3): a `cat` whose shell has exited, read for its new
+    parent. It shares the row's ancestry, and no shell between is a subreaper, so the row's orphans go there too.
+    Never one of `excluded` (this Python and the pids the run itself started): those give None.
+
+    The orphan reads a pipe this Python holds open, so it lives until it has been read and ends when the pipe closes:
+    no timer (a `sleep 2` once ended before a loaded host got to the read) and nothing to kill."""
+    read_end, write_end = os.pipe()
+    try:
+        with contextlib.suppress(OSError, ValueError, IndexError):
+            sh = subprocess.run(["sh", "-c", "exec 3<&0; cat <&3 >/dev/null 2>&1 & echo $!"], stdin=read_end,
+                                capture_output=True, text=True)
+            orphan = int(sh.stdout.split()[0])
+            adopter = int(Path(f"/proc/{orphan}/stat").read_text().rsplit(")", 1)[1].split()[1])
+            return None if adopter in excluded | {os.getpid()} else adopter
+        return None
+    finally:
+        os.close(read_end)
+        os.close(write_end)
 
 
 def _pids(path: Path) -> list[int] | None:
