@@ -27,7 +27,7 @@ impl MetaMcp {
         &self,
         server: &str,
     ) -> Option<crate::cache::WriteGuard<'_>> {
-        self.recent_writes.note(std::time::Instant::now());
+        self.recent_writes().note(std::time::Instant::now());
         self.cache.as_deref().map(|cache| cache.wrote(server))
     }
 
