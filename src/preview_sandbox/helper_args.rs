@@ -76,6 +76,8 @@ pub(crate) fn check_descriptors(listing: &str, exempt: Option<u32>) -> Result<()
     if extra.is_empty() {
         Ok(())
     } else {
-        Err(format!("checking descriptors (inherited: {extra:?})"))
+        Err(format!(
+            "checking descriptors (inherited: {extra:?}; the gateway was started with extra open files)"
+        ))
     }
 }

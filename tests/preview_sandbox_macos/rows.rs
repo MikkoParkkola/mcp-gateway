@@ -26,7 +26,9 @@ fn m1_a_stray_descriptor_refuses_before_the_target_runs() {
     let out = helper(&plan, Some("exec 5</dev/null; "));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(97), "{stderr}");
-    let named = stderr.contains("checking descriptors (inherited: [5])");
+    let named = stderr.contains(
+        "checking descriptors (inherited: [5]; the gateway was started with extra open files)",
+    );
     assert!(named, "{stderr}");
     assert!(!ran.exists(), "the target ran");
 
