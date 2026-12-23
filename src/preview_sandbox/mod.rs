@@ -15,6 +15,8 @@ mod control_client;
 #[cfg(unix)]
 mod control_msg;
 mod fetch;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod helper_args;
 #[cfg(unix)]
 mod launch;
 #[cfg(target_os = "linux")]
@@ -33,11 +35,18 @@ use linux as os;
 pub(crate) use linux::route_seam_tests as cold_npx;
 
 /// Every other OS: no sandbox in this release, so every command preview is
-/// refused and no helper subcommand exists.
+/// refused. macOS has the helper subcommand already, dark: nothing starts it
+/// until the macOS flip.
 #[cfg(not(target_os = "linux"))]
 mod os {
     use super::{Refusal, StartFailed, Started, Target};
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn dispatch(args: &[std::ffi::OsString]) -> Option<std::process::ExitCode> {
+        super::macos::dispatch(args)
+    }
+
+    #[cfg(not(target_os = "macos"))]
     pub(super) fn dispatch(_: &[std::ffi::OsString]) -> Option<std::process::ExitCode> {
         None
     }

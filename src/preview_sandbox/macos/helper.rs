@@ -1,0 +1,123 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! `__preview-sandbox` on macOS (ADR-027): checks the plan's paths, builds
+//! the run profile, sets the limits, refuses any descriptor other than 0 to
+//! 2, then becomes `/usr/bin/sandbox-exec` running the target under that
+//! profile. Every call is a safe rustix or std function, and any failure
+//! refuses: the target never starts half-limited.
+//!
+//! Nothing outlives the gateway here: the helper becomes the target, so no
+//! process of the gateway's stays to watch it. If the gateway crashes, the
+//! CPU limit's SIGXCPU ends a process that spins with that signal's default
+//! action (macOS sends no SIGKILL at the hard limit). One that catches or
+//! ignores SIGXCPU, one that sleeps, or a forking one whose children each
+//! count their own time runs on with the run profile (no network, none of
+//! the protected paths, writes only in its home) until the next gateway
+//! start's marker scan or logout. A process that drops the marker from its
+//! environment and re-executes is not found by that scan.
+
+use std::convert::Infallible;
+use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::process::CommandExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use rustix::process::{Resource, Rlimit, setrlimit};
+
+use super::MARK;
+use super::plan::Plan;
+use super::profile::{self, ProfileInputs, Reach};
+use crate::preview_sandbox::Refusal;
+use crate::preview_sandbox::helper_args::{
+    FILE_SIZE, OPEN_FILES, PROCESS_HEADROOM, check_descriptors, refuse,
+};
+
+/// The one sandbox launcher, by absolute path.
+const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+/// Run the plan: returns only on a refusal.
+pub(super) fn run(plan: &Plan) -> ExitCode {
+    match exec(plan) {
+        Err(step) => refuse(&step),
+    }
+}
+
+fn exec(plan: &Plan) -> Result<Infallible, String> {
+    let home = canonical(&plan.profile.home, "home")?;
+    let protected = plan
+        .profile
+        .protected
+        .iter()
+        .map(|path| canonical(path, "protected"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let inputs = ProfileInputs {
+        home: &home,
+        protected: &protected,
+        reach: Reach::Nothing,
+    };
+    let profile = profile::build(&inputs).map_err(|refusal| match refusal {
+        Refusal::Step(step) => step,
+        other => other.to_string(),
+    })?;
+    // `parse` refused an empty target.
+    let program = plan.target.first().map_or("", String::as_str);
+    executable(SANDBOX_EXEC)?;
+    executable(program)?;
+    set_limits(plan)?;
+    // Last before the exec: nothing is opened after it.
+    check_descriptors("/dev/fd", None)?;
+    let error = Command::new(SANDBOX_EXEC)
+        .arg("-p")
+        .arg(&profile.text)
+        .arg("--")
+        .args(&plan.target)
+        .env_clear()
+        .envs(plan.env.iter().map(|(k, v)| (k, v)))
+        .env(MARK, &plan.mark)
+        .current_dir(&home)
+        .exec();
+    Err(format!("starting {SANDBOX_EXEC} ({error})"))
+}
+
+/// `path` as given, once the file system shows it is its own canonical form:
+/// Seatbelt matches the text, so a symlinked spelling would name a path the
+/// rule does not cover. `role` names it in the refusal, never its bytes.
+fn canonical(path: &str, role: &str) -> Result<PathBuf, String> {
+    let given = PathBuf::from(path);
+    match fs::canonicalize(&given) {
+        Ok(real) if real == given => Ok(given),
+        Ok(_) => Err(format!("checking the {role} path (not canonical)")),
+        Err(e) => Err(format!("checking the {role} path ({e})")),
+    }
+}
+
+/// `path` is an executable regular file: "not found" refuses here, by name,
+/// rather than reaching the target as a launcher error.
+fn executable(path: &str) -> Result<(), String> {
+    let meta = fs::metadata(Path::new(path)).map_err(|e| format!("finding {path} ({e})"))?;
+    if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
+        return Err(format!("finding {path} (not an executable file)"));
+    }
+    Ok(())
+}
+
+/// Every limit, hard equal to soft, so no process can raise its own. No
+/// `RLIMIT_AS`: the kernel refuses it at 4 GiB.
+fn set_limits(plan: &Plan) -> Result<(), String> {
+    // `parse` refused the overflow.
+    let processes = plan.processes.saturating_add(PROCESS_HEADROOM);
+    for (resource, value, step) in [
+        (Resource::Fsize, FILE_SIZE, "limiting file size"),
+        (Resource::Nofile, OPEN_FILES, "limiting open files"),
+        (Resource::Nproc, processes, "limiting processes"),
+        (Resource::Cpu, plan.cpu, "limiting CPU time"),
+    ] {
+        let limit = Rlimit {
+            current: Some(value),
+            maximum: Some(value),
+        };
+        setrlimit(resource, limit).map_err(|e| format!("{step} ({e})"))?;
+    }
+    Ok(())
+}

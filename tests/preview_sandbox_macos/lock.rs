@@ -1,0 +1,105 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The keychain (M3) and the home lock (M4) rows.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
+use std::process::Command;
+
+use super::super::{err, helper, lines, plan, rig};
+
+/// A generic-password item made outside for the row, removed on every path.
+struct Item(String);
+
+impl Drop for Item {
+    fn drop(&mut self) {
+        let _ = Command::new("/usr/bin/security")
+            .args(["delete-generic-password", "-s", &self.0])
+            .output();
+    }
+}
+
+/// M3: a keychain lookup inside fails because the sandbox refused the
+/// keychain search, not because the item is missing: outside, with the
+/// same `HOME` and environment, the same lookup prints the secret.
+#[test]
+fn m3_a_keychain_lookup_is_refused_by_the_sandbox() {
+    let rig = rig();
+    let service = format!("mcp-gateway-preview-row-{}", std::process::id());
+    let secret = format!("secret-{}", std::process::id());
+    let (service, secret) = (service.as_str(), secret.as_str());
+    let made = Command::new("/usr/bin/security")
+        .args(["add-generic-password", "-U", "-s", service, "-a", "row", "-w", secret])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let _item = Item(service.to_owned());
+    let user_home = std::env::var("HOME").expect("HOME");
+    let user_home = user_home.as_str();
+    let lookup = ["/usr/bin/security", "find-generic-password", "-s", service, "-w"];
+
+    let outside = Command::new(lookup[0])
+        .args(&lookup[1..])
+        .env_clear() // spawn-check: not the gateway: the keychain row's own control
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", user_home) // spawn-check: not the gateway: the same HOME as inside
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&outside.stderr);
+    assert!(outside.status.success(), "control: {stderr}");
+    assert_eq!(lines(&outside), [secret]);
+
+    let inside = helper(&plan(&rig, &lookup, &[("HOME", user_home)], 30), None);
+    let stderr = String::from_utf8_lossy(&inside.stderr);
+    assert!(!inside.status.success(), "{stderr}");
+    assert!(!String::from_utf8_lossy(&inside.stdout).contains(secret));
+    // Measured on macOS 27.2: under the profile the search itself is refused
+    // ("SecKeychainSearchCreateFromAttributes: ... not valid") before the
+    // lookup reports the item missing.
+    let refused = stderr.contains("SecKeychainSearchCreateFromAttributes");
+    assert!(refused, "{stderr}");
+}
+
+/// M4: from inside, the raw ACL call on the home's own entry, with the
+/// qualifier already in hand, is refused, as are its mode and flag changes;
+/// the same ACL call on a file inside the home works, and outside the home
+/// entry keeps its mode and has no ACL.
+#[test]
+fn m4_the_home_entry_keeps_its_acl_mode_and_flags() {
+    let rig = rig();
+    let fixture = rig.public.join("acl_fixture");
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/acl_fixture.c");
+    let built = Command::new("/usr/bin/cc")
+        .args(["-o", fixture.to_str().unwrap(), source])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let uid = rustix::process::getuid().as_raw().to_string();
+    let uuid = Command::new("/usr/bin/dsmemberutil")
+        .args(["getuuid", "-u", &uid])
+        .output()
+        .unwrap();
+    let uuid = String::from_utf8(uuid.stdout).unwrap().trim().to_owned();
+    assert_eq!(uuid.len(), 36, "{uuid:?}");
+    let home = rig.home.to_str().unwrap();
+    let inner = rig.public.join("inner");
+    fs::write(&inner, b"").unwrap();
+    let mode = fs::metadata(&rig.home).unwrap().permissions().mode();
+    let run = |target: &[&str]| helper(&plan(&rig, target, &[], 30), None);
+
+    let (fixture, uuid) = (fixture.to_str().unwrap(), uuid.as_str());
+    let out = run(&[fixture, home, uuid]);
+    assert_eq!(lines(&out), ["errno=1"], "{}", String::from_utf8_lossy(&out.stderr));
+    let out = run(&[fixture, inner.to_str().unwrap(), uuid]);
+    assert_eq!(lines(&out), ["set"], "{}", String::from_utf8_lossy(&out.stderr));
+    for target in [["/bin/chmod", "700", home], ["/usr/bin/chflags", "nodump", home]] {
+        let out = run(&target);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{target:?}");
+        assert!(stderr.contains("Operation not permitted"), "{target:?}: {stderr}");
+    }
+
+    assert_eq!(fs::metadata(&rig.home).unwrap().permissions().mode(), mode);
+    let listed = Command::new("/bin/ls").args(["-led", home]).output().unwrap();
+    assert_eq!(lines(&listed).len(), 1, "an ACL entry: {:?}", lines(&listed));
+}

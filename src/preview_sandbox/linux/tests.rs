@@ -662,7 +662,7 @@ fn r33_a_reported_step_maps_to_apparmor_only_when_a_mount_was_denied_there() {
 /// and the strict check with nothing exempt.
 #[test]
 fn r26l_r35l_only_the_one_control_descriptor_is_exempt() {
-    use super::helper::extra_descriptors;
+    use crate::preview_sandbox::helper_args::extra_descriptors;
     assert_eq!(extra_descriptors(&[0, 1, 2, 9], Some(9)), Vec::<u32>::new());
     assert_eq!(extra_descriptors(&[0, 1, 2, 4, 9], Some(9)), vec![4]);
     assert_eq!(extra_descriptors(&[0, 1, 2, 9, 10], Some(9)), vec![10]);

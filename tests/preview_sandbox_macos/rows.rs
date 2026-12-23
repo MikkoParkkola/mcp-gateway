@@ -1,0 +1,145 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The rows: descriptors (M1), canaries (M2), not found (M5), environment
+//! (M6), limits (M7); the keychain and the home lock are in `lock.rs`.
+
+#[path = "lock.rs"]
+mod lock;
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::os::unix::process::ExitStatusExt as _;
+use std::process::Child;
+use std::time::{Duration, Instant};
+
+use super::{MARK, MARK_VALUE, Rig, err, gateway_bin, helper, inside, lines, plan, rig};
+use super::{denied_inside, readable_inside};
+
+/// M1: a descriptor inherited without close-on-exec refuses before the
+/// target runs; the same wrapper without it runs the target.
+#[test]
+fn m1_a_stray_descriptor_refuses_before_the_target_runs() {
+    let rig = rig();
+    let ran = rig.public.join("ran");
+    let target = ["/usr/bin/touch", ran.to_str().unwrap()];
+    let plan = plan(&rig, &target, &[], 30);
+    let out = helper(&plan, Some(r#"exec 5</dev/null; exec "$0" "$@""#));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(97), "{stderr}");
+    let named = stderr.contains("checking descriptors (inherited: [5])");
+    assert!(named, "{stderr}");
+    assert!(!ran.exists(), "the target ran");
+
+    let control = helper(&plan, Some(r#"exec "$0" "$@""#));
+    assert!(control.status.success(), "{}", err(&control));
+    assert!(ran.exists(), "the control's target did not run");
+}
+
+/// M2: canaries in the state, config and data folders (inside the allowed
+/// home, so only their own denies hide them), in the user's real home, and
+/// in that home's data-volume spelling, are unreadable inside; a sibling in
+/// the same home reads back.
+#[test]
+fn m2_protected_places_cannot_be_read_inside() {
+    let rig = rig();
+    let public = rig.public.join("canary");
+    fs::write(&public, b"public").unwrap();
+    readable_inside(&rig, &public, b"public");
+    for dir in &rig.protected {
+        let canary = dir.join("canary");
+        fs::write(&canary, b"protected").unwrap();
+        denied_inside(&rig, &canary, b"protected");
+    }
+    let user_home = std::env::var_os("HOME").expect("HOME");
+    let real = tempfile::tempdir_in(fs::canonicalize(user_home).unwrap()).unwrap();
+    let canary = real.path().join("canary");
+    fs::write(&canary, b"home").unwrap();
+    denied_inside(&rig, &canary, b"home");
+    let data = format!("/System/Volumes/Data{}", canary.display());
+    denied_inside(&rig, std::path::Path::new(&data), b"home");
+}
+
+/// M5: a program that does not exist is refused by name; "not found" never
+/// reaches the target as a run.
+#[test]
+fn m5_a_missing_program_is_refused_by_name() {
+    let missing = inside(&rig(), &["/no/such/program"]);
+    let stderr = err(&missing);
+    assert_eq!(missing.status.code(), Some(97), "{stderr}");
+    assert!(stderr.contains("finding /no/such/program"), "{stderr}");
+}
+
+/// M6: the target's environment is the plan's and the marker, nothing else.
+#[test]
+fn m6_the_target_gets_the_plans_environment_and_the_marker() {
+    let rig = rig();
+    let out = helper(&plan(&rig, &["/usr/bin/env"], &[("LANG", "C")], 30), None);
+    assert!(out.status.success(), "{}", err(&out));
+    let got: BTreeSet<String> = lines(&out).into_iter().collect();
+    let home = rig.home.display();
+    let want: BTreeSet<String> = [
+        "PATH=/usr/bin:/bin".to_owned(),
+        format!("HOME={home}"),
+        "LANG=C".to_owned(),
+        format!("{MARK}={MARK_VALUE}"),
+    ]
+    .into();
+    assert_eq!(got, want);
+}
+
+/// M7: every limit holds inside the profile with hard equal to soft: file
+/// size (in 512-byte blocks), descriptors, processes and CPU seconds.
+#[test]
+fn m7_the_limits_hold_inside_hard_equal_to_soft() {
+    let rig = rig();
+    let script = "for o in f n u t; do ulimit -S$o; ulimit -H$o; done";
+    let out = helper(&plan(&rig, &["/bin/sh", "-c", script], &[], 7), None);
+    assert!(out.status.success(), "{}", err(&out));
+    let processes = (super::processes() + 256).to_string();
+    let want: Vec<String> = ["1048576", "1024", processes.as_str(), "7"]
+        .iter()
+        .flat_map(|v| [(*v).to_owned(), (*v).to_owned()])
+        .collect();
+    assert_eq!(lines(&out), want);
+}
+
+/// A helper run left to the row, killed and reaped on every path out,
+/// a failed assertion included; its home lives as long as it does.
+struct Spinner(Child, Rig);
+
+impl Drop for Spinner {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn spinner(cpu: u64) -> Spinner {
+    let rig = rig();
+    let target = ["/usr/bin/perl", "-e", "1 while 1"];
+    let plan = plan(&rig, &target, &[], cpu).to_string();
+    let home = tempfile::tempdir().unwrap();
+    let mut command = gateway_bin::command(home.path(), gateway_bin::Inherit::Nothing);
+    command.arg("__preview-sandbox").arg(plan);
+    let child = command.spawn().unwrap(); // spawn-check: waits for exit: Spinner kills and reaps it
+    Spinner(child, rig)
+}
+
+/// M7b: a spinner past its CPU seconds is ended by SIGXCPU; the control,
+/// with room to spare, is still running.
+#[test]
+fn m7b_the_cpu_limit_ends_a_spinner() {
+    let mut ended = spinner(1);
+    let mut control = spinner(60);
+    let give_up = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = ended.0.try_wait().unwrap() {
+            break status;
+        }
+        let late = Instant::now() >= give_up;
+        assert!(!late, "the spinner outlived its CPU limit");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(status.signal(), Some(24), "{status:?}: not SIGXCPU");
+    assert!(control.0.try_wait().unwrap().is_none(), "the control ended");
+}

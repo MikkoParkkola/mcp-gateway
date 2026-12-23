@@ -1,0 +1,81 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! What every OS's sandbox helper shares (ADR-027): its subcommand name, its
+//! refusal exit status and line, the plan argument's decoding, the open
+//! descriptor check, and the resource limits that are the same everywhere.
+
+use std::ffi::OsString;
+use std::os::fd::AsRawFd as _;
+use std::process::ExitCode;
+
+/// The helper subcommand, dispatched before the CLI parser and any runtime.
+pub(crate) const SANDBOX: &str = "__preview-sandbox";
+/// The helper's exit status when it refuses; its stderr names the step.
+pub(crate) const REFUSED: u8 = 97;
+
+/// The largest file a preview process may write: 512 MiB.
+pub(crate) const FILE_SIZE: u64 = 512 << 20;
+/// The most descriptors a preview process may hold.
+pub(crate) const OPEN_FILES: u64 = 1024;
+/// How many processes a preview may add to the user's current count.
+pub(crate) const PROCESS_HEADROOM: u64 = 256;
+
+/// The one refusal every helper stage gives: `step` on stderr, exit
+/// [`REFUSED`].
+pub(crate) fn refuse(step: &str) -> ExitCode {
+    eprintln!("preview-sandbox: refused at {step}");
+    ExitCode::from(REFUSED)
+}
+
+/// The JSON plan argument `arg`, or the refusal text.
+pub(crate) fn decode<T: serde::de::DeserializeOwned>(arg: Option<&OsString>) -> Result<T, String> {
+    let arg = arg
+        .and_then(|a| a.to_str())
+        .ok_or("a missing plan argument")?;
+    serde_json::from_str(arg).map_err(|e| format!("reading the plan ({e})"))
+}
+
+/// The descriptors above 2 in `open` other than `exempt`, sorted: what the
+/// descriptor check refuses (D13: before the status, the Linux helper's own
+/// control descriptor is exempt; after the close, nothing is).
+pub(crate) fn extra_descriptors(open: &[u32], exempt: Option<u32>) -> Vec<u32> {
+    let mut extra: Vec<u32> = open
+        .iter()
+        .copied()
+        .filter(|fd| *fd > 2 && Some(*fd) != exempt)
+        .collect();
+    extra.sort_unstable();
+    extra
+}
+
+/// Refuse if any descriptor other than 0 to 2 and `exempt` is open, as
+/// `listing` (`/proc/self/fd` or `/dev/fd`) shows them. Closing a raw one
+/// would need `unsafe`, so a descriptor inherited without close-on-exec fails
+/// the preview closed instead of leaking into it; on macOS that matters
+/// twice, since Seatbelt keeps access through descriptors opened before the
+/// profile applies.
+pub(crate) fn check_descriptors(listing: &str, exempt: Option<u32>) -> Result<(), String> {
+    use rustix::fs::{Mode, OFlags};
+    let listed = |e: rustix::io::Errno| format!("listing descriptors ({e})");
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let fd = rustix::fs::open(listing, flags, Mode::empty()).map_err(listed)?;
+    // The listing's own descriptor is the one this call opened: known by
+    // number, so it is left out by number, never by what it points at.
+    let own = u32::try_from(fd.as_raw_fd()).ok();
+    let mut open = Vec::new();
+    for entry in rustix::fs::Dir::new(fd).map_err(listed)? {
+        let entry = entry.map_err(listed)?;
+        let number = entry.file_name().to_str().ok().and_then(|n| n.parse().ok());
+        if let Some(number) = number
+            && Some(number) != own
+        {
+            open.push(number);
+        }
+    }
+    let extra = extra_descriptors(&open, exempt);
+    if extra.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("checking descriptors (inherited: {extra:?})"))
+    }
+}
