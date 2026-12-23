@@ -117,12 +117,11 @@ impl ProcessScanner {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let child = crate::transport::spawn_alone(|| command.spawn())
-            .map_err(|e| Error::Internal(format!("Failed to run ps: {e}")))?;
-        let output = child
-            .wait_with_output()
-            .await
-            .map_err(|e| Error::Internal(format!("Failed to run ps: {e}")))?;
+        let output = match crate::transport::spawn_alone(|| command.spawn()) {
+            Ok(child) => child.wait_with_output().await,
+            Err(e) => Err(e),
+        }
+        .map_err(|e| Error::Internal(format!("Failed to run ps: {e}")))?;
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         Ok(self.parse_ps_output(&stdout))
