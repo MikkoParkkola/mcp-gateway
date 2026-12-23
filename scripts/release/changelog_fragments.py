@@ -519,6 +519,39 @@ def _fragment_names() -> list[str]:
     return sorted(p.name for p in frag_dir.iterdir()) if frag_dir.is_dir() else []
 
 
+def _strip_ids() -> int:
+    """One-time: write every fragment and the Unreleased section as the fold renders them,
+    without their tracker ids. Every input is checked before anything is written."""
+    frag_dir = ROOT / FRAGMENT_DIR
+    changelog_path = ROOT / "CHANGELOG.md"
+    lines = changelog_path.read_text(encoding="utf-8").split("\n")
+    heads = _headings(lines)
+    start = next(i for i in heads if lines[i] == "## [Unreleased]")
+    end = next((i for i in heads if i > start), len(lines))
+    writes, problems = {}, []
+    for name in _fragment_names():
+        if not FRAGMENT.match(name):
+            continue
+        text = (frag_dir / name).read_text(encoding="utf-8")
+        out, left = drop_ids(text)
+        problems += [f"{FRAGMENT_DIR}/{name}:{p}" for p in left]
+        if out != text:
+            writes[frag_dir / name] = out
+    section = "\n".join(lines[start:end])
+    out, left = drop_ids(section)
+    problems += [f"CHANGELOG.md [Unreleased]:{p}" for p in left]
+    if out != section:
+        writes[changelog_path] = "\n".join(lines[:start] + out.split("\n") + lines[end:])
+    if problems:
+        for p in problems:
+            print(f"error: {p}", file=sys.stderr)
+        return 1
+    for path, text in writes.items():
+        _write_atomic(path, text)
+    print(f"rewrote {len(writes)} files without their tracker ids", file=sys.stderr)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -529,7 +562,11 @@ def main(argv: list[str]) -> int:
     a.add_argument("--dry-run", action="store_true")
     a.add_argument("--as-section", nargs=2, metavar=("VERSION", "DATE"),
                    help="write the entries as a dated prerelease section, deleting no fragment")
+    sub.add_parser("strip-ids", help="one-time: write the fragments and Unreleased without their tracker ids")
     args = parser.parse_args(argv)
+
+    if args.cmd == "strip-ids":
+        return _strip_ids()
 
     if args.cmd == "check":
         labels = {x.strip() for x in os.environ.get("PR_LABELS", "").split(",") if x.strip()}
