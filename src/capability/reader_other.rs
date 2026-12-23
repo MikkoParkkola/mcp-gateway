@@ -346,7 +346,11 @@ impl Ctx<'_> {
         match read_held(file, self.bounds.file_bytes.min(left)) {
             Ok(bytes) => {
                 self.staged += bytes.len() as u64;
-                self.out.files.push(ReadFile { path, bytes });
+                self.out.files.push(ReadFile {
+                    path,
+                    bytes,
+                    resolved: None,
+                });
             }
             Err(why) => self.unread(path, why),
         }

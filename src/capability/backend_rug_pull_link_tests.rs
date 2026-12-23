@@ -66,6 +66,65 @@ fn an_unresolvable_entry_under_a_linked_root_keeps_the_record() {
     assert!(kept, "the record is kept, not cleared as listed nowhere");
 }
 
+/// A record whose root is a link left dangling: its file cannot be found,
+/// but that does not prove the file gone, so the record stays, reported as
+/// one the pass could not judge.
+#[cfg(unix)]
+#[test]
+fn a_record_under_a_dangling_linked_root_is_kept_unjudged() {
+    let fx = Fx::new(1);
+    let target = tempfile::TempDir::new().expect("a folder the link reaches");
+    let bytes = cap_yaml("foo", "the bytes on disk");
+    std::fs::write(target.path().join("a.yaml"), bytes).expect("the file");
+    let folder = tempfile::TempDir::new().expect("a folder for the link");
+    let link = folder.path().join("linked");
+    std::os::unix::fs::symlink(target.path(), &link).expect("the link");
+    let root = link.to_str().expect("utf-8").to_owned();
+    let backend = over(&fx, &[fx.root(0)]);
+    let file = super::loader::source_path(&root, &link.join("a.yaml"));
+    backend.mark_rug_pull(RugPullRecord {
+        capability: "foo".to_owned(),
+        file: file.clone(),
+        expected: digest("an earlier text"),
+        actual: digest("bytes an earlier pass read"),
+        loaded_as: None,
+        reason: RugPullReason::Mismatch,
+        root,
+        relative: "a.yaml".to_owned(),
+        lock_digest: String::new(),
+    });
+    drop(target);
+    let pass = backend.current_mismatches();
+    let kept = backend.rug_pull_records().iter().any(|r| r.file == file);
+    assert!(kept, "the record is kept, not cleared as gone");
+    let unjudged = pass.unreadable.iter().any(|(r, _)| r.file == file);
+    assert!(unjudged, "and reported as not judged");
+}
+
+/// A file served through a root that is a link. The link is then pointed at
+/// another folder holding a file of the same name: that other file was never
+/// read, so it is not served, whatever the link resolves to now.
+#[cfg(unix)]
+#[test]
+fn a_link_retargeted_after_the_load_does_not_make_another_file_served() {
+    let fx = Fx::new(2);
+    let text = cap_yaml("foo", "the served text");
+    fx.write(0, "a.yaml", &text);
+    fx.write(1, "a.yaml", &cap_yaml("foo", "never read"));
+    let folder = tempfile::TempDir::new().expect("a folder for the link");
+    let link = folder.path().join("linked");
+    std::os::unix::fs::symlink(fx.roots[0].path(), &link).expect("the link");
+    let root = link.to_str().expect("utf-8").to_owned();
+    fx.lock_as(&[(root.clone(), "a.yaml", text.as_bytes(), "foo")]);
+    let backend = over(&fx, std::slice::from_ref(&root));
+    runtime().block_on(backend.reload()).expect("loads");
+    assert!(backend.serves_file(&super::loader::source_path(&root, &link.join("a.yaml"))));
+    std::fs::remove_file(&link).expect("the old link goes");
+    std::os::unix::fs::symlink(fx.roots[1].path(), &link).expect("the new link");
+    let other = super::loader::source_path(&fx.root(1), &fx.roots[1].path().join("a.yaml"));
+    assert!(!backend.serves_file(&other), "the other file is not served");
+}
+
 /// Both locks refuse the file, so a pass rebuilds the listed item under the
 /// disk lock. The disk lock then approves it while the lock in force still
 /// refuses, so the next pass keeps the item: as last judged, by that rebuild.

@@ -34,6 +34,8 @@ pub(crate) struct LoadedCapability {
     pub(crate) path: String,
     /// The buffer [`super::parser::parse_capability_text`] accepted.
     pub(crate) bytes: Vec<u8>,
+    /// Where the file resolved when it was read; `None` when it did not.
+    pub(crate) resolved: Option<std::path::PathBuf>,
     /// The capability that parse produced.
     pub(crate) definition: CapabilityDefinition,
 }
@@ -89,6 +91,7 @@ fn judge_read(
             files.push(LoadedCapability {
                 path: source,
                 bytes: read.bytes,
+                resolved: read.resolved,
                 definition,
             });
         }
@@ -223,9 +226,15 @@ impl CapabilityLoader {
 
         // Every read goes through the one confined, bounded reader, off the
         // async workers: it never leaves the root and never blocks on a FIFO.
+        // Each file's resolved path is taken there too, once per load, so
+        // the list compares spellings of a served file without the disk.
         let owned = path.to_path_buf();
         let walk = tokio::task::spawn_blocking(move || {
-            super::reader::walk(&owned, &super::reader::Bounds::DEFAULT)
+            let mut walk = super::reader::walk(&owned, &super::reader::Bounds::DEFAULT)?;
+            for file in &mut walk.files {
+                file.resolved = std::fs::canonicalize(&file.path).ok();
+            }
+            Ok::<_, std::io::Error>(walk)
         })
         .await
         .map_err(|e| Error::Config(format!("Capability directory walk stopped: {e}")))?
@@ -268,6 +277,7 @@ impl CapabilityLoader {
                     files.push(LoadedCapability {
                         path: source_path(root, &read.path),
                         bytes,
+                        resolved: read.resolved,
                         definition,
                     });
                 }

@@ -74,6 +74,9 @@ pub(crate) struct ReadFile {
     /// its target, so keys stay what an operator wrote.
     pub(crate) path: PathBuf,
     pub(crate) bytes: Vec<u8>,
+    /// Where `path` resolved right after the walk, off the async workers;
+    /// `None` when it did not. Set by the loader, not the walk.
+    pub(crate) resolved: Option<PathBuf>,
 }
 
 /// A capability-named path that was not read, and why.

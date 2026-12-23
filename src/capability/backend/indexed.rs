@@ -71,6 +71,9 @@ pub(super) struct ServedSource {
     pub(super) path: String,
     /// Digest of the bytes the parse accepted, when a revision key was set.
     pub(super) digest: Option<PartDigest>,
+    /// Where `path` resolved when the file was read: another spelling of the
+    /// same file is told by this, not by the disk now.
+    pub(super) resolved: Option<std::path::PathBuf>,
 }
 
 /// True when `new` differs from `old` in any serialised field. A definition
