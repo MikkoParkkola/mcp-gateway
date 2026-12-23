@@ -3,7 +3,7 @@
 //! The check that keeps the changed-file list current judges each record under
 //! two locks: the one in force (what the catalogue serves by) and the one on
 //! disk now. A record is cleared only when each lock on its own answers
-//! Approved or NoEntry for the file, rebuilt only when both refuse it, and kept
+//! Approved or `NoEntry` for the file, rebuilt only when both refuse it, and kept
 //! exactly as it was otherwise.
 
 use std::path::PathBuf;
@@ -75,7 +75,7 @@ enum Action {
 }
 
 /// The rule under test: clear only where each lock on its own answers Approved
-/// or NoEntry (so one approving and the other listing nothing clears too),
+/// or `NoEntry` (so one approving and the other listing nothing clears too),
 /// rebuild only where both refuse the bytes, keep every other cell.
 fn expected(in_force: Says, disk: Says) -> Action {
     use Says::{Approved, NoEntry, Unapproved};

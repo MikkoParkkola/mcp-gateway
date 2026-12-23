@@ -277,7 +277,7 @@ impl CapabilityBackend {
         let disk_says = match &disk {
             Ok(Some((_, (says, _)))) => *says,
             Ok(None) => Answer::NoEntry,
-            Err(_) => Answer::Unavailable,
+            Err(()) => Answer::Unavailable,
         };
         let actual = crate::hashing::sha256_hex(&bytes);
         let content = String::from_utf8_lossy(&bytes).into_owned();

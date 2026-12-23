@@ -74,9 +74,8 @@ fn resolve_owner<'a>(
             && (Path::new(root).starts_with(entry_root) || Path::new(entry_root).starts_with(root));
         match resolved {
             Some(found) if found == canonical => {}
-            Some(_) => continue,
             None if may_own => return Err(Answer::Unavailable),
-            None => continue,
+            Some(_) | None => continue,
         }
         let sha256 = lock
             .get(entry_root, entry_relative)
