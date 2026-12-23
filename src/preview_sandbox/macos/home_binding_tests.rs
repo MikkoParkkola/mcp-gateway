@@ -28,15 +28,21 @@ fn preview() -> (tempfile::TempDir, Root, PreviewDir) {
 }
 
 /// A fake tool logging `$*` per call to `calls`; `info` prints `listing`.
-/// Every other step runs `rest` (shell text).
+/// Every other step runs `rest` (shell text). Unless `rest` answers
+/// `ls -lde` itself, that step prints one clean line.
 fn logging(base: &Path, listing: &str, rest: &str) -> (Hdiutil, PathBuf) {
     let calls = base.join("calls");
     let printed = base.join("listing.plist");
     std::fs::write(&printed, listing).expect("write the listing");
+    let clean = if rest.contains("-lde") {
+        ""
+    } else {
+        "[ \"$1\" = -lde ] && echo 'd---------  2 me  staff  64 x /p/home' && exit 0\n"
+    };
     let script = format!(
         "echo \"$*\" >> '{calls}'\n\
          [ \"$1\" = info ] && exec cat '{printed}'\n\
-         {rest}\n",
+         {clean}{rest}\n",
         calls = calls.display(),
         printed = printed.display()
     );
@@ -220,6 +226,28 @@ fn an_untrusted_listing_permits_no_detach() {
         );
         assert!(detaches(&log).is_empty(), "{what}: {:?}", calls(&log));
     }
+}
+
+#[test]
+fn a_mount_point_that_lists_an_acl_entry_refuses_before_the_attach() {
+    let (temp, _root, dir) = preview();
+    std::fs::remove_file(dir.image_path()).expect("the make creates its own image");
+    let path = dir.path().to_path_buf();
+    let (tool, log) = logging(
+        temp.path(),
+        &listing(&[]),
+        "for a; do last=$a; done\n\
+         [ \"$1\" = -lde ] && echo 'd---------+ 2 me staff 64 x /p/home' && echo ' 0: group:everyone allow add_file' && exit 0\n\
+         [ \"$1\" = create ] && : > \"$last\" && exit 0\nexit 0",
+    );
+    let made = super::Image::make(&tool, dir);
+    assert!(
+        matches!(&made, Err(crate::preview_sandbox::Refusal::Step(t)) if t.contains("access control list")),
+        "{made:?}"
+    );
+    let attaches = calls(&log).into_iter().filter(|c| c.starts_with("attach")).count();
+    assert_eq!(attaches, 0, "nothing was attached: {:?}", calls(&log));
+    assert!(!path.exists(), "no attach was tried, so the folder is removed");
 }
 
 #[test]
@@ -417,30 +445,28 @@ fn the_acl_listing_rule() {
 }
 
 #[test]
-fn leftovers_are_reported_with_their_command_and_never_deleted() {
+fn leftovers_get_one_warning_with_no_names_and_are_never_deleted() {
     let (temp, root, dir) = preview();
     let image = dir.image_path();
+    // A second folder, so one warning covers several.
+    let other = PreviewDir::make(&root, &root.path().join("g"), "q").expect("another folder");
     let text = listing(&[(&image, "/dev/disk6", Some(&dir.mount_path()))]);
     let (tool, _log) = logging(
         temp.path(),
         &text,
         "[ \"$1\" = -lde ] && echo 'drwx------ 2 me staff 64 x /r' && exit 0\nexit 0",
     );
-    assert_eq!(prepare_root(&tool, &root), Ok(()));
-    assert!(dir.path().is_dir() && image.is_file(), "nothing is deleted");
-
-    let state = super::super::home_info::binding(text.as_bytes(), &image);
-    let (attached, command) = super::leftover_command(&state, dir.path());
-    assert_eq!(attached, "yes");
-    assert_eq!(
-        command,
-        format!(
-            "hdiutil detach /dev/disk6 && rm -r '{}'",
-            dir.path().display()
-        )
-    );
-    let none = super::super::home_info::Binding::Entries(Vec::new());
-    assert_eq!(super::leftover_command(&none, dir.path()).0, "no");
-    let unknown = super::super::home_info::Binding::Unknown;
-    assert_eq!(super::leftover_command(&unknown, dir.path()).0, "unknown");
+    let (prepared, warnings) =
+        crate::test_log_capture::capture_warnings(|| prepare_root(&tool, &root));
+    assert_eq!(prepared, Ok(()));
+    let lines: Vec<&str> = warnings
+        .lines()
+        .filter(|l| l.contains("preview folders are left"))
+        .collect();
+    assert_eq!(lines.len(), 1, "exactly one warning: {warnings}");
+    assert!(lines[0].contains("folders=2"), "{}", lines[0]);
+    assert!(lines[0].contains("still running"), "{}", lines[0]);
+    assert!(!warnings.contains("/dev/disk"), "no device names: {warnings}");
+    assert!(!warnings.contains(" p\n") && !warnings.contains("hdiutil detach"), "{warnings}");
+    assert!(dir.path().is_dir() && image.is_file() && other.path().is_dir(), "nothing is deleted");
 }

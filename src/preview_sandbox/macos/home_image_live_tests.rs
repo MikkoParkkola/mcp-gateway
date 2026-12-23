@@ -252,7 +252,7 @@ fn an_inheriting_acl_planted_on_the_root_is_cleared_before_any_preview() {
     let planted = ran(
         std::process::Command::new("/bin/chmod")
             .arg("+a")
-            .arg("everyone allow add_file,add_subdirectory,file_inherit,directory_inherit")
+            .arg("everyone allow search,add_file,add_subdirectory,file_inherit,directory_inherit")
             .arg(root.path()),
         Duration::from_secs(10),
     );

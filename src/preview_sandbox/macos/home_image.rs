@@ -106,14 +106,20 @@ impl Hdiutil {
         };
         loop {
             if let Some(out) = out.as_mut().filter(|_| readable) {
-                printed.drain(out);
+                printed.drain(out, end);
             }
             let polled = child.try_wait();
             let left = end.saturating_duration_since(Instant::now());
             match polled {
                 Ok(Some(status)) if !left.is_zero() => {
+                    // The tool has exited: everything it printed is in the
+                    // pipe. Read it to the end, within the deadline.
                     if let Some(out) = out.as_mut().filter(|_| readable) {
-                        printed.drain(out);
+                        let mut drained = false;
+                        while !drained && Instant::now() < end {
+                            drained = printed.drain(out, end);
+                        }
+                        printed.complete &= drained;
                     }
                     let ran = if status.success() {
                         Ran::Ok
@@ -142,15 +148,22 @@ struct Printed {
 }
 
 impl Printed {
-    /// Read what `out` holds now, without blocking. Past [`OUTPUT_MAX`] the
-    /// rest is read and dropped (so the tool is never stalled) and the
-    /// output is marked incomplete; a read error also marks it incomplete.
-    fn drain(&mut self, out: &mut std::process::ChildStdout) {
+    /// Read what `out` holds now, without blocking: at most [`DRAIN_PASS`]
+    /// chunks in one pass, and nothing once `until` has passed, so a tool
+    /// that keeps printing cannot hold the caller past its deadline. True
+    /// when the pipe had nothing more to give (empty or closed). Past
+    /// [`OUTPUT_MAX`] the rest is read and dropped (so the tool is never
+    /// stalled) and the output is marked incomplete; a read error also
+    /// marks it incomplete.
+    fn drain(&mut self, out: &mut std::process::ChildStdout, until: Instant) -> bool {
         use std::io::Read as _;
         let mut chunk = [0u8; 4096];
-        loop {
+        for _ in 0..DRAIN_PASS {
+            if Instant::now() >= until {
+                return false;
+            }
             match out.read(&mut chunk) {
-                Ok(0) => return,
+                Ok(0) => return true,
                 Ok(n) => {
                     let room = usize::try_from(OUTPUT_MAX)
                         .map_or(0, |max| max.saturating_sub(self.bytes.len()));
@@ -159,16 +172,21 @@ impl Printed {
                     }
                     self.bytes.extend_from_slice(&chunk[..n.min(room)]);
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return true,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(_) => {
                     self.complete = false;
-                    return;
+                    return true;
                 }
             }
         }
+        false
     }
 }
+
+/// The most 4 KiB chunks one drain pass reads before the caller checks the
+/// tool and its deadline again.
+const DRAIN_PASS: usize = 64;
 
 /// What the system lists for `image` now; `Unknown` unless the listing ran,
 /// ended in time and printed a complete, well-formed plist.
@@ -213,7 +231,7 @@ pub(crate) fn prepare_root(tool: &Hdiutil, root: &Root) -> Result<(), Refusal> {
             "the preview home root changed while its access control list was cleared".to_owned(),
         ));
     }
-    report_leftovers(tool, root);
+    report_leftovers(root);
     prepared.insert(root.path().to_path_buf(), before);
     Ok(())
 }
@@ -237,14 +255,17 @@ fn strip_acl(tool: &Hdiutil, root: &Root) -> Result<(), Refusal> {
         &["-h".as_ref(), "-N".as_ref(), path],
         tool.info,
     );
-    if stripped != Ran::Ok {
-        return Err(refused());
-    }
-    let (listed, printed) = tool.run_program(&tool.ls, &["-lde".as_ref(), path], tool.info);
-    if listed != Ran::Ok || !printed.complete || !no_acl_listed(&printed.bytes) {
+    if stripped != Ran::Ok || !listed_without_acl(tool, root.path()) {
         return Err(refused());
     }
     root.check()
+}
+
+/// `ls -lde` of `path` exited 0 within its deadline and shows no ACL.
+fn listed_without_acl(tool: &Hdiutil, path: &std::path::Path) -> bool {
+    let (listed, printed) =
+        tool.run_program(&tool.ls, &["-lde".as_ref(), path.as_os_str()], tool.info);
+    listed == Ran::Ok && printed.complete && no_acl_listed(&printed.bytes)
 }
 
 /// `ls -lde` of one folder shows no ACL: exactly one line (each entry would
@@ -263,12 +284,11 @@ fn no_acl_listed(printed: &[u8]) -> bool {
     }
 }
 
-/// One WARN per preview folder found under the root (two levels, no link
-/// followed): its path, whether the system lists its image as attached, and
-/// the command that removes it. Nothing is deleted: a leftover needs a
-/// gateway that ended during a preview.
-fn report_leftovers(tool: &Hdiutil, root: &Root) {
-    let listed = listing(tool);
+/// One WARN for the whole root when it holds preview folders: how many, that
+/// some may belong to a gateway that is still running, and when they can be
+/// deleted. It names no folder and no device: a ready-made command could be
+/// stale, or reach another gateway's live preview. Nothing is deleted.
+fn report_leftovers(root: &Root) {
     let folders = |dir: &std::path::Path| {
         std::fs::read_dir(dir)
             .into_iter()
@@ -281,35 +301,13 @@ fn report_leftovers(tool: &Hdiutil, root: &Root) {
                     .then(|| entry.path())
             })
     };
-    for gateway in folders(root.path()) {
-        for preview in folders(&gateway) {
-            let image = preview.join(super::home::image_file());
-            let state = listed
-                .as_deref()
-                .map_or(Binding::Unknown, |printed| binding(printed, &image));
-            let (attached, command) = leftover_command(&state, &preview);
-            tracing::warn!(dir = %preview.display(), attached, remove = %command, "a preview folder from an earlier gateway run is left under the preview root");
-        }
-    }
-}
-
-/// Whether `state` lists a leftover's image as attached (yes, no or
-/// unknown) and the command that removes the folder at `preview`.
-fn leftover_command(state: &Binding, preview: &std::path::Path) -> (&'static str, String) {
-    let remove = format!("rm -r '{}'", preview.display());
-    match state {
-        Binding::Entries(entries) if entries.is_empty() => ("no", remove),
-        Binding::Entries(entries) => {
-            let detach: Vec<String> = entries
-                .iter()
-                .map(|entry| format!("hdiutil detach {}", entry.disk.display()))
-                .collect();
-            ("yes", format!("{} && {remove}", detach.join(" && ")))
-        }
-        Binding::Unknown => (
-            "unknown",
-            format!("hdiutil info, then {remove} once nothing is attached"),
-        ),
+    let found: usize = folders(root.path()).map(|gateway| folders(&gateway).count()).sum();
+    if found > 0 {
+        tracing::warn!(
+            root = %root.path().display(),
+            folders = found,
+            "preview folders are left under the preview root; some may belong to a gateway that is still running. They can be deleted once every gateway is stopped and the Mac has restarted"
+        );
     }
 }
 
@@ -421,6 +419,13 @@ impl Image {
         }
         dir.restrict_image().map_err(plain)?;
         dir.make_mount_point().map_err(plain)?;
+        // Mode 0000 holds only without an ACL entry: refuse one that got
+        // there, inherited or not, before anything is mounted on it.
+        if !listed_without_acl(tool, &mount) {
+            return Err(plain(Refusal::Step(
+                "the preview home's mount point carries an access control list".to_owned(),
+            )));
+        }
         ours()?;
         dir.attaching();
         // From here on a failure may leave something mounted: settling reads
@@ -463,12 +468,13 @@ impl Image {
                 "the attach did not name the preview home image's disk".to_owned(),
             )));
         };
-        // The system must list our image exactly once, mounted here, on the
-        // disk our attach printed.
+        // The system must list our image exactly once, mounted here, with the
+        // disk our attach printed and the volume just sampled both on that
+        // one entry.
         let listed = bound(tool, &image);
         let bound_here = listed
             .only_at(&mount)
-            .is_some_and(|one| one.disks.iter().any(|d| d == disk.path()));
+            .is_some_and(|one| one.holds(disk.path(), Some(&volume)));
         if !bound_here {
             return Err(tried(Refusal::Step(
                 "the system does not bind the mounted disk to the preview home image".to_owned(),
@@ -626,7 +632,13 @@ fn detach_disk(
     volume: Option<&std::path::Path>,
 ) -> Detached {
     let image = dir.image_path();
-    let tied = || dir.still_ours() && bound(tool, &image).ties(disk.path());
+    // Plain: the listing names our image exactly once, with this disk.
+    let tied = || {
+        dir.still_ours()
+            && bound(tool, &image)
+                .sole()
+                .is_some_and(|one| one.holds(disk.path(), None))
+    };
     if !tied() {
         return Detached::Failed;
     }
@@ -644,7 +656,16 @@ fn detach_disk(
     let Some(volume) = volume else {
         return Detached::Failed;
     };
-    if !dir.mounted_here(volume) || !tied() {
+    // Forced, as strict as the attach's check: that one entry is mounted at
+    // our mount point and holds both this disk and our volume, which the
+    // folder also still shows mounted there.
+    let here = dir.mount_path();
+    let still_here = dir.still_ours()
+        && dir.mounted_here(volume)
+        && bound(tool, &image)
+            .only_at(&here)
+            .is_some_and(|one| one.holds(disk.path(), Some(volume)));
+    if !still_here {
         return Detached::Failed;
     }
     let forced = tool.run(

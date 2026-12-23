@@ -340,24 +340,24 @@ fn a_bare_mount_point_is_a_directory_of_ours_with_no_mode_bit() {
 }
 
 #[test]
-fn only_a_disk_slice_names_a_whole_disk() {
-    assert_eq!(
-        super::whole_disk("/dev/disk5s1"),
-        Some(PathBuf::from("/dev/disk5"))
-    );
-    assert_eq!(
-        super::whole_disk("/dev/disk12s3"),
-        Some(PathBuf::from("/dev/disk12"))
-    );
+fn a_disk_or_its_slice_names_the_whole_disk() {
+    use crate::preview_sandbox::macos::home_info::whole_disk;
+    for (name, whole) in [
+        ("/dev/disk5s1", "/dev/disk5"),
+        ("/dev/disk12s3", "/dev/disk12"),
+        ("/dev/disk5", "/dev/disk5"),
+    ] {
+        assert_eq!(whole_disk(name), Some(PathBuf::from(whole)), "{name}");
+    }
     for other in [
-        "/dev/disk5",
         "/dev/disk5s",
         "/dev/disks1",
+        "/dev/rdisk5s1",
         "devfs",
         "/dev/disk5s1x",
         "",
     ] {
-        assert_eq!(super::whole_disk(other), None, "{other:?}");
+        assert_eq!(whole_disk(other), None, "{other:?}");
     }
 }
 

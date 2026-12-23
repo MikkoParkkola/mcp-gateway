@@ -335,11 +335,10 @@ counts as done, so an interrupted teardown can run again. Each path-named `hdiut
 detach) first checks that the preview directory is still the one made. Why: an earlier design removed the
 preview directory recursively, and three review rounds each found a new way for that walk to reach the wrong
 place (a mount appearing between scan and open, a swapped folder). Removing the walk removes that class of
-fault. The image is unlinked only with evidence that no device holds it: the one teardown function takes an
-argument with two sources only: no attach was ever tried in this directory, or the image's own disk, named by
-our attach's output, has vanished while the mount point is bare. Each piece of evidence belongs to one
-directory. Lacking it (the attach erred, ran out of time, left no mount here or never named the disk; or the
-volume went away but its disk remained), cleanup removes nothing and detaches only what it confirmed itself. What is left in place is logged at WARN with its path.
+fault. The image is unlinked only with evidence that no device holds it; the evidence rule, as amended
+on 2026-12-23 below, is the one teardown rule. Each piece of evidence belongs to one directory. Lacking
+it, cleanup removes nothing, detaches only what the binding ties to our image, and logs what stays at
+WARN with its path.
 
 **The binding, the root's ACL and leftovers** (amended 2026-12-23). Prerequisites 2 and 3 above are met
 as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews off.
@@ -351,15 +350,18 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   entities, in order, are the whole disk (partition scheme), its APFS partition, the synthesized
   container disk and the container's volume, and only the volume carries `mount-point`. A read that
   fails, times out, prints more than 1 MiB, or does not parse into the expected shape is unknown:
-  never evidence, never permission to detach. An attach is
-  accepted only when the listing shows our image exactly once, mounted at our mount point, on the disk
-  our attach printed. Every detach, plain or forced, first takes a fresh read that must still tie the
-  disk to our image. The forced detach also still needs our volume mounted here. This closes the
-  reused-disk-number residual. What remains is the short gap between that read and the detach itself.
-  Teardown evidence after an attach needs both the image's disk node gone and a fresh read that lists
-  our image nowhere. A failed attach (it erred, timed out or was refused) reads the binding again: only
-  our one entry at our mount point is detached, plainly. With no entry, several, or one mounted
-  elsewhere, nothing is touched.
+  never evidence, never permission to detach. An attach is accepted only when the listing shows our
+  image exactly once, mounted at our mount point, with the disk our attach printed and the volume just
+  sampled at the mount point both on that one entry. Every plain detach first takes a fresh read that
+  must list our image exactly once with that disk. A forced detach needs a fresh read as strict as the
+  attach's, plus our volume still mounted here. This closes the reused-disk-number residual. What
+  remains is the short gap between that read and the detach itself.
+  *The teardown rule.* The image file and its folder are removed only with evidence, and evidence has
+  two forms: no attach was ever tried in this folder; or, after an attach, nothing is mounted at the
+  mount point, the image's disk node is gone, and a fresh read lists our image nowhere. A failed
+  attach (it erred, timed out or was refused) reads the binding again, and only our one entry at our
+  mount point is detached, plainly. With no entry, several, or one mounted elsewhere, nothing is
+  touched.
 - *ACL (prerequisite 3).* What mode 0000 gives: no permission bit for anyone, so without an ACL entry
   nothing can be created in the bare mount point. Its owner can still change the mode (prerequisite 1
   closes that), and an inherited ACL entry could grant writes whatever the mode. An entry is inherited
@@ -370,16 +372,20 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   result: if the root's path later names another folder, the step runs again. An entry added to the
   same root later in the run is not seen. The step goes by path, not through a descriptor, because the
   root is a private folder of the gateway's user: only a process of that same user could swap it, and
-  such a process can already change that user's ACLs.
-- *Free space.* Before the image is made, the volume must have the image plus a 2 GiB reserve free for
-  this user, or the preview is refused before `hdiutil` runs. This is best effort: nothing is reserved,
-  so several previews started at once can still fill the disk between them. Each then ends in a refusal
-  or an image that fills early, never in damage.
-- *Leftovers (known limit).* No sweep. A leftover needs the gateway to end during a preview of at most
-  30 s. At the first preview of a gateway run, each preview folder found under the root
-  (`<root>/*/*`, no link followed) is logged once at WARN, with its path, whether the listing shows
-  its image attached (yes, no or unknown), and the command that removes it. Nothing is deleted. An
-  automatic sweep may follow if leftovers are seen in practice.
+  such a process can already change that user's ACLs. The new bare mount point is listed the same way
+  before the attach, and the preview is refused if it shows an entry.
+- *Free space (an admission check only).* Before the image is made, the volume must have the image
+  plus a 2 GiB reserve free for this user, or the preview is refused before `hdiutil` runs. It is
+  checked once, at admission. Nothing is reserved and nothing watches the disk afterwards, so
+  previews started at once, or other programs, can still fill the disk; an image whose volume runs out
+  of room makes writes inside the preview fail.
+- *Leftovers (known limit).* No sweep. A preview folder is left behind in two ways: the gateway ends
+  during a preview (at most 30 s), or a teardown finds no evidence or cannot finish (a timed-out or
+  refused attach whose listing does not single out our entry, a step that fails). At the first preview
+  of a gateway run, if the root holds preview folders, one WARN says how many, that some may belong to
+  a gateway that is still running, and that they can be deleted once every gateway is stopped and the
+  Mac has restarted. It names no folder and no device, so it cannot point at another gateway's live
+  preview. Nothing is deleted. An automatic sweep may follow if leftovers are seen in practice.
 
 **Probe and refusal (SBX.5).** At gateway start the launcher creates a canary file under the gateway's data
 dir, runs the run profile against `/bin/cat <canary>` and requires `EPERM`, then runs `<interpreter> --version` under the same profile with the real preview home and requires success ("Operation not permitted"); any

@@ -207,6 +207,14 @@ fn anything_unexpected_is_unknown_never_empty() {
             "a key with no value",
             NONE_ATTACHED.replace("<array/>", "<array/><key>dangling</key>"),
         ),
+        (
+            "a key given twice",
+            NONE_ATTACHED.replace("<array/>", "<array/><key>images</key><array/>"),
+        ),
+        ("no envelope", good.replace("<plist version=\"1.0\">", "").replace("</plist>", "")),
+        ("an unclosed envelope", good.replace("</plist>", "")),
+        ("a second envelope", format!("{good}{good}")),
+        ("a value after the envelope", format!("{good}<dict/>")),
     ];
     for (what, text) in cases {
         assert_eq!(binding(text.as_bytes(), &file), Binding::Unknown, "{what}");

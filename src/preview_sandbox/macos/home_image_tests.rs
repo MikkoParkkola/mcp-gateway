@@ -35,10 +35,12 @@ fn preview_dir() -> (tempfile::TempDir, PreviewDir, PathBuf) {
 
 /// A fake tool: `/bin/sh` running `script` with the step's arguments; the
 /// root's `chmod` and `ls` steps run the same script (their first argument
-/// is `-h` and `-lde`).
+/// is `-h` and `-lde`). The mount point's `ls -lde` is answered before
+/// `script` runs: by the real `ls` on macOS, and with a clean line
+/// elsewhere (`ls` cannot show ACLs there).
 fn fake(base: &Path, script: &str) -> Hdiutil {
     let file = base.join("fake-hdiutil.sh");
-    std::fs::write(&file, script).expect("write the fake tool");
+    std::fs::write(&file, format!("{}{script}", acl_listing())).expect("write the fake tool");
     Hdiutil {
         program: PathBuf::from("/bin/sh"),
         lead: vec![file.into_os_string()],
@@ -50,6 +52,15 @@ fn fake(base: &Path, script: &str) -> Hdiutil {
         chmod: PathBuf::from("/bin/sh"),
         ls: PathBuf::from("/bin/sh"),
         reserve: 0,
+    }
+}
+
+/// The shell line a fake tool answers `ls -lde <path>` with.
+fn acl_listing() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "[ \"$1\" = -lde ] && exec /bin/ls -lde \"$2\"\n"
+    } else {
+        "[ \"$1\" = -lde ] && echo 'd---------  2 me  staff  64 x /p/home' && exit 0\n"
     }
 }
 
@@ -526,8 +537,11 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
     let (image, temp) = real_image(&tool, dir, temp);
     let home = image.home().path().to_path_buf();
     // A second image, attached without a mount, so the live listing holds
-    // another entry beside ours.
+    // another entry beside ours. Its disk is read from its own attach
+    // output, not through the listing reader, so a reader bug cannot leave
+    // it attached.
     let other = temp.path().join("other.sparseimage");
+    let printed = temp.path().join("other-attach.txt");
     let other_attached = ran(
         std::process::Command::new("/usr/bin/hdiutil")
             .args([
@@ -536,22 +550,24 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
             .arg(&other),
         Duration::from_secs(30),
     ) && ran(
-        std::process::Command::new("/usr/bin/hdiutil")
-            .args(["attach", "-quiet", "-nobrowse", "-nomount"])
-            .arg(&other),
+        std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("exec /usr/bin/hdiutil attach -nobrowse -nomount \"$1\" > \"$2\"")
+            .arg("sh")
+            .arg(&other)
+            .arg(&printed),
         Duration::from_secs(30),
     );
+    let other_disk = std::fs::read(&printed).ok().and_then(|bytes| {
+        super::super::home::ImageDisk::from_attach_output(&bytes).map(|d| d.path().to_path_buf())
+    });
     // The live listing binds our image once, at our mount point, on the disk
     // our attach printed, and the other image's disk is not ours.
     let live = super::bound(&tool, &path.join("home.sparseimage"));
-    let others = super::bound(&tool, &other);
     let bound_here = live
         .only_at(&home)
-        .is_some_and(|one| one.disks.iter().any(|d| d == image.device()));
-    let other_disk = match &others {
-        super::Binding::Entries(entries) => entries.first().map(|e| e.disk.clone()),
-        super::Binding::Unknown => None,
-    };
+        .is_some_and(|one| one.holds(image.device(), None));
+    let other_separate = other_disk.as_ref().is_some_and(|disk| !live.ties(disk));
     let other_freed = other_disk.as_ref().is_some_and(|disk| {
         ran(
             std::process::Command::new("/usr/bin/hdiutil")
@@ -560,7 +576,6 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
             Duration::from_secs(10),
         )
     });
-    let other_separate = other_disk.as_ref().is_some_and(|disk| !live.ties(disk));
     // The volume's own size, read independently of the writes.
     let capacity = rustix::fs::statvfs(&home).map(|s| s.f_blocks * s.f_frsize);
     let (written, ended) = fill(&home, Instant::now() + Duration::from_secs(180));
@@ -576,7 +591,7 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
     assert!(other_attached, "a second image is attached (control)");
     assert!(
         other_separate,
-        "the other image is its own entry: {others:?}"
+        "the other image is its own entry: {other_disk:?}"
     );
     assert!(other_freed, "the second image detaches");
     assert!(

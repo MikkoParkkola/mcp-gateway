@@ -462,7 +462,7 @@ fn volume(point: &OwnedFd) -> Option<Mount> {
     };
     let from = text(&stat.f_mntfromname)?;
     Some(Mount::Volume {
-        disk: whole_disk(&from)?,
+        disk: super::home_info::whole_disk(&from)?,
         on: PathBuf::from(text(&stat.f_mntonname)?),
         bytes: stat.f_blocks.saturating_mul(u64::from(stat.f_bsize)),
         apfs: text(&stat.f_fstypename)? == "apfs",
@@ -474,15 +474,6 @@ fn volume(point: &OwnedFd) -> Option<Mount> {
 #[cfg(not(target_os = "macos"))]
 fn volume(_point: &OwnedFd) -> Option<Mount> {
     None
-}
-
-/// The whole disk (`/dev/diskN`) of a volume mounted from `/dev/diskNsM`;
-/// None for any other source.
-fn whole_disk(from: &str) -> Option<PathBuf> {
-    let rest = from.strip_prefix("/dev/disk")?;
-    let (number, slice) = rest.split_once('s')?;
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    (digits(number) && digits(slice)).then(|| PathBuf::from(format!("/dev/disk{number}")))
 }
 
 /// Evidence that no device holds a preview's image: the only thing
@@ -540,9 +531,10 @@ impl ImageDisk {
     pub(crate) fn from_attach_output(printed: &[u8]) -> Option<Self> {
         let first = printed.split(|&b| b == b'\n').next()?;
         let entry = std::str::from_utf8(first).ok()?.split_whitespace().next()?;
-        let number = entry.strip_prefix("/dev/disk")?;
-        (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| Self(PathBuf::from(entry)))
+        // A whole disk names itself; a slice does not.
+        super::home_info::whole_disk(entry)
+            .filter(|whole| whole.as_os_str() == entry)
+            .map(Self)
     }
 
     /// The disk's device path, for the tool and for logs.

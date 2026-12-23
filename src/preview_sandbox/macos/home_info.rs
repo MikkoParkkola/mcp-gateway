@@ -44,16 +44,32 @@ impl Binding {
     }
 
     /// The one entry of our image, when the read was complete and lists
-    /// exactly one, mounted at `mount`; None for zero entries, several, or
-    /// an entry mounted elsewhere.
-    pub(crate) fn only_at(&self, mount: &Path) -> Option<&Attached> {
+    /// exactly one; None for zero entries or several.
+    pub(crate) fn sole(&self) -> Option<&Attached> {
         match self {
             Self::Entries(entries) => match entries.as_slice() {
-                [one] if one.mounts.iter().any(|m| m == mount) => Some(one),
+                [one] => Some(one),
                 _ => None,
             },
             Self::Unknown => None,
         }
+    }
+
+    /// The one entry of our image, when the read was complete and lists
+    /// exactly one, mounted at `mount`; None for zero entries, several, or
+    /// an entry mounted elsewhere.
+    pub(crate) fn only_at(&self, mount: &Path) -> Option<&Attached> {
+        self.sole()
+            .filter(|one| one.mounts.iter().any(|m| m == mount))
+    }
+}
+
+impl Attached {
+    /// `disk` and, when given, the sampled `volume` disk are both among this
+    /// entry's whole disks.
+    pub(crate) fn holds(&self, disk: &Path, volume: Option<&Path>) -> bool {
+        let has = |wanted: &Path| self.disks.iter().any(|d| d == wanted);
+        has(disk) && volume.is_none_or(has)
     }
 }
 
@@ -142,8 +158,10 @@ fn attached(entities: &[Plist]) -> Option<Attached> {
     })
 }
 
-/// `/dev/diskN` for `/dev/diskN` or `/dev/diskNsM`; None otherwise.
-fn whole_disk(dev: &str) -> Option<PathBuf> {
+/// `/dev/diskN` for `/dev/diskN` or `/dev/diskNsM`; None otherwise. The one
+/// disk-name reader: the listing's entries and a mounted volume's source
+/// both go through it.
+pub(crate) fn whole_disk(dev: &str) -> Option<PathBuf> {
     let rest = dev.strip_prefix("/dev/disk")?;
     let number = rest.split_once('s').map_or(rest, |(n, _)| n);
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
@@ -181,19 +199,29 @@ enum Leaf {
     Other,
 }
 
-/// The one top-level value of a plist document, or None for anything this
-/// reader does not expect (an entity other than the five predefined ones,
-/// a key with no value, text outside a scalar, a second top value).
+/// The one top-level value inside one complete `<plist>` envelope, or None
+/// for anything this reader does not expect (a missing, repeated or
+/// unclosed envelope, an element outside it, an entity other than the five
+/// predefined ones, a key with no value or a key given twice in one dict,
+/// text outside a scalar, a second top value).
 fn parse(printed: &[u8]) -> Option<Plist> {
     use quick_xml::events::Event;
     let text = std::str::from_utf8(printed).ok()?;
     let mut reader = quick_xml::Reader::from_str(text);
     let mut open: Vec<Open> = Vec::new();
     let mut top = None;
+    // Before the envelope, inside it, and after it closed.
+    let mut envelope = 0u8;
     loop {
         match reader.read_event().ok()? {
+            Event::Start(e) if e.name().as_ref() == "plist" => {
+                if envelope != 0 {
+                    return None;
+                }
+                envelope = 1;
+            }
+            Event::Start(_) | Event::Empty(_) if envelope != 1 => return None,
             Event::Start(e) => match e.name().as_ref() {
-                "plist" => {}
                 "dict" => open.push(Open::Dict(Vec::new(), None)),
                 "array" => open.push(Open::Array(Vec::new())),
                 "key" => open.push(Open::Leaf(Leaf::Key, String::new())),
@@ -205,7 +233,7 @@ fn parse(printed: &[u8]) -> Option<Plist> {
                     "dict" => Plist::Dict(Vec::new()),
                     "array" => Plist::Array(Vec::new()),
                     "string" => Plist::Str(String::new()),
-                    "key" => return None,
+                    "key" | "plist" => return None,
                     _ => Plist::Other,
                 };
                 place(&mut open, &mut top, value)?;
@@ -230,6 +258,11 @@ fn parse(printed: &[u8]) -> Option<Plist> {
             }
             Event::End(e) => {
                 if e.name().as_ref() == "plist" {
+                    // The envelope closes only around one finished value.
+                    if envelope != 1 || !open.is_empty() || top.is_none() {
+                        return None;
+                    }
+                    envelope = 2;
                     continue;
                 }
                 let value = match open.pop()? {
@@ -253,7 +286,7 @@ fn parse(printed: &[u8]) -> Option<Plist> {
             Event::Decl(_) | Event::DocType(_) | Event::Comment(_) | Event::PI(_) => {}
         }
     }
-    if open.is_empty() { top } else { None }
+    (envelope == 2).then_some(top).flatten()
 }
 
 /// Put a finished `value` into the innermost open container, or make it the
@@ -262,6 +295,10 @@ fn place(open: &mut [Open], top: &mut Option<Plist>, value: Plist) -> Option<()>
     match open.last_mut() {
         Some(Open::Dict(pairs, pending)) => {
             let key = pending.take()?;
+            // A key given twice would let either value win.
+            if pairs.iter().any(|(k, _)| *k == key) {
+                return None;
+            }
             pairs.push((key, value));
         }
         Some(Open::Array(items)) => items.push(value),
