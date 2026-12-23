@@ -35,6 +35,10 @@ say "pnpm's own tarball parser markers"
 grep -rlE 'parseTarball|tarball-worker|cafs' /opt/pnpm 2>/dev/null | head -20
 
 # Remove npm before running pnpm, so the dlx runs below prove pnpm needs no npm.
+say "registry latest versions and publish times (what npx would take)"
+for p in @modelcontextprotocol/server-everything cowsay better-sqlite3; do
+  v="$(npm view "$p" version)"; echo "$p latest=$v published=$(npm view "$p" "time[$v]")"
+done
 rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
        /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 ln -s "/opt/pnpm/$(node -p 'require("/opt/pnpm/package.json").bin.pnpm')" /usr/local/bin/pnpm
@@ -78,13 +82,66 @@ mcp silent --silent dlx "${srv}"
 mcp reporter-silent --reporter=silent dlx "${srv}"
 mcp latest dlx @modelcontextprotocol/server-everything
 say "failure visibility: missing package, plain and --silent"
-out="$(timeout 120 pnpm dlx no-such-pkg-zz9-probe 2>&1 </dev/null)"; echo "plain exit=$? $(printf '%s' "$out" | tail -3)"
-out="$(timeout 120 pnpm --silent dlx no-such-pkg-zz9-probe 2>&1 </dev/null)"; echo "silent exit=$? $(printf '%s' "$out" | tail -3)"
+for q in "" --silent; do
+  timeout 120 pnpm ${q} dlx no-such-pkg-zz9-probe </dev/null >/tmp/f.out 2>/tmp/f.err; rc=$?
+  echo "[${q:-plain}] exit=${rc} stdout=$(head -c 300 /tmp/f.out | tr '\n' ' ')"; echo "[${q:-plain}] stderr=$(head -c 300 /tmp/f.err | tr '\n' ' ')"
+done
 say "where dlx landed"; find /tmp/pc -maxdepth 3 | head -30; ls -la "$HOME" "$HOME/.cache" 2>&1 | head
 say "default dirs without env"; unset pnpm_config_cache_dir pnpm_config_store_dir
 try pnpm dlx cowsay@1.6.0 default; find "$HOME" -maxdepth 4 -type d | head -30
 say "pnpm config list"; pnpm config list 2>&1 | head -40
 say "build scripts policy"; pnpm config get onlyBuiltDependencies 2>&1; pnpm config get minimumReleaseAge 2>&1
+pnpm config get minimum-release-age 2>&1; pnpm config get dangerouslyAllowAllBuilds 2>&1
+
+say "===== SHIM TESTS (as user node, clean env) ====="
+install -m 0755 /npx-shim.sh /usr/local/bin/npx
+mkdir -p /po && touch /po/o /po/e && chmod 666 /po/o /po/e
+asnode() { runuser -u node -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/home/node "$@"; }
+for d in /c1 /c2 /c3 /c4; do mkdir -p "$d" && chown node:node "$d"; done
+iso() { # $1 cache dir: one MCP backend start through the shim; then what was written outside it
+  m="/po/m$1"; mkdir -p "$(dirname "$m")"; touch "$m"; sleep 1
+  ( cat /tmp/mcp-in.jsonl; sleep 30 ) | asnode npm_config_cache="$1" timeout 120 npx -y @modelcontextprotocol/server-everything >/po/o 2>/po/e
+  say "iso $1: exit=$? tools/list reply=$(grep -c '"id":2' /po/o) non-JSON stdout lines=$(grep -vc '^{' /po/o)"
+  echo "stderr tail:"; tail -5 /po/e
+  echo "installed server version: $(find "$1" -path '*server-everything/package.json' -exec node -p 'require(process.argv[1]).version' {} \; | sort -u | tr '\n' ' ')"
+  echo "top of $1:"; find "$1" -maxdepth 2 | head -20
+  echo "written outside $1 since start:"
+  find / -xdev \( -path /proc -o -path /sys -o -path /dev -o -path "$1" -o -path /po \) -prune -o -newer "$m" -print 2>/dev/null | head -40
+}
+iso /c1
+iso /c2
+say "sharing between /c1 and /c2"
+echo "symlinks leaving their own dir:"
+for d in /c1 /c2; do find "$d" -type l | while read -r l; do t="$(readlink -f "$l")"; case "$t" in "$d"/*) ;; *) echo "$l -> $t" ;; esac; done | head -10; done
+echo "inodes present in both:"
+comm -12 <(find /c1 -type f -printf '%i\n' | sort -u) <(find /c2 -type f -printf '%i\n' | sort -u) | head -5
+
+say "install scripts: better-sqlite3 (native) through the shim, default policy"
+asnode npm_config_cache=/c3 timeout 300 npx -y -p better-sqlite3 -c 'echo ran' </dev/null >/po/o 2>/po/e; echo "exit=$?"
+cat /po/o; tail -15 /po/e
+echo ".node files: $(find /c3 -name '*.node' | head -5 | tr '\n' ' ')"
+say "install scripts: --allow-build=better-sqlite3"
+asnode pnpm_config_cache_dir=/c4/pc pnpm_config_store_dir=/c4/ps timeout 300 pnpm dlx --allow-build=better-sqlite3 -p better-sqlite3 -c 'echo ran' </dev/null >/po/o 2>/po/e; echo "exit=$?"
+tail -10 /po/e; echo ".node files: $(find /c4 -name '*.node' | head -5 | tr '\n' ' ')"
+
+say "shim forms"
+shim() { say "npx $*"; out="$(asnode npm_config_cache=/c1 timeout 120 npx "$@" </dev/null 2>&1)"; rc=$?; printf '%s\n' "$out" | tail -6; echo "exit=$rc"; }
+shim cowsay@1.6.0 bare
+shim -y cowsay@1.6.0 yes
+shim --yes --quiet cowsay@1.6.0 quiet
+shim -q cowsay@1.6.0 q
+shim -p cowsay@1.6.0 cowsay p
+shim --package cowsay@1.6.0 cowsay pkg
+shim --package=cowsay@1.6.0 cowsay pkgeq
+shim -p cowsay@1.6.0 -c 'cowsay shell | head -3'
+shim -c 'cowsay nopkg'
+shim --registry=x cowsay
+shim --bogus cowsay
+shim
+shim -q no-such-pkg-zz9-probe
+say "local preference: npx would run ./node_modules/.bin/cowsay"
+mkdir -p /tmp/proj/node_modules/.bin && printf '#!/bin/sh\necho LOCAL-BIN\n' >/tmp/proj/node_modules/.bin/cowsay && chmod 755 /tmp/proj/node_modules/.bin/cowsay && chmod -R a+rX /tmp/proj
+(cd /tmp/proj && asnode npm_config_cache=/c1 timeout 120 npx cowsay hi </dev/null 2>&1 | tail -4)
 
 say "PROBE DONE: failing on purpose so the image build stops here"
 exit 1

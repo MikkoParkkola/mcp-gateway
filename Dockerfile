@@ -16,6 +16,7 @@
 FROM mirror.gcr.io/library/node:24-trixie-slim AS pnpm-probe
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates openssl
 COPY docker/pnpm-probe.sh /pnpm-probe.sh
+COPY docker/npx-shim.sh /npx-shim.sh
 RUN bash /pnpm-probe.sh && touch /probe-done
 
 # ---------------------------------------------------------------------------
