@@ -161,6 +161,7 @@ RUN echo "apt cache bust: ${APT_CACHE_BUST}" \
 # No advisory affects 0.4.46: every one in rustsec.org/packages/tar.html and
 # github.com/advisories?query=ecosystem:rust+tar covers 0.4.45 or older
 # (checked 2026-12-23). node-tar's advisories are another library's.
+# On every pnpm bump: recheck the vendored tar version and its advisories (above).
 ARG TARGETARCH
 RUN case "${TARGETARCH}" in amd64) exe=x64 ;; arm64) exe=arm64 ;; \
       *) echo "no pinned pnpm for TARGETARCH '${TARGETARCH}'" >&2; exit 1 ;; esac \

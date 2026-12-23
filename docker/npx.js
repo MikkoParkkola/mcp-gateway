@@ -21,7 +21,13 @@ function die(message) {
 const isExecutable = (file) => {
   try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; }
 };
-const replaceWith = (file, args, env) => process.execve(file, [file, ...args], env);
+// Node ignores SIGPIPE, and an ignored signal stays ignored across execve; a
+// handled one is reset to the default. A handler makes the program start with
+// SIGPIPE as it would if started directly.
+const replaceWith = (file, args, env) => {
+  process.on('SIGPIPE', () => {});
+  process.execve(file, [file, ...args], env);
+};
 
 // ---- Options -------------------------------------------------------------
 const argv = process.argv.slice(2);
@@ -89,8 +95,8 @@ for (let s = 0; s < specs.length; s++) {
 //    refused by name. Any other npm_config_* name: one warning.
 const ENV_PROVEN = new Set(['registry', 'https-proxy', 'strict-ssl', 'offline']);
 const SILENT = new Set(['cache', 'loglevel', 'ignore-scripts', 'minimum-release-age']);
-const REFUSED = new Set(['allow-git', 'proxy', 'ca', 'cert', 'key', 'certfile', 'keyfile', 'userconfig', 'globalconfig',
-  'noproxy', 'no-proxy', 'always-auth', '_auth', '_password', 'username']);
+const REFUSED = new Set(['allow-git', 'proxy', 'prefer-offline', 'ca', 'cert', 'key', 'certfile', 'keyfile', 'userconfig',
+  'globalconfig', 'noproxy', 'no-proxy', 'always-auth', '_auth', '_password', 'username']);
 // npm's own folding: lower case, and every underscore but a leading one read
 // as a dash; //host keys and @scope keys keep their underscores.
 const fold = (raw) => {
@@ -137,7 +143,8 @@ for (const [name, s] of settings) {
   if (ENV_PROVEN.has(name)) {
     env[`pnpm_config_${name.replace(/-/g, '_')}`] = winner(name);
   } else if (isScopeRegistry || name === 'cafile') {
-    rcLines.push(`${name}=${winner(name)}`);
+    // A relative cafile is the caller's, like a relative package path.
+    rcLines.push(`${name}=${name === 'cafile' ? path.resolve(winner(name)) : winner(name)}`);
   } else if (isToken(name) || SILENT.has(name)) {
     // left as it is
   } else if (s.npm.length && (REFUSED.has(name) || name.startsWith('//') || name.startsWith('@'))) {
