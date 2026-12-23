@@ -10,8 +10,10 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
-use super::{DEADLINE, GroupKill, Scanned, Table, scan};
-use crate::transport::procargs::{Mark, Seen, Signal, Signalled};
+use super::super::watchdog::Kill;
+use super::{DEADLINE, Scanned, Table, scan};
+use crate::transport::Sig;
+use crate::transport::procargs::{Mark, Seen, Signalled};
 
 const OWN: u32 = 1;
 const SINCE: u64 = 1_000;
@@ -74,13 +76,19 @@ struct Fake {
     unreadable_info: Vec<u32>,
     /// Pids the table may not read: another user's processes.
     foreign: Vec<u32>,
+    /// Pids the listing names but that are gone when read.
+    listed_gone: Vec<u32>,
     /// Every listing fails.
     listing_fails: bool,
     clock: Duration,
     /// Added to the clock by every read of a process.
     per_read: Duration,
     passes: usize,
-    sent: Vec<(u32, Signal)>,
+    sent: Vec<(u32, Sig)>,
+    /// The clock at each signal in `sent`.
+    sent_at: Vec<Duration>,
+    /// Pids the scan asked to rescue.
+    rescued: Vec<u32>,
 }
 
 impl Table for Fake {
@@ -95,6 +103,7 @@ impl Table for Fake {
                 .iter()
                 .filter(|(_, p)| p.from_pass <= pass && p.state != Life::Gone)
                 .map(|(pid, _)| *pid)
+                .chain(self.listed_gone.iter().copied())
                 .chain([OWN])
                 .collect(),
         )
@@ -107,6 +116,9 @@ impl Table for Fake {
         }
         if self.foreign.contains(&pid) {
             return Seen::Foreign;
+        }
+        if self.listed_gone.contains(&pid) {
+            return Seen::Gone;
         }
         let Some(p) = self.procs.get(&pid) else {
             return Seen::Live {
@@ -144,26 +156,30 @@ impl Table for Fake {
         }
     }
 
-    fn signal(&mut self, pid: u32, start: u64, signal: Signal) -> Signalled {
+    fn signal(&mut self, pid: u32, start: u64, sig: Sig) -> Signalled {
         let Some(p) = self.procs.get_mut(&pid) else {
-            return Signalled::Moved;
+            return Signalled::Gone;
         };
-        if p.state == Life::Gone || (p.start != start && !p.reused_after_stop) {
-            return Signalled::Moved;
+        if matches!(p.state, Life::Gone | Life::Zombie) {
+            return Signalled::Gone;
         }
-        self.sent.push((pid, signal));
-        match signal {
-            Signal::Stop => {
+        if p.start != start {
+            return Signalled::Replaced;
+        }
+        self.sent.push((pid, sig));
+        self.sent_at.push(self.clock);
+        match sig {
+            Sig::Stop => {
                 if p.stop == Signalled::Sent && p.stops {
                     p.state = Life::Stopped;
                 }
                 p.stop
             }
-            Signal::Cont => {
+            Sig::Cont => {
                 p.state = Life::Running;
                 Signalled::Sent
             }
-            Signal::Kill => {
+            Sig::Kill => {
                 if p.kill == Signalled::Sent {
                     match p.after_kill {
                         AfterKill::Gone => p.state = Life::Gone,
@@ -174,6 +190,14 @@ impl Table for Fake {
                 p.kill
             }
         }
+    }
+
+    fn rescue(&mut self, pid: u32, _start: u64) -> bool {
+        self.rescued.push(pid);
+        if let Some(p) = self.procs.get_mut(&pid) {
+            p.state = Life::Running;
+        }
+        true
     }
 
     fn now(&mut self) -> Duration {
@@ -193,15 +217,11 @@ fn fake(procs: &[(u32, Proc)]) -> Fake {
 }
 
 fn run(table: &mut Fake) -> Scanned {
-    scan(table, GroupKill::Took, SINCE, OWN)
+    scan(table, Kill::Signalled, SINCE, OWN)
 }
 
 fn kills(table: &Fake) -> usize {
-    table
-        .sent
-        .iter()
-        .filter(|(_, s)| *s == Signal::Kill)
-        .count()
+    table.sent.iter().filter(|(_, s)| *s == Sig::Kill).count()
 }
 
 #[test]
@@ -211,7 +231,7 @@ fn a_marked_escapee_is_stopped_then_killed_and_called_killed_once_seen_gone() {
     assert_eq!(found.killed, vec![11]);
     assert!(found.reported.is_empty(), "{found:?}");
     assert!(found.clean);
-    assert_eq!(table.sent, vec![(11, Signal::Stop), (11, Signal::Kill)]);
+    assert_eq!(table.sent, vec![(11, Sig::Stop), (11, Sig::Kill)]);
     assert!(table.passes >= 3, "a pass after the kill saw it gone");
 }
 
@@ -306,7 +326,7 @@ fn an_unreadable_process_that_ended_or_is_a_zombie_is_not_a_survivor() {
             ended,
             reads: 0,
         };
-        let found = scan(&mut ending, GroupKill::Took, SINCE, OWN);
+        let found = scan(&mut ending, Kill::Signalled, SINCE, OWN);
         assert!(found.clean, "{found:?}");
         assert!(found.reported.is_empty());
     }
@@ -338,8 +358,11 @@ impl Table for EndingAfterFirstRead {
     fn marked(&mut self, pid: u32) -> Mark {
         self.inner.marked(pid)
     }
-    fn signal(&mut self, pid: u32, start: u64, signal: Signal) -> Signalled {
-        self.inner.signal(pid, start, signal)
+    fn signal(&mut self, pid: u32, start: u64, sig: Sig) -> Signalled {
+        self.inner.signal(pid, start, sig)
+    }
+    fn rescue(&mut self, pid: u32, start: u64) -> bool {
+        self.inner.rescue(pid, start)
     }
     fn now(&mut self) -> Duration {
         self.inner.now()
@@ -371,7 +394,7 @@ fn a_failed_process_read_is_unclean() {
 #[test]
 fn a_group_kill_that_did_not_take_is_unclean_though_nothing_is_found() {
     let mut table = fake(&[]);
-    let found = scan(&mut table, GroupKill::DidNotTake, SINCE, OWN);
+    let found = scan(&mut table, Kill::NotTaken, SINCE, OWN);
     assert!(found.reported.is_empty());
     assert!(!found.clean);
 }
@@ -409,7 +432,7 @@ fn a_marker_gone_at_the_second_read_sends_no_kill() {
     let mut table = fake(&[(11, p)]);
     let found = run(&mut table);
     assert_eq!(kills(&table), 0, "{:?}", table.sent);
-    assert!(table.sent.contains(&(11, Signal::Cont)), "resumed");
+    assert!(table.sent.contains(&(11, Sig::Cont)), "resumed");
     assert_eq!(found.reported, vec![11]);
     assert!(!found.clean);
 }
@@ -422,8 +445,8 @@ fn a_pid_reused_between_the_stop_and_the_kill_is_reported_never_killed() {
     let found = run(&mut table);
     assert_eq!(kills(&table), 0, "{:?}", table.sent);
     assert!(
-        table.sent.contains(&(11, Signal::Cont)),
-        "the later process resumed"
+        table.rescued.contains(&11),
+        "the later process went through the rescue"
     );
     assert!(found.reported.contains(&11));
     assert!(!found.clean);
@@ -461,12 +484,70 @@ fn the_deadline_holds_inside_a_pass_and_sends_nothing_after_it() {
     let found = run(&mut table);
     assert!(!found.clean);
     assert!(table.sent.len() < 20, "not every candidate was reached");
+    for (at, sent) in table.sent_at.iter().zip(&table.sent) {
+        assert!(*at < DEADLINE, "{sent:?} sent at {at:?}, past the deadline");
+    }
     assert!(
         // limit-under-test (injected-clock): one read past the deadline on the table's own clock
         table.now() <= DEADLINE + Duration::from_millis(300),
         "{:?}",
         table.now()
     );
+}
+
+#[test]
+fn a_kill_held_past_the_deadline_is_never_sent() {
+    // Reads take long enough that the deadline falls between the second
+    // read of a stopped process and its kill: no kill goes out after it.
+    let mut table = fake(&[(11, marked(SINCE + 5))]);
+    // Each read moves the table's clock a second, so the deadline falls
+    // after the second read of the stopped process.
+    table.per_read = Duration::from_secs(1);
+    let found = run(&mut table);
+    for (at, sent) in table.sent_at.iter().zip(&table.sent) {
+        assert!(*at < DEADLINE, "{sent:?} sent at {at:?}, past the deadline");
+    }
+    assert!(!found.clean);
+    assert_eq!(found.reported, vec![11]);
+}
+
+#[test]
+fn past_the_deadline_a_stranger_is_resumed_and_our_process_left_stopped() {
+    // The first read takes 1.99 s: the stop goes out just in time, and the
+    // deadline passes before the stopped pid is read again.
+    for stranger in [true, false] {
+        let mut p = marked(SINCE + 5);
+        p.reused_after_stop = stranger;
+        let mut table = fake(&[(11, p)]);
+        table.per_read = Duration::from_millis(1990);
+        let found = run(&mut table);
+        assert_eq!(kills(&table), 0, "stranger {stranger}: no late kill");
+        assert_eq!(found.reported, vec![11], "stranger {stranger}");
+        assert!(!found.clean);
+        if stranger {
+            assert_eq!(table.rescued, vec![11], "a stranger is never left frozen");
+        } else {
+            assert!(table.rescued.is_empty());
+            assert!(
+                !table.sent.contains(&(11, Sig::Cont)),
+                "our own escapee is not resumed"
+            );
+            assert!(table.procs[&11].state == Life::Stopped, "left stopped");
+        }
+    }
+}
+
+#[test]
+fn a_process_gone_at_its_first_read_needs_one_more_listing() {
+    // 20 is listed but gone when read; its child 21 shows only in the next
+    // listing. The scan does not settle on the pass that saw 20 vanish.
+    let mut child = marked(SINCE + 7);
+    child.from_pass = 1;
+    let mut table = fake(&[(21, child)]);
+    table.listed_gone = vec![20];
+    let found = run(&mut table);
+    assert_eq!(found.killed, vec![21]);
+    assert!(found.clean, "{found:?}");
 }
 
 #[test]

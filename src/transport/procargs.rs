@@ -49,20 +49,16 @@ pub(crate) enum Seen {
     Failed,
 }
 
-/// A signal the scan sends, only to the process it read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Signal {
-    Stop,
-    Cont,
-    Kill,
-}
-
-/// What sending it did.
+/// What sending a signal to one read process did. The four are kept apart
+/// so the scan's report never claims a kill it did not send.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Signalled {
     Sent,
-    /// The pid no longer names that process: nothing was sent.
-    Moved,
+    /// The process had already ended (no such pid, or our own zombie):
+    /// nothing was sent.
+    Gone,
+    /// Another process holds the pid now: nothing was sent.
+    Replaced,
     /// Refused or failed: the process may still run.
     Failed,
 }
@@ -123,7 +119,14 @@ fn read_split(strings: &[u8], argc: usize, marker: &[u8]) -> Mark {
         };
         let entry = &at[..end];
         if entry.is_empty() {
-            return Mark::Absent;
+            // The environment ends here, but more data follows: if the
+            // marker is in it, which part it belongs to is not certain.
+            let later = at[end + 1..].split(|&b| b == 0).any(|e| e == marker);
+            return if later {
+                Mark::Unreadable
+            } else {
+                Mark::Absent
+            };
         }
         if entry == marker {
             return Mark::Present;

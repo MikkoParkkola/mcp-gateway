@@ -301,13 +301,19 @@ returns `ENOTSUP`); measured here, one survives and is reparented to launchd. Ev
 entries through `KERN_PROCARGS2` (one `sysctl` call in ADR-030's macOS process-table module, by its 2026-12-23
 amendment: no dependency in the lock file wraps it safely; never by parsing `ps` text, which a process can shape), matches the
 exact entry, considers only pids that started at or after the preview's start (an equal start counts: the clock's
-resolution can put a child at the same moment, and the marker decides), never the gateway's own pid, SIGKILLs
-each match, and repeats the scan until one finds no marked pid, with a 2 s deadline. It fails closed: a
+resolution can put a child at the same moment, and the marker decides), never the gateway's own pid, and kills
+each match the way the descendant sweep does: SIGSTOP, then once it reads stopped its start time and marker are read
+again, then SIGKILL; a marker gone on that read sends no kill and the process is resumed. It repeats the scan until a
+pass finds no marked pid, with a 2 s deadline after which no stop or kill is sent. A resume is never held back by
+the deadline. At the scan's end, however late, a later process found at a pid the scan stopped is resumed (a
+stranger is never left frozen), while the preview's own marked process that was stopped but not killed in time is
+left stopped and reported: stopped, it can do nothing, and resuming an escapee the scan could not kill would only
+let it run again. It fails closed: a
 process of the gateway's user, started after the preview began, whose environment cannot be read counts as a
 survivor, never as clean; a pid left at the
-deadline is listed, and after a fetch it refuses the run phase. Immediately before each signal it re-reads that
-pid's start time and marker; if either changed (the pid was reused), it does not signal and reports the pid
-instead. macOS has no pidfd, so a race remains between that check and the signal: a reuse inside it needs the PID counter to wrap past every other process in the instant between two system calls. That residual is named here and the report says "killed or reported", never more. The scan runs after the fetch phase as well as after the run phase. The report lists by pid every
+deadline is listed, and after a fetch it refuses the run phase. Each signal goes only to the process read (its start
+time is re-read first); a pid that another process holds by then is not signalled and is reported, and a later
+process our stop may have reached is resumed by the sweep's own rescue. macOS has no pidfd, so a race remains between that check and the signal: a reuse inside it needs the PID counter to wrap past every other process in the instant between two system calls. That residual is named here and the report says "killed or reported", never more; a pid is called killed only once a later pass sees it gone. The scan runs after the fetch phase as well as after the run phase. The report lists by pid every
 match it found and whether it was killed. A process that `exec`s itself with an empty environment is not found; it is still
 sandboxed with no network. No text on macOS says the processes are "gone" or "stopped"; it reports the group
 kill and the scan.

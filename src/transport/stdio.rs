@@ -509,8 +509,12 @@ mod sweep;
 // The path to the two process-table reads the macOS preview watchdog uses.
 #[cfg(target_os = "macos")]
 pub(crate) use sweep::{
-    all_pids, footprint, group_members, leader_start, marked, seen, signal_same,
+    all_pids, footprint, group_members, leader_start, marked, rescue_stray, seen, signal_same,
 };
+// The escapee scan signals with the sweep's own signal names; its scripted
+// rows run on Linux test builds too.
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+pub(crate) use sweep::Sig;
 // The kill at the stop's return and its report: Unix only, as the group
 // signals it sends are; Windows ends a tree by its Job object.
 #[cfg(unix)]

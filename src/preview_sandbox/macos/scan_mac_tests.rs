@@ -12,7 +12,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::super::profile::{ProfileInputs, Reach, build};
-use super::{GroupKill, Host, scan};
+use super::super::watchdog::Kill;
+use super::{Host, scan};
 use crate::transport::procargs::{Mark, Seen};
 
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -52,14 +53,21 @@ fn read_pid(path: &Path) -> u32 {
     }
 }
 
-/// End `pid` if a row left it running.
-fn end(pid: u32) {
-    if let Some(pid) = i32::try_from(pid)
-        .ok()
-        .and_then(rustix::process::Pid::from_raw)
-    {
-        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
-    }
+/// Whether `pid` has left `leader`'s group and lost its parent: its parent
+/// is launchd (1) and its process group is not the leader's, as `ps` reads.
+fn detached(pid: u32, leader: u32) -> bool {
+    let Ok(out) = Command::new("/bin/ps")
+        .args(["-o", "ppid=,pgid=", "-p", &pid.to_string()])
+        .output()
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut fields = text.split_whitespace().map(str::parse::<u32>);
+    matches!(
+        (fields.next(), fields.next()),
+        (Some(Ok(1)), Some(Ok(group))) if group != leader
+    )
 }
 
 #[test]
@@ -67,11 +75,17 @@ fn the_environment_read_finds_the_exact_marker_in_a_live_child() {
     let id = preview_id("read");
     let mut child = marked_sleep(&id, &[]);
     let pid = child.id();
-    assert_eq!(crate::transport::marked(pid, &entry(&id)), Mark::Present);
-    let other = entry(&format!("{id}x"));
-    assert_eq!(crate::transport::marked(pid, &other), Mark::Absent);
     assert_eq!(
-        crate::transport::marked(std::process::id(), &entry(&id)),
+        crate::transport::marked(pid, &entry(&id), &mut Vec::new()),
+        Mark::Present
+    );
+    let other = entry(&format!("{id}x"));
+    assert_eq!(
+        crate::transport::marked(pid, &other, &mut Vec::new()),
+        Mark::Absent
+    );
+    assert_eq!(
+        crate::transport::marked(std::process::id(), &entry(&id), &mut Vec::new()),
         Mark::Absent,
         "the test process does not carry the child's marker"
     );
@@ -84,6 +98,7 @@ fn an_environment_near_the_size_limit_is_never_read_as_absent() {
     let id = preview_id("near");
     // macOS allows 1 MiB of arguments and environment together; a value just
     // under it fills the record, which then reads present or unreadable.
+    let mut read = 0;
     for size in [900 * 1024, 1000 * 1024] {
         let mut command = Command::new("/bin/sleep");
         command
@@ -95,11 +110,16 @@ fn an_environment_near_the_size_limit_is_never_read_as_absent() {
             // ran, so there is nothing to read.
             continue;
         };
-        let mark = crate::transport::marked(child.id(), &entry(&id));
+        let mut record = Vec::new();
+        let mark = crate::transport::marked(child.id(), &entry(&id), &mut record);
+        let wiped = record.iter().all(|b| *b == 0);
+        assert!(wiped, "the buffer is wiped after the read");
         assert_ne!(mark, Mark::Absent, "{size} bytes");
+        read += 1;
         let _ = child.kill();
         let _ = child.wait();
     }
+    assert!(read > 0, "no environment near the limit was ever read");
 }
 
 #[test]
@@ -108,10 +128,11 @@ fn a_live_double_forked_escapee_is_found_and_killed() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let pid_file = dir.path().join("pid");
     // Fork, leave the group with setsid, fork again, then become `sleep`:
-    // the escapee's parent is gone and it is in a session of its own.
+    // the escapee's parent is gone and it is in a session of its own. Its
+    // 15 s life ends it if the scan does not.
     let script = format!(
         "use POSIX; exit if fork; POSIX::setsid(); exit if fork; \
-         open(my $f, '>', '{}') or die; print $f $$; close $f; exec '/bin/sleep', '60';",
+         open(my $f, '>', '{}') or die; print $f $$; close $f; exec '/bin/sleep', '15';",
         pid_file.display()
     );
     let mut leader = Command::new("/usr/bin/perl")
@@ -121,21 +142,22 @@ fn a_live_double_forked_escapee_is_found_and_killed() {
         .stdin(Stdio::null())
         .spawn()
         .expect("start perl");
-    let since = crate::transport::leader_start(leader.id()).expect("the leader's start");
+    let leader_pid = leader.id();
+    let since = crate::transport::leader_start(leader_pid).expect("the leader's start");
     let _ = leader.wait();
     let escapee = read_pid(&pid_file);
     assert!(
         matches!(crate::transport::seen(escapee), Seen::Live { .. }),
         "the escapee is alive before the clean-up"
     );
+    assert!(detached(escapee, leader_pid), "the escapee left the group");
     let found = scan(
         &mut Host::new(&id),
-        GroupKill::Took,
+        Kill::Signalled,
         since,
         std::process::id(),
     );
     let after = crate::transport::seen(escapee);
-    end(escapee);
     assert!(found.killed.contains(&escapee), "{found:?}");
     assert!(
         matches!(after, Seen::Gone | Seen::Zombie { .. }),
@@ -170,7 +192,7 @@ fn probe(canary: &Path, port: u16, out: &Path) -> String {
         "if IFS= read -r _ < '{canary}'; then r=read; else r=denied; fi; \
          if (exec 3<>/dev/tcp/127.0.0.1/{port}) 2>/dev/null; then n=net; else n=denied; fi; \
          echo \"$$ $r $n\" > '{out}.tmp' && /bin/mv '{out}.tmp' '{out}'; \
-         exec /bin/sleep 60",
+         exec /bin/sleep 15",
         canary = canary.display(),
         out = out.display(),
     )
@@ -234,16 +256,23 @@ fn an_escapee_that_drops_its_environment_is_not_found_but_stays_confined() {
         .env(super::super::MARK, &id)
         .spawn()
         .expect("start perl");
-    let since = crate::transport::leader_start(leader.id()).expect("the leader's start");
+    let leader_pid = leader.id();
+    let since = crate::transport::leader_start(leader_pid).expect("the leader's start");
     let _ = leader.wait();
     let (escapee, read, net) = answers(&out);
+    // Alive and detached before the clean-up, so "not found" says something;
+    // the probe's 15 s life ends it afterwards.
+    assert!(
+        matches!(crate::transport::seen(escapee), Seen::Live { .. }),
+        "the escapee is alive before the clean-up"
+    );
+    assert!(detached(escapee, leader_pid), "the escapee left the group");
     let found = scan(
         &mut Host::new(&id),
-        GroupKill::Took,
+        Kill::Signalled,
         since,
         std::process::id(),
     );
-    end(escapee);
     assert!(!found.killed.contains(&escapee), "no marker, not found");
     assert_eq!(read, "denied", "the protected canary stays unreadable");
     assert_eq!(net, "denied", "no network under the run profile");
@@ -261,7 +290,10 @@ fn effective_uid(pid: u32) -> Option<u32> {
 /// How a program started under the run profile ended up.
 #[derive(Debug, PartialEq, Eq)]
 enum Started {
+    /// The exec was refused: `sandbox-exec` said "Operation not permitted".
     Refused,
+    /// It ended before it ran for any other reason, with this output.
+    Exited(String),
     RanAs(u32),
 }
 
@@ -289,7 +321,7 @@ fn start(program: &Path, profile: Option<&str>) -> Started {
     };
     let mut child = command
         .arg("30")
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .expect("start");
     let name = program
@@ -298,7 +330,15 @@ fn start(program: &Path, profile: Option<&str>) -> Started {
     let started = Instant::now();
     loop {
         if let Ok(Some(_)) = child.try_wait() {
-            return Started::Refused;
+            let mut said = String::new();
+            if let Some(mut err) = child.stderr.take() {
+                let _ = std::io::Read::read_to_string(&mut err, &mut said);
+            }
+            return if said.contains("Operation not permitted") {
+                Started::Refused
+            } else {
+                Started::Exited(said)
+            };
         }
         let running = command_name(child.id())
             .zip(name.as_deref())
@@ -346,6 +386,7 @@ fn a_set_uid_program_under_the_run_profile_is_refused_or_not_elevated() {
     }
     let profile = run_profile(&home, &[]);
     let ours = rustix::process::getuid().as_raw();
+    assert_ne!(ours, 0, "as root, elevated and not elevated look alike");
     // Controls: outside the profile the fixture runs as root, and under the
     // profile a plain copy from the same home runs as us.
     assert_eq!(start(&fixture, None), Started::RanAs(0), "the control");
@@ -356,6 +397,8 @@ fn a_set_uid_program_under_the_run_profile_is_refused_or_not_elevated() {
         // The scan's skip of other users' processes would then miss an
         // escapee: the run profile needs a deny first.
         Started::RanAs(uid) => panic!("a set-uid program ran elevated (uid {uid})"),
+        // Neither refused nor run: the row learned nothing.
+        Started::Exited(said) => panic!("the set-uid program ended unexplained: {said}"),
     }
     let _ = sudo(&["/bin/rm", "-f", &fixture_text]);
 }

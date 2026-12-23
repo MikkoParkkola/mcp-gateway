@@ -30,9 +30,9 @@ pub(super) enum ProcState {
     Unknown,
 }
 
-/// The signals the sweep sends.
+/// The signals the sweep sends (and the macOS preview's escapee scan).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Sig {
+pub(crate) enum Sig {
     Stop,
     Cont,
     Kill,
@@ -700,7 +700,7 @@ pub(super) use macos::MacTable;
 // The macOS preview's memory watchdog reads these two, and nothing else here.
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{
-    all_pids, footprint, group_members, leader_start, marked, seen, signal_same,
+    all_pids, footprint, group_members, leader_start, marked, rescue_stray, seen, signal_same,
 };
 
 /// The table of the host the gateway runs on.

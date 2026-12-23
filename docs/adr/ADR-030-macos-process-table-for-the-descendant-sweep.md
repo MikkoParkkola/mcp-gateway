@@ -48,8 +48,10 @@ under contracts 1 and 9 below and is the only call added. Its one reader, `marke
 takes a pid and the marker entry and answers present, absent or unreadable. The scan
 also reads, with the calls already allowed, every pid (`all_pids`) and one process's
 start time, real user and state (`seen`). It signals through the table's own by-pid
-signal (`signal_same`): stop, read again, then kill only a stopped process. These four
-are re-exported crate-wide, beside the watchdog's three reads.
+signal (`signal_same`): stop, read again, then kill only a stopped process; its own zombie
+is sent nothing. A later process its stop may have reached is resumed by the sweep's own
+rescue (`rescue_stray`). These five, and the sweep's signal names (`Sig`), are re-exported
+crate-wide, beside the watchdog's three reads.
 
 ## Safety contract
 
@@ -79,13 +81,15 @@ Every `unsafe` block carries a `// SAFETY:` comment naming which of these it rel
    to it. The record is read only after a return of exactly 0; any other return means
    the footprint is unknown, and nothing in the record is read.
 9. **The argument record (amendment).** `sysctl(KERN_PROCARGS2)` writes into a
-   Rust-owned, zero-initialised `Vec<u8>` of 1 MiB (macOS `ARG_MAX`). The length passed
+   Rust-owned `Vec<u8>` the caller keeps for one scan, which `marked` sets to 1 MiB of
+   zeros (macOS `ARG_MAX`) before each call. The length passed
    in is that buffer's length, so the kernel writes at most that many bytes. Only the
    first `returned` bytes of a call that returned 0 are read. A failed call, an empty
    return, or a return as long as the buffer (the record may be cut off) is unreadable.
    The bytes are lent to the safe decoder `transport::procargs::decode`, which returns
    only present, absent or unreadable. Nothing of the record is kept, logged or
-   returned, and the buffer is overwritten before it is dropped. This narrows contract 5
+   returned, and the buffer is wiped with `zeroize` before `marked` returns, after every
+   read. This narrows contract 5
    for this one call: the record holds a command line and an environment, and neither
    leaves `marked`.
 

@@ -456,30 +456,73 @@ pub(crate) fn seen(pid: u32) -> crate::transport::procargs::Seen {
         reason = "the macOS preview's escapee scan signals through it once the preview is wired"
     )
 )]
-pub(crate) fn signal_same(
-    pid: u32,
-    start: u64,
-    signal: crate::transport::procargs::Signal,
-) -> crate::transport::procargs::Signalled {
-    use crate::transport::procargs::{Signal, Signalled};
-    let sig = match signal {
-        Signal::Stop => Sig::Stop,
-        Signal::Cont => Sig::Cont,
-        Signal::Kill => Sig::Kill,
-    };
+pub(crate) fn signal_same(pid: u32, start: u64, sig: Sig) -> crate::transport::procargs::Signalled {
+    use crate::transport::procargs::Signalled;
+    let before = Libproc.info(pid);
+    if let Some(known) = before_signal(&before, start) {
+        return known;
+    }
     match MacTable::new().signal(Identity { pid, start }, sig, false) {
         Ok(_) => Signalled::Sent,
-        Err(SignalError::Mismatch) => Signalled::Moved,
+        // The identity changed between the two reads: say which way.
+        Err(SignalError::Mismatch) => {
+            before_signal(&Libproc.info(pid), start).unwrap_or(Signalled::Replaced)
+        }
         Err(SignalError::Denied | SignalError::Failed | SignalError::NotStopped) => {
             Signalled::Failed
         }
     }
 }
 
+/// What a read just before a scan signal already answers. Our own zombie is
+/// sent nothing, stop and resume included. This lives here, not in the
+/// shared `by_pid_gate`, whose "a resume is never gated" keeps the sweep's
+/// rescue of a stray stop working; a pid now held by another process is not
+/// our zombie, so its rescue goes through `rescue_stray` untouched.
+#[cfg_attr(
+    all(target_os = "macos", not(test)),
+    expect(
+        dead_code,
+        reason = "the macOS preview's escapee scan signals through it once the preview is wired"
+    )
+)]
+fn before_signal(lookup: &Lookup, start: u64) -> Option<crate::transport::procargs::Signalled> {
+    use crate::transport::procargs::Signalled;
+    match lookup {
+        Lookup::Missing(Miss::Gone) => Some(Signalled::Gone),
+        Lookup::Found(info) if info.start != start => Some(Signalled::Replaced),
+        Lookup::Found(info) if matches!(info.state, ProcState::Zombie | ProcState::Gone) => {
+            Some(Signalled::Gone)
+        }
+        Lookup::Found(_) | Lookup::Missing(Miss::Foreign | Miss::Failed) => None,
+    }
+}
+
+/// Resume a later process at `pid` that the scan's stop of the process that
+/// started at `start` may have reached (stopped, or still running with the
+/// stop pending): the sweep's own rescue. Whether one was resumed or none
+/// needed it; `false` when it could not be resumed or read.
+#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the macOS preview's escapee scan rescues through it once the preview is wired"
+    )
+)]
+pub(crate) fn rescue_stray(pid: u32, start: u64) -> bool {
+    !matches!(
+        MacTable::new().rescue(Identity { pid, start }),
+        Rescue::Failed
+    )
+}
+
 /// Whether `pid`'s start-time environment holds `marker` as a whole entry.
 /// ADR-030's amendment for the preview's escapee scan: the one `sysctl`
 /// call added. The record holds the process's command line and
-/// environment; neither leaves this function (contract 9).
+/// environment; neither leaves this function (contract 9). `record` is the
+/// one buffer the caller keeps for a whole scan: it is sized here and wiped
+/// again before this returns, so no read's bytes outlive it.
 #[cfg(target_os = "macos")]
 #[cfg_attr(
     not(test),
@@ -488,13 +531,18 @@ pub(crate) fn signal_same(
         reason = "the macOS preview's escapee scan reads it once the preview is wired"
     )
 )]
-pub(crate) fn marked(pid: u32, marker: &[u8]) -> crate::transport::procargs::Mark {
+pub(crate) fn marked(
+    pid: u32,
+    marker: &[u8],
+    record: &mut Vec<u8>,
+) -> crate::transport::procargs::Mark {
     use crate::transport::procargs::{Mark, decode};
     let Ok(pid) = libc::c_int::try_from(pid) else {
         return Mark::Unreadable;
     };
     let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
-    let mut record = vec![0u8; PROCARGS_CAP];
+    record.clear();
+    record.resize(PROCARGS_CAP, 0);
     let mut len: libc::size_t = record.len();
     // SAFETY: contract 1 and 9: `name` is a live array of the three ints
     // the call is told; `record` is a Rust-owned, initialised buffer of
@@ -516,9 +564,9 @@ pub(crate) fn marked(pid: u32, marker: &[u8]) -> crate::transport::procargs::Mar
         }
         _ => Mark::Unreadable,
     };
-    record.fill(0);
-    // Keeps the overwrite from being dropped as a store nobody reads.
-    std::hint::black_box(&record);
+    // Wiped after every read, in a way the compiler keeps; the capacity
+    // stays for the scan's next read.
+    zeroize::Zeroize::zeroize(record);
     mark
 }
 

@@ -260,3 +260,52 @@ fn libproc_lists_this_process_and_reads_its_identity() {
         "no such process"
     );
 }
+
+fn at(start: u64, state: ProcState) -> Lookup {
+    Lookup::Found(Info {
+        ppid: 1,
+        ruid: 501,
+        start,
+        state,
+    })
+}
+
+#[test]
+fn the_scan_sends_nothing_to_its_own_zombie_stop_and_resume_included() {
+    use crate::transport::procargs::Signalled;
+    // The read before a scan signal: our own process, now a zombie, is
+    // already gone, whatever the signal.
+    assert_eq!(
+        before_signal(&at(100, ProcState::Zombie), 100),
+        Some(Signalled::Gone)
+    );
+    assert_eq!(
+        before_signal(&Lookup::Missing(Miss::Gone), 100),
+        Some(Signalled::Gone)
+    );
+    // Still ours and alive: the table's own signal decides.
+    assert_eq!(before_signal(&at(100, ProcState::Stopped), 100), None);
+}
+
+#[test]
+fn a_later_process_at_the_pid_is_never_signalled_and_still_rescued() {
+    use crate::transport::procargs::Signalled;
+    // Another process holds the pid: the scan's signal goes nowhere ...
+    assert_eq!(
+        before_signal(&at(200, ProcState::Running), 100),
+        Some(Signalled::Replaced)
+    );
+    assert_eq!(
+        before_signal(&at(200, ProcState::Zombie), 100),
+        Some(Signalled::Replaced),
+        "a later process's zombie is not ours"
+    );
+    // ... while the rescue's own gate still resumes it, stopped or running
+    // with the stop pending: the zombie check never reaches that path.
+    let member = Identity { pid: 7, start: 100 };
+    let later = Identity { pid: 7, start: 200 };
+    for state in [ProcState::Stopped, ProcState::Running] {
+        let stray = super::super::is_stray_stop(member, later, state);
+        assert!(stray, "{state:?}");
+    }
+}

@@ -90,6 +90,16 @@ fn a_record_cut_short_is_unreadable() {
 }
 
 #[test]
+fn the_marker_after_an_empty_entry_is_unreadable_not_absent() {
+    // An empty entry ends the environment; a marker in the data after it
+    // may still be the process's own, so the answer is not absent.
+    let r = record(1, 2, &[b"sleep"], &[b"A=1", b"", MARK], b"\0");
+    assert_eq!(decode(&r, MARK), Mark::Unreadable);
+    let quiet = record(1, 2, &[b"sleep"], &[b"A=1", b"", b"B=2"], b"\0");
+    assert_eq!(decode(&quiet, MARK), Mark::Absent, "no marker after it");
+}
+
+#[test]
 fn a_negative_argc_is_unreadable() {
     let r = record(-1, 1, &[b"sleep"], &[MARK], b"\0");
     assert_eq!(decode(&r, MARK), Mark::Unreadable);
