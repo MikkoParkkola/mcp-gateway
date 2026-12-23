@@ -1362,6 +1362,10 @@ def schemata_driver_self_test() -> tuple[int, list[str]]:
             finally:
                 TEST_LIMIT = saved_limit
             expect("D9 a hung row is ERROR and exits 1", rc, 1)
+            report = d / "out" / "mutants-schemata.json"
+            recorded = json.loads(report.read_text())["rows"] if report.is_file() else []
+            expect("D9 the hung row is recorded as a timeout",
+                   [row["result"] for row in recorded if row["mutant"] == "A"], ["ERROR:timeout"])
             pid_file = d / "child.pid"
             expect("D9 the hung row started its child", pid_file.is_file(), True)
             alive = None
