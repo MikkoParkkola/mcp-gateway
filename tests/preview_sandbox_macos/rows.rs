@@ -104,13 +104,17 @@ fn m7_the_limits_hold_inside_hard_equal_to_soft() {
 }
 
 /// A helper run left to the row, killed and reaped on every path out,
-/// a failed assertion included; its home lives as long as it does.
-struct Spinner(Child, Rig);
+/// a failed assertion included. The child comes first, and the drop waits
+/// for it, so its folders go only after it is gone.
+struct Spinner {
+    child: Child,
+    _folders: Rig,
+}
 
 impl Drop for Spinner {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -118,11 +122,17 @@ fn spinner(cpu: u64) -> Spinner {
     let rig = rig();
     let target = ["/usr/bin/perl", "-e", "1 while 1"];
     let plan = plan(&rig, &target, &[], cpu).to_string();
-    let home = tempfile::tempdir().unwrap();
-    let mut command = gateway_bin::command(home.path(), gateway_bin::Inherit::Nothing);
+    // The gateway's own isolated home: beside the preview home, in the
+    // folder the spinner owns.
+    let gateway_home = rig.home.parent().unwrap().join("gateway");
+    let inherit = gateway_bin::Inherit::Nothing;
+    let mut command = gateway_bin::command(&gateway_home, inherit);
     command.arg("__preview-sandbox").arg(plan);
     let child = command.spawn().unwrap(); // spawn-check: waits for exit: Spinner kills and reaps it
-    Spinner(child, rig)
+    Spinner {
+        child,
+        _folders: rig,
+    }
 }
 
 /// M7b: a spinner past its CPU seconds is ended by SIGXCPU; the control,
@@ -133,7 +143,7 @@ fn m7b_the_cpu_limit_ends_a_spinner() {
     let mut control = spinner(60);
     let give_up = Instant::now() + Duration::from_secs(30);
     let status = loop {
-        if let Some(status) = ended.0.try_wait().unwrap() {
+        if let Some(status) = ended.child.try_wait().unwrap() {
             break status;
         }
         let late = Instant::now() >= give_up;
@@ -141,5 +151,6 @@ fn m7b_the_cpu_limit_ends_a_spinner() {
         std::thread::sleep(Duration::from_millis(100));
     };
     assert_eq!(status.signal(), Some(24), "{status:?}: not SIGXCPU");
-    assert!(control.0.try_wait().unwrap().is_none(), "the control ended");
+    let running = control.child.try_wait().unwrap().is_none();
+    assert!(running, "the control ended");
 }
