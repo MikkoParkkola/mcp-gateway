@@ -10,8 +10,9 @@
 
 pub(super) mod profile;
 
+pub(super) mod home;
+pub(super) mod home_image;
 pub(super) mod scan;
-
 pub(super) mod watchdog;
 
 /// The environment variable every preview process inherits (ADR-027

@@ -106,6 +106,8 @@ MCP Registry name: `mcp-name: io.github.MikkoParkkola/mcp-gateway`
 
 `--locked` builds with the exact dependency versions this release was tested with. Without it Cargo picks the newest compatible versions on the day you install, which can differ from the ones the release was tested with. The release binaries and the container images are already built from the release's own lock file.
 
+**Slow `cargo install` from mainland China?** A crates.io mirror you trust may help; [Cargo's guide](https://doc.rust-lang.org/cargo/reference/source-replacement.html) shows how to set one. We run no mirror and have not tried this from mainland China.
+
 Release images are signed with keyless cosign. To check one, use cosign 2.6.5 or later on the 2.x
 line, or 3.1.3 or later on 3.x; earlier versions accept signatures they should refuse (GHSA-fx35-mq7g-6g98, GHSA-whqx-f9j3-ch6m).
 The command is in [RELEASING.md](RELEASING.md).
