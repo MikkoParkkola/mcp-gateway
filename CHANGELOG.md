@@ -309,6 +309,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   credentials without a limit see no change. From the release line (#5852),
   not yet in a 3.5 release.
 
+- **The `-full` image no longer carries the vulnerable `http-cache-semantics`
+  inside npm (CVE-2026-93750).** npm's copy is replaced with 4.3.0, checked
+  against a pinned hash. Replace a `-full` image with one built from this
+  release; the default image is not affected.
+
 - **The key server no longer recommends ES256 (P-256) for OIDC tokens.** The
   module guidance now points operators who run their own identity provider at
   ES384, or RS256 with a key of 3072 bits or more, and drops the claim that
