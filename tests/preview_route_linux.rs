@@ -202,8 +202,15 @@ impl Gateway {
     /// covers every probe request as well as the waits between them. A
     /// gateway that exits first ends the wait at once, naming its status.
     async fn start(home: &Path, config: &Path) -> Self {
+        Self::start_on(home, config, None).await
+    }
+
+    /// [`Self::start`] with the gateway's `PATH` set to `path`, which is
+    /// where the sandbox looks a bare program name up.
+    async fn start_on(home: &Path, config: &Path, path: Option<&std::ffi::OsStr>) -> Self {
         let log = home.join("gateway.log");
-        let mut process = gateway_bin::spawn_logged(home, &home.join("state"), config, home, &log);
+        let mut process =
+            gateway_bin::spawn_logged_on(home, &home.join("state"), config, home, &log, path);
         let probe = reqwest::Client::builder()
             .no_proxy()
             .build()
@@ -245,6 +252,13 @@ impl Gateway {
 
     /// One admin request to the preview route: its status and JSON body.
     async fn preview(&self, body: &Value) -> (u16, Value) {
+        let (status, text) = self.preview_text(body).await;
+        let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        (status, value)
+    }
+
+    /// [`Self::preview`] with the body exactly as the route sent it.
+    async fn preview_text(&self, body: &Value) -> (u16, String) {
         let response = reqwest::Client::builder()
             .timeout(REQUEST_BOUND)
             .no_proxy()
@@ -257,21 +271,55 @@ impl Gateway {
             .await
             .unwrap_or_else(|e| panic!("POST {PREVIEW} failed: {e}\n{}", self.logs()));
         let status = response.status().as_u16();
-        let text = response.text().await.expect("the route's body");
-        let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
-        (status, value)
+        (status, response.text().await.expect("the route's body"))
     }
 
     /// Describe, then confirm with the token it returned. Called only after
     /// the sandbox probe passed, so describe must answer 202: a 422 here is
     /// the route's own refusal, never a host to skip.
     async fn confirmed(&self, body: &Value) -> (u16, Value) {
+        let (status, text) = self.confirmed_text(body).await;
+        let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        (status, value)
+    }
+
+    /// [`Self::confirmed`] with the run's body exactly as the route sent it.
+    async fn confirmed_text(&self, body: &Value) -> (u16, String) {
         let (status, described) = self.preview(body).await;
         assert_eq!(status, 202, "describe step: {described}\n{}", self.logs());
         let mut confirm = body.clone();
         confirm["confirm"] = described["confirm"].clone();
-        self.preview(&confirm).await
+        self.preview_text(&confirm).await
     }
+}
+
+/// The sudo-made bind, with the config in a folder of its own (the route
+/// hides the loaded config's folder from the preview, so what a row puts in
+/// the bind around it stays readable), and a gateway on that config. `path`
+/// is given the bind and answers the gateway's `PATH`, `None` to inherit it.
+struct Rig {
+    bind: SudoDir,
+    gateway: Gateway,
+    _state: tempfile::TempDir,
+}
+
+async fn rig(name: &str, path: impl FnOnce(&Path) -> Option<std::ffi::OsString>) -> Option<Rig> {
+    if !sandbox_runs(Path::new(gateway_bin::path())).await {
+        return None;
+    }
+    let bind = sudo_dir()?;
+    let hidden = bind.path().join("hidden");
+    std::fs::create_dir(&hidden).expect("a folder for the config");
+    let yaml = hidden.join(format!("{name}.yaml"));
+    write_config(&yaml);
+    let path = path(bind.path());
+    let state = tempfile::tempdir().expect("a home for the gateway");
+    let gateway = Gateway::start_on(state.path(), &yaml, path.as_deref()).await;
+    Some(Rig {
+        bind,
+        gateway,
+        _state: state,
+    })
 }
 
 /// A stdio MCP server whose two tools report, in their descriptions, what it
@@ -599,6 +647,15 @@ async fn readiness_stops_when_the_gateway_has_exited() {
 
 #[path = "../src/preview_sandbox/linux/test_marker_scan.rs"]
 mod marker_scan;
-// R29's rows: their own file, the harness above shared through `super`.
+// R29's and R31's rows: their own files, the harness above shared through
+// `super`, with the shared lock texts and fake npm beside them.
+#[path = "../src/preview_sandbox/test_lock_canaries.rs"]
+mod lock_canaries;
+#[path = "../src/preview_sandbox/linux/test_npm_shim.rs"]
+mod npm_shim;
 #[path = "preview_route_linux/r29.rs"]
 mod r29;
+#[path = "preview_route_linux/r31.rs"]
+mod r31;
+#[path = "../src/test_stub.rs"]
+mod test_stub;

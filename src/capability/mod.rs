@@ -105,6 +105,9 @@ mod read_only_call;
 mod reader;
 #[cfg(tp1)]
 #[cfg(test)]
+mod reload_retry_tests;
+#[cfg(tp1)]
+#[cfg(test)]
 mod schema_shape_load_tests;
 mod schema_validator;
 #[cfg(feature = "webui")]
