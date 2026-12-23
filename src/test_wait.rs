@@ -473,7 +473,7 @@ mod tests {
         let _ = super::nested_crates_dir(checkout.path());
     }
 
-    /// N4: a child folder with no Cargo.toml is not a crate; a folder of only such children fails.
+    /// N4: a child folder with no `Cargo.toml` is not a crate; a folder of only such children fails.
     #[test]
     #[should_panic(expected = "holds no crate")]
     fn n4_a_child_without_a_manifest_is_no_crate() {
