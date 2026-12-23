@@ -2865,7 +2865,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   starts, and the session then drains and ends its backends as a later stop does. A backend's
   process group is also signalled as soon as its transport is dropped, so a gateway that exits
   right after has already sent it.
-- **The classic web UI's Remove button and capability buttons work again.** They were built as inline `onclick` handlers holding the name as JSON, whose opening quote ended the HTML attribute, so a click had nothing to run; the capability page's Save and Revert were also replaced at load by an unused editor's functions. Names now travel in `data-` attributes read by one click listener, `esc()` escapes both quote characters, and the unused editor is removed.
+- **GHSA-r9hh-fq2m-fwh9: the classic web UI's Remove button and capability buttons work again.** They were built as inline `onclick` handlers holding the name as JSON, whose opening quote ended the HTML attribute, so a click had nothing to run; the capability page's Save and Revert were also replaced at load by an unused editor's functions. Names now travel in `data-` attributes read by one click listener, `esc()` escapes both quote characters, and the unused editor is removed.
 - **Replaying a dead letter whose subscriber's identity changed is refused with its reason.** The
   replay re-checked the subscription and access, then queued the record again with the identity
   it was observed under. If the subscriber's row had since been re-granted, its lease rotated or
