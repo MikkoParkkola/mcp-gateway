@@ -9,6 +9,8 @@
 set -euo pipefail
 IMAGE="${1:?usage: smoke-full-npx.sh <image-ref>}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# The image's size, for comparing a build with the one before it.
+echo "image size: $(docker image inspect -f '{{.Size}}' "${IMAGE}") bytes"
 FX="$(mktemp -d "${RUNNER_TEMP:-/tmp}/smoke-full-npx.XXXXXX")"
 trap 'rm -rf "${FX}"' EXIT
 
