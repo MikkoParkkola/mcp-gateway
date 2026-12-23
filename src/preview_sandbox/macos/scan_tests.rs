@@ -433,11 +433,13 @@ fn the_deadline_holds_inside_a_pass_and_sends_nothing_after_it() {
     // candidates, and the pass it cuts short is unclean.
     let procs: Vec<(u32, Proc)> = (10..30).map(|pid| (pid, marked(SINCE + 5))).collect();
     let mut table = fake(&procs);
+    // limit-under-test (injected-clock): the table's own clock, advanced by each read; no wall clock is read
     table.per_read = Duration::from_millis(300);
     let found = run(&mut table);
     assert!(!found.clean);
     assert!(table.sent.len() < 20, "not every candidate was reached");
     assert!(
+        // limit-under-test (injected-clock): one read past the deadline on the table's own clock
         table.now() <= DEADLINE + Duration::from_millis(300),
         "{:?}",
         table.now()

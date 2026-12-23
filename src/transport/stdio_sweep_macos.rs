@@ -435,6 +435,9 @@ pub(crate) fn seen(pid: u32) -> crate::transport::procargs::Seen {
                 ours: info.ruid == rustix::process::getuid().as_raw(),
                 stopped: matches!(info.state, ProcState::Stopped),
             },
+            ProcState::Gone => Seen::Gone,
+            // An error, not an exit: never taken for gone.
+            ProcState::Unknown => Seen::Failed,
         },
         Lookup::Missing(Miss::Gone) => Seen::Gone,
         Lookup::Missing(Miss::Foreign) => Seen::Foreign,
