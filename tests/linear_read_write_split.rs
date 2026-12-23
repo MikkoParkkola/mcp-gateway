@@ -32,10 +32,18 @@ fn operation(source: &str) -> Result<&'static str, String> {
                 }
             }
             b'"' if source[i..].starts_with("\"\"\"") => {
-                let end = source[i + 3..]
-                    .find("\"\"\"")
-                    .ok_or("an unterminated block string")?;
-                i += 3 + end + 3;
+                // A block string ends at the first `"""` not escaped as `\"""`.
+                i += 3;
+                loop {
+                    let end = source[i..]
+                        .find("\"\"\"")
+                        .ok_or("an unterminated block string")?;
+                    let escaped = source[..i + end].ends_with('\\');
+                    i += end + 3;
+                    if !escaped {
+                        break;
+                    }
+                }
                 continue;
             }
             b'"' => {
@@ -114,6 +122,10 @@ fn the_operation_classifier_reads_structure_not_prefixes() {
         (
             "query Q($f: Filter = {a: 1}) { issues(filter: $f) { id } }",
             "query",
+        ),
+        (
+            "mutation { c(body: \"\"\"a \\\"\"\" query { b\"\"\") { id } }",
+            "mutation",
         ),
     ];
     for (source, want) in cases {

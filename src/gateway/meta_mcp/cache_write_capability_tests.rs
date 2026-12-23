@@ -99,7 +99,15 @@ async fn read_write_read(meta: &MetaMcp) -> usize {
     );
     assert_eq!(marks.load(Ordering::SeqCst), 1, "premise: the write ran");
     invoke(meta, "capabilities", "lookup").await;
-    hits.load(Ordering::SeqCst)
+    let after = hits.load(Ordering::SeqCst);
+    // The read after that one is a hit again: the cache still caches.
+    invoke(meta, "capabilities", "lookup").await;
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        after,
+        "the next read was not a hit"
+    );
+    after
 }
 
 /// w2a: the response cache. Mutant: the guard removed from the meta send.

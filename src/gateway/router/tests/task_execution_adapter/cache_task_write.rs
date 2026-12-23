@@ -138,4 +138,6 @@ async fn t1_a_write_run_as_a_task_strands_the_read_when_it_settles() {
         2,
         "the read after the task's write settled was served from cache"
     );
+    post(&state, "key-a", invoke_of(6, "read", false)).await;
+    std::assert_eq!(reads(), 2, "the read after that one was not a hit");
 }
