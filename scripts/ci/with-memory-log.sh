@@ -12,8 +12,11 @@
 #
 # CMD runs in the background and this shell samples between waits, so no sampler process outlives CMD and
 # nothing holds the step's output pipe after it ends. TERM, INT and HUP are passed on to CMD.
-# Until CMD ends, every sample runs in a background child and this shell only waits: a trapped signal that arrived
-# while the shell sat in a command substitution was lost (all three on bash 5.2.37, INT now and then on 5.3.9).
+# Until CMD ends, every sample runs in a background child and this shell only waits. bash parses a trap's action
+# when the signal is handled; on bash 5.2.37, handled while this shell read a command substitution, that parse failed
+# ("unexpected EOF while looking for matching `)'") and bash then aborted ("bad jump", exit 134) or the signal was
+# lost and CMD ran on. bash 5.3.9 lost INT there now and then under load. So no `$(...)` may run in this shell
+# between the trap line and CMD's end; after it, the trap is set to ignore.
 # Rows: scripts/ci/test_with_memory_log.py.
 set -u
 every=${MEM_LOG_EVERY:-30}

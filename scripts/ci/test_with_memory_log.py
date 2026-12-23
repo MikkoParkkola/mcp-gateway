@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import select
 import signal
 import subprocess
@@ -503,7 +504,8 @@ def rows() -> list[tuple[str, bool, str]]:
     # last, and no process of the run outlives the wrapper. The date stub holds only its first caller, the start
     # sample, until released; a later call (the end sample's) passes at once, so an end line written too early lands
     # above the start line. The command writes its pid and exits 3 as soon as the stub is entered; the signal is sent
-    # every 0.1 s for 1.5 s once that pid is gone, so one lands in the wrapper's last wait.
+    # every 0.1 s for 1.5 s once that pid is gone, so one lands in the wrapper's last wait. (A wrapper that samples in
+    # its own shell aborts here on bash 5.2: the trap's action fails to parse inside the held `$(date)`.)
     for sig in ("TERM", "INT", "HUP"):
         with tempfile.TemporaryDirectory() as d:
             tmp = Path(d)
@@ -550,6 +552,7 @@ def rows() -> list[tuple[str, bool, str]]:
             out.append((f"W19 {sig} while the last sample drains: the wrapper waits, start then end line, none left",
                         rc == 3 and sent >= 1 and up and ordered and left is False,
                         f"rc {rc}, sent {sent}, up {up}, left {left}, {se[-300:]}"))
+    out.extend(text_rule_rows())
     out.extend(gap_rows())
     out.extend(classifier_rows())
     out.extend(adopter_rows())
@@ -575,6 +578,65 @@ def adopter_rows() -> list[tuple[str, bool, str]]:
                          capture_output=True, text=True, timeout=30)
     out.append(("W17 this Python, made the adopter of its own orphans, is refused too", own.stdout.split() == ["0", "None"],
                 f"rc {own.returncode}, {own.stdout.strip()!r}, {own.stderr[-200:]}"))
+    return out
+
+
+# Shell forms that make bash read a nested command, and so must not run in the wrapper's own shell while its trap can
+# fire. "$((" is covered by "$("; the two "${" forms exist from bash 5.3 on.
+SUBSHELL_FORMS = ("$(", "`", "<(", ">(", "$[", "${ ", "${|")
+SUBSHELL_WORDS = re.compile(r"\b(eval|coproc)\b")
+
+
+def trap_window_hits(text: str) -> list[str]:
+    """Lines of the wrapper, from its forwarding trap line to the line that sets the trap to ignore, that hold one
+    of the forms above, or that call in the foreground (no trailing `&`) a function of the script whose body holds
+    one: the original wrapper's `sample start` was such a call. Comment lines are skipped: they run nothing. A text
+    check of this one script, not a parser."""
+    lines = text.splitlines()
+
+    def nested(line: str) -> bool:
+        return any(form in line for form in SUBSHELL_FORMS) or bool(SUBSHELL_WORDS.search(line))
+
+    risky, name = set(), None
+    for line in lines:
+        start = re.match(r"^(\w+)\(\) \{", line)
+        if start:
+            name = start.group(1)
+        if name and not line.lstrip().startswith("#") and nested(line):
+            risky.add(name)
+        if line == "}":
+            name = None
+    first = next((i for i, l in enumerate(lines) if l.startswith("trap '") and "TERM INT HUP" in l), None)
+    last = next((i for i, l in enumerate(lines) if l.strip() == "trap '' TERM INT HUP"), None)
+    if first is None or last is None or last < first:
+        return ["the forwarding trap line or the ignore line is missing"]
+    hits = []
+    for i in range(first, last):
+        code = lines[i].strip()
+        if code.startswith("#"):
+            continue
+        calls = code.split()[0] in risky if code else False
+        if nested(code) or (calls and not code.endswith("&")):
+            hits.append(f":{i + 1} {code}")
+    return hits
+
+
+def text_rule_rows() -> list[tuple[str, bool, str]]:
+    """W20: while the trap can fire, the wrapper's own shell runs no command substitution or other nested command
+    (on bash 5.2 a signal handled inside one broke the trap's parse; W18 holds only the samples' `date`, so a `$(...)`
+    added to the loop itself would pass it). The second row puts each form into the loop and checks it is caught."""
+    text = WRAPPER.read_text()
+    hits = trap_window_hits(text)
+    out = [("W20 no nested command in the wrapper's shell from the trap line to the ignore line", not hits,
+            "; ".join(hits))]
+    planted = ("x=$(date)", "x=`date`", "read -r x < <(date)", "echo x > >(cat)", "x=$[1+1]", "x=${ date; }",
+               "x=${| REPLY=1; }", "x=$((1+1))", "eval x", "coproc cat", "sample running")
+    lines = text.splitlines()
+    loop = next((i for i, l in enumerate(lines) if l == "while :; do"), None)
+    missed = [form for form in planted if loop is None or not any(
+        hit.endswith(" " + form) for hit in trap_window_hits("\n".join(lines[:loop + 1] + ["  " + form]
+                                                                       + lines[loop + 1:])))]
+    out.append(("W20 each nested form planted in the loop is caught", not missed, f"missed: {missed}"))
     return out
 
 
