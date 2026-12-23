@@ -43,8 +43,15 @@ impl crate::transport::Transport for Gated {
             ))
         };
         if method == "tools/list" {
+            // `write` declares a key, so the closed rule refuses any other
+            // (w9's refusal); a schema that declares none is open.
             let tool = |name: &str, annotations: serde_json::Value| {
-                json!({"name": name, "description": "d", "inputSchema": {"type": "object"},
+                let schema = if name == "write" {
+                    json!({"type": "object", "properties": {"text": {"type": "string"}}})
+                } else {
+                    json!({"type": "object"})
+                };
+                json!({"name": name, "description": "d", "inputSchema": schema,
                        "annotations": annotations})
             };
             return ok(json!({"tools": [
