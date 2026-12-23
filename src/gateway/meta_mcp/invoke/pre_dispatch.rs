@@ -45,6 +45,20 @@ impl MetaMcp {
         backend.is_some_and(|backend| backend.is_read_only_for(binding, tool))
     }
 
+    /// Whether the called capability's own `cache:` block declines caching
+    /// (`ttl: 0` or `strategy: none`): the response cache neither stores nor
+    /// serves it, so a read after a write never gets the pre-write copy. An
+    /// absent block (empty strategy) keeps the default; a bare `ttl: 0` with
+    /// no strategy reads as absent.
+    pub(super) fn capability_declines_cache(&self, (server, tool): (&str, &str)) -> bool {
+        self.caller_capabilities().is_some_and(|capabilities| {
+            server == capabilities.name
+                && capabilities.get(tool).is_some_and(|definition| {
+                    !definition.cache.strategy.is_empty() && !definition.cache_configured()
+                })
+        })
+    }
+
     /// Note on this call's decision the effect [`Self::declared_effect`]
     /// reads; nothing when it reads none.
     pub(super) fn note_declared_effect(
@@ -453,6 +467,7 @@ impl MetaMcp {
     ) -> Option<GuardedValue> {
         if !want_full
             && !chained
+            && !self.capability_declines_cache((server, tool))
             && protocol_revision.is_some()
             && let Some(ref cache) = self.cache
             && let Some(cache_key) = response_cache_key_for(

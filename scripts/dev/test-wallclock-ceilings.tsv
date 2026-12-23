@@ -144,7 +144,6 @@ src/oauth/client/refresh_flight_lease_bound_renewal_tests.rs	1
 src/oauth/client/refresh_flight_lease_bound_tests.rs	1
 src/oauth/client/refresh_flight_renewal_tests.rs	1
 src/oauth/client/refresh_flight_sharing_tests.rs	1
-src/oauth/storage/tests.rs	2
 src/personal_accounts/worker_tests/release_tests.rs	2
 src/retire_tests.rs	2
 src/secret_store/unused_delete_tests.rs	1

@@ -37,6 +37,7 @@ use crate::gateway::routes;
 use crate::identity_grants::IdentityGrantAuditEvent;
 
 mod accept;
+mod change;
 mod migrate;
 mod resolve;
 
@@ -532,6 +533,7 @@ fn capability_changes(
         .changes
         .into_iter()
         .map(|(record, content, actual)| CapabilityChange {
+            key: record.change_key(),
             file: record.file,
             actual,
             loaded_as: record.loaded_as,

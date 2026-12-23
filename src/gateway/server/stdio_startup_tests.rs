@@ -161,3 +161,101 @@ async fn a_stdio_startup_that_hits_a_bound_leaves_the_catalogue_partial() {
         "a root cut short by the depth bound must mark the catalogue partial"
     );
 }
+
+/// A stdio startup attempt whose capability lock changes while the root is read
+/// installs nothing and ends `Discarded`: the owner then starts it again. The
+/// attempt that follows, with the lock stable, publishes.
+/// Mutant: the attempt installs without the lock-change check (it then serves
+/// `alpha`, read under the lock that approved it, and the scan counts as done).
+#[tokio::test(flavor = "current_thread")]
+async fn a_stdio_scan_whose_lock_changes_while_the_roots_are_read_is_discarded() {
+    use crate::capability::op_gate::{self, Gate, Step};
+
+    use super::super::startup_owner::ScanEnd;
+
+    let root = tempfile::tempdir().expect("VOID: a temp dir");
+    let config_dir = tempfile::tempdir().expect("VOID: a config dir");
+    let config = config_dir.path().join("gateway.yaml");
+    std::fs::write(&config, "server:\n  port: 1\n").expect("VOID: the config");
+    let capability = [
+        "name: alpha",
+        "description: held back by the lock edit",
+        "providers:",
+        "  primary:",
+        "    service: rest",
+        "    config:",
+        "      base_url: https://api.invalid",
+        "      path: /k",
+        "",
+    ]
+    .join("\n");
+    std::fs::write(root.path().join("alpha.yaml"), &capability).expect("VOID: the capability file");
+    // A lock whose only entry names `alpha`: `file` is the file it approves,
+    // with the digest of `approved`.
+    let lock_naming = |file: &str, approved: &str| {
+        format!(
+            "version: 1\nroots:\n  {}:\n    {}: {{sha256: \"{}\", name: alpha}}\n",
+            crate::yaml::double_quoted(&root.path().display().to_string()),
+            crate::yaml::double_quoted(file),
+            crate::hashing::sha256_hex(approved.as_bytes())
+        )
+    };
+    let lock_path = config_dir.path().join("capabilities.lock");
+    std::fs::write(&lock_path, lock_naming("alpha.yaml", &capability)).expect("VOID: the lock");
+    let backend = Arc::new(
+        crate::capability::CapabilityBackend::new(
+            "caps",
+            Arc::new(crate::capability::CapabilityExecutor::new()),
+        )
+        .with_config_path(config),
+    );
+    backend.begin_initial_scan();
+    let dirs = vec![root.path().display().to_string()];
+
+    // The load runs on a thread of its own: the gate holds that thread's first
+    // look at a root until the lock has been edited.
+    let (gate, arrived, release) = Gate::open(Step::Load);
+    let held = {
+        let backend = Arc::clone(&backend);
+        let dirs = dirs.clone();
+        std::thread::spawn(move || {
+            op_gate::arm(vec![gate]);
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("VOID: a current-thread runtime")
+                .block_on(super::stdio_scan(&backend, &dirs))
+        })
+    };
+    // Every step's result is kept until the worker has been joined, so a
+    // failure here never leaves it running over a removed fixture.
+    let reached = arrived.recv_timeout(crate::test_wait::HANG_BOUND);
+    // The operator now reserves `alpha` for another file: alpha.yaml is held back.
+    let edited = std::fs::write(&lock_path, lock_naming("elsewhere.yaml", "elsewhere"));
+    let released = release.send(());
+    let joined = held.join();
+    reached.expect("the attempt reached its first root");
+    edited.expect("VOID: the lock edit");
+    released.expect("the attempt is waiting");
+    let ended = joined
+        .expect("the attempt thread ends")
+        .expect("a discard is not an error");
+    assert!(
+        matches!(ended, ScanEnd::Discarded),
+        "the lock changed while the root was read"
+    );
+    assert!(
+        backend.list_capabilities().is_empty(),
+        "a discarded attempt serves nothing"
+    );
+    assert!(
+        !backend.initial_scan_complete(),
+        "a discarded attempt does not complete the scan"
+    );
+
+    let again = super::stdio_scan(&backend, &dirs)
+        .await
+        .expect("the retry, with the lock stable, does not fail");
+    assert!(matches!(again, ScanEnd::Published), "the retry publishes");
+    assert!(backend.initial_scan_complete(), "and completes the scan");
+}

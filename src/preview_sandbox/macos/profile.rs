@@ -80,16 +80,22 @@ pub(super) const TABLE: [(Label, &str); 12] = [
 
 /// `path` as a profile string literal: `\` written `\\` and `"` written
 /// `\"`, in one pass so neither rule's output feeds the other. `role` names
-/// the path in the refusal, never its bytes.
+/// the path in the refusal, never its bytes. Seatbelt compares the text, so
+/// only a normal spelling is written: a `.`, `..` or empty component (a
+/// doubled or trailing `/`) would name a path the rule does not mean.
 ///
 /// # Errors
 ///
-/// A path that is relative, not UTF-8, or holds a newline, a carriage
-/// return or a NUL.
+/// A path that is relative, not UTF-8, holds a newline, a carriage return
+/// or a NUL, or has a `.`, `..` or empty component.
 pub(super) fn quote(path: &Path, role: &str) -> Result<String, Refusal> {
     let refused = || Refusal::Step(format!("writing the {role} path into the sandbox profile"));
     let text = path.to_str().ok_or_else(refused)?;
-    if !path.is_absolute() || text.contains(['\n', '\r', '\0']) {
+    let Some(rest) = text.strip_prefix('/') else {
+        return Err(refused());
+    };
+    let not_normal = !rest.is_empty() && rest.split('/').any(|c| matches!(c, "" | "." | ".."));
+    if not_normal || text.contains(['\n', '\r', '\0']) {
         return Err(refused());
     }
     let mut out = String::with_capacity(text.len() + 2);
@@ -122,8 +128,9 @@ fn literal(path: &Path, role: &str) -> Result<String, Refusal> {
 
 /// The profile for `inputs`, in ADR-027's order (the last matching rule
 /// wins): deny by default; processes; the system baseline; the
-/// security-service denies; the system denies; the home; the protected
-/// denies last; then the network rule of the fetch phase alone.
+/// security-service denies; the system denies; the home, then the lock on
+/// the home's own mode and flags; the protected denies last; then the
+/// network rule of the fetch phase alone.
 ///
 /// # Errors
 ///
@@ -175,6 +182,13 @@ pub(super) fn build(inputs: &ProfileInputs<'_>) -> Result<Profile, Refusal> {
     }
     let home = subpath(inputs.home, "home")?;
     lines.push(format!("(allow file-read* file-write* {home})"));
+    // After the home allow, which would reopen them: the home itself keeps
+    // its mode and flags, so a mount point left unwritable stays so if its
+    // image goes away mid-preview (measured on macOS 27.2.1: chmod and
+    // chflags on it are refused, writes inside still work).
+    let home_entry = literal(inputs.home, "home")?;
+    lines.push(format!("(deny file-write-mode {home_entry})"));
+    lines.push(format!("(deny file-write-flags {home_entry})"));
     profile.writable.push(inputs.home.display().to_string());
     for path in inputs.protected {
         let rule = subpath(path, "protected")?;

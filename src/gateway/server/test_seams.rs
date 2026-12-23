@@ -106,7 +106,8 @@ pub(super) struct TestSeams {
     pub(super) stdio_drain_started: std::sync::Arc<tokio::sync::Notify>,
     /// Copied onto the capability backend as `start_capability_watcher`
     /// builds it, before its startup scan is spawned: that scan then panics
-    /// after its first directory, so a row can prove the scan's exit guard.
+    /// once its roots are installed and before it publishes, so a row can
+    /// prove the owner retries it.
     #[cfg(test)]
     pub(super) capability_scan_panics: std::sync::atomic::AtomicBool,
     /// `run` starts no config file watcher, so a row's explicit reload is

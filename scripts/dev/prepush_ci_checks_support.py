@@ -241,8 +241,10 @@ CI_ONLY_LINES: dict[tuple[str, str], str] = {
     ("docker.yml", 'if [ "$(bash scripts/ci/changed-scope.sh "$MERGE_SHA" "$PR_NUMBER" "$HEAD_SHA")" = docs_only=true ]; then'):
         "ci-env: classifies a pull request into main from the event's merge SHA and PR number",
     # A grep pattern over the changed paths: it names .sh files, it runs none.
-    ("docker.yml", r"""if grep -Eq '^(Dockerfile|\.dockerignore|\.trivyignore|Cargo\.toml|Cargo\.lock|\.github/workflows/docker\.yml|\.github/osv-scanner\.toml|docker/|scripts/ci/smoke-[^/]*\.sh|scripts/dev/helm-kind-real-image\.sh|deploy/|README\.md|docs/QUICKSTART\.md|docs/DEPLOYMENT\.md|scripts/dev/(docker-smoke\.sh|smoke_fixture_server\.py|smoke-fixture-capability\.sh|assert_capability_response\.py))' <<<"$files"; then"""):
+    ("docker.yml", r"""if grep -Eq '^(Dockerfile|\.dockerignore|\.trivyignore|\.github/trivyignore-full\.yaml|Cargo\.toml|Cargo\.lock|\.github/workflows/docker\.yml|\.github/osv-scanner\.toml|docker/|scripts/ci/smoke-[^/]*\.sh|scripts/dev/helm-kind-real-image\.sh|deploy/|README\.md|docs/QUICKSTART\.md|docs/DEPLOYMENT\.md|scripts/dev/(docker-smoke\.sh|smoke_fixture_server\.py|smoke-fixture-capability\.sh|assert_capability_response\.py))' <<<"$files"; then"""):
         "ci-env: matches this pull request's changed paths against the image's inputs",
+    ("hygiene-base.yml", 'bash "$GITHUB_WORKSPACE/scripts/dev/check-public-repo-hygiene.sh" --base "$BASE_SHA"'):
+        "ci-env: judges a pull request's tree with the base checkout's checker, from the event's SHAs",
     ("feature-combos.yml", 'echo "key=$(scripts/ci/mingw-debs.sh key)" >> "$GITHUB_OUTPUT"'):
         "network: names the apt package cache for the Windows cross toolchain",
     ("feature-combos.yml", 'echo "prefix=$(scripts/ci/mingw-debs.sh prefix)" >> "$GITHUB_OUTPUT"'):
@@ -623,6 +625,7 @@ class Repository(unittest.TestCase):
                 "alert-rules.yml", "c6-obligations.yml", "changelog.yml", "ci.yml", "coverage-probe.yml",
                 "dependabot-auto-merge.yml", "docker.yml", "maps-live-smoke.yml", "mrtr7b-full-burst.yml",
                 "npm-wrapper.yml",
+                "hygiene-base.yml",
                 "pr-body-hygiene.yml", "registry-packages.yml", "rustdoc.yml", "ui-tests.yml",
             ]),
         )

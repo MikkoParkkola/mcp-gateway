@@ -1,0 +1,1 @@
+src/gateway/server/stdio_startup.rs	stdio_scan	1	critical	d	stdio_scan	Decides whether a stdio startup attempt ends Published, Discarded (the capability lock changed while the roots were read, so the owner starts again) or a final account refusal that fails startup; a mistake would serve a catalogue built under an old lock or retry a refusal

@@ -109,6 +109,12 @@ mod schema_shape_load_tests;
 mod schema_validator;
 #[cfg(feature = "webui")]
 pub(crate) mod snapshot;
+#[cfg(tp1)]
+#[cfg(test)]
+mod stage_install_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod staged_startup_tests;
 // The tenant guard it drives is part of the `firewall` feature.
 #[cfg(tp1)]
 #[cfg(all(test, feature = "firewall"))]
@@ -130,11 +136,15 @@ mod verify_misc_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod verify_new_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod verify_no_lock_tests;
 mod watcher;
 
 pub(crate) use attribution::apply_attribution;
 #[cfg(test)]
 pub(crate) use backend::RugPullReason;
+pub(crate) use backend::StartupLoad;
 pub use backend::{CapabilityBackend, CapabilityBackendStatus, DirectoryLoad, RugPullRecord};
 pub use definition::ProtocolConfig;
 pub use definition::*;

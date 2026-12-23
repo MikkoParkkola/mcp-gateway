@@ -5,7 +5,7 @@
 use tracing::warn;
 
 use super::super::lock::Lock;
-use super::super::verify::{Verdict, judge};
+use super::super::verify::{Finding, Verdict, judge};
 use super::{CapabilityBackend, RugPullReason, RugPullRecord, compute_capability_hash};
 
 impl CapabilityBackend {
@@ -20,9 +20,13 @@ impl CapabilityBackend {
     /// Returns the list of newly-detected rug-pull records.
     pub async fn detect_rug_pulls(&self) -> Vec<RugPullRecord> {
         // Judged against the lock as it is now, not as the last reload saw it.
-        self.refresh_lock().await;
-        let lock = self.lock_in_force();
+        // Read, not written: the lock state moves only with a reload's commit,
+        // so a reload that is discarded leaves it as the catalogue still is.
         let dirs: Vec<String> = self.directories.read().clone();
+        let lock = match self.snapshot_lock(&dirs).await {
+            Some(snapshot) => snapshot.in_force(),
+            None => self.lock_in_force(),
+        };
         let mut detected = Vec::new();
 
         for dir in &dirs {
@@ -40,12 +44,7 @@ impl CapabilityBackend {
             // other file may also hold, is what is trusted.
             let loaded = self.loaded_from.read().get(&record.file).cloned();
             admitted.push(loaded.clone());
-            record.loaded_as = loaded.or_else(|| {
-                let state = self.rug_pull_state.read();
-                state
-                    .get(&record.file)
-                    .and_then(|old| old.loaded_as.clone())
-            });
+            record.loaded_as = loaded.or_else(|| self.earlier_name(&record.file));
         }
         for (record, admitted) in detected.iter().zip(&admitted) {
             // With a lock in force the scan only records: nothing is unloaded
@@ -83,6 +82,36 @@ impl CapabilityBackend {
         detected
     }
 
+    /// The name an earlier record of `file` kept it under, for display only.
+    fn earlier_name(&self, file: &str) -> Option<String> {
+        let state = self.rug_pull_state.read();
+        state.get(file).and_then(|old| old.loaded_as.clone())
+    }
+
+    /// Record the mismatches a load found, from its own findings: no file is
+    /// read and no scan runs, so a file edited before anything scanned it is
+    /// listed. Each record carries the digest of the entry that judged it, not
+    /// the lock in force now. The trusted name is the one the file was admitted
+    /// under, else an earlier record's; a file never admitted has none, as in
+    /// a scan. The admitted names are copied once for the whole load; earlier
+    /// records are consulted per file that has no admitted name.
+    pub(super) fn mark_load_mismatches(&self, mismatches: &[Finding]) {
+        if mismatches.is_empty() {
+            return;
+        }
+        let admitted = self.loaded_from.read().clone();
+        for finding in mismatches {
+            let Some(mut record) = record_of(finding) else {
+                continue;
+            };
+            record.loaded_as = admitted
+                .get(&record.file)
+                .cloned()
+                .or_else(|| self.earlier_name(&record.file));
+            self.mark_rug_pull(record);
+        }
+    }
+
     /// Clear the record for `file` only if its observed hash is still
     /// `actual`, so a newer mismatch found meanwhile is never dropped.
     /// Returns whether a record was cleared.
@@ -104,8 +133,11 @@ impl CapabilityBackend {
     #[cfg(feature = "webui")]
     pub(crate) fn current_mismatches(&self) -> Mismatches {
         let mut mismatches = Mismatches::default();
-        let lock = self.lock_in_force();
-        for record in self.rug_pull_records() {
+        // The records first, then the lock: a scan that records against a
+        // newer lock meanwhile is judged by a lock at least as new.
+        let records = self.rug_pull_records();
+        let lock = self.lock_on_disk_now();
+        for record in records {
             // A record made against the lock is judged by the lock again.
             if let Some(lock) = lock.as_deref()
                 && !record.root.is_empty()
@@ -205,10 +237,23 @@ impl CapabilityBackend {
             }
         };
         let judged = judge(lock, &record.root, &record.relative, &record.file, &bytes);
-        match judged.finding.map(|finding| finding.verdict) {
-            Some(Verdict::Mismatch | Verdict::Shadowing) => {
+        match judged.finding {
+            Some(found) if matches!(found.verdict, Verdict::Mismatch | Verdict::Shadowing) => {
                 let actual = crate::hashing::sha256_hex(&bytes);
                 let content = String::from_utf8_lossy(&bytes).into_owned();
+                // What an accept is checked against comes from this same pass:
+                // the entry that judged the bytes, the lock it sits in, and the
+                // verdict now, not the one the record was made with.
+                let record = RugPullRecord {
+                    expected: found.expected,
+                    lock_digest: lock.digest().to_owned(),
+                    reason: if found.verdict == Verdict::Shadowing {
+                        RugPullReason::Shadowing
+                    } else {
+                        RugPullReason::Mismatch
+                    },
+                    ..record
+                };
                 out.changes.push((record, content, actual));
             }
             _ => {
@@ -256,6 +301,27 @@ impl CapabilityBackend {
 mod tests;
 
 use std::path::Path;
+
+/// What an accept of a changed item is checked against, from the record the
+/// reconcile handed the list; none for a pin mismatch, which has no lock key.
+#[cfg(feature = "webui")]
+impl RugPullRecord {
+    pub(crate) fn change_key(&self) -> Option<crate::decisions::ChangeKey> {
+        use crate::decisions::{ChangeKey, ChangeReason};
+        let reason = match self.reason {
+            RugPullReason::Mismatch => ChangeReason::Mismatch,
+            RugPullReason::Shadowing => ChangeReason::Shadowing,
+            RugPullReason::PinMismatch => return None,
+        };
+        Some(ChangeKey {
+            root: self.root.clone(),
+            relative: self.relative.clone(),
+            expected: self.expected.clone(),
+            lock_digest: self.lock_digest.clone(),
+            reason,
+        })
+    }
+}
 
 /// What reconciling the pin mismatches found.
 #[cfg(feature = "webui")]
@@ -317,23 +383,27 @@ fn lock_record(
     bytes: &[u8],
 ) -> Option<RugPullRecord> {
     let finding = judge(lock, root, relative, source, bytes).finding?;
+    record_of(&finding)
+}
+
+/// The record for a finding the lock refuses: the one constructor a scan and a
+/// load both use. `None` for a finding that is neither mismatch nor shadowing.
+fn record_of(finding: &Finding) -> Option<RugPullRecord> {
     let reason = match finding.verdict {
         Verdict::Mismatch => RugPullReason::Mismatch,
         Verdict::Shadowing => RugPullReason::Shadowing,
         Verdict::Approved | Verdict::Unapproved => return None,
     };
     Some(RugPullRecord {
-        capability: finding.name,
-        file: source.to_owned(),
-        expected: lock
-            .get(root, relative)
-            .map(|entry| entry.sha256.clone())
-            .unwrap_or_default(),
-        actual: crate::hashing::sha256_hex(bytes),
+        capability: finding.name.clone(),
+        file: finding.path.clone(),
+        expected: finding.expected.clone(),
+        actual: finding.digest.clone(),
         loaded_as: None,
         reason,
-        root: root.to_owned(),
-        relative: relative.to_owned(),
+        root: finding.root.clone(),
+        relative: finding.relative.clone(),
+        lock_digest: String::new(),
     })
 }
 
@@ -403,6 +473,7 @@ async fn detect_rug_pulls_in_dir(
                 reason: super::RugPullReason::PinMismatch,
                 root: String::new(),
                 relative: String::new(),
+                lock_digest: String::new(),
             });
         }
     }

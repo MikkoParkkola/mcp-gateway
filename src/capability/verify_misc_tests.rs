@@ -117,6 +117,7 @@ fn the_summary_counts_final_outcomes() {
         relative: "x.yaml".into(),
         path: "/r/x.yaml".into(),
         digest: "0".repeat(64),
+        expected: String::new(),
         name: "x".into(),
         verdict,
         admission,

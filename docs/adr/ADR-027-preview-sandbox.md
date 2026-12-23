@@ -74,7 +74,11 @@ Every phase, on every OS, also gets:
   4 MiB frame cap and an 8 MiB total budget, enforced before parsing. The preview home is a tmpfs of at most
   1 GiB (on macOS a 1 GiB sparse APFS disk image the gateway's user creates and attaches with `hdiutil`, which needs no privileges, detached at teardown; if `hdiutil` fails, command previews refuse); every process gets `RLIMIT_AS` 4 GiB, `RLIMIT_FSIZE`
   512 MiB and `RLIMIT_NOFILE` 1024 (safe `rustix::process::setrlimit`), and `RLIMIT_NPROC` is the user's current
-  process count plus 256. `RLIMIT_NPROC` counts the uid host-wide, which is a known limit: a pids cgroup would
+  process count plus 256. On macOS the kernel refuses `RLIMIT_AS` at 4 GiB (`EINVAL`; a larger allocation still
+  succeeds), so there the 4 GiB bound is held by polling: every 100 ms the launcher sums the physical footprint of
+  the preview's process group and kills the group past the bound. A fast allocation can overshoot it briefly, a
+  process that leaves the group is not counted, and the refused `RLIMIT_AS` is recorded, not a refusal of the
+  preview (ADR-030's amendment adds the one call that reads the footprint). `RLIMIT_NPROC` counts the uid host-wide, which is a known limit: a pids cgroup would
   be exact but needs privileges the gateway does not have.
 - **Its own environment**: the launcher builds it; it never calls the stdio path's
   `configure_child_environment` or `assigned_package_cache_dir`, which set the real `HOME` and a persistent

@@ -12,9 +12,9 @@ use super::*;
 use crate::capability::{CapabilityBackend, CapabilityExecutor};
 
 pub(super) const NEW: &str = "capability_unapproved";
-const SHADOWS: &str = "capability_shadows";
-const NOT_LOADABLE: &str = "capability_not_loadable";
-const CHANGED: &str = "capability_changed";
+pub(super) const SHADOWS: &str = "capability_shadows";
+pub(super) const NOT_LOADABLE: &str = "capability_not_loadable";
+pub(super) const CHANGED: &str = "capability_changed";
 
 pub(super) fn cap(name: &str, description: &str) -> String {
     format!(
@@ -30,6 +30,26 @@ pub(super) enum LockFile {
     Absent,
     /// These bytes, whatever they are.
     Bytes(Vec<u8>),
+}
+
+/// Whether the startup scan runs after the first load.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Scan {
+    /// As production starts: one scan after the first load.
+    #[default]
+    AfterLoad,
+    /// None: only the loader has looked at the files.
+    Never,
+}
+
+/// How a bench starts when the files are touched before the first load.
+#[derive(Default)]
+pub(super) struct Start<'a> {
+    /// Files under the root rewritten after the lock is written.
+    pub(super) edited: &'a [(&'a str, String)],
+    /// Files under the root made unreadable (mode 000, unix only) after that.
+    pub(super) unreadable: &'a [&'a str],
+    pub(super) scan: Scan,
 }
 
 /// A gateway whose capability root holds one approved file, with the lock
@@ -62,18 +82,29 @@ impl Bench {
             Arc<dyn crate::control_plane::ControlPlaneStore>,
         ) -> Arc<dyn crate::control_plane::ControlPlaneStore>,
     ) -> Self {
-        Self::build(extra, listed, LockFile::Listed, wrap).await
+        Self::build(extra, listed, LockFile::Listed, Start::default(), wrap).await
     }
 
     /// A gateway whose lock is not the listed one: absent, or these bytes.
     pub(super) async fn start_with_lock(extra: &[(&str, String)], lock: LockFile) -> Self {
-        Self::build(extra, &[], lock, |store| store).await
+        Self::build(extra, &[], lock, Start::default(), |store| store).await
+    }
+
+    /// [`Self::start`], with the files `edited` rewritten after the lock is
+    /// written and before the first load, and the scan as `start` says.
+    pub(super) async fn start_edited(
+        extra: &[(&str, String)],
+        listed: &[(&str, &str)],
+        startup: Start<'_>,
+    ) -> Self {
+        Self::build(extra, listed, LockFile::Listed, startup, |store| store).await
     }
 
     async fn build(
         extra: &[(&str, String)],
         listed: &[(&str, &str)],
         lock: LockFile,
+        startup: Start<'_>,
         wrap: impl FnOnce(
             Arc<dyn crate::control_plane::ControlPlaneStore>,
         ) -> Arc<dyn crate::control_plane::ControlPlaneStore>,
@@ -118,13 +149,32 @@ impl Bench {
                 std::fs::write(cfg.path().join("capabilities.lock"), bytes).expect("lock");
             }
         }
+        for (rel, text) in startup.edited {
+            std::fs::write(root.path().join(rel), text).expect("edited before the first load");
+        }
+        #[cfg(unix)]
+        for rel in startup.unreadable {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(
+                root.path().join(rel),
+                std::fs::Permissions::from_mode(0o000),
+            )
+            .expect("made unreadable before the first load");
+        }
+        #[cfg(not(unix))]
+        assert!(
+            startup.unreadable.is_empty(),
+            "unreadable rows are unix-only"
+        );
         let backend = Arc::new(
             CapabilityBackend::new("locked", Arc::new(CapabilityExecutor::new()))
                 .with_config_path(config),
         );
         backend.register_directories(&[root_text]);
         backend.reload().await.expect("loads");
-        backend.detect_rug_pulls().await;
+        if startup.scan == Scan::AfterLoad {
+            backend.detect_rug_pulls().await;
+        }
         let folder = crate::test_dir_keep::kept_tempdir();
         let log = log_in(&folder, 1 << 20, 12);
         let (governance, store) = governance_in(&folder);
@@ -298,9 +348,9 @@ async fn no_new_item_shows_a_path_or_a_digest() {
     }
 }
 
-/// An accept of a shadowing item is recognised and not available (its name is
-/// already reserved, so there is no entry to add); a deny of one is not
-/// resolvable (the design describes the effect of a reject only: it leaves
+/// An accept of a shadowing item says what to do (its name is already
+/// reserved, so there is no entry to add: 409 `name_taken`); a deny of one is
+/// not resolvable (the design describes the effect of a reject only: it leaves
 /// the file refused).
 #[tokio::test]
 async fn a_capability_item_is_recognised_by_accept_and_not_resolvable_by_deny() {
@@ -311,7 +361,7 @@ async fn a_capability_item_is_recognised_by_accept_and_not_resolvable_by_deny() 
     let (status, reply) = bench.resolve(&id, accept(&item)).await;
     assert_eq!(
         (status, reply["error"].clone()),
-        (StatusCode::UNPROCESSABLE_ENTITY, json!("not_available_yet")),
+        (StatusCode::CONFLICT, json!("name_taken")),
         "{reply}"
     );
     let deny = json!({"action": "deny", "reason": "no", "scope_digest": "0".repeat(64)});
@@ -345,7 +395,7 @@ async fn each_decision_kind_needs_its_own_permission() {
         .await;
     assert_eq!(
         (status, reply["error"].clone()),
-        (StatusCode::UNPROCESSABLE_ENTITY, json!("not_available_yet")),
+        (StatusCode::CONFLICT, json!("name_taken")),
         "an approve-only caller reaches the capability answer: {reply}"
     );
     let absent = "0".repeat(64);
@@ -388,8 +438,8 @@ async fn a_capability_accept_with_grant_terms_is_refused() {
 }
 
 /// An edited approved file's item is a capability item: it carries a scope
-/// digest, an approve-only caller reaches the capability answer on it, a
-/// grant-only caller is refused with 403, and a wrong digest is a conflict.
+/// digest, a grant-only caller is refused with 403, a wrong digest is a
+/// conflict, and an approve-only caller's accept replaces the entry.
 #[tokio::test]
 async fn a_changed_capability_is_resolved_as_a_capability() {
     let bench = Bench::start(&[], &[]).await;
@@ -400,14 +450,6 @@ async fn a_changed_capability_is_resolved_as_a_capability() {
     let item = first_of(&body, CHANGED);
     assert!(item["scope_digest"].as_str().is_some_and(|d| d.len() == 64));
     let held = |grant, approve| Held { grant, approve };
-    let (status, reply) = bench
-        .resolve_as(held(false, true), &id, &accept(&item))
-        .await;
-    assert_eq!(
-        (status, reply["error"].clone()),
-        (StatusCode::UNPROCESSABLE_ENTITY, json!("not_available_yet")),
-        "{reply}"
-    );
     let (status, _) = bench
         .resolve_as(held(true, false), &id, &accept(&item))
         .await;
@@ -419,6 +461,10 @@ async fn a_changed_capability_is_resolved_as_a_capability() {
         (StatusCode::CONFLICT, json!("scope_changed")),
         "{reply}"
     );
+    let (status, reply) = bench
+        .resolve_as(held(false, true), &id, &accept(&item))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
 }
 
 /// The scope digest is keyed: two decision sets with different keys list

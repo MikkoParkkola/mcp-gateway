@@ -259,9 +259,12 @@ impl MetaMcp {
         // the backend's claim rather than "was a continuation minted" also
         // covers the shapes `from_result` declines, which mint nothing and are
         // not answers either.
+        // A capability whose own `cache:` block declines caching is never
+        // stored (`capability_declines_cache`, which the serve side asks too).
         if !want_full
             && !stopped_to_ask
             && !chained
+            && !self.capability_declines_cache((server, tool))
             && protocol_revision.is_some()
             && let Some(ref cache) = self.cache
             && let Some(cache_key) = response_cache_key_for(

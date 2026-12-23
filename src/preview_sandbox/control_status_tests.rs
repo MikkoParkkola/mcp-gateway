@@ -3,10 +3,10 @@
 //! The helper's setup status (D13): R22, the closed message set. The order
 //! the gateway accepts it in is pinned on the session itself (R32w).
 
-use super::{SetupStatus, SetupStep};
+use super::{GO, SetupStatus, SetupStep, is_go};
 
 /// Every step's wire name, written out (never read from the enum).
-const WIRE: [&str; 10] = [
+const WIRE: [&str; 12] = [
     "namespaces",
     "descriptors",
     "mounting",
@@ -17,6 +17,8 @@ const WIRE: [&str; 10] = [
     "loopback",
     "limits",
     "target-missing",
+    "profile",
+    "interpreter",
 ];
 
 /// R22, kills "the step is open text" and "a flag may be false": every step
@@ -54,5 +56,27 @@ fn r22_each_status_round_trips_and_every_other_shape_refuses() {
         "{}",
     ] {
         assert_eq!(SetupStatus::parse(line), None, "{line}");
+    }
+}
+
+/// N10's protocol half, kills "any line starts the target" and "a prefix
+/// or a near miss counts": the gateway's go is one fixed line, and the
+/// macOS helper starts its target only on exactly that line.
+#[test]
+fn n10_only_the_exact_go_line_starts_the_target() {
+    assert_eq!(GO, "{\"go\":true}");
+    assert!(is_go(GO.as_bytes()));
+    for line in [
+        "{\"go\":true",
+        "{\"go\":tru}",
+        "{\"go\":false}",
+        "{\"go\":true} ",
+        " {\"go\":true}",
+        "{\"go\":true}\n",
+        "{\"go\":true,\"x\":1}",
+        "{\"setup_done\":true}",
+        "",
+    ] {
+        assert!(!is_go(line.as_bytes()), "{line:?}");
     }
 }

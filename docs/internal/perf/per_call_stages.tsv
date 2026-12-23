@@ -713,3 +713,4 @@ src/gateway/meta_mcp/invoke/send_timer.rs	finish_with	http_invoke_tiny	on the HT
 src/gateway/meta_mcp/invoke/send_timer.rs	never_sent	-	on-path, untimed: a send that failed only
 src/gateway/meta_mcp/invoke/send_timer.rs	start	-	on-path, untimed: capability sends only (a CLI run, a capability HTTP request); the timed rows use an MCP stub backend
 src/gateway/meta_mcp/invoke/send_timer.rs	start_if	http_invoke_tiny	on the HTTP gateway_invoke path (the MCP transport send)
+src/gateway/meta_mcp/invoke/pre_dispatch.rs	capability_declines_cache	http_invoke_tiny	on the HTTP gateway_invoke path (the response-cache serve and store both ask it)

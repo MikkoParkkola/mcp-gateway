@@ -7,9 +7,11 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::stream_test_support::{NAME, RESULT, TERMINATED, code, fixture, methods};
+use super::stream_test_support::{
+    NAME, RESULT, Reader, TERMINATED, caller, code, fixture, in_seconds, methods,
+};
 
 fn tag(frame: &Value) -> &str {
     frame["params"]["data"]["tag"].as_str().unwrap_or_default()
@@ -46,6 +48,28 @@ async fn withdrawal_and_removal_during_the_judge_commit_nothing() {
     let close = reader.terminal().await;
     assert_eq!(methods(&close), [TERMINATED, RESULT], "no frame first");
     assert_eq!(code(&close[0]), -32023);
+}
+
+// An event frame waits for the rings lock between its last deadline check and
+// the queueing (the pause stands for that wait). The credential ends in that
+// wait: the check inside the commit, under the lock, closes the stream, and
+// the frame is not queued. Without that check the frame would go out after
+// the credential's end.
+#[tokio::test(start_paused = true)]
+async fn the_commit_asks_the_deadline_again_under_the_lock() {
+    let f = fixture();
+    let mut who = caller("alice");
+    who.credential.expires_at = Some(in_seconds(12));
+    let params = json!({ "name": NAME, "heartbeatMs": 5000 });
+    let mut reader = Reader::of(f.open_as(who, params).await.expect("opened"));
+    let (reached, release) = f.hub.streams.before_commit.arm();
+    f.put("e1").await;
+    crate::test_pause::within("the frame passed its last check", reached.notified()).await;
+    tokio::time::advance(Duration::from_secs(13)).await;
+    release.notify_one();
+    let close = reader.terminal().await;
+    assert_eq!(methods(&close), [TERMINATED, RESULT], "no frame first");
+    assert_eq!(code(&close[0]), -32024);
 }
 
 // The commit step runs its closure once while the count is the one read, and

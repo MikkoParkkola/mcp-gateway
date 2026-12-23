@@ -10,7 +10,10 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
-use super::{AccessKey, CapabilityFinding, DecisionSet, FindingKind, LogPos, display};
+use super::{
+    AccessKey, CapabilityChange, CapabilityFinding, ChangeKey, ChangeReason, DecisionSet,
+    FindingKind, LogPos, display,
+};
 use crate::identity_grants::GrantScope;
 
 /// An opaque id: a keyed digest of the kind and its identifying tuple, in
@@ -193,15 +196,22 @@ fn unreadable_files(set: &mut DecisionSet, live: &mut Vec<String>) -> Vec<Dated>
 
 /// The changed capabilities, and which trusted name each one blocks.
 fn changed_capabilities(set: &mut DecisionSet, live: &mut Vec<String>) -> (Vec<Dated>, Blocks) {
-    let (key, now) = (set.key, now(set));
+    let (key, now, epoch) = (set.key, now(set), set.items_epoch.to_string());
     let mut blocks: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut changed: Vec<Dated> = Vec::new();
     for ((backend, file), change) in &set.changes {
-        // A file the lock refuses as shadowing is its own kind of item.
-        let shadowing = set
-            .findings
-            .get(&(backend.clone(), file.clone()))
-            .is_some_and(|found| found.kind == FindingKind::Shadowing);
+        // A file the lock refuses as shadowing is its own kind of item, unless
+        // this pass found it listed under an entry whose digest differs: the
+        // held shadowing finding is the older view then.
+        let mismatch_now = change
+            .key
+            .as_ref()
+            .is_some_and(|at| at.reason == ChangeReason::Mismatch);
+        let shadowing = !mismatch_now
+            && set
+                .findings
+                .get(&(backend.clone(), file.clone()))
+                .is_some_and(|found| found.kind == FindingKind::Shadowing);
         if shadowing {
             continue;
         }
@@ -237,7 +247,17 @@ fn changed_capabilities(set: &mut DecisionSet, live: &mut Vec<String>) -> (Vec<D
                 "kind": "capability_changed",
                 "scope_digest": capability_digest(
                     &key,
-                    &["capability_changed", backend, file, &change.actual],
+                    &[
+                        "capability_changed",
+                        backend,
+                        file,
+                        key_part(change, |at| &at.root),
+                        key_part(change, |at| &at.relative),
+                        key_part(change, |at| &at.expected),
+                        &change.actual,
+                        key_part(change, |at| &at.lock_digest),
+                        &epoch,
+                    ],
                 ),
                 "backend": display::name(&key, backend),
                 "tool": tool,
@@ -258,6 +278,24 @@ fn changed_capabilities(set: &mut DecisionSet, live: &mut Vec<String>) -> (Vec<D
         ));
     }
     (changed, blocks)
+}
+
+/// One part of a change's lock key for its scope digest: empty for a change
+/// with none (a pin mismatch), so its digest still depends on what it has.
+fn key_part(change: &CapabilityChange, part: impl Fn(&ChangeKey) -> &String) -> &str {
+    change.key.as_ref().map_or("", |at| part(at).as_str())
+}
+
+/// The backend and change whose changed item has `item_id`, if it is one.
+pub(super) fn change_of(set: &DecisionSet, item_id: &str) -> Option<(String, CapabilityChange)> {
+    set.changes.iter().find_map(|((backend, file), change)| {
+        let listed = id(
+            &set.key,
+            "capability_changed",
+            &json!([backend, file, change.actual]),
+        );
+        (listed == item_id).then(|| (backend.clone(), change.clone()))
+    })
 }
 
 /// One item per changed capability file its pass could not read or parse:
@@ -343,9 +381,29 @@ pub(super) fn finding_of(set: &DecisionSet, item_id: &str) -> Option<(String, Ca
 /// keyed label (it was read from the file's bytes), a digest of what an
 /// approval would pin, never the path or the bytes.
 fn lock_findings(set: &mut DecisionSet, live: &mut Vec<String>) -> Vec<Dated> {
-    let (key, now) = (set.key, now(set));
+    let (key, now, epoch) = (set.key, now(set), set.items_epoch.to_string());
     let mut listed = Vec::new();
     for ((backend, file), found) in &set.findings {
+        // One file is one item. A change or an unreadable item for a file is
+        // newer than the not-loadable or unlisted finding its last load left,
+        // and an unreadable one is newer than a shadowing finding too.
+        let owner = (backend.clone(), file.clone());
+        let unjudged = set.unjudged.contains_key(&owner);
+        let mismatch_now = set
+            .changes
+            .get(&owner)
+            .and_then(|change| change.key.as_ref())
+            .is_some_and(|at| at.reason == ChangeReason::Mismatch);
+        let newer = match found.kind {
+            FindingKind::NotLoadable | FindingKind::Unapproved => {
+                unjudged || set.changes.contains_key(&owner)
+            }
+            FindingKind::Shadowing => unjudged || mismatch_now,
+            _ => false,
+        };
+        if newer {
+            continue;
+        }
         let kind = finding_kind(found.kind);
         let item_id = id(&key, kind, &json!([backend, file]));
         let observed = first_seen(&mut set.first_seen, now, &item_id, live);
@@ -364,6 +422,7 @@ fn lock_findings(set: &mut DecisionSet, live: &mut Vec<String>) -> Vec<Dated> {
                         &found.relative,
                         &found.digest,
                         &found.lock_digest,
+                        &epoch,
                     ],
                 ),
                 "observed_at": time(observed),

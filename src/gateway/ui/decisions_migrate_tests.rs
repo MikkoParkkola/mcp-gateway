@@ -15,31 +15,31 @@ use super::lock::{Bench, LockFile, accept as lock_accept, cap, of_kind};
 use super::*;
 use crate::control_plane::ApprovalStage;
 
-const APPROVER: Held = Held {
+pub(super) const APPROVER: Held = Held {
     grant: false,
     approve: true,
 };
-const MISSING: &str = "capability_lock_missing";
-const CORRUPT: &str = "capability_lock_corrupt";
+pub(super) const MISSING: &str = "capability_lock_missing";
+pub(super) const CORRUPT: &str = "capability_lock_corrupt";
 
 /// Two files to migrate besides the bench's approved `a.yaml`.
-fn files() -> Vec<(&'static str, String)> {
+pub(super) fn files() -> Vec<(&'static str, String)> {
     vec![
         ("b.yaml", cap("one", "first")),
         ("sub/c.yaml", cap("two", "second")),
     ]
 }
 
-fn sha(text: &str) -> String {
+pub(super) fn sha(text: &str) -> String {
     crate::hashing::sha256_hex(text.as_bytes())
 }
 
-fn lock_path(bench: &Bench) -> PathBuf {
+pub(super) fn lock_path(bench: &Bench) -> PathBuf {
     bench.cfg.path().join("capabilities.lock")
 }
 
 /// The one listed item of `kind`.
-async fn item(bench: &Bench, kind: &str) -> Value {
+pub(super) async fn item(bench: &Bench, kind: &str) -> Value {
     let body = bench.listed(kind).await;
     let found = of_kind(&body, kind);
     assert_eq!(found.len(), 1, "one {kind} item: {body}");
@@ -47,7 +47,7 @@ async fn item(bench: &Bench, kind: &str) -> Value {
 }
 
 /// The candidates route, through the router as an admin key.
-async fn candidates(bench: &Bench, id: &str) -> (StatusCode, Value) {
+pub(super) async fn candidates(bench: &Bench, id: &str) -> (StatusCode, Value) {
     candidates_as(bench, id, Some("Bearer scoped-key")).await
 }
 
@@ -163,7 +163,7 @@ async fn another_kind_of_item_has_no_candidates() {
 }
 
 /// Files in the config folder that keep a lock's prior state.
-fn prior_files(bench: &Bench) -> Vec<String> {
+pub(super) fn prior_files(bench: &Bench) -> Vec<String> {
     std::fs::read_dir(bench.cfg.path())
         .expect("the config folder")
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
@@ -172,7 +172,12 @@ fn prior_files(bench: &Bench) -> Vec<String> {
 }
 
 /// The accept body for `item`, bound to the snapshot `shown` and naming `chosen`.
-fn accept_of(bench: &Bench, item: &Value, shown: &Value, chosen: &[(&str, &str)]) -> Value {
+pub(super) fn accept_of(
+    bench: &Bench,
+    item: &Value,
+    shown: &Value,
+    chosen: &[(&str, &str)],
+) -> Value {
     let root = bench.root.path().to_str().expect("utf-8 root");
     let files: Vec<Value> = chosen
         .iter()
@@ -351,7 +356,7 @@ async fn a_migration_retry_is_a_conflict_and_other_items_refuse_files() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
 }
 
-const BROKEN: &str = "version: [this is: not a lock";
+pub(super) const BROKEN: &str = "version: [this is: not a lock";
 
 /// MIGRATE.2 and .4: a corrupt lock is listed as a repair, replaced only by an
 /// accept bound to its bytes, and its bytes are kept in a prior-state file the
@@ -487,4 +492,37 @@ async fn a_misplaced_lock_offers_relocation_only() {
         "{reply}"
     );
     assert!(prior_files(&bench).is_empty());
+}
+
+/// A repair is used once too: after it committed and the corrupt bytes were
+/// put back by hand, the repair item reopens under its id, and a delayed copy
+/// of the first accept is refused as changed; the restored bytes stay. Fails
+/// if `migrate::accept` hands the migration writer no confirmation
+/// (`confirmed: None`), so the writer neither checks nor advances the epoch.
+#[tokio::test]
+async fn a_replayed_repair_after_a_hand_restore_writes_nothing() {
+    let bench = Bench::start_with_lock(&files(), LockFile::Bytes(BROKEN.as_bytes().to_vec())).await;
+    let first = item(&bench, CORRUPT).await;
+    let id = first["id"].as_str().unwrap();
+    let (_, shown) = candidates(&bench, id).await;
+    let body = accept_of(&bench, &first, &shown, &[("b.yaml", files()[0].1.as_str())]);
+    let (status, reply) = bench.resolve_as(APPROVER, id, &body).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    std::fs::write(lock_path(&bench), BROKEN).expect("the corrupt bytes back");
+    bench.backend.refresh_lock().await;
+    served_when(&bench.state, |listed| {
+        of_kind(listed, CORRUPT)
+            .iter()
+            .any(|again| again["id"] == first["id"])
+    })
+    .await;
+    let (status, reply) = bench.resolve_as(APPROVER, id, &body).await;
+    assert_eq!(
+        (status, reply["error"].clone()),
+        (StatusCode::CONFLICT, json!("scope_changed")),
+        "{reply}"
+    );
+    let text = std::fs::read_to_string(lock_path(&bench)).expect("the lock");
+    assert_eq!(text, BROKEN, "the restored bytes stay");
+    assert_eq!(prior_files(&bench).len(), 1, "{:?}", prior_files(&bench));
 }

@@ -40,6 +40,9 @@ pub use self::http::transport_follows_redirect;
 pub(crate) use self::lender::{Lender, LentCredential, Loan, Refusal, SendCheck};
 #[cfg(feature = "webui")]
 pub(crate) use self::preview_pipe::{PipeFailure, PreviewPipe};
+// For src/preview_sandbox only: its macOS launcher reads these through here.
+#[cfg(target_os = "macos")]
+pub(crate) use self::stdio::{footprint, group_members, leader_start};
 // Only the A2A deferred cancel counts its refusal from outside the lender.
 #[cfg(feature = "a2a")]
 pub(crate) use self::lender::count_refusal;
