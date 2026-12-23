@@ -626,12 +626,12 @@ pub(crate) use task::{PendingRecord, RecordSlot};
 pub(crate) mod seams;
 #[cfg(tp3)]
 #[cfg(test)]
-#[path = "history_startup_tests.rs"]
-mod startup_tests;
-#[cfg(tp3)]
-#[cfg(test)]
 #[path = "history_startup_stall_tests.rs"]
 mod startup_stall_tests;
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "history_startup_tests.rs"]
+mod startup_tests;
 #[cfg(tp3)]
 #[cfg(test)]
 #[path = "history_tests.rs"]
