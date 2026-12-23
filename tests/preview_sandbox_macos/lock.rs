@@ -29,14 +29,33 @@ fn m3_a_keychain_lookup_is_refused_by_the_sandbox() {
     let secret = format!("secret-{}", std::process::id());
     let (service, secret) = (service.as_str(), secret.as_str());
     let made = Command::new("/usr/bin/security")
-        .args(["add-generic-password", "-U", "-s", service, "-a", "row", "-w", secret])
+        .args([
+            "add-generic-password",
+            "-U",
+            "-s",
+            service,
+            "-a",
+            "row",
+            "-w",
+            secret,
+        ])
         .output()
         .unwrap();
-    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
     let _item = Item(service.to_owned());
     let user_home = std::env::var("HOME").expect("HOME");
     let user_home = user_home.as_str();
-    let lookup = ["/usr/bin/security", "find-generic-password", "-s", service, "-w"];
+    let lookup = [
+        "/usr/bin/security",
+        "find-generic-password",
+        "-s",
+        service,
+        "-w",
+    ];
 
     let outside = Command::new(lookup[0])
         .args(&lookup[1..])
@@ -73,7 +92,11 @@ fn m4_the_home_entry_keeps_its_acl_mode_and_flags() {
         .args(["-o", fixture.to_str().unwrap(), source])
         .output()
         .unwrap();
-    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
     let uid = rustix::process::getuid().as_raw().to_string();
     let uuid = Command::new("/usr/bin/dsmemberutil")
         .args(["getuuid", "-u", &uid])
@@ -89,17 +112,41 @@ fn m4_the_home_entry_keeps_its_acl_mode_and_flags() {
 
     let (fixture, uuid) = (fixture.to_str().unwrap(), uuid.as_str());
     let out = run(&[fixture, home, uuid]);
-    assert_eq!(lines(&out), ["errno=1"], "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        lines(&out),
+        ["errno=1"],
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let out = run(&[fixture, inner.to_str().unwrap(), uuid]);
-    assert_eq!(lines(&out), ["set"], "{}", String::from_utf8_lossy(&out.stderr));
-    for target in [["/bin/chmod", "700", home], ["/usr/bin/chflags", "nodump", home]] {
+    assert_eq!(
+        lines(&out),
+        ["set"],
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for target in [
+        ["/bin/chmod", "700", home],
+        ["/usr/bin/chflags", "nodump", home],
+    ] {
         let out = run(&target);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "{target:?}");
-        assert!(stderr.contains("Operation not permitted"), "{target:?}: {stderr}");
+        assert!(
+            stderr.contains("Operation not permitted"),
+            "{target:?}: {stderr}"
+        );
     }
 
     assert_eq!(fs::metadata(&rig.home).unwrap().permissions().mode(), mode);
-    let listed = Command::new("/bin/ls").args(["-led", home]).output().unwrap();
-    assert_eq!(lines(&listed).len(), 1, "an ACL entry: {:?}", lines(&listed));
+    let listed = Command::new("/bin/ls")
+        .args(["-led", home])
+        .output()
+        .unwrap();
+    assert_eq!(
+        lines(&listed).len(),
+        1,
+        "an ACL entry: {:?}",
+        lines(&listed)
+    );
 }
