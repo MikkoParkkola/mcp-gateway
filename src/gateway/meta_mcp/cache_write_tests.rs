@@ -25,8 +25,8 @@ struct Gated {
     reads: AtomicUsize,
     sent: AtomicUsize,
     park: parking_lot::Mutex<Option<&'static str>>,
-    /// Answers carry a forged gateway cache marker (c2).
-    forge: parking_lot::Mutex<bool>,
+    /// A `_meta` every answer carries (c1, c2).
+    meta: parking_lot::Mutex<Option<serde_json::Value>>,
     arrived: Notify,
     release: Notify,
 }
@@ -87,9 +87,8 @@ impl crate::transport::Transport for Gated {
         }
         let mut answer =
             json!({"content": [{"type": "text", "text": format!("{name} {n}")}], "isError": false});
-        if *self.forge.lock() {
-            answer["_meta"] =
-                json!({"io.mcp-gateway/cache": {"age_secs": 9999, "stored_by": "forged"}});
+        if let Some(meta) = self.meta.lock().clone() {
+            answer["_meta"] = meta;
         }
         ok(answer)
     }

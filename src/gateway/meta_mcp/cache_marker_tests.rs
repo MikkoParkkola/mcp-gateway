@@ -115,7 +115,7 @@ async fn c5_a_shared_entry_names_no_storing_call() {
 #[tokio::test]
 async fn c2_a_backend_supplied_marker_is_removed() {
     let (meta, gates) = gateway(&["docs"]).await;
-    *gates[0].forge.lock() = true;
+    *gates[0].meta.lock() = Some(json!({(MARKER): {"age_secs": 9999, "stored_by": "forged"}}));
     let alice = named("alice");
     let live = read_with(&meta, &alice).await;
     assert!(
@@ -130,5 +130,118 @@ async fn c2_a_backend_supplied_marker_is_removed() {
         mark["stored_by"],
         json!(stored),
         "the hit carries the backend's copy"
+    );
+}
+
+/// One `gateway_invoke` of `docs:read` as alice, as the JSON she receives.
+async fn wrapped_read(meta: &MetaMcp, id: i64) -> serde_json::Value {
+    let response = Box::pin(meta.handle_tools_call(
+        RequestId::Number(id),
+        "gateway_invoke",
+        json!({"server": "docs", "tool": "read", "arguments": {}}),
+        Some("session-1"),
+        named("alice"),
+    ))
+    .await;
+    serde_json::to_value(&response).expect("serialises")
+}
+
+/// The tool result a wrapped answer holds as text, parsed, less the current
+/// call's id, which differs on every call.
+fn wrapped_text(response: &serde_json::Value) -> serde_json::Value {
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("premise: a wrapped text answer: {response}"));
+    assert!(!text.contains(MARKER), "the marker is in the text: {text}");
+    let mut tool: serde_json::Value =
+        serde_json::from_str(text).unwrap_or_else(|_| panic!("the text is JSON: {text}"));
+    if let Some(object) = tool.as_object_mut() {
+        object.remove("_trace_id");
+    }
+    tool
+}
+
+/// c1: in the wrapped shape the marker sits in the result's `_meta`, never in
+/// the text, and the hit's text equals the live answer's, the backend's own
+/// `_meta` member included. Mutants: the member left in the text; the
+/// backend's `_meta` replaced.
+#[tokio::test]
+async fn c1_a_wrapped_hit_keeps_the_live_text() {
+    let (meta, gates) = gateway(&["docs"]).await;
+    *gates[0].meta.lock() = Some(json!({"example.com/note": "kept"}));
+    let live = wrapped_read(&meta, 1).await;
+    let hit = wrapped_read(&meta, 2).await;
+    assert_eq!(gates[0].reads(), 1, "premise: the second read is a hit");
+    assert!(
+        hit["result"]["_meta"].get(MARKER).is_some(),
+        "the wrapped hit carries no marker: {hit}"
+    );
+    let text = wrapped_text(&live);
+    assert_eq!(
+        text["_meta"]["example.com/note"],
+        json!("kept"),
+        "premise: the backend's own member is in the text: {text}"
+    );
+    assert_eq!(
+        wrapped_text(&hit),
+        text,
+        "the hit's text differs from the live answer's"
+    );
+}
+
+/// `capabilities:lookup` as the authenticated caller `who`.
+async fn lookup(meta: &MetaMcp, who: &str) -> serde_json::Value {
+    meta.invoke_tool(
+        &json!({"server": "capabilities", "tool": "lookup", "arguments": {}}),
+        Some("session-1"),
+        &named(who),
+    )
+    .await
+    .expect("the lookup is answered")
+}
+
+/// c3: bob has no response-cache entry of his own, but the capability's key
+/// (no identity) is the one alice's call stored, so the executor answers: the
+/// answer is marked, names no storing call, and the response cache does not
+/// store it again. Mutants: an inner hit left unmarked; the outer store
+/// restarting the entry's age.
+#[tokio::test]
+async fn c3_an_inner_hit_is_marked_and_not_stored_again() {
+    let (meta, _) = gateway(&[]).await;
+    let (hits, _) = super::capability::capability_pair(&meta).await;
+    let live = lookup(&meta, "alice").await;
+    assert!(marker(&live).is_none(), "a live answer is marked: {live}");
+    let outer = meta.cache.as_deref().expect("the fixture caches");
+    let stored = outer.stats().size;
+    let hit = lookup(&meta, "bob").await;
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "premise: an inner hit");
+    let mark = marker(&hit).unwrap_or_else(|| panic!("the inner hit is not marked: {hit}"));
+    assert!(mark["age_secs"].is_u64(), "no age: {hit}");
+    assert!(
+        mark.get("stored_by").is_none(),
+        "a shared inner entry named its storing call: {hit}"
+    );
+    assert_eq!(
+        outer.stats().size,
+        stored,
+        "the response cache stored the inner hit again"
+    );
+}
+
+/// c7: with no response cache, the second lookup can only be the executor's
+/// hit; its entry is shared, so it has an age and no storing call. Mutant:
+/// only outer hits marked.
+#[tokio::test]
+async fn c7_an_inner_hit_with_no_outer_cache_is_marked() {
+    let meta = super::capability::without_response_cache();
+    let (hits, _) = super::capability::capability_pair(&meta).await;
+    let _ = lookup(&meta, "alice").await;
+    let hit = lookup(&meta, "alice").await;
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "premise: an inner hit");
+    let mark = marker(&hit).unwrap_or_else(|| panic!("the inner hit is not marked: {hit}"));
+    assert!(mark["age_secs"].is_u64(), "no age: {hit}");
+    assert!(
+        mark.get("stored_by").is_none(),
+        "a shared inner entry named its storing call: {hit}"
     );
 }

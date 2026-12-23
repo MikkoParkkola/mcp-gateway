@@ -131,6 +131,18 @@ async fn a_cache_hit_is_signed_for_its_own_nonce() {
         1,
         "the second request must be a cache hit, or this proves nothing: {second}"
     );
+    // The hit says it is cached, and that member is inside what is signed:
+    // the oracle below verifies the wire as delivered, marker included.
+    let marker = |response: &Value| {
+        response["result"]["_meta"]
+            .get("io.mcp-gateway/cache")
+            .cloned()
+    };
+    assert!(
+        marker(&second).is_some(),
+        "the hit carries no cache marker: {second}"
+    );
+    assert!(marker(&first).is_none(), "a live answer is marked: {first}");
     verify(&first, "cache-1", &cache_nonce_1).await;
     verify(&second, "cache-2", &cache_nonce_2).await;
     assert_ne!(signature_of(&first), signature_of(&second));

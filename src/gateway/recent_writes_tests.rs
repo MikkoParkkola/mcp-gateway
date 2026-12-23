@@ -367,3 +367,27 @@ fn f2_counter_and_hook_sites_carry_no_feature_cfg() {
         }
     }
 }
+
+/// F2b: each direct forwarding arm takes the write guard itself, so a write
+/// through either arm is counted and strands the cached reads; one shared
+/// call in forward.rs could sit in only one of them.
+#[test]
+fn f2b_each_forwarding_arm_takes_the_write_guard() {
+    let text = source("src/gateway/router/backend_handlers/direct_dispatch/forward.rs");
+    let lines: Vec<&str> = text.lines().collect();
+    for arm in ["fn forward_sanitized(", "fn forward_plain("] {
+        let start = lines
+            .iter()
+            .position(|l| l.contains(arm))
+            .unwrap_or_else(|| panic!("forward.rs defines {arm}"));
+        // The arm's body ends at the first top-level closing brace after it.
+        let end = (start..lines.len())
+            .find(|&i| lines[i].trim_end() == "}")
+            .unwrap_or_else(|| panic!("{arm} has a closing brace"));
+        let calls = lines[start..end]
+            .iter()
+            .filter(|l| l.contains("write_guard("))
+            .count();
+        assert_eq!(calls, 1, "{arm} takes the write guard {calls} times");
+    }
+}
