@@ -100,6 +100,14 @@ refuses that limit, so once macOS previews are enabled the bound is kept by poll
 group when the total passes 4 GiB. Between two polls a fast allocation can go over the bound
 briefly, and a process that left the preview's process group is not counted.
 
+If the gateway crashes during a macOS preview, nothing is left to enforce the 30 seconds or the
+4 GiB. What remains is a CPU-time limit on every process of the preview: past it, macOS sends the
+process the CPU-limit signal, which ends it unless the program catches or ignores that signal;
+macOS sends no stronger signal at the hard limit (measured on macOS 27.2). So after such a crash, a
+program that deliberately ignores that signal, or one that sleeps, keeps running, without network
+and without the protected files, until you log out or end it yourself. The next gateway start
+does not promise to find it.
+
 Hosts that cannot provide it refuse every command preview with the reason; the server can still
 be added without a preview:
 

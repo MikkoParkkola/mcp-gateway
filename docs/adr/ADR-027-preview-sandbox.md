@@ -79,7 +79,14 @@ Every phase, on every OS, also gets:
   the preview's process group and kills the group past the bound. A fast allocation can overshoot it briefly, a
   process that leaves the group is not counted, and the refused `RLIMIT_AS` is recorded, not a refusal of the
   preview (ADR-030's amendment adds the one call that reads the footprint). `RLIMIT_NPROC` counts the uid host-wide, which is a known limit: a pids cgroup would
-  be exact but needs privileges the gateway does not have.
+  be exact but needs privileges the gateway does not have. On macOS every limit's hard value equals its soft
+  one, and `RLIMIT_CPU` is the preview's time limit plus a margin: the only bound left if the gateway crashes
+  mid-preview, since no gateway process stays to enforce the 30 s or the 4 GiB. Measured on macOS 27.2: past
+  the CPU limit the kernel sends `SIGXCPU`, which ends a process that keeps that signal's default action, and
+  it sends no `SIGKILL` at the hard limit (a spinner ignoring `SIGXCPU` ran 48 s past a 2 s hard limit). So
+  after a gateway crash, a program that deliberately ignores `SIGXCPU`, or sleeps, keeps running under the run
+  profile, without network and without the protected files, until logout or until someone ends it; the next
+  gateway start does not promise to find it. Do not "fix" this with a larger hard limit: it changes nothing.
 - **Its own environment**: the launcher builds it; it never calls the stdio path's
   `configure_child_environment` or `assigned_package_cache_dir`, which set the real `HOME` and a persistent
   per-backend cache.
@@ -279,9 +286,17 @@ binds (so `subprocess.DEVNULL` and the like work); no `mach-lookup` of the keych
 reopen; nothing a preview needs lives only there); then allow reads of the command
 interpreter's binary directory plus the library directories it needs (never a whole Homebrew prefix, and an
 NVM `node` under the user's own home is allowed back here, after the home deny), and reads and writes of the
-preview home, whose disk image is attached outside every denied path; then, **last**, `deny file-read*` and
+preview home, whose disk image is attached outside every denied path; right after that allow, denies of
+`file-write-mode`, `file-write-flags` and `file-write-acl` on the home's own entry, so the home keeps its mode,
+flags and ACL (measured on macOS 27.2: a raw `acl_set_file` on the home entry, with the qualifier UUID already
+in hand, passes the mode and flags denies; only the `file-write-acl` deny refuses it, while the same call on a
+file inside the home still works); then, **last**, `deny file-read*` and
 `deny file-write*` on the resolved gateway state, config and data paths, so a state directory placed under an
 allowed prefix (for example by `MCP_GATEWAY_CONFIG_DIR` under `/usr/local/etc`) stays unreadable.
+
+The helper takes the profile's inputs (the home and the protected paths), never its text, and builds the
+profile with the same builder the report reads; it checks each path is its own canonical form first, since
+Seatbelt matches the text. The target's environment is the plan's plus `MCP_PREVIEW_MARK`, nothing else.
 
 - Fetch profile: network outbound only to the proxy, written `(remote tcp "localhost:<proxy port>")` (Seatbelt host filters accept only
   `localhost` and `*`, so "only the proxy" is the expressible rule; the proxy enforces the allowlist). The fetch
