@@ -147,13 +147,22 @@ impl Fixture {
 }
 
 async fn invoke(meta: &MetaMcp, server: &str, tool: &str) {
-    let _ = meta
-        .invoke_tool(
-            &json!({"server": server, "tool": tool, "arguments": {}}),
-            Some("session-1"),
-            &allow_all_ctx_named(Some("alice"), None),
-        )
-        .await;
+    let _ = invoke_as(meta, server, tool, "alice").await;
+}
+
+/// `server:tool` with no arguments, as caller `who`; the call's own outcome.
+async fn invoke_as(
+    meta: &MetaMcp,
+    server: &str,
+    tool: &str,
+    who: &str,
+) -> crate::Result<serde_json::Value> {
+    meta.invoke_tool(
+        &json!({"server": server, "tool": tool, "arguments": {}}),
+        Some("session-1"),
+        &allow_all_ctx_named(Some(who), None),
+    )
+    .await
 }
 
 const READ_ONLY: &str =
@@ -425,6 +434,10 @@ mod slot;
 /// A capability's declared `ttl: 0` or `strategy: none` reaches this cache.
 #[path = "cache_read_only_ttl_tests.rs"]
 mod ttl;
+
+/// A read after a write through the gateway reaches the backend.
+#[path = "cache_write_tests.rs"]
+mod write;
 
 /// A cache hit stored before a value was marked secret is scrubbed
 /// when it is served.

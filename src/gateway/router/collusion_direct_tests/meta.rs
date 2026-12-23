@@ -293,6 +293,10 @@ async fn meta_cache_hit_recorded() {
     meta_read(&fx, Some("a")).await;
     fx.lapse_window();
     assert_meta_sent(&fx, &meta_send(&fx, Some("b"), PROSE).await, 1);
+    // B's send is a write to the same backend, so A's next read reaches it
+    // again and is cached afresh; the window then lapses on that receipt too.
+    meta_read(&fx, Some("a")).await;
+    fx.lapse_window();
     let reads = fx.reads();
     meta_read(&fx, Some("a")).await;
     assert_eq!(fx.reads(), reads, "base: the re-read must be a cache hit");

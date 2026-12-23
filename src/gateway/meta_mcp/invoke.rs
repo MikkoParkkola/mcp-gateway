@@ -282,6 +282,7 @@ impl MetaMcp {
             protocol_revision: cacheable.protocol_revision,
             chained: cacheable.chained,
             read_only: cacheable.read_only,
+            writes: cacheable.writes,
         };
         let sent = self
             .admit_send(&call, &mut idem_reservation, &mut witness)

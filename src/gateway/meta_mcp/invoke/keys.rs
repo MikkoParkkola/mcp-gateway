@@ -69,11 +69,13 @@ pub(super) struct PreSendIn<'a, 'c> {
     pub(super) client_claim: &'a Option<ClientClaim>,
 }
 
-/// S5's output: whether the call may be served from the cache.
+/// S5's output: whether the call may be served from the cache, and the
+/// backend's write count the cache was read under (the store reuses it).
 pub(super) struct Cacheable {
     pub(super) protocol_revision: Option<&'static str>,
     pub(super) chained: bool,
     pub(super) read_only: bool,
+    pub(super) writes: u64,
 }
 
 impl MetaMcp {
@@ -250,12 +252,8 @@ impl MetaMcp {
         // replaces had no effect to lose. Absent means deny: an unannotated
         // tool, an undiscovered slot and a write all go to the backend, and
         // their answers are never stored.
-        let read_only = self.cache_admits(
-            (server, tool),
-            backend.as_deref(),
-            dispatch_binding.as_deref(),
-        );
         let (be, bind) = (backend.as_deref(), dispatch_binding.as_deref());
+        let read_only = self.cache_admits((server, tool), be, bind);
         self.note_declared_effect((server, tool), be, bind);
         note_dispatch_slot(caller.execution, be, bind);
         // U12: a web UI call runs only as the call the route checked, and a
@@ -272,6 +270,10 @@ impl MetaMcp {
             );
             return Err(refusal);
         }
+        let writes = self
+            .cache
+            .as_ref()
+            .map_or(0, |cache| cache.writes_seen(server));
         // A web UI call runs the tool itself: a stored answer is not a run.
         if read_only
             && !crate::gateway::ui_call_runs_live()
@@ -283,7 +285,7 @@ impl MetaMcp {
                 (want_full, chained),
                 protocol_revision,
                 arguments,
-                (projection_key_suffix, caller_principal),
+                (projection_key_suffix, caller_principal, writes),
                 (&profile.name, policy_epoch),
                 (arm_key, tool_key),
                 api_key_name,
@@ -301,6 +303,7 @@ impl MetaMcp {
             protocol_revision,
             chained,
             read_only,
+            writes,
         }))
     }
 }
