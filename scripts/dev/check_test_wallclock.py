@@ -11,7 +11,8 @@ above it:
     // limit-under-test (<basis>): <reason, at least three words>
 
 <basis> is fires-only (the row asserts only that the limit fires), paused-clock (tokio start_paused), injected-clock
-(the test supplies the instant), absorbed-by: NAME (a named generous bound dominates it) or floor-raised: NAME
+(the test supplies the instant), absorbed-by: NAME (a named generous bound, or a median over many cases, dominates
+it) or floor-raised: NAME
 (production code raises the value; NAME is the function). Unmarked literals that already exist are frozen per file in
 scripts/dev/test-wallclock-ceilings.tsv: a count above its ceiling fails, and so does a count below it ("lower it"),
 so the list only ever tightens. With --base REV the list's total may not exceed REV's total, so a hand edit cannot

@@ -44,7 +44,7 @@ where
         if !is_audit_stall(&answer) || Instant::now() >= bound {
             return answer;
         }
-        // timing: a pause between tries, never a window; the bound above is the hang guard.
+        // A pause between tries, never a window; the bound above is the hang guard.
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }

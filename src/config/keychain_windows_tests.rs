@@ -43,7 +43,8 @@ fn a_delete_that_overran_its_bound_is_tried_again() {
     static CALLS: AtomicUsize = AtomicUsize::new(0);
     fn slow_then_quick(_: &str) -> Result<(), win_cred::CredError> {
         if CALLS.fetch_add(1, Ordering::SeqCst) == 0 {
-            // timing: the forced overrun of the store's bound, never a window.
+            // The forced overrun of the store's bound, never a window.
+            // timing: fixture
             std::thread::sleep(super::keychain::BOUND + Duration::from_secs(1));
         }
         Ok(())
@@ -58,7 +59,6 @@ fn a_delete_that_overran_its_bound_is_tried_again() {
 
 #[test]
 fn an_entry_reads_back_and_a_missing_one_is_missing() {
-    use crate::secret_store::SecretStore;
     let name = fresh("read");
     win_cred::create(&name, SENTINEL).expect("create");
     let read = WindowsKeychain::new().read(&name);

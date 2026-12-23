@@ -23,7 +23,8 @@ async fn a_request_that_dials_late_still_reaches_the_barrier() {
     let client = trusting_client(&fixture);
     let url = fixture.url("/.well-known/oauth-authorization-server");
     let call = tokio::spawn(async move {
-        // timing: a forced delay before the request, the condition under test; never a window.
+        // A forced delay before the request, the condition under test; never a window.
+        // timing: precondition
         tokio::time::sleep(LATE).await;
         client.get_metadata(&url).await
     });

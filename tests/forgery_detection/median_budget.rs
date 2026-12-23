@@ -11,6 +11,7 @@
 use std::time::Duration;
 
 /// The budget the criterion states.
+// limit-under-test (absorbed-by: median): a few stalled cases cannot move the median of 110
 pub const BUDGET: Duration = Duration::from_millis(100);
 
 /// The median of `latencies`, the upper middle for an even count; `None` when
@@ -29,14 +30,18 @@ pub fn within_budget(latencies: &[Duration]) -> bool {
 
 #[test]
 fn one_preempted_case_does_not_fail_the_budget() {
+    // limit-under-test (injected-clock): the row hands in these latencies, nothing is timed
     let mut latencies = vec![Duration::from_micros(40); 109];
+    // limit-under-test (injected-clock): the row hands in these latencies, nothing is timed
     latencies.push(Duration::from_millis(362));
     assert!(within_budget(&latencies));
 }
 
 #[test]
 fn a_detector_slow_on_most_cases_fails_the_budget() {
+    // limit-under-test (injected-clock): the row hands in these latencies, nothing is timed
     let mut latencies = vec![Duration::from_millis(150); 56];
+    // limit-under-test (injected-clock): the row hands in these latencies, nothing is timed
     latencies.extend(vec![Duration::from_micros(40); 54]);
     assert!(!within_budget(&latencies));
 }
