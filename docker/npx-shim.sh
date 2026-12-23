@@ -18,9 +18,12 @@ while (($#)); do
 done
 if [ -n "${cmd}" ]; then
   (($# == 0)) || die "-c takes no further arguments"
+  ((${#pkgs[@]})) || die "-c needs -p/--package naming what to install"
   set -- -c "${cmd}"
 fi
 (($#)) || die "no package or command given"
+# Like npx: a project's own installed bin wins over a download.
+if ((${#pkgs[@]} == 0)) && [[ $1 != */* ]] && [ -x "node_modules/.bin/$1" ]; then exec "node_modules/.bin/$1" "${@:2}"; fi
 # The gateway gives each npx backend its own npm_config_cache; keep pnpm in it.
 if [ -n "${npm_config_cache:-}" ]; then
   export pnpm_config_cache_dir="${pnpm_config_cache_dir:-${npm_config_cache}/pnpm-cache}"
