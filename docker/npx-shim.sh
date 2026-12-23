@@ -25,19 +25,28 @@ if [ -n "${cmd}" ]; then
   set -- -c "${cmd}"
 fi
 (($#)) || die "no package or command given"
-# Like npx, a bin installed in the working directory's project wins over a
-# download (this directory only; npx also walks up through parent folders).
-if ((${#pkgs[@]} == 0)) && [[ $1 != */* ]] && [ -x "node_modules/.bin/$1" ]; then exec "node_modules/.bin/$1" "${@:2}"; fi
-# A pnpm setting the operator left unset, in either spelling pnpm reads.
-unset_setting() { local up="${1^^}"; [ -z "${!1+x}" ] && [ -z "${!up+x}" ]; }
-# The gateway gives each npx backend its own npm_config_cache; keep pnpm in it.
-default() { if unset_setting "$1"; then export "$1=$2"; fi; }
-if [ -n "${npm_config_cache:-}" ]; then
-  default pnpm_config_cache_dir "${npm_config_cache}/pnpm-cache"
-  default pnpm_config_store_dir "${npm_config_cache}/pnpm-store"
+# Like npx, a bin installed in the project wins over a download: the working
+# directory's node_modules/.bin, then each parent folder's, up to the root.
+if ((${#pkgs[@]} == 0)) && [[ $1 != */* ]]; then
+  dir="${PWD}"
+  while :; do
+    if [ -x "${dir%/}/node_modules/.bin/$1" ]; then exec "${dir%/}/node_modules/.bin/$1" "${@:2}"; fi
+    [ -n "${dir}" ] && [ "${dir}" != / ] || break
+    dir="${dir%/*}"
+  done
 fi
-# npx runs dependency install scripts and takes a version as soon as it is
-# published; pnpm's defaults may do neither.
+# Sets a pnpm setting the operator left unset, in either spelling pnpm reads.
+default() { local up="${1^^}"; if [ -z "${!1+x}" ] && [ -z "${!up+x}" ]; then export "$1=$2"; fi; }
+# A set npm_config_cache means the gateway manages this backend's cache: pnpm's
+# store and cache always go under it, so backends share nothing and the
+# gateway's cache repair clears pnpm's tree with it. The uppercase spellings are
+# dropped so they cannot point pnpm elsewhere.
+if [ -n "${npm_config_cache:-}" ]; then
+  unset PNPM_CONFIG_CACHE_DIR PNPM_CONFIG_STORE_DIR
+  export pnpm_config_cache_dir="${npm_config_cache}/pnpm-cache" pnpm_config_store_dir="${npm_config_cache}/pnpm-store"
+fi
+# As npx does: run dependency install scripts, and take a version as soon as
+# it is published.
 default pnpm_config_dangerously_allow_all_builds true
 default pnpm_config_minimum_release_age 0
 exec pnpm "${quiet[@]}" dlx "${pkgs[@]}" "$@"
