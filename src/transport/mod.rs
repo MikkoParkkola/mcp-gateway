@@ -10,6 +10,10 @@ pub(crate) use http::start_hook;
 mod lender;
 pub(crate) mod notification_sink;
 pub(crate) mod notify_ingress;
+// The macOS preview's escapee scan reads a process's start-time environment
+// through it; its rows run on every unix test build.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+pub(crate) mod procargs;
 // Also built for unix tests, whose rows drive the pipe directly; the
 // re-exports below are the route's and so webui-only.
 #[cfg(any(feature = "webui", all(test, unix)))]
@@ -42,7 +46,9 @@ pub(crate) use self::lender::{Lender, LentCredential, Loan, Refusal, SendCheck};
 pub(crate) use self::preview_pipe::{PipeFailure, PreviewPipe};
 // For src/preview_sandbox only: its macOS launcher reads these through here.
 #[cfg(target_os = "macos")]
-pub(crate) use self::stdio::{footprint, group_members, leader_start};
+pub(crate) use self::stdio::{
+    all_pids, footprint, group_members, leader_start, marked, seen, signal_same,
+};
 // Only the A2A deferred cancel counts its refusal from outside the lender.
 #[cfg(feature = "a2a")]
 pub(crate) use self::lender::count_refusal;

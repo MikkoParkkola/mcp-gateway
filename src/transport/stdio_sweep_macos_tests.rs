@@ -102,6 +102,7 @@ impl Probe for Script {
 fn found(ppid: u32, start: u64) -> Lookup {
     Lookup::Found(Info {
         ppid,
+        ruid: 501,
         start,
         state: ProcState::Running,
     })
@@ -207,22 +208,23 @@ fn errno_maps_to_gone_foreign_or_failed() {
 
 #[test]
 fn a_record_is_decoded_only_for_the_pid_asked() {
-    let found = decode(10, 10, 4, 4, 100, 5);
+    let found = decode(10, 10, 4, 501, 4, 100, 5);
     assert_eq!(
         found,
         Lookup::Found(Info {
             ppid: 4,
+            ruid: 501,
             start: 100_000_005,
             state: ProcState::Stopped,
         })
     );
     assert_eq!(
-        decode(10, 11, 4, 2, 100, 5),
+        decode(10, 11, 4, 501, 2, 100, 5),
         Lookup::Missing(Miss::Failed),
         "a record that names another pid"
     );
     assert_eq!(
-        decode(10, 10, 4, 2, 100, 1_000_000),
+        decode(10, 10, 4, 501, 2, 100, 1_000_000),
         Lookup::Missing(Miss::Failed),
         "a start time that is not a fraction of a second"
     );

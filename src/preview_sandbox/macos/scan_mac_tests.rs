@@ -1,0 +1,333 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The escapee scan against macOS itself: the environment read finds the
+//! exact marker in a live child, and never answers absent for one whose
+//! environment nears the size limit; a double-forked escapee shown alive is
+//! found and killed; one that re-executed with an empty environment is not
+//! found but cannot read a protected file or connect anywhere; and a
+//! set-uid program under the run profile is told apart in its three ways.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use super::super::profile::{ProfileInputs, Reach, build};
+use super::{GroupKill, Host, scan};
+use crate::transport::procargs::{Mark, Seen};
+
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// A unique preview id per row, so rows never see each other's processes.
+fn preview_id(row: &str) -> String {
+    format!("{row}-{}", std::process::id())
+}
+
+fn entry(id: &str) -> Vec<u8> {
+    format!("{}={id}", super::super::MARK).into_bytes()
+}
+
+/// A `sleep 60` child with the marker for `id` and `extra` in its
+/// environment.
+fn marked_sleep(id: &str, extra: &[(&str, String)]) -> Child {
+    let mut command = Command::new("/bin/sleep");
+    command.arg("60").env(super::super::MARK, id);
+    for (name, value) in extra {
+        command.env(name, value);
+    }
+    command.spawn().expect("start sleep")
+}
+
+/// Wait until `path` holds a pid, written by a process that has detached.
+fn read_pid(path: &Path) -> u32 {
+    let started = Instant::now();
+    loop {
+        if let Some(pid) = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+        {
+            return pid;
+        }
+        assert!(started.elapsed() < PATIENCE, "no pid in {}", path.display());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// End `pid` if a row left it running.
+fn end(pid: u32) {
+    if let Some(pid) = i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+    }
+}
+
+#[test]
+fn the_environment_read_finds_the_exact_marker_in_a_live_child() {
+    let id = preview_id("read");
+    let mut child = marked_sleep(&id, &[]);
+    let pid = child.id();
+    assert_eq!(crate::transport::marked(pid, &entry(&id)), Mark::Present);
+    let other = entry(&format!("{id}x"));
+    assert_eq!(crate::transport::marked(pid, &other), Mark::Absent);
+    assert_eq!(
+        crate::transport::marked(std::process::id(), &entry(&id)),
+        Mark::Absent,
+        "the test process does not carry the child's marker"
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[test]
+fn an_environment_near_the_size_limit_is_never_read_as_absent() {
+    let id = preview_id("near");
+    // macOS allows 1 MiB of arguments and environment together; a value just
+    // under it fills the record, which then reads present or unreadable.
+    for size in [900 * 1024, 1000 * 1024] {
+        let mut command = Command::new("/bin/sleep");
+        command
+            .arg("60")
+            .env("PAD", "a".repeat(size))
+            .env(super::super::MARK, &id);
+        let Ok(mut child) = command.spawn() else {
+            // The kernel refused an environment this large (E2BIG): nothing
+            // ran, so there is nothing to read.
+            continue;
+        };
+        let mark = crate::transport::marked(child.id(), &entry(&id));
+        assert_ne!(mark, Mark::Absent, "{size} bytes");
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+#[test]
+fn a_live_double_forked_escapee_is_found_and_killed() {
+    let id = preview_id("escapee");
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let pid_file = dir.path().join("pid");
+    // Fork, leave the group with setsid, fork again, then become `sleep`:
+    // the escapee's parent is gone and it is in a session of its own.
+    let script = format!(
+        "use POSIX; exit if fork; POSIX::setsid(); exit if fork; \
+         open(my $f, '>', '{}') or die; print $f $$; close $f; exec '/bin/sleep', '60';",
+        pid_file.display()
+    );
+    let mut leader = Command::new("/usr/bin/perl")
+        .arg("-e")
+        .arg(script)
+        .env(super::super::MARK, &id)
+        .stdin(Stdio::null())
+        .spawn()
+        .expect("start perl");
+    let since = crate::transport::leader_start(leader.id()).expect("the leader's start");
+    let _ = leader.wait();
+    let escapee = read_pid(&pid_file);
+    assert!(
+        matches!(crate::transport::seen(escapee), Seen::Live { .. }),
+        "the escapee is alive before the clean-up"
+    );
+    let found = scan(
+        &mut Host::new(&id),
+        GroupKill::Took,
+        since,
+        std::process::id(),
+    );
+    let after = crate::transport::seen(escapee);
+    end(escapee);
+    assert!(found.killed.contains(&escapee), "{found:?}");
+    assert!(
+        matches!(after, Seen::Gone | Seen::Zombie { .. }),
+        "{after:?}"
+    );
+}
+
+/// The run profile for a preview home at `home`, with `protected` denied.
+fn run_profile(home: &Path, protected: &[PathBuf]) -> String {
+    build(&ProfileInputs {
+        home,
+        protected,
+        reach: Reach::Nothing,
+    })
+    .expect("the run profile")
+    .text
+}
+
+/// A perl probe: try to read `canary` and to connect to `port` on loopback,
+/// write both answers to `out`, then sleep.
+fn probe(canary: &Path, port: u16, out: &Path) -> String {
+    format!(
+        "use Socket; my $r = open(my $c, '<', '{canary}') ? 'read' : 'denied'; \
+         socket(my $s, PF_INET, SOCK_STREAM, 0); \
+         my $n = connect($s, sockaddr_in({port}, inet_aton('127.0.0.1'))) ? 'net' : 'denied'; \
+         open(my $o, '>', '{out}.tmp') or die; print $o \"$$ $r $n\"; close $o; \
+         rename('{out}.tmp', '{out}'); sleep 60;",
+        canary = canary.display(),
+        out = out.display(),
+    )
+}
+
+/// Wait for `out` and split it into the pid and the two answers.
+fn answers(out: &Path) -> (u32, String, String) {
+    let started = Instant::now();
+    loop {
+        if let Ok(text) = std::fs::read_to_string(out) {
+            let mut parts = text.split_whitespace().map(str::to_owned);
+            let pid = parts.next().and_then(|p| p.parse().ok()).expect("a pid");
+            let read = parts.next().expect("the read answer");
+            let net = parts.next().expect("the connect answer");
+            return (pid, read, net);
+        }
+        assert!(started.elapsed() < PATIENCE, "no answer: {}", out.display());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn an_escapee_that_drops_its_environment_is_not_found_but_stays_confined() {
+    let id = preview_id("cleared");
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let home = dir.path().join("home");
+    let secret = dir.path().join("secret");
+    std::fs::create_dir_all(&home).expect("the home");
+    std::fs::create_dir_all(&secret).expect("the protected dir");
+    let canary = secret.join("canary");
+    std::fs::write(&canary, "canary").expect("the canary");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a listener");
+    let port = listener.local_addr().expect("its port").port();
+
+    // The positive control: outside the profile the same probe reads the
+    // canary and connects.
+    let control_out = dir.path().join("control");
+    let mut control = Command::new("/usr/bin/perl")
+        .arg("-e")
+        .arg(probe(&canary, port, &control_out))
+        .spawn()
+        .expect("start the control");
+    let (_, read, net) = answers(&control_out);
+    let _ = control.kill();
+    let _ = control.wait();
+    assert_eq!((read.as_str(), net.as_str()), ("read", "net"), "control");
+
+    // Under the run profile: double-fork, then re-execute with an empty
+    // environment, which drops the marker.
+    let out = home.join("out");
+    let inner = probe(&canary, port, &out).replace('\'', "\\'");
+    let script = format!(
+        "use POSIX; exit if fork; POSIX::setsid(); exit if fork; \
+         exec '/usr/bin/env', '-i', '/usr/bin/perl', '-e', '{inner}';"
+    );
+    let mut leader = Command::new("/usr/bin/sandbox-exec")
+        .arg("-p")
+        .arg(run_profile(&home, std::slice::from_ref(&secret)))
+        .arg("/usr/bin/perl")
+        .arg("-e")
+        .arg(script)
+        .env(super::super::MARK, &id)
+        .spawn()
+        .expect("start sandbox-exec");
+    let since = crate::transport::leader_start(leader.id()).expect("the leader's start");
+    let _ = leader.wait();
+    let (escapee, read, net) = answers(&out);
+    let found = scan(
+        &mut Host::new(&id),
+        GroupKill::Took,
+        since,
+        std::process::id(),
+    );
+    end(escapee);
+    assert!(!found.killed.contains(&escapee), "no marker, not found");
+    assert_eq!(read, "denied", "the protected canary stays unreadable");
+    assert_eq!(net, "denied", "no network under the run profile");
+}
+
+/// The effective user of a running `pid`, as `ps` prints it.
+fn effective_uid(pid: u32) -> Option<u32> {
+    let out = Command::new("/bin/ps")
+        .args(["-o", "uid=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    String::from_utf8(out.stdout).ok()?.trim().parse().ok()
+}
+
+/// How a program started under the run profile ended up.
+#[derive(Debug, PartialEq, Eq)]
+enum Started {
+    Refused,
+    RanAs(u32),
+}
+
+/// Start `program 30` (under the run profile for `home` when `profile` is
+/// given) and tell a refused exec from a running process and its user.
+fn start(program: &Path, profile: Option<&str>) -> Started {
+    let mut command = match profile {
+        Some(text) => {
+            let mut c = Command::new("/usr/bin/sandbox-exec");
+            c.arg("-p").arg(text).arg(program);
+            c
+        }
+        None => Command::new(program),
+    };
+    let mut child = command
+        .arg("30")
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start");
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(1) {
+        if let Ok(Some(_)) = child.try_wait() {
+            return Started::Refused;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let uid = effective_uid(child.id());
+    let _ = Command::new("/usr/bin/sudo")
+        .args(["-n", "/bin/kill", "-9", &child.id().to_string()])
+        .status();
+    let _ = child.kill();
+    let _ = child.wait();
+    Started::RanAs(uid.expect("the running program's user"))
+}
+
+/// Whether `sudo -n` runs `args`.
+fn sudo(args: &[&str]) -> bool {
+    Command::new("/usr/bin/sudo")
+        .arg("-n")
+        .args(args)
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[test]
+fn a_set_uid_program_under_the_run_profile_is_refused_or_not_elevated() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).expect("the home");
+    let plain = home.join("plain-sleep");
+    std::fs::copy("/bin/sleep", &plain).expect("copy sleep");
+    let fixture = home.join("suid-sleep");
+    let fixture_text = fixture.to_string_lossy().into_owned();
+    if !(sudo(&["/bin/cp", "/bin/sleep", &fixture_text])
+        && sudo(&["/usr/sbin/chown", "root", &fixture_text])
+        && sudo(&["/bin/chmod", "4755", &fixture_text]))
+    {
+        crate::test_wait::skip_or_fail("passwordless sudo, to make the set-uid fixture");
+        return;
+    }
+    let profile = run_profile(&home, &[]);
+    let ours = rustix::process::getuid().as_raw();
+    // Controls: outside the profile the fixture runs as root, and under the
+    // profile a plain copy from the same home runs as us.
+    assert_eq!(start(&fixture, None), Started::RanAs(0), "the control");
+    assert_eq!(start(&plain, Some(&profile)), Started::RanAs(ours));
+    match start(&fixture, Some(&profile)) {
+        Started::Refused => eprintln!("set-uid exec refused under the run profile"),
+        Started::RanAs(uid) if uid == ours => eprintln!("set-uid exec ran without elevation"),
+        // The scan's skip of other users' processes would then miss an
+        // escapee: the run profile needs a deny first.
+        Started::RanAs(uid) => panic!("a set-uid program ran elevated (uid {uid})"),
+    }
+    let _ = sudo(&["/bin/rm", "-f", &fixture_text]);
+}

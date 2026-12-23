@@ -699,7 +699,9 @@ mod macos;
 pub(super) use macos::MacTable;
 // The macOS preview's memory watchdog reads these two, and nothing else here.
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{footprint, group_members, leader_start};
+pub(crate) use macos::{
+    all_pids, footprint, group_members, leader_start, marked, seen, signal_same,
+};
 
 /// The table of the host the gateway runs on.
 #[cfg(target_os = "linux")]

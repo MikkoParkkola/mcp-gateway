@@ -298,9 +298,10 @@ allowed prefix (for example by `MCP_GATEWAY_CONFIG_DIR` under `/usr/local/etc`) 
 descendant that calls `setsid` or double-forks (no PID namespace, no subreaper, no cgroups; kqueue `NOTE_TRACK`
 returns `ENOTSUP`); measured here, one survives and is reparented to launchd. Every process inherits
 `MCP_PREVIEW_MARK=<preview id>`. After the group kill the launcher reads each candidate's environment as whole
-entries through `KERN_PROCARGS2` (via a safe crate, `sysinfo`'s process environment reader the candidate,
-confirmed by the source-read gate below; never by parsing `ps` text, which a process can shape), matches the
-exact entry, considers only pids that started after the preview began, never the gateway's own pid, SIGKILLs
+entries through `KERN_PROCARGS2` (one `sysctl` call in ADR-030's macOS process-table module, by its 2026-12-23
+amendment: no dependency in the lock file wraps it safely; never by parsing `ps` text, which a process can shape), matches the
+exact entry, considers only pids that started at or after the preview's start (an equal start counts: the clock's
+resolution can put a child at the same moment, and the marker decides), never the gateway's own pid, SIGKILLs
 each match, and repeats the scan until one finds no marked pid, with a 2 s deadline. It fails closed: a
 process of the gateway's user, started after the preview began, whose environment cannot be read counts as a
 survivor, never as clean; a pid left at the
@@ -353,7 +354,7 @@ refused host has no `Isolation`, only the refusal.
   commit adds the pinned dependency, its source is read from the crate cache before any code calls it, and
   cargo-deny and the repo's supply-chain checks run on it. For the seccomp filter (`seccompiler`) the read
   confirms `apply_filter` and the `BpfProgram` type have no `unsafe` in their public API (a reviewer read them
-  as safe; not yet re-read here); for the macOS process-environment reader (`sysinfo`, the candidate), the same. If either needs `unsafe`,
+  as safe; not yet re-read here). The macOS process-environment read needs no crate: it is ADR-030's amendment. If the filter needs `unsafe`,
   work stops and it becomes an ADR-016-style maintainer decision, not one taken in the PR.
 
 ## Acceptance (the sandbox's tests prove these; each denial has its positive control)

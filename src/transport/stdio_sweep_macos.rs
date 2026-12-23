@@ -91,6 +91,7 @@ fn judge_fill(returned: i32, slots: usize) -> Fill {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Info {
     ppid: u32,
+    ruid: u32,
     start: u64,
     state: ProcState,
 }
@@ -127,14 +128,23 @@ fn miss_of(errno: Option<i32>) -> Miss {
 
 /// Decode the fields of a `proc_bsdinfo` record the kernel returned for
 /// `asked`. A record that names another pid, or whose start time does not fit,
-/// is a failure, never a process.
-fn decode(asked: u32, named: u32, parent: u32, status: u32, sec: u64, usec: u64) -> Lookup {
+/// is a failure, never a process. `ruid` is the real user id.
+fn decode(
+    asked: u32,
+    named: u32,
+    parent: u32,
+    ruid: u32,
+    status: u32,
+    sec: u64,
+    usec: u64,
+) -> Lookup {
     if named != asked {
         return Lookup::Missing(Miss::Failed);
     }
     match start_micros(sec, usec) {
         Some(start) => Lookup::Found(Info {
             ppid: parent,
+            ruid,
             start,
             state: status_of(status),
         }),
@@ -264,6 +274,7 @@ impl Probe for Libproc {
             pid,
             record.pbi_pid,
             record.pbi_ppid,
+            record.pbi_ruid,
             record.pbi_status,
             record.pbi_start_tvsec,
             record.pbi_start_tvusec,
@@ -380,6 +391,132 @@ pub(crate) fn footprint(pid: u32) -> Option<u64> {
     // valid in any case.
     let record = unsafe { record.assume_init() };
     Some(record.ri_phys_footprint)
+}
+
+/// The most bytes one argument record may hold: macOS's `ARG_MAX`.
+#[cfg(target_os = "macos")]
+const PROCARGS_CAP: usize = 1 << 20;
+
+/// Every pid on the host, for the preview's escapee scan; `None` when the
+/// listing fails.
+#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the macOS preview's escapee scan reads it once the preview is wired"
+    )
+)]
+pub(crate) fn all_pids() -> Option<Vec<u32>> {
+    Libproc.list()
+}
+
+/// `pid` as the escapee scan sees it: its start time, whether its real user
+/// is ours, and whether it is stopped or a zombie. The real user covers a
+/// set-uid program that only changed its effective user: it still reads as
+/// ours. It does not cover one that really became root and set its real
+/// user too: that reads as a system service. Whether a preview can run a
+/// set-uid program at all is what the scan's set-uid row decides.
+#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the macOS preview's escapee scan reads it once the preview is wired"
+    )
+)]
+pub(crate) fn seen(pid: u32) -> crate::transport::procargs::Seen {
+    use crate::transport::procargs::Seen;
+    match Libproc.info(pid) {
+        Lookup::Found(info) => match info.state {
+            ProcState::Zombie => Seen::Zombie { start: info.start },
+            ProcState::Stopped | ProcState::Running => Seen::Live {
+                start: info.start,
+                ours: info.ruid == rustix::process::getuid().as_raw(),
+                stopped: matches!(info.state, ProcState::Stopped),
+            },
+        },
+        Lookup::Missing(Miss::Gone) => Seen::Gone,
+        Lookup::Missing(Miss::Foreign) => Seen::Foreign,
+        Lookup::Missing(Miss::Failed) => Seen::Failed,
+    }
+}
+
+/// Signal `pid` for the escapee scan only if it still started at `start`:
+/// the table's own by-pid signal, which re-reads the identity first and
+/// kills only a stopped process.
+#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the macOS preview's escapee scan signals through it once the preview is wired"
+    )
+)]
+pub(crate) fn signal_same(
+    pid: u32,
+    start: u64,
+    signal: crate::transport::procargs::Signal,
+) -> crate::transport::procargs::Signalled {
+    use crate::transport::procargs::{Signal, Signalled};
+    let sig = match signal {
+        Signal::Stop => Sig::Stop,
+        Signal::Cont => Sig::Cont,
+        Signal::Kill => Sig::Kill,
+    };
+    match MacTable::new().signal(Identity { pid, start }, sig, false) {
+        Ok(_) => Signalled::Sent,
+        Err(SignalError::Mismatch) => Signalled::Moved,
+        Err(SignalError::Denied | SignalError::Failed | SignalError::NotStopped) => {
+            Signalled::Failed
+        }
+    }
+}
+
+/// Whether `pid`'s start-time environment holds `marker` as a whole entry.
+/// ADR-030's amendment for the preview's escapee scan: the one `sysctl`
+/// call added. The record holds the process's command line and
+/// environment; neither leaves this function (contract 9).
+#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the macOS preview's escapee scan reads it once the preview is wired"
+    )
+)]
+pub(crate) fn marked(pid: u32, marker: &[u8]) -> crate::transport::procargs::Mark {
+    use crate::transport::procargs::{Mark, decode};
+    let Ok(pid) = libc::c_int::try_from(pid) else {
+        return Mark::Unreadable;
+    };
+    let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mut record = vec![0u8; PROCARGS_CAP];
+    let mut len: libc::size_t = record.len();
+    // SAFETY: contract 1 and 9: `name` is a live array of the three ints
+    // the call is told; `record` is a Rust-owned, initialised buffer of
+    // exactly `len` bytes, so the kernel writes at most its length and
+    // stores the bytes it wrote in `len`; no new value is set.
+    let returned = unsafe {
+        libc::sysctl(
+            name.as_mut_ptr(),
+            3,
+            record.as_mut_ptr().cast(),
+            &raw mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let mark = match record.get(..len) {
+        Some(bytes) if returned == 0 && !bytes.is_empty() && len < record.len() => {
+            decode(bytes, marker)
+        }
+        _ => Mark::Unreadable,
+    };
+    record.fill(0);
+    // Keeps the overwrite from being dropped as a store nobody reads.
+    std::hint::black_box(&record);
+    mark
 }
 
 /// One reading for the sweep: the whole table, with the seeds a complete scan

@@ -10,4 +10,10 @@
 
 pub(super) mod profile;
 
+pub(super) mod scan;
+
 pub(super) mod watchdog;
+
+/// The environment variable every preview process inherits (ADR-027
+/// Cleanup); its value is the preview id.
+pub(crate) const MARK: &str = "MCP_PREVIEW_MARK";
