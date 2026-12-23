@@ -172,18 +172,19 @@ impl CapabilityBackend {
         self.lock.read().observed().clone()
     }
 
-    /// The lock a fresh look at the disk puts in force: the lock the rug-pull
-    /// scan judged its records by, which may not be committed with a catalogue
-    /// yet. A lock the disk does not hold whole leaves the one in force.
-    /// Blocking.
+    /// The lock the disk holds right now, with no fallback to the lock in
+    /// force: `Ok(None)` when there is no lock file, `Err(())` when there is
+    /// one that cannot be used (unreadable or misplaced). Blocking.
     #[cfg(feature = "webui")]
-    pub(crate) fn lock_on_disk_now(&self) -> Option<std::sync::Arc<Lock>> {
-        if let Some((config, roots)) = self.lock_inputs()
-            && let Observed::Present(lock) = observe(&config, &roots)
-        {
-            return Some(std::sync::Arc::new(lock));
+    pub(crate) fn lock_on_disk_raw(&self) -> Result<Option<Lock>, ()> {
+        let Some((config, roots)) = self.lock_inputs() else {
+            return Ok(None);
+        };
+        match observe(&config, &roots) {
+            Observed::Present(lock) => Ok(Some(lock)),
+            Observed::Missing => Ok(None),
+            Observed::Unreadable(_) | Observed::Misplaced(_) => Err(()),
         }
-        self.lock_in_force()
     }
 
     /// Read the lock for one reload, from the roots the reload will build

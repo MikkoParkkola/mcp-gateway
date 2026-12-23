@@ -34,6 +34,10 @@
 
 mod attribution;
 mod backend;
+#[cfg(tp1)]
+#[cfg(test)]
+#[cfg(feature = "webui")]
+mod backend_rug_pull_locks_tests;
 #[cfg(test)]
 pub(crate) mod op_gate;
 #[cfg(test)]
