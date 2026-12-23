@@ -252,12 +252,8 @@ impl MetaMcp {
         // replaces had no effect to lose. Absent means deny: an unannotated
         // tool, an undiscovered slot and a write all go to the backend, and
         // their answers are never stored.
-        let read_only = self.cache_admits(
-            (server, tool),
-            backend.as_deref(),
-            dispatch_binding.as_deref(),
-        );
         let (be, bind) = (backend.as_deref(), dispatch_binding.as_deref());
+        let read_only = self.cache_admits((server, tool), be, bind);
         self.note_declared_effect((server, tool), be, bind);
         note_dispatch_slot(caller.execution, be, bind);
         // U12: a web UI call runs only as the call the route checked, and a

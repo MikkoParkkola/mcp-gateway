@@ -255,7 +255,7 @@ impl MetaMcp {
         account_credential: super::propagation::DispatchAccount,
         idem_reservation: &mut Option<IdempotencyReservation>,
         witness: &mut nonce_settle::Witnessed<'_, '_>,
-    ) -> Result<Dispatched> {
+    ) -> Result<Dispatched<'_>> {
         let &Call {
             args,
             session_id,

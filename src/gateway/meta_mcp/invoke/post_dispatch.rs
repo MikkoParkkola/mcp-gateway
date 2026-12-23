@@ -308,7 +308,7 @@ impl MetaMcp {
     pub(super) async fn settle_round(
         &self,
         call: &Call<'_, '_>,
-        dispatched: &mut Dispatched,
+        dispatched: &mut Dispatched<'_>,
         bridge_account_credential: &mut super::propagation::DispatchAccount,
         idem_reservation: &mut Option<IdempotencyReservation>,
     ) -> Result<ControlFlow<GuardedValue, Settled>> {
@@ -489,7 +489,7 @@ impl MetaMcp {
     pub(super) fn deliver(
         &self,
         call: &Call<'_, '_>,
-        dispatched: Dispatched,
+        dispatched: Dispatched<'_>,
         settled: Settled,
         idem_reservation: &mut Option<IdempotencyReservation>,
     ) -> Result<TracedOutcome> {
