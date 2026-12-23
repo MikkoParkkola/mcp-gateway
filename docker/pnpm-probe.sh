@@ -1,121 +1,90 @@
 #!/bin/bash
-# Throwaway evidence probe, round 2 (online part): never merged.
-# How pnpm 12's launcher gets its native binary, a pinned install of that
-# binary, install scripts, minimum release age, TMPDIR, and the shim.
+# Throwaway evidence probe, round 3 (online part): never merged.
+# Registry pins for both native packages, the product layout, dependency
+# build scripts, minimum release age, and registry settings.
 set -u
 say() { printf '\n===== %s\n' "$*"; }
 V=12.30.1
-arch="$(uname -m)"; case "${arch}" in x86_64) pa=x64 ;; aarch64) pa=arm64 ;; esac
-say "arch ${arch} -> ${pa}"
+case "$(uname -m)" in x86_64) pa=x64 ;; aarch64) pa=arm64 ;; *) echo "unknown arch"; exit 1 ;; esac
+mkdir -p /tmp/dl && cd /tmp/dl || exit 1
 
-mkdir -p /opt/pnpm /tmp/dl && cd /tmp/dl || exit 1
-curl -fsSL "https://registry.npmjs.org/pnpm/-/pnpm-${V}.tgz" -o pnpm.tgz && tar -xzf pnpm.tgz -C /opt/pnpm --strip-components=1
-say "launcher package.json"; cat /opt/pnpm/package.json
-say "launcher bin/pnpm (sh?)"; head -40 /opt/pnpm/pnpm
-say "native-binary.mjs"; cat /opt/pnpm/native-binary.mjs
-say "install.js"; cat /opt/pnpm/install.js
-say "bin/pnpm.mjs"; head -60 /opt/pnpm/bin/pnpm.mjs
-say "@pnpm names the launcher mentions"; grep -ohE '@pnpm/[a-z0-9.-]+' /opt/pnpm/*.mjs /opt/pnpm/*.js /opt/pnpm/bin/*.mjs /opt/pnpm/package.json | sort -u
-
-say "candidate native packages at ${V}: version, integrity, tarball, files"
-for n in @pnpm/linux-x64 @pnpm/linux-arm64 @pnpm/exe @pnpm/linux-x64-gnu @pnpm/linux-arm64-gnu; do
-  echo "--- ${n}: $(npm view "${n}@${V}" version dist.integrity dist.tarball 2>&1 | tr '\n' ' ' | head -c 400)"
+say "PINS: registry dist.integrity vs sha512 of the downloaded tarball"
+for n in pnpm @pnpm/exe.linux-x64 @pnpm/exe.linux-arm64; do
+  want="$(npm view "${n}@${V}" dist.integrity)"; url="$(npm view "${n}@${V}" dist.tarball)"
+  f="$(basename "${url}")"; curl -fsSL "${url}" -o "${f}"
+  got="sha512-$(openssl dgst -sha512 -binary "${f}" | openssl base64 -A)"
+  [ "${got}" = "${want}" ] && r=AGREE || r=DISAGREE
+  echo "PIN ${r} ${n}@${V} registry=${want} computed=${got} url=${url}"
 done
+say "npm audit signatures over the three packages"
+mkdir -p /tmp/sig && cd /tmp/sig && printf '{"name":"sig","version":"1.0.0"}' > package.json
+npm install --ignore-scripts --force --no-audit --no-fund "pnpm@${V}" "@pnpm/exe.linux-x64@${V}" "@pnpm/exe.linux-arm64@${V}" 2>&1 | tail -3
+npm audit signatures 2>&1 | tail -8
+node -e 'const l=require("./package-lock.json").packages;for(const k of Object.keys(l))if(k)console.log("lock",k,l[k].version,l[k].integrity)'
+cd /tmp/dl
 
-say "minimum release age in the launcher's CHANGELOG"
-grep -n -i -E -B2 -A4 'minimum.?release.?age|minimumReleaseAge' /opt/pnpm/CHANGELOG.md | head -80
-say "build-script policy in the CHANGELOG"
-grep -n -i -E -A3 'onlyBuiltDependencies|allowBuilds|dangerouslyAllowAllBuilds|Ignored build scripts|ERR_PNPM_IGNORED_BUILDS' /opt/pnpm/CHANGELOG.md | head -60
-
-say "registry versions before npm goes"
-for p in @modelcontextprotocol/server-everything bcrypt; do v="$(npm view "$p" version)"; echo "$p latest=$v published=$(npm view "$p" "time[$v]")"; done
-nx="$(npm view typescript dist-tags.next)"; echo "typescript next=${nx} published=$(npm view typescript "time[${nx}]") now=$(date -u +%FT%TZ)"
-echo "${nx}" > /typescript-next
-
-# Pinned native install: the package for this arch, sha512 checked, no launcher.
-n="@pnpm/linux-${pa}"
-want="$(npm view "${n}@${V}" dist.integrity)"; url="$(npm view "${n}@${V}" dist.tarball)"
-say "native ${n}@${V} integrity ${want} url ${url}"
-if [ -n "${url}" ]; then
-  curl -fsSL "${url}" -o native.tgz
-  got="sha512-$(openssl dgst -sha512 -binary native.tgz | openssl base64 -A)"
-  test "${got}" = "${want}" && echo "NATIVE INTEGRITY MATCH" || echo "NATIVE INTEGRITY MISMATCH ${got}"
-  mkdir -p /opt/pnpm-native && tar -xzf native.tgz -C /opt/pnpm-native --strip-components=1
-  say "native package tree"; find /opt/pnpm-native -maxdepth 3 -exec ls -ld {} \; | head -40
-  cat /opt/pnpm-native/package.json
-  exe="$(find /opt/pnpm-native -type f -printf '%s %p\n' | sort -n | tail -1 | cut -d' ' -f2-)"; chmod +x "${exe}"; echo "exe=${exe}"
-  echo "native candidate sha512: $(sha512sum "${exe}")"
-  file "${exe}" 2>/dev/null; ldd "${exe}" 2>&1 | head
-  echo "node-gyp or tar inside native package: $(find /opt/pnpm-native -path '*node-gyp*' -o -path '*node_modules/tar*' | head -3 | tr '\n' ' ')"
-  ln -sf "${exe}" /usr/local/bin/pnpm
-fi
-[ -n "${exe:-}" ] || { echo "NO NATIVE PACKAGE FOUND: falling back to the launcher"; exe=/opt/pnpm/pnpm; ln -sf /opt/pnpm/pnpm /usr/local/bin/pnpm; }
-say "what the real launcher fetches on first run (online, from a copy)"
-cp -a /opt/pnpm /opt/pnpm-run && touch /tmp/launch-marker && sleep 1
-HOME=/tmp/launch-home /opt/pnpm-run/pnpm --version 2>&1 | tail -3
-find / -xdev \( -path /proc -o -path /opt/pnpm-native -o -path /tmp/dl \) -prune -o -newer /tmp/launch-marker -type f -size +1M -print 2>/dev/null | while read -r f; do echo "fetched: ${f} $(sha512sum "${f}" | cut -d' ' -f1)"; done
-echo "launcher strings naming a host:"; grep -ohE 'https?://[a-zA-Z0-9./_${}-]+' /opt/pnpm/native-binary.mjs /opt/pnpm/install.js /opt/pnpm/bin/pnpm.mjs 2>/dev/null | sort -u
-cp -a /opt/pnpm /opt/pnpm-pristine
-
+say "PRODUCT LAYOUT: wrapper in /usr/local/lib/pnpm, native package beside it, install.js links it"
+mkdir -p /usr/local/lib/pnpm/node_modules/@pnpm/exe.linux-${pa}
+tar -xzf "pnpm-${V}.tgz" -C /usr/local/lib/pnpm --strip-components=1
+tar -xzf "exe.linux-${pa}-${V}.tgz" -C "/usr/local/lib/pnpm/node_modules/@pnpm/exe.linux-${pa}" --strip-components=1
+ls -la "/usr/local/lib/pnpm/node_modules/@pnpm/exe.linux-${pa}"
+(cd /usr/local/lib/pnpm && node install.js) 2>&1 | tail -5; echo "install.js exit=$?"
+file /usr/local/lib/pnpm/pnpm; ls -la /usr/local/lib/pnpm/pnpm
+echo "same bytes as the package binary: $(cmp -s /usr/local/lib/pnpm/pnpm "/usr/local/lib/pnpm/node_modules/@pnpm/exe.linux-${pa}/pnpm" && echo yes || echo no)"
+ln -sf /usr/local/lib/pnpm/pnpm /usr/local/bin/pnpm
 rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
-hash -r
-say "pnpm is $(readlink -f "$(command -v pnpm)") version $(pnpm --version 2>&1)"; command -v npm || echo "npm absent"
-say "tar package.json files, all:"; find / -xdev -path '*node_modules/tar/package.json' 2>/dev/null
-say "tar package.json files, excluding /opt/pnpm* (the shipped layout if only the native binary ships):"
-find / -xdev -path '/opt/pnpm*' -prune -o -path '*node_modules/tar/package.json' -print 2>/dev/null
-say "does the native binary look for its JS dist (node-gyp)?"; strings "${exe}" 2>/dev/null | grep -E 'node-gyp|node_modules/pnpm|dist/node_modules' | sort -u | head -15
+hash -r; command -v npm || echo "npm absent"; command -v corepack || echo "corepack absent"
 install -m 0755 /npx-shim.sh /usr/local/bin/npx
+say "pnpm $(pnpm --version 2>&1); npx is $(command -v npx)"
 mkdir -p /po && chmod 777 /po
 asnode() { runuser -u node -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/home/node "$@"; }
 
-say "install scripts: bcrypt@5.1.1 (needs its install script) through the shim"
-mkdir -p /s1 /s2 && chown node:node /s1 /s2
-asnode npm_config_cache=/s1 timeout 300 npx -y -p bcrypt@5.1.1 -c 'echo ran' </dev/null >/po/o 2>/po/e; echo "exit=$?"
-cat /po/o; echo "--- stderr:"; cat /po/e | tail -25
-echo ".node files: $(find /s1 -name '*.node' | head -3 | tr '\n' ' ')"
-say "same with --allow-build=bcrypt"
-asnode pnpm_config_cache_dir=/s2/c pnpm_config_store_dir=/s2/s timeout 300 pnpm dlx --allow-build=bcrypt --package=bcrypt@5.1.1 -c 'echo ran' </dev/null >/po/o 2>/po/e; echo "exit=$?"
-tail -15 /po/e; echo ".node files: $(find /s2 -name '*.node' | head -3 | tr '\n' ' ')"
-say "env switch pnpm_config_dangerously_allow_all_builds=true"
-mkdir -p /s3 && chown node:node /s3
-asnode npm_config_cache=/s3 pnpm_config_dangerously_allow_all_builds=true timeout 300 npx -y -p bcrypt@5.1.1 -c 'echo ran' </dev/null >/po/o 2>/po/e; echo "exit=$?"
-tail -8 /po/e; echo ".node files: $(find /s3 -name '*.node' | head -3 | tr '\n' ' ')"
-mkdir -p /s8 && chown node:node /s8
-asnode npm_config_cache=/s8 PNPM_CONFIG_DANGEROUSLY_ALLOW_ALL_BUILDS=true timeout 300 npx -y -p bcrypt@5.1.1 -c 'echo ran' </dev/null >/po/o 2>/po/e; echo "UPPER exit=$?"
-tail -4 /po/e; echo ".node files: $(find /s8 -name '*.node' | head -3 | tr '\n' ' ')"
+say "DEPENDENCY BUILD SCRIPT: a local package whose dependency bcrypt@5.1.1 needs its install script"
+mkdir -p /opt/parent/bin
+printf '%s' '{"name":"parent-probe","version":"1.0.0","bin":{"parent-probe":"bin/p.js"},"dependencies":{"bcrypt":"5.1.1"}}' > /opt/parent/package.json
+printf '%s\n' '#!/usr/bin/env node' 'console.log("HASH-OK", require("bcrypt").hashSync("x", 4).slice(0, 7))' > /opt/parent/bin/p.js
+chmod -R a+rX /opt/parent && chmod 755 /opt/parent/bin/p.js
+dep() { # $1 label, $2 cache dir, rest: env assignments before the command
+  local label="$1" d="$2"; shift 2; mkdir -p "$d" && chown node:node "$d"
+  asnode npm_config_cache="$d" "$@" timeout 300 npx -y -p "${SPEC:-file:/opt/parent}" parent-probe </dev/null >/po/o 2>/po/e; echo "[${label}] exit=$?"
+  cat /po/o; grep -iE 'ignored|build|script|bcrypt_lib|Cannot find|ERR_' /po/e | head -8
+}
+dep shim-default /d1
+dep operator-false /d2 pnpm_config_dangerously_allow_all_builds=false
+mkdir -p /tmp/pk/package && cp -a /opt/parent/. /tmp/pk/package/ && tar -czf /opt/parent.tgz -C /tmp/pk package && chmod 644 /opt/parent.tgz
+SPEC=/opt/parent.tgz dep shim-default-tarball /d4
+mkdir -p /d3 && chown node:node /d3
+asnode pnpm_config_cache_dir=/d3/c pnpm_config_store_dir=/d3/s timeout 300 pnpm dlx --package=file:/opt/parent parent-probe </dev/null >/po/o 2>/po/e; echo "[raw pnpm dlx, no shim env] exit=$?"
+cat /po/o; grep -iE 'ignored|build|script|bcrypt_lib|Cannot find|ERR_' /po/e | head -8
 
-say "minimum release age: typescript@next (published within a day?) via dlx"
-mkdir -p /s4 && chown node:node /s4
-asnode npm_config_cache=/s4 timeout 300 npx -p typescript@next -c 'tsc -v' </dev/null 2>&1 | tail -6
-echo "registry next was $(cat /typescript-next)"
-say "positive control: same with pnpm_config_minimum_release_age=1440 (fresh cache)"
-mkdir -p /s6 && chown node:node /s6
-asnode npm_config_cache=/s6 pnpm_config_minimum_release_age=1440 timeout 300 npx -p typescript@next -c 'tsc -v' </dev/null 2>&1 | tail -6
-mkdir -p /s7 && chown node:node /s7
-asnode npm_config_cache=/s7 PNPM_CONFIG_MINIMUM_RELEASE_AGE=1440 timeout 300 npx -p typescript@next -c 'tsc -v' </dev/null 2>&1 | tail -3
-asnode npm_config_cache=/s4 timeout 300 npx -p "typescript@$(cat /typescript-next)" -c 'tsc -v' </dev/null 2>&1 | tail -6
+say "MINIMUM RELEASE AGE: a version published in the last 24 h"
+pick=""
+for c in typescript@next react@canary next@canary @types/node@latest @biomejs/biome@nightly vite@beta; do
+  pk="${c%@*}"; tg="${c##*@}"
+  v="$(curl -fsS "https://registry.npmjs.org/${pk/\//%2F}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s),v=j["dist-tags"][process.argv[1]];console.log(v,j.time[v])})' "${tg}" 2>/dev/null)"
+  echo "candidate ${c}: ${v}"
+  t="${v#* }"; [ -n "${t}" ] && [ $(( $(date +%s) - $(date -d "${t}" +%s) )) -lt 86400 ] && { pick="${pk}@${tg}"; want="${v%% *}"; break; }
+done
+echo "picked=${pick:-none} newest=${want:-}"
+if [ -n "${pick}" ]; then
+  for mra in shim-default 1440; do
+    d="/m-${mra}"; mkdir -p "$d" && chown node:node "$d"
+    if [ "${mra}" = shim-default ]; then e=(); else e=(pnpm_config_minimum_release_age=1440); fi
+    asnode npm_config_cache="$d" "${e[@]}" timeout 300 npx -y -p "${pick}" -c true </dev/null 2>&1 | grep -E "^\+ |ERR_" | head -3 | sed "s/^/[${mra}] /"
+  done
+  d=/m-raw; mkdir -p "$d" && chown node:node "$d"
+  asnode pnpm_config_cache_dir=$d/c pnpm_config_store_dir=$d/s timeout 300 pnpm dlx --package="${pick}" -c true </dev/null 2>&1 | grep -E "^\+ |ERR_" | head -3 | sed 's/^/[raw pnpm default] /'
+fi
 
-say "TMPDIR: does the lock dir follow it?"
-mkdir -p /s5/tmp && chown -R node:node /s5
-asnode npm_config_cache=/s5 TMPDIR=/s5/tmp timeout 120 npx -y cowsay@1.6.0 tmp </dev/null >/dev/null 2>&1; echo "exit=$?"
-echo "in /s5/tmp:"; find /s5/tmp | head; echo "in /tmp locks:"; find /tmp -maxdepth 2 -name '*lock*' -exec ls -l {} \; | head
-echo "lock file sizes (locks only = 0 bytes):"; find /tmp /s5/tmp -path '*operation-locks*' -type f -printf '%s %p\n' | head
-
-say "shim changes"
-mkdir -p /c1 && chown node:node /c1
-shim() { say "npx $*"; out="$(asnode npm_config_cache=/c1 timeout 120 npx "$@" </dev/null 2>&1)"; rc=$?; printf '%s\n' "$out" | tail -4; echo "exit=$rc"; }
-shim -c 'cowsay nopkg'
-shim -p cowsay@1.6.0 -c 'cowsay withpkg | head -2'
-shim -q cowsay@1.6.0 q
-shim --bogus x
-mkdir -p /tmp/proj/node_modules/.bin && printf '#!/bin/sh\necho LOCAL-BIN "$@"\n' >/tmp/proj/node_modules/.bin/cowsay && chmod -R a+rX /tmp/proj && chmod 755 /tmp/proj/node_modules/.bin/cowsay
-say "local bin, no -p (expect LOCAL-BIN a b)"; (cd /tmp/proj && asnode npm_config_cache=/c1 npx cowsay a b </dev/null 2>&1 | tail -3)
-say "local bin, with -p (expect a download)"; (cd /tmp/proj && asnode npm_config_cache=/c1 npx -p cowsay@1.6.0 cowsay dl </dev/null 2>&1 | tail -3)
-
-say "MCP backend through the shim on the native binary"
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}' \
-  '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' > /tmp/mcp-in.jsonl
-( cat /tmp/mcp-in.jsonl; sleep 30 ) | asnode npm_config_cache=/c1 timeout 120 npx -y @modelcontextprotocol/server-everything >/po/o 2>/po/e
-echo "tools/list reply=$(grep -c '"id":2' /po/o) non-JSON stdout lines=$(grep -vc '^{' /po/o)"
-chmod 644 /tmp/mcp-in.jsonl
+say "REGISTRY SETTINGS: each points at http://127.0.0.1:9/, so a failure naming it proves it was read"
+reg() { local label="$1"; shift; mkdir -p /r && chown node:node /r
+  out="$(cd "${RD:-/}" && asnode npm_config_cache=/r "$@" timeout 60 npx -y left-pad@1.3.0 </dev/null 2>&1)"
+  echo "[${label}] $(printf '%s' "$out" | grep -c '127.0.0.1:9') mentions; $(printf '%s' "$out" | tail -2 | tr '\n' ' ' | cut -c1-200)"; }
+reg npm_config_registry npm_config_registry=http://127.0.0.1:9/
+reg NPM_CONFIG_REGISTRY NPM_CONFIG_REGISTRY=http://127.0.0.1:9/
+reg pnpm_config_registry pnpm_config_registry=http://127.0.0.1:9/
+printf 'registry=http://127.0.0.1:9/\n' > /home/node/.npmrc && chown node:node /home/node/.npmrc
+reg home-npmrc; rm -f /home/node/.npmrc
+mkdir -p /proj && printf 'registry=http://127.0.0.1:9/\n' > /proj/.npmrc && chmod -R a+rX /proj
+RD=/proj reg project-npmrc
 say "ONLINE PART DONE"
