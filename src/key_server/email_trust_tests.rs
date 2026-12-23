@@ -33,7 +33,7 @@ fn provider(issuer: &str, email_trusted: bool, allowed: &[&str]) -> KeyServerPro
     .expect("provider")
 }
 
-/// Claims for `issuer` plus `extra` (email, email_verified, hd, groups).
+/// Claims for `issuer` plus `extra` (`email`, `email_verified`, `hd`, `groups`).
 fn claims(issuer: &str, extra: &Value) -> Value {
     let mut c = json!({"iss": issuer, "sub": "user-1", "aud": "gateway", "exp": 4_000_000_000_u64, "iat": 1});
     for (k, v) in extra.as_object().expect("object") {
