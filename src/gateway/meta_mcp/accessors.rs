@@ -21,6 +21,24 @@ impl MetaMcp {
         &self.recent_writes
     }
 
+    /// A write is leaving for `server`: count it for the restart warning, and
+    /// strand that backend's cached reads when the returned guard drops.
+    pub(in crate::gateway) fn sending_write(
+        &self,
+        server: &str,
+    ) -> Option<crate::cache::WriteGuard<'_>> {
+        self.recent_writes().note(std::time::Instant::now());
+        self.cache.as_deref().map(|cache| cache.wrote(server))
+    }
+
+    /// A write `server` settled after its call returned (its own task): strand
+    /// that backend's cached reads now.
+    pub(in crate::gateway) fn settled_write(&self, server: &str) {
+        if let Some(cache) = &self.cache {
+            cache.note_write(server);
+        }
+    }
+
     /// This boot's restart status board.
     #[cfg_attr(
         not(feature = "webui"),

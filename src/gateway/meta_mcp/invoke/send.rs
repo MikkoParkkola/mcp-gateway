@@ -60,6 +60,7 @@ pub(super) struct Call<'a, 'c> {
     pub(super) protocol_revision: Option<&'static str>,
     pub(super) chained: bool,
     pub(super) read_only: bool,
+    pub(super) writes: u64,
 }
 
 /// What the send admission hands the dispatch.
@@ -74,14 +75,17 @@ pub(super) struct Sent {
 
 /// The dispatch's first reading: the result, the chain receipt and whether
 /// the backend's own answer came back, with what the later stages still
-/// read from the send admission.
-pub(super) struct Dispatched {
+/// read from the send admission. It carries the write guard, so a bridged
+/// second round settles under it too.
+pub(super) struct Dispatched<'a> {
     pub(super) result: Value,
     pub(super) receipt: ChainReceipt,
     pub(super) answered: bool,
     pub(super) prompt_cache_key: Option<String>,
     #[cfg(feature = "cost-governance")]
     pub(super) cost_warnings: Vec<String>,
+    /// Never read: held so the write guard drops when `deliver` ends.
+    pub(super) _wrote: Option<crate::cache::WriteGuard<'a>>,
 }
 
 /// What the relay check reads of `call`'s egress, the backend it was judged
@@ -252,7 +256,7 @@ impl MetaMcp {
         account_credential: super::propagation::DispatchAccount,
         idem_reservation: &mut Option<IdempotencyReservation>,
         witness: &mut nonce_settle::Witnessed<'_, '_>,
-    ) -> Result<Dispatched> {
+    ) -> Result<Dispatched<'_>> {
         let &Call {
             args,
             session_id,
@@ -303,9 +307,13 @@ impl MetaMcp {
                 dispatch_binding.as_deref(),
             )
             .map(|(effect, _)| effect);
-        if crate::gateway::recent_writes::counts_as_write(effect) {
-            self.recent_writes.note(std::time::Instant::now());
-        }
+        // Held across the dispatch and carried out in `Dispatched`: dropped
+        // when the call ends, however it ends.
+        let wrote = if crate::gateway::recent_writes::counts_as_write(effect) {
+            self.sending_write(server)
+        } else {
+            None
+        };
         let lent = caller_credential.lent();
         // Boxed: the dispatch future is the largest thing this frame ever
         // holds, and inlining it puts `invoke_tool_traced` over
@@ -382,6 +390,7 @@ impl MetaMcp {
             prompt_cache_key,
             #[cfg(feature = "cost-governance")]
             cost_warnings,
+            _wrote: wrote,
         })
     }
 }

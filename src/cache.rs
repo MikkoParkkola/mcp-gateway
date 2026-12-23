@@ -31,6 +31,24 @@ pub struct ResponseCache {
     stats: CacheStats,
     /// Maximum number of entries before eviction (0 = unlimited)
     max_entries: usize,
+    /// Writes seen per scope (a backend name). Every key mixes in its
+    /// scope's count, so a write strands that scope's entries; kept here so
+    /// the count cannot reset while old entries survive.
+    writes: DashMap<String, u64>,
+}
+
+/// Counts one write against its scope when dropped: after the write's
+/// dispatch ends, however it ends, so a read that raced it stored under the
+/// count it started with, which no later read computes.
+pub(crate) struct WriteGuard<'a> {
+    cache: &'a ResponseCache,
+    scope: String,
+}
+
+impl Drop for WriteGuard<'_> {
+    fn drop(&mut self) {
+        self.cache.note_write(&self.scope);
+    }
 }
 
 /// A cached response with TTL metadata
@@ -139,11 +157,7 @@ impl ResponseCache {
     /// Create a new empty cache with no size limit
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            entries: DashMap::new(),
-            stats: CacheStats::new(),
-            max_entries: 0,
-        }
+        Self::with_max_entries(0)
     }
 
     /// Create a new cache with a maximum entry count.
@@ -156,6 +170,26 @@ impl ResponseCache {
             entries: DashMap::new(),
             stats: CacheStats::new(),
             max_entries,
+            writes: DashMap::new(),
+        }
+    }
+
+    /// The writes `scope` has seen; a key built with it is stranded by the
+    /// next one.
+    pub(crate) fn writes_seen(&self, scope: &str) -> u64 {
+        self.writes.get(scope).map_or(0, |count| *count)
+    }
+
+    /// Count one write against `scope` now.
+    pub(crate) fn note_write(&self, scope: &str) {
+        *self.writes.entry(scope.to_owned()).or_insert(0) += 1;
+    }
+
+    /// Count one write against `scope` when the returned guard drops.
+    pub(crate) fn wrote(&self, scope: &str) -> WriteGuard<'_> {
+        WriteGuard {
+            cache: self,
+            scope: scope.to_owned(),
         }
     }
 

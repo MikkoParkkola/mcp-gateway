@@ -550,6 +550,8 @@ impl MetaMcp {
         trace_id: &str,
         result: Value,
     ) -> crate::Result<Value> {
+        // The backend's own task settled: whatever it wrote lands now.
+        self.settled_write(server);
         let gated = self.recover_gated(server, tool, api_key_name, trace_id, result);
         super::invoke::audit::note_refusal(&gated);
         gated
@@ -635,6 +637,8 @@ impl MetaMcp {
         trace_id: &str,
         error: JsonRpcError,
     ) -> (JsonRpcError, crate::gateway::task_service::ErrorAuthor) {
+        // A failed task may have written before it failed.
+        self.settled_write(server);
         // MIK-8139: the egress scan's error step (content inspection, context
         // integrity, the configured firewall). An annotation alone is not a
         // refusal, preserving the operator's observe mode.
