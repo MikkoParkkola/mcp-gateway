@@ -466,10 +466,10 @@ impl Image {
         // The system must list our image exactly once, mounted here, on the
         // disk our attach printed.
         let listed = bound(tool, &image);
-        let tied = listed
+        let bound_here = listed
             .only_at(&mount)
             .is_some_and(|one| one.disks.iter().any(|d| d == disk.path()));
-        if !tied {
+        if !bound_here {
             return Err(tried(Refusal::Step(
                 "the system does not bind the mounted disk to the preview home image".to_owned(),
             )));
@@ -702,10 +702,10 @@ fn finish(dir: &PreviewDir, evidence: Option<Unheld>) {
     let shown = dir.path().display();
     match evidence.map(|proof| dir.teardown(&proof)) {
         None => {
-            tracing::warn!(dir = %shown, "no proof the image is free; the preview folder stays")
+            tracing::warn!(dir = %shown, "no proof the image is free; the preview folder stays");
         }
         Some(Err(left)) => {
-            tracing::warn!(?left, dir = %shown, "teardown stopped; the preview folder stays")
+            tracing::warn!(?left, dir = %shown, "teardown stopped; the preview folder stays");
         }
         Some(Ok(())) => {}
     }

@@ -69,7 +69,7 @@ fn a_root_another_user_made_first_is_refused() {
         "owned by another user"
     );
     assert!(
-        !super::is_private(false, me, 0o120700, me),
+        !super::is_private(false, me, 0o120_700, me),
         "a link is not a directory"
     );
     assert!(!super::is_private(true, me, 0o40777, me), "open to others");

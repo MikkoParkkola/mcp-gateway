@@ -265,9 +265,8 @@ fn place(open: &mut [Open], top: &mut Option<Plist>, value: Plist) -> Option<()>
             pairs.push((key, value));
         }
         Some(Open::Array(items)) => items.push(value),
-        Some(Open::Leaf(..)) => return None,
         None if top.is_none() => *top = Some(value),
-        None => return None,
+        Some(Open::Leaf(..)) | None => return None,
     }
     Some(())
 }
