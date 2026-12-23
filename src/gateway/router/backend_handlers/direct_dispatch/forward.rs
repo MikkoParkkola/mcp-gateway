@@ -3,8 +3,6 @@
 //! The direct route's two forwarding arms: the sanitized call, sent the
 //! params the gate returned, and the plain pass-through call.
 
-use std::time::Instant;
-
 use super::{
     Admission, Admitted, DirectRouteGuards, Egressed, Envelope, JsonRpcResponse, Preflight,
     Propagation, RefundWitness, Rejection, Scope, StatusCode, Value, answer_failure,
@@ -72,9 +70,10 @@ pub(super) async fn forward_sanitized(
     #[cfg(test)]
     direct_idempotency::seams::before_mark().await;
     direct_idempotency::mark(admitted.lease.as_ref());
-    if is_recent_write(scope, envelope, propagation, admitted.call.tool) {
-        state.meta_mcp.recent_writes().note(Instant::now());
-    }
+    // Held across the dispatch: the meta cache's reads of this backend are
+    // stranded when the call ends, however it ends.
+    let _wrote = is_recent_write(scope, envelope, propagation, admitted.call.tool)
+        .then(|| state.meta_mcp.sending_write(admitted.call.server));
     let cancel_on = admitted.cancel_on.take();
     let forward = Box::pin(dispatch_armed(
         admitted.idem_reservation.as_mut(),
@@ -199,9 +198,9 @@ pub(super) async fn forward_plain(
     #[cfg(test)]
     direct_idempotency::seams::before_mark().await;
     direct_idempotency::mark(admitted.lease.as_ref());
-    if is_recent_write(scope, envelope, propagation, admitted.call.tool) {
-        state.meta_mcp.recent_writes().note(Instant::now());
-    }
+    // Held across the dispatch, as in the sanitized arm.
+    let _wrote = is_recent_write(scope, envelope, propagation, admitted.call.tool)
+        .then(|| state.meta_mcp.sending_write(admitted.call.server));
     let cancel_on = admitted.cancel_on.take();
     let forward = Box::pin(dispatch_armed(
         admitted.idem_reservation.as_mut(),
