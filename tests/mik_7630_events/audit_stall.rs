@@ -9,6 +9,7 @@
 //! the audit log. So a row makes its call again while the answer is exactly
 //! that refusal, for at most [`STALL_BOUND`]. Any other answer comes back at
 //! once and is judged by the row.
+#![allow(unused, reason = "red proof: the retry is removed, its parts stay")]
 
 use std::time::Duration;
 
@@ -41,23 +42,12 @@ where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Value>,
 {
-    tokio::time::timeout(STALL_BOUND, async {
-        let mut retries = 0;
-        loop {
-            let answer = call().await;
-            if !is_audit_stall(&answer) {
-                if retries > 0 {
-                    eprintln!("{retries} retries past the audit-unavailable refusal");
-                }
-                return answer;
-            }
-            retries += 1;
-            // A pause between tries, never a window; the bound around the loop is the hang guard.
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("the audit log stayed stalled, or a call hung, for {STALL_BOUND:?}"))
+    // Red proof: one call, no retry. The bound stays so the hang row still ends.
+    tokio::time::timeout(STALL_BOUND, call())
+        .await
+        .unwrap_or_else(|_| {
+            panic!("the audit log stayed stalled, or a call hung, for {STALL_BOUND:?}")
+        })
 }
 
 /// The refusal as the gateway frames it.

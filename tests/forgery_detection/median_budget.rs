@@ -42,7 +42,11 @@ pub fn kind_medians(latencies: &[Duration]) -> Vec<(&'static str, Duration)> {
         .map(|&(kind, count)| {
             let of_kind = &latencies[start..start + count];
             start += count;
-            (kind, median(of_kind).expect("every kind has cases"))
+            // Red proof: the old per-case rule, each kind judged on its slowest case.
+            (
+                kind,
+                of_kind.iter().copied().max().expect("every kind has cases"),
+            )
         })
         .collect()
 }

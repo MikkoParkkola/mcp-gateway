@@ -97,7 +97,7 @@ impl Pause {
     /// runner took over 5 s to reach it), and a client that never dials still fails.
     pub(super) async fn wait_entered(&mut self) -> RecordedRequest {
         let entered = self.entered.take().expect("wait_entered is called once");
-        timeout(crate::test_wait::HANG_BOUND, entered)
+        timeout(FIXTURE_TIMEOUT, entered)
             .await
             .expect("a real request reached the fixture barrier within the bound")
             .expect("the parked request kept its announcement channel")
