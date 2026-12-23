@@ -1,23 +1,28 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! A response served from the gateway's cache says so: its `_meta` carries
-//! `io.mcp-gateway/cache` with the entry's age and, when the entry belongs to
-//! one caller, the trace id of the call that stored it.
+//! A response served from a cache says so: the delivered result's own `_meta`
+//! carries `io.mcp-gateway/cache` with the entry's age and, when the entry
+//! belongs to one caller, the trace id of the call that stored it. The mark
+//! sits beside the payload, so every row reads it from a delivered message,
+//! inside a delivery cell, as a client would.
 
 use super::*;
 
 const MARKER: &str = "io.mcp-gateway/cache";
 
-fn marker(answer: &serde_json::Value) -> Option<&serde_json::Value> {
-    answer.get("_meta").and_then(|meta| meta.get(MARKER))
+/// The marker on a delivered message, if any.
+fn marker(response: &serde_json::Value) -> Option<&serde_json::Value> {
+    response["result"]["_meta"].get(MARKER)
 }
 
-/// Every entry of the fixture's cache was stored `secs` earlier.
-fn backdate(meta: &MetaMcp, secs: u64) {
+/// Every entry of the fixture's cache was stored `secs` earlier; returns how
+/// many seconds it moved (none on a clock younger than that).
+fn backdate(meta: &MetaMcp, secs: u64) -> u64 {
     meta.cache
         .as_deref()
         .expect("the fixture caches")
-        .backdate_for_test(Duration::from_secs(secs));
+        .backdate_for_test(Duration::from_secs(secs))
+        .as_secs()
 }
 
 /// An authenticated caller: the cache keys its entries on `who` alone.
@@ -29,26 +34,60 @@ fn named(who: &str) -> crate::gateway::meta_mcp::MetaMcpCallerContext<'_> {
     }
 }
 
-/// `docs:read` under `ctx`; the answer the caller receives.
-async fn read_with(
+/// One `gateway_invoke` of `server:tool` under `ctx`, delivered in a cell of
+/// its own: the message the caller receives.
+async fn delivered(
     meta: &MetaMcp,
-    ctx: &crate::gateway::meta_mcp::MetaMcpCallerContext<'_>,
+    (server, tool): (&str, &str),
+    ctx: crate::gateway::meta_mcp::MetaMcpCallerContext<'_>,
 ) -> serde_json::Value {
-    meta.invoke_tool(
-        &json!({"server": "docs", "tool": "read", "arguments": {}}),
-        Some("session-1"),
-        ctx,
-    )
+    crate::gateway::delivery_facts::scope(async {
+        let response = Box::pin(meta.handle_tools_call(
+            RequestId::Number(1),
+            "gateway_invoke",
+            json!({"server": server, "tool": tool, "arguments": {}}),
+            Some("session-1"),
+            ctx,
+        ))
+        .await;
+        serde_json::to_value(&response).expect("serialises")
+    })
     .await
-    .expect("the read is answered")
 }
 
-/// The answer's own trace id.
-fn trace_of(answer: &serde_json::Value) -> String {
-    answer["_trace_id"]
+/// `docs:read` delivered to `ctx`.
+async fn read(
+    meta: &MetaMcp,
+    ctx: crate::gateway::meta_mcp::MetaMcpCallerContext<'_>,
+) -> serde_json::Value {
+    delivered(meta, ("docs", "read"), ctx).await
+}
+
+/// The tool result a wrapped message holds as text, parsed. The text never
+/// carries the marker.
+fn tool_result(response: &serde_json::Value) -> serde_json::Value {
+    let text = response["result"]["content"][0]["text"]
         .as_str()
-        .unwrap_or_else(|| panic!("premise: the answer names its call: {answer}"))
+        .unwrap_or_else(|| panic!("premise: a wrapped text answer: {response}"));
+    assert!(!text.contains(MARKER), "the marker is in the text: {text}");
+    serde_json::from_str(text).unwrap_or_else(|_| panic!("the text is JSON: {text}"))
+}
+
+/// The call id a wrapped message names.
+fn trace_of(response: &serde_json::Value) -> String {
+    tool_result(response)["_trace_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("premise: the answer names its call: {response}"))
         .to_owned()
+}
+
+/// The tool result less its call id, which differs on every call.
+fn text_without_trace(response: &serde_json::Value) -> serde_json::Value {
+    let mut tool = tool_result(response);
+    if let Some(object) = tool.as_object_mut() {
+        object.remove("_trace_id");
+    }
+    tool
 }
 
 /// c1b: a hit names its age and the call that stored it. Mutants: a constant
@@ -56,17 +95,19 @@ fn trace_of(answer: &serde_json::Value) -> String {
 #[tokio::test]
 async fn c1b_a_hit_names_its_age_and_the_call_that_stored_it() {
     let (meta, gates) = gateway(&["docs"]).await;
-    let alice = named("alice");
-    let first = read_with(&meta, &alice).await;
+    let first = read(&meta, named("alice")).await;
     let stored = trace_of(&first);
-    backdate(&meta, 30);
-    let hit = read_with(&meta, &alice).await;
+    let moved = backdate(&meta, 30);
+    let hit = read(&meta, named("alice")).await;
     assert_eq!(gates[0].reads(), 1, "premise: the second read is a hit");
     let mark = marker(&hit).unwrap_or_else(|| panic!("the hit carries no marker: {hit}"));
     let age = mark["age_secs"]
         .as_u64()
         .expect("age_secs is a whole number");
-    assert!((30..=31).contains(&age), "age_secs {age}, want 30");
+    assert!(
+        (moved..=moved + 1).contains(&age),
+        "age_secs {age}, want {moved}"
+    );
     assert_eq!(
         mark["stored_by"],
         json!(stored),
@@ -79,24 +120,24 @@ async fn c1b_a_hit_names_its_age_and_the_call_that_stored_it() {
     );
 }
 
-/// c4: an answer from the backend carries no marker. Mutant: stamped on
-/// every answer.
+/// c4: an answer from the backend carries no marker. Mutant: every answer
+/// marked.
 #[tokio::test]
 async fn c4_a_live_answer_carries_no_marker() {
     let (meta, gates) = gateway(&["docs"]).await;
-    let live = read_with(&meta, &named("alice")).await;
+    let live = read(&meta, named("alice")).await;
     assert_eq!(gates[0].reads(), 1, "premise: the read reached the backend");
     assert!(marker(&live).is_none(), "a live answer is marked: {live}");
 }
 
-/// c5: an entry callers without a credential share names no storing call, so
-/// one caller's trace id never reaches another; a named caller's own hit
-/// does. Mutant: `stored_by` recorded for a shared key.
+/// c5: an entry callers without a credential share names no storing call,
+/// so one caller's trace id never reaches another. Mutant: `stored_by`
+/// recorded for a shared key.
 #[tokio::test]
 async fn c5_a_shared_entry_names_no_storing_call() {
     let (meta, gates) = gateway(&["docs"]).await;
-    let _ = read_with(&meta, &allow_all_ctx_named(Some("alice"), None)).await;
-    let hit = read_with(&meta, &allow_all_ctx_named(Some("bob"), None)).await;
+    let _ = read(&meta, allow_all_ctx_named(Some("alice"), None)).await;
+    let hit = read(&meta, allow_all_ctx_named(Some("bob"), None)).await;
     assert_eq!(gates[0].reads(), 1, "premise: bob's read is alice's entry");
     let mark = marker(&hit).unwrap_or_else(|| panic!("the hit carries no marker: {hit}"));
     assert!(
@@ -110,20 +151,19 @@ async fn c5_a_shared_entry_names_no_storing_call() {
 }
 
 /// c2: a backend's own copy of the member never reaches the caller, live or
-/// cached; the hit carries the gateway's. Mutant: the member missing from
-/// the reserved-member table, or allowed to a backend.
+/// cached; the hit carries the gateway's. Mutant: the member missing from the
+/// reserved-member table, or allowed to a backend.
 #[tokio::test]
 async fn c2_a_backend_supplied_marker_is_removed() {
     let (meta, gates) = gateway(&["docs"]).await;
     *gates[0].meta.lock() = Some(json!({(MARKER): {"age_secs": 9999, "stored_by": "forged"}}));
-    let alice = named("alice");
-    let live = read_with(&meta, &alice).await;
+    let live = read(&meta, named("alice")).await;
     assert!(
         marker(&live).is_none(),
         "the backend's marker was delivered: {live}"
     );
     let stored = trace_of(&live);
-    let hit = read_with(&meta, &alice).await;
+    let hit = read(&meta, named("alice")).await;
     assert_eq!(gates[0].reads(), 1, "premise: the second read is a hit");
     let mark = marker(&hit).unwrap_or_else(|| panic!("the hit carries no marker: {hit}"));
     assert_eq!(
@@ -133,88 +173,84 @@ async fn c2_a_backend_supplied_marker_is_removed() {
     );
 }
 
-/// One `gateway_invoke` of `docs:read` as alice, as the JSON she receives.
-async fn wrapped_read(meta: &MetaMcp, id: i64) -> serde_json::Value {
-    let response = Box::pin(meta.handle_tools_call(
-        RequestId::Number(id),
-        "gateway_invoke",
-        json!({"server": "docs", "tool": "read", "arguments": {}}),
-        Some("session-1"),
-        named("alice"),
-    ))
-    .await;
-    serde_json::to_value(&response).expect("serialises")
+/// A hit of a backend whose answers carry `backend_meta`: the hit is marked
+/// in the result's own `_meta`, and its text equals the live answer's.
+async fn hit_keeps_the_live_text(backend_meta: serde_json::Value) -> serde_json::Value {
+    let (meta, gates) = gateway(&["docs"]).await;
+    *gates[0].meta.lock() = Some(backend_meta);
+    let live = read(&meta, named("alice")).await;
+    let hit = read(&meta, named("alice")).await;
+    assert_eq!(gates[0].reads(), 1, "premise: the second read is a hit");
+    assert!(marker(&hit).is_some(), "the hit carries no marker: {hit}");
+    let text = text_without_trace(&live);
+    assert_eq!(
+        text_without_trace(&hit),
+        text,
+        "the hit's text differs from the live answer's"
+    );
+    text
 }
 
-/// The tool result a wrapped answer holds as text, parsed, less the current
-/// call's id, which differs on every call.
-fn wrapped_text(response: &serde_json::Value) -> serde_json::Value {
-    let text = response["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap_or_else(|| panic!("premise: a wrapped text answer: {response}"));
-    assert!(!text.contains(MARKER), "the marker is in the text: {text}");
-    let mut tool: serde_json::Value =
-        serde_json::from_str(text).unwrap_or_else(|_| panic!("the text is JSON: {text}"));
-    if let Some(object) = tool.as_object_mut() {
-        object.remove("_trace_id");
-    }
-    tool
-}
-
-/// c1: in the wrapped shape the marker sits in the result's `_meta`, never in
-/// the text, and the hit's text equals the live answer's, the backend's own
-/// `_meta` member included. Mutants: the member left in the text; the
-/// backend's `_meta` replaced.
+/// c1: the backend's own `_meta` member stays in the text, as in a live
+/// answer. Mutants: the marker written into the payload; the backend's
+/// `_meta` replaced.
 #[tokio::test]
 async fn c1_a_wrapped_hit_keeps_the_live_text() {
-    let (meta, gates) = gateway(&["docs"]).await;
-    *gates[0].meta.lock() = Some(json!({"example.com/note": "kept"}));
-    let live = wrapped_read(&meta, 1).await;
-    let hit = wrapped_read(&meta, 2).await;
-    assert_eq!(gates[0].reads(), 1, "premise: the second read is a hit");
-    assert!(
-        hit["result"]["_meta"].get(MARKER).is_some(),
-        "the wrapped hit carries no marker: {hit}"
-    );
-    let text = wrapped_text(&live);
+    let text = hit_keeps_the_live_text(json!({"example.com/note": "kept"})).await;
     assert_eq!(
         text["_meta"]["example.com/note"],
         json!("kept"),
         "premise: the backend's own member is in the text: {text}"
     );
-    assert_eq!(
-        wrapped_text(&hit),
-        text,
-        "the hit's text differs from the live answer's"
-    );
 }
 
-/// `capabilities:lookup` as the authenticated caller `who`.
-async fn lookup(meta: &MetaMcp, who: &str) -> serde_json::Value {
-    meta.invoke_tool(
-        &json!({"server": "capabilities", "tool": "lookup", "arguments": {}}),
-        Some("session-1"),
-        &named(who),
-    )
-    .await
-    .expect("the lookup is answered")
+/// c1e: an empty `_meta` from the backend stays an empty `_meta` in the text.
+/// Mutant: the marker written into the payload's `_meta`.
+#[tokio::test]
+async fn c1e_an_empty_backend_meta_stays_as_sent() {
+    let text = hit_keeps_the_live_text(json!({})).await;
+    assert_eq!(text["_meta"], json!({}), "{text}");
+}
+
+/// c1o: a backend `_meta` that is not an object does not stop the mark,
+/// which is the gateway's own result object's. Mutant: the mark skipped when
+/// the payload's `_meta` is odd.
+#[tokio::test]
+async fn c1o_an_odd_backend_meta_does_not_stop_the_mark() {
+    let text = hit_keeps_the_live_text(json!("odd")).await;
+    assert_eq!(text["_meta"], json!("odd"), "{text}");
+}
+
+/// The provenance receipt's cache outcome a wrapped message carries.
+fn receipt(response: &serde_json::Value) -> Option<String> {
+    response
+        .pointer("/result/_meta/provenance/receipt/cache")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
 }
 
 /// c3: bob has no response-cache entry of his own, but the capability's key
 /// (no identity) is the one alice's call stored, so the executor answers: the
-/// answer is marked, names no storing call, and the response cache does not
-/// store it again. Mutants: an inner hit left unmarked; the outer store
-/// restarting the entry's age.
+/// answer is marked, names no storing call, its receipt says Hit, and the
+/// response cache does not store it again. Mutants: an inner hit unmarked;
+/// its receipt left Miss; the outer store restarting the entry's age.
 #[tokio::test]
 async fn c3_an_inner_hit_is_marked_and_not_stored_again() {
-    let (meta, _) = gateway(&[]).await;
+    let (mut meta, _) = gateway(&[]).await;
+    meta.enable_provenance_stamping(crate::attestation::BnautAttestationSigner::new(
+        b"c3-key".to_vec(),
+        "c3",
+    ));
     let (hits, _) = super::capability::capability_pair(&meta).await;
-    let live = lookup(&meta, "alice").await;
+    let lookup = ("capabilities", "lookup");
+    let live = delivered(&meta, lookup, named("alice")).await;
     assert!(marker(&live).is_none(), "a live answer is marked: {live}");
+    assert_eq!(receipt(&live).as_deref(), Some("miss"), "{live}");
     let outer = meta.cache.as_deref().expect("the fixture caches");
     let stored = outer.stats().size;
-    let hit = lookup(&meta, "bob").await;
+    let hit = delivered(&meta, lookup, named("bob")).await;
     assert_eq!(hits.load(Ordering::SeqCst), 1, "premise: an inner hit");
+    assert_eq!(receipt(&hit).as_deref(), Some("hit"), "{hit}");
     let mark = marker(&hit).unwrap_or_else(|| panic!("the inner hit is not marked: {hit}"));
     assert!(mark["age_secs"].is_u64(), "no age: {hit}");
     assert!(
@@ -235,13 +271,119 @@ async fn c3_an_inner_hit_is_marked_and_not_stored_again() {
 async fn c7_an_inner_hit_with_no_outer_cache_is_marked() {
     let meta = super::capability::without_response_cache();
     let (hits, _) = super::capability::capability_pair(&meta).await;
-    let _ = lookup(&meta, "alice").await;
-    let hit = lookup(&meta, "alice").await;
+    let lookup = ("capabilities", "lookup");
+    let _ = delivered(&meta, lookup, named("alice")).await;
+    let hit = delivered(&meta, lookup, named("alice")).await;
     assert_eq!(hits.load(Ordering::SeqCst), 1, "premise: an inner hit");
     let mark = marker(&hit).unwrap_or_else(|| panic!("the inner hit is not marked: {hit}"));
     assert!(mark["age_secs"].is_u64(), "no age: {hit}");
     assert!(
         mark.get("stored_by").is_none(),
         "a shared inner entry named its storing call: {hit}"
+    );
+}
+
+/// One step of a composite: `docs:read` with `arguments`, as alice, the way
+/// a plan or a chain runs it (in a step cell of its own).
+async fn step(meta: &MetaMcp, arguments: serde_json::Value) -> serde_json::Value {
+    meta.invoke_tool(
+        &json!({"server": "docs", "tool": "read", "arguments": arguments}),
+        Some("session-1"),
+        &named("alice"),
+    )
+    .await
+    .expect("the step is answered")
+}
+
+/// Two steps in one delivered message, one a hit and one fresh, in the order
+/// `fresh_first` says. The message is marked whatever the order, while the
+/// fresh step is still stored and each step's receipt is its own.
+async fn hit_and_fresh_in_one_message(fresh_first: bool) {
+    let (mut meta, gates) = gateway(&["docs"]).await;
+    meta.enable_provenance_stamping(crate::attestation::BnautAttestationSigner::new(
+        b"order-key".to_vec(),
+        "order",
+    ));
+    let (cached, fresh) = (json!({}), json!({"q": 1}));
+    let _ = step(&meta, cached.clone()).await;
+    let order = if fresh_first {
+        [fresh.clone(), cached]
+    } else {
+        [cached, fresh.clone()]
+    };
+    let (receipts, mark) = crate::gateway::delivery_facts::scope(async {
+        let mut receipts = Vec::new();
+        for arguments in order {
+            let answer = step(&meta, arguments).await;
+            receipts.push(
+                answer
+                    .pointer("/_meta/provenance/receipt/cache")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned),
+            );
+        }
+        (receipts, crate::gateway::delivery_facts::cache_hit::noted())
+    })
+    .await;
+    assert_eq!(gates[0].reads(), 2, "premise: one step reached the backend");
+    assert!(mark.is_some(), "a message with a cached step is not marked");
+    let (hit, miss) = (Some("hit".to_owned()), Some("miss".to_owned()));
+    let want = if fresh_first {
+        [miss, hit]
+    } else {
+        [hit, miss]
+    };
+    assert_eq!(receipts, want, "each step's receipt is its own");
+    let _ = step(&meta, fresh).await;
+    assert_eq!(gates[0].reads(), 2, "the fresh step was not stored");
+}
+
+/// o1: a hit, then a fresh step. Mutants: the store skipped for the whole
+/// message; the fresh step's receipt taken from the message.
+#[tokio::test]
+async fn o1_a_hit_then_a_fresh_step() {
+    hit_and_fresh_in_one_message(false).await;
+}
+
+/// o2: a fresh step, then a hit. Mutant: a later hit not reaching the
+/// message's mark.
+#[tokio::test]
+async fn o2_a_fresh_step_then_a_hit() {
+    hit_and_fresh_in_one_message(true).await;
+}
+
+/// r1: a keyed call served from the cache is marked; the same key again is
+/// replayed from the idempotency store, unmarked, as the docs say. Mutant: a
+/// replay marked from a fact of an earlier delivery.
+#[tokio::test]
+async fn r1_a_keyed_replay_of_a_hit_carries_no_marker() {
+    let (mut meta, gates) = gateway(&["docs"]).await;
+    meta.enable_idempotency(
+        Arc::new(crate::idempotency::IdempotencyCache::new()),
+        Duration::from_secs(300),
+    );
+    let _ = read(&meta, named("alice")).await;
+    let retry = crate::protocol::mrtr::RetryFields {
+        idempotency_key: Some("r1-key".to_owned()),
+        ..crate::protocol::mrtr::RetryFields::default()
+    };
+    let keyed = || crate::gateway::meta_mcp::MetaMcpCallerContext {
+        retry: &retry,
+        ..named("alice")
+    };
+    let first = read(&meta, keyed()).await;
+    assert!(
+        marker(&first).is_some(),
+        "premise: the keyed call is a marked hit: {first}"
+    );
+    let again = read(&meta, keyed()).await;
+    assert_eq!(
+        gates[0].reads(),
+        1,
+        "premise: no keyed call reached the backend"
+    );
+    assert!(
+        marker(&again).is_none(),
+        "the replay carries the marker: {again}"
     );
 }

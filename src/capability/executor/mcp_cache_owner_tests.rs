@@ -83,6 +83,16 @@ fn k2_a_single_user_child_is_shared() {
     );
 }
 
+/// k2n: on a single-user gateway a named caller still gets a child of its
+/// own, so its entry is one caller's. "Shared" is the unnamed fallback, not
+/// the single-user mode. Mutant: shared decided by the mode or by a name.
+#[test]
+fn k2n_a_named_caller_on_a_single_user_gateway_owns_the_entry() {
+    let (owner, hit) = owner_and_hit(&CapabilityExecutor::new(), &capability(), &caller("alice"));
+    assert_eq!(owner, EntryOwner::OneCaller);
+    assert_eq!(hit.stored_by.as_deref(), Some(STORING));
+}
+
 /// k2m: on a multi-user gateway a child is one caller's. Mutant: every child
 /// key read as shared.
 #[test]

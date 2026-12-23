@@ -115,8 +115,8 @@ src/gateway/meta_mcp/invoke/audit.rs	delivered_value	-	on-path, untimed: relay r
 src/gateway/meta_mcp/invoke/audit.rs	from_caller	http_invoke_tiny	on the HTTP gateway_invoke path: every call's record is built as an owned value, with or without a log
 src/gateway/meta_mcp/invoke/audit.rs	note	http_invoke_tiny	on the HTTP gateway_invoke path
 src/gateway/meta_mcp/invoke/audit.rs	note_cached	-	on-path, untimed: cache hits only; the timed rows dispatch fresh every round
-src/gateway/meta_mcp/invoke/audit.rs	inner_hit	http_invoke_tiny	on every delivered meta call: one task-local read, a clone only after a capability cache hit
-src/gateway/meta_mcp/invoke/audit.rs	note_inner_hit	-	on-path, untimed: capability cache hits only; the timed rows dispatch fresh every round
+src/gateway/meta_mcp/invoke/audit.rs	inner_hit	http_invoke_tiny	on every delivered meta call: one task-local read that takes a bool
+src/gateway/meta_mcp/invoke/audit.rs	note_inner_hit	-	on-path, untimed: capability executions only; the timed rows call an MCP backend
 src/gateway/meta_mcp/invoke/audit.rs	note_cached_failure	-	on-path, untimed: idempotent replays of a stored failure only
 src/gateway/meta_mcp/invoke/audit.rs	note_dispatch_failure	-	on-path, untimed: dispatch failures only; the timed rows succeed
 src/gateway/meta_mcp/invoke/audit.rs	note_pre_send	http_invoke_tiny	on the HTTP gateway_invoke path
@@ -479,7 +479,7 @@ src/gateway/meta_mcp/invoke/provenance_stamp.rs	maybe_stamp_provenance	http_invo
 src/gateway/meta_mcp/invoke/provenance_stamp.rs	stamp_direct_result	-	direct /mcp/{backend} route only, not the meta tools/call path
 src/gateway/meta_mcp/invoke/provenance_stamp.rs	stamp_recovered_result	-	upstream task recovery (tasks/get) only, not a live dispatch
 src/gateway/meta_mcp/invoke/provenance_stamp.rs	take_last_client_claim	-	test-only helper (cfg(test))
-src/gateway/meta_mcp/invoke/provenance_stamp.rs	lift_gateway_meta	http_invoke_tiny	on the HTTP gateway_invoke path (wrapped meta reply): looks up two _meta keys; with neither present it only borrows
+src/gateway/meta_mcp/invoke/provenance_stamp.rs	lift_receipt	http_invoke_tiny	on the HTTP gateway_invoke path (wrapped meta reply); borrows without a receipt
 src/gateway/meta_mcp/invoke/provenance_stamp.rs	seal_public_provenance	http_invoke_tiny	on the HTTP gateway_invoke path (finalize_routed); returns at once without a public signer
 src/gateway/meta_mcp/invoke/provenance_stamp.rs	seal_receipt	-	on-path, untimed: runs only with a public provenance signer installed, which the harness does not configure
 src/gateway/meta_mcp/invoke/provenance_stamp.rs	with_minted_receipts	http_invoke_tiny	wraps every HTTP request's dispatch (opens the minted-receipt scope, or reuses an open one)

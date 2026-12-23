@@ -630,29 +630,6 @@ pub(super) fn augment_with_provenance(
     (result, signed_receipt)
 }
 
-/// Mark `result` as served from a cache: `_meta["io.mcp-gateway/cache"]`
-/// with the entry's age when served and, for an entry of one caller, the
-/// call that stored it. Written after the provenance stamp, before the
-/// response is signed, so the signature covers it.
-pub(super) fn augment_with_cache_marker(
-    mut result: Value,
-    marker: &crate::cache::HitMarker,
-) -> Value {
-    if let Some(map) = result.as_object_mut()
-        && let Some(meta) = map
-            .entry("_meta")
-            .or_insert_with(|| Value::Object(serde_json::Map::new()))
-            .as_object_mut()
-    {
-        meta.insert(
-            crate::cache::HitMarker::MEMBER.to_owned(),
-            marker.to_value(),
-        );
-    }
-    note_written(&["_meta", crate::cache::HitMarker::MEMBER], &result);
-    result
-}
-
 /// Remove a backend-supplied `_meta.provenance` receipt from `result`.
 ///
 /// The gateway authors provenance receipts only when stamping is enabled. With

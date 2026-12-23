@@ -16,8 +16,7 @@ use super::{
 use crate::gateway::meta_mcp::MetaMcp;
 use crate::gateway::meta_mcp::prompt_cache::CacheKeyDeriver;
 use crate::gateway::meta_mcp::support::{
-    CachePrincipal, augment_with_cache_marker, augment_with_predictions, augment_with_trace,
-    response_cache_key_for,
+    CachePrincipal, augment_with_predictions, augment_with_trace, response_cache_key_for,
 };
 use crate::idempotency::{GuardOutcome, IdempotencyReservation, enforce};
 use crate::protocol::LoggingLevel;
@@ -527,17 +526,18 @@ impl MetaMcp {
             let predictions =
                 self.record_and_predict(session_id, arm_key, tool_key, caller.scope());
             let hit = audit::Answered::CacheHit;
+            // Beside the payload, never in it: the shaped result is marked.
+            crate::gateway::delivery_facts::cache_hit::note(marker);
             return Some(GuardedValue::from_cache(cached, hit).augment(|v| {
                 let v = augment_with_trace(augment_with_predictions(v, predictions), trace_id);
-                let v = self.maybe_stamp_provenance(
+                self.maybe_stamp_provenance(
                     v,
                     server,
                     tool,
                     api_key_name,
                     crate::trust::CacheOutcome::Hit,
                     client_claim,
-                );
-                augment_with_cache_marker(v, &marker)
+                )
             }));
         }
         None

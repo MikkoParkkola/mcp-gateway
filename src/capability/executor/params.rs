@@ -454,13 +454,12 @@ impl CapabilityExecutor {
             ) =>
             {
                 let multi_user = self.multi_user.load(std::sync::atomic::Ordering::Acquire);
-                let child = super::mcp::principal(capability, context, multi_user).ok()?;
-                let owner = if child == super::mcp::SHARED_CHILD {
-                    EntryOwner::Shared
-                } else {
-                    EntryOwner::OneCaller
+                let child = super::mcp::child(capability, context, multi_user).ok()?;
+                let owner = match child {
+                    super::mcp::Child::Named(_) => EntryOwner::OneCaller,
+                    super::mcp::Child::Shared => EntryOwner::Shared,
                 };
-                Some((format!("2:{child}"), owner))
+                Some((format!("2:{}", child.name()), owner))
             }
             (_, Some(identity)) => Some((
                 format!(

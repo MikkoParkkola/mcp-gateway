@@ -279,15 +279,19 @@ impl ResponseCache {
     }
 
     /// Test seam: every entry was stored `by` earlier than it was, so a row
-    /// reads a known age without sleeping.
+    /// reads a known age without sleeping. Returns how far the entries moved.
     #[cfg(test)]
-    pub(crate) fn backdate_for_test(&self, by: Duration) {
+    pub(crate) fn backdate_for_test(&self, by: Duration) -> Duration {
+        // A monotonic clock younger than `by` (a freshly booted host) cannot
+        // go back that far: nothing moves, and the row reads the real age.
+        let mut moved = by;
         for mut entry in self.entries.iter_mut() {
-            entry.cached_at = entry
-                .cached_at
-                .checked_sub(by)
-                .expect("the monotonic clock is past the backdate");
+            match entry.cached_at.checked_sub(by) {
+                Some(earlier) => entry.cached_at = earlier,
+                None => moved = Duration::ZERO,
+            }
         }
+        moved
     }
 
     /// Store a value in the cache with the given TTL.

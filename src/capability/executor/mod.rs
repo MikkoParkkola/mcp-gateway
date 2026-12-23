@@ -342,6 +342,8 @@ impl CapabilityExecutor {
         } else {
             None
         };
+        // A new execution: no hit of an earlier one is this one's.
+        crate::gateway::note_inner_hit(None);
         // A web UI call runs the capability itself; it may still store.
         if let Some((ref cache_key, _)) = cache_key
             && !crate::gateway::ui_call_runs_live()
@@ -351,8 +353,9 @@ impl CapabilityExecutor {
             // stored beside the value; an entry without one counts as unread
             // (MIK-7116.MIN.2 F2). A plain `get` would drop it.
             crate::security::tenant_reads::note_restored(hit.read.as_ref());
-            // The delivery marks the answer as this cache's hit.
-            crate::gateway::note_inner_hit(hit.marker);
+            // This execution's answer is a hit: the delivery is marked, and
+            // the response cache does not store it again.
+            crate::gateway::note_inner_hit(Some(hit.marker));
             tracing::debug!("Cache hit");
             return Ok(hit.value);
         }
