@@ -11,11 +11,11 @@ const MARK: &[u8] = b"MCP_PREVIEW_MARK=p1";
 
 /// A record: `argc`, the path, `pad` NULs after the path's own, the
 /// arguments and the environment, each NUL-terminated, then `tail`.
-fn record(argc: i32, pad: usize, args: &[&[u8]], env: &[&[u8]], tail: &[u8]) -> Vec<u8> {
+fn record(argc: i32, pad: usize, argv: &[&[u8]], env: &[&[u8]], tail: &[u8]) -> Vec<u8> {
     let mut out = argc.to_ne_bytes().to_vec();
     out.extend_from_slice(b"/bin/sleep\0");
     out.extend(std::iter::repeat_n(0, pad));
-    for s in args.iter().chain(env) {
+    for s in argv.iter().chain(env) {
         out.extend_from_slice(s);
         out.push(0);
     }
@@ -118,7 +118,7 @@ fn arbitrary_bytes_never_panic_and_always_end() {
         let mut bytes = if round % 2 == 0 {
             // Mutations of a real record: the bytes that matter most.
             let mut b = base.clone();
-            for _ in 0..(r % 4 + 1) {
+            for _ in 0..=(r % 4) {
                 let at = usize::try_from(next(&mut state)).unwrap_or(0) % b.len();
                 b[at] = u8::try_from(next(&mut state) % 4).unwrap_or(0) * 0x20;
             }

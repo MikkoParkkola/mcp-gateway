@@ -21,9 +21,7 @@ const SINCE: u64 = 1_000;
 struct Proc {
     start: u64,
     ours: bool,
-    alive: bool,
-    stopped: bool,
-    zombie: bool,
+    state: Life,
     /// Each marker read in turn; the last repeats.
     marks: VecDeque<Mark>,
     /// The answer a stop gets, and whether a sent one is seen stopped.
@@ -38,6 +36,15 @@ struct Proc {
     reused_after_stop: bool,
 }
 
+/// Where a scripted process is in its life.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Life {
+    Running,
+    Stopped,
+    Zombie,
+    Gone,
+}
+
 #[derive(Clone, Copy)]
 enum AfterKill {
     Gone,
@@ -49,9 +56,7 @@ fn marked(start: u64) -> Proc {
     Proc {
         start,
         ours: true,
-        alive: true,
-        stopped: false,
-        zombie: false,
+        state: Life::Running,
         marks: VecDeque::from([Mark::Present]),
         stop: Signalled::Sent,
         stops: true,
@@ -86,7 +91,7 @@ impl Table for Fake {
         Some(
             self.procs
                 .iter()
-                .filter(|(_, p)| p.from_pass <= pass && (p.alive || p.zombie))
+                .filter(|(_, p)| p.from_pass <= pass && p.state != Life::Gone)
                 .map(|(pid, _)| *pid)
                 .chain([OWN])
                 .collect(),
@@ -105,13 +110,13 @@ impl Table for Fake {
                 stopped: false,
             };
         };
-        if p.zombie {
-            return Seen::Zombie { start: p.start };
+        match p.state {
+            Life::Zombie => return Seen::Zombie { start: p.start },
+            Life::Gone => return Seen::Gone,
+            Life::Running | Life::Stopped => {}
         }
-        if !p.alive {
-            return Seen::Gone;
-        }
-        let start = if p.reused_after_stop && p.stopped {
+        let stopped = p.state == Life::Stopped;
+        let start = if p.reused_after_stop && stopped {
             p.start + 1
         } else {
             p.start
@@ -119,7 +124,7 @@ impl Table for Fake {
         Seen::Live {
             start,
             ours: p.ours,
-            stopped: p.stopped,
+            stopped,
         }
     }
 
@@ -138,26 +143,26 @@ impl Table for Fake {
         let Some(p) = self.procs.get_mut(&pid) else {
             return Signalled::Moved;
         };
-        if !p.alive || (p.start != start && !p.reused_after_stop) {
+        if p.state == Life::Gone || (p.start != start && !p.reused_after_stop) {
             return Signalled::Moved;
         }
         self.sent.push((pid, signal));
         match signal {
             Signal::Stop => {
                 if p.stop == Signalled::Sent && p.stops {
-                    p.stopped = true;
+                    p.state = Life::Stopped;
                 }
                 p.stop
             }
             Signal::Cont => {
-                p.stopped = false;
+                p.state = Life::Running;
                 Signalled::Sent
             }
             Signal::Kill => {
                 if p.kill == Signalled::Sent {
                     match p.after_kill {
-                        AfterKill::Gone => p.alive = false,
-                        AfterKill::Zombie => p.zombie = true,
+                        AfterKill::Gone => p.state = Life::Gone,
+                        AfterKill::Zombie => p.state = Life::Zombie,
                         AfterKill::Lives => {}
                     }
                 }
@@ -273,7 +278,7 @@ fn an_unreadable_live_process_is_reported_never_killed() {
 fn an_unreadable_process_that_ended_or_is_a_zombie_is_not_a_survivor() {
     // The marker read fails because the process ended (or died) between the
     // listing and the read; the second identity read shows it.
-    for zombie in [false, true] {
+    for ended in [Life::Gone, Life::Zombie] {
         let mut p = marked(SINCE + 5);
         p.marks = VecDeque::from([Mark::Unreadable]);
         let mut table = fake(&[(11, p)]);
@@ -281,11 +286,11 @@ fn an_unreadable_process_that_ended_or_is_a_zombie_is_not_a_survivor() {
         table.per_read = Duration::ZERO;
         let mut ending = EndingAfterFirstRead {
             inner: table,
-            zombie,
+            ended,
             reads: 0,
         };
         let found = scan(&mut ending, GroupKill::Took, SINCE, OWN);
-        assert!(found.clean, "zombie {zombie}: {found:?}");
+        assert!(found.clean, "{found:?}");
         assert!(found.reported.is_empty());
     }
 }
@@ -293,7 +298,8 @@ fn an_unreadable_process_that_ended_or_is_a_zombie_is_not_a_survivor() {
 /// A table whose process 11 ends right after its first read.
 struct EndingAfterFirstRead {
     inner: Fake,
-    zombie: bool,
+    /// What the process is once it ended: gone, or a zombie.
+    ended: Life,
     reads: usize,
 }
 
@@ -304,11 +310,11 @@ impl Table for EndingAfterFirstRead {
     fn seen(&mut self, pid: u32) -> Seen {
         let seen = self.inner.seen(pid);
         self.reads += 1;
-        if pid == 11 && self.reads == 1 {
-            if let Some(p) = self.inner.procs.get_mut(&11) {
-                p.alive = self.zombie;
-                p.zombie = self.zombie;
-            }
+        if pid == 11
+            && self.reads == 1
+            && let Some(p) = self.inner.procs.get_mut(&11)
+        {
+            p.state = self.ended;
         }
         seen
     }
