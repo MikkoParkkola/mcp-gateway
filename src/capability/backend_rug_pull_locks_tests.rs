@@ -144,6 +144,15 @@ impl Nest {
         std::fs::write(lock_path(&self.config), text).unwrap();
     }
 
+    /// A lock that lists no entry for the file but reserves its name `foo`, so
+    /// it refuses the file as shadowing.
+    fn shadow_lock(&self, digest: &str) -> String {
+        format!(
+            "version: 1\nroots:\n  {}:\n    \"other.yaml\": {{sha256: \"{digest}\", name: foo}}\n",
+            crate::yaml::double_quoted(&self.inner_root())
+        )
+    }
+
     /// Drop every record a load made, so the row's own record is the only one.
     fn forget_records(&self) {
         for record in self.backend.rug_pull_records() {
@@ -153,13 +162,17 @@ impl Nest {
 
     /// A record of the file as a load or scan under a lock would make it.
     fn plant(&self) {
+        self.plant_as(RugPullReason::Mismatch);
+    }
+
+    fn plant_as(&self, reason: RugPullReason) {
         self.backend.mark_rug_pull(RugPullRecord {
             capability: "foo".to_owned(),
             file: self.file(),
             expected: RECORDED.to_owned(),
             actual: digest("the bytes some earlier pass read"),
             loaded_as: None,
-            reason: RugPullReason::Mismatch,
+            reason,
             root: self.inner_root(),
             relative: "a.yaml".to_owned(),
             lock_digest: String::new(),
@@ -264,6 +277,59 @@ async fn a_lock_missing_from_disk_counts_as_listing_nothing() {
             other => panic!("in force {in_force:?}: left {other:?}"),
         };
         assert_eq!(got, want, "in force {in_force:?}, lock removed from disk");
+    }
+}
+
+/// A lock that refuses the file as shadowing counts as refusing it. Refused
+/// that way by both locks, the record is rebuilt under the disk lock and stays
+/// a shadowing record, with the load's shadowing finding beside it, so the
+/// list shows a shadowing item, not a changed one. Refused that way in force
+/// while the disk lock approves the file, the record is kept as it was.
+#[tokio::test]
+async fn a_lock_that_refuses_the_file_as_shadowing_counts_as_refusing_it() {
+    use crate::decisions::FindingKind;
+    for (disk_shadows, want) in [(true, Action::Rebuild), (false, Action::Keep)] {
+        let nest = Nest::new();
+        nest.write_lock(&nest.shadow_lock(&refused_in_force()));
+        nest.backend.reload().await.unwrap();
+        nest.forget_records();
+        nest.plant_as(RugPullReason::Shadowing);
+        let disk = if disk_shadows {
+            nest.shadow_lock(&refused_on_disk())
+        } else {
+            nest.lock_text(Says::Approved, "", true)
+        };
+        nest.write_lock(&disk);
+        let file = nest.file();
+        let listed = nest
+            .backend
+            .current_mismatches()
+            .changes
+            .into_iter()
+            .find(|(record, _, _)| record.file == file)
+            .map(|(record, _, _)| record);
+        let row = format!("disk shadows: {disk_shadows}, want {want:?}");
+        let listed = listed.unwrap_or_else(|| panic!("{row}: still listed"));
+        assert_eq!(listed.reason, RugPullReason::Shadowing, "{row}");
+        let judged_by = match want {
+            Action::Rebuild => crate::hashing::sha256_hex(disk.as_bytes()),
+            _ => String::new(),
+        };
+        assert_eq!(listed.lock_digest, judged_by, "{row}: which lock judged it");
+        assert!(
+            nest.backend
+                .rug_pull_records()
+                .iter()
+                .any(|r| r.file == file),
+            "{row}: the record is kept"
+        );
+        assert!(
+            nest.backend
+                .held_lock_files()
+                .iter()
+                .any(|found| found.file == file && found.kind == FindingKind::Shadowing),
+            "{row}: the shadowing finding stands beside it"
+        );
     }
 }
 

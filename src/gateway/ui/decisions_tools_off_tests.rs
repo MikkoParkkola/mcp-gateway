@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! A changed item says its tool is off only while the catalogue serves nothing
-//! from that file.
+//! from that file. A record by itself refuses no call: a call is dispatched
+//! from the catalogue, and nothing on that path reads the records.
 
 use super::lock::{Bench, CHANGED, cap, of_kind};
 use super::*;
