@@ -258,8 +258,19 @@ enum Started {
     RanAs(u32),
 }
 
-/// Start `program 30` (under the run profile for `home` when `profile` is
-/// given) and tell a refused exec from a running process and its user.
+/// The command name of a running `pid`, as `ps` prints it.
+fn command_name(pid: u32) -> Option<String> {
+    let out = Command::new("/bin/ps")
+        .args(["-o", "comm=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    Some(String::from_utf8(out.stdout).ok()?.trim().to_owned())
+}
+
+/// Start `program 30` (under the run profile when `profile` is given) and
+/// tell a refused exec from a running process and its user. Waits for an
+/// event, never a time window: the child exits (refused), or it now runs as
+/// `program` (sandbox-exec has exec'd it).
 fn start(program: &Path, profile: Option<&str>) -> Started {
     let mut command = match profile {
         Some(text) => {
@@ -274,11 +285,21 @@ fn start(program: &Path, profile: Option<&str>) -> Started {
         .stderr(Stdio::null())
         .spawn()
         .expect("start");
+    let name = program
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned());
     let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(1) {
+    loop {
         if let Ok(Some(_)) = child.try_wait() {
             return Started::Refused;
         }
+        let running = command_name(child.id())
+            .zip(name.as_deref())
+            .is_some_and(|(now, want)| now.ends_with(want));
+        if running {
+            break;
+        }
+        assert!(started.elapsed() < PATIENCE, "neither ran nor exited");
         std::thread::sleep(Duration::from_millis(20));
     }
     let uid = effective_uid(child.id());
