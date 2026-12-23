@@ -42,11 +42,16 @@ where
     Fut: std::future::Future<Output = Value>,
 {
     tokio::time::timeout(STALL_BOUND, async {
+        let mut retries = 0;
         loop {
             let answer = call().await;
             if !is_audit_stall(&answer) {
+                if retries > 0 {
+                    eprintln!("{retries} retries past the audit-unavailable refusal");
+                }
                 return answer;
             }
+            retries += 1;
             // A pause between tries, never a window; the bound around the loop is the hang guard.
             tokio::time::sleep(Duration::from_millis(100)).await;
         }

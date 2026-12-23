@@ -26,13 +26,22 @@ fn delete_past_timeouts(
 ) -> Result<(), crate::secret_store::StoreError> {
     use crate::secret_store::{SecretStore, StoreError};
     let bound = Instant::now() + crate::test_wait::HANG_BOUND;
+    let mut retries = 0;
     loop {
         match store().delete(name) {
             Err(StoreError::TimedOut) if Instant::now() < bound => {
                 // In the log, so a real overrun on a runner is seen, not hidden.
                 eprintln!("delete {name}: timed out past the store's bound; trying again");
+                retries += 1;
+                // A pause between tries, never a window; the bound above is the hang guard.
+                std::thread::sleep(Duration::from_millis(100));
             }
-            answer => return answer,
+            answer => {
+                if retries > 0 {
+                    eprintln!("delete {name}: {retries} retries after a timeout");
+                }
+                return answer;
+            }
         }
     }
 }
