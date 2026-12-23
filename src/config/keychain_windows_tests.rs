@@ -48,17 +48,12 @@ fn delete_past_timeouts(
 
 /// The forced overrun of the store's bound: the first delete a fixture sees
 /// sleeps past it, as on a loaded runner; every later one lands at once.
-fn first_delete_overruns(calls: &AtomicUsize) -> Result<(), win_cred::CredError> {
+fn first_delete_overruns(calls: &AtomicUsize) {
     if calls.fetch_add(1, Ordering::SeqCst) == 0 {
         // The forced overrun of the store's bound, never a window.
         // timing: fixture
         std::thread::sleep(super::keychain::BOUND + Duration::from_secs(1));
     }
-    Ok(())
-}
-
-fn gone(_: &str) -> Result<bool, win_cred::CredError> {
-    Ok(false)
 }
 
 /// The old single try on a fixture whose first delete overruns: `TimedOut`.
@@ -66,10 +61,13 @@ fn gone(_: &str) -> Result<bool, win_cred::CredError> {
 fn a_single_delete_that_overran_its_bound_times_out() {
     use crate::secret_store::{SecretStore, StoreError};
     static CALLS: AtomicUsize = AtomicUsize::new(0);
-    fn delete(_: &str) -> Result<(), win_cred::CredError> {
-        first_delete_overruns(&CALLS)
-    }
-    let store = WindowsKeychain::with_cred(delete, gone);
+    let store = WindowsKeychain::with_cred(
+        |_| {
+            first_delete_overruns(&CALLS);
+            Ok(())
+        },
+        |_| Ok(false),
+    );
     assert_eq!(
         store.delete("forced-overrun-once"),
         Err(StoreError::TimedOut)
@@ -77,14 +75,19 @@ fn a_single_delete_that_overran_its_bound_times_out() {
 }
 
 /// [`delete_past_timeouts`] on a fresh fixture whose first delete overruns:
-/// it tries again, exactly once, and the entry is deleted.
+/// it tries again and the entry is deleted.
 #[test]
 fn a_delete_that_overran_its_bound_is_tried_again() {
     static CALLS: AtomicUsize = AtomicUsize::new(0);
-    fn delete(_: &str) -> Result<(), win_cred::CredError> {
-        first_delete_overruns(&CALLS)
-    }
-    let store = || WindowsKeychain::with_cred(delete, gone);
+    let store = || {
+        WindowsKeychain::with_cred(
+            |_| {
+                first_delete_overruns(&CALLS);
+                Ok(())
+            },
+            |_| Ok(false),
+        )
+    };
     assert_eq!(delete_past_timeouts(store, "forced-overrun"), Ok(()));
     // At least two: if the first worker starts late, a retry can meet the
     // forced overrun too, and a third try is right. Without the retry it is one.
