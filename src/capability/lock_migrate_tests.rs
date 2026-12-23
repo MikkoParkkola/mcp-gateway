@@ -64,6 +64,7 @@ impl Bench {
             chosen: &picks,
             is_shown: &|_| true,
             operation: "op",
+            confirmed: None,
         };
         let config = self.cfg.path().join("gateway.yaml");
         migrate(&config, &roots, &plan, &mut |_, _| true)

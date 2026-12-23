@@ -21,7 +21,7 @@ use super::op_gate::{self, Gate, Step};
 use super::{CapabilityBackend, CapabilityExecutor};
 
 /// A minimal capability file.
-fn tiny(name: &str) -> String {
+pub(super) fn tiny(name: &str) -> String {
     [
         format!("name: {name}"),
         "description: d".to_owned(),

@@ -1,4 +1,4 @@
-sha256: 28b67a3acd6c8785c842124b0f9e0aba3eacdae71e19f0c197188fad0c1d58ef
+sha256: 13f9d01e39c5e24938846759818ca0cea529a84b3af2bbc5b03b2ac80841b0fe
 fulcrum: "1.0"
 name: audio_transcribe
 description: >
@@ -18,6 +18,8 @@ schema:
           Maximum file size: 25 MB.
         examples:
           - "https://example.com/meeting.mp3"
+        # A media file the request asks the service to fetch.
+        service_loads_address: load
       language:
         type: string
         description: >

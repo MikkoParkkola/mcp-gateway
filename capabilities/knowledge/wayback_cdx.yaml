@@ -1,4 +1,4 @@
-sha256: a9664b4072f92561c2f3be4064e1f995a1044922ea04981840100ef8a9e2b9d3
+sha256: aba01032cf9cdf0863d434ea34aa578f7691aa56890c42d3553170082de37000
 fulcrum: "1.0"
 name: wayback_cdx
 description: |
@@ -21,6 +21,8 @@ schema:
         type: string
         description: URL or host to query (matchType controls exact vs prefix vs host vs domain)
         examples: ["https://arxiv.org/abs/2401.00001", "competitor.com"]
+        # An index lookup: the Archive is asked about the address, not to load it.
+        service_loads_address: not_asked
       limit:
         type: string
         description: Max rows to return (use a negative value for the most-recent N)

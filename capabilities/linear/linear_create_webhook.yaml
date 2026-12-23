@@ -1,4 +1,4 @@
-sha256: 472fb77398d3193aafcb81697849a41573123fede73dc90c04c2807ab4c33051
+sha256: 469f025370d1631af4762286ed0d4b3ecfb007c876e464313477287b900de458
 fulcrum: "1.0"
 name: linear_create_webhook
 description: "Create a Linear webhook to receive real-time events (issue created/updated, comment added, etc.)"
@@ -10,6 +10,8 @@ schema:
       url:
         type: string
         description: "Public URL to receive webhook POST events (use cloudflared tunnel)"
+        # A delivery address, the callback check's case; not loaded on request.
+        service_loads_address: not_asked
       label:
         type: string
         description: "Webhook label"

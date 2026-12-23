@@ -162,6 +162,10 @@ pub struct CapabilityBackend {
     /// Startup scan attempts that failed (a panic or a join failure) since the
     /// scan began: readiness changes its reason at five.
     scan_failures: std::sync::atomic::AtomicU32,
+    /// The retry span a reload gives a root that fails to open is used: set
+    /// when a span starts, cleared when an install commits with every root
+    /// read whole. A reload that finds it set reads each root once.
+    retry_span_used: std::sync::atomic::AtomicBool,
     /// Test-only: the HTTP startup scan panics after its first directory,
     /// once, so a row can prove the owner retries it.
     #[cfg(test)]
@@ -212,6 +216,11 @@ pub struct RugPullRecord {
     #[serde(skip)]
     #[cfg_attr(not(feature = "webui"), expect(dead_code))]
     pub(crate) relative: String,
+    /// The digest of the lock the web UI's reconcile judged this record by,
+    /// set on the copy it hands the list; empty on a stored record.
+    #[serde(skip)]
+    #[cfg_attr(not(feature = "webui"), expect(dead_code))]
+    pub(crate) lock_digest: String,
 }
 
 /// Why a rug-pull record exists.
@@ -270,6 +279,7 @@ impl CapabilityBackend {
             listing: parking_lot::Mutex::new(None),
             listing_wake: tokio::sync::Notify::new(),
             scan_failures: std::sync::atomic::AtomicU32::new(0),
+            retry_span_used: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             scan_panics_after_first_dir: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
@@ -625,6 +635,8 @@ mod listing;
 pub(crate) use listing::listing_watches_started;
 #[path = "backend_loading.rs"]
 mod loading;
+#[path = "backend_reload_roots.rs"]
+mod reload_roots;
 #[path = "backend_rug_pull.rs"]
 mod rug_pull;
 
