@@ -12,7 +12,8 @@ use std::path::Path;
 use super::lock::{Entry, Lock, MAX_LOCK_BYTES};
 use super::lock_place::{Observed, Unreadable, lock_bytes, observe};
 use super::lock_write::{
-    LOCK_NAME, Plan, Refusal, SIDECAR_WAIT, Stage, Written, identity_known, lock_dir, take_sidecar,
+    Advance, Confirmed, LOCK_NAME, Plan, Refusal, SIDECAR_WAIT, Stage, Written, identity_known,
+    lock_dir, stale, take_sidecar,
 };
 use super::snapshot::{Snapshot, take};
 
@@ -41,6 +42,8 @@ pub(crate) struct Migration<'a> {
     pub(crate) is_shown: &'a dyn Fn(&Snapshot) -> bool,
     /// The operation id: it names the prior-state file.
     pub(crate) operation: &'a str,
+    /// As a single entry's write takes it (`lock_write::Target`).
+    pub(crate) confirmed: Confirmed<'a>,
 }
 
 /// The prior-state file's name, for an operation.
@@ -229,6 +232,9 @@ pub(crate) fn migrate(
     }
     let sidecar = take_sidecar(&dir, SIDECAR_WAIT)?;
     let prior = check_shown(&here, roots, &plan.shown)?;
+    if stale(plan.confirmed) {
+        return Err(Refusal::Changed);
+    }
     let snapshot = take(roots);
     if !(plan.is_shown)(&snapshot) {
         return Err(Refusal::Changed);
@@ -258,6 +264,7 @@ pub(crate) fn migrate(
     if !record(&audit, &Stage::Intent) {
         return Err(Refusal::Audit);
     }
+    let _advance = Advance(plan.confirmed);
     // The prior lock is kept, synced, before the lock changes: any failure
     // here leaves everything as it was, the kept copy removed again.
     let done = match &plan.shown {

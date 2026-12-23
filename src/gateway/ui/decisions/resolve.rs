@@ -396,6 +396,12 @@ async fn resolve_capability(
     if let Some(changed) = scope_conflict(&hit.item, &request.scope_digest) {
         return changed;
     }
+    if hit.change.is_some() {
+        if names_files(request) {
+            return resolve_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", NO_FILES);
+        }
+        return super::change::accept_change(state, decisions, actor, id, hit, request).await;
+    }
     let Some((backend, found)) = &hit.found else {
         return super::accept::not_available_yet();
     };
@@ -410,6 +416,8 @@ async fn resolve_capability(
         id,
         backend,
         found,
+        replace: None,
+        epoch: hit.epoch,
         request,
     })
     .await

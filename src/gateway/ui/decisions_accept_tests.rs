@@ -10,23 +10,23 @@ use super::*;
 use std::fmt::Write as _;
 
 /// An approver who may not grant access.
-const APPROVER: Held = Held {
+pub(super) const APPROVER: Held = Held {
     grant: false,
     approve: true,
 };
 
 /// The lock file as it is on disk now.
-fn lock_text(bench: &Bench) -> String {
+pub(super) fn lock_text(bench: &Bench) -> String {
     std::fs::read_to_string(bench.cfg.path().join("capabilities.lock")).expect("the lock")
 }
 
 /// How many entries the lock text lists.
-fn entries(bench: &Bench) -> usize {
+pub(super) fn entries(bench: &Bench) -> usize {
     lock_text(bench).matches("sha256").count()
 }
 
 /// The approval events the governance audit kept, oldest first.
-fn approval_events(bench: &Bench) -> Vec<crate::control_plane::ControlPlaneAuditEvent> {
+pub(super) fn approval_events(bench: &Bench) -> Vec<crate::control_plane::ControlPlaneAuditEvent> {
     let store = bench.state.control_plane_store.as_ref().expect("a store");
     let mut events: Vec<_> = store
         .read_audit(&crate::control_plane::AuditFilter::new(200))

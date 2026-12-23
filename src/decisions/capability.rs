@@ -3,6 +3,9 @@
 //! What the lock leaves for an operator to look at, as the decision set
 //! holds it: one finding per file, and the raw parts an approval acts on.
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+
 use serde_json::Value;
 
 /// The item kinds a lock's verdicts list: the ones an approval acts on.
@@ -22,6 +25,24 @@ impl super::Shared {
     /// hold the set (a blocking write).
     pub(crate) fn digest_key(&self) -> [u8; 32] {
         self.set.read().key
+    }
+
+    /// The set's count of lock writes, for the writer to check and advance
+    /// under the sidecar: a confirmation listed before the last write there is
+    /// refused, so a copy of one is never applied twice, even after the lock
+    /// is put back by hand. It starts at 0 in every process, which is safe:
+    /// the set's key is random per process, so no digest from before a
+    /// restart matches one listed after it.
+    pub(crate) fn lock_epoch(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.set.read().lock_epoch)
+    }
+}
+
+impl super::DecisionSet {
+    /// Build the shown items again at once, so what a change under this lock
+    /// did is in the answer that follows it.
+    pub(crate) fn republish(&mut self) {
+        self.refresh();
     }
 }
 
@@ -92,4 +113,10 @@ pub(crate) struct CapabilityHit {
     pub(crate) item: Value,
     /// Backend name and finding; `None` for an edited approved file's item.
     pub(crate) found: Option<(String, CapabilityFinding)>,
+    /// Backend name and change, read from the same set as the item, for an
+    /// edited approved file's item; `None` for every other kind.
+    pub(crate) change: Option<(String, super::CapabilityChange)>,
+    /// The lock epoch the item's scope digest was built at: what the writer
+    /// checks under the sidecar.
+    pub(crate) epoch: u64,
 }
