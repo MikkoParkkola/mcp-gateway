@@ -404,18 +404,19 @@ fn apple_vm_spec_refuses_unknown_keys_in_nested_blocks() {
         !plan["virtiofs_mounts"].as_array().unwrap().is_empty(),
         "the fixture must carry a mount"
     );
-    let rows: [(&str, fn(&mut serde_json::Value)); 3] = [
-        ("read_onyl", |p| {
-            p["virtiofs_mounts"][0]["read_onyl"] = true.into()
-        }),
-        ("enabeld", |p| p["network"]["enabeld"] = false.into()),
-        ("allowed_cidr", |p| {
-            p["egress"]["allowed_cidr"] = serde_json::json!(["10.0.0.0/8"]);
-        }),
+    // (misspelt key, JSON pointer to the block it is put in)
+    let rows = [
+        ("read_onyl", "/virtiofs_mounts/0"),
+        ("enabeld", "/network"),
+        ("allowed_cidr", "/egress"),
     ];
-    for (key, mutate) in rows {
+    for (key, block) in rows {
         let mut stale = plan.clone();
-        mutate(&mut stale);
+        stale
+            .pointer_mut(block)
+            .and_then(serde_json::Value::as_object_mut)
+            .unwrap_or_else(|| panic!("{block} must be an object"))
+            .insert(key.into(), true.into());
         let err = serde_json::from_value::<AppleVmSpec>(stale).unwrap_err();
         assert!(
             err.to_string().contains(&format!("unknown field `{key}`")),
