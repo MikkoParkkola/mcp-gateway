@@ -64,8 +64,14 @@ fn a_root_another_user_made_first_is_refused() {
     let me = 501;
     assert!(super::is_private(true, me, 0o40700, me), "positive control");
     assert!(!super::is_private(true, 0, 0o40700, me), "owned by root");
-    assert!(!super::is_private(true, 502, 0o40700, me), "owned by another user");
-    assert!(!super::is_private(false, me, 0o120700, me), "a link is not a directory");
+    assert!(
+        !super::is_private(true, 502, 0o40700, me),
+        "owned by another user"
+    );
+    assert!(
+        !super::is_private(false, me, 0o120700, me),
+        "a link is not a directory"
+    );
     assert!(!super::is_private(true, me, 0o40777, me), "open to others");
     assert!(!super::is_private(true, me, 0o41700, me), "a special bit");
 }
