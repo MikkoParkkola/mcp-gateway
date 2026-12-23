@@ -60,6 +60,8 @@ src/discovery/config_scanner.rs	parse_vscode_config	format!	{e}	2	internal	a par
 src/discovery/config_scanner.rs	parse_vscode_config	push()	server	1	internal	a found server into the scan result
 src/discovery/config_scanner.rs	parse_zed_config	format!	{e}	2	internal	a parse error into an anyhow error; logged only through scan_failed (shown)
 src/discovery/config_scanner.rs	parse_zed_config	push()	server	1	internal	a found server into the scan result
+src/discovery/config_scanner.rs	scan_all	warn!	file.reason.as_sentence()	1	gateway-owned	the gateway's fixed words for why a file was not read
+src/discovery/config_scanner.rs	scan_all	warn!	file.source	1	gateway-owned	DiscoverySource Debug: the gateway's own client name
 src/discovery/config_scanner.rs	scan_environment	extend()	env.get().effective_vars()	1	internal	the environment into a scan-local map
 src/discovery/config_scanner.rs	scan_environment	format!	{key}	2	internal	an environment variable name into a found server's record; printed only through shown (cap_render.rs)
 src/discovery/config_scanner.rs	scan_environment	push()	DiscoveredServer::new(..)	1	internal	a found server into the scan result
@@ -70,6 +72,33 @@ src/discovery/config_scanner_client_scan.rs	stamp_line	format!	meta.len()	1	inte
 src/discovery/config_scanner_client_scan.rs	stamp_line	format!	path.display()	3	internal	a fingerprint line, hashed by fingerprint(); never printed
 src/discovery/config_scanner_client_scan.rs	stamp_line	format!	{inode}	1	internal	a fingerprint line, hashed by fingerprint(); never printed
 src/discovery/config_scanner_client_scan.rs	stamp_line	format!	{modified}	1	internal	a fingerprint line, hashed by fingerprint(); never printed
+src/discovery/config_scanner_codex.rs	forwarded	format!	{i}	4	gateway-owned	a list index for the env_vars[i] field name
+src/discovery/config_scanner_codex.rs	forwarded	format!	{name}	2	internal	a Codex variable name into its ${NAME:-} reference in the entry; never printed
+src/discovery/config_scanner_codex.rs	forwarded	insert()	Value::String(..)	1	internal	a ${NAME:-} reference into the entry for client_entry::parse; never printed
+src/discovery/config_scanner_codex.rs	forwarded	insert()	name.to_string()	1	internal	an env key into the entry for client_entry::parse; keys print only through shown
+src/discovery/config_scanner_codex.rs	forwarded	push()	format!	1	internal	an import note naming a field, never a variable; printed only through shown (setup.rs importable)
+src/discovery/config_scanner_codex.rs	literals	format!	{key}	1	gateway-owned	the table name the reader passes (env or http_headers)
+src/discovery/config_scanner_codex.rs	literals	format!	{k}	1	internal	a field name for the skip reason; printed only through shown (setup.rs importable)
+src/discovery/config_scanner_codex.rs	need	push()	field	1	internal	a field name for the skip reason; printed only through shown (setup.rs importable)
+src/discovery/config_scanner_codex.rs	need	push()	field.clone()	1	internal	a field name for uncarried, so adopt refuses the server too; printed only through shown
+src/discovery/config_scanner_codex.rs	put	insert()	Value::String(..)	1	internal	an env or header value into the entry for client_entry::parse; values reach only the written backend
+src/discovery/config_scanner_codex.rs	put	insert()	key.to_string()	1	internal	an env or header key into the entry for client_entry::parse; keys print only through shown
+src/discovery/config_scanner_codex.rs	server	format!	reading.needs.join()	2	internal	field names into the skip reason; printed only through shown (setup.rs importable)
+src/discovery/config_scanner_codex.rs	server	format!	reads.join()	2	internal	field names into the gateway-variables note; printed only through shown (setup.rs importable)
+src/discovery/config_scanner_codex.rs	server	format!	{header}	2	internal	a header name into an env_http_headers field name for the note; printed only through shown
+src/discovery/config_scanner_codex.rs	server	format!	{other}	2	internal	a Codex key name into an import note; printed only through shown (setup.rs importable)
+src/discovery/config_scanner_codex.rs	server	insert()	Value::Object(..)	2	internal	the env and headers maps into the entry for client_entry::parse; values reach only the written backend
+src/discovery/config_scanner_codex.rs	server	insert()	key.clone()	2	internal	an entry key for client_entry::parse; keys print only through shown
+src/discovery/config_scanner_codex.rs	server	insert()	value.clone()	2	internal	an entry value for client_entry::parse, which keeps argv and URLs out of every output but the backend record
+src/discovery/config_scanner_codex.rs	server	push()	field	1	internal	a refused field name into uncarried, so adopt refuses the server too; printed only through shown
+src/discovery/config_scanner_codex.rs	server	push()	format!	4	internal	an import note or a skip reason, naming fields only; printed only through shown (setup.rs importable)
+src/discovery/config_scanner_codex.rs	skip	push()	field.to_string()	1	internal	a field name for uncarried, so adopt refuses the server too; printed only through shown
+src/discovery/config_scanner_codex.rs	skip	push()	why	1	internal	a skip reason naming fields only; printed only through shown (setup.rs importable)
+src/discovery/config_scanner_codex.rs	sourced_headers	format!	{field}	3	internal	a field name into a skip reason or an import note; printed only through shown (setup.rs importable)
+src/discovery/config_scanner_codex.rs	sourced_headers	format!	{header}	1	internal	a header name into an env_http_headers field name; printed only through shown
+src/discovery/config_scanner_codex.rs	sourced_headers	format!	{var}	2	internal	a Codex variable name into its header reference in the entry; never printed
+src/discovery/config_scanner_codex.rs	sourced_headers	push()	format!	1	internal	an import note naming a field, never a variable; printed only through shown (setup.rs importable)
+src/discovery/config_scanner_codex.rs	usable_name	format!	{field}	1	internal	a field name into a skip reason; printed only through shown (setup.rs importable)
 src/discovery/jsonc.rs	drop_trailing_commas	push()	c	4	internal	the JSONC stripper copying characters into its output text, which the JSON parser reads
 src/discovery/jsonc.rs	drop_trailing_commas	push()	next	1	internal	the JSONC stripper copying characters into its output text, which the JSON parser reads
 src/discovery/jsonc.rs	strip_jsonc	push()	<expression>	1	internal	the JSONC stripper copying characters into its output text, which the JSON parser reads
