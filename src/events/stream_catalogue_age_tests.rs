@@ -214,6 +214,7 @@ async fn source_refusal_mid_page_ends_before_the_next_frame() {
 #[tokio::test(start_paused = true)]
 async fn a_fresh_check_writes_frames_without_another() {
     // The page's check ran a millisecond before the wait: 999 ms in all.
+    // limit-under-test (paused-clock): the wait is virtual time under start_paused
     let wait = AGE
         .checked_sub(Duration::from_millis(2))
         .expect("the age is over 2 ms");
@@ -269,11 +270,13 @@ async fn a_second_old_check_is_stale() {
     let (fresh, stale) = undisturbed(|| async {
         let f = fixture();
         let seen = Seen::now(&f.hub, NAME);
+        // limit-under-test (paused-clock): the step is virtual time under start_paused
         let under = AGE
             .checked_sub(Duration::from_nanos(1))
             .expect("the age is over 1 ns");
         tokio::time::advance(under).await;
         let fresh = !seen.moved(&f.hub, NAME);
+        // limit-under-test (paused-clock): the step is virtual time under start_paused
         tokio::time::advance(Duration::from_nanos(1)).await;
         (fresh, seen.moved(&f.hub, NAME))
     })
