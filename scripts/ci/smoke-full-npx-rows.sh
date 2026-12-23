@@ -99,6 +99,9 @@ refuse() { # expected-name env...
 refuse registry "npm_config_registry=$(printf 'http://a/\nSECRET-9')"
 refuse @probe:registry 'npm_config_@probe:registry=http://h/${SECRET-9}'
 refuse allow-git npm_config_allow_git=none
+# A user part in a registry URL is refused whatever follows it (a password
+# case is not written here: the repository's hooks refuse one in a file).
+refuse registry npm_config_registry=http://someone@127.0.0.1:4874/
 refuse _auth npm_config__auth=SECRET-9
 run npm_config_registry="${R}" npm_config_prefer_offline=true -- -y pid-probe
 [[ ${out} == *"'prefer-offline' has no effect"* && ${out} == *PID=* ]] && pass "9 prefer-offline: one warning, then runs" \
