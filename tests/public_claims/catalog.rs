@@ -189,7 +189,8 @@ fn capability_catalog_docs_match_current_inventory() {
 }
 
 /// A `chains_with` hint names the capability to call next, so every name must
-/// be a shipped capability; a removed one left dangling misleads the caller.
+/// be a shipped capability that can run (held ones load but refuse to run); a
+/// removed one left dangling misleads the caller.
 #[test]
 fn every_chains_with_name_is_a_shipped_capability() {
     let parsed: Vec<_> = shipped_capability_yaml_files()
@@ -199,8 +200,16 @@ fn every_chains_with_name_is_a_shipped_capability() {
                 .unwrap_or_else(|e| panic!("{} should parse: {e}", entry.path().display()))
         })
         .collect();
-    let shipped: std::collections::BTreeSet<&str> =
-        parsed.iter().map(|c| c.name.as_str()).collect();
+    let held: std::collections::BTreeSet<String> = load_claims()
+        .held_capabilities
+        .into_iter()
+        .map(|h| h.name)
+        .collect();
+    let shipped: std::collections::BTreeSet<&str> = parsed
+        .iter()
+        .map(|c| c.name.as_str())
+        .filter(|name| !held.contains(*name))
+        .collect();
     let dangling: Vec<String> = parsed
         .iter()
         .flat_map(|c| {
