@@ -1359,6 +1359,7 @@ mod role_wiring_tests {
     fn client(admin: bool) -> AuthenticatedClient {
         AuthenticatedClient {
             principal: String::new(),
+            quota_key: None,
             name: "c".to_string(),
             rate_limit: 0,
             backends: Vec::new(),

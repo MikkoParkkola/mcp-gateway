@@ -271,3 +271,48 @@ async fn an_api_key_and_a_person_never_share_a_bucket() {
     assert!(!cfg.check_client_circuit_breaker(&api_key));
     assert!(cfg.check_client_circuit_breaker(&person));
 }
+
+/// Two subjects at one issuer are two people.
+#[tokio::test]
+async fn two_subjects_at_one_issuer_have_two_buckets() {
+    let cfg = resolved(vec![]);
+    let key_server = crate::key_server::KeyServer::new(crate::config::KeyServerConfig::default());
+    let alice = exchanged_client(&key_server, "https://idp.test", "alice").await;
+    let bob = exchanged_client(&key_server, "https://idp.test", "bob").await;
+
+    assert!(cfg.check_authenticated_client_rate_limit(&alice));
+    assert!(cfg.check_authenticated_client_rate_limit(&bob));
+    cfg.record_client_failure(&alice);
+    assert!(cfg.check_client_circuit_breaker(&bob));
+}
+
+/// A person's bucket is their `oidc:` actor id, and a configured key's is a
+/// hex digest, so the two spaces cannot meet.
+#[tokio::test]
+async fn a_person_and_a_key_are_keyed_in_separate_spaces() {
+    let cfg = resolved(vec![key("secret-a", "a", 1)]);
+    let key_server = crate::key_server::KeyServer::new(crate::config::KeyServerConfig::default());
+    let person = exchanged_client(&key_server, "https://idp.test", "alice").await;
+    let api_key = client(&cfg, "secret-a");
+
+    assert!(person.state_key().starts_with("oidc:"));
+    assert!(
+        api_key.state_key().bytes().all(|b| b.is_ascii_hexdigit()),
+        "a key's bucket is its digest: {}",
+        api_key.state_key()
+    );
+}
+
+/// Sessions stay owned by the token: the router keys a session's owner on
+/// `principal`, so a second token of the same person cannot attach to a
+/// session the first one opened, even though both share one quota.
+#[tokio::test]
+async fn two_tokens_of_one_person_keep_separate_session_owners() {
+    let key_server = crate::key_server::KeyServer::new(crate::config::KeyServerConfig::default());
+    let first = exchanged_client(&key_server, "https://idp.test", "alice").await;
+    let second = exchanged_client(&key_server, "https://idp.test", "alice").await;
+
+    assert_eq!(first.state_key(), second.state_key());
+    assert_ne!(first.principal, second.principal);
+    assert!(!first.principal.is_empty() && !second.principal.is_empty());
+}

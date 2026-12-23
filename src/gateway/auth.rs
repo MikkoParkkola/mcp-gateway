@@ -242,6 +242,7 @@ impl ResolvedAuthConfig {
             return Some(AuthenticatedClient {
                 name: "bearer".to_string(),
                 principal: principal_of(token),
+                quota_key: None,
                 rate_limit: 0,
                 backends: vec!["*".to_string()],
                 allowed_tools: None,
@@ -257,6 +258,7 @@ impl ResolvedAuthConfig {
                 return Some(AuthenticatedClient {
                     name: key.name.clone(),
                     principal: principal_of(&key.key),
+                    quota_key: None,
                     rate_limit: key.rate_limit,
                     backends: key.backends.clone(),
                     allowed_tools: key.allowed_tools.clone(),
@@ -383,12 +385,16 @@ pub struct AuthenticatedClient {
     pub admin: bool,
     /// Stable identifier for the principal behind this identity.
     ///
-    /// A digest of the validated secret, or for a key-server caller the
-    /// `oidc:`-prefixed issuer-and-subject actor id, not the display name: `name` is
+    /// A digest of the validated secret, not the display name: `name` is
     /// operator-chosen and two API keys may share one, which would let them
     /// attach to each other's sessions. Empty for an identity that presented
     /// no credential.
     pub principal: String,
+    /// The rate-limit and breaker bucket of a verified person, shared by all
+    /// of their key-server tokens and delegated bearers: the `oidc:` actor id.
+    /// `None` for every other identity, which keeps its per-credential state.
+    /// Sessions stay owned by `principal`.
+    pub quota_key: Option<String>,
     /// Whether a credential was actually presented and validated.
     ///
     /// False for the anonymous identity used when authentication is disabled,
@@ -402,10 +408,13 @@ pub struct AuthenticatedClient {
 impl AuthenticatedClient {
     /// Key for per-client rate-limit and circuit-breaker state.
     ///
-    /// One per configured key (its secret's digest) or per verified person
-    /// (the `oidc:` actor id), never per display name. An identity with no
-    /// credential falls back to a `label:` name, which equals neither.
+    /// One per verified person (the `oidc:` actor id in `quota_key`) or per
+    /// configured key (its secret's digest), never per display name. A client
+    /// with neither uses a `label:` name, which equals no other key.
     fn state_key(&self) -> String {
+        if let Some(quota_key) = &self.quota_key {
+            return quota_key.clone();
+        }
         if self.principal.is_empty() {
             format!("label:{}", self.name)
         } else {
@@ -787,6 +796,7 @@ fn dashboard_client() -> AuthenticatedClient {
     AuthenticatedClient {
         name: "dashboard".to_string(),
         principal: "dashboard-session".to_string(),
+        quota_key: None,
         rate_limit: 0,
         backends: vec!["*".to_string()],
         allowed_tools: None,
@@ -849,6 +859,7 @@ pub fn anonymous_client() -> AuthenticatedClient {
     AuthenticatedClient {
         name: "anonymous".to_string(),
         principal: String::new(),
+        quota_key: None,
         rate_limit: 0,
         backends: vec!["*".to_string()],
         allowed_tools: None,
@@ -922,6 +933,7 @@ pub async fn auth_middleware(
         request.extensions_mut().insert(AuthenticatedClient {
             name: "public".to_string(),
             principal: String::new(),
+            quota_key: None,
             rate_limit: 0,
             backends: vec!["*".to_string()],
             allowed_tools: None,
@@ -1313,6 +1325,7 @@ mod tests {
         // First two requests should succeed
         let named = |name: &str| AuthenticatedClient {
             principal: String::new(),
+            quota_key: None,
             name: name.to_string(),
             rate_limit: 0,
             backends: vec![],
@@ -1333,6 +1346,7 @@ mod tests {
     fn test_backend_access_control() {
         let client_restricted = AuthenticatedClient {
             principal: String::new(),
+            quota_key: None,
             name: "restricted".to_string(),
             rate_limit: 0,
             backends: vec!["tavily".to_string(), "brave".to_string()],
@@ -1344,6 +1358,7 @@ mod tests {
 
         let client_unrestricted = AuthenticatedClient {
             principal: String::new(),
+            quota_key: None,
             name: "unrestricted".to_string(),
             rate_limit: 0,
             backends: vec![], // empty = all access
@@ -1355,6 +1370,7 @@ mod tests {
 
         let client_wildcard = AuthenticatedClient {
             principal: String::new(),
+            quota_key: None,
             name: "wildcard".to_string(),
             rate_limit: 0,
             backends: vec!["*".to_string()],
@@ -1382,6 +1398,7 @@ mod tests {
     fn test_tool_scope_no_restrictions() {
         let client = AuthenticatedClient {
             principal: String::new(),
+            quota_key: None,
             name: "unrestricted".to_string(),
             rate_limit: 0,
             backends: vec![],
@@ -1400,6 +1417,7 @@ mod tests {
     fn test_tool_scope_allowlist_exact_match() {
         let client = AuthenticatedClient {
             principal: String::new(),
+            quota_key: None,
             name: "restricted".to_string(),
             rate_limit: 0,
             backends: vec![],
@@ -1422,6 +1440,7 @@ mod tests {
     fn test_tool_scope_allowlist_glob_pattern() {
         let client = AuthenticatedClient {
             principal: String::new(),
+            quota_key: None,
             name: "search_only".to_string(),
             rate_limit: 0,
             backends: vec![],
@@ -1450,6 +1469,7 @@ mod tests {
     fn test_tool_scope_denylist_exact_match() {
         let client = AuthenticatedClient {
             principal: String::new(),
+            quota_key: None,
             name: "no_writes".to_string(),
             rate_limit: 0,
             backends: vec![],
@@ -1472,6 +1492,7 @@ mod tests {
     fn test_tool_scope_denylist_glob_pattern() {
         let client = AuthenticatedClient {
             principal: String::new(),
+            quota_key: None,
             name: "no_filesystem".to_string(),
             rate_limit: 0,
             backends: vec![],
@@ -1504,6 +1525,7 @@ mod tests {
     fn test_tool_scope_qualified_name_match() {
         let client = AuthenticatedClient {
             principal: String::new(),
+            quota_key: None,
             name: "specific_server".to_string(),
             rate_limit: 0,
             backends: vec![],
@@ -1528,6 +1550,7 @@ mod tests {
     fn test_tool_scope_both_allow_and_deny() {
         let client = AuthenticatedClient {
             principal: String::new(),
+            quota_key: None,
             name: "complex".to_string(),
             rate_limit: 0,
             backends: vec![],
@@ -1568,6 +1591,7 @@ mod tests {
     fn test_tool_scope_error_messages() {
         let client_allow = AuthenticatedClient {
             principal: String::new(),
+            quota_key: None,
             name: "frontend".to_string(),
             rate_limit: 0,
             backends: vec![],
@@ -1587,6 +1611,7 @@ mod tests {
 
         let client_deny = AuthenticatedClient {
             principal: String::new(),
+            quota_key: None,
             name: "restricted_bot".to_string(),
             rate_limit: 0,
             backends: vec![],
