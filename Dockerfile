@@ -20,8 +20,8 @@ COPY docker/pnpm-probe2.sh /pnpm-probe2.sh
 COPY docker/pnpm-probe-offline.sh /pnpm-probe-offline.sh
 COPY docker/probe-registry.js /probe-registry.js
 COPY docker/npx-shim.sh /npx-shim.sh
+COPY docker/npx-e.sh /npx-e.sh
 RUN bash /pnpm-probe.sh
-RUN bash /pnpm-probe2.sh
 RUN --network=none bash /pnpm-probe-offline.sh && touch /probe-done
 
 # ---------------------------------------------------------------------------
