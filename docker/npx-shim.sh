@@ -49,4 +49,27 @@ fi
 # it is published.
 default pnpm_config_dangerously_allow_all_builds true
 default pnpm_config_minimum_release_age 0
-exec pnpm "${quiet[@]}" dlx "${pkgs[@]}" "$@"
+# npm reads npm_config_* settings from the environment and pnpm 12 does not
+# (a registry set that way would be skipped for registry.npmjs.org). Each is
+# carried over as pnpm_config_*, unless a pnpm spelling is set, which wins.
+# Read from the environment as this process received it: a name such as
+# npm_config_@scope:registry is no shell variable. Passed through `env`, never
+# eval'd or printed. The cache settings are the gateway's and stay as set above.
+declare -A pnpm_named=()
+entries=()
+while IFS= read -r -d '' kv; do entries+=("${kv}"); done < "/proc/$$/environ"
+for kv in "${entries[@]}"; do
+  key="${kv%%=*}"
+  if [[ ${key,,} == pnpm_config_* ]]; then pnpm_named["${key:12}"]=1; pnpm_named["${key,,}"]=1; fi
+done
+mapped=()
+for kv in "${entries[@]}"; do
+  key="${kv%%=*}"
+  [[ ${key,,} == npm_config_* ]] || continue
+  name="${key:11}"
+  [[ ${key} == NPM_CONFIG_* ]] && name="${name,,}"
+  case "${name,,}" in cache | cache_dir | store_dir) continue ;; esac
+  [ -n "${pnpm_named[${name}]+x}" ] || [ -n "${pnpm_named[pnpm_config_${name,,}]+x}" ] && continue
+  mapped+=("pnpm_config_${name}=${kv#*=}")
+done
+exec env "${mapped[@]}" pnpm "${quiet[@]}" dlx "${pkgs[@]}" "$@"
