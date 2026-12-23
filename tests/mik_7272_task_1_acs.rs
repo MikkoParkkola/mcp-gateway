@@ -936,13 +936,13 @@ mod http {
         if let Some(principal) = principal
             && let Some(subject) = verified_subject(principal)
         {
-            request.extensions_mut().insert(VerifiedIdentity {
-                subject: subject.to_string(),
-                email: format!("{subject}@task-1.test"),
-                name: None,
-                groups: Vec::new(),
-                issuer: "https://idp.task-1.test".to_string(),
-            });
+            request.extensions_mut().insert(VerifiedIdentity::new(
+                subject.to_string(),
+                format!("{subject}@task-1.test"),
+                None,
+                Vec::new(),
+                "https://idp.task-1.test".to_string(),
+            ));
         }
         create_router(state)
             .oneshot(request)
