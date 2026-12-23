@@ -128,11 +128,32 @@ Stdio backends spawn child processes. If those backends use `npx` or `uvx`,
 either use the `-full` image variant or run them as HTTP sidecar containers.
 
 The default image is the gateway binary and libc. The `-full` variant adds the
-runtimes a stdio backend shells out to — Node.js 24, `uv`, `git` and
+runtimes a stdio backend shells out to — Node.js 24, pnpm, `uv`, `git` and
 `openssh-client` (for `git+https://` and `git+ssh://` package specs). It also
 leaves `curl` behind, which the builds above it use, and picks up `python3` as
 a hard dependency of the NodeSource package; neither is there to be spawned.
-`pnpm`, `yarn` and `bunx` are not installed. A backend that needs one of them —
+
+**npx without npm.** The `-full` image ships no npm and no corepack: npm bundles
+a node-tar with advisories only tar 8 fixes, and npm cannot run tar 8. `npx` is
+a small script over `pnpm dlx`, pinned with the image. It accepts `-y`/`--yes`,
+`-q`/`--quiet`, `-p`/`--package <pkg>` (repeatable), `-c '<command>'` together
+with `-p`, and `npx <pkg> [args]`; any other option, or `-c` without `-p`, exits
+64 with a message naming the option. Like npx it runs dependency install scripts
+and takes a version as soon as it is published: it sets pnpm's
+`dangerously_allow_all_builds=true` and `minimum_release_age=0` unless the
+backend's environment sets them (`pnpm_config_*` or `PNPM_CONFIG_*`). Like npx,
+a project's own `node_modules/.bin/<pkg>` runs instead of a download when no
+`-p` is given, looked for in the backend's `cwd` and then each parent folder. A
+backend that ran `npm exec` must use `npx`.
+
+The gateway gives each npx backend its own package cache under its data
+directory (`~/.mcp-gateway/pkg-cache/`, or `pkg-cache/` under
+`MCP_GATEWAY_CONFIG_DIR`), and pnpm's store and cache always live there; mount
+that directory to keep downloads across container replacements. Only an `npx`
+run outside the gateway, such as a startup step, uses `~/.cache/pnpm` and
+`~/.local/share/pnpm`; `~/.npm` is no longer used.
+
+`yarn` and `bunx` are not installed. A backend that needs one of them —
 or a deployment that needs a package the image has no reason to carry, such as
 `iproute2` to route a backend's egress through a tunnel — has two ways to get it
 without forking the image.

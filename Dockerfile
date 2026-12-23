@@ -141,63 +141,54 @@ RUN echo "apt cache bust: ${APT_CACHE_BUST}" \
     && apt-get update && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/* \
     && node --version | grep -q '^v24\.' \
-    && npm --version >/dev/null
+    && rm -rf /usr/lib/node_modules/npm /usr/lib/node_modules/corepack \
+       /usr/bin/npm /usr/bin/npx /usr/bin/corepack \
+    && ! command -v npm && ! command -v corepack
 
-# NodeSource ships whichever npm it bundled that day; the pin makes the tree
-# scanned below a version this repo chose. Do not "simplify" it away.
-# Every tarball is checked against the sha512 pinned here (the registry's
-# `dist.integrity`) before use, so the registry cannot swap the bytes. Compare
-# the strings as written: a decoded compare can miss an edit in the last char.
-# Past npm itself, npm protects its own vendored tree; the rest are unpacked
-# over it, not installed. After the patch, the build checks four things: npm
-# packs a local package, installs that tarball back, and `npm --version` and
-# `npx --version` run. Registry fetches and launching a package are not
-# checked. tar 8.0.0 and 8.1.1 (fixes for the node-tar CVEs of 2026-12-02)
-# fail the first with npm 12.0.2 ("source.once is not a function"), so tar
-# stays at 7.5.21 and those CVEs are in .github/trivyignore-full.yaml (scoped
-# to npm's tar path) until npm works with a fixed tar.
-RUN cd /tmp && mkdir npm-patch && cd npm-patch \
-    && pins="npm@12.0.2:sha512-uIXokLlBj6FpNUTQX1PmT5pz7BlIN9QlixX+zdaSNHsd0qUXsbDLr50xzY6Sw7cJVr0uzHKDOle0swmPW/p5Qw== \
-brace-expansion@5.0.12:sha512-YovQ3rzhaLMIrDjNDMkNS01tea93qhEhG5xy8f6+R0l+dw3Ki+5sCoIoI942iuLZTHWogWktgwVDhU09iNEimQ== \
-http-cache-semantics@4.3.0:sha512-M5t5LlJpS1UHMjvwRQVdFHvPISGeLAxNcrWuJkeGh0KxsqCHZ1O3NXZU/8x7cD0BDcGW8kapxMKTvwlqrNkHkA== \
-ip-address@10.3.1:sha512-1e9d3kb97NHJTIJDZW9rKqW2h6+dFa50Dy0fpPSMQp2ADje5gvKsXmdiK6dwY5t76TaTt5+P5N1Y/LoToIxP6g== \
-tar@7.5.21:sha512-XdhtCvlMywwxpCW8YEq3lOXBJpUPTR2OHHcwLPO3HwsJqOHa2Ok/oJ7ruGzp+JrKoRPVCzJwAdEjqLW/vNRPHA== \
-undici@6.29.1:sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsNDh4lTFHhTr2XOZjKkYgueD12ZmGA==" \
+# No npm here: it bundles a node-tar with HIGH advisories that only tar 8 fixes,
+# and npm cannot run tar 8. `npx` is docker/npx-shim.sh over `pnpm dlx`.
+# pnpm 12 is a native program; the `pnpm` wrapper package carries its dist/
+# (node-gyp and a tar 8 it builds addons with), and @pnpm/exe.linux-<arch>
+# carries the program. Both tarballs are checked against the sha512 pinned here
+# (the registry's `dist.integrity`, compared as written) and the program is put
+# where the wrapper looks first, so nothing is downloaded at first run.
+# The image scan cannot look inside the native program: whoever bumps the
+# version checks pnpm's own advisories (github.com/pnpm/pnpm/security) first.
+ARG TARGETARCH
+RUN case "${TARGETARCH}" in amd64) exe=x64 ;; arm64) exe=arm64 ;; \
+      *) echo "no pinned pnpm for TARGETARCH '${TARGETARCH}'" >&2; exit 1 ;; esac \
+    && v=12.30.1 \
+    && pins="pnpm:sha512-0JdxXTt7A5M0KP4GdNvOvY/rpz0IoF2eAoATiEa0rv7PVti/gJ/KDNfnNi8o4Wy1/dX82e/9W0QmnamJXUrHqQ== \
+exe.linux-x64:sha512-WMPwIwsKex7d1yHcJt+cbaDV3cgqG26kVf3+0D4lk0UbjdPwi2OpTh2lj7XaeC9yLvcY4ymwwDaK6P+TLrP5aQ== \
+exe.linux-arm64:sha512-3SiAKy6D4+Fs7jy3xNIdL1bt1Ag9DD8K5FGBhEV5ouMZXJ8XBcBEdqZrdypwoU3r58m/nd9qy9pRkaMwnapeRg==" \
+    && mkdir /tmp/pnpm-dl && cd /tmp/pnpm-dl \
     && for pin in ${pins}; do \
-         spec="${pin%%:*}"; want="${pin#*:}"; \
-         npm pack --silent "${spec}" >/dev/null || exit 1; \
-         got="$(node -p "'sha512-' + require('crypto').createHash('sha512').update(require('fs').readFileSync('${spec%@*}-${spec##*@}.tgz')).digest('base64')")" || exit 1; \
-         test "${got}" = "${want}" || { echo "npm integrity mismatch: ${spec} is ${got}, pinned ${want}" >&2; exit 1; }; \
+         name="${pin%%:*}"; want="${pin#*:}"; \
+         case "${name}" in pnpm) url="https://registry.npmjs.org/pnpm/-/pnpm-${v}.tgz" ;; \
+           "exe.linux-${exe}") url="https://registry.npmjs.org/@pnpm/${name}/-/${name}-${v}.tgz" ;; \
+           *) continue ;; esac; \
+         curl -fsSL "${url}" -o "${name}.tgz" || exit 1; \
+         got="$(node -p "'sha512-' + require('crypto').createHash('sha512').update(require('fs').readFileSync('${name}.tgz')).digest('base64')")" || exit 1; \
+         test "${got}" = "${want}" || { echo "pnpm integrity mismatch: ${name}@${v} is ${got}, pinned ${want}" >&2; exit 1; }; \
        done \
-    && npm install -g ./npm-12.0.2.tgz \
-    && ver="$(npm --version)" && test "${ver}" = "12.0.2" \
-    && for pin in ${pins}; do \
-         spec="${pin%%:*}"; name="${spec%@*}"; ver="${spec##*@}"; \
-         test "${name}" = npm && continue; \
-         dest="/usr/lib/node_modules/npm/node_modules/${name}"; \
-         rm -rf "${dest}"; \
-         mkdir -p "${dest}"; \
-         tar -xzf "${name}-${ver}.tgz" -C "${dest}" --strip-components=1 || exit 1; \
-         got="$(node -p "require('${dest}/package.json').version")"; \
-         test "${got}" = "${ver}" || { echo "npm patch failed: ${name} is ${got}, wanted ${ver}" >&2; exit 1; }; \
-       done \
-    && cd / && rm -rf /tmp/npm-patch \
-    && mkdir /tmp/npm-smoke && cd /tmp/npm-smoke \
-    && printf '%s' '{"name":"smoke","version":"1.0.0"}' > package.json \
-    && npm pack --loglevel=error >/dev/null && test -s smoke-1.0.0.tgz \
-    && mkdir unpack && cd unpack \
-    && printf '%s' '{"name":"unpack","version":"1.0.0"}' > package.json \
-    && npm install --loglevel=error --no-audit --no-fund ../smoke-1.0.0.tgz \
-    && test -f node_modules/smoke/package.json \
-    && ver="$(npm --version)" && test "${ver}" = "12.0.2" \
-    && npx --version >/dev/null \
-    && cd / && rm -rf /tmp/npm-smoke /root/.npm
+    && lib=/usr/local/lib/pnpm && mkdir -p "${lib}/node_modules/@pnpm/exe.linux-${exe}" \
+    && tar -xzf pnpm.tgz -C "${lib}" --strip-components=1 \
+    && tar -xzf "exe.linux-${exe}.tgz" -C "${lib}/node_modules/@pnpm/exe.linux-${exe}" --strip-components=1 \
+    && (cd "${lib}" && node install.js) \
+    && cmp "${lib}/pnpm" "${lib}/node_modules/@pnpm/exe.linux-${exe}/pnpm" \
+    && ln -s "${lib}/pnpm" /usr/local/bin/pnpm \
+    && cd / && rm -rf /tmp/pnpm-dl \
+    && test "$(pnpm --version)" = "${v}"
+
+COPY --chmod=0755 docker/npx-shim.sh /usr/local/bin/npx
+
+# Proof that pnpm runs with no network: the native program is already in place.
+RUN --network=none test "$(HOME=/tmp/offline pnpm --version)" = 12.30.1 && rm -rf /tmp/offline
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.18@sha256:3adc3706091ce7c2fe595e669628caedd6d951551b92b258b7e7dbe06d9440bc /uv /uvx /usr/local/bin/
 
-RUN mkdir -p /home/gateway/.cache/uv /home/gateway/.npm && \
-    chown -R gateway:gateway /home/gateway/.cache /home/gateway/.npm
-
+RUN mkdir -p /home/gateway/.cache/uv /home/gateway/.cache/pnpm /home/gateway/.local/share/pnpm && \
+    chown -R gateway:gateway /home/gateway/.cache /home/gateway/.local
 USER gateway
 
 COPY --chmod=0755 docker/entrypoint-full.sh /usr/local/bin/entrypoint-full.sh

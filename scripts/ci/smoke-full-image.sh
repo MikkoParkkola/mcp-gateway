@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Mikko Parkkola
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Six probes, four of them over the network: npx and uvx resolve a package, git
+# Most probes here go over the network: npx and uvx resolve a package, git
 # resolves a remote. Unbounded, a runner whose resolver stops answering does not
 # fail this gate -- it waits on the first probe until the job is killed hours
 # later, and reports `cancelled` with nothing in the log between the step's first
@@ -118,6 +118,31 @@ case "$(cat "${ANSWER}")" in
   *) fail "npx ran but produced unexpected output: $(cat "${ANSWER}")" ;;
 esac
 
+# The image ships no npm or corepack; `npx` is the shim over `pnpm dlx`.
+# shellcheck disable=SC2016 # expands inside the container, not here
+if ! probe "${PROBE_TIMEOUT}" 'sh -c "! command -v npm && ! command -v corepack && test \"\$(command -v npx)\" = /usr/local/bin/npx"' 'the npm check'; then
+  fail "npm or corepack is present, or npx is not the shim: $(cat "${ANSWER}")"
+fi
+if ! probe "${SOLVE_TIMEOUT}" 'npx -p cowsay@1.6.0 cowthink moo' 'npx -p with another bin'; then
+  fail "npx -p could not run the package's other bin: $(cat "${ANSWER}")"
+fi
+case "$(cat "${ANSWER}")" in *"( moo )"*) ;; *) fail "npx -p cowthink printed: $(cat "${ANSWER}")" ;; esac
+if ! probe "${SOLVE_TIMEOUT}" "npx -p cowsay@1.6.0 -c 'cowsay shell moo | tr a-z A-Z'" 'npx -c'; then
+  fail "npx -p ... -c could not run a command: $(cat "${ANSWER}")"
+fi
+case "$(cat "${ANSWER}")" in *"SHELL MOO"*) ;; *) fail "npx -c did not run its string in a shell: $(cat "${ANSWER}")" ;; esac
+BOGUS_RC=0
+# Like npx, a project's own bin wins, found from a subfolder too.
+if ! probe "${PROBE_TIMEOUT}" "sh -c 'mkdir -p /tmp/p/node_modules/.bin /tmp/p/a/b && echo echo LOCAL-COPY > /tmp/p/node_modules/.bin/cowsay && chmod +x /tmp/p/node_modules/.bin/cowsay && cd /tmp/p/a/b && npx cowsay x'" 'npx local bin'; then
+  fail "npx did not run the project's own bin: $(cat "${ANSWER}")"
+fi
+case "$(cat "${ANSWER}")" in *"LOCAL-COPY"*) ;; *) fail "npx downloaded instead of running the project's bin: $(cat "${ANSWER}")" ;; esac
+probe "${PROBE_TIMEOUT}" 'npx --bogus cowsay@1.6.0' 'npx --bogus' || BOGUS_RC=$?
+case "${BOGUS_RC}:$(cat "${ANSWER}")" in
+  "64:"*"unsupported option '--bogus'"*) ;;
+  *) fail "npx --bogus did not fail loudly (exit ${BOGUS_RC}): $(cat "${ANSWER}")" ;;
+esac
+
 if ! probe "${SOLVE_TIMEOUT}" 'uvx --quiet cowsay==6.1 -t moo' uvx; then
   fail "uvx could not run a package: $(cat "${ANSWER}")"
 fi
@@ -137,7 +162,7 @@ if [ ! -s "${ANSWER}" ]; then
   fail "git reached the remote but resolved no ref"
 fi
 
-if ! probe "${PROBE_TIMEOUT}" 'touch /home/gateway/.npm/.w /home/gateway/.cache/uv/.w' 'the cache write'; then
+if ! probe "${PROBE_TIMEOUT}" 'touch /home/gateway/.cache/pnpm/.w /home/gateway/.local/share/pnpm/.w /home/gateway/.cache/uv/.w' 'the cache write'; then
   fail "cache directories are not writable by uid 1001: $(cat "${ANSWER}")"
 fi
 
@@ -335,6 +360,12 @@ backends:
     command: "node /case/slow.js"
     cwd: "/tmp"
     timeout: "60s"
+  # A real npx-launched MCP server, through the shim and the gateway's
+  # per-backend cache.
+  everything:
+    command: "npx -y @modelcontextprotocol/server-everything@2.5.0"
+    cwd: "/tmp"
+    timeout: "180s"
 YAML
 in_volume 'test ! -e /case/started && test ! -e /case/release && test ! -e /case/done' \
   || fail "the call case's volume holds a marker before the gateway started"
@@ -374,6 +405,12 @@ INIT_BODY="$(cat "${CALLDIR}/init.body")"
   || fail "the call case answered initialize with no JSON-RPC body: ${INIT_BODY} $(call_log_tail)"
 SESSION="$(tr -d '\r' < "${CALLDIR}/init.headers" | sed -n 's/^[Mm][Cc][Pp]-[Ss]ession-[Ii][Dd]: *//p' | head -1)"
 mcp_post 10 '{"jsonrpc":"2.0","method":"notifications/initialized"}' -o /dev/null
+mcp_post 240 '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"gateway_list_tools","arguments":{"server":"everything"}}}' \
+  -o "${CALLDIR}/list.body" || fail "the npx backend's tool listing did not answer: $(call_log_tail)"
+LIST_BODY="$(cat "${CALLDIR}/list.body")"
+[[ "${LIST_BODY}" == *'echo'* && "${LIST_BODY}" != *'"isError":true'* ]] \
+  || fail "the npx-launched MCP backend did not list its tools: ${LIST_BODY} $(call_log_tail)"
+echo "call case: the npx-launched MCP backend answered tools/list"
 mcp_post 90 '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"gateway_invoke","arguments":{"server":"slow","tool":"slow_answer","arguments":{}}}}' \
   -o "${CALLDIR}/call.body" 2> "${CALLDIR}/call.err" &
 CALL_PID=$!
@@ -428,4 +465,4 @@ docker rm -f "${CALL_CASE}" > /dev/null
 docker volume rm "${CALL_VOLUME}" > /dev/null
 rm -rf "${CALLDIR}"
 
-echo "${IMAGE} spawns npx and uvx backends, its caches are writable by the service user, and its root path installs, drops privileges, stops on a failing step or install, and stops promptly on TERM, a sourced step included, and a stop during a backend call still answers it"
+echo "${IMAGE} has no npm or corepack, its npx shim runs packages, other bins, -c commands and an MCP backend through pnpm and refuses unknown options, its caches are writable by the service user, and its root path installs, drops privileges, stops on a failing step or install, and stops promptly on TERM, a sourced step included, and a stop during a backend call still answers it"
