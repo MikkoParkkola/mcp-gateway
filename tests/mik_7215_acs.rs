@@ -996,11 +996,7 @@ mod http {
             single_user: false,
         };
         let (state, _store_dir) = state_with(true, auth).await;
-        let accounting = Arc::clone(&state.auth_config);
-        // The breaker is keyed by credential, so ask about the key's client.
-        let client = accounting
-            .validate_token("admin-key")
-            .expect("the fixture key validates");
+        let client = state.auth_config.validate_token("admin-key").expect("key");
 
         // Control: one genuine failure over this path, as this client.
         let mut unknown = modern_tools_list(1701);
@@ -1012,7 +1008,7 @@ mod http {
             "the control must be an ordinary error, or it is not exercising the failure arm: {body}"
         );
         assert_eq!(
-            accounting.client_circuit_state(&client),
+            state.auth_config.client_circuit_state(&client),
             Some(mcp_gateway::failsafe::CircuitState::Closed),
             "one failure of two must leave the breaker closed, or the fixture's threshold is wrong"
         );
@@ -1050,7 +1046,7 @@ mod http {
             "this row observes the unconfirmed branch; another exit proves nothing about it: {refusal}"
         );
         assert_eq!(
-            accounting.client_circuit_state(&client),
+            state.auth_config.client_circuit_state(&client),
             Some(mcp_gateway::failsafe::CircuitState::Closed),
             "a refusal counted as a failure takes the count to two and trips the breaker: {refusal}"
         );
@@ -1068,7 +1064,7 @@ mod http {
             "{body}"
         );
         assert_eq!(
-            accounting.client_circuit_state(&client),
+            state.auth_config.client_circuit_state(&client),
             Some(mcp_gateway::failsafe::CircuitState::Open),
             "a refusal booked as a success reset the count, so this failure is the first of two, not the second"
         );
