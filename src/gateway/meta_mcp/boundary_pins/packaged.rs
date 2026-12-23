@@ -14,13 +14,7 @@ pub(super) fn crate_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Whether `root` is the unpacked published crate: `cargo package` writes
-/// `Cargo.toml.orig` into it, and an unpacked crate has no `.git`. A checkout
-/// with a stray `Cargo.toml.orig` still has its `.git` (a file in a worktree,
-/// a directory otherwise), so it is not mistaken for one.
-fn packaged_crate_at(root: &Path) -> bool {
-    root.join("Cargo.toml.orig").exists() && !root.join(".git").exists()
-}
+use crate::test_wait::packaged_crate_at;
 
 pub(super) fn is_packaged_crate() -> bool {
     packaged_crate_at(crate_root())
@@ -92,6 +86,8 @@ pub(super) enum PinnedFile {
     WorkloadConfig,
     /// `benchmarks/workload/gateway.workload.mixed.yaml`, read like `WorkloadConfig`.
     WorkloadConfigMixed,
+    /// `.github/workflows/packaged-suite.yml`, read by the required-tools row in `packaged_suite_tests`.
+    PackagedSuiteWorkflow,
 }
 
 impl PinnedFile {
@@ -114,6 +110,7 @@ impl PinnedFile {
             PinnedFile::Dockerfile => "Dockerfile",
             PinnedFile::WorkloadConfig => "benchmarks/workload/gateway.workload.yaml",
             PinnedFile::WorkloadConfigMixed => "benchmarks/workload/gateway.workload.mixed.yaml",
+            PinnedFile::PackagedSuiteWorkflow => ".github/workflows/packaged-suite.yml",
         }
     }
 }
@@ -247,6 +244,7 @@ fn pinned_repo_files_are_read_in_a_checkout() {
         PinnedFile::Dockerfile,
         PinnedFile::WorkloadConfig,
         PinnedFile::WorkloadConfigMixed,
+        PinnedFile::PackagedSuiteWorkflow,
     ] {
         let rel = match file {
             PinnedFile::RegistryBanClippy => "scripts/lint/registry-ban/clippy.toml",
@@ -265,6 +263,7 @@ fn pinned_repo_files_are_read_in_a_checkout() {
             PinnedFile::Dockerfile => "Dockerfile",
             PinnedFile::WorkloadConfig => "benchmarks/workload/gateway.workload.yaml",
             PinnedFile::WorkloadConfigMixed => "benchmarks/workload/gateway.workload.mixed.yaml",
+            PinnedFile::PackagedSuiteWorkflow => ".github/workflows/packaged-suite.yml",
         };
         assert_eq!(rel, file.path(), "path() names the pinned file");
         assert!(
