@@ -522,6 +522,7 @@ fn change(path: &str, actual: &str, loaded_as: Option<&str>) -> super::Capabilit
         actual: actual.to_string(),
         loaded_as: loaded_as.map(str::to_string),
         content: "name: stripe.charges\ndescription: d\n".to_string(),
+        key: None,
     }
 }
 
@@ -596,6 +597,7 @@ fn no_name_or_text_from_changed_bytes_reaches_the_list() {
     set.set_capability_changes(
         "caps",
         vec![super::CapabilityChange {
+            key: None,
             content,
             ..change("/c/a.yaml", "h1", Some("stripe.charges"))
         }],
@@ -618,6 +620,7 @@ fn a_changed_capability_carries_the_inferred_risk_class() {
     set.set_capability_changes(
         "caps",
         vec![super::CapabilityChange {
+            key: None,
             content,
             ..change("/c/a.yaml", "h1", Some("stripe_charges"))
         }],
@@ -652,6 +655,7 @@ fn scanning_a_changed_capability_makes_no_credential_lookup() {
     set.set_capability_changes(
         "caps",
         vec![super::CapabilityChange {
+            key: None,
             content,
             ..change("/c/a.yaml", "h1", Some("probe_refs"))
         }],

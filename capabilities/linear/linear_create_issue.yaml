@@ -1,4 +1,4 @@
-sha256: 7a24a28cf6afdaefc1d806e1c131e70b4d8297a30c0a6e0894c1583a07b3af80
+sha256: 70a0ab98ab1770a3d7527f2e8b34308eec0ef4d0476c2cc1770f4f05fc28c035
 fulcrum: "1.0"
 name: linear_create_issue
 description: Create a new issue in Linear. Requires teamId (use linear_get_teams to find it).
@@ -48,6 +48,8 @@ schema:
       displayIconUrl:
         type: string
         description: "DEPRECATED: ignored. Same constraint as createAsUser."
+        # Schema only: the request body leaves it out.
+        service_loads_address: not_asked
     required: [title, teamId]
   output:
     type: object

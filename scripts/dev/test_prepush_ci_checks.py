@@ -28,6 +28,7 @@ from prepush_ci_checks_support import (  # noqa: F401 (Repository is imported so
     buckets, clippy_problems, pr_job, pr_workflows, pre_push_clippy, problems, rust_drift, rust_targets, scanned_forms,
     scripts_of, workflow_shell,
 )
+from prepush_codeql_cfg_rows import CodeqlCfg  # noqa: F401 (imported so unittest collects its rows with this file)
 
 
 class Rows(unittest.TestCase):
