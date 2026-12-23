@@ -146,7 +146,10 @@ fn shell_lines(step: &[&str]) -> Vec<String> {
             .collect();
         let code = words.join(" ");
         match code.strip_suffix('\\') {
-            Some(head) => held.push_str(&format!("{head} ")),
+            Some(prefix) => {
+                held.push_str(prefix);
+                held.push(' ');
+            }
             None => out.push(std::mem::take(&mut held) + &code),
         }
     }
