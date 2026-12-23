@@ -91,30 +91,27 @@ fn s8_the_macro_definition_is_not_a_site() {
 #[test]
 fn s9_the_walk_reaches_every_source_root() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    // The unpacked published crate (the post-merge packaged suite) ships no
-    // nested crates and no git metadata; the same test as
-    // boundary_pins::packaged::packaged_crate_at.
-    // The detector's own answer, not a literal: a dropped guard fails in required mode instead of skipping.
-    let packaged = root.join("Cargo.toml.orig").exists() && !root.join(".git").exists();
-    if packaged {
-        crate::test_wait::skip_unshipped(
-            packaged,
-            "the nested crates and git metadata of a checkout",
-        );
+    // The unpacked published crate (the post-merge packaged suite) ships no nested crates and no git metadata: the
+    // shared reader skips there (None) before any git work, and panics in a checkout that lost them.
+    let Some(nested) = crate::test_wait::nested_crates_dir(root) else {
         return;
-    }
+    };
     let files = tracked_rs_files(root).expect("git ls-files");
     let mut prefixes: Vec<String> = ["src/", "tests/", "benches/", "examples/"]
         .map(str::to_owned)
         .to_vec();
     // Every nested crate on disk, so a new one is covered without an edit.
-    for entry in std::fs::read_dir(root.join("crates")).expect("read the nested crates") {
+    let folder = nested
+        .file_name()
+        .expect("a named folder")
+        .to_string_lossy();
+    for entry in std::fs::read_dir(&nested).expect("read the nested crates") {
         let entry = entry.expect("nested crate entry");
         if entry.path().is_dir() {
-            prefixes.push(format!("crates/{}/", entry.file_name().to_string_lossy()));
+            prefixes.push(format!("{folder}/{}/", entry.file_name().to_string_lossy()));
         }
     }
-    assert!(prefixes.len() > 4, "no nested crate under crates");
+    assert!(prefixes.len() > 4, "no nested crate found");
     for prefix in prefixes {
         assert!(
             files.iter().any(|f| f.starts_with(&prefix)),

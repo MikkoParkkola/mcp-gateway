@@ -247,7 +247,7 @@ impl MetaMcp {
         (want_full, stopped_to_ask, chained): (bool, bool, bool),
         protocol_revision: Option<&'static str>,
         arguments: &Value,
-        (projection_key_suffix, caller_principal): (&str, &CachePrincipal),
+        (projection_key_suffix, caller_principal, writes): (&str, &CachePrincipal, u64),
         (routing_profile, policy_epoch): (&str, u64),
         (result, written): (&Value, &super::gateway_writes::WriteRecord),
     ) {
@@ -272,7 +272,7 @@ impl MetaMcp {
                 tool,
                 arguments,
                 projection_key_suffix,
-                caller_principal,
+                (caller_principal, writes),
                 caller.retry,
                 crate::cache::KeyContext {
                     routing_profile,
@@ -308,7 +308,7 @@ impl MetaMcp {
     pub(super) async fn settle_round(
         &self,
         call: &Call<'_, '_>,
-        dispatched: &mut Dispatched,
+        dispatched: &mut Dispatched<'_>,
         bridge_account_credential: &mut super::propagation::DispatchAccount,
         idem_reservation: &mut Option<IdempotencyReservation>,
     ) -> Result<ControlFlow<GuardedValue, Settled>> {
@@ -489,7 +489,7 @@ impl MetaMcp {
     pub(super) fn deliver(
         &self,
         call: &Call<'_, '_>,
-        dispatched: Dispatched,
+        dispatched: Dispatched<'_>,
         settled: Settled,
         idem_reservation: &mut Option<IdempotencyReservation>,
     ) -> Result<TracedOutcome> {
@@ -513,6 +513,7 @@ impl MetaMcp {
             protocol_revision,
             chained,
             read_only,
+            writes,
             ..
         } = call;
         let Dispatched {
@@ -578,7 +579,7 @@ impl MetaMcp {
                 (want_full, stopped_to_ask, chained),
                 protocol_revision,
                 arguments,
-                (projection_key_suffix, caller_principal),
+                (projection_key_suffix, caller_principal, writes),
                 (&profile.name, policy_epoch),
                 (&result, &written),
             );
