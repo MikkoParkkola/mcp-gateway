@@ -171,9 +171,15 @@ async fn the_refusal_is_not_a_probe() {
     assert_eq!(error(&answer)["code"], -32023, "invisible: {answer}");
     let unknown = subscribe(&gw, ALICE, "backend.nosuch.resources_changed").await;
     assert_eq!(error(&unknown)["code"], -32023, "unknown: {unknown}");
-    // An eligible backend is never refused for a reason it does not have.
+    // An eligible backend is never refused for a reason it does not have: an
+    // explicit streamable one waits for a connect, as an unset key does, so on
+    // a dead port it answers the backend error.
     let fine = subscribe(&gw, ALICE, "backend.fine.resources_changed").await;
-    assert_ne!(error(&fine)["code"], -32026, "eligible: {fine}");
+    assert!(
+        error(&fine)["code"] == -32000,
+        "{}",
+        mismatch_report(&gw, "backend.fine.resources_changed", &fine).await
+    );
     // A disabled backend is absent, whatever it would be refused for.
     let off = subscribe(&gw, ALICE, "backend.off.resources_changed").await;
     assert_eq!(error(&off)["code"], -32023, "disabled: {off}");

@@ -30,8 +30,11 @@ pub(super) const CLIENT_ID: &str = "synthetic-wire-client";
 /// The production bound, restated ONLY as the number the fixture must straddle.
 pub(super) const MAX_BODY_BYTES: usize = 256 * 1024;
 
-/// Bound on any fixture wait. Below the client's own 10s request timeout, so a
-/// hang fails as a test rather than as a transport retry.
+/// Bound on the fixture's own server-side waits (handshake, request read, held
+/// release, answer) and on its test-side waits for an event it has seen. Below
+/// the client's own 10s request timeout, so a fixture that hangs fails as a test
+/// rather than as a transport retry. The wait for a client to dial, which is
+/// the runner's pace, is [`Pause::wait_entered`]'s, under the shared hang bound.
 pub(super) const FIXTURE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug)]

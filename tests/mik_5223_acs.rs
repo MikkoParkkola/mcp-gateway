@@ -268,9 +268,18 @@ fn ac_5_forgery_detected_and_logged_within_100ms_over_100_cases() {
         forgeries.push(format!("garbage-{i}-no-separator"));
     }
     assert!(forgeries.len() >= 100, "≥100 forgery test cases required");
+    assert_eq!(
+        forgeries.len(),
+        median_budget::KINDS
+            .iter()
+            .map(|(_, count)| count)
+            .sum::<usize>(),
+        "the kinds name every case, in build order"
+    );
 
-    // The budget is judged on the median, not on each case: on a shared runner
-    // a maximum measures the runner (see median_budget).
+    // Judged on each kind's median, not on each case: on a shared runner a
+    // maximum measures the runner, and one median over all kinds would hide a
+    // kind turning slow (see median_budget).
     let before = v.audit().total_pushed();
     let mut took = Vec::with_capacity(forgeries.len());
     for (i, forged) in forgeries.iter().enumerate() {
@@ -279,30 +288,30 @@ fn ac_5_forgery_detected_and_logged_within_100ms_over_100_cases() {
         took.push(started.elapsed());
         assert!(result.is_err(), "forgery case {i} must be detected");
     }
-    assert!(
-        median_budget::within_budget(&took),
-        "median forgery detection took {:?} (>= {:?})",
-        median_budget::median(&took),
-        median_budget::BUDGET
-    );
+    for (kind, elapsed) in median_budget::kind_medians(&took) {
+        assert!(
+            elapsed.as_millis() < 100,
+            "{kind} forgeries: median detection took {elapsed:?} (>100ms)"
+        );
+    }
     // Every forgery attempt was logged with its detection latency.
     assert_eq!(
         v.audit().total_pushed() - before,
         u64::try_from(forgeries.len()).expect("forgery count fits u64"),
         "every forgery must be logged to the audit ring buffer"
     );
-    let logged: Vec<std::time::Duration> = v
-        .audit()
-        .snapshot()
+    // The snapshot is oldest first, so its last records are these cases in order.
+    let records = v.audit().snapshot();
+    let logged: Vec<std::time::Duration> = records[records.len() - forgeries.len()..]
         .iter()
         .map(|record| std::time::Duration::from_micros(record.detection_micros))
         .collect();
-    assert!(
-        median_budget::within_budget(&logged),
-        "logged median detection {:?} (>= {:?})",
-        median_budget::median(&logged),
-        median_budget::BUDGET
-    );
+    for (kind, elapsed) in median_budget::kind_medians(&logged) {
+        assert!(
+            elapsed.as_millis() < 100,
+            "{kind} forgeries: logged median detection {elapsed:?} (>100ms)"
+        );
+    }
 }
 
 /// MIK-NEW.RUNTIME-A.6 Both substrates (gVisor on Ubuntu + Apple

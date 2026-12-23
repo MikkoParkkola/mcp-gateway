@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The Windows keychain backend over real Credential Manager entries.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use super::keychain::{CONFIRM_ATTEMPTS, KeychainError, KeychainRead};
@@ -27,34 +28,56 @@ fn delete_past_timeouts(
     let bound = Instant::now() + crate::test_wait::HANG_BOUND;
     loop {
         match store().delete(name) {
-            Err(StoreError::TimedOut) if Instant::now() < bound => {}
+            Err(StoreError::TimedOut) if Instant::now() < bound => {
+                // In the log, so a real overrun on a runner is seen, not hidden.
+                eprintln!("delete {name}: timed out past the store's bound; trying again");
+            }
             answer => return answer,
         }
     }
 }
 
-/// The forced condition for [`delete_past_timeouts`]: the first delete outlasts
-/// the store's bound, as on a loaded runner, and the next one lands. One try
-/// answers `TimedOut`; the retry answers deleted.
+/// The forced overrun of the store's bound: the first delete a fixture sees
+/// sleeps past it, as on a loaded runner; every later one lands at once.
+fn first_delete_overruns(calls: &AtomicUsize) -> Result<(), win_cred::CredError> {
+    if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+        // The forced overrun of the store's bound, never a window.
+        // timing: fixture
+        std::thread::sleep(super::keychain::BOUND + Duration::from_secs(1));
+    }
+    Ok(())
+}
+
+fn gone(_: &str) -> Result<bool, win_cred::CredError> {
+    Ok(false)
+}
+
+/// The old single try on a fixture whose first delete overruns: `TimedOut`.
+#[test]
+fn a_single_delete_that_overran_its_bound_times_out() {
+    use crate::secret_store::{SecretStore, StoreError};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    fn delete(_: &str) -> Result<(), win_cred::CredError> {
+        first_delete_overruns(&CALLS)
+    }
+    let store = WindowsKeychain::with_cred(delete, gone);
+    assert_eq!(
+        store.delete("forced-overrun-once"),
+        Err(StoreError::TimedOut)
+    );
+}
+
+/// [`delete_past_timeouts`] on a fresh fixture whose first delete overruns:
+/// it tries again, exactly once, and the entry is deleted.
 #[test]
 fn a_delete_that_overran_its_bound_is_tried_again() {
-    use crate::secret_store::{SecretStore, StoreError};
-    use std::sync::atomic::{AtomicUsize, Ordering};
     static CALLS: AtomicUsize = AtomicUsize::new(0);
-    fn slow_then_quick(_: &str) -> Result<(), win_cred::CredError> {
-        if CALLS.fetch_add(1, Ordering::SeqCst) == 0 {
-            // The forced overrun of the store's bound, never a window.
-            // timing: fixture
-            std::thread::sleep(super::keychain::BOUND + Duration::from_secs(1));
-        }
-        Ok(())
+    fn delete(_: &str) -> Result<(), win_cred::CredError> {
+        first_delete_overruns(&CALLS)
     }
-    fn gone(_: &str) -> Result<bool, win_cred::CredError> {
-        Ok(false)
-    }
-    let store = || WindowsKeychain::with_cred(slow_then_quick, gone);
-    assert_eq!(store().delete("forced-overrun"), Err(StoreError::TimedOut));
+    let store = || WindowsKeychain::with_cred(delete, gone);
     assert_eq!(delete_past_timeouts(store, "forced-overrun"), Ok(()));
+    assert_eq!(CALLS.load(Ordering::SeqCst), 2, "one overrun, one retry");
 }
 
 #[test]

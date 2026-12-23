@@ -1,18 +1,24 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! The 100 ms detection budget, judged on the median of the cases.
+//! Forgery detection latency, judged per kind of forgery on its median.
 //!
-//! The criterion is a latency claim for forgery detection. A maximum over 110
-//! cases on a shared CI runner measures the runner: one case preempted for
-//! 362 ms failed the row on a pull request that changed no attestation code.
-//! The median is the typical detection and ignores a few preempted cases. A
-//! detector slow on most cases still fails.
+//! The criterion is a latency claim. Judging the maximum over all cases on a
+//! shared CI runner measures the runner: a single case preempted for 362 ms
+//! failed the row on a pull request that changed no attestation code. One
+//! median over all cases would hide a whole kind of forgery turning slow. So
+//! the row judges the median of each kind it builds. A few stalled cases cannot
+//! move a kind's median; a kind that is slow on most of its cases still fails.
 
 use std::time::Duration;
 
-/// The budget the criterion states.
-// limit-under-test (absorbed-by: median): a few stalled cases cannot move the median of 110
-pub const BUDGET: Duration = Duration::from_millis(100);
+/// The kinds of forgery the row builds, in the order it builds them, with how
+/// many cases of each.
+pub const KINDS: [(&str, usize); 4] = [
+    ("foreign key", 40),
+    ("changed payload", 40),
+    ("changed signature", 20),
+    ("mangled", 10),
+];
 
 /// The median of `latencies`, the upper middle for an even count; `None` when
 /// there are none.
@@ -22,31 +28,65 @@ pub fn median(latencies: &[Duration]) -> Option<Duration> {
     sorted.get(sorted.len() / 2).copied()
 }
 
-/// Whether the typical detection in `latencies` is within [`BUDGET`]. No cases
-/// is never within.
-pub fn within_budget(latencies: &[Duration]) -> bool {
-    median(latencies).is_some_and(|m| m < BUDGET)
+/// Each kind's median latency, in [`KINDS`] order, from one latency per case
+/// in the order the cases were built.
+///
+/// # Panics
+/// When `latencies` does not hold exactly one entry per case of [`KINDS`].
+pub fn kind_medians(latencies: &[Duration]) -> Vec<(&'static str, Duration)> {
+    let cases: usize = KINDS.iter().map(|(_, count)| count).sum();
+    assert_eq!(latencies.len(), cases, "one latency per forgery case");
+    let mut start = 0;
+    KINDS
+        .iter()
+        .map(|&(kind, count)| {
+            let of_kind = &latencies[start..start + count];
+            start += count;
+            (kind, median(of_kind).expect("every kind has cases"))
+        })
+        .collect()
 }
 
+/// The forced condition: one kind slow on all its cases, the rest instant.
+/// The median over all cases stays instant and would pass; that kind's own
+/// median shows it.
 #[test]
-fn one_preempted_case_does_not_fail_the_budget() {
-    // limit-under-test (injected-clock): the row hands in these latencies, nothing is timed
-    let mut latencies = vec![Duration::from_micros(40); 109];
-    // limit-under-test (injected-clock): the row hands in these latencies, nothing is timed
-    latencies.push(Duration::from_millis(362));
-    assert!(within_budget(&latencies));
+fn one_slow_kind_among_fast_ones_shows_in_its_own_median() {
+    let slow = Duration::from_secs(1);
+    let mut latencies = Vec::new();
+    for &(kind, count) in &KINDS {
+        let each = if kind == "mangled" {
+            slow
+        } else {
+            Duration::ZERO
+        };
+        latencies.extend(std::iter::repeat_n(each, count));
+    }
+    assert_eq!(
+        median(&latencies),
+        Some(Duration::ZERO),
+        "one median hides it"
+    );
+    assert_eq!(
+        kind_medians(&latencies),
+        vec![
+            ("foreign key", Duration::ZERO),
+            ("changed payload", Duration::ZERO),
+            ("changed signature", Duration::ZERO),
+            ("mangled", slow),
+        ]
+    );
 }
 
+/// A few stalled cases in a kind leave its median where its other cases are.
 #[test]
-fn a_detector_slow_on_most_cases_fails_the_budget() {
-    // limit-under-test (injected-clock): the row hands in these latencies, nothing is timed
-    let mut latencies = vec![Duration::from_millis(150); 56];
-    // limit-under-test (injected-clock): the row hands in these latencies, nothing is timed
-    latencies.extend(vec![Duration::from_micros(40); 54]);
-    assert!(!within_budget(&latencies));
-}
-
-#[test]
-fn no_cases_are_never_within_the_budget() {
-    assert!(!within_budget(&[]));
+fn a_few_stalled_cases_do_not_move_a_kinds_median() {
+    let mut latencies = vec![Duration::ZERO; 110];
+    latencies[3] = Duration::from_secs(2);
+    latencies[41] = Duration::from_secs(2);
+    assert!(
+        kind_medians(&latencies)
+            .iter()
+            .all(|&(_, m)| m == Duration::ZERO)
+    );
 }

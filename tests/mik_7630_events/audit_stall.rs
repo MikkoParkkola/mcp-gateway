@@ -10,7 +10,7 @@
 //! that refusal, for at most [`STALL_BOUND`]. Any other answer comes back at
 //! once and is judged by the row.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -31,22 +31,28 @@ pub fn is_audit_stall(answer: &Value) -> bool {
         && answer.pointer("/error/data/gateway_http_status") == Some(&json!(503))
 }
 
-/// The first answer of `call` that is not the audit-unavailable refusal, or
-/// the last one when the log stays stalled for [`STALL_BOUND`].
+/// The first answer of `call` that is not the audit-unavailable refusal.
+///
+/// # Panics
+/// When the log stays stalled, or one call hangs, for [`STALL_BOUND`] in all:
+/// one bound covers the whole loop, calls included.
 pub async fn past_audit_stall<F, Fut>(mut call: F) -> Value
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Value>,
 {
-    let bound = Instant::now() + STALL_BOUND;
-    loop {
-        let answer = call().await;
-        if !is_audit_stall(&answer) || Instant::now() >= bound {
-            return answer;
+    tokio::time::timeout(STALL_BOUND, async {
+        loop {
+            let answer = call().await;
+            if !is_audit_stall(&answer) {
+                return answer;
+            }
+            // A pause between tries, never a window; the bound around the loop is the hang guard.
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        // A pause between tries, never a window; the bound above is the hang guard.
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the audit log stayed stalled, or a call hung, for {STALL_BOUND:?}"))
 }
 
 /// The refusal as the gateway frames it.
@@ -94,4 +100,19 @@ async fn a_stall_that_heals_returns_the_next_answer() {
     .await;
     assert_eq!(answer, json!({"error": {"code": -32000}}));
     assert_eq!(calls, 4, "three refusals, then the answer");
+}
+
+/// A log that never heals fails the row at the bound, never returns the
+/// refusal as if it were the row's answer. On a paused clock: no real wait.
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "the audit log stayed stalled")]
+async fn a_stall_that_never_heals_fails_at_the_bound() {
+    past_audit_stall(|| async { stall() }).await;
+}
+
+/// A call that hangs fails the row at the same bound. On a paused clock.
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "or a call hung")]
+async fn a_call_that_hangs_fails_at_the_bound() {
+    past_audit_stall(std::future::pending::<Value>).await;
 }
