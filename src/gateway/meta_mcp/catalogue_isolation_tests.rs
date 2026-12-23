@@ -397,7 +397,7 @@ fn result_cache_keys_separate_callers_and_keep_one_caller_stable() {
             "ledger_read",
             &json!({ "account": "shared-argument" }),
             "",
-            principal,
+            (principal, 0),
             &retry,
             context,
         )
