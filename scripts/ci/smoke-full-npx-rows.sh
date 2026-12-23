@@ -100,8 +100,19 @@ refuse registry "npm_config_registry=$(printf 'http://a/\nSECRET-9')"
 refuse @probe:registry 'npm_config_@probe:registry=http://h/${SECRET-9}'
 refuse allow-git npm_config_allow_git=none
 refuse _auth npm_config__auth=SECRET-9
-refuse proxy npm_config_proxy=http://127.0.0.1:4875/
-refuse prefer-offline npm_config_prefer_offline=true
+run npm_config_registry="${R}" npm_config_prefer_offline=true -- -y pid-probe
+[[ ${out} == *"'prefer-offline' has no effect"* && ${out} == *PID=* ]] && pass "9 prefer-offline: one warning, then runs" \
+  || fail "9 prefer-offline" "${out}"
+
+# 24. proxy: an http registry reached only through npm_config_proxy, alone and
+# beside https_proxy. The logging proxy answers 404, so the install fails;
+# what counts is that the request went through it.
+run npm_config_registry="${R}" npm_config_proxy=http://127.0.0.1:4875/ -- -y pid-probe
+grep -q '^4875 GET http://127.0.0.1:4873/pid-probe' "${LOG}" && [ "$(requests_to 4873)" = 0 ] \
+  && pass "24 npm_config_proxy alone: request went through the proxy" || fail "24 proxy alone" "$(cat "${LOG}")"
+run npm_config_registry="${R}" npm_config_proxy=http://127.0.0.1:4875/ npm_config_https_proxy=http://127.0.0.1:4875/ -- -y pid-probe
+grep -q '^4875 GET http://127.0.0.1:4873/pid-probe' "${LOG}" && [ "$(requests_to 4873)" = 0 ] \
+  && pass "24 proxy and https_proxy together: request went through the proxy" || fail "24 proxy with https_proxy" "$(cat "${LOG}")"
 run npm_config_registry="${R}" npm_config_fund=false -- -y pid-probe
 [[ ${out} == *"'fund' has no effect"* && ${out} == *PID=* ]] && pass "9 unknown npm setting: one warning, then runs" \
   || fail "9 unknown setting" "${out}"

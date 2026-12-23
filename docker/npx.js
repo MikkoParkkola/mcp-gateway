@@ -87,15 +87,16 @@ for (let s = 0; s < specs.length; s++) {
 // some of those only from an .npmrc. Each setting is collected in every
 // spelling (npm_config_/NPM_CONFIG_ and pnpm_config_/PNPM_CONFIG_), checked in
 // all of them, then the pnpm spelling wins.
-//  - registry, https-proxy, strict-ssl, offline: passed as pnpm_config_* (proven);
+//  - registry, https-proxy, proxy, strict-ssl, offline: passed as pnpm_config_*
+//    (each proven by a smoke row);
 //  - host tokens (//host/:_authToken): pnpm reads npm's spelling (proven), so
 //    they stay in the environment as they are and never reach a file;
 //  - scoped registries and cafile: pnpm reads them only from an .npmrc;
 //  - other settings that decide where packages come from or what may run:
 //    refused by name. Any other npm_config_* name: one warning.
-const ENV_PROVEN = new Set(['registry', 'https-proxy', 'strict-ssl', 'offline']);
+const ENV_PROVEN = new Set(['registry', 'https-proxy', 'proxy', 'strict-ssl', 'offline']);
 const SILENT = new Set(['cache', 'loglevel', 'ignore-scripts', 'minimum-release-age']);
-const REFUSED = new Set(['allow-git', 'proxy', 'prefer-offline', 'ca', 'cert', 'key', 'certfile', 'keyfile', 'userconfig',
+const REFUSED = new Set(['allow-git', 'ca', 'cert', 'key', 'certfile', 'keyfile', 'userconfig',
   'globalconfig', 'noproxy', 'no-proxy', 'always-auth', '_auth', '_password', 'username']);
 // npm's own folding: lower case, and every underscore but a leading one read
 // as a dash; //host keys and @scope keys keep their underscores.
