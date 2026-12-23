@@ -31,6 +31,10 @@
 //! The key server is **opt-in**: set `key_server.enabled: true` in the gateway
 //! configuration. When disabled, no overhead is incurred.
 
+/// Equal `sub` at two providers behind a gateway assertion stays two people.
+#[cfg(tp5)]
+#[cfg(test)]
+mod assertion_tenant_tests;
 pub mod audit;
 /// The per-identity token cap holds under concurrent mints.
 #[cfg(tp5)]
