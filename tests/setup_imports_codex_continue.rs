@@ -348,6 +348,31 @@ bearer_token_env_var = "zq bad name"
     }
 }
 
+/// Under the test home a test build gives every child, `CODEX_HOME` is followed only inside that home: one a
+/// developer or a runner exported for a real folder must not lead a test there. Outside it, the default folder
+/// in the home is read instead.
+#[test]
+fn codex_home_outside_the_test_home_is_not_followed() {
+    let home = tempfile::tempdir().expect("home");
+    let home = home.path();
+    let outside = tempfile::tempdir().expect("outside");
+    write_owner_only(
+        &outside.path().join("config.toml"),
+        "[mcp_servers.zq-outside]\ncommand = \"npx\"\n",
+    );
+    write_owner_only(
+        &home.join(".codex/config.toml"),
+        "[mcp_servers.zq-inside]\ncommand = \"npx\"\n",
+    );
+    let (out, _) = wizard(
+        home,
+        &[("CODEX_HOME", outside.path().to_str().expect("utf-8"))],
+    );
+    assert!(out.status.success(), "{}", both(&out));
+    assert!(added(&out, "zq-inside"), "{}", both(&out));
+    assert!(!both(&out).contains("zq-outside"), "{}", both(&out));
+}
+
 /// `CODEX_HOME` names Codex's folder: its `config.toml` is read and the one in `~/.codex` is not.
 #[test]
 fn codex_home_replaces_the_default_folder() {
