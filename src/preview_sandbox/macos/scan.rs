@@ -83,9 +83,14 @@ pub(crate) fn scan(table: &mut dyn Table, group: GroupKill, since: u64, own: u32
     let until = table.now().saturating_add(DEADLINE);
     let mut pass = Pass::default();
     loop {
-        pass.open.clear();
+        // A pass that did not look at every pid again (a failed listing, or
+        // the deadline cut it short) keeps what the pass before left open.
+        let before = std::mem::take(&mut pass.open);
         pass.failed = false;
-        one_pass(table, &mut pass, since, own, until);
+        let looked_at_all = one_pass(table, &mut pass, since, own, until);
+        if !looked_at_all {
+            pass.open.extend(before);
+        }
         let settled =
             !pass.failed && pass.open.is_empty() && pass.held.is_empty() && pass.sent.is_empty();
         let left = until.saturating_sub(table.now());
@@ -93,6 +98,10 @@ pub(crate) fn scan(table: &mut dyn Table, group: GroupKill, since: u64, own: u32
             break;
         }
         table.idle(PAUSE.min(left));
+        // No pass starts with no time left: it could only be cut at once.
+        if table.now() >= until {
+            break;
+        }
     }
     let mut reported = pass.reported;
     reported.extend(pass.open);
@@ -116,29 +125,31 @@ fn out_of_time(table: &mut dyn Table, pass: &mut Pass, until: Duration) -> bool 
 }
 
 /// One pass: confirm earlier kills, kill what was stopped, then look for
-/// new marked processes and stop them.
-fn one_pass(table: &mut dyn Table, pass: &mut Pass, since: u64, own: u32, until: Duration) {
+/// new marked processes and stop them. Whether it looked at every listed
+/// pid: not when the listing failed or the deadline cut it short.
+fn one_pass(table: &mut dyn Table, pass: &mut Pass, since: u64, own: u32, until: Duration) -> bool {
     confirm(table, pass);
     let held: Vec<(u32, u64)> = pass.held.iter().map(|(p, s)| (*p, *s)).collect();
     for (pid, start) in held {
         if out_of_time(table, pass, until) {
-            return;
+            return false;
         }
         finish(table, pass, pid, start);
     }
     let Some(pids) = table.pids() else {
         pass.failed = true;
-        return;
+        return false;
     };
     for pid in pids {
         if pid == own || pass.held.contains_key(&pid) || pass.sent.contains_key(&pid) {
             continue;
         }
         if out_of_time(table, pass, until) {
-            return;
+            return false;
         }
         look(table, pass, pid, since);
     }
+    true
 }
 
 /// A killed process is confirmed once a pass sees it gone: no such pid, a
