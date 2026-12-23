@@ -16,7 +16,36 @@ const GOOGLE_ISSUERS: [&str; 2] = ["https://accounts.google.com", "accounts.goog
 const GOOGLE_CONSUMER_DOMAINS: [&str; 2] = ["gmail.com", "googlemail.com"];
 
 /// The issuer of the gateway's own signed identity assertion.
-const ASSERTION_ISSUER: &str = "mcp-gateway";
+pub(crate) const ASSERTION_ISSUER: &str = "mcp-gateway";
+
+/// The issuer a received gateway assertion's identity carries: the assertion
+/// issuer plus the signed `tenant` (the sender's login provider),
+/// length-prefixed, so equal subjects at two providers stay two people and a
+/// chain of gateways nests rather than loses the origin.
+pub(crate) fn assertion_authority(tenant: &str) -> String {
+    format!("{ASSERTION_ISSUER}:{}:{tenant}", tenant.len())
+}
+
+/// The tenant inside an [`assertion_authority`] string, or `None` for any
+/// other string. Strict: the length must be written exactly as the
+/// constructor writes it and name a non-blank tenant.
+pub(crate) fn assertion_tenant(authority: &str) -> Option<&str> {
+    let rest = authority
+        .strip_prefix(ASSERTION_ISSUER)?
+        .strip_prefix(':')?;
+    let (len, tenant) = rest.split_once(':')?;
+    (len == tenant.len().to_string() && !tenant.trim().is_empty()).then_some(tenant)
+}
+
+/// The configured provider issuer an identity's issuer came through: the
+/// `mcp-gateway` entry for a received assertion, else the issuer itself.
+pub(crate) fn provider_issuer(issuer: &str) -> &str {
+    if assertion_tenant(issuer).is_some() {
+        ASSERTION_ISSUER
+    } else {
+        issuer
+    }
+}
 
 /// Whether `issuer` is Google, whose email trust is built in (the `hd` rule)
 /// rather than opted in.

@@ -260,6 +260,11 @@ struct IdTokenClaims {
     /// present, not absent.
     #[serde(default, deserialize_with = "nonce::present")]
     azp: Option<serde_json::Value>,
+    /// The gateway assertion's source login provider, raw: read only under
+    /// the `mcp-gateway` provider entry, so any other token's claim of this
+    /// name, of any type, is ignored.
+    #[serde(default)]
+    tenant: Option<serde_json::Value>,
 }
 
 /// The step after a token's signature and expiry passed: the audience, the
@@ -326,9 +331,25 @@ fn identity_from_claims(
         }
     }
 
+    // A gateway assertion's `sub` is unique only at its source provider, so
+    // the signed `tenant` joins the issuer; without one it is refused. The
+    // error names the claim, never its value.
+    let issuer = if provider.issuer == super::email_trust::ASSERTION_ISSUER {
+        let tenant = claims.tenant.as_ref().and_then(serde_json::Value::as_str);
+        match tenant.filter(|t| !t.trim().is_empty()) {
+            Some(t) => super::email_trust::assertion_authority(t),
+            None => {
+                return Err(OidcError::JwtError(jsonwebtoken::errors::Error::from(
+                    jsonwebtoken::errors::ErrorKind::MissingRequiredClaim("tenant".to_owned()),
+                )));
+            }
+        }
+    } else {
+        claims.iss
+    };
     VerifiedIdentity::checked(
         Provenance::OidcToken(OidcTokenChecked { _sealed: () }),
-        claims.iss,
+        issuer,
         claims.sub,
         email,
         claims.name,

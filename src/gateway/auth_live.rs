@@ -368,6 +368,7 @@ pub(crate) fn provider_fingerprint(
     ks: &crate::key_server::KeyServer,
     issuer: &str,
 ) -> Option<String> {
+    let issuer = crate::key_server::email_trust::provider_issuer(issuer);
     let provider = ks.config.oidc.iter().find(|p| p.issuer == issuer)?;
     let bytes = serde_json::to_vec(provider).ok()?;
     Some(crate::hashing::sha256_hex(&bytes))

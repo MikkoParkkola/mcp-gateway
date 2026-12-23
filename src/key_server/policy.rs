@@ -142,7 +142,9 @@ enum Verdict {
 /// only the verifier's trusted address, compared through the one normaliser.
 fn judge(criteria: &PolicyMatchConfig, identity: &VerifiedIdentity) -> Verdict {
     // The issuer always applies; every other present criterion must match.
-    if identity.issuer() != criteria.issuer {
+    // A rule naming the `mcp-gateway` entry matches every received assertion.
+    let issuer = identity.issuer();
+    if issuer != criteria.issuer && super::email_trust::provider_issuer(issuer) != criteria.issuer {
         return Verdict::Miss;
     }
     if let Some(ref group) = criteria.group

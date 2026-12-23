@@ -177,6 +177,11 @@ impl VerifiedIdentity {
         groups: Vec<String>,
         trusted_email: Option<TrustedAddress>,
     ) -> Option<Self> {
+        // A received gateway assertion stored before 4.0.0 under the bare
+        // issuer named whoever shared its `sub`: it reads back as no one.
+        if issuer == crate::key_server::email_trust::ASSERTION_ISSUER {
+            return None;
+        }
         Self::checked(
             Provenance::OwnStore(token),
             issuer,

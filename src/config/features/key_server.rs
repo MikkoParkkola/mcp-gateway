@@ -162,18 +162,22 @@ impl KeyServerConfig {
         roles: &crate::control_plane::ControlPlaneRoleMappingConfig,
     ) -> Result<()> {
         use crate::key_server::email_trust::{
-            normalize_domain, normalize_email, provider_trusts_email,
+            normalize_domain, normalize_email, provider_issuer, provider_trusts_email,
         };
         // Only a `key_server.oidc` entry can be trusted: a Cloudflare Access
         // identity never reaches these rules, so its issuer never is.
         let trusts = |issuer: &str| {
             self.oidc
                 .iter()
-                .find(|p| p.issuer == issuer)
+                .find(|p| p.issuer == provider_issuer(issuer))
                 .is_some_and(provider_trusts_email)
         };
         let refuse = |at: String, issuer: &str| {
-            let why = if self.oidc.iter().any(|p| p.issuer == issuer) {
+            let why = if self
+                .oidc
+                .iter()
+                .any(|p| p.issuer == provider_issuer(issuer))
+            {
                 format!(
                     "provider '{issuer}' is not trusted for email, so it could never match. Set \
                      `email_trusted: true` on that key_server.oidc entry if the provider \
@@ -336,6 +340,13 @@ impl KeyServerConfig {
                      agent_oauth, api_key); use the provider's real https issuer URL"
                 )));
             }
+            // Only a received gateway assertion may carry this shape.
+            if crate::key_server::email_trust::assertion_tenant(issuer).is_some() {
+                return Err(Error::ConfigValidation(format!(
+                    "key_server.oidc[{idx}].issuer is a received-assertion authority; name the \
+                     `mcp-gateway` entry or the provider's real https issuer URL"
+                )));
+            }
             let has_audience = provider.audiences.iter().any(|a| !a.trim().is_empty());
             if !has_audience {
                 return Err(Error::ConfigValidation(format!(
@@ -387,7 +398,11 @@ impl KeyServerConfig {
         if m.issuer.trim().is_empty() {
             return refuse("issuer is blank; every rule must name its OIDC issuer".to_string());
         }
-        if !self.oidc.iter().any(|p| p.issuer == m.issuer) {
+        if !self
+            .oidc
+            .iter()
+            .any(|p| p.issuer == crate::key_server::email_trust::provider_issuer(&m.issuer))
+        {
             return refuse(format!(
                 "issuer '{}' is not one of key_server.oidc[].issuer, so the rule can never match",
                 m.issuer

@@ -153,3 +153,118 @@ fn three_gateway_chain_keeps_providers_apart() {
     let via_okta = hop(received("1234", OKTA));
     assert_ne!(pair(&via_google), pair(&via_okta));
 }
+
+/// The worst case: two people sharing one linked personal account (the
+/// vault's cached credential is keyed on this account key).
+#[test]
+fn equal_sub_at_two_tenants_never_share_a_linked_account() {
+    use crate::personal_accounts::identity::{AccountKeyDescriptor, Principal, account_key};
+    let descriptor = AccountKeyDescriptor {
+        descriptor_id: "mail".to_owned(),
+        provider: "google".to_owned(),
+        resource: "https://mail.example/".to_owned(),
+        issuer: "https://oauth.mail.example".to_owned(),
+    };
+    let (a, b) = (received("1234", GOOGLE), received("1234", OKTA));
+    let key = |id: &VerifiedIdentity| {
+        account_key(Some(Principal::Verified(id)), &descriptor)
+            .expect("key")
+            .digest()
+            .expect("digest")
+    };
+    assert_ne!(key(&a), key(&b));
+}
+
+/// A rule may name one source provider through the full authority.
+#[test]
+fn a_rule_naming_the_full_authority_matches_one_provider() {
+    let google = received("1234", GOOGLE);
+    let rule = |issuer: &str| KeyServerPolicyConfig {
+        match_criteria: PolicyMatchConfig {
+            issuer: issuer.to_owned(),
+            domain: None,
+            email: None,
+            group: None,
+        },
+        scopes: PolicyScopesConfig {
+            backends: vec!["hit".to_owned()],
+            ..Default::default()
+        },
+    };
+    let only_google = rule(google.issuer());
+    assert_eq!(
+        granted(vec![only_google.clone()], &google).as_deref(),
+        Some("hit")
+    );
+    assert_eq!(granted(vec![only_google], &received("1234", OKTA)), None);
+}
+
+/// Tenants compare exactly, as direct issuers do.
+#[test]
+fn tenant_spelling_is_exact() {
+    assert_ne!(
+        pair(&received("1234", "https://a")),
+        pair(&received("1234", "https://a/"))
+    );
+    assert_ne!(
+        pair(&received("1234", "https://A")),
+        pair(&received("1234", "https://a"))
+    );
+}
+
+/// The refusal names the missing claim, never a tenant or subject.
+#[test]
+fn refusal_names_neither_tenant_nor_subject() {
+    let gateway = provider(GATEWAY, false, &[]);
+    for tenant in [None, Some(json!("  ")), Some(json!(7))] {
+        let err = identity_from_claims_json(&gateway, assertion("secret-sub-77", tenant))
+            .expect_err("refused")
+            .to_string();
+        assert!(err.contains("tenant"), "names the claim: {err}");
+        assert!(
+            !err.contains("secret-sub-77") && !err.contains('7'),
+            "{err}"
+        );
+    }
+}
+
+/// The parser accepts exactly what the constructor writes.
+#[test]
+fn assertion_authority_parser_is_strict() {
+    use super::email_trust::{assertion_authority, assertion_tenant, provider_issuer};
+    assert_eq!(assertion_tenant(&assertion_authority(GOOGLE)), Some(GOOGLE));
+    let nested = assertion_authority(&assertion_authority(GOOGLE));
+    assert_eq!(
+        assertion_tenant(&nested),
+        Some(assertion_authority(GOOGLE).as_str())
+    );
+    for bad in [
+        "mcp-gateway",
+        "mcp-gateway:",
+        "mcp-gateway:0:",
+        "mcp-gateway:2:  ",
+        "mcp-gateway:3:ab",
+        "mcp-gateway:03:abc",
+        "mcp-gateway:+3:abc",
+        "mcp-gatewayx:3:abc",
+        "https://accounts.google.com",
+    ] {
+        assert_eq!(assertion_tenant(bad), None, "{bad}");
+        assert_eq!(provider_issuer(bad), bad, "{bad}");
+    }
+}
+
+/// No configured provider or header authority may take the shape.
+#[test]
+fn config_refuses_the_received_assertion_shape() {
+    use super::email_trust::assertion_authority;
+    let mut p = provider(&assertion_authority(GOOGLE), false, &[]);
+    p.jwks_uri = Some("https://idp.example/.well-known/jwks.json".into());
+    let config = crate::config::KeyServerConfig {
+        enabled: true,
+        oidc: vec![p],
+        ..Default::default()
+    };
+    let err = config.validate().expect_err("refused").to_string();
+    assert!(err.contains("received-assertion"), "{err}");
+}
