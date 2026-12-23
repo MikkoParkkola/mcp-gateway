@@ -224,7 +224,9 @@ fn an_escapee_that_drops_its_environment_is_not_found_but_stays_confined() {
     std::fs::create_dir_all(&home).expect("the home");
     std::fs::create_dir_all(&secret).expect("the protected dir");
     let canary = secret.join("canary");
-    std::fs::write(&canary, "canary").expect("the canary");
+    // A whole line: bash's `read` reports failure at an end of file that
+    // has no newline, which would read as "denied".
+    std::fs::write(&canary, "canary\n").expect("the canary");
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a listener");
     let port = listener.local_addr().expect("its port").port();
 
