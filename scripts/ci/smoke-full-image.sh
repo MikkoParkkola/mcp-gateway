@@ -132,11 +132,6 @@ if ! probe "${SOLVE_TIMEOUT}" "npx -p cowsay@1.6.0 -c 'cowsay shell moo | tr a-z
 fi
 case "$(cat "${ANSWER}")" in *"SHELL MOO"*) ;; *) fail "npx -c did not run its string in a shell: $(cat "${ANSWER}")" ;; esac
 BOGUS_RC=0
-# Like npx, a project's own bin wins, found from a subfolder too.
-if ! probe "${PROBE_TIMEOUT}" "sh -c 'mkdir -p /tmp/p/node_modules/.bin /tmp/p/a/b && echo echo LOCAL-COPY > /tmp/p/node_modules/.bin/cowsay && chmod +x /tmp/p/node_modules/.bin/cowsay && cd /tmp/p/a/b && npx cowsay x'" 'npx local bin'; then
-  fail "npx did not run the project's own bin: $(cat "${ANSWER}")"
-fi
-case "$(cat "${ANSWER}")" in *"LOCAL-COPY"*) ;; *) fail "npx downloaded instead of running the project's bin: $(cat "${ANSWER}")" ;; esac
 probe "${PROBE_TIMEOUT}" 'npx --bogus cowsay@1.6.0' 'npx --bogus' || BOGUS_RC=$?
 case "${BOGUS_RC}:$(cat "${ANSWER}")" in
   "64:"*"unsupported option '--bogus'"*) ;;
@@ -167,6 +162,10 @@ if ! probe "${PROBE_TIMEOUT}" 'touch /home/gateway/.cache/pnpm/.w /home/gateway/
 fi
 
 "$(dirname "$0")/smoke-image.sh" "${IMAGE}"
+
+# docker/npx.js against its rows (pid first): registries, tokens, CA, refusals,
+# clean-up, stdin, signals, and the read-only-root fallback.
+"$(dirname "$0")/smoke-full-npx.sh" "${IMAGE}" || fail "npx rows failed (see the PASS/FAIL lines above)"
 
 # Root path, declared package: the step runs as root and after the install, and
 # the gateway it execs is the image's user, not root.
