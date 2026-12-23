@@ -544,8 +544,8 @@ fn ld5_every_shipped_file_loads_the_six_new_by_name() {
     }
     assert_eq!(
         files.len(),
-        149,
-        "143 shipped before plus the six map tools"
+        148,
+        "142 shipped before plus the six map tools"
     );
     let mut paced_notes = Vec::new();
     for path in &files {

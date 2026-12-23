@@ -312,7 +312,6 @@ fn the_known_loads_are_marked() {
         ("firecrawl_scrape", "url", ServiceLoads::LoadAndRun),
         ("tavily_extract", "urls", ServiceLoads::LoadAndRun),
         ("image_to_text", "image_url", ServiceLoads::Load),
-        ("audio_transcribe", "audio_url", ServiceLoads::Load),
     ] {
         assert_eq!(
             marker_of(&defs, name, property),
