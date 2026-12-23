@@ -16,13 +16,14 @@
 //! function imported under another name is not seen, nor is a handle created outside the scanned tree.
 
 use std::collections::BTreeSet;
-use std::path::{Component, Path};
+use std::path::Path;
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::visit::Visit;
 
 use crate::test_source_files::rust_files;
 use crate::test_source_text::test_only;
+use crate::test_wait::slash_path;
 
 /// Macros that print to stdout or stderr themselves.
 const PRINT_MACROS: [&str; 5] = ["println", "eprintln", "print", "eprint", "dbg"];
@@ -260,19 +261,6 @@ fn test_file(rel: &str) -> bool {
         || rel.contains("/tests/")
         || rel == "src/test_log_capture.rs"
         || rel.starts_with("src/test_support/")
-}
-
-/// `path` under `base`, written with `/` whatever the platform.
-fn slash_path(base: &Path, path: &Path) -> String {
-    let inner = path.strip_prefix(base).unwrap_or(path);
-    let parts: Vec<String> = inner
-        .components()
-        .filter_map(|c| match c {
-            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect();
-    parts.join("/")
 }
 
 /// One allowlist row of `print_sites.tsv`.

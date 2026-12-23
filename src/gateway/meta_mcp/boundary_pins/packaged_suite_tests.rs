@@ -12,10 +12,9 @@
 //!    tool half there (through `skip_unshipped`) and panics in a checkout where the file is missing.
 //!    Limit: a file already in the census that starts needing a new tool is caught only at its entry's review.
 
-use std::path::Path;
-
 use super::packaged::{PinnedFile, crate_root, repo_file};
 use crate::test_source_files::rust_files;
+use crate::test_wait::slash_path;
 
 /// The one file that may name the nested crates' folder: it holds the shared reader.
 const READER: &str = "src/test_wait.rs";
@@ -27,8 +26,8 @@ fn names_nested_crates(text: &str) -> bool {
     text.contains(concat!("\"cra", "tes\"")) || text.contains(concat!("join(\"cra", "tes/"))
 }
 
-/// Mutant: put a `root.join` of the folder back in any test (src/log_escape_tests.rs had one); this row names that
-/// file.
+/// Mutant: put a `root.join` of the folder back in any test (`src/log_escape_tests.rs` had one); this row names that
+/// file. Limits: a join split over lines, or a folder name reached through an alias or a `const`, is not seen.
 #[test]
 fn only_the_shared_reader_names_the_nested_crates_folder() {
     let root = crate_root();
@@ -39,7 +38,7 @@ fn only_the_shared_reader_names_the_nested_crates_folder() {
     assert!(files.len() > 100, "the walk saw {} files", files.len());
     let mut naming = Vec::new();
     for file in &files {
-        let rel = slash_rel(root, file);
+        let rel = slash_path(root, file);
         let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{rel}: {e}"));
         if rel != READER && names_nested_crates(&text) {
             naming.push(rel);
@@ -63,13 +62,6 @@ fn the_nested_crates_needle_reads_a_name_or_a_joined_path() {
     let fixture = concat!("\"cra", "tes/nested/src/x.rs\"");
     assert!(names_nested_crates(quoted) && names_nested_crates(below));
     assert!(!names_nested_crates(longer) && !names_nested_crates(fixture));
-}
-
-fn slash_rel(root: &Path, file: &Path) -> String {
-    file.strip_prefix(root)
-        .unwrap_or(file)
-        .to_string_lossy()
-        .replace('\\', "/")
 }
 
 /// Each integration test file using `common/required.rs` whose required skips name programs, and those programs.
@@ -101,7 +93,7 @@ const RUNNER_IMAGE: [(&str, &str, &str); 2] = [
     ("bash", "ubuntu-24.04", "the runner's own shell"),
 ];
 
-/// The step the packaged tests run in; check_swap_jobs.py finds the job by the same name.
+/// The step the packaged tests run in; `scripts/ci/check_swap_jobs.py` finds the job by the same name.
 const TEST_STEP: &str = "- name: Run the tests from the packaged crate";
 
 /// Whether `workflow` installs `tool` with apt before its test step: in an unconditional step (no `if:`) above
@@ -191,7 +183,7 @@ fn every_tool_a_required_skip_names_reaches_the_packaged_run() {
                 std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
             text.contains("common/required.rs") || text.contains("required::skip_or_fail")
         })
-        .filter_map(|file| test_target(&slash_rel(root, file)))
+        .filter_map(|file| test_target(&slash_path(root, file)))
         .collect();
     users.sort();
     users.dedup();
