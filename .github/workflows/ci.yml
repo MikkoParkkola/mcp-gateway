@@ -1460,7 +1460,7 @@ jobs:
     if: *windows-pr-guard
     runs-on: windows-2025
     # The build step's own 50 min plus the 10 min reserve the step-limit rule keeps.
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # No later step pushes or calls the API.
@@ -1478,8 +1478,54 @@ jobs:
       # pwsh, as the legs: the same shell builds and runs the exe.
       - name: Build the shared lib test exe
         shell: pwsh
-        timeout-minutes: 50
-        run: python scripts/ci/shard_tests.py export-lib "$env:RUNNER_TEMP\lib-bin"
+        timeout-minutes: 80
+        # Not for merge: samples rustc and linker memory, free memory and page file use every 5 s beside the build.
+        run: |
+          $log = "$env:RUNNER_TEMP\mem-samples.csv"
+          $sampler = Start-Job -ArgumentList $log -ScriptBlock {
+            param($log)
+            'time,rustc_ws_mb,rustc_peak_mb,rustc_count,linker_ws_mb,linker_peak_mb,linker_count,free_mb,commit_mb,commit_limit_mb,pagefile_used_mb,pages_input_per_s' | Set-Content $log
+            while ($true) {
+              $r = @(Get-Process rustc -ErrorAction SilentlyContinue)
+              $l = @(Get-Process link, lld-link, rust-lld -ErrorAction SilentlyContinue)
+              $os = Get-CimInstance Win32_OperatingSystem
+              $pf = (Get-CimInstance Win32_PageFileUsage | Measure-Object CurrentUsage -Sum).Sum
+              $pi = (Get-Counter '\Memory\Pages Input/sec' -ErrorAction SilentlyContinue).CounterSamples[0].CookedValue
+              $mb = 1MB
+              $row = @(
+                (Get-Date).ToString('HH:mm:ss'),
+                [int](($r | Measure-Object WorkingSet64 -Sum).Sum / $mb),
+                [int](($r | Measure-Object PeakWorkingSet64 -Maximum).Maximum / $mb),
+                $r.Count,
+                [int](($l | Measure-Object WorkingSet64 -Sum).Sum / $mb),
+                [int](($l | Measure-Object PeakWorkingSet64 -Maximum).Maximum / $mb),
+                $l.Count,
+                [int]($os.FreePhysicalMemory / 1KB),
+                [int](($os.TotalVirtualMemorySize - $os.FreeVirtualMemory) / 1KB),
+                [int]($os.TotalVirtualMemorySize / 1KB),
+                $pf,
+                [int]$pi
+              ) -join ','
+              Add-Content $log $row
+              Start-Sleep -Seconds 5
+            }
+          }
+          $total = [int]((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1MB)
+          Write-Output "::notice::physical memory $total MB, logical processors $env:NUMBER_OF_PROCESSORS"
+          python scripts/ci/shard_tests.py export-lib "$env:RUNNER_TEMP\lib-bin"
+          $build = $LASTEXITCODE
+          Stop-Job $sampler
+          $rows = Import-Csv $log
+          Get-Content $log
+          foreach ($col in 'rustc_peak_mb', 'linker_peak_mb', 'commit_mb', 'pagefile_used_mb', 'pages_input_per_s') {
+            $max = ($rows | ForEach-Object { [int]$_.$col } | Measure-Object -Maximum).Maximum
+            Write-Output "::notice::max $col = $max"
+          }
+          $minFree = ($rows | ForEach-Object { [int]$_.free_mb } | Measure-Object -Minimum).Minimum
+          Write-Output "::notice::min free_mb = $minFree"
+          $linking = @($rows | Where-Object { [int]$_.linker_count -gt 0 })
+          if ($linking.Count) { Write-Output "::notice::linker seen from $($linking[0].time) to $($linking[-1].time); build ended $((Get-Date).ToString('HH:mm:ss'))" }
+          exit $build
       - name: Hand the exe to the lib legs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
