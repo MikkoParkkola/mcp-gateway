@@ -87,6 +87,9 @@ while :; do
   status=$?
   [ "${ended:-}" != "$cmd" ] || break
 done
+# CMD has ended, so no signal is left to pass on; one that interrupted the wait below would end the wrapper while a
+# sample still holds the output pipe.
+trap '' TERM INT HUP
 # A nap is stopped; a sample is waited for, never killed: its awk or date would be left holding the output pipe.
 [ "$kind" = sample ] || kill "$job" 2>/dev/null
 wait "$job" 2>/dev/null
