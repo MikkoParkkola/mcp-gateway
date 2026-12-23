@@ -210,6 +210,10 @@ fn every_chains_with_name_is_a_shipped_capability() {
         .map(|c| c.name.as_str())
         .filter(|name| !held.contains(*name))
         .collect();
+    assert!(
+        !shipped.is_empty() && parsed.iter().any(|c| !c.metadata.chains_with.is_empty()),
+        "the walk found no shipped capability or no chains_with entry to check"
+    );
     let dangling: Vec<String> = parsed
         .iter()
         .flat_map(|c| {
