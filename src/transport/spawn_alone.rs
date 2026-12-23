@@ -26,7 +26,7 @@
 /// spawn lasts milliseconds.
 // ponytail: one process-wide lock; drop it when std makes pipes atomically on macOS.
 pub(crate) fn spawn_alone<T>(spawn: impl FnOnce() -> T) -> T {
-    #[cfg(target_os = "macos")]
+    #[cfg(any())]
     let _alone = {
         static SPAWN: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
         SPAWN.lock()
