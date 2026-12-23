@@ -530,7 +530,9 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
     let other = temp.path().join("other.sparseimage");
     let other_attached = ran(
         std::process::Command::new("/usr/bin/hdiutil")
-            .args(["create", "-quiet", "-size", "16m", "-type", "SPARSE", "-fs", "APFS"])
+            .args([
+                "create", "-quiet", "-size", "16m", "-type", "SPARSE", "-fs", "APFS",
+            ])
             .arg(&other),
         Duration::from_secs(30),
     ) && ran(
@@ -572,7 +574,10 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
     assert_eq!(detached, Detached::Plain, "the plain detach ends it");
     assert!(bound_here, "the live listing binds our disk here: {live:?}");
     assert!(other_attached, "a second image is attached (control)");
-    assert!(other_separate, "the other image is its own entry: {others:?}");
+    assert!(
+        other_separate,
+        "the other image is its own entry: {others:?}"
+    );
     assert!(other_freed, "the second image detaches");
     assert!(
         !home.exists() && !path.exists(),
@@ -892,7 +897,10 @@ fn an_inheriting_acl_planted_on_the_root_is_cleared_before_any_preview() {
     reopen_folder(&control);
     let _ = std::fs::remove_file(control.join("x"));
     let _ = std::fs::remove_dir(&control);
-    assert!(control_wrote, "the planted entry grants the write it would leak");
+    assert!(
+        control_wrote,
+        "the planted entry grants the write it would leak"
+    );
     super::prepare_root(&Hdiutil::system(), &root).expect("the root's ACL is cleared");
     let gateway = root.path().join("g");
     std::fs::DirBuilder::new()

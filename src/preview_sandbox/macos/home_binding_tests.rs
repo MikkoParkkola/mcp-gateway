@@ -305,8 +305,15 @@ fn too_little_space_refuses_before_the_image_is_created() {
         matches!(&made, Err(crate::preview_sandbox::Refusal::Step(t)) if t.contains("not enough free space")),
         "{made:?}"
     );
-    assert!(calls(&log).is_empty(), "the tool never ran: {:?}", calls(&log));
-    assert!(!path.exists(), "nothing was attached, so the folder is removed");
+    assert!(
+        calls(&log).is_empty(),
+        "the tool never ran: {:?}",
+        calls(&log)
+    );
+    assert!(
+        !path.exists(),
+        "nothing was attached, so the folder is removed"
+    );
 }
 
 /// A root of its own (the ACL step runs once per root folder) and a fake
