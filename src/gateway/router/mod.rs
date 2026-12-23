@@ -176,6 +176,9 @@ mod direct_continuation_tests;
 mod direct_explicit_cancel_tests;
 #[cfg(tp1)]
 #[cfg(test)]
+mod direct_write_cache_tests;
+#[cfg(tp1)]
+#[cfg(test)]
 mod direct_guards_effect_tests;
 #[cfg(test)]
 mod direct_guards_fixture;

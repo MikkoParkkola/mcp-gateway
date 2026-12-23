@@ -426,6 +426,10 @@ mod slot;
 #[path = "cache_read_only_ttl_tests.rs"]
 mod ttl;
 
+/// A read after a write through the gateway reaches the backend.
+#[path = "cache_write_tests.rs"]
+mod write;
+
 /// A cache hit stored before a value was marked secret is scrubbed
 /// when it is served.
 #[path = "cache_marked_later_tests.rs"]
