@@ -202,8 +202,15 @@ impl Gateway {
     /// covers every probe request as well as the waits between them. A
     /// gateway that exits first ends the wait at once, naming its status.
     async fn start(home: &Path, config: &Path) -> Self {
+        Self::start_on(home, config, None).await
+    }
+
+    /// [`Self::start`] with the gateway's `PATH` set to `path`, which is
+    /// where the sandbox looks a bare program name up.
+    async fn start_on(home: &Path, config: &Path, path: Option<&std::ffi::OsStr>) -> Self {
         let log = home.join("gateway.log");
-        let mut process = gateway_bin::spawn_logged(home, &home.join("state"), config, home, &log);
+        let mut process =
+            gateway_bin::spawn_logged_on(home, &home.join("state"), config, home, &log, path);
         let probe = reqwest::Client::builder()
             .no_proxy()
             .build()
@@ -599,6 +606,15 @@ async fn readiness_stops_when_the_gateway_has_exited() {
 
 #[path = "../src/preview_sandbox/linux/test_marker_scan.rs"]
 mod marker_scan;
-// R29's rows: their own file, the harness above shared through `super`.
+// R29's and R31's rows: their own files, the harness above shared through
+// `super`, with the shared lock texts and fake npm beside them.
+#[path = "../src/preview_sandbox/test_lock_canaries.rs"]
+mod lock_canaries;
+#[path = "../src/preview_sandbox/linux/test_npm_shim.rs"]
+mod npm_shim;
 #[path = "preview_route_linux/r29.rs"]
 mod r29;
+#[path = "preview_route_linux/r31.rs"]
+mod r31;
+#[path = "../src/test_stub.rs"]
+mod test_stub;
