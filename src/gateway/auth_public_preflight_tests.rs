@@ -184,3 +184,22 @@ async fn pubpf_an_unlimited_key_server_token_is_unchanged_on_a_public_path() {
         );
     }
 }
+
+/// A key-server token whose breaker is open is refused on a public path, as
+/// it would be on a protected one.
+#[tokio::test]
+async fn pubpf_a_tripped_breaker_refuses_a_key_server_token_on_a_public_path() {
+    let (state, bearer) = with_key_server_token(0).await;
+    let key_server = state.key_server.as_ref().expect("the fixture has one");
+    let (client, _) = key_server
+        .validate_token(&bearer)
+        .await
+        .expect("the token validates");
+    state.auth_config.record_client_failure(&client);
+    state.auth_config.record_client_failure(&client);
+    assert_eq!(
+        answer(&state, Some(&bearer)).await.0,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "an open breaker did not refuse the token on a public path"
+    );
+}

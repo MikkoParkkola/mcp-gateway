@@ -232,7 +232,10 @@ impl ResolvedAuthConfig {
                 && let Some(quota) = NonZeroU32::new(key.rate_limit)
             {
                 let limiter = RateLimiter::direct(Quota::per_minute(quota));
-                rate_limiters.insert(principal, Arc::new(limiter));
+                rate_limiters.insert(
+                    key.quota_principal.as_store_key().to_owned(),
+                    Arc::new(limiter),
+                );
             }
         }
 
@@ -471,15 +474,13 @@ pub struct AuthenticatedClient {
 impl AuthenticatedClient {
     /// Key for per-client rate-limit and circuit-breaker state.
     ///
-    /// The credential digest, so keys sharing (or lacking) a display name keep
-    /// separate buckets. An identity with no credential falls back to a
-    /// `label:`-prefixed name, which cannot equal a digest.
+    /// Keyed by the authenticated quota principal; a client without one uses a
+    /// `label:` name, which no digest can equal.
     fn state_key(&self) -> String {
-        if self.principal.is_empty() {
-            format!("label:{}", self.name)
-        } else {
-            self.principal.clone()
-        }
+        self.quota_principal.as_ref().map_or_else(
+            || format!("label:{}", self.name),
+            |quota| quota.as_store_key().to_owned(),
+        )
     }
 
     /// Check if this client can access a backend
