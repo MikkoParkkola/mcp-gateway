@@ -18,7 +18,9 @@ const log = (line) => fs.appendFileSync(LOG, `${line}\n`);
 function serve(port) {
   return (req, res) => {
     log(`${port} ${req.method} ${req.url} auth=${req.headers.authorization ? 'present' : '-'}`);
-    const url = decodeURIComponent(req.url.split('?')[0]).slice(1);
+    // A proxied request names the whole URL; the path is what counts.
+    const pathname = /^https?:\/\//.test(req.url) ? new URL(req.url).pathname : req.url.split('?')[0];
+    const url = decodeURIComponent(pathname).slice(1);
     const tarball = url.match(/^(.+)\/-\/(.+\.tgz)$/);
     if (tarball) {
       const file = path.join(PKGS, `${tarball[1].replace('/', '__')}.tgz`);
@@ -39,7 +41,9 @@ function serve(port) {
         versions: {
           [version]: {
             name: url, version, bin: JSON.parse(fs.readFileSync(`${file}.bin`, 'utf8')),
-            dist: { integrity, tarball: `${proto}://127.0.0.1:${port}/${url}/-/${url.split('/').pop()}-${version}.tgz` },
+            // The tarball lives where the metadata was asked for (a proxied
+            // request's Host is the made-up registry name).
+            dist: { integrity, tarball: `${proto}://${req.headers.host}/${url}/-/${url.split('/').pop()}-${version}.tgz` },
           },
         },
       }));
