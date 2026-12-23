@@ -80,7 +80,13 @@ fn the_system_tool_is_hdiutil_by_absolute_path_with_fixed_deadlines() {
         "no leading arguments for the real tool"
     );
     assert_eq!(
-        [tool.create, tool.attach, tool.detach, tool.forced, tool.info],
+        [
+            tool.create,
+            tool.attach,
+            tool.detach,
+            tool.forced,
+            tool.info
+        ],
         [30, 30, 10, 5, 10].map(Duration::from_secs)
     );
     assert_eq!(tool.chmod, Path::new("/bin/chmod"));
@@ -308,7 +314,10 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
         "after the timeout a fresh read binds our one entry here, then one detach"
     );
     assert!(!calls.contains("-force"), "never forced: {calls:?}");
-    assert!(!image_kept_after(&path), "the late mount was detached plainly and the folder removed");
+    assert!(
+        !image_kept_after(&path),
+        "the late mount was detached plainly and the folder removed"
+    );
 }
 
 /// The image file is still in the preview folder at `path`.
@@ -829,7 +838,10 @@ fn an_inheriting_acl_planted_on_the_root_is_cleared_before_any_preview() {
             .arg(root.path()),
         Duration::from_secs(10),
     );
-    assert!(planted, "the inheriting entry is planted (positive control)");
+    assert!(
+        planted,
+        "the inheriting entry is planted (positive control)"
+    );
     super::prepare_root(&Hdiutil::system(), &root).expect("the root's ACL is cleared");
     let gateway = root.path().join("g");
     std::fs::DirBuilder::new()
@@ -846,6 +858,10 @@ fn an_inheriting_acl_planted_on_the_root_is_cleared_before_any_preview() {
     let wrote = std::fs::write(mount.join("x"), b"x").is_ok();
     reopen_mount_point(dir.path());
     let text = String::from_utf8_lossy(&listed.stdout);
-    assert_eq!(text.lines().count(), 1, "no ACL entry was inherited: {text}");
+    assert_eq!(
+        text.lines().count(),
+        1,
+        "no ACL entry was inherited: {text}"
+    );
     assert!(!wrote, "the bare mount point refuses writes");
 }

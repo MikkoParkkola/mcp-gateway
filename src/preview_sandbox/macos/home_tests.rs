@@ -222,7 +222,8 @@ fn evidence_needs_its_fact_and_its_own_directory() {
         mounts: Vec::new(),
     }]);
     assert!(Unheld::device_gone(&dir, &missing, &listed).is_none());
-    let gone = Unheld::device_gone(&dir, &missing, &nowhere).expect("a missing node, listed nowhere");
+    let gone =
+        Unheld::device_gone(&dir, &missing, &nowhere).expect("a missing node, listed nowhere");
     // Evidence gathered for one preview is refused by another's teardown.
     assert_eq!(other.teardown(&gone), Err(super::Left::Image));
     assert!(other.path().is_dir(), "the other preview is untouched");
@@ -277,23 +278,45 @@ fn removal_goes_through_the_held_directory_never_the_path() {
     // Removed by someone else (it was empty): already gone, so done.
     let dir = PreviewDir::make(&root, &gateway, "s").expect("a preview directory");
     std::fs::remove_dir(dir.path()).expect("removed from outside");
-    assert_eq!(dir.teardown(&unheld(&dir)), Ok(()), "a removed directory is done");
+    assert_eq!(
+        dir.teardown(&unheld(&dir)),
+        Ok(()),
+        "a removed directory is done"
+    );
 }
 
 #[test]
 fn a_bare_mount_point_is_a_directory_of_ours_with_no_mode_bit() {
     use rustix::fs::{FileType, Mode};
     let uid = 501;
-    assert!(super::bare_mount_point(FileType::Directory, Mode::empty(), uid, uid));
+    assert!(super::bare_mount_point(
+        FileType::Directory,
+        Mode::empty(),
+        uid,
+        uid
+    ));
     for bits in [0o700, 0o001, 0o1000, 0o4000] {
         assert!(
             !super::bare_mount_point(FileType::Directory, Mode::from_raw_mode(bits), uid, uid),
             "{bits:o}"
         );
     }
-    assert!(!super::bare_mount_point(FileType::RegularFile, Mode::empty(), uid, uid));
-    assert!(!super::bare_mount_point(FileType::Symlink, Mode::empty(), uid, uid));
-    assert!(!super::bare_mount_point(FileType::Directory, Mode::empty(), 0, uid), "not ours");
+    assert!(!super::bare_mount_point(
+        FileType::RegularFile,
+        Mode::empty(),
+        uid,
+        uid
+    ));
+    assert!(!super::bare_mount_point(
+        FileType::Symlink,
+        Mode::empty(),
+        uid,
+        uid
+    ));
+    assert!(
+        !super::bare_mount_point(FileType::Directory, Mode::empty(), 0, uid),
+        "not ours"
+    );
 }
 
 #[test]

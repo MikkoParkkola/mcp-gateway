@@ -93,9 +93,9 @@ impl Hdiutil {
             return (Ran::Failed, Printed::default());
         };
         let mut out = child.stdout.take();
-        let readable = out.as_ref().is_some_and(|out| {
-            rustix::fs::fcntl_setfl(out, rustix::fs::OFlags::NONBLOCK).is_ok()
-        });
+        let readable = out
+            .as_ref()
+            .is_some_and(|out| rustix::fs::fcntl_setfl(out, rustix::fs::OFlags::NONBLOCK).is_ok());
         let mut printed = Printed {
             bytes: Vec::new(),
             complete: readable,
@@ -148,7 +148,8 @@ impl Printed {
             match out.read(&mut chunk) {
                 Ok(0) => return,
                 Ok(n) => {
-                    let room = usize::try_from(OUTPUT_MAX).map_or(0, |max| max.saturating_sub(self.bytes.len()));
+                    let room = usize::try_from(OUTPUT_MAX)
+                        .map_or(0, |max| max.saturating_sub(self.bytes.len()));
                     if n > room {
                         self.complete = false;
                     }
@@ -205,14 +206,15 @@ pub(crate) fn prepare_root(tool: &Hdiutil, root: &Root) -> Result<(), Refusal> {
 /// entry added after this check is not seen (a stated limit).
 fn strip_acl(tool: &Hdiutil, root: &Root) -> Result<(), Refusal> {
     let refused = || {
-        Refusal::Step(
-            "the preview home root's access control list could not be cleared".to_owned(),
-        )
+        Refusal::Step("the preview home root's access control list could not be cleared".to_owned())
     };
     root.check()?;
     let path = root.path().as_os_str();
-    let (stripped, _) =
-        tool.run_program(&tool.chmod, &["-h".as_ref(), "-N".as_ref(), path], tool.info);
+    let (stripped, _) = tool.run_program(
+        &tool.chmod,
+        &["-h".as_ref(), "-N".as_ref(), path],
+        tool.info,
+    );
     if stripped != Ran::Ok {
         return Err(refused());
     }
@@ -246,12 +248,16 @@ fn no_acl_listed(printed: &[u8]) -> bool {
 fn report_leftovers(tool: &Hdiutil, root: &Root) {
     let listed = listing(tool);
     let folders = |dir: &std::path::Path| {
-        std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|entry| {
-            entry
-                .file_type()
-                .is_ok_and(|kind| kind.is_dir())
-                .then(|| entry.path())
-        })
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                entry
+                    .file_type()
+                    .is_ok_and(|kind| kind.is_dir())
+                    .then(|| entry.path())
+            })
     };
     for gateway in folders(root.path()) {
         for preview in folders(&gateway) {
@@ -278,7 +284,10 @@ fn leftover_command(state: &Binding, preview: &std::path::Path) -> (&'static str
                 .collect();
             ("yes", format!("{} && {remove}", detach.join(" && ")))
         }
-        Binding::Unknown => ("unknown", format!("hdiutil info, then {remove} once nothing is attached")),
+        Binding::Unknown => (
+            "unknown",
+            format!("hdiutil info, then {remove} once nothing is attached"),
+        ),
     }
 }
 
@@ -517,8 +526,18 @@ impl Image {
 
 /// Create the 1 GiB sparse APFS image file at `image`.
 fn create(tool: &Hdiutil, image: &std::path::Path) -> Ran {
-    let size: [&std::ffi::OsStr; 4] = ["-size".as_ref(), "1g".as_ref(), "-type".as_ref(), "SPARSE".as_ref()];
-    let fs: [&std::ffi::OsStr; 4] = ["-fs".as_ref(), "APFS".as_ref(), "-volname".as_ref(), "mcp-preview".as_ref()];
+    let size: [&std::ffi::OsStr; 4] = [
+        "-size".as_ref(),
+        "1g".as_ref(),
+        "-type".as_ref(),
+        "SPARSE".as_ref(),
+    ];
+    let fs: [&std::ffi::OsStr; 4] = [
+        "-fs".as_ref(),
+        "APFS".as_ref(),
+        "-volname".as_ref(),
+        "mcp-preview".as_ref(),
+    ];
     let mut args: Vec<&std::ffi::OsStr> = vec!["create".as_ref(), "-quiet".as_ref()];
     args.extend(size);
     args.extend(fs);
@@ -587,7 +606,11 @@ fn detach_disk(
         return Detached::Failed;
     }
     let plain = tool.run(
-        &["detach".as_ref(), "-quiet".as_ref(), disk.path().as_os_str()],
+        &[
+            "detach".as_ref(),
+            "-quiet".as_ref(),
+            disk.path().as_os_str(),
+        ],
         tool.detach,
     );
     if plain == Ran::Ok {
@@ -652,8 +675,12 @@ fn enough(free: u64) -> Result<(), Refusal> {
 fn finish(dir: &PreviewDir, evidence: Option<Unheld>) {
     let shown = dir.path().display();
     match evidence.map(|proof| dir.teardown(&proof)) {
-        None => tracing::warn!(dir = %shown, "no proof the image is free; the preview folder stays"),
-        Some(Err(left)) => tracing::warn!(?left, dir = %shown, "teardown stopped; the preview folder stays"),
+        None => {
+            tracing::warn!(dir = %shown, "no proof the image is free; the preview folder stays")
+        }
+        Some(Err(left)) => {
+            tracing::warn!(?left, dir = %shown, "teardown stopped; the preview folder stays")
+        }
         Some(Ok(())) => {}
     }
 }

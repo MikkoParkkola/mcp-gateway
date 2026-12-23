@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::super::home::{ImageDisk, PreviewDir, Root};
-use super::{Detached, Hdiutil, Ran, Settle, detach_disk, enough, no_acl_listed, prepare_root, settle};
+use super::{
+    Detached, Hdiutil, Ran, Settle, detach_disk, enough, no_acl_listed, prepare_root, settle,
+};
 
 /// A root, a gateway folder and a preview folder with an image file in it.
 fn preview() -> (tempfile::TempDir, Root, PreviewDir) {
@@ -77,24 +79,39 @@ fn listing(entries: &[(&Path, &str, Option<&Path>)]) -> String {
         )
     };
     let entries: String = entries.iter().map(entry).collect();
-    format!("<plist version=\"1.0\"><dict><key>images</key><array>{entries}</array></dict></plist>\n")
+    format!(
+        "<plist version=\"1.0\"><dict><key>images</key><array>{entries}</array></dict></plist>\n"
+    )
 }
 
 /// The detach calls in a log, plain or forced.
 fn detaches(log: &Path) -> Vec<String> {
-    calls(log).into_iter().filter(|c| c.starts_with("detach")).collect()
+    calls(log)
+        .into_iter()
+        .filter(|c| c.starts_with("detach"))
+        .collect()
 }
 
 #[test]
 fn a_failed_attach_plainly_detaches_only_our_one_entry_at_our_mount() {
     let (temp, _root, dir) = preview();
     let (image, mount) = (dir.image_path(), dir.mount_path());
-    let text = listing(&[(Path::new("/Users/x/other.dmg"), "/dev/disk4", None), (&image, "/dev/disk6", Some(&mount))]);
+    let text = listing(&[
+        (Path::new("/Users/x/other.dmg"), "/dev/disk4", None),
+        (&image, "/dev/disk6", Some(&mount)),
+    ]);
     let (tool, log) = logging(temp.path(), &text, "exit 0");
     dir.attaching();
     settle(&tool, &dir, Settle::Attached);
-    assert_eq!(detaches(&log), ["detach -quiet /dev/disk6"], "one plain detach, never forced");
-    assert!(dir.path().is_dir(), "still listed afterwards: no evidence, the folder stays");
+    assert_eq!(
+        detaches(&log),
+        ["detach -quiet /dev/disk6"],
+        "one plain detach, never forced"
+    );
+    assert!(
+        dir.path().is_dir(),
+        "still listed afterwards: no evidence, the folder stays"
+    );
 }
 
 #[test]
@@ -105,7 +122,10 @@ fn a_failed_attach_with_no_entry_several_or_one_elsewhere_touches_nothing() {
         let (image, mount) = (dir.image_path(), dir.mount_path());
         let text = match case {
             "none" => listing(&[]),
-            "several" => listing(&[(&image, "/dev/disk6", Some(&mount)), (&image, "/dev/disk8", None)]),
+            "several" => listing(&[
+                (&image, "/dev/disk6", Some(&mount)),
+                (&image, "/dev/disk8", None),
+            ]),
             _ => listing(&[(&image, "/dev/disk6", Some(&elsewhere))]),
         };
         let (tool, log) = logging(temp.path(), &text, "exit 0");
@@ -121,17 +141,28 @@ fn no_detach_runs_unless_a_fresh_read_ties_the_disk_to_our_image() {
     let (temp, _root, dir) = preview();
     let disk = ImageDisk::from_attach_output(b"/dev/disk6\tGUID\n").expect("a disk");
     // The disk now belongs to another image: neither detach may run.
-    let text = listing(&[(Path::new("/Users/x/other.dmg"), "/dev/disk6", Some(&dir.mount_path()))]);
+    let text = listing(&[(
+        Path::new("/Users/x/other.dmg"),
+        "/dev/disk6",
+        Some(&dir.mount_path()),
+    )]);
     let (tool, log) = logging(temp.path(), &text, "exit 1");
     let volume = PathBuf::from("/dev/disk7");
-    assert_eq!(detach_disk(&tool, &dir, &disk, Some(&volume)), Detached::Failed);
+    assert_eq!(
+        detach_disk(&tool, &dir, &disk, Some(&volume)),
+        Detached::Failed
+    );
     assert!(detaches(&log).is_empty(), "{:?}", calls(&log));
     // Tied to ours, a plain detach runs after a fresh read.
     let text = listing(&[(&dir.image_path(), "/dev/disk6", None)]);
     let (tool, log) = logging(temp.path(), &text, "exit 0");
     assert_eq!(detach_disk(&tool, &dir, &disk, None), Detached::Plain);
     let all = calls(&log);
-    assert_eq!(all.first().map(String::as_str), Some("info -plist"), "read before the detach: {all:?}");
+    assert_eq!(
+        all.first().map(String::as_str),
+        Some("info -plist"),
+        "read before the detach: {all:?}"
+    );
     assert_eq!(detaches(&log), ["detach -quiet /dev/disk6"]);
 }
 
@@ -144,20 +175,35 @@ fn an_untrusted_listing_permits_no_detach() {
     let big = format!("{}{}", " ".repeat(20 * 1024), ours);
     let infos = [
         ("fails", "[ \"$1\" = info ] && exit 1\nexit 0".to_owned()),
-        ("hangs", "[ \"$1\" = info ] && exec sleep 30\nexit 0".to_owned()),
+        (
+            "hangs",
+            "[ \"$1\" = info ] && exec sleep 30\nexit 0".to_owned(),
+        ),
     ];
     for (what, rest) in infos {
         // A fake of its own, whose `info` fails or hangs.
         let (mut tool, log) = logging(temp.path(), &ours, "exit 0");
         let file = temp.path().join(format!("{what}.sh"));
-        std::fs::write(&file, format!("echo \"$*\" >> '{}'\n{rest}\n", log.display())).expect("write");
+        std::fs::write(
+            &file,
+            format!("echo \"$*\" >> '{}'\n{rest}\n", log.display()),
+        )
+        .expect("write");
         tool.lead = vec![file.into_os_string()];
-        assert_eq!(detach_disk(&tool, &dir, &disk, None), Detached::Failed, "{what}");
+        assert_eq!(
+            detach_disk(&tool, &dir, &disk, None),
+            Detached::Failed,
+            "{what}"
+        );
         assert!(detaches(&log).is_empty(), "{what}: {:?}", calls(&log));
     }
     for (what, text) in [("cut off", cut), ("past the cap", big)] {
         let (tool, log) = logging(temp.path(), &text, "exit 0");
-        assert_eq!(detach_disk(&tool, &dir, &disk, None), Detached::Failed, "{what}");
+        assert_eq!(
+            detach_disk(&tool, &dir, &disk, None),
+            Detached::Failed,
+            "{what}"
+        );
         assert!(detaches(&log).is_empty(), "{what}: {:?}", calls(&log));
     }
 }
@@ -177,11 +223,21 @@ fn a_tool_that_rejects_the_mount_point_option_is_asked_once_and_refused() {
         matches!(&made, Err(crate::preview_sandbox::Refusal::Step(t)) if t.contains("attaching")),
         "{made:?}"
     );
-    let attaches: Vec<String> = calls(&log).into_iter().filter(|c| c.starts_with("attach")).collect();
-    assert_eq!(attaches.len(), 1, "exactly one attach, no fallback: {attaches:?}");
+    let attaches: Vec<String> = calls(&log)
+        .into_iter()
+        .filter(|c| c.starts_with("attach"))
+        .collect();
+    assert_eq!(
+        attaches.len(),
+        1,
+        "exactly one attach, no fallback: {attaches:?}"
+    );
     assert!(attaches[0].contains("-mountpoint"), "{attaches:?}");
     assert!(path.join("home.sparseimage").is_file(), "the folder stays");
-    let _ = std::fs::set_permissions(path.join("home"), std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let _ = std::fs::set_permissions(
+        path.join("home"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    );
 }
 
 #[test]
@@ -189,10 +245,18 @@ fn a_timed_out_tool_started_and_is_killed_and_reaped() {
     let temp = tempfile::tempdir().expect("a temporary base");
     let mark = temp.path().join("started");
     let file = temp.path().join("hang.sh");
-    std::fs::write(&file, format!("echo $$ > '{}'\nexec sleep 30\n", mark.display())).expect("write");
+    std::fs::write(
+        &file,
+        format!("echo $$ > '{}'\nexec sleep 30\n", mark.display()),
+    )
+    .expect("write");
     let (mut tool, _log) = logging(temp.path(), &listing(&[]), "exit 0");
     tool.lead = vec![file.into_os_string()];
-    let (ran, _) = tool.run_program(Path::new("/bin/sh"), &["attach".as_ref()], Duration::from_secs(1));
+    let (ran, _) = tool.run_program(
+        Path::new("/bin/sh"),
+        &["attach".as_ref()],
+        Duration::from_secs(1),
+    );
     assert_eq!(ran, Ran::TimedOut);
     let pid: i32 = std::fs::read_to_string(&mark)
         .expect("the tool started before its deadline")
@@ -221,7 +285,10 @@ fn the_free_space_rule_holds_at_its_limit() {
     let crate::preview_sandbox::Refusal::Step(text) = refused else {
         panic!("a step refusal");
     };
-    assert!(text.contains(&limit.to_string()) && text.contains(&(limit - 1).to_string()), "{text}");
+    assert!(
+        text.contains(&limit.to_string()) && text.contains(&(limit - 1).to_string()),
+        "{text}"
+    );
 }
 
 /// A root of its own (the ACL step runs once per root) and a fake whose
@@ -249,16 +316,24 @@ fn the_root_acl_is_cleared_once_and_a_remaining_entry_refuses() {
     let (_temp, root, tool, log) = acl_fake(0, CLEAN);
     assert_eq!(prepare_root(&tool, &root), Ok(()));
     assert_eq!(prepare_root(&tool, &root), Ok(()), "a second use");
-    let steps: Vec<String> = calls(&log).into_iter().filter(|c| c.starts_with('-')).collect();
+    let steps: Vec<String> = calls(&log)
+        .into_iter()
+        .filter(|c| c.starts_with('-'))
+        .collect();
     assert_eq!(steps.len(), 2, "chmod and ls once per root: {steps:?}");
     assert!(steps[0].starts_with("-h -N "), "{steps:?}");
     assert!(steps[1].starts_with("-lde "), "{steps:?}");
 
-    let entry = format!("{CLEAN} 0: group:everyone allow add_file,file_inherit,directory_inherit\n");
+    let entry =
+        format!("{CLEAN} 0: group:everyone allow add_file,file_inherit,directory_inherit\n");
     for (what, chmod_exit, shown) in [
         ("chmod fails", 1, CLEAN.to_owned()),
         ("an entry is still listed", 0, entry),
-        ("a plus after the mode", 0, CLEAN.replace("drwx------ ", "drwx------+")),
+        (
+            "a plus after the mode",
+            0,
+            CLEAN.replace("drwx------ ", "drwx------+"),
+        ),
         ("nothing listed", 0, String::new()),
     ] {
         let (_temp, root, tool, _log) = acl_fake(chmod_exit, &shown);
@@ -269,8 +344,12 @@ fn the_root_acl_is_cleared_once_and_a_remaining_entry_refuses() {
 #[test]
 fn the_acl_listing_rule() {
     assert!(no_acl_listed(CLEAN.as_bytes()));
-    assert!(!no_acl_listed(b"drwx------+ 2 me staff 64 Dec 23 10:00 /x\n"));
-    assert!(!no_acl_listed(b"drwx------@ 2 me staff 64 Dec 23 10:00 /x\n 0: user:me deny delete\n"));
+    assert!(!no_acl_listed(
+        b"drwx------+ 2 me staff 64 Dec 23 10:00 /x\n"
+    ));
+    assert!(!no_acl_listed(
+        b"drwx------@ 2 me staff 64 Dec 23 10:00 /x\n 0: user:me deny delete\n"
+    ));
     assert!(!no_acl_listed(b""));
     assert!(!no_acl_listed(&[0xff, 0xfe]));
 }
@@ -280,14 +359,24 @@ fn leftovers_are_reported_with_their_command_and_never_deleted() {
     let (temp, root, dir) = preview();
     let image = dir.image_path();
     let text = listing(&[(&image, "/dev/disk6", Some(&dir.mount_path()))]);
-    let (tool, _log) = logging(temp.path(), &text, "[ \"$1\" = -lde ] && echo 'drwx------ 2 me staff 64 x /r' && exit 0\nexit 0");
+    let (tool, _log) = logging(
+        temp.path(),
+        &text,
+        "[ \"$1\" = -lde ] && echo 'drwx------ 2 me staff 64 x /r' && exit 0\nexit 0",
+    );
     assert_eq!(prepare_root(&tool, &root), Ok(()));
     assert!(dir.path().is_dir() && image.is_file(), "nothing is deleted");
 
     let state = super::super::home_info::binding(text.as_bytes(), &image);
     let (attached, command) = super::leftover_command(&state, dir.path());
     assert_eq!(attached, "yes");
-    assert_eq!(command, format!("hdiutil detach /dev/disk6 && rm -r '{}'", dir.path().display()));
+    assert_eq!(
+        command,
+        format!(
+            "hdiutil detach /dev/disk6 && rm -r '{}'",
+            dir.path().display()
+        )
+    );
     let none = super::super::home_info::Binding::Entries(Vec::new());
     assert_eq!(super::leftover_command(&none, dir.path()).0, "no");
     let unknown = super::super::home_info::Binding::Unknown;

@@ -259,8 +259,8 @@ impl PreviewDir {
             ))
         };
         rustix::fs::mkdirat(&self.dir, MOUNT_NAME, Mode::empty()).map_err(failed)?;
-        let made = rustix::fs::statat(&self.dir, MOUNT_NAME, AtFlags::SYMLINK_NOFOLLOW)
-            .map_err(failed)?;
+        let made =
+            rustix::fs::statat(&self.dir, MOUNT_NAME, AtFlags::SYMLINK_NOFOLLOW).map_err(failed)?;
         let uid = rustix::process::geteuid().as_raw();
         let kind = FileType::from_raw_mode(made.st_mode);
         if !bare_mount_point(kind, Mode::from_raw_mode(made.st_mode), made.st_uid, uid) {
@@ -504,7 +504,11 @@ impl Unheld {
     /// image nowhere: both must hold. The disk can only be one our attach
     /// printed or the binding listed, so no caller can name an arbitrary
     /// path.
-    pub(crate) fn device_gone(dir: &PreviewDir, disk: &ImageDisk, listed: &Binding) -> Option<Self> {
+    pub(crate) fn device_gone(
+        dir: &PreviewDir,
+        disk: &ImageDisk,
+        listed: &Binding,
+    ) -> Option<Self> {
         let gone = matches!(
             std::fs::symlink_metadata(&disk.0),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound
