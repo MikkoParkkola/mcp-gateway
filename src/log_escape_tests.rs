@@ -326,11 +326,7 @@ fn every_production_text_layer_goes_through_escaping() {
     }
     let mut stray = Vec::new();
     for path in files {
-        let rel = path
-            .strip_prefix(root)
-            .expect("under the root")
-            .to_string_lossy()
-            .replace('\\', "/");
+        let rel = crate::test_wait::slash_path(root, &path);
         if test_only(&rel) || rel == "src/lib.rs" {
             continue;
         }
