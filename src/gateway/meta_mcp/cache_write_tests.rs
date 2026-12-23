@@ -3,15 +3,19 @@
 //! A read after a write through the gateway reaches the backend: a call to a
 //! tool not declared read-only strands every cached read of its backend.
 //!
-//! Each row counts the backend's `read` calls. The hit control (w5) keeps the
-//! rest honest: "the read reached the backend" is also what a cache that
-//! stores nothing would show.
+//! Each row counts the backend's `read` calls, and first proves its read is
+//! cached (a second read is a hit, [`warm`]): otherwise "the read reached the
+//! backend" is also what a cache that stores nothing would show. Every write
+//! is shown to have reached the backend and succeeded ([`write`]).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tokio::sync::Notify;
 
 use super::*;
+
+/// How long a gated step may take before the row fails naming it.
+const STEP_BOUND: Duration = Duration::from_secs(30);
 
 /// One backend: `read` (read-only), `write` (declared a write) and `unknown`
 /// (no annotations). It counts `read` calls and every call (`sent`), and
@@ -131,22 +135,51 @@ async fn gateway(servers: &[&str]) -> (MetaMcp, Vec<Arc<Gated>>) {
     (meta, gates)
 }
 
-async fn call_as(meta: &MetaMcp, server: &str, tool: &str, who: &str) {
-    let _ = meta
-        .invoke_tool(
-            &json!({"server": server, "tool": tool, "arguments": {}}),
-            Some("session-1"),
-            &allow_all_ctx_named(Some(who), None),
-        )
-        .await;
+/// `who` reads `server:read` twice; the second must be a hit, so the row's
+/// read is known to be cached before anything writes.
+async fn warm(meta: &MetaMcp, gate: &Gated, server: &str, who: &str) {
+    let before = gate.reads();
+    for _ in 0..2 {
+        invoke_as(meta, server, "read", who)
+            .await
+            .expect("the read is answered");
+    }
+    assert_eq!(
+        gate.reads(),
+        before + 1,
+        "premise: the second read is a hit"
+    );
+}
+
+/// `who` calls `server:tool`; it must reach the backend and succeed.
+async fn write(meta: &MetaMcp, gate: &Gated, server: &str, tool: &str, who: &str) {
+    let sent = gate.sent();
+    let answer = invoke_as(meta, server, tool, who)
+        .await
+        .expect("the write is answered");
+    assert_ne!(
+        answer["isError"],
+        json!(true),
+        "premise: the write succeeded: {answer}"
+    );
+    assert_eq!(
+        gate.sent(),
+        sent + 1,
+        "premise: the write reached the backend"
+    );
 }
 
 /// Drive `pending` until the backend holds the parked call.
 async fn until_parked<F: std::future::Future>(gate: &Gated, pending: std::pin::Pin<&mut F>) {
-    tokio::select! {
-        _ = pending => panic!("the parked call finished before its release"),
-        () = gate.arrived.notified() => {}
-    }
+    let parked = async {
+        tokio::select! {
+            _ = pending => panic!("the parked call finished before its release"),
+            () = gate.arrived.notified() => {}
+        }
+    };
+    tokio::time::timeout(STEP_BOUND, parked)
+        .await
+        .expect("the gated call never reached the backend");
 }
 
 /// w5, the control: read, read is one backend read. Mutant: a bump on every
@@ -154,9 +187,7 @@ async fn until_parked<F: std::future::Future>(gate: &Gated, pending: std::pin::P
 #[tokio::test]
 async fn w5_a_second_read_is_still_a_hit() {
     let (meta, gates) = gateway(&["docs"]).await;
-    invoke(&meta, "docs", "read").await;
-    invoke(&meta, "docs", "read").await;
-    assert_eq!(gates[0].reads(), 1, "a read with no write between is a hit");
+    warm(&meta, &gates[0], "docs", "alice").await;
 }
 
 /// w1: read, declared write, read is two backend reads. Mutant: the guard
@@ -164,8 +195,8 @@ async fn w5_a_second_read_is_still_a_hit() {
 #[tokio::test]
 async fn w1_a_read_after_a_declared_write_reaches_the_backend() {
     let (meta, gates) = gateway(&["docs"]).await;
-    invoke(&meta, "docs", "read").await;
-    invoke(&meta, "docs", "write").await;
+    warm(&meta, &gates[0], "docs", "alice").await;
+    write(&meta, &gates[0], "docs", "write", "alice").await;
     invoke(&meta, "docs", "read").await;
     assert_eq!(
         gates[0].reads(),
@@ -179,8 +210,8 @@ async fn w1_a_read_after_a_declared_write_reaches_the_backend() {
 #[tokio::test]
 async fn w3_an_undeclared_tool_counts_as_a_write() {
     let (meta, gates) = gateway(&["docs"]).await;
-    invoke(&meta, "docs", "read").await;
-    invoke(&meta, "docs", "unknown").await;
+    warm(&meta, &gates[0], "docs", "alice").await;
+    write(&meta, &gates[0], "docs", "unknown", "alice").await;
     invoke(&meta, "docs", "read").await;
     assert_eq!(
         gates[0].reads(),
@@ -194,8 +225,8 @@ async fn w3_an_undeclared_tool_counts_as_a_write() {
 #[tokio::test]
 async fn w4_a_write_elsewhere_keeps_the_hit() {
     let (meta, gates) = gateway(&["docs", "other"]).await;
-    invoke(&meta, "docs", "read").await;
-    invoke(&meta, "other", "write").await;
+    warm(&meta, &gates[0], "docs", "alice").await;
+    write(&meta, &gates[1], "other", "write", "alice").await;
     invoke(&meta, "docs", "read").await;
     assert_eq!(
         gates[0].reads(),
@@ -209,9 +240,9 @@ async fn w4_a_write_elsewhere_keeps_the_hit() {
 #[tokio::test]
 async fn w4b_a_write_by_one_caller_strands_another_callers_read() {
     let (meta, gates) = gateway(&["docs"]).await;
-    call_as(&meta, "docs", "read", "alice").await;
-    call_as(&meta, "docs", "write", "bob").await;
-    call_as(&meta, "docs", "read", "alice").await;
+    warm(&meta, &gates[0], "docs", "alice").await;
+    write(&meta, &gates[0], "docs", "write", "bob").await;
+    let _ = invoke_as(&meta, "docs", "read", "alice").await;
     assert_eq!(
         gates[0].reads(),
         2,
@@ -225,7 +256,7 @@ async fn w4b_a_write_by_one_caller_strands_another_callers_read() {
 #[tokio::test]
 async fn w9_a_write_refused_before_sending_keeps_the_hit() {
     let (meta, gates) = gateway(&["docs"]).await;
-    invoke(&meta, "docs", "read").await;
+    warm(&meta, &gates[0], "docs", "alice").await;
     let refused = meta
         .invoke_tool(
             &json!({"server": "docs", "tool": "write", "arguments": {"undeclared": 1}}),
@@ -260,9 +291,11 @@ async fn w6_a_read_in_flight_across_a_write_stores_nothing_reachable() {
     let read = invoke(&meta, "docs", "read");
     tokio::pin!(read);
     until_parked(gate, read.as_mut()).await;
-    invoke(&meta, "docs", "write").await;
+    write(&meta, gate, "docs", "write", "alice").await;
     gate.release.notify_one();
-    read.await;
+    tokio::time::timeout(STEP_BOUND, read)
+        .await
+        .expect("the released read never finished");
     invoke(&meta, "docs", "read").await;
     assert_eq!(
         gate.reads(),
@@ -278,11 +311,12 @@ async fn w6_a_read_in_flight_across_a_write_stores_nothing_reachable() {
 async fn w7_a_write_dropped_mid_dispatch_still_strands_the_read() {
     let (meta, gates) = gateway(&["docs"]).await;
     let gate = &gates[0];
-    invoke(&meta, "docs", "read").await;
+    warm(&meta, gate, "docs", "alice").await;
     *gate.park.lock() = Some("write");
     {
         let write = invoke(&meta, "docs", "write");
         tokio::pin!(write);
+        // Reaching the gate is the premise that the write was sent.
         until_parked(gate, write.as_mut()).await;
     }
     invoke(&meta, "docs", "read").await;
@@ -295,13 +329,14 @@ async fn w7_a_write_dropped_mid_dispatch_still_strands_the_read() {
 
 /// t2: a backend's own task settles after the write's call returned. A read
 /// in between stores the old answer; the settlement, through the real
-/// recovery entry, strands it. Mutant: the line at the top of
-/// `recover_task_result` removed.
+/// recovery entry, strands it. That task settlement reaches this entry is
+/// pinned by the service's recovered-result rows (`recovered_rewrite_record_tests`).
+/// Mutant: the line at the top of `recover_task_result` removed.
 #[tokio::test]
 async fn t2_a_late_upstream_task_result_strands_the_read() {
     let (meta, gates) = gateway(&["docs"]).await;
-    invoke(&meta, "docs", "write").await;
-    invoke(&meta, "docs", "read").await;
+    write(&meta, &gates[0], "docs", "write", "alice").await;
+    warm(&meta, &gates[0], "docs", "alice").await;
     let settled = json!({"content": [{"type": "text", "text": "written"}], "isError": false});
     let _ = meta.recover_task_result("docs", "write", None, "trace-t2", settled);
     invoke(&meta, "docs", "read").await;
@@ -313,13 +348,14 @@ async fn t2_a_late_upstream_task_result_strands_the_read() {
 }
 
 /// t2b: the same for a task that settles as a failure: the backend may have
-/// acted before it failed. Mutant: the line at the top of
+/// acted before it failed. That a failed settlement reaches this entry is
+/// pinned by `failed_policy_tests`. Mutant: the line at the top of
 /// `recover_task_error_with` removed.
 #[tokio::test]
 async fn t2b_a_late_upstream_task_failure_strands_the_read() {
     let (meta, gates) = gateway(&["docs"]).await;
-    invoke(&meta, "docs", "write").await;
-    invoke(&meta, "docs", "read").await;
+    write(&meta, &gates[0], "docs", "write", "alice").await;
+    warm(&meta, &gates[0], "docs", "alice").await;
     let failed = crate::protocol::JsonRpcError {
         code: -32000,
         message: "the write failed half way".into(),
@@ -334,91 +370,5 @@ async fn t2b_a_late_upstream_task_failure_strands_the_read() {
     );
 }
 
-/// Two capabilities on one capability backend at a counting endpoint:
-/// `lookup` (read-only, ttl 60, so the executor's own cache is on too) and
-/// `mark` (a write). Returns the two endpoints' hit counts, read then write.
-async fn capability_pair(meta: &MetaMcp) -> (Arc<AtomicUsize>, Arc<AtomicUsize>) {
-    let (hits, marks) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-    let counter = Arc::clone(&hits);
-    let marked = Arc::clone(&marks);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind");
-    let port = listener.local_addr().expect("addr").port();
-    tokio::spawn(async move {
-        let app = axum::Router::new()
-            .route(
-                "/probe",
-                axum::routing::get(move || {
-                    let counter = Arc::clone(&counter);
-                    async move {
-                        counter.fetch_add(1, Ordering::SeqCst);
-                        axum::Json(json!({"ok": true}))
-                    }
-                }),
-            )
-            .route(
-                "/mark",
-                axum::routing::post(move || {
-                    let marked = Arc::clone(&marked);
-                    async move {
-                        marked.fetch_add(1, Ordering::SeqCst);
-                        axum::Json(json!({"marked": true}))
-                    }
-                }),
-            );
-        axum::serve(listener, app).await.expect("serve");
-    });
-    let base_url = crate::test_fixture_host::fixture_url(port);
-    let define = |name: &str, metadata: &str, path: &str, method: &str| {
-        crate::capability::parse_capability(&format!(
-            "name: {name}\ndescription: d\nmetadata:\n{metadata}\
-             providers:\n  primary:\n    service: rest\n    config:\n      \
-             base_url: {base_url}\n      path: {path}\n      method: {method}\n"
-        ))
-        .expect("fixture capability")
-    };
-    let client = crate::test_fixture_host::fixture_client(Duration::from_secs(5));
-    let executor =
-        Arc::new(crate::capability::CapabilityExecutor::new().with_test_http_client(client));
-    let capabilities = Arc::new(crate::capability::CapabilityBackend::new(
-        "capabilities",
-        executor,
-    ));
-    let lookup = "  read_only: true\ncache:\n  strategy: exact\n  ttl: 60\n";
-    for definition in [
-        define("lookup", lookup, "/probe", "GET"),
-        define("mark", "  read_only: false\n", "/mark", "POST"),
-    ] {
-        capabilities
-            .register_capability(definition)
-            .expect("register");
-    }
-    meta.set_capabilities(capabilities);
-    (hits, marks)
-}
-
-/// w2: a capability write strands the cached reads of both caches, the
-/// executor's own included (ttl 60). The premise is a hit before the write.
-/// Mutant: the executor's key without the count (the outer miss then meets
-/// the inner copy).
-#[tokio::test]
-async fn w2_a_capability_write_strands_both_caches() {
-    let (meta, _) = gateway(&[]).await;
-    let (hits, marks) = capability_pair(&meta).await;
-    invoke(&meta, "capabilities", "lookup").await;
-    invoke(&meta, "capabilities", "lookup").await;
-    assert_eq!(
-        hits.load(Ordering::SeqCst),
-        1,
-        "premise: the second read is a hit"
-    );
-    invoke(&meta, "capabilities", "mark").await;
-    assert_eq!(marks.load(Ordering::SeqCst), 1, "premise: the write ran");
-    invoke(&meta, "capabilities", "lookup").await;
-    assert_eq!(
-        hits.load(Ordering::SeqCst),
-        2,
-        "the read after a capability write was served from a cache"
-    );
-}
+#[path = "cache_write_capability_tests.rs"]
+mod capability;
