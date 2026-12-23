@@ -32,18 +32,39 @@ enum Says {
     /// parse; in force, an entry of the same file name under the outer root
     /// whose path cannot be resolved.
     Unavailable,
-    /// Two entries list the file, through the outer and the inner root, both
-    /// with the digest of the bytes: they agree, so this is no ambiguity.
+    /// Two roots that list the file with the same digest, the digest of the
+    /// bytes, agree: that is no ambiguity, and counts as Approved.
     Agreeing,
+    /// [`Self::Ambiguous`] with the two digests swapped between the roots.
+    AmbiguousSwapped,
+    /// On either lock, the entry of the same file name under the outer root
+    /// whose path cannot be resolved: Unavailable.
+    Unresolved,
 }
 
-const ALL: [Says; 5] = [
+/// Every way a lock is written in the table.
+const ALL: [Says; 8] = [
     Says::Approved,
     Says::Unapproved,
     Says::NoEntry,
     Says::Ambiguous,
     Says::Unavailable,
+    Says::Agreeing,
+    Says::AmbiguousSwapped,
+    Says::Unresolved,
 ];
+
+impl Says {
+    /// The answer the rule sees: the five of the table.
+    const fn class(self) -> Says {
+        match self {
+            Self::Agreeing => Self::Approved,
+            Self::AmbiguousSwapped => Self::Ambiguous,
+            Self::Unresolved => Self::Unavailable,
+            other => other,
+        }
+    }
+}
 
 /// What the check does to the record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,7 +79,7 @@ enum Action {
 /// rebuild only where both refuse the bytes, keep every other cell.
 fn expected(in_force: Says, disk: Says) -> Action {
     use Says::{Approved, NoEntry, Unapproved};
-    match (in_force, disk) {
+    match (in_force.class(), disk.class()) {
         (Approved | NoEntry, Approved | NoEntry) => Action::Clear,
         (Unapproved, Unapproved) => Action::Rebuild,
         _ => Action::Keep,
@@ -137,12 +158,16 @@ impl Nest {
                     + &root(&outer, &entry("inner/a.yaml", refused))
             }
             Says::Unavailable if on_disk => return "version: 1\nroots: [not, a, map]\n".to_owned(),
-            Says::Unavailable => {
+            Says::Unavailable | Says::Unresolved => {
                 root(&inner, &entry("a.yaml", &approved))
                     + &root(&outer, &entry("gone/a.yaml", refused))
             }
             Says::Agreeing => {
                 root(&inner, &entry("a.yaml", &approved))
+                    + &root(&outer, &entry("inner/a.yaml", &approved))
+            }
+            Says::AmbiguousSwapped => {
+                root(&inner, &entry("a.yaml", refused))
                     + &root(&outer, &entry("inner/a.yaml", &approved))
             }
         };
@@ -188,6 +213,16 @@ impl Nest {
         });
     }
 
+    /// Whether a record of the file is stored, read from the records alone,
+    /// with no pass run.
+    fn recorded(&self) -> bool {
+        let file = self.file();
+        self.backend
+            .rug_pull_records()
+            .iter()
+            .any(|record| record.file == file)
+    }
+
     /// One pass of the check: whether the record is still held, and the
     /// expected digest of the change it lists for the file, if any.
     fn pass(&self) -> (bool, Option<String>) {
@@ -205,11 +240,12 @@ impl Nest {
             .changes
             .into_iter()
             .find(|(record, _, _)| record.file == file)
-            .map(|(record, content, _)| Listed {
+            .map(|(record, content, actual)| Listed {
                 expected: record.expected,
                 lock_digest: record.lock_digest,
                 reason: record.reason,
                 content,
+                actual,
             });
         let stored = self
             .backend
@@ -237,6 +273,8 @@ struct Listed {
     reason: RugPullReason,
     /// The text the item is built from.
     content: String,
+    /// The digest of the bytes the pass read.
+    actual: String,
 }
 
 /// The lock digest the planted record carries: no lock in this file has it.
@@ -244,10 +282,11 @@ fn planted_lock() -> String {
     digest("the lock an earlier pass judged by")
 }
 
-/// The action a pass took, read from what it left. Clear: nothing stored and
-/// nothing listed. Keep: stored and listed exactly as planted, with the bytes
-/// just read. Rebuild: listed with the disk entry's digest and the disk lock's
-/// digest, with the bytes just read.
+/// The action a pass took on a planted mismatch record, read from what it
+/// left. Clear: nothing stored and nothing listed. Keep: stored and listed
+/// exactly as planted. Rebuild: listed with the disk entry's digest and the
+/// disk lock's digest. Either way listed as a mismatch, with the bytes just
+/// read and their digest.
 fn action_of(seen: &Seen, bytes: &str, disk_text: &str) -> Result<Action, String> {
     let planted = (RECORDED.to_owned(), planted_lock());
     let left = || Err(format!("left {seen:?}"));
@@ -258,7 +297,8 @@ fn action_of(seen: &Seen, bytes: &str, disk_text: &str) -> Result<Action, String
             left()
         };
     };
-    if seen.stored.is_none() || listed.content != bytes {
+    let read_now = listed.content == bytes && listed.actual == digest(bytes);
+    if seen.stored.is_none() || !read_now || listed.reason != RugPullReason::Mismatch {
         return left();
     }
     let as_listed = (listed.expected.clone(), listed.lock_digest.clone());
@@ -292,6 +332,7 @@ async fn run_cell(in_force: Says, disk: Says) -> Result<Action, String> {
     let nest = Nest::new();
     nest.commit(&nest.lock_text(in_force, &refused_in_force(), false))
         .await?;
+    nest.holds_entries_of(in_force)?;
     nest.plant();
     let disk_text = nest.lock_text(disk, &refused_on_disk(), true);
     nest.write_lock(&disk_text);
@@ -316,10 +357,36 @@ impl Nest {
         self.forget_records();
         Ok(())
     }
+
+    /// The lock in force still holds every entry `says` is written with, so
+    /// the cell is the one it is named.
+    fn holds_entries_of(&self, says: Says) -> Result<(), String> {
+        let (inner, outer) = (self.inner_root(), self.outer_root());
+        let (inner, outer) = (inner.as_str(), outer.as_str());
+        let wanted: Vec<(&str, &str)> = match says {
+            Says::Approved | Says::Unapproved => vec![(inner, "a.yaml")],
+            Says::NoEntry => vec![(inner, "other.yaml")],
+            Says::Ambiguous | Says::AmbiguousSwapped | Says::Agreeing => {
+                vec![(inner, "a.yaml"), (outer, "inner/a.yaml")]
+            }
+            Says::Unavailable | Says::Unresolved => {
+                vec![(inner, "a.yaml"), (outer, "gone/a.yaml")]
+            }
+        };
+        let lock = self.backend.lock_in_force().ok_or("no lock in force")?;
+        match wanted
+            .iter()
+            .find(|(root, rel)| lock.get(root, rel).is_none())
+        {
+            Some(missing) => Err(format!("the lock in force lacks {missing:?}")),
+            None => Ok(()),
+        }
+    }
 }
 
-/// Every cell of the two-lock table, run and compared at once, so a failure
-/// names each wrong cell.
+/// Every pair of lock spellings (the 25 cells of the table, plus agreeing
+/// entries, swapped ambiguous digests and an unresolvable entry on either
+/// lock), run and compared at once, so a failure names each wrong cell.
 #[tokio::test]
 async fn each_pair_of_lock_verdicts_clears_keeps_or_rebuilds_as_the_table_says() {
     let mut wrong = Vec::new();
@@ -362,25 +429,6 @@ async fn a_lock_missing_from_disk_counts_as_listing_nothing() {
             got,
             Ok(want),
             "in force {in_force:?}, lock removed from disk"
-        );
-    }
-}
-
-/// Two roots that list the file with the same digest, the digest of the bytes,
-/// agree: that is no ambiguity, and with the other lock approving too the
-/// record clears.
-#[tokio::test]
-async fn two_entries_that_agree_on_the_current_digest_are_not_ambiguous() {
-    for (in_force, disk) in [
-        (Says::Agreeing, Says::Approved),
-        (Says::Approved, Says::Agreeing),
-        (Says::Agreeing, Says::Agreeing),
-    ] {
-        let got = run_cell(in_force, disk).await;
-        assert_eq!(
-            got,
-            Ok(Action::Clear),
-            "in force {in_force:?}, disk {disk:?}"
         );
     }
 }
@@ -436,6 +484,9 @@ async fn a_lock_that_refuses_the_file_as_shadowing_counts_as_refusing_it() {
             Some((Mismatch, refused_on_disk())),
         ),
         (Refusal::Shadow, Refusal::None, None),
+        // Seen as shadowing by the disk lock only, under a lock in force that
+        // approves: a mismatch record kept as planted.
+        (Refusal::None, Refusal::Shadow, None),
     ];
     for (in_force, disk, rebuilt) in rows {
         let row = format!("in force {in_force:?}, disk {disk:?}");
@@ -457,6 +508,7 @@ async fn a_lock_that_refuses_the_file_as_shadowing_counts_as_refusing_it() {
             .unwrap_or_else(|| panic!("{row}: still listed, left {seen:?}"));
         assert!(seen.stored.is_some(), "{row}: the record is kept");
         assert_eq!(listed.content, nest.bytes, "{row}: the bytes just read");
+        assert_eq!(listed.actual, digest(&nest.bytes), "{row}: their digest");
         let want = match rebuilt {
             Some((reason, expected)) => (
                 reason,
@@ -502,7 +554,7 @@ fn a_reload_refused_at_commit_after_the_disk_lock_approves_the_file_leaves_it_li
     nest.write_lock(&nest.lock_text(Says::Unapproved, &refused_in_force(), false));
     rt.block_on(nest.backend.reload())
         .expect("the first reload commits");
-    assert!(nest.pass().0, "the load recorded the file it holds back");
+    assert!(nest.recorded(), "the load recorded the file it holds back");
 
     let approving = nest.lock_text(Says::Approved, "", true);
     nest.write_lock(&approving);
@@ -523,7 +575,12 @@ fn a_reload_refused_at_commit_after_the_disk_lock_approves_the_file_leaves_it_li
         );
         nest.write_lock(&format!("{approving}{unrelated}"));
         release.send(()).expect("the reload is waiting");
-        let _ = reloading.join().expect("the reload thread ends");
+        let refused = reloading.join().expect("the reload thread ends");
+        let why = refused.expect_err("the commit is refused").to_string();
+        assert!(
+            why.contains("the capability lock changed during the reload; nothing was installed"),
+            "{why}"
+        );
     });
     let in_force = nest.backend.lock_in_force().expect("a lock is in force");
     assert_eq!(
@@ -552,7 +609,7 @@ async fn a_lock_on_disk_that_is_not_in_force_clears_no_record() {
         nest.backend.lock_in_force().is_none(),
         "the scan commits no lock"
     );
-    assert!(nest.pass().0, "the scan recorded the file");
+    assert!(nest.recorded(), "the scan recorded the file");
 
     nest.write_lock(&nest.lock_text(Says::Approved, "", true));
     let (held, listed) = nest.pass();
@@ -566,6 +623,41 @@ async fn a_lock_on_disk_that_is_not_in_force_clears_no_record() {
     assert!(held && listed.is_some(), "kept with the disk lock gone too");
     std::fs::remove_file(nest.outer.path().join("inner/a.yaml")).unwrap();
     assert_eq!(nest.pass(), (false, None), "the file is gone: cleared");
+}
+
+/// No lock is in force and a lock record is held: whatever the disk holds
+/// (every spelling of the table, or no lock file at all), the record is kept
+/// exactly as planted. Only the file being gone clears it.
+#[tokio::test]
+async fn with_no_lock_in_force_no_disk_lock_decides_a_lock_record() {
+    let disks = ALL.into_iter().map(Some).chain([None]);
+    let mut wrong = Vec::new();
+    for disk in disks {
+        let nest = Nest::new();
+        nest.backend.reload().await.expect("loads with no lock");
+        assert!(nest.backend.lock_in_force().is_none(), "no lock in force");
+        nest.forget_records();
+        nest.plant();
+        assert!(nest.recorded(), "{disk:?}: planted");
+        let disk_text = match disk {
+            Some(says) => {
+                let text = nest.lock_text(says, &refused_on_disk(), true);
+                nest.write_lock(&text);
+                text
+            }
+            None => String::new(),
+        };
+        let got = action_of(&nest.seen(), &nest.bytes, &disk_text);
+        if got != Ok(Action::Keep) {
+            wrong.push(format!("disk {disk:?}: got {got:?}"));
+        }
+        if disk.is_none() {
+            std::fs::remove_file(nest.outer.path().join("inner/a.yaml")).unwrap();
+            let got = action_of(&nest.seen(), &nest.bytes, "");
+            assert_eq!(got, Ok(Action::Clear), "the file is gone");
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// A file whose own pin no longer matches, with no lock in force, and the
@@ -588,7 +680,7 @@ async fn with_no_lock_in_force_a_pin_record_ignores_the_lock_on_disk() {
         let (nest, _) = pin_record();
         nest.backend.detect_rug_pulls().await;
         assert!(
-            nest.pass().0,
+            nest.recorded(),
             "{disk:?}: the scan recorded the pin mismatch"
         );
         nest.write_lock(&nest.lock_text(disk, &refused_on_disk(), true));
@@ -605,7 +697,7 @@ async fn with_no_lock_in_force_a_pin_record_ignores_the_lock_on_disk() {
 async fn with_no_lock_in_force_a_pin_record_clears_when_the_pin_matches_again() {
     let (nest, text) = pin_record();
     nest.backend.detect_rug_pulls().await;
-    assert!(nest.pass().0, "the scan recorded the pin mismatch");
+    assert!(nest.recorded(), "the scan recorded the pin mismatch");
     let pin = crate::capability::compute_capability_hash(&text);
     let restored = super::verify_fixture_tests::with_pin(&text, &pin);
     std::fs::write(nest.outer.path().join("inner/a.yaml"), restored).unwrap();

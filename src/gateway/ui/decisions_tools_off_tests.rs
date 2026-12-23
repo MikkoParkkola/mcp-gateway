@@ -6,12 +6,30 @@
 
 use super::lock::{Bench, CHANGED, of_kind};
 use super::*;
+use crate::capability::CapabilityExecutionContext;
 
-/// A capability with a closed input schema: a call with an undeclared
-/// argument is answered by its own argument check, before any request leaves.
-fn checked(name: &str, description: &str) -> String {
+/// What the loopback stub answers every request with.
+const STUB_ANSWER: &str = "answered by the loopback stub";
+
+/// A server on 127.0.0.1 that answers every request with [`STUB_ANSWER`]:
+/// no name to look up and nothing leaves the machine. Its port.
+async fn stub() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a loopback port");
+    let port = listener.local_addr().expect("its address").port();
+    tokio::spawn(async move {
+        let app = axum::Router::new()
+            .fallback(|| async { axum::Json(serde_json::json!({ "answer": STUB_ANSWER })) });
+        axum::serve(listener, app).await.expect("the stub serves");
+    });
+    port
+}
+
+/// A capability named `served` whose calls go to the stub on `port`.
+fn stubbed(description: &str, port: u16) -> String {
     format!(
-        "name: {name}\ndescription: {description}\nschema:\n  input:\n    type: object\n    properties:\n      q:\n        type: string\nproviders:\n  primary:\n    service: rest\n    config:\n      base_url: https://api.invalid\n      path: /k\n"
+        "name: served\ndescription: {description}\nproviders:\n  primary:\n    service: rest\n    config:\n      base_url: http://127.0.0.1:{port}\n      path: /k\n"
     )
 }
 
@@ -23,30 +41,34 @@ async fn changed_item(bench: &Bench) -> Value {
     items[0].clone()
 }
 
-/// What a real call of `served` gets back: the capability's own refusal of an
-/// undeclared argument when the call is dispatched, the catalogue's "not
-/// found" when it is not.
+/// What a real call of `served` got back.
 #[derive(Debug, PartialEq, Eq)]
 enum Call {
-    Dispatched,
+    /// The stub's answer: the catalogue dispatched it.
+    Answered,
+    /// The catalogue's refusal: no capability of that name is served.
     NotFound,
 }
 
 async fn call(bench: &Bench) -> Call {
-    let probe = serde_json::json!({ "undeclared_probe": 1 });
-    match bench.backend.call_tool("served", probe).await {
+    let context = CapabilityExecutionContext::default().with_isolated_loopback_egress();
+    let reply = bench
+        .backend
+        .call_tool_with_context("served", serde_json::json!({}), context)
+        .await;
+    match reply {
         Ok(result) => {
             let text = serde_json::to_string(&result.content).expect("content");
             assert!(
-                result.is_error && text.contains("undeclared_probe"),
-                "dispatched, but not answered by the argument check: {text}"
+                !result.is_error && text.contains(STUB_ANSWER),
+                "dispatched, but not the stub's answer: {text}"
             );
-            Call::Dispatched
+            Call::Answered
         }
         Err(e) => {
+            let why = e.to_string();
             assert_eq!(
-                e.to_string(),
-                "Configuration error: Capability not found: served",
+                why, "Configuration error: Capability not found: served",
                 "refused some other way"
             );
             Call::NotFound
@@ -59,12 +81,12 @@ async fn call(bench: &Bench) -> Call {
 /// off.
 #[tokio::test]
 async fn a_changed_item_whose_tool_is_still_served_does_not_say_it_is_off() {
-    let approved = checked("served", "the approved one");
-    let bench = Bench::start(&[("s.yaml", approved)], &[("s.yaml", "served")]).await;
-    let edited = checked("served", "edited");
-    std::fs::write(bench.file("s.yaml"), edited).expect("edit");
+    let port = stub().await;
+    let extra = [("s.yaml", stubbed("the approved one", port))];
+    let bench = Bench::start(&extra, &[("s.yaml", "served")]).await;
+    std::fs::write(bench.file("s.yaml"), stubbed("edited", port)).expect("edit");
     bench.backend.detect_rug_pulls().await;
-    assert_eq!(call(&bench).await, Call::Dispatched, "a call still answers");
+    assert_eq!(call(&bench).await, Call::Answered, "a call still answers");
     let item = changed_item(&bench).await;
     assert_eq!(item["tools_off"], 0, "{item}");
     assert_eq!(item.get("off_since"), Some(&Value::Null), "{item}");
@@ -75,13 +97,15 @@ async fn a_changed_item_whose_tool_is_still_served_does_not_say_it_is_off() {
 /// item says its tool is off since the change was seen.
 #[tokio::test]
 async fn a_changed_item_whose_tool_is_held_back_says_it_is_off() {
-    let approved = checked("served", "the approved one");
-    let bench = Bench::start(&[("s.yaml", approved)], &[("s.yaml", "served")]).await;
+    let port = stub().await;
+    let extra = [("s.yaml", stubbed("the approved one", port))];
+    let bench = Bench::start(&extra, &[("s.yaml", "served")]).await;
+    assert_eq!(call(&bench).await, Call::Answered, "served before the edit");
     assert!(
         bench.backend.rug_pull_records().is_empty(),
         "no record before the edit"
     );
-    std::fs::write(bench.file("s.yaml"), checked("served", "edited")).expect("edit");
+    std::fs::write(bench.file("s.yaml"), stubbed("edited", port)).expect("edit");
     bench.backend.reload().await.expect("reloads");
     assert_eq!(call(&bench).await, Call::NotFound, "a call is refused");
     let item = changed_item(&bench).await;
@@ -94,17 +118,18 @@ async fn a_changed_item_whose_tool_is_held_back_says_it_is_off() {
 /// file, so its item says off.
 #[tokio::test]
 async fn a_changed_item_says_off_while_another_file_serves_the_same_name() {
+    let port = stub().await;
     let extra = [
-        ("s.yaml", checked("served", "the approved one")),
-        ("t.yaml", checked("served", "the twin")),
+        ("s.yaml", stubbed("the approved one", port)),
+        ("t.yaml", stubbed("the twin", port)),
     ];
     let bench = Bench::start(&extra, &[("s.yaml", "served"), ("t.yaml", "served")]).await;
-    std::fs::write(bench.file("s.yaml"), checked("served", "edited")).expect("edit");
+    std::fs::write(bench.file("s.yaml"), stubbed("edited", port)).expect("edit");
     bench.backend.reload().await.expect("reloads");
     // The name answers from t.yaml, the file not edited.
     let twin = bench.backend.get("served").map(|cap| cap.description);
     assert_eq!(twin.as_deref(), Some("the twin"));
-    assert_eq!(call(&bench).await, Call::Dispatched);
+    assert_eq!(call(&bench).await, Call::Answered);
     let item = changed_item(&bench).await;
     assert_eq!(item["tools_off"], 1, "{item}");
     assert_eq!(item["off_since"], item["observed_at"], "{item}");
