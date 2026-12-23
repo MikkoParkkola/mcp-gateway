@@ -142,8 +142,10 @@ fn judge(
     identity: &VerifiedIdentity,
     several_providers: bool,
 ) -> Verdict {
+    // A rule on the `mcp-gateway` entry covers every received assertion.
     if let Some(ref issuer) = criteria.issuer
         && &identity.issuer != issuer
+        && super::oidc::entry_issuer(&identity.issuer) != issuer
     {
         return Verdict::Miss;
     }

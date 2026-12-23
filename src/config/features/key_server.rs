@@ -167,6 +167,12 @@ impl KeyServerConfig {
             return Ok(());
         }
         for (idx, provider) in self.oidc.iter().enumerate() {
+            if crate::key_server::oidc::gateway_tenant(provider.issuer.trim()).is_some() {
+                return Err(Error::ConfigValidation(format!(
+                    "key_server.oidc[{idx}].issuer has the shape of a received gateway \
+                     assertion's issuer, which no provider may use"
+                )));
+            }
             let has_audience = provider.audiences.iter().any(|a| !a.trim().is_empty());
             if !has_audience {
                 return Err(Error::ConfigValidation(format!(
@@ -197,7 +203,7 @@ impl KeyServerConfig {
         let opted_in = |issuer: &str| {
             self.oidc
                 .iter()
-                .find(|p| p.issuer == issuer)
+                .find(|p| p.issuer == crate::key_server::oidc::entry_issuer(issuer))
                 .map(|p| p.email_trusted || crate::key_server::oidc::is_google_issuer(issuer))
         };
         let opt_in = |issuer: &str| {

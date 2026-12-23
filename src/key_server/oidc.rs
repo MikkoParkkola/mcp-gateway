@@ -235,6 +235,11 @@ struct IdTokenClaims {
     /// Groups (custom claim)
     #[serde(default)]
     groups: Option<Vec<String>>,
+    /// The gateway assertion's source login provider, raw: read only under
+    /// the `mcp-gateway` provider entry, so any other token's claim of this
+    /// name, of any type, is ignored.
+    #[serde(default)]
+    tenant: Option<serde_json::Value>,
 }
 
 /// Turn the claims of a token whose signature, expiry and audience already
@@ -281,9 +286,58 @@ fn identity_from_claims(
         email: claims.email.unwrap_or_default(),
         name: claims.name,
         groups: claims.groups.unwrap_or_default(),
-        issuer: claims.iss,
+        issuer: identity_issuer(provider, claims.iss, claims.tenant.as_ref())?,
         trusted_email,
     })
+}
+
+/// The issuer a verified identity is keyed under. A token under the
+/// `mcp-gateway` entry is another gateway's assertion, whose `sub` names a
+/// user of the provider in its signed `tenant`: that provider becomes part
+/// of the issuer, so one `sub` at two providers gives two identities (grants,
+/// client key, exchange cache, control-plane id). No usable tenant: refused,
+/// naming the claim only.
+fn identity_issuer(
+    provider: &KeyServerProviderConfig,
+    iss: String,
+    tenant: Option<&serde_json::Value>,
+) -> Result<String, OidcError> {
+    if provider.issuer != crate::identity_propagation::SignedAssertionStrategy::ISSUER {
+        return Ok(iss);
+    }
+    match tenant.and_then(serde_json::Value::as_str) {
+        Some(t) if !t.trim().is_empty() => Ok(gateway_issuer(t)),
+        _ => Err(OidcError::JwtError(jsonwebtoken::errors::Error::from(
+            jsonwebtoken::errors::ErrorKind::MissingRequiredClaim("tenant".to_owned()),
+        ))),
+    }
+}
+
+/// `mcp-gateway:<byte length>:<tenant>`, the issuer of a received assertion.
+pub(crate) fn gateway_issuer(tenant: &str) -> String {
+    let base = crate::identity_propagation::SignedAssertionStrategy::ISSUER;
+    format!("{base}:{}:{tenant}", tenant.len())
+}
+
+/// Inverse of [`gateway_issuer`]: `Some(tenant)` only for a string it could
+/// have built (exact decimal length, tenant not blank).
+pub(crate) fn gateway_tenant(issuer: &str) -> Option<&str> {
+    let base = crate::identity_propagation::SignedAssertionStrategy::ISSUER;
+    let (len, tenant) = issuer
+        .strip_prefix(base)?
+        .strip_prefix(':')?
+        .split_once(':')?;
+    let exact = len == tenant.len().to_string();
+    (exact && !tenant.trim().is_empty()).then_some(tenant)
+}
+
+/// The provider entry an identity's issuer belongs to, for rule matching:
+/// every received assertion belongs to the `mcp-gateway` entry.
+pub(crate) fn entry_issuer(issuer: &str) -> &str {
+    match gateway_tenant(issuer) {
+        Some(_) => crate::identity_propagation::SignedAssertionStrategy::ISSUER,
+        None => issuer,
+    }
 }
 
 /// Google's ID-token issuer, in both spellings its documentation allows.

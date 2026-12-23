@@ -41,6 +41,8 @@ pub mod store;
 
 #[cfg(test)]
 mod email_trust_tests;
+#[cfg(test)]
+mod received_assertion_tests;
 
 use std::sync::Arc;
 

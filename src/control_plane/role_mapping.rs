@@ -72,7 +72,10 @@ impl ControlPlaneRoleRule {
     /// discriminator and the identity has no trusted email. Resolution then
     /// stops, so passing over the rule never grants the one behind it.
     fn judge(&self, identity: &VerifiedIdentity) -> Option<bool> {
-        if identity.issuer != self.issuer {
+        // A rule on the `mcp-gateway` entry covers every received assertion.
+        if identity.issuer != self.issuer
+            && crate::key_server::oidc::entry_issuer(&identity.issuer) != self.issuer
+        {
             return Some(false);
         }
         if let Some(group) = &self.group {
