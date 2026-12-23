@@ -491,3 +491,33 @@ fn yaml_substrate_override_refuses_type_and_variant_spellings() {
         );
     }
 }
+
+// ── Top-level keys: the memory bridge's name, and no silent drops ─────────
+
+// Mutant: rename the field back (or drop `memory_bridge` from it): the key is
+// then refused or ignored and the value never reaches the descriptor.
+#[test]
+fn yaml_memory_bridge_key_round_trips() {
+    let yaml = "name: mem\nimage: img\nresources: {}\nmemory_bridge:\n  endpoint: http://memory:8080\n  namespace: rt-ns\n";
+    let d: SandboxDescriptor = crate::yaml::from_str(yaml).expect("memory_bridge parses");
+    let value = serde_json::to_value(&d).unwrap();
+    assert_eq!(value["memory_bridge"]["namespace"], "rt-ns", "{value}");
+    let again: SandboxDescriptor = serde_json::from_value(value).unwrap();
+    assert_eq!(again, d);
+}
+
+// Mutant: drop `deny_unknown_fields` from `SandboxDescriptor`.
+#[test]
+fn yaml_unknown_top_level_key_is_refused_with_the_valid_keys() {
+    let yaml = "name: typo\nimage: img\nresources: {}\nattestaton:\n  method: cosign\n  signer: ci@example.com\n";
+    let parsed: Result<SandboxDescriptor, _> = crate::yaml::from_str(yaml);
+    assert!(
+        matches!(&parsed, Err(e) if {
+            let msg = e.to_string();
+            msg.contains("unknown field `attestaton`")
+                && msg.contains("`attestation`")
+                && msg.contains("`memory_bridge`")
+        }),
+        "a misspelt top-level key must be refused: {parsed:?}"
+    );
+}
