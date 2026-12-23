@@ -66,6 +66,40 @@ def run(cmd: str, env: dict[str, str], timeout: float = 60) -> tuple[int, str, s
     return p.returncode, p.stdout, p.stderr, time.monotonic() - start
 
 
+def wait_for(path: Path, limit: float = 30) -> bool:
+    """True once `path` exists; False at `limit` seconds (then the row's own check fails)."""
+    end = time.monotonic() + limit
+    while not path.exists():
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def run_session(argv: list[str], env: dict[str, str], during, timeout: float = 30) -> tuple[int, str, str, bool]:
+    """(rc, stdout, stderr, group_left) for argv started in its own session, with `during(proc)` run while it runs.
+    rc -1 is a hang at `timeout`. group_left: a process of the session outlived the wrapper (checked by group, with
+    names only, as W7). The whole group is killed afterwards, so nothing is left holding the captured pipes."""
+    p = subprocess.Popen(argv, env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         start_new_session=True)
+    try:
+        during(p)
+        so, se = p.communicate(timeout=timeout)
+        rc = p.returncode
+    except subprocess.TimeoutExpired:
+        rc = -1
+    try:
+        ps = subprocess.run(["ps", "-A", "-o", "pgid=,comm="], capture_output=True, text=True).stdout
+        left = any(f[0] == str(p.pid) for f in map(str.split, ps.splitlines()) if f)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(p.pid, signal.SIGKILL)
+    if rc == -1:
+        so, se = p.communicate()
+        se += f"\nHUNG past {timeout} s"
+    return rc, so, se, left
+
+
 class W4Files(NamedTuple):
     """The files a W4 run's shells write: the marker (sleeper's pid, command's pid), R5, R2 before and after, R3."""
     marker: Path
@@ -369,14 +403,16 @@ def rows() -> list[tuple[str, bool, str]]:
             out.append((f"W4 {sig} reaches the command as TERM: exit 42, child gone", rc == 42 and gone,
                         f"rc {rc}, {t:.1f}s, child {'gone' if gone else 'still there or never written'}{hung}, "
                         f"{se[-200:]}"))
-        # W11: a command that ignores the forwarded TERM keeps running and its own later status is the result. TERM is
-        # sent once the command has set its trap and written its marker (as W4): a fixed delay before the kill let a slow
-        # start take the TERM before the trap, and the row then read 143.
-        ready = tmp / "w11-ready"
-        cmd = (f"set -m; {w} bash -c 'trap \"\" TERM; : > {ready}; sleep 2; exit 7' & wp=$!; "
+        # W11: the forwarded TERM need not end the command; then the wrapper waits on and reports whatever status the
+        # command exits with later. Here the command's trap just notes the TERM, the command loops until that note
+        # exists and then exits 7, so a forward that never happens shows as a hang (rc -1) instead of a pass. The kill
+        # goes out only after the command has written its ready file, which comes after its trap line.
+        ready, got = tmp / "w11-ready", tmp / "w11-got"
+        cmd = (f"set -m; {w} bash -c 'trap \": > {got}\" TERM; : > {ready}; until [ -e {got} ]; do sleep 0.1; done; "
+               f"exit 7' & wp=$!; "
                f"while [ ! -e {ready} ]; do kill -0 $wp 2>/dev/null || break; sleep 0.1; done; kill -TERM $wp; wait $wp")
-        rc, so, se, t = run(cmd, env)
-        out.append(("W11 TERM ignored by the command: it finishes, rc 7", rc == 7 and "end, exit 7:" in se and t >= 1.8,
+        rc, so, se, t = run(cmd, env, timeout=30)
+        out.append(("W11 TERM survived by the command: it sees it, runs on, rc 7", rc == 7 and "end, exit 7:" in se,
                     f"rc {rc}, {t:.1f}s, {se[-200:]}"))
         # W12: a bad interval falls back to the default (30 s) instead of sampling in a tight loop.
         for bad in ("abc", "00"):
@@ -412,33 +448,70 @@ def rows() -> list[tuple[str, bool, str]]:
                     f"rc {rc}, {se[-300:]}"))
     with tempfile.TemporaryDirectory() as d:
         env = stubs(Path(d))
-        # W13: a command a signal kills before the wrapper first waits (here, while a slow `free` takes the start
-        # sample). bash 5.1 and 5.2 drop such a job from the job table, so `wait -n` never names it; the wrapper must
+        # W13: a command a signal kills before the wrapper first waits (a BASH_ENV hook, as W14's, holds the wrapper
+        # just before it launches the start sample until the command is gone, so the death always comes first).
+        # bash 5.1 and 5.2 drop such a job from the job table, so `wait -n` never names it; the wrapper must
         # still end with 137, not loop on its sampling timer until the step limit (a hang: rc -1 at the timeout). (bash 5.3
         # keeps the job, so this row turns red on the old wrapper only under bash 5.1 or 5.2.)
-        (Path(d) / "bin" / "free").write_text("#!/bin/sh\nsleep 1\n" + FREE.split("\n", 1)[1])
-        rc, so, se, t = run(f"{w} bash -c 'kill -9 $$'", env, timeout=60)
+        hook = Path(d) / "hold.sh"
+        said = "hook: command gone before the first wait"
+        hook.write_text("case $0 in *with-memory-log.sh) trap 'case $BASH_COMMAND in \"sample start\") trap - DEBUG; "
+                        "while kill -0 \"$cmd\" 2>/dev/null; do sleep 0.05; done; echo \"" + said + "\" >&2 ;; esac' "
+                        "DEBUG ;; esac\n")
+        rc, so, se, t = run(f"{w} bash -c 'kill -9 $$'", dict(env, BASH_ENV=str(hook)), timeout=60)
         out.append(("W13 a command killed before the first wait: exit 137, no hang",
-                    rc == 137 and "end, exit 137" in se, f"rc {rc}, {t:.1f}s, {se[-200:]}"))
-    # W18: a signal that arrives while a sample's command substitution runs (here a `date` that takes 2 s) still
-    # reaches the command. A wrapper that samples in its own shell lost all three signals there on bash 5.2.37, every
-    # time (a hang: rc -1 at the timeout); bash 5.3.9 lost only INT, and only now and then under load, so on 5.3 this
-    # row passes with or without the fix and is red only on bash 5.2.
+                    rc == 137 and "end, exit 137" in se and se.count(said) == 1, f"rc {rc}, {t:.1f}s, {se[-200:]}"))
+    # W18: TERM, INT or HUP sent while the start sample is inside `$(date ...)` must still end the command. The date
+    # stub touches a file on entry and then blocks until the command's trap has run, so an old-style wrapper (one that
+    # samples in its own shell) hangs here on 5.2.37, which dropped the signal, and on 5.3.9, which held it until the
+    # stub returned. This stub only returns after the forward.
     real_date = subprocess.run(["sh", "-c", "command -v date"], capture_output=True, text=True).stdout.strip()
     for sig in ("TERM", "INT", "HUP"):
         with tempfile.TemporaryDirectory() as d:
-            env = stubs(Path(d))
-            slow = Path(d) / "bin" / "date"
-            slow.write_text(f"#!/bin/sh\nsleep 2\nexec {real_date} \"$@\"\n")
+            tmp = Path(d)
+            env = stubs(tmp)
+            entered, seen = tmp / "entered", tmp / "seen"
+            slow = tmp / "bin" / "date"
+            slow.write_text(f"#!/bin/sh\n: > {entered}\nuntil [ -e {seen} ]; do sleep 0.05; done\n"
+                            f"exec {real_date} \"$@\"\n")
             slow.chmod(0o755)
-            marker = Path(d) / "ready"
-            cmd = (f"set -m; {w} bash -c 'sleep 40 & c=$!; trap \"kill $c; wait $c; exit 42\" TERM; "
-                   f"echo $c > {marker}; wait $c' & wp=$!; "
-                   f"while [ ! -s {marker} ]; do kill -0 $wp 2>/dev/null || break; sleep 0.05; done; "
-                   f"sleep 0.5; kill -{sig} $wp; wait $wp")
-            rc, so, se, t = run(cmd, env, timeout=30)
-            out.append((f"W18 {sig} during a slow sample's command substitution reaches the command: exit 42",
-                        rc == 42, f"rc {rc}, {t:.1f}s, {se[-200:]}"))
+            body = f"sleep 40 & c=$!; trap ': > {seen}; kill $c; wait $c; exit 42' TERM; wait $c"
+
+            def send(p: subprocess.Popen, sig: str = sig, entered: Path = entered) -> None:
+                if wait_for(entered):
+                    os.kill(p.pid, signal.Signals["SIG" + sig])
+
+            rc, so, se, left = run_session([w, "bash", "-c", body], env, send)
+            out.append((f"W18 {sig} while a sample sits in date: the command gets TERM, exit 42",
+                        rc == 42 and not left, f"rc {rc}, {'a process was left' if left else 'none left'}, "
+                                               f"{se[-200:]}"))
+    # W19: once the command has ended, a signal that arrives while the wrapper still waits for a sample changes
+    # nothing: the sample finishes, its line comes before the end line, and no process of the run outlives the wrapper.
+    # The date stub holds the start sample until released; the command ends as soon as the stub is entered, and TERM is
+    # sent every 0.1 s for 1.5 s before the release, so one lands in that last wait however slowly the wrapper got there.
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        env = stubs(tmp)
+        entered, exited, released = tmp / "entered", tmp / "exited", tmp / "released"
+        slow = tmp / "bin" / "date"
+        slow.write_text(f"#!/bin/sh\n: > {entered}\nuntil [ -e {released} ]; do sleep 0.05; done\n"
+                        f"exec {real_date} \"$@\"\n")
+        slow.chmod(0o755)
+        body = f"until [ -e {entered} ]; do sleep 0.05; done; : > {exited}; exit 3"
+
+        def drain(p: subprocess.Popen) -> None:
+            if wait_for(exited):
+                for _ in range(15):
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(p.pid, signal.SIGTERM)
+                    time.sleep(0.1)
+            released.touch()
+
+        rc, so, se, left = run_session([w, "bash", "-c", body], env, drain)
+        lines = [l for l in se.splitlines() if l.startswith("memory ")]
+        out.append(("W19 a signal while the last sample drains: the end line is last, nothing outlives the wrapper",
+                    rc == 3 and bool(lines) and "end, exit 3" in lines[-1] and not left,
+                    f"rc {rc}, {'a process was left' if left else 'none left'}, {se[-300:]}"))
     out.extend(gap_rows())
     out.extend(classifier_rows())
     out.extend(adopter_rows())
