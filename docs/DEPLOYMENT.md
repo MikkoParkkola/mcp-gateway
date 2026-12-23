@@ -135,23 +135,40 @@ a hard dependency of the NodeSource package; neither is there to be spawned.
 
 **npx without npm.** The `-full` image ships no npm and no corepack: npm bundles
 a node-tar with advisories only tar 8 fixes, and npm cannot run tar 8. `npx` is
-a small script over `pnpm dlx`, pinned with the image. It accepts `-y`/`--yes`,
-`-q`/`--quiet`, `-p`/`--package <pkg>` (repeatable), `-c '<command>'` together
-with `-p`, and `npx <pkg> [args]`; any other option, or `-c` without `-p`, exits
-64 with a message naming the option. Like npx it runs dependency install scripts
-and takes a version as soon as it is published: it sets pnpm's
-`dangerously_allow_all_builds=true` and `minimum_release_age=0` unless the
-backend's environment sets them (`pnpm_config_*` or `PNPM_CONFIG_*`). Like npx,
-a project's own `node_modules/.bin/<pkg>` runs instead of a download when no
-`-p` is given, looked for in the backend's `cwd` and then each parent folder. A
-backend that ran `npm exec` must use `npx`.
+a small script that, on every start, installs the package into a fresh pnpm
+project (pnpm is pinned with the image) and then becomes the package's program,
+keeping its process id. A warm start takes about 100 ms longer than npx did.
+It accepts `-y`/`--yes`, `-q`/`--quiet`, `-p`/`--package <pkg>` (repeatable),
+`-c '<command>'` together with `-p`, and `npx <pkg> [args]`; any other option,
+or `-c` without `-p`, exits 64 with a message naming the option.
+
+- Like npx, every dependency's install script runs, unless `ignore-scripts=true`
+  is set (environment or the project's `.npmrc`).
+- Like npx, a version is taken as soon as it is published. Setting
+  `pnpm_config_minimum_release_age` (minutes) on a backend switches on pnpm's
+  delay, a protection against fresh, unvetted releases.
+- Like npx, a project's own `node_modules/.bin/<pkg>` runs instead of a download
+  when no `-p` is given, looked for in the backend's `cwd` and each parent folder.
+- npm settings from the environment that pnpm honours are carried over:
+  `registry`, `@scope:registry`, `//host/:_authToken`, `cafile`, `proxy`,
+  `https-proxy`, `strict-ssl`, `offline`. The project's own `.npmrc` and
+  `~/.npmrc` are read as before. A setting that decides where packages come from
+  or what may run, but that pnpm does not honour (`allow-git`, `_auth`,
+  `userconfig` and the like, or a registry URL with a user name in it), stops the
+  start with exit 64 and names the setting. Any other `npm_config_*` name gets
+  one warning line.
+- Git sub-dependencies are refused (`ERR_PNPM_EXOTIC_SUBDEP`), and so is a git
+  package that needs build scripts (`ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED`).
+- A backend that ran `npm exec` must use `npx`.
 
 The gateway gives each npx backend its own package cache under its data
 directory (`~/.mcp-gateway/pkg-cache/`, or `pkg-cache/` under
 `MCP_GATEWAY_CONFIG_DIR`), and pnpm's store and cache always live there; mount
-that directory to keep downloads across container replacements. Only an `npx`
-run outside the gateway, such as a startup step, uses `~/.cache/pnpm` and
-`~/.local/share/pnpm`; `~/.npm` is no longer used.
+that directory to keep downloads across container replacements. The throwaway
+projects live in `/tmp/npx-<uid>/`, or under `~/.cache/npx-run/` when `/tmp` is
+read-only, and are removed at a later start once their process has ended. Only
+an `npx` run outside the gateway, such as a startup step, uses `~/.cache/pnpm`
+and `~/.local/share/pnpm`; `~/.npm` is no longer used.
 
 `yarn` and `bunx` are not installed. A backend that needs one of them —
 or a deployment that needs a package the image has no reason to carry, such as
