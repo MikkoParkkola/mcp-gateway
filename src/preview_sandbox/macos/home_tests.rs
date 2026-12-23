@@ -174,11 +174,19 @@ fn a_preview_directory_is_a_fresh_private_leaf_in_a_gateway_directory() {
 fn a_plain_directory_is_not_a_mounted_home() {
     let (_temp, root, path) = made_root();
     let dir = PreviewDir::make(&root, &gateway(&path), "p").expect("a preview directory");
-    dir.make_mount_point().expect("an unmounted mount point");
+    let mount = dir.make_mount_point().expect("an unmounted mount point");
     assert!(
         PreviewHome::mounted(&dir).is_err(),
         "a directory with nothing mounted on it is refused"
     );
+    reopen(&mount);
+}
+
+/// Give a bare mode-0000 mount point its owner's access back, so the
+/// temporary tree can be removed after the row.
+fn reopen(mount: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(mount, std::fs::Permissions::from_mode(0o700)).expect("chmod");
 }
 
 #[test]
@@ -311,6 +319,7 @@ fn the_mount_point_is_made_with_no_permission_and_refuses_writes() {
         std::fs::write(mount.join("x"), b"x").is_err(),
         "nothing can be written into the bare mount point"
     );
+    reopen(&mount);
 }
 
 #[test]
