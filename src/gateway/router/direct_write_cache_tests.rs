@@ -120,7 +120,7 @@ async fn fixture(passthrough: bool) -> Fx {
     };
     let (mut state, store) = super::tests::test_router_app_state_with_auth(&auth).await;
     let st = Arc::get_mut(&mut state).expect("state is unique");
-    let mut meta = crate::gateway::meta_mcp::MetaMcp::with_features(
+    let meta = crate::gateway::meta_mcp::MetaMcp::with_features(
         Arc::clone(&st.backends),
         Some(Arc::new(crate::cache::ResponseCache::new())),
         None,
