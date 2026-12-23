@@ -8,6 +8,7 @@ mod lock;
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::os::unix::fs::MetadataExt as _;
 use std::os::unix::process::ExitStatusExt as _;
 use std::process::Child;
 use std::time::{Duration, Instant};
@@ -58,7 +59,16 @@ fn m2_protected_places_cannot_be_read_inside() {
     fs::write(&canary, b"home").unwrap();
     denied_inside(&rig, &canary, b"home");
     let data = format!("/System/Volumes/Data{}", canary.display());
-    denied_inside(&rig, std::path::Path::new(&data), b"home");
+    let data = std::path::Path::new(&data);
+    // A verified alias: the same file by device and inode, so a refusal
+    // there is the data-volume deny, never a path that does not exist.
+    let (here, there) = (fs::metadata(&canary).unwrap(), fs::metadata(data).unwrap());
+    assert_eq!(
+        (here.dev(), here.ino()),
+        (there.dev(), there.ino()),
+        "not an alias"
+    );
+    denied_inside(&rig, data, b"home");
 }
 
 /// M5: a program that does not exist is refused by name; "not found" never
@@ -157,18 +167,21 @@ fn m7b_the_cpu_limit_ends_a_spinner() {
 }
 
 /// M8: Seatbelt matches resolved paths, so a profile path given through a
-/// link (the temp folder's `/var`, a link to `/private/var`) or one that
-/// cannot be resolved refuses the launch instead of building a profile
-/// whose rules match nothing.
+/// link, or one that cannot be resolved, refuses the launch instead of
+/// building a profile whose rules match nothing. The row makes its own
+/// link, beside the home, to the home itself.
 #[test]
 fn m8_an_unresolved_profile_path_refuses_the_launch() {
     let rig = rig();
-    let linked = tempfile::tempdir().unwrap();
-    let spelled = linked.path().to_str().unwrap().to_owned();
-    let resolved = fs::canonicalize(linked.path()).unwrap();
-    assert_ne!(resolved.to_str().unwrap(), spelled, "no link to start from");
+    let link = rig.home.parent().unwrap().join("home-link");
+    std::os::unix::fs::symlink(&rig.home, &link).unwrap();
+    assert_eq!(
+        fs::canonicalize(&link).unwrap(),
+        rig.home,
+        "not a link to the home"
+    );
     let mut through_link = plan(&rig, &["/usr/bin/true"], &[], 30);
-    through_link["profile"]["home"] = spelled.into();
+    through_link["profile"]["home"] = link.to_str().unwrap().into();
     let out = helper(&through_link, None);
     let said = err(&out);
     assert_eq!(out.status.code(), Some(97), "{said}");
