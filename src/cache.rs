@@ -62,11 +62,12 @@ pub(crate) enum EntryOwner {
     Shared,
 }
 
-/// What a hit says about itself: the entry's age when it was served, and the
-/// call that stored it when the entry is the caller's own.
+/// What a hit says about itself: when its entry was stored, and the call that
+/// stored it when the entry is the caller's own. The age is read when the
+/// answer is shaped, so slow later steps cannot make it look younger.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HitMarker {
-    pub(crate) age: Duration,
+    pub(crate) stored_at: Instant,
     pub(crate) stored_by: Option<String>,
 }
 
@@ -74,11 +75,12 @@ impl HitMarker {
     /// The `_meta` member a served hit carries.
     pub(crate) const MEMBER: &'static str = "io.mcp-gateway/cache";
 
-    /// The member's value: `age_secs` (whole seconds), and `stored_by`
-    /// when known.
+    /// The member's value now: `age_secs` (whole seconds since the entry
+    /// was stored), and `stored_by` when known.
     pub(crate) fn to_value(&self) -> Value {
         let mut member = serde_json::Map::new();
-        member.insert("age_secs".to_owned(), self.age.as_secs().into());
+        let age = self.stored_at.elapsed().as_secs();
+        member.insert("age_secs".to_owned(), age.into());
         if let Some(stored_by) = &self.stored_by {
             member.insert("stored_by".to_owned(), stored_by.clone().into());
         }
@@ -266,7 +268,7 @@ impl ResponseCache {
                     read: entry.read.clone(),
                     writes: entry.writes.clone(),
                     marker: HitMarker {
-                        age: entry.cached_at.elapsed(),
+                        stored_at: entry.cached_at,
                         stored_by: entry.stored_by.clone(),
                     },
                 })

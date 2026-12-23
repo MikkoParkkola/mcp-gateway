@@ -283,59 +283,77 @@ async fn c7_an_inner_hit_with_no_outer_cache_is_marked() {
     );
 }
 
-/// One step of a composite: `docs:read` with `arguments`, as alice, the way
-/// a plan or a chain runs it (in a step cell of its own).
-async fn step(meta: &MetaMcp, arguments: serde_json::Value) -> serde_json::Value {
-    meta.invoke_tool(
-        &json!({"server": "docs", "tool": "read", "arguments": arguments}),
-        Some("session-1"),
-        &named("alice"),
-    )
+/// One `gateway_execute` chain of `steps` as alice, delivered in a cell of
+/// its own: the message the caller receives.
+async fn chain(meta: &MetaMcp, steps: serde_json::Value) -> serde_json::Value {
+    crate::gateway::delivery_facts::scope(async {
+        let response = Box::pin(meta.handle_tools_call(
+            RequestId::Number(2),
+            "gateway_execute",
+            json!({"chain": steps}),
+            Some("session-1"),
+            named("alice"),
+        ))
+        .await;
+        serde_json::to_value(&response).expect("serialises")
+    })
     .await
-    .expect("the step is answered")
 }
 
-/// Two steps in one delivered message, one a hit and one fresh, in the order
-/// `fresh_first` says. The message is marked whatever the order, while the
-/// fresh step is still stored and each step's receipt is its own.
+/// A real composite with two steps: a capability whose own cache answers
+/// (bob stored it; alice has no response-cache entry), and a fresh read, in
+/// the order `fresh_first` says. The client's message is marked whatever the
+/// order, each step's receipt is its own, and the fresh step is stored.
 async fn hit_and_fresh_in_one_message(fresh_first: bool) {
     let (mut meta, gates) = gateway(&["docs"]).await;
     meta.enable_provenance_stamping(crate::attestation::BnautAttestationSigner::new(
         b"order-key".to_vec(),
         "order",
     ));
-    let (cached, fresh) = (json!({}), json!({"q": 1}));
-    let _ = step(&meta, cached.clone()).await;
-    let order = if fresh_first {
-        [fresh.clone(), cached]
+    let meta = meta.with_code_mode(true);
+    let (hits, _) = super::capability::capability_pair(&meta).await;
+    let _ = delivered(&meta, ("capabilities", "lookup"), named("bob")).await;
+    let cached = json!({"tool": "capabilities:lookup", "arguments": {}});
+    let fresh = json!({"tool": "docs:read", "arguments": {"q": 1}});
+    let steps = if fresh_first {
+        json!([fresh, cached])
     } else {
-        [cached, fresh.clone()]
+        json!([cached, fresh])
     };
-    let (receipts, mark) = crate::gateway::delivery_facts::scope(async {
-        let mut receipts = Vec::new();
-        for arguments in order {
-            let answer = step(&meta, arguments).await;
-            receipts.push(
-                answer
-                    .pointer("/_meta/provenance/receipt/cache")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned),
-            );
-        }
-        (receipts, crate::gateway::delivery_facts::cache_hit::noted())
-    })
-    .await;
-    assert_eq!(gates[0].reads(), 2, "premise: one step reached the backend");
-    assert!(mark.is_some(), "a message with a cached step is not marked");
+    let response = chain(&meta, steps).await;
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "premise: the lookup was a hit"
+    );
+    assert_eq!(gates[0].reads(), 1, "premise: the read reached the backend");
+    assert!(
+        marker(&response).is_some(),
+        "a message with a cached step is not marked: {response}"
+    );
+    let text = tool_result(&response);
+    let receipt_of = |at: usize| {
+        text.pointer(&format!(
+            "/results/{at}/result/_meta/provenance/receipt/cache"
+        ))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+    };
     let (hit, miss) = (Some("hit".to_owned()), Some("miss".to_owned()));
     let want = if fresh_first {
         [miss, hit]
     } else {
         [hit, miss]
     };
-    assert_eq!(receipts, want, "each step's receipt is its own");
-    let _ = step(&meta, fresh).await;
-    assert_eq!(gates[0].reads(), 2, "the fresh step was not stored");
+    assert_eq!([receipt_of(0), receipt_of(1)], want, "{text}");
+    let _ = meta
+        .invoke_tool(
+            &json!({"server": "docs", "tool": "read", "arguments": {"q": 1}}),
+            Some("session-1"),
+            &named("alice"),
+        )
+        .await;
+    assert_eq!(gates[0].reads(), 1, "the fresh step was not stored");
 }
 
 /// o1: a hit, then a fresh step. Mutants: the store skipped for the whole

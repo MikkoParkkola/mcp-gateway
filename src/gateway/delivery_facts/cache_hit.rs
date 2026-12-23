@@ -25,8 +25,8 @@ pub(crate) fn noted() -> Option<HitMarker> {
         .flatten()
 }
 
-/// Fold `other` into `held`: the oldest age, and a storing call only when
-/// every hit names the same one, so a mixed answer names none.
+/// Fold `other` into `held`: the oldest entry's store time, and a storing
+/// call only when every hit names the same one, so a mixed answer names none.
 pub(super) fn merge(held: &mut Option<HitMarker>, other: Option<HitMarker>) {
     let Some(other) = other else {
         return;
@@ -34,7 +34,7 @@ pub(super) fn merge(held: &mut Option<HitMarker>, other: Option<HitMarker>) {
     *held = Some(match held.take() {
         None => other,
         Some(mine) => HitMarker {
-            age: mine.age.max(other.age),
+            stored_at: mine.stored_at.min(other.stored_at),
             stored_by: (mine.stored_by == other.stored_by)
                 .then_some(mine.stored_by)
                 .flatten(),
