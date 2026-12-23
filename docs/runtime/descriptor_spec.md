@@ -1,4 +1,4 @@
-# symphony+ Sandbox Descriptor Specification
+# Sandbox Descriptor Specification
 
 **AC.1 (MIK-NEW.RUNTIME-D.1)** · **Version 1.0** · **B4-PLATFORM**
 
@@ -23,9 +23,12 @@ the operator writes one spec.
 | `env`             | `map<string,string>`  | No       | Environment variables                            |
 | `mounts`          | [`MountSpec[]`](#mountspec) | No   | Filesystem mounts (read-only + writable overlay) |
 | `attestation`     | [`AttestationConfig?`](#attestationconfig) | No | Image attestation requirements (B1-IDENT) |
-| `hebb_bridge`     | [`MemoryBridgeConfig?`](#memorybridgeconfig-b2-mem) | No | Memory bridge configuration (B2-MEM) |
+| `memory_bridge`   | [`MemoryBridgeConfig?`](#memorybridgeconfig-b2-mem) | No | Memory bridge configuration (B2-MEM) |
 | `checkpoint_policy` | [`CheckpointPolicy?`](#checkpointpolicy) | No | Snapshot/persistence policy (B3-DURABLE) |
 | `substrate_override` | [`Substrate?`](#substrate) | No | Pin to specific substrate (AC.5) |
+
+An unknown key, at the top or inside a block, is an error that names the key
+and lists the valid ones, so a misspelt key cannot silently drop a setting.
 
 ### ResourceSpec
 
@@ -95,7 +98,7 @@ the operator writes one spec.
 ```json
 {
   "name": "agent-sandbox",
-  "image": "ghcr.io/symphony/agent-runtime:v2",
+  "image": "ghcr.io/example/agent-runtime:v2",
   "resources": {
     "cpu_cores": 1.0,
     "memory_mb": 512
@@ -134,10 +137,10 @@ the operator writes one spec.
   ],
   "attestation": {
     "method": "cosign",
-    "signer": "ci@symphony.dev",
+    "signer": "ci@example.com",
     "rekor_url": "https://rekor.sigstore.dev"
   },
-  "hebb_bridge": {
+  "memory_bridge": {
     "endpoint": "http://memory:8080",
     "namespace": "agent-session-42",
     "max_entries": 10000

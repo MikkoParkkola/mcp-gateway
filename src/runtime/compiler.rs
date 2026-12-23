@@ -212,8 +212,11 @@ pub struct OciLinuxResources {
 ///
 /// This is the macOS-native representation of an OCI-compatible sandbox.
 /// It carries all the semantic information from the OCI bundle in a format
-/// suitable for Apple's Hypervisor.framework APIs.
+/// suitable for Apple's Hypervisor.framework APIs. A saved plan with an
+/// unknown key (one from an older release, a typo), at the top or inside a
+/// mount, network or egress block, is refused on reload.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct AppleVmSpec {
     /// VM identifier (from SandboxDescriptor.name).
     pub vm_name: String,
@@ -260,7 +263,7 @@ pub struct AppleVmSpec {
 
     /// Memory bridge config (from descriptor).
     #[serde(default)]
-    pub hebb_bridge: Option<super::descriptor::MemoryBridgeConfig>,
+    pub memory_bridge: Option<super::descriptor::MemoryBridgeConfig>,
 
     /// Checkpoint policy (from descriptor).
     #[serde(default)]
@@ -269,6 +272,7 @@ pub struct AppleVmSpec {
 
 /// Virtio-fs mount entry (macOS).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct VirtioFsMount {
     /// Tag used to identify the share.
     pub tag: String,
@@ -283,6 +287,7 @@ pub struct VirtioFsMount {
 
 /// Network configuration for an Apple VM-spec.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
 pub struct AppleVmNetwork {
     /// Whether networking is enabled.
     #[serde(default = "default_true")]
@@ -308,7 +313,11 @@ fn default_true() -> bool {
 /// procedure a launcher (gVisor netstack filter, or Apple VM packet filter)
 /// applies; the test suite asserts on it directly so a blocked destination is
 /// provably unreachable in the emitted config.
+///
+/// An unknown key is refused on reload, in either plan: a dropped egress
+/// restriction would leave the sandbox with more network than it asked for.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
 pub struct EgressConfig {
     /// Whether any non-loopback egress is permitted.
     ///
@@ -577,7 +586,7 @@ impl Compiler {
             egress,
             entitlements: descriptor.capabilities.clone(),
             attestation: descriptor.attestation.clone(),
-            hebb_bridge: descriptor.hebb_bridge.clone(),
+            memory_bridge: descriptor.memory_bridge.clone(),
             checkpoint_policy: descriptor.checkpoint_policy.clone(),
         }
     }
