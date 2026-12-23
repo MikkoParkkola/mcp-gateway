@@ -14,13 +14,7 @@ pub(super) fn crate_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Whether `root` is the unpacked published crate: `cargo package` writes
-/// `Cargo.toml.orig` into it, and an unpacked crate has no `.git`. A checkout
-/// with a stray `Cargo.toml.orig` still has its `.git` (a file in a worktree,
-/// a directory otherwise), so it is not mistaken for one.
-fn packaged_crate_at(root: &Path) -> bool {
-    root.join("Cargo.toml.orig").exists() && !root.join(".git").exists()
-}
+use crate::test_wait::packaged_crate_at;
 
 pub(super) fn is_packaged_crate() -> bool {
     packaged_crate_at(crate_root())

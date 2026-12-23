@@ -30,8 +30,8 @@ const PRINT_MACROS: [&str; 5] = ["println", "eprintln", "print", "eprint", "dbg"
 /// Functions that hand out a process stream.
 const STREAMS: [&str; 2] = ["stdout", "stderr"];
 
-/// The trees scanned, from the crate's manifest directory.
-const TREES: [&str; 2] = ["src", "crates"];
+// The trees scanned, from the crate's manifest directory: `src`, and the workspace's other crates through
+// `test_wait::nested_crate_sources` (the packaged crate has none).
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Site {
@@ -334,16 +334,14 @@ fn covered(site: &Site, rows: &[Allowed]) -> bool {
 fn production_sites() -> Vec<Site> {
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut parsed = Vec::new();
-    for tree in TREES {
-        let mut paths = Vec::new();
-        rust_files(&base.join(tree), &mut paths);
-        for file in paths {
-            let rel = slash_path(base, &file);
-            let source = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{rel}: {e}"));
-            let tree =
-                syn::parse_file(&source).unwrap_or_else(|e| panic!("{rel} does not parse: {e}"));
-            parsed.push((rel, tree));
-        }
+    let mut paths = Vec::new();
+    rust_files(&base.join("src"), &mut paths);
+    paths.extend(crate::test_wait::nested_crate_sources(base).unwrap_or_default());
+    for file in paths {
+        let rel = slash_path(base, &file);
+        let source = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        let tree = syn::parse_file(&source).unwrap_or_else(|e| panic!("{rel} does not parse: {e}"));
+        parsed.push((rel, tree));
     }
     // A module a test-only file declares is test-only too, so repeat until no new stem appears.
     let mut stems: Vec<String> = Vec::new();

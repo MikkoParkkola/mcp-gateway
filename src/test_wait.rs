@@ -128,6 +128,29 @@ pub(crate) fn skip_or_fail(requirement: &str) {
     }
 }
 
+/// Whether `root` is the unpacked published crate: `cargo package` writes `Cargo.toml.orig` into it, and an unpacked
+/// crate has no `.git`. A checkout with a stray `Cargo.toml.orig` still has its `.git` (a file in a worktree, a
+/// directory otherwise), so it is not mistaken for one. The one such test; [`skip_unshipped`]'s callers ask it.
+pub(crate) fn packaged_crate_at(root: &std::path::Path) -> bool {
+    root.join("Cargo.toml.orig").exists() && !root.join(".git").exists()
+}
+
+/// Every `.rs` file of the workspace's other crates (`crates/` under `root`), the one way a test walks them: the
+/// unpacked published crate has no such folder (cargo packages each member on its own), so there it skips through
+/// [`skip_unshipped`] and gives `None`. In a checkout a missing folder panics in `rust_files`, so a scan cannot pass
+/// over nothing.
+pub(crate) fn nested_crate_sources(root: &std::path::Path) -> Option<Vec<std::path::PathBuf>> {
+    let packaged = packaged_crate_at(root);
+    if packaged {
+        skip_unshipped(packaged, "crates/, the workspace's other crates");
+        return None;
+    }
+    let mut files = Vec::new();
+    crate::test_source_files::rust_files(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no .rs file under crates/ in a checkout");
+    Some(files)
+}
+
 /// [`skip_unshipped`]'s rule, apart so its rows can state every case. In the unpacked published crate a file the
 /// package leaves out is missing by design, a property of the crate and not of the host, so the test skips in every
 /// mode. Anywhere else the missing file is [`skip_or_fail`]'s missing requirement: it fails in required mode. A
@@ -147,7 +170,7 @@ pub(crate) fn unshipped_verdict(
 
 /// The one way a test skips because the crate under test is the unpacked published crate and the repository file it
 /// needs is one the package leaves out on purpose (Cargo.toml `include`). `packaged` is the caller's own check of the
-/// crate it reads (`Cargo.toml.orig` and no `.git`: `boundary_pins::packaged`). In a packaged crate it prints
+/// crate it reads ([`packaged_crate_at`]). In a packaged crate it prints
 /// `skipped (not shipped in the packaged crate): <what>` in every mode; in a checkout it is [`skip_or_fail`]. The
 /// caller returns right after it (`scripts/ci/check_rust_skips.py` checks that).
 ///
