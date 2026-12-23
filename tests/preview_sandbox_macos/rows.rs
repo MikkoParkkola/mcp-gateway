@@ -154,3 +154,33 @@ fn m7b_the_cpu_limit_ends_a_spinner() {
     let running = control.child.try_wait().unwrap().is_none();
     assert!(running, "the control ended");
 }
+
+/// M8: Seatbelt matches resolved paths, so a profile path given through a
+/// link (the temp folder's `/var`, a link to `/private/var`) or one that
+/// cannot be resolved refuses the launch instead of building a profile
+/// whose rules match nothing.
+#[test]
+fn m8_an_unresolved_profile_path_refuses_the_launch() {
+    let rig = rig();
+    let linked = tempfile::tempdir().unwrap();
+    let spelled = linked.path().to_str().unwrap().to_owned();
+    let resolved = fs::canonicalize(linked.path()).unwrap();
+    assert_ne!(resolved.to_str().unwrap(), spelled, "no link to start from");
+    let mut through_link = plan(&rig, &["/usr/bin/true"], &[], 30);
+    through_link["profile"]["home"] = spelled.into();
+    let out = helper(&through_link, None);
+    let said = err(&out);
+    assert_eq!(out.status.code(), Some(97), "{said}");
+    assert!(
+        said.contains("checking the home path (not canonical)"),
+        "{said}"
+    );
+
+    let mut missing = plan(&rig, &["/usr/bin/true"], &[], 30);
+    let gone = rig.home.join("no-such-folder");
+    missing["profile"]["protected"][0] = gone.to_str().unwrap().into();
+    let out = helper(&missing, None);
+    let said = err(&out);
+    assert_eq!(out.status.code(), Some(97), "{said}");
+    assert!(said.contains("checking the protected path"), "{said}");
+}
