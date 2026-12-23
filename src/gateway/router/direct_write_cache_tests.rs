@@ -221,7 +221,11 @@ async fn read_around(passthrough: bool, tool: &str) -> usize {
     let answer = direct_call(&fx, tool).await;
     assert_wrote(&answer, sent, &fx);
     meta_read(&fx).await;
-    fx.reads()
+    let after = fx.reads();
+    // The read after that one is a hit again: the cache still caches.
+    meta_read(&fx).await;
+    assert_eq!(fx.reads(), after, "the read after that one was not a hit");
+    after
 }
 
 /// w8a: a write through the sanitized arm. Mutant: the guard removed from
@@ -295,6 +299,8 @@ async fn parked_write_strands(passthrough: bool) {
         2,
         "the read cached during the write was served after it"
     );
+    meta_read(&fx).await;
+    assert_eq!(fx.reads(), 2, "the read after that one was not a hit");
 }
 
 /// w8d: the race on the sanitized arm. Mutant: that arm's guard dropped

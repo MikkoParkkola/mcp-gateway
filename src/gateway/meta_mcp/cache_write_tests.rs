@@ -169,6 +169,16 @@ async fn write(meta: &MetaMcp, gate: &Gated, server: &str, tool: &str, who: &str
     );
 }
 
+/// After the write: the next read of `server` reaches the backend (`want`
+/// reads in all), and the one after it is a hit again, so the cache still
+/// caches after a write rather than having stopped.
+async fn fresh_then_cached(meta: &MetaMcp, gate: &Gated, server: &str, want: usize, why: &str) {
+    invoke(meta, server, "read").await;
+    assert_eq!(gate.reads(), want, "{why}");
+    invoke(meta, server, "read").await;
+    assert_eq!(gate.reads(), want, "the read after that one was not a hit");
+}
+
 /// Drive `pending` until the backend holds the parked call.
 async fn until_parked<F: std::future::Future>(gate: &Gated, pending: std::pin::Pin<&mut F>) {
     let parked = async {
@@ -197,12 +207,8 @@ async fn w1_a_read_after_a_declared_write_reaches_the_backend() {
     let (meta, gates) = gateway(&["docs"]).await;
     warm(&meta, &gates[0], "docs", "alice").await;
     write(&meta, &gates[0], "docs", "write", "alice").await;
-    invoke(&meta, "docs", "read").await;
-    assert_eq!(
-        gates[0].reads(),
-        2,
-        "the read after a write was served from cache"
-    );
+    let why = "the read after a write was served from cache";
+    fresh_then_cached(&meta, &gates[0], "docs", 2, why).await;
 }
 
 /// w3: a tool that declares nothing counts as a write. Mutant: a bump only on
@@ -212,12 +218,8 @@ async fn w3_an_undeclared_tool_counts_as_a_write() {
     let (meta, gates) = gateway(&["docs"]).await;
     warm(&meta, &gates[0], "docs", "alice").await;
     write(&meta, &gates[0], "docs", "unknown", "alice").await;
-    invoke(&meta, "docs", "read").await;
-    assert_eq!(
-        gates[0].reads(),
-        2,
-        "an undeclared tool did not strand the read"
-    );
+    let why = "an undeclared tool did not strand the read";
+    fresh_then_cached(&meta, &gates[0], "docs", 2, why).await;
 }
 
 /// w4, control: a write on another backend leaves this one's entry. Mutant:
@@ -242,12 +244,8 @@ async fn w4b_a_write_by_one_caller_strands_another_callers_read() {
     let (meta, gates) = gateway(&["docs"]).await;
     warm(&meta, &gates[0], "docs", "alice").await;
     write(&meta, &gates[0], "docs", "write", "bob").await;
-    let _ = invoke_as(&meta, "docs", "read", "alice").await;
-    assert_eq!(
-        gates[0].reads(),
-        2,
-        "bob's write left alice's copy in place"
-    );
+    let why = "bob's write left alice's copy in place";
+    fresh_then_cached(&meta, &gates[0], "docs", 2, why).await;
 }
 
 /// w9, control: a write refused before it is sent (an argument key its
@@ -296,12 +294,8 @@ async fn w6_a_read_in_flight_across_a_write_stores_nothing_reachable() {
     tokio::time::timeout(STEP_BOUND, read)
         .await
         .expect("the released read never finished");
-    invoke(&meta, "docs", "read").await;
-    assert_eq!(
-        gate.reads(),
-        2,
-        "the in-flight read's pre-write answer was served"
-    );
+    let why = "the in-flight read's pre-write answer was served";
+    fresh_then_cached(&meta, gate, "docs", 2, why).await;
 }
 
 /// w7: a write dropped while the backend holds it still strands the read: the
@@ -319,12 +313,8 @@ async fn w7_a_write_dropped_mid_dispatch_still_strands_the_read() {
         // Reaching the gate is the premise that the write was sent.
         until_parked(gate, write.as_mut()).await;
     }
-    invoke(&meta, "docs", "read").await;
-    assert_eq!(
-        gate.reads(),
-        2,
-        "a dropped write left the cached read in place"
-    );
+    let why = "a dropped write left the cached read in place";
+    fresh_then_cached(&meta, gate, "docs", 2, why).await;
 }
 
 /// t2: a backend's own task settles after the write's call returned. A read
@@ -339,12 +329,8 @@ async fn t2_a_late_upstream_task_result_strands_the_read() {
     warm(&meta, &gates[0], "docs", "alice").await;
     let settled = json!({"content": [{"type": "text", "text": "written"}], "isError": false});
     let _ = meta.recover_task_result("docs", "write", None, "trace-t2", settled);
-    invoke(&meta, "docs", "read").await;
-    assert_eq!(
-        gates[0].reads(),
-        2,
-        "a read after the task settled was served from cache"
-    );
+    let why = "a read after the task settled was served from cache";
+    fresh_then_cached(&meta, &gates[0], "docs", 2, why).await;
 }
 
 /// t2b: the same for a task that settles as a failure: the backend may have
@@ -362,12 +348,8 @@ async fn t2b_a_late_upstream_task_failure_strands_the_read() {
         data: None,
     };
     let _ = meta.recover_task_error_with("docs", "write", None, "trace-t2b", failed);
-    invoke(&meta, "docs", "read").await;
-    assert_eq!(
-        gates[0].reads(),
-        2,
-        "a read after the task failed was served from cache"
-    );
+    let why = "a read after the task failed was served from cache";
+    fresh_then_cached(&meta, &gates[0], "docs", 2, why).await;
 }
 
 #[path = "cache_write_capability_tests.rs"]
