@@ -420,6 +420,25 @@ def rows() -> list[tuple[str, bool, str]]:
         rc, so, se, t = run(f"{w} bash -c 'kill -9 $$'", env, timeout=60)
         out.append(("W13 a command killed before the first wait: exit 137, no hang",
                     rc == 137 and "end, exit 137" in se, f"rc {rc}, {t:.1f}s, {se[-200:]}"))
+    # W18: a signal that arrives while a sample's command substitution runs (here a `date` that takes 2 s) still
+    # reaches the command. A wrapper that samples in its own shell lost all three signals there on bash 5.2.37, every
+    # time (a hang: rc -1 at the timeout); bash 5.3.9 lost only INT, and only now and then under load, so on 5.3 this
+    # row passes with or without the fix and is red only on bash 5.2.
+    real_date = subprocess.run(["sh", "-c", "command -v date"], capture_output=True, text=True).stdout.strip()
+    for sig in ("TERM", "INT", "HUP"):
+        with tempfile.TemporaryDirectory() as d:
+            env = stubs(Path(d))
+            slow = Path(d) / "bin" / "date"
+            slow.write_text(f"#!/bin/sh\nsleep 2\nexec {real_date} \"$@\"\n")
+            slow.chmod(0o755)
+            marker = Path(d) / "ready"
+            cmd = (f"set -m; {w} bash -c 'sleep 40 & c=$!; trap \"kill $c; wait $c; exit 42\" TERM; "
+                   f"echo $c > {marker}; wait $c' & wp=$!; "
+                   f"while [ ! -s {marker} ]; do kill -0 $wp 2>/dev/null || break; sleep 0.05; done; "
+                   f"sleep 0.5; kill -{sig} $wp; wait $wp")
+            rc, so, se, t = run(cmd, env, timeout=30)
+            out.append((f"W18 {sig} during a slow sample's command substitution reaches the command: exit 42",
+                        rc == 42, f"rc {rc}, {t:.1f}s, {se[-200:]}"))
     out.extend(gap_rows())
     out.extend(classifier_rows())
     out.extend(adopter_rows())
