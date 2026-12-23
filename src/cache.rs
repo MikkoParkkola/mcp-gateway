@@ -231,6 +231,18 @@ impl ResponseCache {
         }
     }
 
+    /// Test seam: every entry was stored `by` earlier than it was, so a row
+    /// reads a known age without sleeping.
+    #[cfg(test)]
+    pub(crate) fn backdate_for_test(&self, by: Duration) {
+        for mut entry in self.entries.iter_mut() {
+            entry.cached_at = entry
+                .cached_at
+                .checked_sub(by)
+                .expect("the monotonic clock is past the backdate");
+        }
+    }
+
     /// Store a value in the cache with the given TTL.
     ///
     /// When `max_entries` is set and the cache is full, expired entries
