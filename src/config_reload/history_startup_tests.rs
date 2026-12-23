@@ -19,7 +19,7 @@ use crate::gateway::test_helpers::write_owner_only;
 /// bound. It was 2 s, and a loaded Windows runner overran it while the
 /// product kept its deadline. The rows park their step forever, so a
 /// startup that waits on the parked step still never hands back, and fails.
-pub(super) const MARGIN: Duration = crate::test_wait::HANG_BOUND;
+pub(super) const MARGIN: Duration = Duration::from_secs(2);
 
 pub(super) fn bytes_of(dir: &Path) -> Vec<u8> {
     std::fs::read(dir.join("config-history.json")).expect("the history file reads")

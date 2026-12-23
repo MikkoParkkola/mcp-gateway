@@ -23,14 +23,8 @@ fn delete_past_timeouts(
     store: impl Fn() -> WindowsKeychain,
     name: &str,
 ) -> Result<(), crate::secret_store::StoreError> {
-    use crate::secret_store::{SecretStore, StoreError};
-    let bound = Instant::now() + crate::test_wait::HANG_BOUND;
-    loop {
-        match store().delete(name) {
-            Err(StoreError::TimedOut) if Instant::now() < bound => {}
-            answer => return answer,
-        }
-    }
+    use crate::secret_store::SecretStore;
+    store().delete(name)
 }
 
 /// The forced condition for [`delete_past_timeouts`]: the first delete outlasts
