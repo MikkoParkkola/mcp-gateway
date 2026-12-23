@@ -487,15 +487,16 @@ def rows() -> list[tuple[str, bool, str]]:
                                                f"{se[-200:]}"))
     # W19: once the command has ended, a signal that arrives while the wrapper still waits for a sample changes
     # nothing: the sample finishes, its line comes before the end line, and no process of the run outlives the wrapper.
-    # The date stub holds the start sample until released; the command ends as soon as the stub is entered, and TERM is
-    # sent every 0.1 s for 1.5 s before the release, so one lands in that last wait however slowly the wrapper got there.
+    # The date stub holds only its first caller, the start sample, until released (a later call, the end sample's,
+    # passes at once, so an end line printed too early shows above the start line); the command ends as soon as the
+    # stub is entered, and TERM is sent every 0.1 s for 1.5 s before the release, so one lands in that last wait.
     with tempfile.TemporaryDirectory() as d:
         tmp = Path(d)
         env = stubs(tmp)
         entered, exited, released = tmp / "entered", tmp / "exited", tmp / "released"
         slow = tmp / "bin" / "date"
-        slow.write_text(f"#!/bin/sh\n: > {entered}\nuntil [ -e {released} ]; do sleep 0.05; done\n"
-                        f"exec {real_date} \"$@\"\n")
+        slow.write_text(f"#!/bin/sh\n[ -e {entered} ] && exec {real_date} \"$@\"\n: > {entered}\n"
+                        f"until [ -e {released} ]; do sleep 0.05; done\nexec {real_date} \"$@\"\n")
         slow.chmod(0o755)
         body = f"until [ -e {entered} ]; do sleep 0.05; done; : > {exited}; exit 3"
 
