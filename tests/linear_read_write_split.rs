@@ -16,11 +16,13 @@ use yaml::Value;
 
 /// The one operation a GraphQL document defines, `fragment`s aside. Comments
 /// and string literals (block strings included) are skipped, so a brace or a
-/// keyword inside one is not read as structure. Anything that is not exactly
-/// one operation is an error, so a file the check cannot read fails it.
+/// keyword inside one is not read as structure, and so is parenthesised text
+/// at the top level (a variable list, whose input-object default has braces).
+/// Every definition needs a body. Anything that is not exactly one operation
+/// is an error, so a file the check cannot read fails it.
 fn operation(source: &str) -> Result<&'static str, String> {
     let bytes = source.as_bytes();
-    let (mut ops, mut depth, mut named) = (Vec::new(), 0usize, false);
+    let (mut ops, mut depth, mut parens, mut named) = (Vec::new(), 0usize, 0usize, false);
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
@@ -45,6 +47,9 @@ fn operation(source: &str) -> Result<&'static str, String> {
                     return Err("an unterminated string".into());
                 }
             }
+            b'(' if depth == 0 => parens += 1,
+            b')' if depth == 0 => parens = parens.checked_sub(1).ok_or("an unbalanced `)`")?,
+            _ if parens > 0 => {}
             b'{' => {
                 // A selection set opened at the top level with no keyword
                 // before it is the shorthand query.
@@ -74,8 +79,11 @@ fn operation(source: &str) -> Result<&'static str, String> {
         }
         i += 1;
     }
-    if depth != 0 {
-        return Err("an unclosed `{`".into());
+    if depth != 0 || parens != 0 {
+        return Err("an unclosed `{` or `(`".into());
+    }
+    if named {
+        return Err("a definition with no body".into());
     }
     match ops.as_slice() {
         [one] => Ok(*one),
@@ -103,6 +111,10 @@ fn the_operation_classifier_reads_structure_not_prefixes() {
             "mutation",
         ),
         ("query { issue { title(format: \"query } {\") } }", "query"),
+        (
+            "query Q($f: Filter = {a: 1}) { issues(filter: $f) { id } }",
+            "query",
+        ),
     ];
     for (source, want) in cases {
         assert_eq!(operation(source), Ok(want), "{source}");
@@ -112,6 +124,8 @@ fn the_operation_classifier_reads_structure_not_prefixes() {
         "not graphql at all",
         "{ unclosed",
         "mutation { body(text: \"\"\"never closed) }",
+        "mutation",
+        "query Q($f: Filter = {a: 1}",
     ] {
         assert!(operation(source).is_err(), "should not classify: {source}");
     }
@@ -133,9 +147,16 @@ fn every_linear_mutation_is_a_write_and_every_query_a_read() {
         let cap: Value = yaml::from_str(&std::fs::read_to_string(&path).unwrap())
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         // A webhook-only definition has no provider: nothing is sent or cached.
-        let Some(providers) = cap["providers"].as_mapping().filter(|p| !p.is_empty()) else {
-            continue;
+        // Any other `providers` value than a mapping is a file this cannot read.
+        let providers = match &cap["providers"] {
+            Value::Null => continue,
+            other => other
+                .as_mapping()
+                .unwrap_or_else(|| panic!("{name}: `providers` is not a mapping")),
         };
+        if providers.iter().next().is_none() {
+            continue;
+        }
         let read_only = cap["metadata"]["read_only"].as_bool() == Some(true);
         for provider in providers.values() {
             let query = provider["config"]["body"]["query"]

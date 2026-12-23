@@ -22,11 +22,12 @@ use crate::config::{BackendConfig, FailsafeConfig};
 use crate::protocol::{JsonRpcResponse, RequestId};
 
 /// Backend `ledger`: `read` (read-only), `write` (a write), `unknown` (no
-/// annotations). Counts `read` calls; parks the next call of `park` until
-/// `release`.
+/// annotations). Counts `read` calls and every call (`sent`); parks the next
+/// call of `park` until `release`.
 #[derive(Default)]
 struct Ledger {
     reads: AtomicUsize,
+    sent: AtomicUsize,
     park: parking_lot::Mutex<Option<&'static str>>,
     arrived: Notify,
     release: Notify,
@@ -53,6 +54,7 @@ impl crate::transport::Transport for Ledger {
             .and_then(|p| p["name"].as_str())
             .unwrap_or_default()
             .to_owned();
+        self.sent.fetch_add(1, Ordering::SeqCst);
         if name == "read" {
             self.reads.fetch_add(1, Ordering::SeqCst);
         }
@@ -94,6 +96,10 @@ struct Fx {
 impl Fx {
     fn reads(&self) -> usize {
         self.ledger.reads.load(Ordering::SeqCst)
+    }
+
+    fn sent(&self) -> usize {
+        self.ledger.sent.load(Ordering::SeqCst)
     }
 }
 
@@ -192,17 +198,28 @@ async fn direct_call(fx: &Fx, tool: &str) -> Value {
     post(fx, "/mcp/ledger", tool, &json!({})).await
 }
 
-/// Read, direct `tool`, read: the reads the backend saw.
+/// A direct call's answer must be a success the backend gave.
+fn assert_wrote(answer: &Value, sent_before: usize, fx: &Fx) {
+    assert!(
+        answer.get("result").is_some() && answer["result"]["isError"] != json!(true),
+        "premise: the direct write succeeded: {answer}"
+    );
+    assert_eq!(
+        fx.sent(),
+        sent_before + 1,
+        "premise: the write reached the backend"
+    );
+}
+
+/// Read, read (a hit), direct `tool`, read: the reads the backend saw.
 async fn read_around(passthrough: bool, tool: &str) -> usize {
     let fx = fixture(passthrough).await;
     meta_read(&fx).await;
     meta_read(&fx).await;
     assert_eq!(fx.reads(), 1, "premise: the second read is a hit");
+    let sent = fx.sent();
     let answer = direct_call(&fx, tool).await;
-    assert!(
-        answer.get("result").is_some(),
-        "base: the direct call ran: {answer}"
-    );
+    assert_wrote(&answer, sent, &fx);
     meta_read(&fx).await;
     fx.reads()
 }
@@ -240,20 +257,24 @@ async fn w8c_a_direct_call_to_an_undeclared_tool_strands_the_read() {
     );
 }
 
-/// w8d, the race: a direct write parked at the backend before it commits; a
-/// meta read fills the cache while it is parked; the write completes; the
-/// next read reaches the backend. Mutant: the direct guard dropped before the
-/// dispatch await (`let _ =`).
-#[tokio::test]
-async fn w8d_a_read_cached_while_a_direct_write_is_parked_is_stranded() {
-    let fx = fixture(false).await;
+/// The race, on one arm: a direct write parked at the backend before it
+/// commits; a meta read fills the cache while it is parked (a second read is
+/// its hit); the write completes; the next read reaches the backend.
+async fn parked_write_strands(passthrough: bool) {
+    const STEP_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
+    let fx = fixture(passthrough).await;
     *fx.ledger.park.lock() = Some("write");
     let write = direct_call(&fx, "write");
     tokio::pin!(write);
-    tokio::select! {
-        answer = &mut write => panic!("the write finished before its release: {answer}"),
-        () = fx.ledger.arrived.notified() => {}
-    }
+    let parked = async {
+        tokio::select! {
+            answer = &mut write => panic!("the write finished before its release: {answer}"),
+            () = fx.ledger.arrived.notified() => {}
+        }
+    };
+    tokio::time::timeout(STEP_BOUND, parked)
+        .await
+        .expect("the direct write never reached the backend");
     meta_read(&fx).await;
     meta_read(&fx).await;
     assert_eq!(
@@ -262,15 +283,30 @@ async fn w8d_a_read_cached_while_a_direct_write_is_parked_is_stranded() {
         "premise: the read during the write stored, and the next one hit it"
     );
     fx.ledger.release.notify_one();
-    let answer = write.await;
-    assert!(
-        answer.get("result").is_some(),
-        "base: the write ran: {answer}"
-    );
+    let answer = tokio::time::timeout(STEP_BOUND, write)
+        .await
+        .expect("the released direct write never finished");
+    // Before it, the backend saw the parked write and the one read that
+    // reached it; the write counted on arrival.
+    assert_wrote(&answer, 1, &fx);
     meta_read(&fx).await;
     assert_eq!(
         fx.reads(),
         2,
         "the read cached during the write was served after it"
     );
+}
+
+/// w8d: the race on the sanitized arm. Mutant: that arm's guard dropped
+/// before the dispatch await (`let _ =`).
+#[tokio::test]
+async fn w8d_a_read_cached_while_a_sanitized_direct_write_is_parked_is_stranded() {
+    parked_write_strands(false).await;
+}
+
+/// w8e: the race on the plain arm. Mutant: that arm's guard dropped before
+/// the dispatch await.
+#[tokio::test]
+async fn w8e_a_read_cached_while_a_plain_direct_write_is_parked_is_stranded() {
+    parked_write_strands(true).await;
 }

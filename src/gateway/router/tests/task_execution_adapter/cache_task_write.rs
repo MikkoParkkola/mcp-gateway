@@ -123,15 +123,19 @@ async fn t1_a_write_run_as_a_task_strands_the_read_when_it_settles() {
         .await
         .expect("the worker sends the write");
     post(&state, "key-a", invoke_of(4, "read", false)).await;
+    std::assert_eq!(
+        reads(),
+        1,
+        "premise: while the task's write runs, the read is still a hit"
+    );
     held.release.notify_one();
     let settled = poll_until_terminal(&state, "key-a", &id).await;
     std::assert_eq!(status_of(&settled), "completed", "premise: {settled}");
 
-    let before = reads();
     post(&state, "key-a", invoke_of(5, "read", false)).await;
     std::assert_eq!(
         reads(),
-        before + 1,
+        2,
         "the read after the task's write settled was served from cache"
     );
 }
