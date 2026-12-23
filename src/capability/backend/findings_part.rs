@@ -56,11 +56,8 @@ impl CapabilityBackend {
         if !findings.iter().any(unlisted) {
             return refused;
         }
-        let listed: HashSet<PathBuf> = lock
-            .listed()
-            .filter_map(|(root, relative)| {
-                std::fs::canonicalize(Path::new(root).join(relative)).ok()
-            })
+        let listed: HashSet<PathBuf> = Self::canonical_entries(lock)
+            .filter_map(|(_, _, path)| path)
             .collect();
         for finding in findings.iter_mut().filter(|finding| unlisted(finding)) {
             if std::fs::canonicalize(&finding.path).is_ok_and(|path| listed.contains(&path)) {
@@ -72,6 +69,18 @@ impl CapabilityBackend {
             }
         }
         refused
+    }
+
+    /// Every entry of `lock` with the path it resolves to, `None` when it does
+    /// not resolve. Shared by the alias refusal above and the owner lookup of
+    /// the changed-file check, so the two never match a file differently.
+    pub(super) fn canonical_entries(
+        lock: &Lock,
+    ) -> impl Iterator<Item = (&str, &str, Option<PathBuf>)> {
+        lock.listed().map(|(root, relative)| {
+            let resolved = std::fs::canonicalize(Path::new(root).join(relative)).ok();
+            (root, relative, resolved)
+        })
     }
     /// After admission: a file the verdict let through but the account or
     /// pacing gates did not admit is rejected too, so every count is of the

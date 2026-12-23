@@ -534,6 +534,7 @@ fn capability_changes(
         .into_iter()
         .map(|(record, content, actual)| CapabilityChange {
             key: record.change_key(),
+            served: backend.serves_file(&record.file),
             file: record.file,
             actual,
             loaded_as: record.loaded_as,

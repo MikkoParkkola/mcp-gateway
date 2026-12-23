@@ -110,6 +110,9 @@ pub(crate) struct CapabilityChange {
     /// ever shown.
     pub(crate) content: String,
     pub(crate) key: Option<ChangeKey>,
+    /// Whether the catalogue still serves a capability from this file (an
+    /// earlier approved version): its tool is not off.
+    pub(crate) served: bool,
 }
 
 /// A changed capability's file that one pass could neither read nor parse:
