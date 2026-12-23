@@ -9,13 +9,14 @@ use super::{Mark, decode};
 
 const MARK: &[u8] = b"MCP_PREVIEW_MARK=p1";
 
-/// A record: `argc`, the path, `pad` NULs after the path's own, the
-/// arguments and the environment, each NUL-terminated, then `tail`.
-fn record(argc: i32, pad: usize, argv: &[&[u8]], env: &[&[u8]], tail: &[u8]) -> Vec<u8> {
-    let mut out = argc.to_ne_bytes().to_vec();
+/// A record: `count` (the record's argc), the path, `pad` NULs after the
+/// path's own, the `words` (arguments) and the environment, each
+/// NUL-terminated, then `tail`.
+fn record(count: i32, pad: usize, words: &[&[u8]], env: &[&[u8]], tail: &[u8]) -> Vec<u8> {
+    let mut out = count.to_ne_bytes().to_vec();
     out.extend_from_slice(b"/bin/sleep\0");
     out.extend(std::iter::repeat_n(0, pad));
-    for s in argv.iter().chain(env) {
+    for s in words.iter().chain(env) {
         out.extend_from_slice(s);
         out.push(0);
     }

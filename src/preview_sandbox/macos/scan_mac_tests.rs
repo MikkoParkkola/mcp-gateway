@@ -162,15 +162,15 @@ fn run_profile(home: &Path, protected: &[PathBuf]) -> String {
     .text
 }
 
-/// A perl probe: try to read `canary` and to connect to `port` on loopback,
-/// write both answers to `out`, then sleep.
+/// A bash probe, builtins only (perl cannot start under the run profile):
+/// try to read `canary` and to connect to `port` on loopback, write both
+/// answers and its pid to `out`, then become `sleep`.
 fn probe(canary: &Path, port: u16, out: &Path) -> String {
     format!(
-        "use Socket; my $r = open(my $c, '<', '{canary}') ? 'read' : 'denied'; \
-         socket(my $s, PF_INET, SOCK_STREAM, 0); \
-         my $n = connect($s, sockaddr_in({port}, inet_aton('127.0.0.1'))) ? 'net' : 'denied'; \
-         open(my $o, '>', '{out}.tmp') or die; print $o \"$$ $r $n\"; close $o; \
-         rename('{out}.tmp', '{out}'); sleep 60;",
+        "if IFS= read -r _ < '{canary}'; then r=read; else r=denied; fi; \
+         if (exec 3<>/dev/tcp/127.0.0.1/{port}) 2>/dev/null; then n=net; else n=denied; fi; \
+         echo \"$$ $r $n\" > '{out}.tmp' && /bin/mv '{out}.tmp' '{out}'; \
+         exec /bin/sleep 60",
         canary = canary.display(),
         out = out.display(),
     )
@@ -209,8 +209,8 @@ fn an_escapee_that_drops_its_environment_is_not_found_but_stays_confined() {
     // The positive control: outside the profile the same probe reads the
     // canary and connects.
     let control_out = dir.path().join("control");
-    let mut control = Command::new("/usr/bin/perl")
-        .arg("-e")
+    let mut control = Command::new("/bin/bash")
+        .arg("-c")
         .arg(probe(&canary, port, &control_out))
         .spawn()
         .expect("start the control");
@@ -219,23 +219,21 @@ fn an_escapee_that_drops_its_environment_is_not_found_but_stays_confined() {
     let _ = control.wait();
     assert_eq!((read.as_str(), net.as_str()), ("read", "net"), "control");
 
-    // Under the run profile: double-fork, then re-execute with an empty
-    // environment, which drops the marker.
+    // Double-fork out of the group, then enter the run profile and clear
+    // the environment there, which drops the marker. Perl forks outside the
+    // profile only: it cannot start inside it.
     let out = home.join("out");
-    let inner = probe(&canary, port, &out).replace('\'', "\\'");
-    let script = format!(
-        "use POSIX; exit if fork; POSIX::setsid(); exit if fork; \
-         exec '/usr/bin/env', '-i', '/usr/bin/perl', '-e', '{inner}';"
-    );
-    let mut leader = Command::new("/usr/bin/sandbox-exec")
-        .arg("-p")
-        .arg(run_profile(&home, std::slice::from_ref(&secret)))
-        .arg("/usr/bin/perl")
+    let script = "use POSIX; exit if fork; POSIX::setsid(); exit if fork; \
+         exec '/usr/bin/sandbox-exec', '-p', $ENV{PROFILE}, \
+         '/usr/bin/env', '-i', '/bin/bash', '-c', $ENV{PROBE};";
+    let mut leader = Command::new("/usr/bin/perl")
         .arg("-e")
         .arg(script)
+        .env("PROFILE", run_profile(&home, std::slice::from_ref(&secret)))
+        .env("PROBE", probe(&canary, port, &out))
         .env(super::super::MARK, &id)
         .spawn()
-        .expect("start sandbox-exec");
+        .expect("start perl");
     let since = crate::transport::leader_start(leader.id()).expect("the leader's start");
     let _ = leader.wait();
     let (escapee, read, net) = answers(&out);
