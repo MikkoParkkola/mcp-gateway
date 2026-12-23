@@ -57,8 +57,9 @@ SOURCE = re.compile(
     r"|capabilities/|server\.json$|npm/)"
 )
 # A bare tracker id and an acceptance id (<id>.<AREA>.<n>), read from the public
-# hygiene rule's own patterns, so the fold drops exactly what the checks refuse
-# and keeps what they set aside. A missing pattern raises: it is never guessed.
+# hygiene rule's own patterns, so the fold drops exactly what the checks refuse.
+# An acceptance id the checks set aside is dropped too where it is a whole part of
+# a parenthetical holding no code, and kept in prose. A missing pattern raises: it is never guessed.
 _PATTERNS = pathlib.Path(__file__).resolve().parents[2] / "scripts/dev/public-hygiene-patterns.sh"
 
 
@@ -72,8 +73,10 @@ def _hygiene_pattern(name: str) -> str:
 TRACKER_ID = re.compile(_hygiene_pattern("ticket_id_regex"))
 ACCEPTANCE_ID = re.compile(_hygiene_pattern("ac_id_regex"))
 # One parenthetical part that is only an id, or an id and its label (`I2`, `MIN.2`).
-# The id itself is the rule's pattern after its leading boundary group `(^|[^...])`.
-ID_PART = re.compile(TRACKER_ID.pattern.split(")", 1)[1] + r"(?: [A-Z][A-Z0-9.]*[0-9])?")
+# The id itself is the rule's pattern after its leading boundary group `(^|[^...])`,
+# with an acceptance id's `.<AREA>.<n>` tail allowed.
+ID_PART = re.compile(TRACKER_ID.pattern.split(")", 1)[1]
+                     + r"(?:\.[A-Z0-9]+\.[0-9]+[a-z]?)?(?: [A-Z][A-Z0-9.]*[0-9])?")
 
 
 def _enclosing(masked: str, at: int) -> tuple[int, int] | None:
@@ -164,8 +167,23 @@ def drop_ids(text: str) -> tuple[str, list[str]]:
     never rewrites a code span.
     """
 
+    def kept_ac(t: str, m: re.Match) -> bool:
+        """An acceptance id stays unless it is a whole part of a parenthetical holding no code,
+        in a bullet the tracker-id checks below would not refuse."""
+        blind, unclosed, _ = _code_blind(t)
+        at = m.start()
+        start = max(t.rfind("\n- ", 0, at), t.rfind("\n\n", 0, at)) + 1
+        end = min((e for e in (t.find("\n- ", at), t.find("\n\n", at)) if e >= 0), default=len(t))
+        bullet = t[start:end]
+        span = _enclosing(blind, at)
+        if (span is None or "`" in t[span[0]:span[1]] or "\\`" in bullet
+                or re.search(r"(?m)^[ \t]*(```|~~~)|^ {6,}\S", bullet) or any(start <= u < end for u in unclosed)):
+            return True
+        part = next(p for p in _parts(blind, *span) if p[0] <= at < p[1])
+        return not ID_PART.fullmatch(" ".join(t[part[0]:part[1]].split()))
+
     def scan(t: str):
-        masked = ACCEPTANCE_ID.sub(lambda m: "\0" * len(m.group(0)), t)
+        masked = ACCEPTANCE_ID.sub(lambda m: "\0" * len(m.group(0)) if kept_ac(t, m) else m.group(0), t)
         blind, unclosed, _ = _code_blind(masked)
         spans, problems = [], []
         for m in TRACKER_ID.finditer(masked):

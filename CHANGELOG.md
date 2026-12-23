@@ -21,7 +21,7 @@ with auth on the tool-call audit log is required and fails closed. API keys are 
 with an optional expiry that is enforced, and `/metrics` has its own token. The gateway refuses to start on an
 unrecognised config key, a config file other users can read (Unix by file mode, Windows by the file's access list), an unresolved secret
 (except `server.metrics_token`, which warns and keeps `/metrics` closed, and a personal-account `client_secret_ref`, which is read only when a token is requested) or, with auth on, cleartext
-HTTP on a network bind. The Helm chart now installs with its defaults and serves once the `mcp-gateway-auth` Secret exists. What is still open for 4.0.0 is under *Known gaps* in the beta.2 notes.
+HTTP on a network bind. The Helm chart now installs with its defaults and serves once the `mcp-gateway-auth` Secret exists. What is still open for 4.0.0 is under *Known gaps* in the beta.4 notes.
 
 Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7214_acs.rs` (MCP 2026-07-28); `src/gateway/router/authorization.rs` and `tests/a0_per_caller_cache.rs` (per-caller access); `src/control_plane/role_mapping.rs` and `src/gateway/router/sso_admin_tests.rs` (SSO admins); `tests/d1_audit_required.rs` (audit); `src/config/features/api_key.rs` and `tests/e4_hash_key_cli.rs` (keys); `tests/c1_unrecognised_config_keys.rs`, `src/config/secret_file_windows_tests.rs` and `src/gateway/server/cleartext_tests.rs` (refusing to start); `deploy/helm/mcp-gateway/values.yaml` (Helm chart).
 
@@ -296,7 +296,7 @@ with auth on the tool-call audit log is required and fails closed. API keys are 
 with an optional expiry that is enforced, and `/metrics` has its own token. The gateway refuses to start on an
 unrecognised config key, a config file other users can read (Unix by file mode, Windows by the file's access list), an unresolved secret
 (except `server.metrics_token`, which warns and keeps `/metrics` closed, and a personal-account `client_secret_ref`, which is read only when a token is requested) or, with auth on, cleartext
-HTTP on a network bind. The Helm chart now installs with its defaults and serves once the `mcp-gateway-auth` Secret exists. What is still open for 4.0.0 is under *Known gaps* in the beta.2 notes.
+HTTP on a network bind. The Helm chart now installs with its defaults and serves once the `mcp-gateway-auth` Secret exists. What is still open for 4.0.0 is under *Known gaps* in the beta.4 notes.
 
 Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7214_acs.rs` (MCP 2026-07-28); `src/gateway/router/authorization.rs` and `tests/a0_per_caller_cache.rs` (per-caller access); `src/control_plane/role_mapping.rs` and `src/gateway/router/sso_admin_tests.rs` (SSO admins); `tests/d1_audit_required.rs` (audit); `src/config/features/api_key.rs` and `tests/e4_hash_key_cli.rs` (keys); `tests/c1_unrecognised_config_keys.rs`, `src/config/secret_file_windows_tests.rs` and `src/gateway/server/cleartext_tests.rs` (refusing to start); `deploy/helm/mcp-gateway/values.yaml` (Helm chart).
 
@@ -334,11 +334,11 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   item 35 mode rule, capped at 64 KiB, and has one trailing newline stripped. An empty file fails
   the load. A reload reports a rotated file as needing a restart. Capability YAMLs are unchanged.
   A literal secret starting with `file:` is now a reference (breaking; UPGRADING-4.0 item 44).
-  (C9, MIK-7570.SECRET.2)
+  (C9)
 - A per-call-id ledger for stdio bursts against a client that never answers its asks: every call
   must reach exactly one terminal response, and one client's silence must not disable the capability
   for other callers. 194 calls run per PR; the ticket's 1026-call
-  burst (about 8 minutes) runs on a PR labelled `mrtr7b-full-burst` and before every release. (MIK-7479.STDIO.1)
+  burst (about 8 minutes) runs on a PR labelled `mrtr7b-full-burst` and before every release.
 - `/metrics` counts the MCP protocol revision each inbound request asks for: `mcp_protocol_revision_observations_total{requested_revision,client,transport}` and `mcp_protocol_revision_unattributed_observations_total{client,transport}`, with revisions and client names folded into a fixed label set (`other` for the rest). A stdio gateway also keeps a restart-safe, labels-only aggregate in `protocol-revision-telemetry/window.json` under its data directory. (#480)
 - **A stdio backend's progress reaches the client while the call is running.** 3.x dropped every notification a stdio backend sent. `notifications/progress` is now delivered to the call whose request carried that `progressToken`, as it arrives and under the client's own token. Only progress is routed this way, a token must belong to a live call, and a second call cannot claim a token that is already in use. (#600)
 - **Container images are published for `linux/arm64` as well as `linux/amd64`.** A release tag's image, its `-full` variant and the image built from `main` are each a multi-platform list, built natively on each architecture and started once per architecture before publishing. 3.x published amd64 only. (#568, #602)
@@ -359,7 +359,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
 - The `identity grants` CLI now appends one line per successful add, `--replace` and revoke to a journal beside the grant file (`<grant file>.journal.jsonl`, mode 0600), recording the verb, grant id, row digests before and after, expiry, time and the OS account as an unauthenticated hint. A lock file beside the grant file spans the write and the append.
 - Identity grant changes are now governance audit records: the gateway ingests the `identity grants` CLI journal exactly once, across crashes, at every start and grant reload (the file watcher included), records direct grant-file edits as `out_of_band` and lost history as `indeterminate`, and records the active grants each start serves (`loaded`, then `loaded_complete` with the count) before accepting a request. Audit events gain an optional `grant_change` field.
 - **Remote backends without signed provenance are named.** Signed provenance for remote backends is opt-in. With it off, an enabled HTTP, A2A or WebSocket backend that has no signed metadata now appears in one startup warning, on HTTP and stdio starts, and in `doctor` as a `remote_provenance` warning. Provenance stays off by default. See `docs/UPGRADING-4.0.md` item 89. (#2195)
-- The Helm chart renders API-key and OIDC auth: `auth.mode: api_keys` renders one `auth.api_keys` entry per `auth.apiKeys` item, and the Secret holds each key's `hash-key` digest. `auth.mode: oidc` renders the key server from `auth.oidc`. Neither gets the master bearer. `extraEnv` and `envFrom` carry backend secrets and refuse `MCP_GATEWAY_*` and chart-owned names. `persistence` keeps the state volume on a claim, with one replica and `Recreate`. Existing `credential` and `mesh` values render byte for byte as before. (MIK-7570.CHART.2)
+- The Helm chart renders API-key and OIDC auth: `auth.mode: api_keys` renders one `auth.api_keys` entry per `auth.apiKeys` item, and the Secret holds each key's `hash-key` digest. `auth.mode: oidc` renders the key server from `auth.oidc`. Neither gets the master bearer. `extraEnv` and `envFrom` carry backend secrets and refuse `MCP_GATEWAY_*` and chart-owned names. `persistence` keeps the state volume on a claim, with one replica and `Recreate`. Existing `credential` and `mesh` values render byte for byte as before.
 - security: core of verbatim cross-principal relay detection (ASI10, partial): winnowed fingerprints, bounded per-process state and the relay predicate; not yet wired into the request or response paths (#2433)
 - Under `security.posture: hardened`, an HTTP MCP request with no per-caller identity is refused with 403 (`-32600 "per-caller identity required (security.posture=hardened)"`) before its body is read, on `/mcp` and `/mcp/{name}`. A proven subject (IdP, trusted proxy, Access, mTLS, agent JWT) or an API key configured with the new `kind: personal` identifies a caller; a shared key, the static bearer and a dashboard session do not. `auth.api_keys[].kind` is `shared` by default. Upgrade guide item 106. (#2465)
 - **Invocation records name the tenants a call touched.** With `security.firewall.tenant_guard.arg_keys`
@@ -368,7 +368,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   argument hash, sorted, never raw. Beside it is `data_classes` from the context-integrity kernel.
   Cache hits and idempotent replays are marked `attribution: "cached_delivery"`. At most 1024 tenants
   are kept per record, with `tenants_total` past that. The firewall audit `request` line carries the
-  same hashed `tenants`. Records of calls that name no tenant are unchanged. (#2475, MIK-7116.MIN.1)
+  same hashed `tenants`. Records of calls that name no tenant are unchanged. (#2475)
 - stdio honours `notifications/cancelled`. The gateway stops its own handling of a cancelled `tools/call` at once, including one waiting for the client's answer to an elicitation, and never answers it; a backend that already received the call may still finish its work. A keyed call cancelled after it started is refused on retry rather than run twice. Ids that are not in flight, and `initialize`, are ignored. At end of input, stdio mode gives in-flight calls and its output writer 30 seconds together, even when the client has stopped reading its output; the shutdown steps after that are not yet bounded. (#2519)
 - A stdio gateway keeps durable tasks for its local operator in `<tasks.store_dir>/stdio`: it serves `tasks/get`, `tasks/update` and `tasks/cancel`, a task survives a restart or a moved store directory, and no HTTP caller can read, cancel or update it. If that store cannot be opened, for example because another stdio gateway holds it, stdio serves without tasks and does not advertise them.
 - **A recovered upstream task is recorded when it settles.** When a backend answers a task-augmented call with its own task, the gateway now writes a `task_recovery` invocation record as it settles that task, from the worker or from the owner's `tasks/get`, carrying the tenants and data classes the response gates saw. The submission record gains the same `task_id`. Under `FailClosed` a failed write settles the task `-32005` with no backend content. See UPGRADING-4.0 #113. (#2545)
@@ -698,7 +698,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   from the log name the operation and the path. See UPGRADING item 49.
 - A `tools/call` carrying `inputResponses` without the `requestState` this gateway issued is
   refused with `-32602` before dispatch instead of being forwarded as a fresh call. The
-  idempotency key is released. UPGRADING-4.0 item 55. (MIK-7325.RETRY.1)
+  idempotency key is released. UPGRADING-4.0 item 55.
 
 - **UPGRADING-4.0 item 50:** the invocation, delivery-attempt, direct-route and
   identity-propagation audit appends run off the request threads and are bounded (5 s waiting,
@@ -747,7 +747,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   `UPSTREAM_AUTH_REJECTED_PERSISTENT` (`retry: false`). At most one forced refresh per token
   revision, recorded durably. A 401 or 403 from an HTTP backend is no longer retried. A downgrade
   to an earlier 4.0 beta after a forced refresh is unsupported. See UPGRADING-4.0 item 61.
-  (A11, MIK-7570.RECONNECT.1)
+  (A11)
 - **Undated cost, profile and breaker records on a host clock that reads before 1970.** `CostRecord.timestamp`, session `started_at`, `EnforcerSnapshot.taken_at`, profile `created_at` / `last_used_secs`, `WindowStats` totals and `CircuitBreakerStats.last_trip_ms` are now `Option` (`None`, serialized `null`, where the clock could not date them) instead of 0, `KeyCost::budget_status` answers a new `BudgetStatus::Unknown`, pool idle and breaker-open timing run on the monotonic clock, and an upstream cancel claimed while dark is written undated and sent once the clock reads. Affects 4.0.0 pre-releases only.
 - The MCP registry record (`server.json`) lists a `cargo` package beside the container image and declares the environment variables the gateway reads (`MCP_GATEWAY_CONFIG_DIR`, the `GATEWAY_ATTESTATION_*` trio, `SYMPHONY_PLUS_ATTESTATION`, `MCP_GATEWAY_FIREWALL_SKIP_KEYS`, `NO_COLOR`), none required and only the attestation signing key marked secret. The crate's documentation link points at docs.rs. (#518)
 - A tool listed in `meta_mcp.surfaced_tools` whose backend reports a structurally invalid input schema (not a JSON object, or failing the capability loader's schema checks) is withheld from `tools/list` with a warning in the log, and a call to it by name is refused as `-32601 Unknown tool`; the backend's other tools stay listed. (#554)
@@ -775,9 +775,9 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
 - Retired config keys load again, with one warning each (once per key per config file), instead of refusing the whole config: `backends.<name>.idle_timeout`, `backends.<name>.circuit_breaker`, `server.ws_port` (no listener opens) and `server.request_timeout`. A config key whose own name starts with `_` or `x-` is an annotation: it loads and is never read. Entries of maps you name yourself, such as `env`, `headers` and backend names, are data and are unaffected. Every other unread key still fails the load. UPGRADING items 29, 34 and 39 are updated. (#2360)
 - Document the signed response surface, sender-only key rotation and the restart that every message-signing setting needs (#2412).
 - Docker image builds and feature-combination jobs now run after merge to the release line, main and tags, not on every pull request into the release line; the published image is built and checked exactly as before.
-- Breaking (library API), cache: a delivered `cacheScope` is never `public`. Every result the gateway sends is clamped to `private`, including a backend's own `public` on the direct route, task envelopes and webhook `message` events; `CacheScope::Public` is now uninhabited and `CacheScope::for_list` is removed. Task results stored before 4.0 with `public` are delivered as `private` (MIK-7211.PARENT.6, item 108 of the 4.0 upgrade guide). (#2474)
-- Retained stdio results (the admission ledger and the idempotency cache) are now keyed by the stdio transport itself rather than by its principal name, so a context that only shares that name gets separate entries (MIK-7272.OWNER.3).
-- Added stdio tests showing that keyless and legacy writes execute on every call, that each management tool keeps its keyed behaviour, and that a denied tool is refused before any retained result is replayed (MIK-7272.OWNER.1, OWNER.4).
+- Breaking (library API), cache: a delivered `cacheScope` is never `public`. Every result the gateway sends is clamped to `private`, including a backend's own `public` on the direct route, task envelopes and webhook `message` events; `CacheScope::Public` is now uninhabited and `CacheScope::for_list` is removed. Task results stored before 4.0 with `public` are delivered as `private` (item 108 of the 4.0 upgrade guide). (#2474)
+- Retained stdio results (the admission ledger and the idempotency cache) are now keyed by the stdio transport itself rather than by its principal name, so a context that only shares that name gets separate entries.
+- Added stdio tests showing that keyless and legacy writes execute on every call, that each management tool keeps its keyed behaviour, and that a denied tool is refused before any retained result is replayed (OWNER.4).
 - Every capability, meta tool and backend tool is classified read-only or side-effecting as data: an explicit `metadata.read_only` in each capability YAML, a meta-tool effects table, and the declared rule for backend tools (an annotation or the operator list, else side-effecting). No client-visible change.
 - The binary crate root is back under the 800-line file ceiling (#2514).
 - The 4.0 highlights in the README, release notes and multi-user guide each cite the file or test behind the claim: `src/config/mod.rs` and `tests/mik_7214_acs.rs` (MCP 2026-07-28); `src/gateway/router/authorization.rs` and `tests/a0_per_caller_cache.rs` (per-caller access); `src/control_plane/role_mapping.rs` and `src/gateway/router/sso_admin_tests.rs` (SSO admins); `tests/d1_audit_required.rs` (audit); `src/config/features/api_key.rs` and `tests/e4_hash_key_cli.rs` (keys); `tests/c1_unrecognised_config_keys.rs` and `src/gateway/server/cleartext_tests.rs` (refusing to start; Windows by file access list: `src/config/secret_file_windows_tests.rs`); `deploy/helm/mcp-gateway/values.yaml` (Helm chart) (#2518).
@@ -788,7 +788,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   not parsed, and a reply refused for its signature chain is never read. The invocation record now
   carries `attribution: "uninspected"` for either, or
   `"cached_delivery_uninspected"` on a cache hit or replay, rather than naming no tenant. A new
-  value of the existing field; see UPGRADING item 110. (MIK-7116.MIN.1)
+  value of the existing field; see UPGRADING item 110.
 - test: the mTLS listener, the stdio chain-nonce refusal and the anomaly-blocking firewall build are covered end to end; the coverage contract records tiers and counts integration tests
 - A stdio gateway's `server/discover` answer lists `2026-07-28` in `supportedVersions` when `server.modern_protocol` is on, as an HTTP gateway's does. The setting is read once, at stdio start.
 - docs: the 4.0.0 coverage contract assigns a tier to every critical path, inventories its security-enforcing functions, and grades them with `scripts/release/critical_function_coverage.py`
@@ -1529,7 +1529,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   also names the tenants of the value it delivers, marked `attribution: "cached_delivery"`. (#2480)
 - **A direct-route refusal records the tenants it was refused for.** A `tools/call` on
   `/mcp/{name}` with no `arguments` member is scanned by the firewall over `params` itself; its
-  invocation record now names those tenants too (MIK-7116.MIN.1). (#2523)
+  invocation record now names those tenants too. (#2523)
 - stdio: a request id reused right after its answer can be cancelled, and a late cancel for the answered call no longer silences the next call that reuses the id (#2557)
 - A disconnect or a reaped legacy session now reclaims its per-session profile, state and cost entries, and the stream reaper goes by last activity, not age (#2563, #2567).
 - Under `security.posture: hardened`, a `tools/call` with a malformed signing nonce is refused `-32602` before the task-augmented gate can answer it.
@@ -3079,7 +3079,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   forwarded without the per-tool authorization check.
   See UPGRADING-4.0 item 43.
 - **Attestation `enforce` covers every method on the direct route (breaking)**
-  (MIK-7570.ATTEST.1). `POST /mcp/{name}` now refuses, with -32002 and HTTP 403,
+ . `POST /mcp/{name}` now refuses, with -32002 and HTTP 403,
   any forwarded method whose token is missing or does not grant its target:
   `resources/read`, `resources/subscribe` and `resources/unsubscribe` match the
   URI, `prompts/get` the prompt name, list methods need an authentic token, and
@@ -3192,9 +3192,9 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   Affects: no released version (no release gave the chain key a meaning). Operator action: none unless a client trusted a chain a backend sent; to have the gateway sign origin links, set `security.signature_chain` (UPGRADING-4.0 item 82).
 - **`dashboard-link` no longer echoes URL credentials.** A `--url` carrying userinfo or a query token was printed back in its error messages, along with the request URL inside the transport error. Errors now show only scheme, host and port. (#2394)
   Affects: no released version. Operator action: none.
-- Every call to a personal capability now writes an `identity_grant_decision` record to the audit log for each grant decision, allow and deny, paired with the call by `trace_id`; under `FailClosed` a record that cannot be written answers `-32005` (MIK-7570.AUDIT.3).
+- Every call to a personal capability now writes an `identity_grant_decision` record to the audit log for each grant decision, allow and deny, paired with the call by `trace_id`; under `FailClosed` a record that cannot be written answers `-32005`.
   Affects: 3.x up to 3.5.1 and the 4.0.0 pre-releases. Operator action: where a SIEM rule or script counts audit records per call, filter on `kind` (UPGRADING-4.0 item 103); otherwise none.
-- Security counters: `mcp_auth_failures_total{kind}` counts refused credentials (missing, invalid, expired API key, expired dashboard session, refused bootstrap link, token-exchange refusals) and `mcp_authz_denials_total{route, reason}` counts refused calls on the meta, direct, admin, admin-UI and control-plane routes, with auth on or off. Labels are fixed words and never name a caller, backend, tool or path. `docs/MULTI_USER.md` has example alerts. (MIK-7570.METRICS.2, #2401)
+- Security counters: `mcp_auth_failures_total{kind}` counts refused credentials (missing, invalid, expired API key, expired dashboard session, refused bootstrap link, token-exchange refusals) and `mcp_authz_denials_total{route, reason}` counts refused calls on the meta, direct, admin, admin-UI and control-plane routes, with auth on or off. Labels are fixed words and never name a caller, backend, tool or path. `docs/MULTI_USER.md` has example alerts. (#2401)
   Affects: no released version. Operator action: none; example alerts are in docs/MULTI_USER.md.
 - A streaming session now belongs to the caller's proven subject and the credential it presented, not the credential alone. Two agents behind one shared API key, or two callers with authentication off, could resume and delete each other's sessions and read each other's notifications by presenting the session id. Now a different subject, or the same subject with another credential, gets a new session; POST, GET and DELETE apply one rule. Callers that prove no subject keep the old behaviour. (#2411)
   Affects: 2.0.1 up to 3.5.1 and the 4.0.0 pre-releases. Operator action: a client that proves a subject and renews its bearer token mid-session re-initializes with the new token and uses the new `Mcp-Session-Id` (UPGRADING-4.0 item 104); otherwise none.

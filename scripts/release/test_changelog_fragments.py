@@ -637,9 +637,13 @@ class DropIds(unittest.TestCase):
                 self.assertEqual(unreleased_fixed(out), ["- existing fix (#2)", *rendered.split("\n")])
                 self.assertEqual(hygiene_ids(out.split("## [1.0.0]")[0]), [])
 
-    def test_acceptance_ids_and_pr_numbers_stay(self):
-        out = cf.assemble(BASE, {"21.fixed.md": f"- f ({T}7.AREA.1, #15, {T}8).\n- g {T}9.AREA.2 holds.\n"})
-        self.assertEqual(unreleased_fixed(out), ["- existing fix (#2)", f"- f ({T}7.AREA.1, #15).", f"- g {T}9.AREA.2 holds."])
+    def test_acceptance_ids_drop_from_parentheticals_and_stay_in_prose(self):
+        out = cf.assemble(BASE, {"21.fixed.md": f"- f ({T}7.AREA.1, #15, {T}8).\n- g {T}9.AREA.2 holds.\n"
+                                                f"- h (C9, {T}10.AREA.3).\n- k (`x`, {T}11.AREA.4).\n"
+                                                f"- m `a\n  b` ({T}12.AREA.5).\n"})
+        self.assertEqual(unreleased_fixed(out), ["- existing fix (#2)", "- f (#15).", f"- g {T}9.AREA.2 holds.",
+                                                 "- h (C9).", f"- k (`x`, {T}11.AREA.4).",
+                                                 "- m `a", f"  b` ({T}12.AREA.5)."])
         # What the fold keeps must pass the hygiene rule the release gate runs.
         self.assertEqual(hygiene_ids(out.split("## [1.0.0]")[0]), [])
 
