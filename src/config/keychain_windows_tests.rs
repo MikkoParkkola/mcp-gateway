@@ -14,6 +14,48 @@ fn fresh(tag: &str) -> String {
     format!("mcp-gateway-test.backend-{tag}.{}", std::process::id())
 }
 
+/// Delete `name`, trying again while the answer is exactly `TimedOut`, for
+/// at most the shared hang bound. A loaded Windows runner let one delete
+/// overrun the store's 2 s bound, and that row is not about the bound. A
+/// retry is safe because an entry already gone counts as deleted. Any other
+/// answer returns at once.
+fn delete_past_timeouts(
+    store: impl Fn() -> WindowsKeychain,
+    name: &str,
+) -> Result<(), crate::secret_store::StoreError> {
+    use crate::secret_store::{SecretStore, StoreError};
+    let bound = Instant::now() + crate::test_wait::HANG_BOUND;
+    loop {
+        match store().delete(name) {
+            Err(StoreError::TimedOut) if Instant::now() < bound => {}
+            answer => return answer,
+        }
+    }
+}
+
+/// The forced condition for [`delete_past_timeouts`]: the first delete outlasts
+/// the store's bound, as on a loaded runner, and the next one lands. One try
+/// answers `TimedOut`; the retry answers deleted.
+#[test]
+fn a_delete_that_overran_its_bound_is_tried_again() {
+    use crate::secret_store::{SecretStore, StoreError};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    fn slow_then_quick(_: &str) -> Result<(), win_cred::CredError> {
+        if CALLS.fetch_add(1, Ordering::SeqCst) == 0 {
+            // timing: the forced overrun of the store's bound, never a window.
+            std::thread::sleep(super::keychain::BOUND + Duration::from_secs(1));
+        }
+        Ok(())
+    }
+    fn gone(_: &str) -> Result<bool, win_cred::CredError> {
+        Ok(false)
+    }
+    let store = || WindowsKeychain::with_cred(slow_then_quick, gone);
+    assert_eq!(store().delete("forced-overrun"), Err(StoreError::TimedOut));
+    assert_eq!(delete_past_timeouts(store, "forced-overrun"), Ok(()));
+}
+
 #[test]
 fn an_entry_reads_back_and_a_missing_one_is_missing() {
     use crate::secret_store::SecretStore;
@@ -22,7 +64,7 @@ fn an_entry_reads_back_and_a_missing_one_is_missing() {
     let read = WindowsKeychain::new().read(&name);
     // The store's delete returns only once the entry is seen gone, so the read
     // below cannot meet a credential Credential Manager still answers for.
-    WindowsKeychain::new().delete(&name).expect("delete");
+    delete_past_timeouts(WindowsKeychain::new, &name).expect("delete");
     let read = read.expect("read");
     assert_eq!(read.expose_bytes(), SENTINEL);
     assert!(!format!("{read:?}").contains("kc-sentinel-7f3a"));

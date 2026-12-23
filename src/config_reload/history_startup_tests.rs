@@ -15,8 +15,11 @@ use super::seams::{self, ParkAt};
 use super::{Outcome, Source};
 use crate::gateway::test_helpers::write_owner_only;
 
-/// Margin over the deadline a startup may take to hand back.
-const MARGIN: Duration = Duration::from_secs(2);
+/// Margin over the deadline a startup may take to hand back: the shared hang
+/// bound. It was 2 s, and a loaded Windows runner overran it while the
+/// product kept its deadline. The rows park their step forever, so a
+/// startup that waits on the parked step still never hands back, and fails.
+pub(super) const MARGIN: Duration = crate::test_wait::HANG_BOUND;
 
 pub(super) fn bytes_of(dir: &Path) -> Vec<u8> {
     std::fs::read(dir.join("config-history.json")).expect("the history file reads")
@@ -43,9 +46,19 @@ pub(super) fn copies_in(dir: &Path) -> Vec<PathBuf> {
 pub(super) fn start_bounded(
     dir: impl Into<Arc<tempfile::TempDir>>,
 ) -> Option<(Rig, String, Duration)> {
+    start_bounded_after(dir, Duration::ZERO)
+}
+
+/// [`start_bounded`], with the startup thread held for `stall` before it
+/// begins: a runner too loaded to schedule it at once.
+pub(super) fn start_bounded_after(
+    dir: impl Into<Arc<tempfile::TempDir>>,
+    stall: Duration,
+) -> Option<(Rig, String, Duration)> {
     let dir = dir.into();
     let (sent, started) = mpsc::channel();
     std::thread::spawn(move || {
+        std::thread::sleep(stall);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

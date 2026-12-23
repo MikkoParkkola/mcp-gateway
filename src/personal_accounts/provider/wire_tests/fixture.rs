@@ -89,9 +89,12 @@ pub(super) struct Pause {
 impl Pause {
     /// Await the barrier, return the held request. ASYNC: blocking would stall
     /// the task trying to arrive. Bounded, so a client that never dialled fails.
+    /// The bound is the shared hang bound, not [`FIXTURE_TIMEOUT`]: how soon a
+    /// client dials is the runner's pace (a gateway startup on a loaded Windows
+    /// runner took over 5 s to reach it), and a client that never dials still fails.
     pub(super) async fn wait_entered(&mut self) -> RecordedRequest {
         let entered = self.entered.take().expect("wait_entered is called once");
-        timeout(FIXTURE_TIMEOUT, entered)
+        timeout(crate::test_wait::HANG_BOUND, entered)
             .await
             .expect("a real request reached the fixture barrier within the bound")
             .expect("the parked request kept its announcement channel")

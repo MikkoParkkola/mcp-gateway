@@ -19,6 +19,9 @@
 #[allow(dead_code, reason = "shared harness; each binary uses a subset")]
 mod gateway;
 
+#[path = "mik_7630_events/audit_stall.rs"]
+mod audit_stall;
+
 use std::path::Path;
 
 use gateway::{ALICE, CAROL, Gateway, config, error};
@@ -74,16 +77,21 @@ fn refusal_config(root: &Path) -> Value {
     cfg
 }
 
+/// The gateway's answer to one subscription. A stalled audit log on a loaded
+/// runner is waited out, never judged: these rows are not about the log (see
+/// `audit_stall`).
 async fn subscribe(gw: &Gateway, key: &str, name: &str) -> Value {
-    gw.rpc(
-        Some(key),
-        "events/subscribe",
-        json!({
-            "name": name,
-            "arguments": {},
-            "delivery": {"mode": "webhook", "url": CALLBACK, "secret": SECRET},
-        }),
-    )
+    audit_stall::past_audit_stall(|| {
+        gw.rpc(
+            Some(key),
+            "events/subscribe",
+            json!({
+                "name": name,
+                "arguments": {},
+                "delivery": {"mode": "webhook", "url": CALLBACK, "secret": SECRET},
+            }),
+        )
+    })
     .await
 }
 

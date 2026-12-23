@@ -630,5 +630,9 @@ pub(crate) mod seams;
 mod startup_tests;
 #[cfg(tp3)]
 #[cfg(test)]
+#[path = "history_startup_stall_tests.rs"]
+mod startup_stall_tests;
+#[cfg(tp3)]
+#[cfg(test)]
 #[path = "history_tests.rs"]
 mod tests;
