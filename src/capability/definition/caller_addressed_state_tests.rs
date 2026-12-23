@@ -67,8 +67,8 @@ fn the_shipped_capabilities_classify_as_expected() {
             "{expected} registers a delivery destination and must be caught: {flagged:?}"
         );
     }
-    // Sending a URL as DATA is not registering a destination: nothing calls
-    // back, and requiring a credential would take ordinary tools away.
+    // These register no address to deliver to. A capture still has a third
+    // party fetch and run the address: that is the marker's question, not this.
     for ordinary in [
         "wayback_availability",
         "wayback_save",
@@ -107,9 +107,9 @@ fn a_read_of_a_caller_url_does_not() {
 
 #[test]
 fn posting_a_url_as_data_is_not_registering_an_address() {
-    // wayback_save posts a URL to be archived. Nothing calls back, and
-    // requiring admin would take an ordinary tool away from a single-user
-    // client for no gain.
+    // wayback_save registers no address to deliver to, so this check passes it.
+    // Its capture does make the Archive fetch and run the page at the address;
+    // the `service_loads_address` marker says so (address_marker.rs).
     let d = named_def(
         "wayback_save",
         "POST",
