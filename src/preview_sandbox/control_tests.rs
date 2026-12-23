@@ -444,6 +444,7 @@ fn rf4_each_step_round_trips_and_nothing_else_parses() {
         let done = FetchDone {
             fetch_done: true,
             refused: Some(step),
+            reason: None,
         };
         let line = serde_json::to_string(&done).expect("encode");
         assert_eq!(

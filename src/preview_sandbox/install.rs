@@ -36,7 +36,7 @@ pub(crate) fn check_lock(lock: &Value) -> Result<(), Refusal> {
         let linked = entry.get("link").and_then(Value::as_bool) == Some(true);
         // The root need not have a tarball, but cannot redirect the install.
         if linked || !(registry || ((key.is_empty() || bundled) && resolved.is_none())) {
-            return Err(not_registry(quoted_key(key)));
+            return Err(not_registry(key));
         }
         // A peer is installed by npm 7 or later like any dependency, so its
         // spec must be a registry range too. Reachability is not checked: an
@@ -48,11 +48,7 @@ pub(crate) fn check_lock(lock: &Value) -> Result<(), Refusal> {
             .flatten()
         {
             if !range.as_str().is_some_and(registry_range) {
-                return Err(not_registry(&format!(
-                    "{} of {}",
-                    quoted_dep(peer),
-                    quoted_key(key)
-                )));
+                return Err(not_registry(&format!("{peer} of {}", quoted_key(key))));
             }
         }
         for field in ["dependencies", "optionalDependencies"] {
@@ -61,16 +57,11 @@ pub(crate) fn check_lock(lock: &Value) -> Result<(), Refusal> {
             };
             for (dep, range) in deps {
                 if !range.as_str().is_some_and(registry_range) {
-                    return Err(not_registry(&format!(
-                        "{} of {}",
-                        quoted_dep(dep),
-                        quoted_key(key)
-                    )));
+                    return Err(not_registry(&format!("{dep} of {}", quoted_key(key))));
                 }
                 if !reaches(packages, key, dep) {
                     return Err(refuse(&format!(
-                        "{}, needed by {}, has no entry in the lock",
-                        quoted_dep(dep),
+                        "{dep}, needed by {}, has no entry in the lock",
                         quoted_key(key)
                     )));
                 }
@@ -165,6 +156,7 @@ fn quoted_key(key: &str) -> &str {
 }
 
 /// A dependency's name as a refusal may show it.
+#[allow(dead_code, reason = "red proof only: every call site unsanitised")]
 fn quoted_dep(name: &str) -> &str {
     if npm_name_ok(name) {
         name

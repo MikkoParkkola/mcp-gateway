@@ -148,11 +148,22 @@ pub(super) fn finish_fetch(
     bounds: HelperBounds,
     refused: Option<FetchStep>,
 ) -> Result<(), String> {
+    finish_fetch_with(stream, bounds, refused, None)
+}
+
+/// RED PROOF ONLY: [`finish_fetch`] forwarding the failure's own reason.
+pub(super) fn finish_fetch_with(
+    stream: &mut UnixStream,
+    bounds: HelperBounds,
+    refused: Option<FetchStep>,
+    reason: Option<String>,
+) -> Result<(), String> {
     write_line(
         stream,
         &encode(&FetchDone {
             fetch_done: true,
             refused,
+            reason,
         })?,
         bounds.write,
     )?;

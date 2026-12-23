@@ -265,7 +265,8 @@ fn teardown(
         super::mounts::remove_proxy_socket().map_err(FetchFailure::at(FetchStep::ProxySocket));
     let failed = first_failure(fetched, [swept, stopped, removed]);
     let step = failed.as_ref().err().map(|failure| failure.step);
-    let reported = control_client::finish_fetch(control, HELPER_BOUNDS, step);
+    let reason = failed.as_ref().err().map(|failure| failure.detail.clone());
+    let reported = control_client::finish_fetch_with(control, HELPER_BOUNDS, step, reason);
     failed.map_err(|failure| failure.detail)?;
     reported
 }

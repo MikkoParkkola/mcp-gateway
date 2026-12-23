@@ -381,7 +381,8 @@ where
     // A failed fetch is never a start: refused before `expired` is written,
     // in the gateway's own words for the step the helper named.
     if let Some(step) = done.refused {
-        return Err(Refusal::Step(step.describe().into()));
+        let reason = done.reason.unwrap_or_default();
+        return Err(Refusal::Step(format!("{} ({reason})", step.describe())));
     }
     let expired = encode(&Expired { expired: true })?;
     by_deadline(

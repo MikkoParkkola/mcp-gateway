@@ -35,6 +35,9 @@ pub(crate) struct FetchDone {
         deserialize_with = "named_step"
     )]
     pub(crate) refused: Option<FetchStep>,
+    /// RED PROOF ONLY: the failed step's own reason, forwarded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reason: Option<String>,
 }
 
 /// A present `refused` names a step; anything else, `null` included, fails.
