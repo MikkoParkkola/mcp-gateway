@@ -103,13 +103,21 @@ impl Root {
 pub(crate) fn private_dir(dir: &Path, role: &str) -> Result<(), Refusal> {
     let meta = std::fs::symlink_metadata(dir)
         .map_err(|e| Refusal::Step(format!("reading {role} ({e})")))?;
-    let mine = meta.uid() == rustix::process::geteuid().as_raw();
-    if !meta.file_type().is_dir() || !mine || meta.mode() & 0o7777 != 0o700 {
+    let me = rustix::process::geteuid().as_raw();
+    if !is_private(meta.file_type().is_dir(), meta.uid(), meta.mode(), me) {
         return Err(Refusal::Step(format!(
             "{role} is not a private directory of this user (a real directory, mode 0700)"
         )));
     }
     Ok(())
+}
+
+/// The private-folder rule alone: a real directory (a link is not one, as
+/// the metadata is read without following it), owned by `me`, with mode
+/// exactly 0700. A folder another user made first at the same path, as in a
+/// shared temporary folder, fails it.
+fn is_private(is_dir: bool, owner: u32, mode: u32, me: u32) -> bool {
+    is_dir && owner == me && mode & 0o7777 == 0o700
 }
 
 /// `candidate`, canonicalized, when it lies strictly below `root` by path

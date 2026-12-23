@@ -57,6 +57,20 @@ fn the_root_is_made_owner_only_under_the_canonical_temp_dir() {
 }
 
 #[test]
+fn a_root_another_user_made_first_is_refused() {
+    // In a shared temporary folder such as /tmp, another user can make the
+    // root's name first; a test cannot make a folder another user owns, so
+    // the rule is checked on its own.
+    let me = 501;
+    assert!(super::is_private(true, me, 0o40700, me), "positive control");
+    assert!(!super::is_private(true, 0, 0o40700, me), "owned by root");
+    assert!(!super::is_private(true, 502, 0o40700, me), "owned by another user");
+    assert!(!super::is_private(false, me, 0o120700, me), "a link is not a directory");
+    assert!(!super::is_private(true, me, 0o40777, me), "open to others");
+    assert!(!super::is_private(true, me, 0o41700, me), "a special bit");
+}
+
+#[test]
 fn a_root_that_is_a_link_or_not_exactly_owner_only_is_refused() {
     let temp = tempfile::tempdir().expect("a temporary base");
     let elsewhere = temp.path().join("elsewhere");
