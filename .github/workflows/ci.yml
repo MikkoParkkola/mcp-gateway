@@ -1528,7 +1528,43 @@ jobs:
         shell: pwsh
         env:
           LIB_EXE: ${{ runner.temp }}\lib-bin\lib-tests.exe
-        run: python scripts/ci/shard_tests.py run-prebuilt windows ${{ matrix.shard }} "$env:LIB_EXE"
+          SHARD: ${{ matrix.shard }}
+        # Not for merge: on lib-a, two rows run 20 times in a background job while the shard suite loads the runner.
+        run: |
+          $repeats = $null
+          if ($env:SHARD -eq 'lib-a') {
+            $repeats = Start-Job -WorkingDirectory (Get-Location).Path -ArgumentList $env:LIB_EXE, (Get-Location).Path -ScriptBlock {
+              param($exe, $root)
+              $env:CARGO_MANIFEST_DIR = $root
+              $rows = @(
+                'gateway::router::stored_replay_liveness_tests::token_exchange::t12r_a_failed_task_repeat_writes_the_live_calls_idp_records',
+                'key_server::issuance_restart_tests::a_confirmed_row_survives_an_abrupt_death_across_a_rotation'
+              )
+              $failed = @{}
+              foreach ($row in $rows) { $failed[$row] = 0 }
+              foreach ($i in 1..20) {
+                foreach ($row in $rows) {
+                  $out = & $exe --exact $row --nocapture 2>&1 | Out-String
+                  $code = $LASTEXITCODE
+                  if ($code -ne 0 -or $out -notmatch 'test result: ok\. 1 passed') {
+                    $failed[$row]++
+                    "REPEAT $i FAILED $row (exit $code)"
+                    $out
+                  } else {
+                    "REPEAT $i ok $row"
+                  }
+                }
+              }
+              foreach ($row in $rows) { "REPEAT RATE $row failed $($failed[$row]) of 20" }
+            }
+          }
+          python scripts/ci/shard_tests.py run-prebuilt windows $env:SHARD "$env:LIB_EXE"
+          $suite = $LASTEXITCODE
+          if ($repeats) {
+            Receive-Job $repeats -Wait | ForEach-Object { Write-Output $_ }
+            Write-Output "::notice::repeats job state: $($repeats.State)"
+          }
+          exit $suite
       # The owner-only rows that need a second account, a mapped drive and FAT32/exFAT volumes, from the same exe.
       # One leg is enough; it runs when the suite failed too, so these rows still report.
       - name: Privileged owner-only rows
