@@ -38,7 +38,7 @@ fn descriptor_all_fields_present() {
             },
         ],
         attestation: None,
-        hebb_bridge: None,
+        memory_bridge: None,
         checkpoint_policy: None,
         substrate_override: None,
     };
@@ -122,7 +122,7 @@ fn descriptor_carries_memory_bridge_config() {
         name: "mem-bridged".into(),
         image: "img".into(),
         resources: ResourceSpec::default(),
-        hebb_bridge: Some(MemoryBridgeConfig {
+        memory_bridge: Some(MemoryBridgeConfig {
             endpoint: "http://memory:8080".into(),
             namespace: "sandbox-ns".into(),
             max_entries: 5000,
@@ -130,7 +130,7 @@ fn descriptor_carries_memory_bridge_config() {
         ..Default::default()
     };
 
-    let h = d.hebb_bridge.as_ref().unwrap();
+    let h = d.memory_bridge.as_ref().unwrap();
     assert_eq!(h.endpoint, "http://memory:8080");
     assert_eq!(h.namespace, "sandbox-ns");
     assert_eq!(h.max_entries, 5000);
@@ -371,7 +371,7 @@ fn descriptor_json_round_trip() {
             signer: "ci@symphony.dev".into(),
             rekor_url: None,
         }),
-        hebb_bridge: Some(MemoryBridgeConfig {
+        memory_bridge: Some(MemoryBridgeConfig {
             endpoint: "http://memory:8080".into(),
             namespace: "rt-ns".into(),
             max_entries: 10_000,
@@ -402,7 +402,7 @@ fn descriptor_defaults_on_minimal_json() {
     assert!(d.env.is_empty());
     assert!(d.mounts.is_empty());
     assert!(d.attestation.is_none());
-    assert!(d.hebb_bridge.is_none());
+    assert!(d.memory_bridge.is_none());
     assert!(d.checkpoint_policy.is_none());
     assert!(d.substrate_override.is_none());
 }
@@ -489,5 +489,68 @@ fn yaml_substrate_override_refuses_type_and_variant_spellings() {
             }),
             "{spelling} must be refused as a substrate name: {parsed:?}"
         );
+    }
+}
+
+// ── Top-level keys: the memory bridge's name, and no silent drops ─────────
+
+// Mutant: rename the field back (or drop `memory_bridge` from it): the key is
+// then refused or ignored and the value never reaches the descriptor.
+#[test]
+fn yaml_memory_bridge_key_round_trips() {
+    let yaml = "name: mem\nimage: img\nresources: {}\nmemory_bridge:\n  endpoint: http://memory:8080\n  namespace: rt-ns\n";
+    let d: SandboxDescriptor = crate::yaml::from_str(yaml).expect("memory_bridge parses");
+    let value = serde_json::to_value(&d).unwrap();
+    assert_eq!(value["memory_bridge"]["namespace"], "rt-ns", "{value}");
+    let again: SandboxDescriptor = serde_json::from_value(value).unwrap();
+    assert_eq!(again, d);
+}
+
+// Mutant: drop `deny_unknown_fields` from `SandboxDescriptor`.
+#[test]
+fn yaml_unknown_top_level_key_is_refused_with_the_valid_keys() {
+    let yaml = "name: typo\nimage: img\nresources: {}\nattestaton:\n  method: cosign\n  signer: ci@example.com\n";
+    let parsed: Result<SandboxDescriptor, _> = crate::yaml::from_str(yaml);
+    assert!(
+        matches!(&parsed, Err(e) if {
+            let msg = e.to_string();
+            msg.contains("unknown field `attestaton`")
+                && msg.contains("`attestation`")
+                && msg.contains("`memory_bridge`")
+        }),
+        "a misspelt top-level key must be refused: {parsed:?}"
+    );
+}
+
+// Mutant: drop `deny_unknown_fields` from `AttestationConfig` (the misspelt
+// optional key is then ignored and the transparency log is never set).
+#[test]
+fn yaml_misspelt_optional_nested_key_is_refused() {
+    let yaml = "name: typo\nimage: img\nresources: {}\nattestation:\n  method: cosign\n  signer: ci@example.com\n  rekor_ur: https://rekor.sigstore.dev\n";
+    let parsed: Result<SandboxDescriptor, _> = crate::yaml::from_str(yaml);
+    assert!(
+        matches!(&parsed, Err(e) if {
+            let msg = e.to_string();
+            msg.contains("unknown field `rekor_ur`") && msg.contains("`rekor_url`")
+        }),
+        "a misspelt nested key must be refused: {parsed:?}"
+    );
+}
+
+// Mutant: an example in docs/runtime/descriptor_spec.md carries a key that is
+// no field (the old memory key, a typo): it no longer parses.
+#[test]
+fn spec_examples_parse_under_the_strict_key_rule() {
+    let spec = include_str!("../../docs/runtime/descriptor_spec.md");
+    // No newline in the marker: a CRLF checkout must find the same fences.
+    let examples: Vec<&str> = spec
+        .split("```json")
+        .skip(1)
+        .filter_map(|rest| rest.split("```").next())
+        .collect();
+    assert_eq!(examples.len(), 2, "the minimal and the full example");
+    for example in examples {
+        let parsed: Result<SandboxDescriptor, _> = serde_json::from_str(example);
+        assert!(parsed.is_ok(), "{parsed:?}\n{example}");
     }
 }
