@@ -8,10 +8,18 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use super::plan::{Plan, ProfilePlan};
-use super::probe::{Answer, READER, judge, plan_processes, resolve_protected};
+use super::probe::{Answer, judge, plan_processes, resolve_protected};
 use crate::preview_sandbox::helper_args::SANDBOX;
 use crate::preview_sandbox::own_paths::gateway_own_paths;
 use crate::preview_sandbox::{PROBE_DEADLINE, Refusal, probe_unanswered, read_capped_into};
+
+/// The shell the probe runs inside the sandbox: a line proving it started,
+/// then the shell becomes `cat` reading the canary, so the helper's exit
+/// status is the read's own and a kill on timeout hits the reader itself.
+pub(super) const READER: &str = r#"echo started; exec /bin/cat "$1""#;
+
+/// What the probe writes in its canary, and reads back outside the sandbox.
+const CANARY_TEXT: &[u8] = b"probe canary\n";
 
 /// Shell text that starts the helper with descriptors 0 to 2 alone: the
 /// helper refuses any other it finds, and a gateway started from make, a
@@ -145,28 +153,25 @@ pub(crate) async fn probe_with(
         CanaryPlace::ProbeHome => fresh_folder(&home, "canary", random, &mut made)?,
     };
     let canary = canary_folder.join("canary");
-    fs::write(&canary, b"probe canary\n")
+    fs::write(&canary, CANARY_TEXT)
         .map_err(|e| Refusal::Step(format!("the probe (writing its canary: {e})")))?;
+    // The control: outside the sandbox the gateway reads its own canary back,
+    // so a refusal from anything but the sandbox never counts as one.
+    match fs::read(&canary) {
+        Ok(read) if read == CANARY_TEXT => {}
+        Ok(_) => {
+            return Err(Refusal::Step(
+                "the probe (its canary read back changed)".into(),
+            ));
+        }
+        Err(e) => {
+            return Err(Refusal::Step(format!(
+                "the probe (reading its canary back: {e})"
+            )));
+        }
+    }
     let canary = text(&canary)?;
-    let protected = protected_list(extra)?;
-    let home = text(&home)?;
-    let limit = rustix::process::getrlimit(rustix::process::Resource::Nproc).current;
-    let processes = plan_processes(limit)?;
-    let plan = Plan {
-        target: ["/bin/sh", "-c", READER, "sh", canary.as_str()]
-            .map(ToOwned::to_owned)
-            .into(),
-        env: vec![
-            ("PATH".into(), "/usr/bin:/bin".into()),
-            ("HOME".into(), home.clone()),
-            // The words the judge matches, untranslated.
-            ("LC_ALL".into(), "C".into()),
-        ],
-        mark: format!("probe-{id}"),
-        profile: ProfilePlan { home, protected },
-        cpu: 10,
-        processes,
-    };
+    let plan = probe_plan(&canary, text(&home)?, extra, &id)?;
     let plan = serde_json::to_string(&plan)
         .map_err(|e| Refusal::Step(format!("the probe (writing its plan: {e})")))?;
     // The gateway's own inherited descriptors never reach the helper (see
@@ -189,17 +194,25 @@ pub(crate) async fn probe_with(
     let (out, err) = (child.stdout.take(), child.stderr.take());
     let (mut stdout, mut stderr) = (String::new(), String::new());
     let run = async {
-        tokio::join!(
+        let (out_over, err_over) = tokio::join!(
             read_capped_into(out, &mut stdout),
             read_capped_into(err, &mut stderr)
         );
-        child.wait().await.ok().and_then(|s| s.code())
+        let status = child.wait().await.ok().and_then(|s| s.code());
+        (status, out_over || err_over)
     };
     let waited = tokio::time::timeout(PROBE_DEADLINE, run).await;
-    let Ok(status) = waited else {
-        let _ = child.kill().await;
+    let Ok((status, over)) = waited else {
+        // Sent, not awaited: `kill_on_drop` and tokio's reaper take the rest,
+        // so a helper that will not die cannot hold the probe past its bound.
+        let _ = child.start_kill();
         return Err(probe_unanswered());
     };
+    if over {
+        return Err(Refusal::Step(
+            "the probe (its output passed the 64 KiB it reads)".into(),
+        ));
+    }
     judge(
         &Answer {
             status,
@@ -208,4 +221,39 @@ pub(crate) async fn probe_with(
         },
         &canary,
     )
+}
+
+/// The plan the probe runs: [`READER`] on `canary` as the target, `home` as
+/// the preview home, and the protected list every preview gets (the
+/// gateway's own paths and `extra`, resolved), under the user's current
+/// process limit.
+///
+/// # Errors
+///
+/// A protected path that exists but cannot be resolved, or a process limit
+/// the plan cannot carry.
+pub(super) fn probe_plan(
+    canary: &str,
+    home: String,
+    extra: &[PathBuf],
+    id: &str,
+) -> Result<Plan, Refusal> {
+    let protected = protected_list(extra)?;
+    let limit = rustix::process::getrlimit(rustix::process::Resource::Nproc).current;
+    let processes = plan_processes(limit)?;
+    Ok(Plan {
+        target: ["/bin/sh", "-c", READER, "sh", canary]
+            .map(ToOwned::to_owned)
+            .into(),
+        env: vec![
+            ("PATH".into(), "/usr/bin:/bin".into()),
+            ("HOME".into(), home.clone()),
+            // The words the judge matches, untranslated.
+            ("LC_ALL".into(), "C".into()),
+        ],
+        mark: format!("probe-{id}"),
+        profile: ProfilePlan { home, protected },
+        cpu: 10,
+        processes,
+    })
 }

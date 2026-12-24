@@ -59,11 +59,11 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   item 35 mode rule, capped at 64 KiB, and has one trailing newline stripped. An empty file fails
   the load. A reload reports a rotated file as needing a restart. Capability YAMLs are unchanged.
   A literal secret starting with `file:` is now a reference (breaking; UPGRADING-4.0 item 44).
-  (C9, MIK-7570.SECRET.2)
+  (C9)
 - A per-call-id ledger for stdio bursts against a client that never answers its asks: every call
   must reach exactly one terminal response, and one client's silence must not disable the capability
   for other callers. 194 calls run per PR; the ticket's 1026-call
-  burst (about 8 minutes) runs on a PR labelled `mrtr7b-full-burst` and before every release. (MIK-7479.STDIO.1)
+  burst (about 8 minutes) runs on a PR labelled `mrtr7b-full-burst` and before every release.
 
 ### Changed
 
@@ -75,7 +75,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   from the log name the operation and the path. See UPGRADING item 49.
 - A `tools/call` carrying `inputResponses` without the `requestState` this gateway issued is
   refused with `-32602` before dispatch instead of being forwarded as a fresh call. The
-  idempotency key is released. UPGRADING-4.0 item 55. (MIK-7325.RETRY.1)
+  idempotency key is released. UPGRADING-4.0 item 55.
 
 - **UPGRADING-4.0 item 50:** the invocation, delivery-attempt, direct-route and
   identity-propagation audit appends run off the request threads and are bounded (5 s waiting,
@@ -124,7 +124,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   `UPSTREAM_AUTH_REJECTED_PERSISTENT` (`retry: false`). At most one forced refresh per token
   revision, recorded durably. A 401 or 403 from an HTTP backend is no longer retried. A downgrade
   to an earlier 4.0 beta after a forced refresh is unsupported. See UPGRADING-4.0 item 61.
-  (A11, MIK-7570.RECONNECT.1)
+  (A11)
 
 ### Fixed
 
@@ -209,8 +209,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
 
 ### Security
 
-- **R2 checks a tool call even when the caller never listed the backend** (F13, MIK-7586,
-  #1141). A `tools/call` on a cold catalogue slot now lists that backend's tools once, as the
+- **R2 checks a tool call even when the caller never listed the backend** (F13, #1141). A `tools/call` on a cold catalogue slot now lists that backend's tools once, as the
   caller, before judging the call's argument keys, instead of forwarding it unchecked. Under
   `closed`, a list that cannot be read, a tool outside a truncated list and a tool a complete
   list lacks are refused; `standard` forwards and counts each case. The list is single-flight
@@ -249,8 +248,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   so text after one was parsed yet not hashed. Only the pin value is excluded now; re-pinning
   a pinned CRLF file still verifies. See UPGRADING-4.0 item 64. (#1212)
 
-- **Legacy HTTP session ids are minted by the gateway and never adopted** (F9, MIK-7585,
-  #1140). A client-chosen `Mcp-Session-Id` that names no live session gets a fresh `gw-` id
+- **Legacy HTTP session ids are minted by the gateway and never adopted** (F9, #1140). A client-chosen `Mcp-Session-Id` that names no live session gets a fresh `gw-` id
   instead of becoming the session's id, so an unauthenticated caller can no longer pick an id
   ahead of another caller and receive or answer its elicitation prompts. Every
   unauthenticated caller is one owner class, separated only by holding the minted id. An
@@ -268,8 +266,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   A direct-route `tools/call` naming no tool is refused (400, -32602) instead of being
   forwarded without the per-tool authorization check.
   See UPGRADING-4.0 item 43.
-- **Attestation `enforce` covers every method on the direct route (breaking)**
-  (MIK-7570.ATTEST.1). `POST /mcp/{name}` now refuses, with -32002 and HTTP 403,
+- **Attestation `enforce` covers every method on the direct route (breaking)**. `POST /mcp/{name}` now refuses, with -32002 and HTTP 403,
   any forwarded method whose token is missing or does not grant its target:
   `resources/read`, `resources/subscribe` and `resources/unsubscribe` match the
   URI, `prompts/get` the prompt name, list methods need an authentic token, and

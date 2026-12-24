@@ -4,7 +4,8 @@
 //! product's own protected list covers, one real run of the helper under the
 //! run profile reading it, and the judging of what came back. Previews are
 //! available only if the target ran and its read was refused with EPERM;
-//! "not found" never counts as confined.
+//! "not found" never counts as confined. A pass shows that this one read was
+//! denied, not that every rule of the profile holds.
 //!
 //! Dark: only a test door runs it until the macOS flip wires it into
 //! `os::probe`. The check that the kernel can kill by identity (promised on
@@ -12,11 +13,6 @@
 
 use crate::preview_sandbox::Refusal;
 use crate::preview_sandbox::helper_args::escape_controls;
-
-/// The shell the probe runs inside the sandbox: a line proving it started,
-/// then the shell becomes `cat` reading the canary, so the helper's exit
-/// status is the read's own and a kill on timeout hits the reader itself.
-pub(super) const READER: &str = r#"echo started; exec /bin/cat "$1""#;
 
 /// What one probe run gave back.
 #[derive(Debug, Clone, PartialEq, Eq)]
