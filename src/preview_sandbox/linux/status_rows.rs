@@ -289,7 +289,10 @@ async fn r26e_a_stray_descriptor_before_the_status_is_refused() {
 /// R26i, kills m-no-close-range: descriptor 5 held without close-on-exec,
 /// opened by a wrapper in the helper's process only so no other row sees it,
 /// is closed first and the preview starts; with the close skipped, the first
-/// descriptor check names it, so the check stays behind the close.
+/// descriptor check names it, so the check stays behind the close. That
+/// refusal comes before the control connection, on the helper's stderr with
+/// exit 97, so the faulted run is read from the raw launch. A host that
+/// refuses the sandbox skips, except where `PREVIEW_SANDBOX_REQUIRED` is set.
 #[cfg(tp4)]
 #[tokio::test]
 async fn r26i_an_inherited_descriptor_is_closed_before_the_first_check() {
@@ -306,10 +309,22 @@ async fn r26i_an_inherited_descriptor_is_closed_before_the_first_check() {
     std::fs::write(&wrapper, script).expect("wrapper");
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).expect("mode");
     let sh = target("/bin/sh", &["-c", "true"]);
-    let kept = start_edited(&wrapper, &sh, |p| p.fault = Some(Fault::NoCloseRange)).await;
+    let mut rig = rig(&sh);
+    rig.prepared.plan.fault = Some(Fault::NoCloseRange);
+    let child = launch(rig.prepared.unshare, &wrapper, &rig.prepared.plan).expect("launched");
+    let kept = tokio::time::timeout(GUARD, child.wait_with_output())
+        .await
+        .expect("within the guard")
+        .expect("the helper's output");
+    let stderr = String::from_utf8_lossy(&kept.stderr);
+    assert_eq!(
+        kept.status.code(),
+        Some(i32::from(super::REFUSED)),
+        "{stderr}"
+    );
     assert!(
-        matches!(&kept, Err(Refusal::Step(step)) if step.starts_with("checking descriptors (inherited: [5]")),
-        "{kept:?}"
+        stderr.contains("checking descriptors (inherited: [5]"),
+        "{stderr}"
     );
     let closed = start_edited(&wrapper, &sh, |_| {}).await;
     assert!(closed.is_ok(), "{closed:?}");

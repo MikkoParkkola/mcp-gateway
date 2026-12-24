@@ -88,6 +88,8 @@ async fn inherited_descriptors_are_closed_and_the_preview_runs() {
         .expect("the preview's output");
     drop(planted);
     let listing = String::from_utf8_lossy(&output.stdout);
+    let report = format!("{listing}{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success(), "{:?}: {report}", output.status);
     // Each entry is `... <number> -> <what it points at>`. Exactly one more
     // than 0 to 2 is allowed: the listing's own, pointing at a
     // `/proc/<pid>/fd` directory, whatever its number.
@@ -102,7 +104,6 @@ async fn inherited_descriptors_are_closed_and_the_preview_runs() {
         .filter(|(_, points_at)| !own(points_at))
         .map(|(number, _)| *number)
         .collect();
-    let report = format!("{listing}{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(seen, BTreeSet::from(["0", "1", "2"]), "{report}");
     assert_eq!(
         entries

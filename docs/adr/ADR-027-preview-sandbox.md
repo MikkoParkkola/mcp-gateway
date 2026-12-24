@@ -136,11 +136,12 @@ and then, inside the namespaces, in this order:
 1. First closes every descriptor from 3 up with one raw `close_range` call (`linux/close_range.rs`, the one
    `unsafe` this ADR adds: no safe crate in use offers it, and a shell cannot close two-digit numbers on Linux),
    so a gateway started from make, an editor or a terminal multiplexer still gets its previews; child-side only,
-   with a source row pinning the helper as its one caller. Then refuses unless it is really in fresh namespaces: the gateway passes its own user, mount, PID and network
+   as a private module of the helper, so nothing else can call it. Then refuses unless it is really in fresh namespaces: the gateway passes its own user, mount, PID and network
    namespace inodes, and the helper compares `/proc/self/ns/*` against them. Refuses too if any descriptor other
    than 0 to 2 is open (it lists `/proc/self/fd`, leaving out the directory descriptor that listing itself
    holds): the second defence, for one the close could not reach (a kernel before 5.9, or a filter refusing
-   the call, whose result is ignored so this check alone decides). Every descriptor the helper opens later (the
+   the call, whose result is ignored so an error leaves this check to decide; a filter that kills the
+   process on the call is outside that). Every descriptor the helper opens later (the
    control socket, the relay, mount handles) is close-on-exec, which std does by default, so no child inherits
    one. Makes
    itself non-dumpable (`set_dumpable_behavior`), so a capability-less process in the namespace cannot read its

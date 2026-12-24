@@ -26,6 +26,10 @@ use super::plan::{self, Fetcher, HostNamespaces, Plan};
 use super::refuse;
 use crate::preview_sandbox::control_msg::{SetupStatus, SetupStep};
 
+// Private to the helper, so nothing in the gateway can close its own
+// descriptors through it.
+#[path = "close_range.rs"]
+mod close_range;
 /// A setup step that failed once the control connection was open: the step
 /// the gateway is told, whether the kernel refused permission, and the
 /// detail for people, which goes to stderr and never over the socket.
@@ -85,7 +89,7 @@ pub(super) fn run(plan: &Plan) -> ExitCode {
     // First, before anything of ours is open: descriptors the gateway
     // inherited without close-on-exec go, and the check below still decides.
     if !fault::keeps_inherited() {
-        super::close_range::close_inherited();
+        close_range::close_inherited();
     }
     // Before the connection, and host-level: stderr and exit 97.
     let fetcher = match fetcher(plan) {
