@@ -67,6 +67,7 @@ src/discovery/config_scanner.rs	parse_continue_config	fs::read_to_string	1	not-c
 src/discovery/config_scanner.rs	parse_vscode_config	fs::read_to_string	1	not-config	a third-party MCP client config, never gateway.yaml
 src/discovery/config_scanner.rs	parse_zed_config	fs::read_to_string	1	not-config	a third-party MCP client config, never gateway.yaml
 src/discovery/config_scanner_client_scan.rs	scan_candidates	File::open	1	no-content	opens a third-party client config only to classify an unreadable one by its error kind
+src/discovery/config_scanner_codex.rs	parse_codex_config	fs::read_to_string	1	not-config	Codex's config.toml, another MCP client's file; the gateway's own config is never read here
 src/events/records.rs	sync_dir	File::open	1	no-content	opens a directory only to fsync it or list it; no file bytes are read
 src/events/tap.rs	tap_reader	.open	1	not-a-file	opens a sealed tap cursor with the hub's key; no file is opened
 src/events/tap.rs	tap_cursor_owned	.open	1	not-a-file	checks a caller's own sealed tap cursor with the hub's key; no file is opened
@@ -118,6 +119,7 @@ src/preview_sandbox/linux/fetch_step.rs	read_lock	File::open	1	not-config	the pa
 src/preview_sandbox/linux/uv_probe.rs	refuse_script	File::open	1	not-config	the first two bytes of the uv or python3 file a uvx preview would bind, to refuse a script (a version manager's shim); never gateway config
 src/preview_sandbox/linux/uv_probe.rs	links_libpython	File::open	1	not-config	the host interpreter's own binary, capped at 256 MiB, searched for its libpython name; never gateway config
 src/preview_sandbox/linux/helper.rs	plant	File::open	1	not-config	/dev/null, opened in a debug build only at a row's request as a stray descriptor the helper's checks must catch; reads nothing, never gateway config
+src/preview_sandbox/macos/probe_run.rs	probe_with	fs::read	1	not-config	the macOS probe's own canary read back once outside the sandbox as the control, a fixed line the probe wrote; never gateway config
 src/private_fs.rs	open_dir	.open	1	no-content	Windows: opens a directory for its access list or a flush; no file bytes
 src/private_fs.rs	open_file_read	.open	1	not-config	Windows store custody: a secret-store record or manifest, judged by its DACL on this handle (ADR-016)
 src/private_fs.rs	same_place	.open	1	no-content	Windows: opens a path only for its file identity

@@ -129,6 +129,8 @@ pub(crate) struct DeliveryFacts {
     /// by [`composite_ended`] alone, so a trace a step left is never read as
     /// the end unless the end kept it.
     ended_on: Option<std::sync::Arc<str>>,
+    /// A cache answered part of this delivery ([`cache_hit::note`]).
+    cache_hit: Option<crate::cache::HitMarker>,
 }
 
 /// What the injected-value scrub did during a delivery.
@@ -201,6 +203,7 @@ impl Default for DeliveryFacts {
             last_step_trace: None,
             last_step_withheld: None,
             ended_on: None,
+            cache_hit: None,
         }
     }
 }
@@ -324,7 +327,7 @@ pub(crate) async fn step<F: std::future::Future>(future: F) -> F::Output {
         lone_target: true,
         ..nested_cell()
     };
-    let (output, (refused, folded, error_of), (trace, withheld)) = FACTS
+    let (output, (refused, folded, error_of), (trace, withheld), hit) = FACTS
         .scope(RefCell::new(cell), async {
             let output = future.await;
             let ended = FACTS.with(|cell| {
@@ -332,12 +335,14 @@ pub(crate) async fn step<F: std::future::Future>(future: F) -> F::Output {
                 (
                     (cell.refused(), cell.folded, cell.error_of),
                     (cell.noted_trace.clone(), cell.withheld_code),
+                    cell.cache_hit.clone(),
                 )
             });
-            (output, ended.0, ended.1)
+            (output, ended.0, ended.1, ended.2)
         })
         .await;
     with(|facts| {
+        cache_hit::merge(&mut facts.cache_hit, hit);
         facts.last_step = if refused {
             LastStep::Refused
         } else {
@@ -473,6 +478,7 @@ pub(crate) fn stamp_folded(frame: &mut crate::protocol::JsonRpcResponse) {
 mod composite;
 use composite::forget_last_step;
 pub(crate) use composite::{CompositeEnd, note_step_trace};
+pub(crate) mod cache_hit;
 
 /// The composite ends as `end`. It records `refused` when it fails while its
 /// latest step's refusal still stands: the step it ends on was refused. That

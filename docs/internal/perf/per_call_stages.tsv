@@ -115,6 +115,8 @@ src/gateway/meta_mcp/invoke/audit.rs	delivered_value	-	on-path, untimed: relay r
 src/gateway/meta_mcp/invoke/audit.rs	from_caller	http_invoke_tiny	on the HTTP gateway_invoke path: every call's record is built as an owned value, with or without a log
 src/gateway/meta_mcp/invoke/audit.rs	note	http_invoke_tiny	on the HTTP gateway_invoke path
 src/gateway/meta_mcp/invoke/audit.rs	note_cached	-	on-path, untimed: cache hits only; the timed rows dispatch fresh every round
+src/gateway/meta_mcp/invoke/audit.rs	inner_hit	http_invoke_tiny	on every delivered meta call: one task-local read that takes a bool
+src/gateway/meta_mcp/invoke/audit.rs	note_inner_hit	-	on-path, untimed: capability executions only; the timed rows call an MCP backend
 src/gateway/meta_mcp/invoke/audit.rs	note_cached_failure	-	on-path, untimed: idempotent replays of a stored failure only
 src/gateway/meta_mcp/invoke/audit.rs	note_dispatch_failure	-	on-path, untimed: dispatch failures only; the timed rows succeed
 src/gateway/meta_mcp/invoke/audit.rs	note_pre_send	http_invoke_tiny	on the HTTP gateway_invoke path

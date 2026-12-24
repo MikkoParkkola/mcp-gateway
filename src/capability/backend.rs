@@ -107,7 +107,9 @@ pub struct CapabilityBackend {
     /// the active tool set. This map does not keep it out: `reload()` never
     /// reads it, and the loader's own pin check is what skips the file until
     /// its pin matches again (e.g. after `mcp-gateway cap pin`).
-    rug_pull_state: RwLock<HashMap<String, RugPullRecord>>,
+    /// Each record sits under the mark it was stored with, so a clear can
+    /// tell the mark it judged from a newer one of the same bytes.
+    rug_pull_state: RwLock<HashMap<String, (u64, RugPullRecord)>>,
     /// The name each file was last loaded under, its pin having matched.
     loaded_from: RwLock<HashMap<String, String>>,
     /// Declares whether the owning gateway serves more than one principal
@@ -192,6 +194,12 @@ impl Drop for CapabilityBackend {
     }
 }
 
+/// The next record mark: a process-wide count that rises with every store.
+fn next_mark() -> u64 {
+    static MARKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    MARKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Record of a detected rug-pull event for a single capability.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct RugPullRecord {
@@ -224,6 +232,12 @@ pub struct RugPullRecord {
     #[serde(skip)]
     #[cfg_attr(not(feature = "webui"), expect(dead_code))]
     pub(crate) lock_digest: String,
+    /// The key of the lock entry that judged a rebuilt record, when it is not
+    /// `root` and `relative` (an entry under another root reaching the same
+    /// file): what an accept writes at. The file is still read at its own.
+    #[serde(skip)]
+    #[cfg_attr(not(feature = "webui"), expect(dead_code))]
+    pub(crate) accept_at: Option<(String, String)>,
 }
 
 /// Why a rug-pull record exists.
@@ -374,7 +388,7 @@ impl CapabilityBackend {
     pub fn mark_rug_pull(&self, record: RugPullRecord) {
         self.rug_pull_state
             .write()
-            .insert(record.file.clone(), record);
+            .insert(record.file.clone(), (next_mark(), record));
     }
 
     /// Check whether a capability is currently quarantined.
@@ -382,11 +396,21 @@ impl CapabilityBackend {
         let state = self.rug_pull_state.read();
         state
             .values()
-            .any(|r| r.loaded_as.as_deref().unwrap_or(&r.capability) == name)
+            .any(|(_, r)| r.loaded_as.as_deref().unwrap_or(&r.capability) == name)
     }
 
     /// Snapshot all active rug-pull records (e.g. for status / observability).
     pub fn rug_pull_records(&self) -> Vec<RugPullRecord> {
+        self.rug_pull_state
+            .read()
+            .values()
+            .map(|(_, record)| record.clone())
+            .collect()
+    }
+
+    /// Every record with the mark it was stored under.
+    #[cfg(feature = "webui")]
+    pub(crate) fn rug_pull_marks(&self) -> Vec<(u64, RugPullRecord)> {
         self.rug_pull_state.read().values().cloned().collect()
     }
 

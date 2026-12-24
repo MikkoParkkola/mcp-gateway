@@ -107,6 +107,7 @@ T	src/commands/ranking.rs	print_ranking_eval_report	-	CLI subcommand output (ran
 T	src/commands/setup.rs	bootstrap_local_profile	-	CLI subcommand output (setup.rs)
 T	src/commands/setup.rs	discover_all_servers	-	CLI subcommand output (setup.rs)
 T	src/commands/setup.rs	handle_empty_discovery	-	CLI subcommand output (setup.rs)
+T	src/commands/setup.rs	importable	-	CLI subcommand output (setup.rs)
 T	src/commands/setup.rs	interactive_select	-	CLI subcommand output (setup.rs)
 T	src/commands/setup.rs	Merged::print_after_write	-	CLI subcommand output (setup.rs)
 T	src/commands/setup.rs	preview_existing	-	CLI subcommand output (setup.rs)

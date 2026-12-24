@@ -174,6 +174,13 @@ fn open_dir(path: &Path, flags: OFlags) -> Result<Option<rustix::fd::OwnedFd>, R
 /// needed), judges the owner by fstat, and changes the mode through
 /// `/proc/self/fd`, which names that same inode. `Ok(false)`: this platform
 /// (or a missing `/proc`) cannot do that, and nothing was changed.
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "Linux's repair can fail; the caller keeps one signature on every Unix"
+    )
+)]
 pub(crate) fn repair_unreadable(path: &Path, owner: u32, mode: u32) -> Result<bool, Refused> {
     #[cfg(target_os = "linux")]
     {
