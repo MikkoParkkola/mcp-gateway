@@ -123,6 +123,7 @@ fn a_link_retargeted_after_the_load_does_not_make_another_file_served() {
     std::os::unix::fs::symlink(fx.roots[1].path(), &link).expect("the new link");
     let other = super::loader::source_path(&fx.root(1), &fx.roots[1].path().join("a.yaml"));
     assert!(!backend.serves_file(&other), "the other file is not served");
+    assert!(backend.serves_file(&direct_file(&fx)), "the read file is");
 }
 
 /// Both locks refuse the file, so a pass rebuilds the listed item under the

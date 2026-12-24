@@ -127,43 +127,40 @@ impl CapabilityBackend {
     /// file, not the name: another file may serve the same name.
     #[cfg(feature = "webui")]
     pub(crate) fn serves_file(&self, file: &str) -> bool {
-        let served = |wanted: Option<&Path>| {
+        let served = |wanted: Option<(u64, u128)>| {
             let caps = self.capabilities.read();
             caps.sources.iter().flatten().any(|source| match wanted {
                 None => source.path == file,
-                Some(wanted) => source.resolved.as_deref() == Some(wanted),
+                Some(wanted) => source.id == Some(wanted),
             })
         };
         if served(None) {
             return true;
         }
-        // No text match: maybe a root reached by a link. Compared with where
-        // each served file pointed when it was read, so retargeting a link
-        // later cannot pass for it, and only `file` is resolved, with no
+        // No text match: maybe a root reached by a link. Compared with the
+        // file each served definition's bytes came from, so retargeting a
+        // link later cannot pass for it. Only `file` is looked up, with no
         // catalogue lock held.
-        let Ok(wanted) = std::fs::canonicalize(file) else {
+        let Some(wanted) = super::super::lock_place::identity(Path::new(file)) else {
             return false;
         };
-        served(Some(&wanted))
+        served(Some(wanted))
     }
 
     /// Store `record` for `file` under a fresh mark, in one step and only
     /// while the stored record is the one under `mark`: a pass that judged
-    /// the older mark then changes nothing. Returns the record stored for
-    /// `file` afterwards, this one or a newer one; none once it is cleared.
+    /// the older mark then changes nothing. Says which of the three it was.
     #[cfg(feature = "webui")]
-    fn replace_rug_pull_mark(
-        &self,
-        file: &str,
-        mark: u64,
-        record: RugPullRecord,
-    ) -> Option<RugPullRecord> {
+    fn replace_rug_pull_mark(&self, file: &str, mark: u64, record: RugPullRecord) -> Replaced {
         let mut state = self.rug_pull_state.write();
-        let stored = state.get_mut(file)?;
-        if stored.0 == mark {
-            *stored = (super::next_mark(), record);
+        match state.get_mut(file) {
+            Some(stored) if stored.0 == mark => {
+                *stored = (super::next_mark(), record);
+                Replaced::Stored
+            }
+            Some(_) => Replaced::Overtaken,
+            None => Replaced::Cleared,
         }
-        Some(stored.1.clone())
     }
 
     /// Clear the record for `file` only if its observed hash is still
@@ -217,8 +214,7 @@ impl CapabilityBackend {
             // not judged.
             let roots = self.directories.read().clone();
             let reader = super::super::reader::Bounds::DEFAULT;
-            let split = super::super::reader::split_root(&roots, &record.file);
-            let read = split
+            let read = super::super::reader::split_root(&roots, &record.file)
                 .ok_or(super::super::reader::Why::OutsideRoot)
                 .and_then(|(root, rest)| {
                     super::super::reader::read_in(Path::new(root), Path::new(rest), &reader)
@@ -226,11 +222,9 @@ impl CapabilityBackend {
                 .map(String::from_utf8);
             let content = match read {
                 Ok(Ok(content)) => content,
-                // Gone: nothing is left to decide about. Only under a root
-                // that resolves; otherwise it is unjudged, below.
-                Err(super::super::reader::Why::Failed(std::io::ErrorKind::NotFound))
-                    if split.is_some_and(|(root, _)| resolves(root)) =>
-                {
+                // Gone: nothing is left to decide about. A root that did not
+                // open is not this; it is unjudged, below.
+                Err(super::super::reader::Why::Failed(std::io::ErrorKind::NotFound)) => {
                     self.clear_rug_pull_mark(&record.file, mark);
                     continue;
                 }
@@ -300,7 +294,7 @@ impl CapabilityBackend {
         );
         let bytes = match read {
             Ok(bytes) => bytes,
-            Err(Why::Failed(std::io::ErrorKind::NotFound)) if resolves(&record.root) => {
+            Err(Why::Failed(std::io::ErrorKind::NotFound)) => {
                 self.clear_rug_pull_mark(&record.file, mark);
                 return;
             }
@@ -354,18 +348,18 @@ impl CapabilityBackend {
                 });
                 // Stored too, so a later pass that keeps the item shows this
                 // judgement, not the older mark; only while that mark stands.
-                // Listed as it is stored now: a newer mark made meanwhile is
-                // the one shown, and a record cleared meanwhile is not shown.
-                let listed = match rebuilt {
-                    Some(rebuilt) => {
-                        #[cfg(test)]
-                        super::super::op_gate::reach(super::super::op_gate::Step::TickClear);
-                        self.replace_rug_pull_mark(&record.file, mark, rebuilt)
-                    }
-                    None => Some(record),
+                // A newer mark made meanwhile was not judged by this pass: it
+                // is listed as unjudged, and the next pass reads it.
+                let Some(rebuilt) = rebuilt else {
+                    out.changes.push((record, content, actual));
+                    return;
                 };
-                if let Some(listed) = listed {
-                    out.changes.push((listed, content, actual));
+                #[cfg(test)]
+                super::super::op_gate::reach(super::super::op_gate::Step::TickClear);
+                match self.replace_rug_pull_mark(&record.file, mark, rebuilt.clone()) {
+                    Replaced::Stored => out.changes.push((rebuilt, content, actual)),
+                    Replaced::Overtaken => out.unreadable.push((record, ReadFault::Overtaken)),
+                    Replaced::Cleared => {}
                 }
             }
         }
@@ -411,14 +405,6 @@ mod tests;
 
 use std::path::Path;
 
-/// Whether `root` resolves to a directory now. A file missing under a root
-/// that does not (a dangling link, a folder gone) is hidden, not proven
-/// gone: its record stays, unjudged.
-#[cfg(feature = "webui")]
-fn resolves(root: &str) -> bool {
-    std::fs::metadata(root).is_ok_and(|meta| meta.is_dir())
-}
-
 /// What an accept of a changed item is checked against, from the record the
 /// reconcile handed the list; none for a pin mismatch, which has no lock key.
 #[cfg(feature = "webui")]
@@ -460,6 +446,7 @@ impl ReadFault {
             Self::NoPermission => crate::decisions::UnreadableReason::NoPermission,
             Self::Unreadable => crate::decisions::UnreadableReason::NotAReadableFile,
             Self::Garbled => crate::decisions::UnreadableReason::DidNotParse,
+            Self::Overtaken => crate::decisions::UnreadableReason::ChangedWhileChecked,
         }
     }
 }
@@ -474,6 +461,19 @@ pub(crate) enum ReadFault {
     Unreadable,
     /// It was read, but its pin line does not parse.
     Garbled,
+    /// A newer record of it was made while this pass judged the older one.
+    Overtaken,
+}
+
+/// What a rebuild's conditional store found.
+#[cfg(feature = "webui")]
+enum Replaced {
+    /// The judged record was still stored, and is now the rebuilt one.
+    Stored,
+    /// A newer record stands; nothing was written.
+    Overtaken,
+    /// The record is gone; nothing was written.
+    Cleared,
 }
 
 /// The `sha256:` pin a capability file declares: `Ok(None)` for none,

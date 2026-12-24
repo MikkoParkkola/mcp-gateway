@@ -52,7 +52,7 @@ pub(super) fn read_located(
     bounds: &Bounds,
     #[cfg(test)] hook: Option<&dyn Fn(usize)>,
 ) -> Result<Located, Why> {
-    let mut ctx = Ctx::open(root, bounds).map_err(failed)?;
+    let mut ctx = Ctx::open(root, bounds).map_err(|e| Why::Root(e.kind()))?;
     #[cfg(test)]
     {
         ctx.hook = hook;
@@ -535,14 +535,11 @@ impl Ctx<'_> {
             self.skipped(Bound::Staging, 1);
             return Err(Stop);
         }
+        let id = id_of(&fd).ok().map(|(dev, ino)| (dev, u128::from(ino)));
         match read_held(fd, self.bounds.file_bytes.min(left)) {
             Ok(bytes) => {
                 self.staged += bytes.len() as u64;
-                self.out.files.push(ReadFile {
-                    path,
-                    bytes,
-                    resolved: None,
-                });
+                self.out.files.push(ReadFile { path, bytes, id });
                 Ok(())
             }
             Err(why) => {

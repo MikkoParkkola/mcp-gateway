@@ -24,17 +24,17 @@ impl CapabilityBackend {
     }
 
     /// The file `path`'s bytes digest to, when this backend has a revision
-    /// key, and where it resolved when read.
+    /// key, and which file they were read from.
     pub(super) fn source_of(
         &self,
         path: &str,
         bytes: &[u8],
-        resolved: Option<std::path::PathBuf>,
+        id: Option<(u64, u128)>,
     ) -> ServedSource {
         ServedSource {
             path: path.to_string(),
             digest: self.revision_key.map(|key| part_digest(&key, bytes)),
-            resolved,
+            id,
         }
     }
 

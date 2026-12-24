@@ -530,6 +530,9 @@ pub(crate) enum UnreadableReason {
     NoPermission,
     /// It was read but did not parse, or the read failed otherwise.
     DidNotParse,
+    /// A capability file that changed again while it was being checked: it
+    /// is judged on the next pass.
+    ChangedWhileChecked,
 }
 
 impl UnreadableReason {
@@ -539,6 +542,7 @@ impl UnreadableReason {
             Self::NotAReadableFile => "not_a_readable_file",
             Self::NoPermission => "no_permission",
             Self::DidNotParse => "did_not_parse",
+            Self::ChangedWhileChecked => "changed_while_checked",
         }
     }
 }

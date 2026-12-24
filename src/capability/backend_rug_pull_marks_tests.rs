@@ -52,18 +52,22 @@ fn marked_then_put_back(changed: &str) -> (Fx, super::CapabilityBackend) {
 }
 
 /// One check held at `step`; `between` runs while it is held. Returns the
-/// record of each change the check listed.
+/// record of each change the check listed, and each file it left unjudged
+/// with the reason shown.
 fn check_holding(
     backend: &super::CapabilityBackend,
     step: Step,
     between: impl FnOnce(),
-) -> Vec<super::RugPullRecord> {
+) -> (Vec<super::RugPullRecord>, Vec<(String, &'static str)>) {
     let (gate, arrived, release) = Gate::open(step);
     std::thread::scope(|scope| {
         let checking = scope.spawn(|| {
             op_gate::arm_quiet(vec![gate]);
-            let changes = backend.current_mismatches().changes.into_iter();
-            changes.map(|(record, _, _)| record).collect()
+            let pass = backend.current_mismatches();
+            let listed = pass.changes.into_iter().map(|(record, _, _)| record);
+            let unjudged = pass.unreadable.into_iter();
+            let unjudged = unjudged.map(|(record, fault)| (record.file, fault.reason().as_str()));
+            (listed.collect(), unjudged.collect())
         });
         wait(&arrived, "the check reaches its step");
         between();
@@ -105,8 +109,9 @@ fn a_mark_of_other_bytes_made_before_the_clear_survives_it() {
 
 /// The check read its records, then the lock changes and a reload marks the
 /// file under the newer lock before the check reads the locks. The check
-/// judges by locks at least as new as its records: it clears nothing, and
-/// what it lists was judged by the newer lock, not the one its records saw.
+/// judges by locks at least as new as its records, so both refuse the file:
+/// it clears nothing, keeps nothing as the old lock judged it, and leaves the
+/// newer mark, made under the newer lock, for the next pass.
 #[test]
 fn a_mark_under_a_newer_lock_is_not_cleared_by_a_check_that_began_before_it() {
     let (fx, backend) = marked_then_put_back(&cap_yaml("foo", "changed text"));
@@ -115,35 +120,42 @@ fn a_mark_under_a_newer_lock_is_not_cleared_by_a_check_that_began_before_it() {
         lock.digest().to_owned()
     };
     let older = digest(&backend);
-    let listed = check_holding(&backend, Step::TickRecords, || {
+    let (listed, unjudged) = check_holding(&backend, Step::TickRecords, || {
         fx.lock(&[(0, "a.yaml", &cap_yaml("foo", "a later review"), "foo")]);
         runtime().block_on(backend.reload()).expect("reloads");
     });
     let newer = digest(&backend);
     assert_ne!(newer, older, "the lock did change");
-    assert!(recorded(&backend), "the mark under the newer lock is kept");
-    let digests: Vec<String> = listed.into_iter().map(|r| r.lock_digest).collect();
-    assert_eq!(digests, vec![newer], "listed as the newer lock judged it");
+    let stored = backend.rug_pull_records();
+    let stored = stored.iter().find(|r| r.file.ends_with("a.yaml"));
+    let stored = stored.expect("the mark under the newer lock is kept");
+    assert_eq!(stored.lock_digest, newer, "made under the newer lock");
+    assert!(listed.is_empty(), "none listed as the old lock saw it");
+    let reasons: Vec<&str> = unjudged.iter().map(|(_, why)| *why).collect();
+    assert_eq!(reasons, vec!["changed_while_checked"], "for the next pass");
 }
 
 /// The check found the file refused by both locks and is about to store its
 /// rebuilt record. Meanwhile the file is edited again and a reload marks the
-/// newer bytes. The rebuild changes nothing, and the check lists the record
-/// that is stored, the newer one, not the one it built from older bytes.
+/// newer bytes. The rebuild writes nothing, and the check does not list the
+/// newer mark with the older bytes it read: it leaves the file unjudged for
+/// this pass, and the next pass judges the newer bytes.
 #[test]
-fn a_rebuild_overtaken_by_a_newer_mark_lists_the_newer_mark() {
+fn a_rebuild_overtaken_by_a_newer_mark_leaves_it_to_the_next_pass() {
     let fx = Fx::new(1);
     let backend = fx.backend();
     fx.lock(&[(0, "a.yaml", &good(), "foo")]);
     fx.write(0, "a.yaml", &cap_yaml("foo", "changed text"));
     runtime().block_on(backend.reload()).expect("loads");
-    let listed = check_holding(&backend, Step::TickClear, || {
-        fx.write(0, "a.yaml", &cap_yaml("foo", "changed once more"));
+    let newest = cap_yaml("foo", "changed once more");
+    let (listed, unjudged) = check_holding(&backend, Step::TickClear, || {
+        fx.write(0, "a.yaml", &newest);
         runtime().block_on(backend.reload()).expect("reloads");
     });
-    let stored = backend.rug_pull_records();
-    let stored = stored.iter().find(|r| r.file.ends_with("a.yaml"));
-    let stored = stored.expect("the newer mark is kept");
-    let listed: Vec<&str> = listed.iter().map(|r| r.actual.as_str()).collect();
-    assert_eq!(listed, vec![stored.actual.as_str()], "listed as stored");
+    assert!(listed.is_empty(), "not listed with the older bytes");
+    let reasons: Vec<&str> = unjudged.iter().map(|(_, why)| *why).collect();
+    assert_eq!(reasons, vec!["changed_while_checked"], "unjudged this pass");
+    let next = backend.current_mismatches().changes;
+    let contents: Vec<&str> = next.iter().map(|(_, text, _)| text.as_str()).collect();
+    assert_eq!(contents, vec![newest.as_str()], "the next pass reads them");
 }

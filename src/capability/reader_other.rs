@@ -46,7 +46,7 @@ pub(super) fn read_located(
     #[cfg(test)] _hook: Option<&dyn Fn(usize)>,
 ) -> Result<Located, Why> {
     let mut ctx = Ctx::new(bounds);
-    let mut dir = open_root(root).map_err(|e| failed(&e))?;
+    let mut dir = open_root(root).map_err(|e| Why::Root(e.kind()))?;
     let parts: Vec<_> = relative.components().collect();
     let Some((last, dirs)) = parts.split_last() else {
         return Err(Why::NotRegular);
@@ -343,14 +343,12 @@ impl Ctx<'_> {
             self.skipped(Bound::Staging, 1);
             return Err(Stop);
         }
+        // Taken from the handle about to be read, so it names those bytes.
+        let id = crate::win_acl::file_identity(&file).ok();
         match read_held(file, self.bounds.file_bytes.min(left)) {
             Ok(bytes) => {
                 self.staged += bytes.len() as u64;
-                self.out.files.push(ReadFile {
-                    path,
-                    bytes,
-                    resolved: None,
-                });
+                self.out.files.push(ReadFile { path, bytes, id });
             }
             Err(why) => self.unread(path, why),
         }
