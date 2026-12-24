@@ -128,6 +128,50 @@ pub(crate) fn skip_or_fail(requirement: &str) {
     }
 }
 
+/// Whether `root` is the unpacked published crate: `cargo package` writes `Cargo.toml.orig` into it, and an unpacked
+/// crate has no `.git`. A checkout with a stray `Cargo.toml.orig` still has its `.git` (a file in a worktree, a
+/// directory otherwise), so it is not mistaken for one. The one such test; [`skip_unshipped`]'s callers ask it.
+#[allow(
+    dead_code,
+    reason = "parts without a packaged-crate check never call it"
+)]
+pub(crate) fn packaged_crate_at(root: &std::path::Path) -> bool {
+    root.join("Cargo.toml.orig").exists() && !root.join(".git").exists()
+}
+
+/// The workspace's other crates' folder (`crates/` under `root`), the one way a test reaches it: the unpacked
+/// published crate has no such folder (cargo packages each member on its own), so there it skips through
+/// [`skip_unshipped`] and gives `None`. In a checkout it panics when the folder is missing or holds no folder, so a
+/// scan cannot pass over nothing.
+#[allow(dead_code, reason = "parts without a scan never call it")]
+pub(crate) fn nested_crates_dir(root: &std::path::Path) -> Option<std::path::PathBuf> {
+    let packaged = packaged_crate_at(root);
+    if packaged {
+        skip_unshipped(packaged, "crates/, the workspace's other crates");
+        return None;
+    }
+    let dir = root.join("crates");
+    let listing =
+        std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("cannot list {}: {e}", dir.display()));
+    let has_crate = listing.flatten().any(|entry| entry.path().is_dir());
+    assert!(has_crate, "{} holds no crate in a checkout", dir.display());
+    Some(dir)
+}
+
+/// `path` under `base`, written with `/` whatever the platform: the one form the source scans key files by.
+#[allow(dead_code, reason = "parts without a scan never call it")]
+pub(crate) fn slash_path(base: &std::path::Path, path: &std::path::Path) -> String {
+    let inner = path.strip_prefix(base).unwrap_or(path);
+    let parts: Vec<String> = inner
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    parts.join("/")
+}
+
 /// [`skip_unshipped`]'s rule, apart so its rows can state every case. In the unpacked published crate a file the
 /// package leaves out is missing by design, a property of the crate and not of the host, so the test skips in every
 /// mode. Anywhere else the missing file is [`skip_or_fail`]'s missing requirement: it fails in required mode. A
@@ -147,7 +191,7 @@ pub(crate) fn unshipped_verdict(
 
 /// The one way a test skips because the crate under test is the unpacked published crate and the repository file it
 /// needs is one the package leaves out on purpose (Cargo.toml `include`). `packaged` is the caller's own check of the
-/// crate it reads (`Cargo.toml.orig` and no `.git`: `boundary_pins::packaged`). In a packaged crate it prints
+/// crate it reads ([`packaged_crate_at`]). In a packaged crate it prints
 /// `skipped (not shipped in the packaged crate): <what>` in every mode; in a checkout it is [`skip_or_fail`]. The
 /// caller returns right after it (`scripts/ci/check_rust_skips.py` checks that).
 ///
@@ -393,5 +437,36 @@ mod tests {
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "{err}");
         assert!(err.contains("\"yes\""), "{err}");
+    }
+
+    /// N1: the packaged marker (and no `.git`) gives `None`; a checkout with a crate folder gives the folder.
+    #[test]
+    fn n1_the_nested_crates_dir_is_none_when_packaged_and_the_folder_otherwise() {
+        let packaged = tempfile::tempdir().expect("tempdir");
+        std::fs::write(packaged.path().join("Cargo.toml.orig"), "").expect("marker");
+        assert_eq!(super::nested_crates_dir(packaged.path()), None);
+        let checkout = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(checkout.path().join("crates/inner")).expect("mkdir");
+        assert_eq!(
+            super::nested_crates_dir(checkout.path()),
+            Some(checkout.path().join("crates"))
+        );
+    }
+
+    /// N2: a checkout without the folder fails, so a scan cannot pass over nothing.
+    #[test]
+    #[should_panic(expected = "cannot list")]
+    fn n2_a_checkout_without_the_nested_crates_dir_panics() {
+        let checkout = tempfile::tempdir().expect("tempdir");
+        let _ = super::nested_crates_dir(checkout.path());
+    }
+
+    /// N3: a checkout whose folder holds no crate fails too.
+    #[test]
+    #[should_panic(expected = "holds no crate")]
+    fn n3_an_empty_nested_crates_dir_panics() {
+        let checkout = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(checkout.path().join("crates")).expect("mkdir");
+        let _ = super::nested_crates_dir(checkout.path());
     }
 }

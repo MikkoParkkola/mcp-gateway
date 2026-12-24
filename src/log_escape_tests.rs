@@ -313,20 +313,6 @@ fn test_only(rel: &str) -> bool {
         || rel.starts_with("src/test_support/")
 }
 
-fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            rust_files(&path, out);
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            out.push(path);
-        }
-    }
-}
-
 /// LOGINJ.6: production code builds a text layer or installs a subscriber
 /// only in `setup_tracing`, and its text layer goes through `escaping`, so
 /// no production text layer can bypass the escape.
@@ -334,8 +320,10 @@ fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 fn every_production_text_layer_goes_through_escaping() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    rust_files(&root.join("src"), &mut files);
-    rust_files(&root.join("crates"), &mut files);
+    crate::test_source_files::rust_files(&root.join("src"), &mut files);
+    if let Some(nested) = crate::test_wait::nested_crates_dir(root) {
+        crate::test_source_files::rust_files(&nested, &mut files);
+    }
     let mut stray = Vec::new();
     for path in files {
         let rel = path

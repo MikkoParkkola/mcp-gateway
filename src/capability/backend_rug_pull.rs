@@ -6,6 +6,8 @@ use tracing::warn;
 
 use super::super::lock::Lock;
 use super::super::verify::{Finding, Verdict, judge};
+#[cfg(feature = "webui")]
+use super::owner_part::{Action, Answer, answer, decide};
 use super::{CapabilityBackend, RugPullReason, RugPullRecord, compute_capability_hash};
 
 impl CapabilityBackend {
@@ -100,16 +102,36 @@ impl CapabilityBackend {
             return;
         }
         let admitted = self.loaded_from.read().clone();
+        // The findings were judged under the lock in force: a full reload
+        // marks after its commit, a per-root load under the lock it read.
+        #[cfg(feature = "webui")]
+        let judged_by = self
+            .lock_in_force()
+            .map(|lock| lock.digest().to_owned())
+            .unwrap_or_default();
         for finding in mismatches {
             let Some(mut record) = record_of(finding) else {
                 continue;
             };
+            #[cfg(feature = "webui")]
+            record.lock_digest.clone_from(&judged_by);
             record.loaded_as = admitted
                 .get(&record.file)
                 .cloned()
                 .or_else(|| self.earlier_name(&record.file));
             self.mark_rug_pull(record);
         }
+    }
+
+    /// Whether the catalogue serves a capability loaded from `file`. By the
+    /// file, not the name: another file may serve the same name.
+    #[cfg(feature = "webui")]
+    pub(crate) fn serves_file(&self, file: &str) -> bool {
+        let caps = self.capabilities.read();
+        caps.sources
+            .iter()
+            .flatten()
+            .any(|source| source.path == file)
     }
 
     /// Clear the record for `file` only if its observed hash is still
@@ -133,16 +155,15 @@ impl CapabilityBackend {
     #[cfg(feature = "webui")]
     pub(crate) fn current_mismatches(&self) -> Mismatches {
         let mut mismatches = Mismatches::default();
-        // The records first, then the lock: a scan that records against a
-        // newer lock meanwhile is judged by a lock at least as new.
+        // The records first, then the locks: a mark made under a newer lock
+        // meanwhile is judged by locks at least as new.
         let records = self.rug_pull_records();
-        let lock = self.lock_on_disk_now();
+        let in_force = self.lock_in_force();
+        let on_disk = self.lock_on_disk_raw();
         for record in records {
-            // A record made against the lock is judged by the lock again.
-            if let Some(lock) = lock.as_deref()
-                && !record.root.is_empty()
-            {
-                Self::reconcile_locked(self, lock, record, &mut mismatches);
+            // A record made against a lock is judged by both locks again.
+            if !record.root.is_empty() {
+                self.reconcile_locked(in_force.as_deref(), &on_disk, record, &mut mismatches);
                 continue;
             }
             // Re-read under the configured root it was found in, with the
@@ -209,11 +230,19 @@ impl CapabilityBackend {
         mismatches
     }
 
-    /// One record made against the lock, judged again from a confined re-read
-    /// of its file: still refused keeps it (with its bytes), approved,
-    /// unapproved or gone clears it, an unreadable file leaves it unjudged.
+    /// One record made against a lock, judged again from a confined re-read of
+    /// its file under the lock in force and the lock on disk now (`Ok(None)`:
+    /// no lock file; `Err`: one that cannot be used). Gone clears it, an
+    /// unreadable file leaves it unjudged; otherwise [`decide`] says whether
+    /// it is cleared, kept as last judged, or rebuilt under the disk lock.
     #[cfg(feature = "webui")]
-    fn reconcile_locked(&self, lock: &Lock, record: RugPullRecord, out: &mut Mismatches) {
+    fn reconcile_locked(
+        &self,
+        in_force: Option<&Lock>,
+        on_disk: &Result<Option<Lock>, ()>,
+        record: RugPullRecord,
+        out: &mut Mismatches,
+    ) {
         use super::super::reader::{Bounds, Why, read_in};
         let read = read_in(
             Path::new(&record.root),
@@ -236,28 +265,44 @@ impl CapabilityBackend {
                 return;
             }
         };
-        let judged = judge(lock, &record.root, &record.relative, &record.file, &bytes);
-        match judged.finding {
-            Some(found) if matches!(found.verdict, Verdict::Mismatch | Verdict::Shadowing) => {
-                let actual = crate::hashing::sha256_hex(&bytes);
-                let content = String::from_utf8_lossy(&bytes).into_owned();
-                // What an accept is checked against comes from this same pass:
-                // the entry that judged the bytes, the lock it sits in, and the
-                // verdict now, not the one the record was made with.
-                let record = RugPullRecord {
-                    expected: found.expected,
-                    lock_digest: lock.digest().to_owned(),
-                    reason: if found.verdict == Verdict::Shadowing {
-                        RugPullReason::Shadowing
-                    } else {
-                        RugPullReason::Mismatch
-                    },
-                    ..record
-                };
-                out.changes.push((record, content, actual));
-            }
-            _ => {
+        let (root, relative, file) = (&record.root, &record.relative, &record.file);
+        let in_force_says = in_force.map_or(Answer::Unavailable, |lock| {
+            answer(lock, root, relative, file, &bytes).0
+        });
+        // The disk lock with its answer and the entry it judged against.
+        let disk = on_disk.as_ref().map(|lock| {
+            lock.as_ref()
+                .map(|lock| (lock, answer(lock, root, relative, file, &bytes)))
+        });
+        let disk_says = match &disk {
+            Ok(Some((_, (says, _)))) => *says,
+            Ok(None) => Answer::NoEntry,
+            Err(()) => Answer::Unavailable,
+        };
+        let actual = crate::hashing::sha256_hex(&bytes);
+        let content = String::from_utf8_lossy(&bytes).into_owned();
+        match decide(in_force_says, disk_says) {
+            Action::Clear => {
                 self.clear_rug_pull_if(&record.file, &record.actual);
+            }
+            Action::Keep => out.changes.push((record, content, actual)),
+            Action::Rebuild => {
+                // Both locks refuse, so the disk lock is present. What an
+                // accept is checked against comes from this same pass: the
+                // entry that judged the bytes, the lock it sits in, and the
+                // verdict now.
+                let rebuilt = disk
+                    .ok()
+                    .flatten()
+                    .and_then(|(lock, (_, (root, relative)))| {
+                        lock_record(lock, root, relative, &record.file, &bytes)
+                    });
+                let rebuilt = rebuilt.map(|found| RugPullRecord {
+                    loaded_as: record.loaded_as.clone(),
+                    ..found
+                });
+                let listed = rebuilt.unwrap_or(record);
+                out.changes.push((listed, content, actual));
             }
         }
     }
@@ -383,7 +428,14 @@ fn lock_record(
     bytes: &[u8],
 ) -> Option<RugPullRecord> {
     let finding = judge(lock, root, relative, source, bytes).finding?;
-    record_of(&finding)
+    let record = record_of(&finding)?;
+    // The lock that judged it, so an accept is checked against that lock.
+    #[cfg(feature = "webui")]
+    let record = RugPullRecord {
+        lock_digest: lock.digest().to_owned(),
+        ..record
+    };
+    Some(record)
 }
 
 /// The record for a finding the lock refuses: the one constructor a scan and a

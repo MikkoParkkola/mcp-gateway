@@ -130,6 +130,34 @@ const WRAPPED: &[(&str, &str)] = &[
         "r29c_a_double_forked_escapee_is_gone_after_a_client_disconnect",
     ),
     (
+        "preview_route_linux",
+        "r31_pre_the_fake_npm_on_the_gateways_path_is_the_one_run",
+    ),
+    (
+        "preview_route_linux",
+        "r31_hook_a_lock_without_the_canary_fails_at_npm_install",
+    ),
+    (
+        "preview_route_linux",
+        "r31_key_the_lock_entrys_name_stays_out_of_the_422",
+    ),
+    (
+        "preview_route_linux",
+        "r31_peer_a_peers_name_stays_out_of_the_422",
+    ),
+    (
+        "preview_route_linux",
+        "r31_dep_range_a_dependencys_name_stays_out_of_the_422",
+    ),
+    (
+        "preview_route_linux",
+        "r31_dep_missing_a_missing_dependencys_name_stays_out_of_the_422",
+    ),
+    (
+        "preview_route_linux",
+        "r31_registry_name_a_quotable_name_stays_out_of_the_422",
+    ),
+    (
         "preview_sandbox_inherited_fd",
         "an_inherited_descriptor_makes_the_preview_refuse",
     ),

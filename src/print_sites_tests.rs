@@ -16,13 +16,14 @@
 //! function imported under another name is not seen, nor is a handle created outside the scanned tree.
 
 use std::collections::BTreeSet;
-use std::path::{Component, Path};
+use std::path::Path;
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::visit::Visit;
 
 use crate::test_source_files::rust_files;
 use crate::test_source_text::test_only;
+use crate::test_wait::slash_path;
 
 /// Macros that print to stdout or stderr themselves.
 const PRINT_MACROS: [&str; 5] = ["println", "eprintln", "print", "eprint", "dbg"];
@@ -30,8 +31,8 @@ const PRINT_MACROS: [&str; 5] = ["println", "eprintln", "print", "eprint", "dbg"
 /// Functions that hand out a process stream.
 const STREAMS: [&str; 2] = ["stdout", "stderr"];
 
-/// The trees scanned, from the crate's manifest directory.
-const TREES: [&str; 2] = ["src", "crates"];
+// The trees scanned, from the crate's manifest directory: `src`, and the workspace's other crates through
+// `test_wait::nested_crates_dir` (the packaged crate has none).
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Site {
@@ -262,19 +263,6 @@ fn test_file(rel: &str) -> bool {
         || rel.starts_with("src/test_support/")
 }
 
-/// `path` under `base`, written with `/` whatever the platform.
-fn slash_path(base: &Path, path: &Path) -> String {
-    let inner = path.strip_prefix(base).unwrap_or(path);
-    let parts: Vec<String> = inner
-        .components()
-        .filter_map(|c| match c {
-            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect();
-    parts.join("/")
-}
-
 /// One allowlist row of `print_sites.tsv`.
 struct Allowed {
     tier: char,
@@ -334,16 +322,16 @@ fn covered(site: &Site, rows: &[Allowed]) -> bool {
 fn production_sites() -> Vec<Site> {
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut parsed = Vec::new();
-    for tree in TREES {
-        let mut paths = Vec::new();
-        rust_files(&base.join(tree), &mut paths);
-        for file in paths {
-            let rel = slash_path(base, &file);
-            let source = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{rel}: {e}"));
-            let tree =
-                syn::parse_file(&source).unwrap_or_else(|e| panic!("{rel} does not parse: {e}"));
-            parsed.push((rel, tree));
-        }
+    let mut paths = Vec::new();
+    rust_files(&base.join("src"), &mut paths);
+    if let Some(nested) = crate::test_wait::nested_crates_dir(base) {
+        rust_files(&nested, &mut paths);
+    }
+    for file in paths {
+        let rel = slash_path(base, &file);
+        let source = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        let tree = syn::parse_file(&source).unwrap_or_else(|e| panic!("{rel} does not parse: {e}"));
+        parsed.push((rel, tree));
     }
     // A module a test-only file declares is test-only too, so repeat until no new stem appears.
     let mut stems: Vec<String> = Vec::new();

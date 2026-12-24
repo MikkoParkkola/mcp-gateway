@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::{
     AccessKey, CapabilityChange, CapabilityFinding, ChangeKey, ChangeReason, DecisionSet,
-    FindingKind, LogPos, display,
+    FindingKind, LogPos, Serving, display,
 };
 use crate::identity_grants::GrantScope;
 
@@ -268,8 +268,10 @@ fn changed_capabilities(set: &mut DecisionSet, live: &mut Vec<String>) -> (Vec<D
                 "scan": scan,
                 "scan_basis": "inferred",
                 "scan_reason": scan.is_none().then_some("unparsed"),
-                "tools_off": 1,
-                "off_since": time(observed),
+                "tools_off": u8::from(change.serving == Serving::Off),
+                // Off since the change was seen: the catalogue keeps no time
+                // of the unload itself.
+                "off_since": (change.serving == Serving::Off).then(|| time(observed)),
                 "observed_at": time(observed),
                 "refused_calls": null,
                 "refused_calls_reason": "not_linked",

@@ -329,6 +329,38 @@ match it found and whether it was killed. A process that `exec`s itself with an 
 sandboxed with no network. No text on macOS says the processes are "gone" or "stopped"; it reports the group
 kill and the scan.
 
+**The home's teardown removes one file and two empty directories, never a tree** (amended 2026-12-20). Each
+preview's directory, `<temp>/mcp-gateway-previews/<gateway>/<preview>/` (mode 0700, held open from creation),
+holds only the image file (mode 0600) and its mount point. Everything the preview writes lives inside the
+image. The mount point is made with mode 0000 before the attach, so if the volume goes away while the preview
+runs, nothing can be written into the bare folder. At attach the volume mounted there is read through
+the held directory: it must be APFS and no larger than 1 GiB. The image's own whole disk is taken from what our
+attach of our image file prints (its first entry, the one moment that binding is certain); detaches name it,
+and the image counts as detached only when nothing is mounted at the home and that disk is gone. The volume's
+disk only tells whether our volume is still mounted here: a forced detach is used only while it is; a volume
+unmounted from outside whose image disk is still attached gets a plain detach only, so a reused disk number can
+at worst detach an idle image cleanly, never a busy one. **Three prerequisites keep macOS command previews off
+until all land:** the run profile's deny of mode and flag changes on the home; teardown evidence and the
+volume binding coming from `hdiutil info` (at attach and in the sweep); and the root, gateway folder, preview
+folder and mount point carrying no extended ACL, checked and refused (an inherited ACL could make the bare
+mode-0000 mount point writable after an unmount, which would let a preview write past the 1 GiB bound). Until
+then the one residual of the disk binding is a disk number reused after an outside detach. Teardown,
+once the detach is confirmed: rmdir the
+mount point, then unlink the image (only a regular file), then rmdir the preview directory (only while its
+name still resolves to the directory made), all through the held descriptors. rmdir refuses a non-empty or
+mounted directory, so a leftover or a live mount stops teardown instead of being entered; an entry already gone
+counts as done, so an interrupted teardown can run again. Each path-named `hdiutil` step (create, attach,
+detach) first checks that the preview directory is still the one made. Why: an earlier design removed the
+preview directory recursively, and three review rounds each found a new way for that walk to reach the wrong
+place (a mount appearing between scan and open, a swapped folder). Removing the walk removes that class of
+fault. The image is unlinked only with evidence that no device holds it: the one teardown function takes an
+argument with two sources only: no attach was ever tried in this directory, or the image's own disk, named by
+our attach's output, has vanished while the mount point is bare. Each piece of evidence belongs to one
+directory. Lacking it (the attach erred, ran out of time, left no mount here or never named the disk; or the
+volume went away but its disk remained), cleanup removes nothing and detaches only what it confirmed itself. What is left in place is logged at WARN with its path; the sweep of a dead gateway's previews (finding a
+volume by its backing image, a lock on the preview directory, a quarantine for non-empty leftovers) is a
+separate, later step.
+
 **Probe and refusal (SBX.5).** At gateway start the launcher creates a canary file under the gateway's data
 dir, runs the run profile against `/bin/cat <canary>` and requires `EPERM`, then runs `<interpreter> --version` under the same profile with the real preview home and requires success ("Operation not permitted"); any
 other result, `sandbox-exec` missing included, refuses every command preview with the reason. ENOENT never

@@ -101,12 +101,10 @@ betas. Before the fold,
 every pull request that `docs/release/v4.0.0-release-notes-DRAFT.md` cites must be merged,
 or its mention removed from the draft.
 
-0. Give `[4.0.0-beta.3]` its section, if it still has none. beta.3 was tagged without a
-   fold, so its entries are the 43 `[Unreleased]` bullets of the `v4.0.0-beta.3` tree plus the
-   fragments in that tree. Render them with that tree's own
-   `scripts/release/changelog_fragments.py assemble --dry-run` and add the section, as history,
-   above `[4.0.0-beta.2]`, with the preface line "Included again in 4.0.0, which is
-   cumulative; this section is history." Delete no fragment: `[4.0.0]` collects them again.
+0. `[4.0.0-beta.3]` already has its section, added after the tag as history above
+   `[4.0.0-beta.2]`; nothing to do here. beta.3 was tagged without a fold, so that section holds
+   the `[Unreleased]` bullets and fragments of the `v4.0.0-beta.3` tree, and no fragment was
+   deleted for it: `[4.0.0]` collects them again.
 1. Rename `## [Unreleased]` to `## [4.0.0] - <date>`.
 2. Move every bullet of `## [4.0.0] - Unreleased`, and its upgrading and performance-numbers
    notes, into the matching subsection of the new heading. Copy (don't move) into the new heading every

@@ -148,6 +148,8 @@ mod admission_identity;
 mod attestation_tasks;
 /// MIK-7828.FIX.2: a running task's caller key outlives the idle TTL.
 #[cfg(tp5)]
+mod cache_task_write;
+#[cfg(tp5)]
 mod caller_key_ttl;
 /// G4: a task keys its arm and hints on its caller.
 #[cfg(tp5)]

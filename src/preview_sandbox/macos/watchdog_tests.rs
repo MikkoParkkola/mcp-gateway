@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::{BOUND, EVERY, Group, Killing, Stop, Watchdog};
+use super::{BOUND, EVERY, Group, Kill, Killing, Stop, Watchdog};
 
 /// The longest a row waits for an event that a working watchdog gives within
 /// a few passes.
@@ -47,6 +47,9 @@ struct Script {
     lingers: AtomicUsize,
     /// Set once a kill took that the group did not outlive: it is empty.
     emptied: AtomicBool,
+    /// Every kill is refused by the system, and the kill's own listing then
+    /// shows no live member: the kill took by seeing the group empty.
+    kill_sees_empty: AtomicBool,
     /// When set, the first kill, taken or not, waits here until told to go
     /// on: the row's pause point between the first kill and the next pass.
     hold_first_kill: Mutex<Option<Receiver<()>>>,
@@ -108,14 +111,15 @@ impl Group for Fake {
         !reused
     }
 
-    fn kill(&mut self) -> bool {
+    fn kill(&mut self) -> Kill {
         let tried = self.0.kills.fetch_add(1, Ordering::SeqCst);
         assert_ne!(
             *self.0.panicking_kill.lock().expect("lock"),
             Some(tried),
             "the scripted kill panics"
         );
-        let took = !self.0.failing_kills.lock().expect("lock").contains(&tried);
+        let seen_empty = self.0.kill_sees_empty.load(Ordering::SeqCst);
+        let took = seen_empty || !self.0.failing_kills.lock().expect("lock").contains(&tried);
         if took {
             self.0.took_once.store(true, Ordering::SeqCst);
             let outlived = self
@@ -133,7 +137,11 @@ impl Group for Fake {
         if let Some(go_on) = hold {
             let _ = go_on.recv_timeout(PATIENCE);
         }
-        took
+        match (seen_empty, took) {
+            (true, _) => Kill::SeenEmpty,
+            (false, true) => Kill::Signalled,
+            (false, false) => Kill::NotTaken,
+        }
     }
 }
 
@@ -533,6 +541,26 @@ fn cell_gave_up_when_every_listing_after_a_kill_fails() {
     );
     let drain = super::DRAIN_PASSES as usize;
     assert_eq!(kills(&script), 1 + drain);
+}
+
+#[test]
+fn cell_kill_seen_empty_reports_emptied_though_every_later_listing_fails() {
+    // The system refuses the signal and the kill's own listing shows no live
+    // member: that listing worked, so the group is emptied, and the listings
+    // that fail after it cannot take that back.
+    let (script, _rx) = new_script(vec![Some(vec![11])], &[(11, 5000)]);
+    script.kill_sees_empty.store(true, Ordering::SeqCst);
+    script
+        .failing_after_kill
+        .store(usize::MAX, Ordering::SeqCst);
+    let finished = finished_after(watch(&script), &script, 1);
+    assert_eq!(finished.stop, Some(Stop::OverBound { seen: 5000 }));
+    assert_eq!(
+        finished.killing,
+        Killing::Emptied,
+        "the kill's own listing showed the group empty"
+    );
+    assert_eq!(kills(&script), 1, "no kill after the group was seen empty");
 }
 
 #[test]

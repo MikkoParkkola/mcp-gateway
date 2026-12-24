@@ -1,0 +1,1 @@
+src/gateway/router/backend_handlers/direct_dispatch/forward.rs	write_guard	1	Keeps the response cache honest after a write: counts a direct forward as a write for the restart preview and returns the guard that strands the backend's cached reads when the call ends; it refuses nothing, grants nothing and decides no access

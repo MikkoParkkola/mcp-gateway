@@ -764,6 +764,8 @@ pub(crate) mod route_seam_tests;
 mod start_rows;
 #[cfg(test)]
 pub(crate) mod test_marker_scan;
+#[cfg(test)]
+mod test_npm_shim;
 // The rows plant the plan's fault, which only a debug build has.
 #[cfg(all(test, debug_assertions))]
 mod status_rows;

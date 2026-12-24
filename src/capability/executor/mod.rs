@@ -334,8 +334,11 @@ impl CapabilityExecutor {
         // Check cache first. Loopback-relaxed fetches never enter the store.
         // The key uses the invoke-path snapshot on `context` (revision, profile,
         // epoch, already-resolved cache_binding), never a reload of the Arcs.
+        // Every capability shares one write count (no capability field names a
+        // service its siblings share), taken once so the store below reuses it.
         let cache_key = if capability.is_cacheable() && !context.allow_loopback_egress {
             self.build_cache_key(capability, &params, &context)
+                .map(|key| format!("{key}|w={}", self.cache.writes_seen("")))
         } else {
             None
         };
@@ -352,6 +355,9 @@ impl CapabilityExecutor {
             return Ok(cached);
         }
 
+        // A capability not declared read-only may write: held across the
+        // dispatch, it strands every cached capability read when it ends.
+        let _wrote = (!capability.metadata.read_only).then(|| self.cache.wrote(""));
         // A process-running provider (MIK-7782) has its own executor; every
         // other provider routes through the protocol executor trait.
         let (response, protocol) = if let Some(process) = process::spawned_process(capability) {

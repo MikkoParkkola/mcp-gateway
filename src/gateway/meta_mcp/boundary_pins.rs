@@ -74,6 +74,8 @@ mod notification_egress;
 #[cfg(tp2)]
 mod packaged;
 #[cfg(tp2)]
+mod packaged_suite_tests;
+#[cfg(tp2)]
 mod pinned_generation;
 #[cfg(tp2)]
 mod pinned_role_mapping;

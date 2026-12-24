@@ -534,7 +534,10 @@ async fn t2b_control_repeated_refusals_keep_every_cached_answer_servable() {
             "tool",
             &serde_json::json!({"a": 1}),
             "",
-            &super::support::CachePrincipal::Caller("bob".to_string()),
+            (
+                &super::support::CachePrincipal::Caller("bob".to_string()),
+                0,
+            ),
             &RetryFields::default(),
             KeyContext {
                 routing_profile: "default",
