@@ -257,6 +257,7 @@ fn phase_profile(home: &Path, protected: &[PathBuf], reach: Reach) -> String {
         home,
         protected,
         reach,
+        trust: None,
     })
     .expect("the phase profile")
     .text

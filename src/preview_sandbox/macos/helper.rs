@@ -67,6 +67,7 @@ fn exec(plan: &Plan) -> Result<Infallible, String> {
         home: &home,
         protected: &protected,
         reach: Reach::Nothing,
+        trust: None,
     };
     let profile = profile::build(&inputs).map_err(|refusal| match refusal {
         Refusal::Step(step) => step,

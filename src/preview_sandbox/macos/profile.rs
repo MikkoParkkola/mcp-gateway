@@ -27,6 +27,11 @@ pub(super) struct ProfileInputs<'a> {
     pub(super) home: &'a Path,
     pub(super) protected: &'a [PathBuf],
     pub(super) reach: Reach,
+    /// The folder inside `home` that holds a fetch's trust files (the CA
+    /// bundle and the empty npmrc files), canonical like `home`. Every phase
+    /// may read it and none may write it: the fetch's second step trusts
+    /// what is there. `None` when the preview fetches nothing.
+    pub(super) trust: Option<&'a Path>,
 }
 
 /// A profile's text and the values it enforces, for the `Isolation` report.
@@ -198,6 +203,7 @@ pub(super) fn build(inputs: &ProfileInputs<'_>) -> Result<Profile, Refusal> {
     // without this rule, EPERM with it; the same call outside works).
     lines.push(format!("(deny file-write-owner {home_entry})"));
     profile.writable.push(inputs.home.display().to_string());
+    let _ = inputs.trust;
     for path in inputs.protected {
         let rule = subpath(path, "protected")?;
         lines.push(format!("(deny file-read* file-write* {rule})"));
@@ -219,3 +225,8 @@ pub(super) fn build(inputs: &ProfileInputs<'_>) -> Result<Profile, Refusal> {
 #[cfg(test)]
 #[path = "profile_tests.rs"]
 mod tests;
+
+#[cfg(tp1)]
+#[cfg(all(test, target_os = "macos"))]
+#[path = "profile_mac_tests.rs"]
+mod mac_tests;
