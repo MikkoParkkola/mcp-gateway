@@ -291,6 +291,8 @@ impl MetaMcp {
         let mut tool_descriptors =
             self.meta_projections
                 .project("gateway:meta", "mcp-gateway", &tools);
+        // Only the meta-tools: a surfaced tool appended below is a backend's.
+        mark_load_upfront(&mut tool_descriptors);
 
         // Append surfaced tools (skip in Code Mode — it uses a fixed 2-tool schema).
         if !self.code_mode_enabled {
@@ -373,8 +375,9 @@ impl MetaMcp {
     ) -> JsonRpcResponse {
         let mut tools = self.meta_tool_exposure.filter(build_code_mode_tools());
         tools.retain(|tool| CallerStanding::from(scope).permits(&tool.name));
-        let tool_descriptors =
+        let mut tool_descriptors =
             project_tool_descriptors_trust_cards("gateway:meta", "mcp-gateway", &tools);
+        mark_load_upfront(&mut tool_descriptors);
         JsonRpcResponse::success(id, tools_list_result_with_trust_cards(tool_descriptors))
     }
 
@@ -410,5 +413,36 @@ impl MetaMcp {
         }
         // No override (or static config already handles it): follow normal path.
         self.handle_tools_list_with_params(id, params, session_id, scope)
+    }
+}
+
+/// The meta-tools every first backend call goes through: search and invoke,
+/// and Code Mode's search and execute.
+const LOAD_UPFRONT: [&str; 4] = [
+    "gateway_search_tools",
+    "gateway_invoke",
+    "gateway_search",
+    "gateway_execute",
+];
+
+/// Mark the [`LOAD_UPFRONT`] entries `_meta["anthropic/alwaysLoad"]: true`.
+/// A client that defers MCP tools (Claude Code's tool search) then has them
+/// in its first request instead of searching for them first; a client that
+/// does not know the key ignores it. Every other entry is left as built.
+fn mark_load_upfront(descriptors: &mut [Value]) {
+    for descriptor in descriptors {
+        let listed = descriptor
+            .get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| LOAD_UPFRONT.contains(&name));
+        if listed
+            && let Some(meta) = descriptor.as_object_mut().and_then(|tool| {
+                tool.entry("_meta")
+                    .or_insert_with(|| Value::Object(serde_json::Map::new()))
+                    .as_object_mut()
+            })
+        {
+            meta.insert("anthropic/alwaysLoad".to_owned(), Value::Bool(true));
+        }
     }
 }
