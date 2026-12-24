@@ -122,12 +122,14 @@ RUN echo "apt cache bust: ${APT_CACHE_BUST}" \
 # the strings as written: a decoded compare can miss an edit in the last char.
 # Past npm itself, npm protects its own vendored tree; the rest are unpacked
 # over it, not installed.
+# tar 8 has the fixes but not the calls npm makes, so an adapter sits between them.
+COPY docker/tar-adapter /tmp/tar-adapter
 RUN cd /tmp && mkdir npm-patch && cd npm-patch \
     && pins="npm@12.0.2:sha512-uIXokLlBj6FpNUTQX1PmT5pz7BlIN9QlixX+zdaSNHsd0qUXsbDLr50xzY6Sw7cJVr0uzHKDOle0swmPW/p5Qw== \
 brace-expansion@5.0.12:sha512-YovQ3rzhaLMIrDjNDMkNS01tea93qhEhG5xy8f6+R0l+dw3Ki+5sCoIoI942iuLZTHWogWktgwVDhU09iNEimQ== \
 http-cache-semantics@4.3.0:sha512-M5t5LlJpS1UHMjvwRQVdFHvPISGeLAxNcrWuJkeGh0KxsqCHZ1O3NXZU/8x7cD0BDcGW8kapxMKTvwlqrNkHkA== \
 ip-address@10.3.1:sha512-1e9d3kb97NHJTIJDZW9rKqW2h6+dFa50Dy0fpPSMQp2ADje5gvKsXmdiK6dwY5t76TaTt5+P5N1Y/LoToIxP6g== \
-tar@7.5.21:sha512-XdhtCvlMywwxpCW8YEq3lOXBJpUPTR2OHHcwLPO3HwsJqOHa2Ok/oJ7ruGzp+JrKoRPVCzJwAdEjqLW/vNRPHA== \
+tar@8.2.0:sha512-vxGfN5kBxjZVoLlDE+kbbPdhK1rwJNuY4mnltxJwXEaaxm4lxL6NfAmPdZtfPfSFnzfx61PRypIhthZrjI+U8g== \
 undici@6.29.1:sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsNDh4lTFHhTr2XOZjKkYgueD12ZmGA==" \
     && for pin in ${pins}; do \
          spec="${pin%%:*}"; want="${pin#*:}"; \
@@ -142,12 +144,13 @@ undici@6.29.1:sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsND
          test "${name}" = npm && continue; \
          dest="/usr/lib/node_modules/npm/node_modules/${name}"; \
          rm -rf "${dest}"; \
+         case "${name}" in tar) cp -R /tmp/tar-adapter "${dest}" || exit 1; dest="${dest}/node_modules/tar" ;; esac; \
          mkdir -p "${dest}"; \
          tar -xzf "${name}-${ver}.tgz" -C "${dest}" --strip-components=1 || exit 1; \
          got="$(node -p "require('${dest}/package.json').version")"; \
          test "${got}" = "${ver}" || { echo "npm patch failed: ${name} is ${got}, wanted ${ver}" >&2; exit 1; }; \
        done \
-    && cd / && rm -rf /tmp/npm-patch
+    && cd / && rm -rf /tmp/npm-patch /tmp/tar-adapter
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.18@sha256:3adc3706091ce7c2fe595e669628caedd6d951551b92b258b7e7dbe06d9440bc /uv /uvx /usr/local/bin/
 

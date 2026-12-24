@@ -1,0 +1,7 @@
+{
+  "name": "mcp-gateway-npm-tar-adapter",
+  "version": "1.0.0",
+  "description": "npm 12's tar 7 calls over the real tar 8.2.0 in ./node_modules/tar; mcp-gateway's -full image only",
+  "main": "index.js",
+  "license": "PolyForm-Noncommercial-1.0.0"
+}

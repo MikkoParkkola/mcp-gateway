@@ -404,7 +404,7 @@ const KNOWN_LAUNCHES: [(&str, usize); 5] = [
     (".github/workflows/docker.yml", 1),
     (PAUSE_SCRIPT, 2),
     ("scripts/ci/smoke-image.sh", 3),
-    ("scripts/ci/smoke-full-image.sh", 6),
+    ("scripts/ci/smoke-full-image.sh", 7),
     ("scripts/dev/docker-smoke.sh", 1),
 ];
 

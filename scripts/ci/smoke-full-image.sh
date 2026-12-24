@@ -116,7 +116,17 @@ case "$(cat "${ANSWER}")" in
   *) fail "npx ran but produced unexpected output: $(cat "${ANSWER}")" ;;
 esac
 
-if ! probe "${SOLVE_TIMEOUT}" 'uvx --quiet cowsay==6.1 -t moo' uvx; then
+# npm's tar here is tar 8.2.0 behind docker/tar-adapter: the rows that matter
+# for an install (links dropped, ../ refused, damaged and cut-off archives
+# fail, .gitignore renamed, a local folder round trip), through the image's
+# own pacote, as the service user.
+if ! timeout -k 10 "${SOLVE_TIMEOUT}" docker run -e DO_NOT_TRACK=1 --rm --user 1001:1001 --pull never \
+  -v "$(cd "$(dirname "$0")" && pwd)/smoke-full-tar.js:/smoke-full-tar.js:ro" --entrypoint node \
+  "${IMAGE}" /smoke-full-tar.js; then
+  fail "npm's tar rows failed (see the PASS/FAIL lines above)"
+fi
+
+if ! probe "${SOLVE_TIMEOUT}" 'uvx--quiet cowsay==6.1 -t moo' uvx; then
   fail "uvx could not run a package: $(cat "${ANSWER}")"
 fi
 case "$(cat "${ANSWER}")" in

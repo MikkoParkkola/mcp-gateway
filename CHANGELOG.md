@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Scanning the `-full` image no longer needs any exception for node-tar.**
+  Inside the image, npm now reaches node-tar 8.2.0 through a thin adapter, so
+  npm and npx behave as before. All 18 allowlist entries for the old bundled
+  tar are gone. Replace a `-full` image with one built from this release; the
+  default image is not affected.
+
 - **The `-full` image no longer carries npm's vulnerable `http-cache-semantics`
   (CVE-2026-93750).** npm's copy is replaced with 4.3.0, checked against a
   pinned hash. Replace a `-full` image with one built from this release; the
