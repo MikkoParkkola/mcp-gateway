@@ -55,7 +55,7 @@ async function extract(file) {
   row('symlink, hardlink and absolute link dropped', !r.err && !names.some((n) => ['sym', 'hard', 'abs'].includes(n)), r.err ? r.err.message : names.join(','));
   r = await extract(put('escape', tgz([PKG, ['package/../../escaped.txt', 'out'], ['package/ok.txt', 'ok']])));
   const outside = [path.join(r.dest, 'escaped.txt'), path.join(r.dest, 'a', 'escaped.txt')].filter((f) => fs.existsSync(f));
-  row('../ writes nothing outside the target', outside.length === 0, r.err ? `error: ${r.err.message}` : `in target: ${fs.readdirSync(r.target).join(',')}`);
+  row('../ writes nothing outside the target', outside.length === 0 && !(r.err && /TIMEOUT/.test(r.err.message)), r.err ? `error: ${r.err.message}` : `in target: ${fs.readdirSync(r.target).join(',')}`);
   const big = tgz([PKG, ['package/big.bin', require('node:crypto').randomBytes(11 * 1024 * 1024)]]);
   r = await extract(put('cutoff', big.subarray(0, big.length >> 1)));
   row('cut-off tarball fails', !!r.err && !/TIMEOUT/.test(r.err.message), r.err ? `${r.err.code || ''} ${r.err.message}` : 'no error');
@@ -67,8 +67,9 @@ async function extract(file) {
   fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"dirpkg","version":"1.0.0"}');
   fs.writeFileSync(path.join(dir, 'x.txt'), 'from a folder\n');
   const dest = fs.mkdtempSync(path.join(work, 'dird-'));
+  const limit = new Promise((_, reject) => setTimeout(() => reject(new Error('TIMEOUT after 20 s')), 20000));
   try {
-    await pacote.extract(`file:${dir}`, dest, { cache, Arborist });
+    await Promise.race([pacote.extract(`file:${dir}`, dest, { cache, Arborist }), limit]);
     row('local folder round trip (tar.c)', fs.readFileSync(path.join(dest, 'x.txt'), 'utf8') === 'from a folder\n', 'ok');
   } catch (err) { row('local folder round trip (tar.c)', false, err.message); }
   console.log(`tar rows: ${failed} failed`);
