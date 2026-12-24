@@ -1,0 +1,65 @@
+# Lane pull requests run two feature-combination shards
+
+## Problem
+
+Every pull request into the release line runs all 14 feature-combination shards
+(`.github/workflows/feature-combos.yml`, called from ci.yml's `feature-combos-pr`).
+On lane pull requests that job was the largest single user of the shared hosted
+runners: about a quarter of the runner minutes in a measured day, while an
+ubuntu-24.04 job waited 43 minutes at the median. Over six weeks of failed or
+cancelled pull-request runs, a combination failed with nothing else failing 9
+times, never on a merge train, and two shards caught all 9:
+`no defaults 8/8` (`--no-default-features --features webui`) and
+`windows target 2/2` (`--no-default-features --target x86_64-pc-windows-gnu`).
+
+## Change
+
+- feature-combos.yml takes a `workflow_call` string input `shards` with two named
+  values: `lane` and `all` (the default).
+- The full job `feature-combos` keeps its id, name, matrix and steps, and runs
+  unless the input is exactly `lane`. A new job `feature-combos-lane` runs only
+  when it is exactly `lane`. The two `if`s are complements, so exactly one runs.
+- The lane job's two matrix rows are YAML aliases of the full matrix's rows, and
+  its steps are an alias of the full job's steps: same name template, same shard
+  strings, same commands. Its checks render the same names as the full job's.
+- ci.yml's `feature-combos-pr` passes `all` on a merge train (a `train/` head in
+  this repository) and `lane` on every other pull request.
+- A push, tag or dispatch has no input: the full job runs. An absent or unknown
+  value runs all 14. No job starts and exits early: a skipped job takes no runner.
+
+## How trains stay full
+
+- The merge-train tooling takes a train's required checks from each member's own
+  passed checks plus `Heavy checks (merge train)`. A lane's two passed names are
+  rendered identically by the full job on the train, so they pass there; the
+  lane job's skipped twin on the train reports under its unexpanded name, which
+  no member passed and so no train needs.
+- The train tooling's roll-up judge expands every job of the base callee's static
+  matrix and requires each expanded name on the train head. On a train only the
+  full job runs, so all 14 names must be present and pass. The lane rows being
+  members of the full matrix keeps that set the same 14.
+- The in-repo heavy gate sees only `needs.feature-combos-pr.result`, the folded
+  result of the called workflow, which would read success on 2 shards too. The
+  requirement for all 14 on a train therefore rests on the routing rows below and
+  on the train tooling's expansion, not on the heavy gate alone.
+
+## Controls
+
+- `scripts/ci/test_feature_shards.py`: the caller passes `all` exactly on a
+  same-repository `train/` head and `lane` elsewhere; the callee runs the two lane
+  shards for `lane` and all 14 for `all`, an absent value and an unknown one;
+  each lane row equals a row of the full matrix; the lane job's name and steps
+  equal the full job's; the names a train must show (every callee job's expanded
+  names) are all rendered by the jobs that run on a train. Planted mutants: a
+  train passing `lane`, a lane row missing from the full matrix, an unknown value
+  that skips the full job.
+- `scripts/ci/test_heavy_train_gating.py` keeps refusing a train whose
+  feature combinations were skipped or failed.
+
+## Known losses and risks
+
+- The `A firewall key names the missing feature` step runs on `no defaults 1/8`,
+  so lanes stop running it; trains and pushes still do.
+- How GitHub reports the skipped twin inside a called workflow is not provable
+  locally. The first train after landing shows it.
+- Revert trigger: more than 1 train in 50 failing only on a shard that lanes skip.
