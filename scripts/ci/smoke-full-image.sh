@@ -126,7 +126,7 @@ if ! timeout -k 10 "${SOLVE_TIMEOUT}" docker run -e DO_NOT_TRACK=1 --rm --user 1
   fail "npm's tar rows failed (see the PASS/FAIL lines above)"
 fi
 
-if ! probe "${SOLVE_TIMEOUT}" 'uvx--quiet cowsay==6.1 -t moo' uvx; then
+if ! probe "${SOLVE_TIMEOUT}" 'uvx --quiet cowsay==6.1 -t moo' uvx; then
   fail "uvx could not run a package: $(cat "${ANSWER}")"
 fi
 case "$(cat "${ANSWER}")" in
