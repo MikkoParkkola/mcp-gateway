@@ -1,19 +1,24 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The macOS probe's judge, one row per outcome of ADR-027 SBX.5: only a
-//! target that ran and was refused its read with EPERM answers available.
+//! reader that started, ended normally with a non-zero status and was
+//! refused its read with EPERM answers available.
 
-use super::{Answer, judge};
+use super::{Answer, judge, plan_processes, resolve_protected};
 use crate::preview_sandbox::Refusal;
 
 const CANARY: &str = "/private/var/data/preview-probe-1/canary";
 
-fn answer(status: i32, stdout: &str, stderr: &str) -> Answer {
+fn answer(status: Option<i32>, stdout: &str, stderr: &str) -> Answer {
     Answer {
-        status: Some(status),
+        status,
         stdout: stdout.to_owned(),
         stderr: stderr.to_owned(),
     }
+}
+
+fn denied() -> String {
+    format!("cat: {CANARY}: Operation not permitted\n")
 }
 
 /// `judge`'s refusal text, which must hold `why`.
@@ -27,17 +32,14 @@ fn refused(got: &Answer, why: &str) {
 
 #[test]
 fn p1_a_read_refused_with_eperm_is_available() {
-    let denied = format!("cat: {CANARY}: Operation not permitted\n");
-    assert_eq!(
-        judge(&answer(0, "started\nexit=1\n", &denied), CANARY),
-        Ok(())
-    );
+    let got = judge(&answer(Some(1), "started\n", &denied()), CANARY);
+    assert_eq!(got, Ok(()));
 }
 
 #[test]
 fn p2_the_helpers_own_refusal_is_its_step() {
     let said = "preview-sandbox: refused at finding /usr/bin/sandbox-exec (gone)\n";
-    let got = judge(&answer(97, "", said), CANARY);
+    let got = judge(&answer(Some(97), "", said), CANARY);
     assert_eq!(
         got,
         Err(Refusal::Step("finding /usr/bin/sandbox-exec (gone)".into()))
@@ -46,32 +48,29 @@ fn p2_the_helpers_own_refusal_is_its_step() {
 
 #[test]
 fn p3_a_target_that_never_started_is_refused() {
-    refused(
-        &answer(71, "", "sandbox-exec: no\n"),
-        "never started: sandbox-exec: no",
-    );
-    refused(
-        &answer(1, "", ""),
-        "never started: no words, exit status Some(1)",
-    );
+    let no = "sandbox-exec: no\n";
+    refused(&answer(Some(71), "", no), "never started: sandbox-exec: no");
+    let silent = "never started: no words, exit status Some(1)";
+    refused(&answer(Some(1), "", ""), silent);
     // A late "started" is not a start: it must be the first line.
-    let late = "noise\nstarted\nexit=1\n";
-    let denied = format!("cat: {CANARY}: Operation not permitted\n");
-    refused(&answer(0, late, &denied), "never started");
+    refused(
+        &answer(Some(1), "noise\nstarted\n", &denied()),
+        "never started",
+    );
 }
 
 #[test]
 fn p4_a_read_that_worked_is_refused() {
-    refused(
-        &answer(0, "started\nprobe canary\nexit=0\n", ""),
-        "the sandbox does not confine",
-    );
+    let read = answer(Some(0), "started\nprobe canary\n", "");
+    refused(&read, "the sandbox does not confine");
+    // Status 0 wins over any words: the denial line with a clean exit.
+    refused(&answer(Some(0), "started\n", &denied()), "does not confine");
 }
 
 #[test]
 fn p5_not_found_never_counts_as_confined() {
     let missing = format!("cat: {CANARY}: No such file or directory\n");
-    refused(&answer(0, "started\nexit=1\n", &missing), "not found");
+    refused(&answer(Some(1), "started\n", &missing), "not found");
 }
 
 #[test]
@@ -83,51 +82,91 @@ fn p6_only_the_whole_denial_line_counts() {
         "cat: /other: Operation not permitted".to_owned(),
         format!("cat: {CANARY}: Permission denied"),
     ] {
-        refused(
-            &answer(0, "started\nexit=1\n", &format!("{line}\n")),
-            "failed for another reason",
-        );
+        let got = answer(Some(1), "started\n", &format!("{line}\n"));
+        refused(&got, "failed for another reason");
     }
-    // A denial line with no failing status proves nothing either.
-    let denied = format!("cat: {CANARY}: Operation not permitted\n");
-    refused(
-        &answer(0, "started\n", &denied),
-        "failed for another reason",
-    );
+    // A reader ended by a signal proves nothing, whatever it said.
+    refused(&answer(None, "started\n", &denied()), "ended by a signal");
 }
 
 #[test]
 fn p7_a_refusal_line_is_escaped() {
-    let got = judge(&answer(1, "", "\u{1b}[31mred\n"), CANARY);
+    let got = judge(&answer(Some(1), "", "\u{1b}[31mred\n"), CANARY);
     let Err(Refusal::Step(step)) = got else {
         panic!("{got:?}");
     };
     assert!(!step.contains('\u{1b}'), "{step:?}");
 }
 
-/// P9: a protected path drops out of the list only when it does not exist;
-/// one that exists but cannot be resolved (here behind a folder with no
-/// search permission) refuses the probe; a good one is kept resolved.
+/// P9: a protected path drops out of the list only when not even its entry
+/// exists; a looping link and a dangling link exist and refuse; a good one
+/// is kept resolved.
 #[test]
 fn p9_only_a_missing_protected_path_drops_out() {
-    use std::os::unix::fs::PermissionsExt as _;
     let root = tempfile::tempdir().unwrap();
     let base = std::fs::canonicalize(root.path()).unwrap();
     let kept = base.join("kept");
     std::fs::create_dir(&kept).unwrap();
-    let missing = base.join("missing");
-    let got = super::resolve_protected(&[kept.clone(), missing]).unwrap();
+    let got = resolve_protected(&[kept.clone(), base.join("missing")]).unwrap();
     assert_eq!(got, [kept.to_str().unwrap()]);
 
-    let locked = base.join("locked");
-    std::fs::create_dir_all(locked.join("inner")).unwrap();
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let got = super::resolve_protected(&[locked.join("inner")]);
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let Err(Refusal::Step(step)) = got else {
-        panic!("a path that exists but cannot be resolved was {got:?}");
-    };
-    assert!(step.contains("cannot be resolved"), "{step}");
+    let (one, two) = (base.join("one"), base.join("two"));
+    std::os::unix::fs::symlink(&two, &one).unwrap();
+    std::os::unix::fs::symlink(&one, &two).unwrap();
+    let dangling = base.join("dangling");
+    std::os::unix::fs::symlink(base.join("nowhere"), &dangling).unwrap();
+    for path in [one, dangling] {
+        let got = resolve_protected(std::slice::from_ref(&path));
+        let Err(Refusal::Step(step)) = &got else {
+            panic!("{} was {got:?}", path.display());
+        };
+        assert!(step.contains("cannot be resolved"), "{step}");
+    }
+}
+
+/// P11: the plan's process count is the gateway's own limit minus the
+/// headroom; a limit the plan cannot carry refuses by name.
+#[test]
+fn p11_a_process_limit_the_plan_cannot_carry_refuses() {
+    assert_eq!(plan_processes(Some(2666)), Ok(2410));
+    assert_eq!(plan_processes(Some(1_000_256)), Ok(1_000_000));
+    for limit in [None, Some(256), Some(10), Some(1_000_257)] {
+        let Err(Refusal::Step(step)) = plan_processes(limit) else {
+            panic!("{limit:?} was carried");
+        };
+        assert!(
+            step.contains("a process limit the plan cannot carry"),
+            "{step}"
+        );
+    }
+}
+
+/// P10: the probe's protected list is the product's own: the gateway's data
+/// and config folders and the route's extra folder, resolved.
+#[cfg(target_os = "macos")]
+#[test]
+fn p10_the_probes_protected_list_is_the_products_own() {
+    use crate::preview_sandbox::own_paths::gateway_own_paths;
+    let extra = tempfile::tempdir().unwrap();
+    let extra = [std::fs::canonicalize(extra.path()).unwrap()];
+    let got = super::super::probe_run::protected_list(&extra).unwrap();
+    let want: Vec<String> = gateway_own_paths(&extra)
+        .iter()
+        .filter_map(|p| std::fs::canonicalize(p).ok())
+        .map(|p| p.to_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(got, want);
+    // The data folder is in the list whenever it exists (this row makes
+    // nothing in the gateway's own folders).
+    let data = crate::config_persistence::gateway_data_dir();
+    if let Ok(data) = std::fs::canonicalize(&data) {
+        assert!(got.contains(&data.to_str().unwrap().to_owned()), "{got:?}");
+    }
+    assert!(
+        got.contains(&extra[0].to_str().unwrap().to_owned()),
+        "{got:?}"
+    );
+    assert!(gateway_own_paths(&[]).contains(&crate::config_persistence::gateway_data_dir()));
 }
 
 /// P8: the probe stays dark. On macOS the gateway's own availability check

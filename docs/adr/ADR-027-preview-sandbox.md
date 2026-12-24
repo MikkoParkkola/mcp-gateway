@@ -367,18 +367,25 @@ other result, `sandbox-exec` missing included, refuses every command preview wit
 counts as a working sandbox.
 
 The probe's canary lies in a fresh folder in the data dir, and its profile hides the same list every preview
-hides (`gateway_own_paths`), so a pass proves the product's list, not one made for the probe. The target is a
-shell that prints a start line, reads the canary with `cat` and prints its status; the answer is "available"
-only for that start line, a failing status and the whole line `cat: <canary>: Operation not permitted`, with
+hides (`gateway_own_paths`, with the same extra paths as the launch), so the probe runs the product's own
+profile. A pass cannot single out the list: the run profile denies by default, so outside the preview home the
+canary is unreadable with or without its entry; a row checks instead that the list holds the data and config
+folders. The target is a shell that prints a start line and then becomes `cat` reading the canary, so the
+helper's exit status is the read's own; the answer is "available" only for that start line, a normal exit
+with a non-zero status and the whole line `cat: <canary>: Operation not permitted`, with
 `LC_ALL=C` so the words cannot arrive translated. The helper is started through `/bin/sh`, which closes every
 descriptor above 2 first, so descriptors the gateway itself inherited (from make, a service manager, a
-terminal multiplexer) never make it refuse. On macOS a protected path that does not exist is left out of the
-profile, since the helper takes resolved paths only; one that exists but cannot be resolved refuses. The limit
+terminal multiplexer) never make it refuse. On macOS a protected path with no entry at all is left out of the
+profile, since the helper takes resolved paths only; one whose entry exists but does not resolve (a dangling
+or looping link) refuses. The limit
 is small: everything under `/Users` is denied anyway, so it concerns only a gateway folder outside `/Users`
 that is created while a preview runs.
 
 Before the macOS switch-on, the probe also checks that the kernel can kill by identity (macOS 14.4 or later,
-the scan's call), and refuses an older system with that one reason.
+the scan's call), and refuses an older system with that one reason; the switch-on passes the probe the
+same extra protected paths the launch gets (the loaded config file's folder, `protected_dir`), through the one
+argument both take; and the interpreter check (`<interpreter> --version` under the run profile) comes with
+the interpreter work, not with this probe.
 
 ### Windows
 

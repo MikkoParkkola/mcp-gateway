@@ -412,8 +412,9 @@ async fn read_capped_into<R: tokio::io::AsyncRead + Unpin>(reader: Option<R>, te
     }
 }
 
-/// The macOS probe with the gateway binary, the launcher's path and the
-/// canary's place named, for the macOS integration rows. Test builds only.
+/// The macOS probe with the gateway binary, the launcher seam, the canary's
+/// place and the route's extra protected paths named, for the macOS
+/// integration rows. Test builds only.
 ///
 /// # Errors
 ///
@@ -422,16 +423,18 @@ async fn read_capped_into<R: tokio::io::AsyncRead + Unpin>(reader: Option<R>, te
 #[doc(hidden)]
 pub async fn probe_macos_with_helper(
     gateway: &std::path::Path,
-    sandbox_exec: &std::path::Path,
+    launcher: Launcher,
     place: CanaryPlace,
+    extra: &[PathBuf],
 ) -> Result<(), Refusal> {
-    macos::probe_run::probe_with(gateway, sandbox_exec, place).await
+    macos::probe_run::probe_with(gateway, launcher, place, extra).await
 }
 
-/// Where the macOS probe's canary lies (the rows' seam).
+/// The macOS probe's seams: where its canary lies, and whether it finds the
+/// launcher.
 #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
 #[doc(hidden)]
-pub use macos::probe_run::CanaryPlace;
+pub use macos::probe_run::{CanaryPlace, Launcher};
 
 /// The shell step that starts the macOS helper with descriptors 0 to 2
 /// alone, for the macOS rows, which start the helper the same way.

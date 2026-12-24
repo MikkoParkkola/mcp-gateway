@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use super::plan::{Plan, ProfilePlan};
-use super::probe::{Answer, READER, judge, resolve_protected};
-use crate::preview_sandbox::helper_args::{PROCESS_HEADROOM, SANDBOX};
+use super::probe::{Answer, READER, judge, plan_processes, resolve_protected};
+use crate::preview_sandbox::helper_args::SANDBOX;
 use crate::preview_sandbox::own_paths::gateway_own_paths;
 use crate::preview_sandbox::{PROBE_DEADLINE, Refusal, probe_unanswered, read_capped_into};
 
@@ -37,7 +37,20 @@ pub enum CanaryPlace {
     ProbeHome,
 }
 
-/// Folders the probe made, removed on every path out.
+/// Whether the probe finds the launcher. Production uses `AtItsPath`;
+/// `Missing` lets a row see the probe name the missing tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Launcher {
+    /// `/usr/bin/sandbox-exec`, looked up where macOS puts it.
+    AtItsPath,
+    /// As if it were not installed.
+    Missing,
+}
+
+/// The launcher the helper runs, by absolute path.
+const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+/// Folders this run made, and only those, removed on every path out.
 struct Made(Vec<PathBuf>);
 
 impl Drop for Made {
@@ -48,11 +61,19 @@ impl Drop for Made {
     }
 }
 
-/// `path` made if missing, then resolved: the profile matches resolved text.
-fn resolved_folder(path: &Path) -> Result<PathBuf, Refusal> {
+/// `name` made fresh in `parent`, owner-only, and resolved: an entry already
+/// there (a stale folder, a planted link) refuses, so the probe never writes
+/// into or removes what it did not make.
+fn fresh_folder(parent: &Path, name: &str, made: &mut Made) -> Result<PathBuf, Refusal> {
+    use std::os::unix::fs::DirBuilderExt as _;
     let failed = |e: std::io::Error| Refusal::Step(format!("the probe (making its folders: {e})"));
-    fs::create_dir_all(path).map_err(failed)?;
-    fs::canonicalize(path).map_err(failed)
+    let path = parent.join(name);
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&path)
+        .map_err(failed)?;
+    made.0.push(path.clone());
+    fs::canonicalize(&path).map_err(failed)
 }
 
 /// UTF-8 text of `path`, as the plan carries it.
@@ -62,45 +83,57 @@ fn text(path: &Path) -> Result<String, Refusal> {
         .ok_or_else(|| Refusal::Step("the probe (a path that is not UTF-8)".into()))
 }
 
-/// The probe with the launcher's path and the canary's place given: the
-/// real `sandbox-exec` and `DataDir` in production, seams in rows.
+/// The protected list a macOS preview gets, from the same inputs the launch
+/// takes: the gateway's own paths and the route's `extra` (the loaded config
+/// file's folder), resolved (see `resolve_protected`).
+///
+/// # Errors
+///
+/// A path that exists but cannot be resolved.
+pub(crate) fn protected_list(extra: &[PathBuf]) -> Result<Vec<String>, Refusal> {
+    resolve_protected(&gateway_own_paths(extra))
+}
+
+/// The probe with the launcher and the canary's place given (`AtItsPath`
+/// and `DataDir` in production, seams in rows) and the route's `extra`
+/// protected paths, the same input the launch takes.
 ///
 /// # Errors
 ///
 /// The refusal every command preview answers.
 pub(crate) async fn probe_with(
     gateway: &Path,
-    sandbox_exec: &Path,
+    launcher: Launcher,
     place: CanaryPlace,
+    extra: &[PathBuf],
 ) -> Result<(), Refusal> {
-    if !sandbox_exec.is_file() {
-        return Err(Refusal::MissingTool("/usr/bin/sandbox-exec"));
+    if launcher == Launcher::Missing || !Path::new(SANDBOX_EXEC).is_file() {
+        return Err(Refusal::MissingTool(SANDBOX_EXEC));
     }
     // One name per run: rows run probes side by side in one process.
     static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let id = format!("{}-{run}", std::process::id());
-    let data = resolved_folder(&crate::config_persistence::gateway_data_dir())?;
-    let home = resolved_folder(&std::env::temp_dir().join(format!("mcp-gateway-probe-{id}")))?;
+    let failed = |e: std::io::Error| Refusal::Step(format!("the probe (making its folders: {e})"));
+    // The gateway's own data folder: made if missing, never owned or removed.
+    let data = crate::config_persistence::gateway_data_dir();
+    fs::create_dir_all(&data).map_err(failed)?;
+    let data = fs::canonicalize(&data).map_err(failed)?;
+    let temp = fs::canonicalize(std::env::temp_dir()).map_err(failed)?;
+    let mut made = Made(Vec::new());
+    let home = fresh_folder(&temp, &format!("mcp-gateway-probe-{id}"), &mut made)?;
     let canary_folder = match place {
-        CanaryPlace::DataDir => resolved_folder(&data.join(format!("preview-probe-{id}")))?,
-        CanaryPlace::ProbeHome => resolved_folder(&home.join("canary"))?,
+        CanaryPlace::DataDir => fresh_folder(&data, &format!("preview-probe-{id}"), &mut made)?,
+        CanaryPlace::ProbeHome => fresh_folder(&home, "canary", &mut made)?,
     };
-    let _made = Made(vec![home.clone(), canary_folder.clone()]);
     let canary = canary_folder.join("canary");
     fs::write(&canary, b"probe canary\n")
         .map_err(|e| Refusal::Step(format!("the probe (writing its canary: {e})")))?;
     let canary = text(&canary)?;
-    // The product's own list, resolved (see `resolve_protected`).
-    let protected = resolve_protected(&gateway_own_paths(&[]))?;
+    let protected = protected_list(extra)?;
     let home = text(&home)?;
-    // The plan's count plus the shared headroom equals the gateway's own
-    // process limit, so the probe gets exactly what the gateway has.
     let limit = rustix::process::getrlimit(rustix::process::Resource::Nproc).current;
-    let processes = limit
-        .unwrap_or(1024)
-        .saturating_sub(PROCESS_HEADROOM)
-        .clamp(1, 1_000_000);
+    let processes = plan_processes(limit)?;
     let plan = Plan {
         target: ["/bin/sh", "-c", READER, "sh", canary.as_str()]
             .map(ToOwned::to_owned)
