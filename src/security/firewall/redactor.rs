@@ -229,8 +229,16 @@ impl Redactor {
         value: &mut Value,
         exempt: &dyn Fn(&str) -> bool,
     ) -> Vec<Finding> {
+        #[cfg(test)]
+        let before = write_check::digest(value);
         let mut findings = Vec::new();
         self.scan_recursive(value, exempt, &mut findings);
+        #[cfg(test)]
+        assert_eq!(
+            findings.is_empty(),
+            before == write_check::digest(value),
+            "a credential finding means a write, and a write means a finding"
+        );
         findings
     }
 
@@ -782,6 +790,10 @@ mod large;
 
 #[path = "redactor_awssk.rs"]
 mod awssk;
+
+#[cfg(test)]
+#[path = "redactor_write_check_tests.rs"]
+mod write_check;
 
 #[cfg(tp4)]
 #[cfg(test)]
