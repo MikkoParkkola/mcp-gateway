@@ -428,7 +428,11 @@ fn a_killed_gateways_attached_image_is_cleared_by_the_next_run() {
     let folder = lock.with_extension("");
     let image = folder.join("p/home.sparseimage");
     let tool = Hdiutil::system();
-    let attached = !super::super::bound(&tool, &image).none();
+    // A complete listing must show our image once, at our mount point: an
+    // unreadable one proves nothing.
+    let attached = super::super::bound(&tool, &image)
+        .only_at(&folder.join("p/home"))
+        .is_some();
     // The next run: its own folder, then the clearing step.
     let own = GatewayFolder::make(&root).expect("our own folder");
     let report = clear_leftovers(&tool, &root, &own, Duration::from_secs(20));
@@ -438,7 +442,10 @@ fn a_killed_gateways_attached_image_is_cleared_by_the_next_run() {
         let _ = super::cleanup_detach(&folder.join("p/home"), temp.path());
         keep(temp);
     }
-    assert!(attached, "the image stayed attached after the kill");
+    assert!(
+        attached,
+        "the listing showed our image at our mount point after the kill"
+    );
     assert_eq!(
         report.cleared, 1,
         "the lock was free (no disk-image helper kept it through stdin) and the image was cleared: {report:?}"

@@ -260,7 +260,7 @@ fn past_the_deadline_the_rest_is_named_in_one_line() {
     assert_eq!(report.left, 2, "{warnings}");
     let lines: Vec<&str> = warnings
         .lines()
-        .filter(|l| l.contains("out of time"))
+        .filter(|l| l.contains("not looked at in time"))
         .collect();
     assert_eq!(lines.len(), 1, "one line: {warnings}");
 }
@@ -309,6 +309,68 @@ fn a_gateway_killed_during_a_slow_attach_is_left_until_the_tool_ends() {
     );
     assert_eq!(cleared, 1, "once it ends, the folder is cleared");
     assert!(!folder.exists() && !lock.exists());
+}
+
+#[test]
+fn a_cleanup_step_holds_the_lock_of_the_folder_it_clears() {
+    let (temp, root) = root();
+    let own = GatewayFolder::make(&root).expect("our own folder");
+    let (lock, folder) = dead_gateway(&root, "other");
+    let image = folder.join("p/home.sparseimage");
+    // Our image still attached with no mount: plain detaches are tried, and
+    // each leaves a child behind (a detach still running) and says busy.
+    let (tool, _log) = scripted(
+        temp.path(),
+        Some(&listing(&[(&image, "/dev/disk987654", None)])),
+        "if [ \"$1\" = detach ]; then exec 3<&0; sleep 3 <&3 > /dev/null 2>&1 & \
+         echo 'hdiutil: detach failed - Resource busy' >&2; exit 16; fi",
+    );
+    let report = clear_leftovers(&tool, &root, &own, Duration::from_secs(20));
+    assert_eq!(report.left, 1, "busy, so left: {report:?}");
+    // The cleaner is done (as if it died): only the orphaned detaches hold
+    // the dead run's lock now.
+    let probe = std::fs::OpenOptions::new()
+        .read(true)
+        .open(&lock)
+        .expect("open");
+    let try_lock =
+        || rustix::fs::flock(&probe, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_ok();
+    let held_by_the_step = !try_lock();
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    let mut freed = false;
+    while !freed && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+        freed = try_lock();
+    }
+    assert!(
+        held_by_the_step,
+        "the orphaned detach keeps the folder's lock held"
+    );
+    assert!(freed, "and frees it when it ends");
+}
+
+#[test]
+fn a_link_in_place_of_a_dead_runs_folder_is_left_and_named() {
+    let (temp, root) = root();
+    let own = GatewayFolder::make(&root).expect("our own folder");
+    let (lock, real) = dead_gateway(&root, "real");
+    std::fs::remove_file(&lock).expect("the real folder has no lock");
+    let link_lock = root.path().join("linked.lock");
+    std::fs::write(&link_lock, b"").expect("a lock file");
+    let link = root.path().join("linked");
+    std::os::unix::fs::symlink(&real, &link).expect("a link to another folder");
+    let (tool, log) = fake(temp.path());
+    let (report, warnings) = crate::test_log_capture::capture_warnings(|| {
+        clear_leftovers(&tool, &root, &own, Duration::from_secs(20))
+    });
+    assert_eq!((report.cleared, report.left), (0, 1), "{report:?}");
+    assert!(
+        real.join("p/home.sparseimage").is_file(),
+        "nothing behind the link is touched"
+    );
+    assert!(link_lock.exists(), "its lock file stays");
+    assert!(warnings.contains("linked"), "named: {warnings}");
+    assert!(calls(&log).is_empty(), "no tool ran: {:?}", calls(&log));
 }
 
 /// A fake tool logging each call's arguments to `<base>/calls`: `info`

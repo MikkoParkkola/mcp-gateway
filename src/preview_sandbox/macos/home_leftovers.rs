@@ -185,18 +185,31 @@ fn clear_with(
             continue;
         }
         // A gateway that died between its lock and its folder.
-        if matches!(std::fs::symlink_metadata(&folder), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-        {
-            let _ = std::fs::remove_file(&lock_path);
-            continue;
+        match std::fs::symlink_metadata(&folder) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let _ = std::fs::remove_file(&lock_path);
+                continue;
+            }
+            Ok(meta) if meta.is_dir() => {}
+            // A link or anything else in its place is not ours to follow.
+            _ => {
+                report.left += 1;
+                tracing::warn!(dir = %folder.display(), "a dead gateway run's folder is not a directory; it is left in place");
+                continue;
+            }
         }
+        // Every step that clears this folder holds this folder's lock as
+        // stdin: a cleaner that dies mid-detach leaves it locked until the
+        // step ends, so no other cleaner acts beside it.
+        let mut held = tool.clone();
+        held.hold = Some(std::sync::Arc::new(file));
         let before = report.left;
         for name in previews(&folder) {
             if Instant::now() >= end {
                 out_of_time += 1;
                 continue;
             }
-            match clear_one(tool, root, &folder, &name, end) {
+            match clear_one(&held, root, &folder, &name, end) {
                 Ok(()) => report.cleared += 1,
                 Err(why) => {
                     report.left += 1;
@@ -207,13 +220,13 @@ fn clear_with(
         if report.left == before && std::fs::remove_dir(&folder).is_ok() {
             let _ = std::fs::remove_file(&lock_path);
         }
-        // The lock goes with `file`, after the folder and lock file.
+        // The lock goes with `held`, after the folder and lock file.
     }
     report.left += out_of_time;
     if out_of_time > 0 {
         tracing::warn!(
             folders = out_of_time,
-            "out of time clearing preview folders earlier gateway runs left; the next gateway run tries again"
+            "preview folders earlier gateway runs left were not looked at in time; the next gateway run does"
         );
     }
     if report.cleared > 0 {

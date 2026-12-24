@@ -246,10 +246,8 @@ fn without_disk_names(text: &str) -> String {
     let names_disk = |word: &str| {
         word.split(|c: char| !c.is_ascii_alphanumeric() && c != '/')
             .any(|piece| {
-                let name = piece
-                    .strip_prefix("/dev/r")
-                    .or_else(|| piece.strip_prefix("/dev/"))
-                    .unwrap_or(piece);
+                let name = piece.strip_prefix("/dev/").unwrap_or(piece);
+                let name = name.strip_prefix('r').unwrap_or(name);
                 name.strip_prefix("disk")
                     .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
             })
