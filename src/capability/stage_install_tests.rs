@@ -161,6 +161,21 @@ fn a_configmap_projection_swapped_between_build_and_install_discards_the_build()
     assert_eq!(listed(&fix), Vec::<String>::new(), "the next reload agrees");
 }
 
+/// The control for the row above: the same first generation, with nothing
+/// swapped, admits `one`, so the swap row's empty catalogue is the discard's.
+#[cfg(unix)]
+#[test]
+fn a_configmap_projection_that_stays_put_admits_its_file() {
+    let fix = fixture(&["one"]);
+    project(
+        fix._config_dir.path(),
+        "..2026_a",
+        &lock_text("y.yaml", "other"),
+    );
+    reload(&fix);
+    assert_eq!(listed(&fix), ["one"], "the first generation admits `one`");
+}
+
 /// P12 (PUB.1): a reload that discards leaves the lock state as the last
 /// commit left it, together with the catalogue. Its refresh at the start must
 /// not have written the lock it read.
