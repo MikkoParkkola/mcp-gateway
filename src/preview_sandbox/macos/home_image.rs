@@ -326,7 +326,6 @@ fn no_acl_listed(printed: &[u8]) -> bool {
     }
 }
 
-
 /// The most of a tool's output kept. The attach prints a few lines; the
 /// listing grows with every image attached on the machine (simulator
 /// runtimes and disk images on a developer's Mac), so the cap is generous:
