@@ -76,9 +76,12 @@ fn accept_with_reload_held(
             op_gate::arm(vec![gate]);
             runtime().block_on(bench.resolve_as(APPROVER, &id, &accept(item)))
         });
-        arrived
-            .recv_timeout(std::time::Duration::from_secs(30))
-            .expect("the reload reaches its read");
+        if let Err(why) = arrived.recv_timeout(std::time::Duration::from_secs(30)) {
+            // The accept ended, or hangs, before its reload: say what it answered.
+            drop(release);
+            let answer = accepting.join().expect("the accept returns");
+            panic!("the reload never reached its read ({why}): {answer:?}");
+        }
         meanwhile();
         release.send(()).expect("the reload still waits");
         accepting.join().expect("the accept returns")
@@ -180,9 +183,13 @@ async fn an_unlisted_served_file_stays_served() {
 /// the unlisted file out. Fails if the sweep does not judge shadowing.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_accept_that_takes_a_name_turns_off_its_unlisted_holder() {
-    let extra = [("u.yaml", strict("loose", "not in the lock"))];
-    let (bench, _) = edited(&extra, &[]).await;
+    let files = [
+        ("s.yaml", strict("served", "the reviewed text")),
+        ("u.yaml", strict("loose", "not in the lock")),
+    ];
+    let bench = Bench::start(&files, &[("s.yaml", "served")]).await;
     assert!(served(&bench, "loose").await, "served before");
+    // The only edit: after a second one the list may still show the first.
     edit_and_scan(&bench, &strict("loose", "now claims the name")).await;
     let item = first_of(&bench.listed(CHANGED).await, CHANGED);
     let (status, body) = accept_with_reload_held(&bench, &item, || touch_lock(&bench));
@@ -257,7 +264,8 @@ async fn an_unreadable_lock_after_the_rename_leaves_the_written_one_in_force() {
 
 /// Right after the rename, the lock is put back as it was before the accept:
 /// a newer readable lock. It is the one in force afterwards, so a later edit
-/// is never undone by the accept. Fails if the written lock is pinned.
+/// is never undone by the accept, and the version it lists is never turned
+/// off, not even until the reload. Fails if the written lock is pinned.
 #[tokio::test]
 async fn a_newer_readable_lock_wins_over_the_written_one() {
     let (bench, item, at_gate, go) = edited_gated().await;
@@ -271,6 +279,8 @@ async fn a_newer_readable_lock_wins_over_the_written_one() {
     go.send(()).expect("the writer still waits");
     let (status, body) = request.await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    // The reload would hide a pinned lock; what the sweep turned off does not.
+    assert_eq!(body["off"], serde_json::json!([]), "{body}");
     let newer = crate::hashing::sha256_hex(before.as_bytes());
     assert_eq!(in_force(&bench), newer, "the newer lock is in force");
 }
@@ -297,7 +307,8 @@ async fn a_failed_write_changes_nothing() {
 
 /// While the accept is held after its rename, the file is edited once more
 /// and scanned. That newer change was not the one accepted, so it is still
-/// listed afterwards. Fails if the accept retires every finding for the file.
+/// listed afterwards, from the file's own change record. Fails if the accept
+/// drops that record.
 #[tokio::test]
 async fn a_newer_change_to_the_accepted_file_stays_listed() {
     let (bench, item, at_gate, go) = edited_gated().await;
@@ -319,6 +330,26 @@ async fn a_newer_change_to_the_accepted_file_stays_listed() {
     let ids: Vec<Value> = listed.iter().map(|i| i["id"].clone()).collect();
     assert_eq!(ids.len(), 1, "one changed item: {body}");
     assert_ne!(ids[0], accepted_id, "the newer edit, not the accepted one");
+}
+
+/// Retiring one version of a file the lock does not list leaves the finding
+/// for its other bytes, so the file stays listed to approve; retiring those
+/// bytes drops it. Fails if retiring ignores the version.
+#[tokio::test]
+async fn retiring_one_version_keeps_the_finding_for_another() {
+    let files = [("u.yaml", strict("loose", "the newer bytes"))];
+    let bench = Bench::start(&files, &[]).await;
+    let find = || {
+        let held = bench.backend.held_lock_files();
+        held.into_iter().find(|found| found.relative == "u.yaml")
+    };
+    let newer = find().expect("listed to approve");
+    let older = crate::hashing::sha256_hex(b"the older bytes");
+    let backend = &bench.backend;
+    backend.retire_finding(&newer.root, &newer.relative, &older);
+    assert!(find().is_some(), "the newer version stays listed");
+    backend.retire_finding(&newer.root, &newer.relative, &newer.digest);
+    assert!(find().is_none(), "its own accept retires it");
 }
 
 /// A repeat of the same accept is answered from what the first one did, and
