@@ -71,19 +71,20 @@ impl Hdiutil {
 
     /// [`Hdiutil::run`], keeping what the tool printed.
     fn run_output(&self, args: &[&std::ffi::OsStr], deadline: Duration) -> (Ran, Printed) {
-        self.run_program(&self.program, args, deadline)
+        self.run_program(&self.program, args, deadline, Wait::Exit)
     }
 
     /// Run `program` (after `lead`) as [`Hdiutil::run`] does. Its output is
-    /// drained without blocking at every poll while it runs and once more
-    /// when it exits, so a full pipe never stalls it and a helper process
-    /// that keeps the pipe open never holds the caller. Up to
-    /// [`OUTPUT_MAX`] bytes are kept; more marks the output incomplete.
+    /// drained without blocking at every poll while it runs and again when
+    /// it exits, so a full pipe never stalls it; how long the last drain
+    /// waits is `wait`'s. Up to [`OUTPUT_MAX`] bytes are kept; more marks
+    /// the output incomplete.
     fn run_program(
         &self,
         program: &std::path::Path,
         args: &[&std::ffi::OsStr],
         deadline: Duration,
+        wait: Wait,
     ) -> (Ran, Printed) {
         let end = Instant::now() + deadline;
         let Ok(mut child) = Command::new(program)
@@ -103,6 +104,7 @@ impl Hdiutil {
         let mut printed = Printed {
             bytes: Vec::new(),
             complete: readable,
+            closed: false,
         };
         loop {
             if let Some(out) = out.as_mut().filter(|_| readable) {
@@ -112,12 +114,20 @@ impl Hdiutil {
             let left = end.saturating_duration_since(Instant::now());
             match polled {
                 Ok(Some(status)) if !left.is_zero() => {
-                    // The tool has exited: everything it printed is in the
-                    // pipe. Read it to the end, within the deadline.
+                    // The tool has exited: what it printed is in the pipe.
+                    // Read it, within the deadline; output used as evidence
+                    // waits for the pipe's end, since another process may
+                    // still hold its write side.
                     if let Some(out) = out.as_mut().filter(|_| readable) {
                         let mut drained = false;
-                        while !drained && Instant::now() < end {
+                        while Instant::now() < end {
                             drained = printed.drain(out, end);
+                            if printed.closed || (drained && wait == Wait::Exit) {
+                                break;
+                            }
+                            if drained {
+                                std::thread::sleep(POLL.min(end.saturating_duration_since(Instant::now())));
+                            }
                         }
                         printed.complete &= drained;
                     }
@@ -139,12 +149,28 @@ impl Hdiutil {
     }
 }
 
+/// How long a step's last drain waits once the tool has exited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wait {
+    /// Until the pipe runs empty: enough for output that names something
+    /// (the attach's disk), and a helper that keeps the pipe open never
+    /// holds the step.
+    Exit,
+    /// Until the pipe reaches its end, within the deadline: output used as
+    /// evidence (a listing) must be all there is.
+    End,
+}
+
 /// What a tool printed, and whether that is all of it.
 #[derive(Debug, Default)]
 struct Printed {
     bytes: Vec<u8>,
     /// The pipe could be read and nothing past [`OUTPUT_MAX`] was printed.
     complete: bool,
+    /// The pipe reached its end within the deadline. An empty pipe is not
+    /// an end: another process may still hold its write side and print
+    /// more, so output used as evidence needs this.
+    closed: bool,
 }
 
 impl Printed {
@@ -163,7 +189,10 @@ impl Printed {
                 return false;
             }
             match out.read(&mut chunk) {
-                Ok(0) => return true,
+                Ok(0) => {
+                    self.closed = true;
+                    return true;
+                }
                 Ok(n) => {
                     let room = usize::try_from(OUTPUT_MAX)
                         .map_or(0, |max| max.saturating_sub(self.bytes.len()));
@@ -194,10 +223,16 @@ fn bound(tool: &Hdiutil, image: &std::path::Path) -> Binding {
     listing(tool).map_or(Binding::Unknown, |printed| binding(&printed, image))
 }
 
-/// The complete output of one `hdiutil info -plist`, or None.
+/// The whole output of one `hdiutil info -plist`, or None. Evidence: the
+/// pipe must reach its end within the deadline, not merely run empty.
 fn listing(tool: &Hdiutil) -> Option<Vec<u8>> {
-    let (ran, printed) = tool.run_output(&["info".as_ref(), "-plist".as_ref()], tool.info);
-    (ran == Ran::Ok && printed.complete).then_some(printed.bytes)
+    let (ran, printed) = tool.run_program(
+        &tool.program,
+        &["info".as_ref(), "-plist".as_ref()],
+        tool.info,
+        Wait::End,
+    );
+    (ran == Ran::Ok && printed.complete && printed.closed).then_some(printed.bytes)
 }
 
 /// The roots this process has prepared, each with the device and inode its
@@ -254,6 +289,7 @@ fn strip_acl(tool: &Hdiutil, root: &Root) -> Result<(), Refusal> {
         &tool.chmod,
         &["-h".as_ref(), "-N".as_ref(), path],
         tool.info,
+        Wait::Exit,
     );
     if stripped != Ran::Ok || !listed_without_acl(tool, root.path()) {
         return Err(refused());
@@ -263,9 +299,13 @@ fn strip_acl(tool: &Hdiutil, root: &Root) -> Result<(), Refusal> {
 
 /// `ls -lde` of `path` exited 0 within its deadline and shows no ACL.
 fn listed_without_acl(tool: &Hdiutil, path: &std::path::Path) -> bool {
-    let (listed, printed) =
-        tool.run_program(&tool.ls, &["-lde".as_ref(), path.as_os_str()], tool.info);
-    listed == Ran::Ok && printed.complete && no_acl_listed(&printed.bytes)
+    let (listed, printed) = tool.run_program(
+        &tool.ls,
+        &["-lde".as_ref(), path.as_os_str()],
+        tool.info,
+        Wait::End,
+    );
+    listed == Ran::Ok && printed.complete && printed.closed && no_acl_listed(&printed.bytes)
 }
 
 /// `ls -lde` of one folder shows no ACL: exactly one line (each entry would
@@ -601,7 +641,20 @@ fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
             match listed.only_at(&dir.mount_path()) {
                 Some(one) => {
                     let disk = ImageDisk::from_binding(one);
-                    detach_disk(tool, dir, &disk, None);
+                    // The read that authorizes the detach is a fresh one,
+                    // and it too must show our one entry at our mount point
+                    // with this disk; the plain detach is the only one here.
+                    let mount = dir.mount_path();
+                    let authorized = dir.still_ours()
+                        && bound(tool, &dir.image_path())
+                            .only_at(&mount)
+                            .is_some_and(|entry| entry.holds(disk.path(), None));
+                    if authorized {
+                        let _ = tool.run(
+                            &["detach".as_ref(), "-quiet".as_ref(), disk.path().as_os_str()],
+                            tool.detach,
+                        );
+                    }
                     gone(tool, dir, &disk)
                 }
                 None => None,

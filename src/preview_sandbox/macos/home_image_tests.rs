@@ -568,6 +568,13 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
         .only_at(&home)
         .is_some_and(|one| one.holds(image.device(), None));
     let other_separate = other_disk.as_ref().is_some_and(|disk| !live.ties(disk));
+    // And the listing ties the second image to the disk its own attach
+    // reported.
+    let other_bound = other_disk.as_ref().is_some_and(|disk| {
+        super::bound(&tool, &other)
+            .sole()
+            .is_some_and(|entry| entry.holds(disk, None))
+    });
     let other_freed = other_disk.as_ref().is_some_and(|disk| {
         ran(
             std::process::Command::new("/usr/bin/hdiutil")
@@ -581,9 +588,9 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
     let (written, ended) = fill(&home, Instant::now() + Duration::from_secs(180));
     // Detached before any assertion, so a failing one leaves nothing mounted.
     let detached = image.detach(&tool);
-    if detached != Detached::Plain {
-        // Never let the temporary tree's cleanup walk into a volume whose
-        // detach was not confirmed.
+    if detached != Detached::Plain || (other_attached && !other_freed) {
+        // Never let the temporary tree's cleanup walk into a volume, ours or
+        // the second image's, whose detach was not confirmed.
         keep(temp);
     }
     assert_eq!(detached, Detached::Plain, "the plain detach ends it");
@@ -593,6 +600,7 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
         other_separate,
         "the other image is its own entry: {other_disk:?}"
     );
+    assert!(other_bound, "the listing ties the second image to its own disk: {other_disk:?}");
     assert!(other_freed, "the second image detaches");
     assert!(
         !home.exists() && !path.exists(),

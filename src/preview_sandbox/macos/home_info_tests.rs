@@ -219,6 +219,7 @@ fn anything_unexpected_is_unknown_never_empty() {
         ("an unclosed envelope", good.replace("</plist>", "")),
         ("a second envelope", format!("{good}{good}")),
         ("a value after the envelope", format!("{good}<dict/>")),
+        ("a declaration after the envelope", format!("{good}<?xml version=\"1.0\"?>")),
     ];
     for (what, text) in cases {
         assert_eq!(binding(text.as_bytes(), &file), Binding::Unknown, "{what}");

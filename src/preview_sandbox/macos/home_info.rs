@@ -283,6 +283,8 @@ fn parse(printed: &[u8]) -> Option<Plist> {
             }
             Event::Eof => break,
             Event::CData(_) => return None,
+            // Declarations belong before the envelope only.
+            Event::Decl(_) | Event::DocType(_) if envelope != 0 => return None,
             Event::Decl(_) | Event::DocType(_) | Event::Comment(_) | Event::PI(_) => {}
         }
     }

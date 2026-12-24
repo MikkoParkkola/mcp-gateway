@@ -135,6 +135,64 @@ fn a_failed_attach_plainly_detaches_only_our_one_entry_at_our_mount() {
 }
 
 #[test]
+fn an_entry_without_the_sampled_volume_or_one_of_several_authorizes_nothing() {
+    let (temp, _root, dir) = preview();
+    let (image, mount) = (dir.image_path(), dir.mount_path());
+    let disk = ImageDisk::from_attach_output(b"/dev/disk6\tGUID\n").expect("a disk");
+    // The attach's and the forced detach's rule: the disk and the sampled
+    // volume on the one entry at our mount point. The fixture's entry holds
+    // disk6 and its container disk60, not disk7.
+    let read = super::super::home_info::binding(
+        listing(&[(&image, "/dev/disk6", Some(&mount))]).as_bytes(),
+        &image,
+    );
+    let one = read.only_at(&mount).expect("our one entry");
+    assert!(one.holds(disk.path(), Some(Path::new("/dev/disk60"))), "positive control");
+    assert!(!one.holds(disk.path(), Some(Path::new("/dev/disk7"))), "a volume of another disk");
+    assert!(!one.holds(Path::new("/dev/disk8"), None), "another disk");
+    // The plain detach's rule: our image listed exactly once.
+    let several = listing(&[(&image, "/dev/disk6", Some(&mount)), (&image, "/dev/disk6", None)]);
+    let (tool, log) = logging(temp.path(), &several, "exit 0");
+    assert_eq!(detach_disk(&tool, &dir, &disk, None), Detached::Failed);
+    assert!(detaches(&log).is_empty(), "{:?}", calls(&log));
+}
+
+#[test]
+fn a_failed_attach_detaches_only_when_the_fresh_read_still_shows_our_mount() {
+    let (temp, _root, dir) = preview();
+    let (image, mount) = (dir.image_path(), dir.mount_path());
+    // The first read shows our entry at our mount point; every later one
+    // shows it mounted nowhere.
+    let first = listing(&[(&image, "/dev/disk6", Some(&mount))]);
+    let later = temp.path().join("later.plist");
+    std::fs::write(&later, listing(&[(&image, "/dev/disk6", None)])).expect("write");
+    let seen = temp.path().join("seen");
+    let (mut tool, log) = logging(temp.path(), &first, "exit 0");
+    let file = temp.path().join("switching.sh");
+    std::fs::write(
+        &file,
+        format!(
+            "echo \"$*\" >> '{log}'\n\
+             if [ \"$1\" = info ]; then\n\
+               [ -e '{seen}' ] && exec cat '{later}'\n\
+               : > '{seen}'; exec cat '{first}'\n\
+             fi\n\
+             exit 0\n",
+            log = log.display(),
+            seen = seen.display(),
+            later = later.display(),
+            first = temp.path().join("listing.plist").display(),
+        ),
+    )
+    .expect("write the fake tool");
+    tool.lead = vec![file.into_os_string()];
+    dir.attaching();
+    settle(&tool, &dir, Settle::Attached);
+    assert!(detaches(&log).is_empty(), "{:?}", calls(&log));
+    assert!(dir.image_path().is_file(), "the image stays");
+}
+
+#[test]
 fn a_failed_attach_with_no_entry_several_or_one_elsewhere_touches_nothing() {
     let elsewhere = PathBuf::from("/Volumes/elsewhere");
     for case in ["none", "several", "elsewhere"] {
@@ -193,15 +251,25 @@ fn an_untrusted_listing_permits_no_detach() {
     let ours = listing(&[(&dir.image_path(), "/dev/disk6", Some(&dir.mount_path()))]);
     let cut = ours[..ours.len() / 2].to_owned();
     let big = format!("{}{}", " ".repeat((1 << 20) + 1), ours);
+    let held = temp.path().join("listing.plist");
     let infos = [
         ("fails", "[ \"$1\" = info ] && exit 1\nexit 0".to_owned()),
         (
             "hangs",
             "[ \"$1\" = info ] && exec sleep 30\nexit 0".to_owned(),
         ),
+        // The tool exits after printing a good listing, but a process it
+        // left behind still holds the pipe past the listing's deadline.
+        (
+            "leaves the pipe held",
+            format!(
+                "[ \"$1\" = info ] && {{ sleep 4 & cat '{}'; exit 0; }}\nexit 0",
+                held.display()
+            ),
+        ),
     ];
     for (what, rest) in infos {
-        // A fake of its own, whose `info` fails or hangs.
+        // A fake of its own, whose `info` fails, hangs or leaves its pipe held.
         let (mut tool, log) = logging(temp.path(), &ours, "exit 0");
         let file = temp.path().join(format!("{what}.sh"));
         std::fs::write(
@@ -304,6 +372,7 @@ fn a_timed_out_tool_started_and_is_killed_and_reaped() {
         Path::new("/bin/sh"),
         &["attach".as_ref()],
         Duration::from_secs(1),
+        super::Wait::Exit,
     );
     assert_eq!(ran, Ran::TimedOut);
     let pid: i32 = std::fs::read_to_string(&mark)
