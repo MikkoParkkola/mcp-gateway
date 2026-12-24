@@ -107,3 +107,10 @@ jobs:
           red-proof/run.sh 71b44d13ca863d1ce717020b476c7114978bfd84
           src/gateway/ui/decisions/accept.rs
           a_write_that_stops_after_the_rename_still_turns_off_the_refused_version
+      - name: "8 the written lock is pinned over a newer one"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: >-
+          red-proof/run.sh adcd8efe72ab207a53509fb9cc314f93f7495739
+          src/capability/lock_state.rs
+          a_newer_readable_lock_wins_over_the_written_one
