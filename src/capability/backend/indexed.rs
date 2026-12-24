@@ -73,6 +73,7 @@ pub(super) struct ServedSource {
     pub(super) digest: Option<PartDigest>,
     /// The file the bytes were read from, from the reader's handle: another
     /// spelling of the same file is told by this.
+    #[cfg_attr(not(feature = "webui"), expect(dead_code))]
     pub(super) id: Option<(u64, u128)>,
 }
 
