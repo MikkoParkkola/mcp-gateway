@@ -62,7 +62,7 @@ async fn s3_a_read_that_works_refuses_every_preview() {
 #[tokio::test]
 async fn s4_stray_descriptors_never_reach_the_helper() {
     require_private_home!();
-    use std::os::fd::{AsFd as _, AsRawFd as _};
+    use std::os::fd::{AsFd as _, AsRawFd};
     let mut stray = Vec::new();
     while stray
         .last()
