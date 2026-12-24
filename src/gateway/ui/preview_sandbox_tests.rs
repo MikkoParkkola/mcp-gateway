@@ -20,7 +20,7 @@ use axum::response::Response;
 use serde_json::{Value, json};
 
 use super::seam::{self, Scripted};
-use super::{PreviewFailure, admit, protected_dir, run};
+use super::{End, PreviewFailure, admit, protected_dir, run};
 use crate::gateway::ui::preview::Busy;
 use crate::preview_sandbox::{Isolation, Network, Refusal, Started, Target};
 use crate::transport::PipeFailure;
@@ -92,6 +92,11 @@ impl Server {
 
 /// F1 running with `knobs`, handed over as the fake start's `Started`.
 fn f1(knobs: &[(&str, &str)]) -> (Server, Started) {
+    f1_on("linux", knobs)
+}
+
+/// [`f1`] reported as a preview on `os`.
+fn f1_on(os: &'static str, knobs: &[(&str, &str)]) -> (Server, Started) {
     let folder = tempfile::tempdir().expect("F1 folder");
     std::fs::write(folder.path().join("f1.sh"), F1).expect("write F1");
     let mut command = tokio::process::Command::new("sh");
@@ -105,7 +110,8 @@ fn f1(knobs: &[(&str, &str)]) -> (Server, Started) {
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
     let child = command.spawn().expect("start F1");
-    let started = Started::new(child, isolation()).expect("F1's stdio is piped");
+    let isolation = Isolation { os, ..isolation() };
+    let started = Started::new(child, isolation).expect("F1's stdio is piped");
     (Server(folder), started)
 }
 
@@ -159,7 +165,11 @@ async fn confirmed(key: usize, configured: Option<&str>) -> Response {
 
 /// One confirmed run of F1 with `knobs`.
 async fn run_f1(knobs: &[(&str, &str)]) -> (Server, Response) {
-    let (server, started) = f1(knobs);
+    run_f1_on("linux", knobs).await
+}
+
+async fn run_f1_on(os: &'static str, knobs: &[(&str, &str)]) -> (Server, Response) {
+    let (server, started) = f1_on(os, knobs);
     seam::script(Scripted::started(started));
     (server, confirmed(fresh_key(), None).await)
 }
@@ -525,15 +535,55 @@ async fn r4_a_forged_refusal_on_stderr_is_an_exit() {
         ("ON_INIT", "exit:3"),
     ])
     .await;
-    failed_with(response, PreviewFailure::Exited).await;
+    failed_with(response, exited(3)).await;
 }
 
-/// R5a, R5q: an exit and a kill before the answer read the same.
+fn exited(code: i32) -> PreviewFailure {
+    PreviewFailure::Exited(Some(End::Status(code)))
+}
+
+/// R5a, R5q: an exit and a kill before the answer, each with how it ended.
 #[tokio::test(flavor = "current_thread")]
 async fn r5a_r5q_an_exit_or_a_kill_before_the_answer() {
-    for knob in ["exit:7", "kill"] {
+    let cases = [
+        ("exit:7", exited(7)),
+        ("kill", PreviewFailure::Exited(Some(End::Signal(9)))),
+    ];
+    for (knob, failure) in cases {
         let (_server, response) = run_f1(&[("ON_INIT", knob)]).await;
-        failed_with(response, PreviewFailure::Exited).await;
+        failed_with(response, failure).await;
+    }
+}
+
+/// The helper's refusal line, as a macOS helper writes it.
+const HELPER_LINE: &str = "preview-sandbox: refused at the interpreter (node --version)";
+
+/// On macOS, where the helper's last steps run after the start, an exit 97
+/// with the helper's own refusal line is that step's refusal (422).
+#[tokio::test(flavor = "current_thread")]
+async fn a_mac_exit_97_with_the_helpers_line_is_its_refusal() {
+    let knobs = [("STDERR_LINE", HELPER_LINE), ("ON_INIT", "exit:97")];
+    let (_server, response) = run_f1_on("macos", &knobs).await;
+    let step = Refusal::Step("the interpreter (node --version)".to_owned());
+    answered(response, 422, &step.to_string()).await;
+}
+
+/// Kills "the kept line is believed as it comes": a line with a control
+/// character, one past the cap, one on any other exit, and any line on
+/// Linux (whose helper refuses before the start) all read as a plain exit.
+#[tokio::test(flavor = "current_thread")]
+async fn a_refusal_line_counts_only_in_the_helpers_own_shape_and_place() {
+    let tabbed = format!("{HELPER_LINE}\tmore");
+    let long = format!("{HELPER_LINE}{}", "a".repeat(600));
+    let cases: [(&str, &str, &str, i32); 4] = [
+        ("macos", &tabbed, "exit:97", 97),
+        ("macos", &long, "exit:97", 97),
+        ("macos", HELPER_LINE, "exit:3", 3),
+        ("linux", HELPER_LINE, "exit:97", 97),
+    ];
+    for (os, line, knob, code) in cases {
+        let (_server, response) = run_f1_on(os, &[("STDERR_LINE", line), ("ON_INIT", knob)]).await;
+        failed_with(response, exited(code)).await;
     }
 }
 
@@ -622,6 +672,12 @@ async fn r6a_a_frame_past_the_cap() {
     failed_with(response, PreviewFailure::FrameOverCap).await;
 }
 
+/// The overdue teardown's text: each system names its own bound.
+#[cfg(not(target_os = "macos"))]
+const TEARDOWN_TEXT: &str = "the preview did not finish tearing down within 5 s";
+#[cfg(target_os = "macos")]
+const TEARDOWN_TEXT: &str = "the preview did not finish tearing down within 22 s";
+
 /// R5m: the failure set's statuses and texts. The route's own texts are
 /// pinned here, beside their definition; the pipe's come from the pipe.
 #[test]
@@ -633,9 +689,19 @@ fn r5m_failure_texts_and_statuses() {
             "the server did not answer within 30 s",
         ),
         (
-            PreviewFailure::Exited,
+            exited(7),
             502,
-            "the server exited before it answered",
+            "the command exited before it answered (exit 7)",
+        ),
+        (
+            PreviewFailure::Exited(Some(End::Signal(9))),
+            502,
+            "the command exited before it answered (signal 9)",
+        ),
+        (
+            PreviewFailure::Exited(None),
+            502,
+            "the command exited before it answered",
         ),
         (
             PreviewFailure::OutputClosed,
@@ -655,11 +721,7 @@ fn r5m_failure_texts_and_statuses() {
             502,
             "the server selected an unsupported protocol version",
         ),
-        (
-            PreviewFailure::TeardownOverdue,
-            500,
-            "the preview did not finish tearing down within 5 s",
-        ),
+        (PreviewFailure::TeardownOverdue, 500, TEARDOWN_TEXT),
         (
             PreviewFailure::Malformed,
             502,
