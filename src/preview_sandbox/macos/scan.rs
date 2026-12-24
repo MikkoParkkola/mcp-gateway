@@ -56,6 +56,9 @@ pub(crate) struct Scanned {
     /// Marked or unresolved in the last pass.
     pub(crate) reported: Vec<u32>,
     pub(crate) clean: bool,
+    /// Measurement only: passes run, and why each left pid was left.
+    pub(crate) passes: usize,
+    pub(crate) why: Vec<&'static str>,
 }
 
 /// Who the scan is for: the preview's root and the gateway itself.
@@ -79,6 +82,8 @@ struct Pass {
     doubt: bool,
     /// Unique ids of the zombies this pass read.
     zombies: BTreeSet<u64>,
+    /// Measurement only: why each pid was left.
+    why: Vec<&'static str>,
 }
 
 /// Scan for the preview's escapees after its group kill ended as `group`.
@@ -87,8 +92,12 @@ pub(crate) fn scan(table: &mut dyn Table, group: Kill, preview: Preview) -> Scan
     let mut zombies = BTreeSet::new();
     // Kills sent, by unique id (an exec keeps it, a pid version it changes).
     let mut sent = BTreeMap::new();
+    let mut passes = 0;
+    let mut why = Vec::new();
     let (settled, last) = loop {
-        let pass = one_pass(table, preview, &zombies, &mut sent, until);
+        let mut pass = one_pass(table, preview, &zombies, &mut sent, until);
+        passes += 1;
+        why.append(&mut pass.why);
         if !pass.doubt && pass.left.is_empty() {
             break (true, pass);
         }
@@ -109,6 +118,8 @@ pub(crate) fn scan(table: &mut dyn Table, group: Kill, preview: Preview) -> Scan
         signalled: if clean { Vec::new() } else { pids },
         reported: last.left.into_iter().collect(),
         clean,
+        passes,
+        why,
     }
 }
 
@@ -123,10 +134,14 @@ fn one_pass(
     let mut pass = Pass::default();
     let Some((cap, pids)) = table.listing() else {
         pass.doubt = true;
+        pass.why.push("list failed");
         return pass;
     };
     // The kernel cuts the list at its cap: a full one may be missing pids.
     pass.doubt = pids.len() >= cap;
+    if pass.doubt {
+        pass.why.push("list may be cut");
+    }
     let read: Vec<(u32, Ident)> = pids
         .into_iter()
         .filter(|pid| *pid != preview.own)
@@ -145,6 +160,11 @@ fn one_pass(
             // before its read, or a failed read: unresolved.
             if first != Ident::Denied {
                 pass.left.insert(pid);
+                pass.why.push(if first == Ident::Gone {
+                    "gone before first read"
+                } else {
+                    "first read failed"
+                });
             }
             continue;
         };
@@ -157,6 +177,7 @@ fn one_pass(
             pass.zombies.insert(uniqueid);
             if !zombies_before.contains(&uniqueid) {
                 pass.left.insert(pid);
+                pass.why.push("new zombie");
             }
             continue;
         }
@@ -164,6 +185,15 @@ fn one_pass(
         let again = table.identity(pid);
         let same = matches!(again, Ident::Known { uniqueid: u, idversion: v, zombie: false, .. }
             if u == uniqueid && v == idversion);
+        if !same {
+            pass.why.push(match again {
+                Ident::Gone => "gone before the second read",
+                Ident::Known { zombie: true, .. } => "died before the second read",
+                _ => "identity changed between reads",
+            });
+        } else if mark == Mark::Unreadable {
+            pass.why.push("marker unreadable");
+        }
         match (same, mark) {
             (true, Mark::Absent) => {}
             (true, Mark::Present) => {

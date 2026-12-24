@@ -557,3 +557,68 @@ fn a_set_uid_program_under_the_run_profile_is_refused_or_not_elevated() {
     }
     let _ = sudo(&["/bin/rm", "-f", &fixture_text]);
 }
+
+/// Measurement only, on a throwaway branch: 50 real scans beside a load of
+/// about 200 short processes a second under our user. It fails on purpose,
+/// so the log shows the numbers.
+#[test]
+fn measure_settling_under_a_process_load() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let mut root = sleeper();
+    let base = preview(root.id());
+    let stop = Arc::new(AtomicBool::new(false));
+    let started_procs = Arc::new(AtomicUsize::new(0));
+    let load: Vec<_> = (0..4)
+        .map(|_| {
+            let (stop, count) = (stop.clone(), started_procs.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    let _ = Command::new("/usr/bin/true").status();
+                    count.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+            })
+        })
+        .collect();
+    std::thread::sleep(Duration::from_secs(1));
+    let load_start = Instant::now();
+    let before = started_procs.load(Ordering::SeqCst);
+    let mut passes = Vec::new();
+    let mut times = Vec::new();
+    let mut deadline = 0;
+    let mut why = std::collections::BTreeMap::<&str, usize>::new();
+    for _ in 0..50 {
+        let began = Instant::now();
+        let found = scan(&mut Host::new("measure"), Kill::Signalled, base);
+        let took = began.elapsed();
+        passes.push(found.passes);
+        if found.clean {
+            times.push(took);
+        } else {
+            deadline += 1;
+        }
+        for reason in found.why {
+            *why.entry(reason).or_default() += 1;
+        }
+    }
+    let rate =
+        (started_procs.load(Ordering::SeqCst) - before) as f64 / load_start.elapsed().as_secs_f64();
+    stop.store(true, Ordering::SeqCst);
+    for thread in load {
+        let _ = thread.join();
+    }
+    let _ = root.kill();
+    let _ = root.wait();
+    passes.sort_unstable();
+    times.sort_unstable();
+    let median_time = times.get(times.len() / 2);
+    panic!(
+        "MEASURED load {rate:.0} procs/s; passes median {} max {}; clean {} \
+         (median time {median_time:?}, max {:?}); deadline {deadline}; reasons {why:?}",
+        passes[passes.len() / 2],
+        passes[passes.len() - 1],
+        times.len(),
+        times.last(),
+    );
+}
