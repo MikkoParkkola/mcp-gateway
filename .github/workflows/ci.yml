@@ -50,5 +50,5 @@ jobs:
           cargo test --lib -- 'preview_sandbox::npm::' 'preview_sandbox::install::' 2>&1 | tee "$RUNNER_TEMP/rows.txt"
           grep -E '^test result: ok\. [1-9][0-9]* passed; 0 failed' "$RUNNER_TEMP/rows.txt"
           npm_ok=$(grep -c -E '^test preview_sandbox::npm::tests::[a-z0-9_]+ \.\.\. ok$' "$RUNNER_TEMP/rows.txt" || true)
-          echo "npm rows ok: $npm_ok of 6"
-          test "$npm_ok" -eq 6
+          echo "npm rows ok: $npm_ok of 7"
+          test "$npm_ok" -eq 7
