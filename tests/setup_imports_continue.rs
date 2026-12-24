@@ -70,7 +70,8 @@ fn says(printed: &str, words: &[&str]) -> bool {
 const YAML_HEAD: &str = "name: Local\nversion: 1.0.0\nschema: v1\n";
 
 /// The plain case imports, from `config.yaml` and from a JSON file in `mcpServers/`; command servers without a
-/// working folder get one line for the whole run about where the gateway starts them.
+/// working folder get one line for the whole run about where the gateway starts them. Both files keep their bytes
+/// and modified times.
 #[test]
 fn plain_continue_servers_import() {
     let yaml = format!(
@@ -85,13 +86,30 @@ fn plain_continue_servers_import() {
     let json = format!(
         r#"{{"mcpServers": {{"cz-node": {{"command": "node", "args": ["{script}"]}}, "cz-web": {{"type": "sse", "url": "https://web.example.test/mcp"}}}}}}"#
     );
-    let (_home, printed, _) = import(
+    // Both Continue files, byte for byte and with their modified times: the import only reads them.
+    let state = |home: &std::path::Path| -> Vec<(Vec<u8>, std::time::SystemTime)> {
+        [".continue/config.yaml", ".continue/mcpServers/list.json"]
+            .iter()
+            .map(|file| {
+                let path = home.join(file);
+                let modified = std::fs::metadata(&path).and_then(|m| m.modified());
+                (
+                    std::fs::read(&path).expect("bytes"),
+                    modified.expect("mtime"),
+                )
+            })
+            .collect()
+    };
+    let mut before = Vec::new();
+    let (home, printed, _) = import_after(
         &[
             (".continue/config.yaml", &yaml),
             (".continue/mcpServers/list.json", &json),
         ],
         &[],
+        |home| before = state(home),
     );
+    assert_eq!(state(home.path()), before, "a Continue file changed");
     for name in ["cz-one", "cz-two", "cz-node", "cz-web"] {
         assert!(imported(&printed, name), "{name}: {printed}");
     }
@@ -252,23 +270,42 @@ fn gated(printed: &str) -> bool {
 }
 
 /// The URL gate stays shut unless `config.yaml` is absent or read whole: one that does not parse as a mapping, one
-/// past the size limit, and one that may not be opened all keep every Continue URL server out.
+/// past the size limit, and one that may not be opened all keep every Continue URL server out. Each is named in a
+/// line of its own, and another client's server still imports in the same run.
 #[test]
 fn a_config_yaml_not_read_whole_keeps_continue_url_servers_out() {
+    const CURSOR: (&str, &str) = (
+        ".cursor/mcp.json",
+        r#"{"mcpServers": {"cz-cursor": {"command": "npx"}}}"#,
+    );
+    // The line naming the file, not the skip line of a gated server.
+    let named = |printed: &str| {
+        printed.lines().any(|line| {
+            !line.contains("Skipped") && line.contains("Continue") && line.contains("config.yaml")
+        })
+    };
+    let broken = |printed: &str, case: &str| {
+        assert!(gated(printed), "{case}: {printed}");
+        assert!(named(printed), "{case}: {printed}");
+        assert!(imported(printed, "cz-cursor"), "{case}: {printed}");
+    };
     // Empty, or comments only, is not broken: the gate stays open.
     for empty in ["", "# nothing yet\n\n"] {
         let (_home, printed, _) = import(&[(".continue/config.yaml", empty), URL_DROP_IN], &[]);
         assert!(imported(&printed, "cz-gated"), "{empty:?}: {printed}");
     }
-    let (_home, printed, _) = import(&[(".continue/config.yaml", "- a list\n"), URL_DROP_IN], &[]);
-    assert!(gated(&printed), "wrong root: {printed}");
+    let (_home, printed, _) = import(
+        &[(".continue/config.yaml", "- a list\n"), URL_DROP_IN, CURSOR],
+        &[],
+    );
+    broken(&printed, "wrong root");
 
     let huge = |home: &std::path::Path| {
         let file = std::fs::File::create(home.join(".continue/config.yaml")).expect("file");
         file.set_len(64 * 1024 * 1024 + 1).expect("size");
     };
-    let (_home, printed, _) = import_after(&[URL_DROP_IN], &[], huge);
-    assert!(gated(&printed), "too large: {printed}");
+    let (_home, printed, _) = import_after(&[URL_DROP_IN, CURSOR], &[], huge);
+    broken(&printed, "too large");
 
     #[cfg(unix)]
     {
@@ -280,8 +317,8 @@ fn a_config_yaml_not_read_whole_keeps_continue_url_servers_out() {
         };
         // Root reads any file: the case holds only for an ordinary user.
         if std::fs::File::open("/etc/shadow").is_err() {
-            let (_home, printed, _) = import_after(&[URL_DROP_IN], &[], shut);
-            assert!(gated(&printed), "not allowed: {printed}");
+            let (_home, printed, _) = import_after(&[URL_DROP_IN, CURSOR], &[], shut);
+            broken(&printed, "not allowed");
         }
     }
 }
