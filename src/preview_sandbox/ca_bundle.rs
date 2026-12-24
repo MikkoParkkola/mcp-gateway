@@ -3,7 +3,15 @@
 //! The one CA bundle a preview's package fetch trusts (the CA amendment to
 //! ADR-027's fetch step): chosen on the gateway's side, read once from one
 //! descriptor, and snapshotted by its bytes into the preview's private
-//! directory, which the helper binds read-only into the sandbox root.
+//! directory, which the helper binds read-only into the sandbox root (on
+//! macOS, the trust folder inside the preview home).
+#![cfg_attr(
+    all(target_os = "macos", not(test)),
+    expect(
+        dead_code,
+        reason = "until the macOS fetch is switched on, only the Linux launcher reads a bundle"
+    )
+)]
 
 use std::ffi::OsStr;
 use std::io;
@@ -15,11 +23,18 @@ use super::Refusal;
 pub(super) const MAX_BUNDLE: usize = 4 << 20;
 
 /// The distros' bundle files, in the order tried when `SSL_CERT_FILE` is unset.
+#[cfg(target_os = "linux")]
 pub(super) const DISTRO_BUNDLES: [&str; 3] = [
     "/etc/ssl/certs/ca-certificates.crt",
     "/etc/pki/tls/certs/ca-bundle.crt",
     "/etc/ssl/ca-bundle.pem",
 ];
+
+/// macOS's one bundle file, tried when `SSL_CERT_FILE` is unset. It holds
+/// Apple's public roots only: a company proxy's own root needs
+/// `SSL_CERT_FILE`.
+#[cfg(target_os = "macos")]
+pub(super) const DISTRO_BUNDLES: [&str; 1] = ["/etc/ssl/cert.pem"];
 
 /// The chosen bundle: the bytes read and validated, and where they came from.
 #[derive(Debug)]
@@ -69,6 +84,7 @@ impl HostBundle {
         use rustls::pki_types::CertificateDer;
         use rustls::pki_types::pem::PemObject as _;
         use std::io::Read as _;
+        #[cfg(target_os = "linux")]
         use std::os::fd::AsRawFd as _;
         let fail = |why: &str| Refusal::Step(format!("the CA bundle {} {why}", path.display()));
         let flags =
@@ -79,7 +95,19 @@ impl HostBundle {
         if rustix::fs::FileType::from_raw_mode(stat.st_mode) != rustix::fs::FileType::RegularFile {
             return Err(fail("is not a regular file"));
         }
+        #[cfg(target_os = "linux")]
         let source = std::fs::read_link(format!("/proc/self/fd/{}", fd.as_raw_fd()))
+            .map_err(|e| fail(&format!("cannot be located ({e})")))?;
+        // macOS names the file a descriptor opened through F_GETPATH.
+        #[cfg(target_os = "macos")]
+        let source = rustix::fs::getpath(&fd)
+            .map(|name| {
+                PathBuf::from(
+                    <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(
+                        name.into_bytes(),
+                    ),
+                )
+            })
             .map_err(|e| fail(&format!("cannot be located ({e})")))?;
         let mut bytes = Vec::new();
         let limit = u64::try_from(MAX_BUNDLE + 1).unwrap_or(u64::MAX);
@@ -123,7 +151,7 @@ impl HostBundle {
     }
 }
 
-#[cfg(tp4)]
+#[cfg(tp1)]
 #[cfg(test)]
 #[path = "ca_bundle_tests.rs"]
 mod tests;
