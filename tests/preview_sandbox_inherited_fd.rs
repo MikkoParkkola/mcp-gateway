@@ -16,6 +16,7 @@ mod private_home;
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
 
+use std::collections::BTreeSet;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -72,7 +73,7 @@ async fn inherited_descriptors_are_closed_and_the_preview_runs() {
     assert_eq!(probed, Ok(()), "the probe with {planted:?} inherited");
     let target = Target {
         program: PathBuf::from("/bin/ls"),
-        args: vec!["/proc/self/fd".into()],
+        args: vec!["-l".into(), "/proc/self/fd".into()],
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     let Started { child, .. } =
@@ -86,15 +87,19 @@ async fn inherited_descriptors_are_closed_and_the_preview_runs() {
         .await
         .expect("the preview's output");
     drop(planted);
-    let seen: Vec<&str> = std::str::from_utf8(&output.stdout)
-        .expect("ls prints numbers")
-        .split_whitespace()
+    let listing = String::from_utf8_lossy(&output.stdout);
+    // Each entry is `... <number> -> <what it points at>`; the one pointing
+    // at a `/proc/<pid>/fd` directory is the listing's own, whatever its number.
+    let seen: BTreeSet<&str> = listing
+        .lines()
+        .filter_map(|line| line.split_once(" -> "))
+        .filter(|(_, points_at)| !(points_at.starts_with("/proc/") && points_at.ends_with("/fd")))
+        .filter_map(|(entry, _)| entry.split_whitespace().last())
         .collect();
-    // 3 is the listing's own descriptor, opened by ls itself.
     assert_eq!(
         seen,
-        ["0", "1", "2", "3"],
-        "{}",
+        BTreeSet::from(["0", "1", "2"]),
+        "{listing}{}",
         String::from_utf8_lossy(&output.stderr)
     );
 }
