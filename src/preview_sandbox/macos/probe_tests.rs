@@ -191,7 +191,8 @@ fn p11_a_process_limit_the_plan_cannot_carry_refuses() {
 }
 
 /// P10: the probe's protected list is the product's own: the gateway's data
-/// and config folders and the route's extra folder, resolved.
+/// folder (macOS has no config-folder lookup) and the route's extra folder,
+/// resolved.
 #[cfg(target_os = "macos")]
 #[test]
 fn p10_the_probes_protected_list_is_the_products_own() {

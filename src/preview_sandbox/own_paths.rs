@@ -6,16 +6,29 @@
 
 use std::path::PathBuf;
 
-/// The gateway's data folder and its config folder, then `extra` (the
-/// loaded config file's folder, which the route passes). As given: the
+/// The gateway's data folder and, off macOS, its config folder, then `extra`
+/// (the loaded config file's folder, which the route passes). As given: the
 /// caller resolves them where its sandbox needs resolved paths.
 pub(crate) fn gateway_own_paths(extra: &[PathBuf]) -> Vec<PathBuf> {
     [
         Some(crate::config_persistence::gateway_data_dir()),
-        crate::home_dir::config_dir().map(|c| c.join("mcp-gateway")),
+        config_folder(),
     ]
     .into_iter()
     .flatten()
     .chain(extra.iter().cloned())
     .collect()
+}
+
+/// `<OS config dir>/mcp-gateway`.
+#[cfg(not(target_os = "macos"))]
+fn config_folder() -> Option<PathBuf> {
+    crate::home_dir::config_dir().map(|c| c.join("mcp-gateway"))
+}
+
+/// None: macOS has no OS config lookup in the gateway, which uses the home
+/// there (`home_dir.rs`), so there is no config folder to hide.
+#[cfg(target_os = "macos")]
+fn config_folder() -> Option<PathBuf> {
+    None
 }
