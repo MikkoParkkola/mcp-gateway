@@ -38,6 +38,9 @@ struct Proc {
     reused_after_stop: bool,
     /// Ends on its own right after it is stopped.
     ends_when_stopped: bool,
+    /// From the listing of this pass on, another process holds the pid:
+    /// its start and where it is in its life.
+    reborn: Option<(usize, u64, Life)>,
 }
 
 /// Where a scripted process is in its life.
@@ -69,6 +72,7 @@ fn marked(start: u64) -> Proc {
         from_pass: 0,
         reused_after_stop: false,
         ends_when_stopped: false,
+        reborn: None,
     }
 }
 
@@ -108,6 +112,14 @@ impl Table for Fake {
             return None;
         }
         let pass = self.passes - 1;
+        for p in self.procs.values_mut() {
+            if let Some((at, start, life)) = p.reborn
+                && at == pass
+            {
+                p.start = start;
+                p.state = life;
+            }
+        }
         Some(
             self.procs
                 .iter()
@@ -586,6 +598,37 @@ fn a_vanished_pid_after_an_earlier_one_still_keeps_the_scan_open() {
     table.listed_gone = vec![(20, 0), (22, 1)];
     let found = run(&mut table);
     assert_eq!(found.killed, vec![23], "{found:?}");
+    assert!(found.clean, "{found:?}");
+}
+
+#[test]
+fn a_ruled_out_pid_read_again_with_a_new_start_is_a_new_candidate() {
+    // 11 is first read as an older process (ruled out); from the second
+    // listing a new, marked process holds the pid. Ruled out is the
+    // identity read, never the pid: the new one is stopped and killed.
+    let mut p = marked(SINCE - 5);
+    p.reborn = Some((1, SINCE + 9, Life::Running));
+    // 12, a marked escapee, keeps the first pass from settling.
+    let mut table = fake(&[(11, p), (12, marked(SINCE + 5))]);
+    let found = run(&mut table);
+    assert_eq!(found.killed, vec![11, 12], "{found:?}");
+    assert!(found.clean, "{found:?}");
+}
+
+#[test]
+fn a_ruled_out_pid_that_comes_back_as_a_new_zombie_keeps_the_scan_open() {
+    // 30 is first read as an older process (ruled out). 12, a marked
+    // escapee, is stopped, killed and seen gone by the third listing; in
+    // that listing a new process at 30 is already a zombie, and its child
+    // 31 shows only in the fourth. That ending is not the ruled-out one,
+    // so the third pass does not settle.
+    let mut old = marked(SINCE - 5);
+    old.reborn = Some((2, SINCE + 4, Life::Zombie));
+    let mut child = marked(SINCE + 7);
+    child.from_pass = 3;
+    let mut table = fake(&[(12, marked(SINCE + 5)), (30, old), (31, child)]);
+    let found = run(&mut table);
+    assert_eq!(found.killed, vec![12, 31], "{found:?}");
     assert!(found.clean, "{found:?}");
 }
 
