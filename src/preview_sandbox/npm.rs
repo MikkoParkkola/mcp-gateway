@@ -32,8 +32,8 @@ const MANIFEST_CAP: u64 = 1 << 20;
 const NO_ENTRY: &str = "the package has no single entry point";
 const OUTSIDE: &str = "the package's entry point is outside the package";
 
-/// The gateway's proxy for one fetch, as npm and the HTTP variables take
-/// it: the credential as the password, on loopback by its address.
+/// The gateway's proxy for one fetch, as npm, uv and the HTTP variables
+/// take it: the credential as the password, on loopback by its address.
 pub(crate) fn proxy_url(credential: &str, port: u16) -> String {
     format!("http://x:{credential}@127.0.0.1:{port}")
 }
@@ -96,7 +96,8 @@ pub(crate) fn package_name(spec: &str) -> &str {
 ///
 /// # Errors
 ///
-/// The open's error: a link is `ELOOP`, a file `ENOTDIR`.
+/// The open's error. A link gives `ELOOP` or `ENOTDIR`, which one depending
+/// on the system and on what it points at; a file gives `ENOTDIR`.
 pub(crate) fn open_dir(at: impl AsFd, name: &Path) -> io::Result<OwnedFd> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     Ok(rustix::fs::openat(at, name, flags, Mode::empty())?)
@@ -134,31 +135,30 @@ impl Unread {
 }
 
 /// The whole of the regular file `name` under `at`, at most `cap` bytes.
-/// The open follows no link and never waits on a FIFO; the type and the
-/// size come from the opened file, and a file that shrank after that check
-/// fails the read.
+/// The open follows no link and never waits on a FIFO, the type comes from
+/// the opened file, and the read stops one byte past the cap, so a file
+/// that grows or shrinks while it is read can give no wrong prefix.
 fn read_plain(at: impl AsFd, name: &Path, cap: u64) -> Result<Vec<u8>, Unread> {
-    let (mut file, len) = open_plain(at, name)?;
-    if len > cap {
+    let mut bytes = Vec::new();
+    open_plain(at, name)?
+        .take(cap + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > cap {
         return Err(Unread::TooLarge);
     }
-    let mut bytes = vec![0; usize::try_from(len).map_err(|_| Unread::TooLarge)?];
-    file.read_exact(&mut bytes)?;
     Ok(bytes)
 }
 
-/// The regular file `name` under `at` and its size, opened without
-/// following a link and without waiting on a FIFO, the type taken from the
-/// opened file.
-fn open_plain(at: impl AsFd, name: &Path) -> Result<(File, u64), Unread> {
+/// The regular file `name` under `at`, opened without following a link and
+/// without waiting on a FIFO, the type taken from the opened file.
+fn open_plain(at: impl AsFd, name: &Path) -> Result<File, Unread> {
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let fd = rustix::fs::openat(at, name, flags, Mode::empty()).map_err(io::Error::from)?;
     let file = File::from(fd);
-    let meta = file.metadata()?;
-    if !meta.is_file() {
+    if !file.metadata()?.is_file() {
         return Err(Unread::NotPlain);
     }
-    Ok((file, meta.len()))
+    Ok(file)
 }
 
 /// The folder below `start` down `parts`, each opened without following a
@@ -176,17 +176,21 @@ fn no_entry() -> Refusal {
     Refusal::Command(NO_ENTRY.to_owned())
 }
 
-/// The parts of `file`, a path that must stay inside the package: a `..`,
-/// a root or a prefix leaves it, and `.` parts are dropped.
+/// The parts of `file`, a path that must stay inside the package: `.` is
+/// dropped, `..` takes back the part before it (exact here, as no part is a
+/// link that could have led elsewhere), and a `..` with nothing before it,
+/// a root or a prefix leaves the package.
 fn parts_inside(file: &str) -> Result<Vec<&OsStr>, Refusal> {
+    let outside = || Refusal::Command(OUTSIDE.to_owned());
     let mut parts = Vec::new();
     for part in Path::new(file).components() {
         match part {
             Component::Normal(name) => parts.push(name),
             Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(Refusal::Command(OUTSIDE.to_owned()));
+            Component::ParentDir => {
+                parts.pop().ok_or_else(outside)?;
             }
+            Component::RootDir | Component::Prefix(_) => return Err(outside()),
         }
     }
     Ok(parts)
@@ -243,6 +247,13 @@ impl Install {
     /// No single entry point, or one outside the package (a `..` or a link).
     pub(crate) fn bin(&self, spec: &str) -> Result<PathBuf, Refusal> {
         let name = package_name(spec);
+        // The plan already refuses such names; this keeps the module from
+        // depending on that: one part, or `@scope/name`, each a plain name.
+        let parts: Vec<&str> = name.split('/').collect();
+        let plain = |part: &&str| !part.is_empty() && *part != "." && *part != "..";
+        if parts.len() != 1 + usize::from(name.starts_with('@')) || !parts.iter().all(plain) {
+            return Err(Refusal::Command(OUTSIDE.to_owned()));
+        }
         let package = Path::new("node_modules").join(name);
         let package_parts: Vec<&OsStr> = package.iter().collect();
         let dir = descend(&self.dir, &package_parts)
