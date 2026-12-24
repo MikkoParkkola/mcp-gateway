@@ -236,7 +236,11 @@ fn the_tries_and_their_reads_stay_inside_the_one_detach_deadline() {
     let started = std::time::Instant::now();
     let said = super::plain_tries(&tool, &dir, &disk);
     let took = started.elapsed();
-    assert!(took < Duration::from_secs(5), "within the 4 s budget: {took:?}, {:?}", calls(&log));
+    assert!(
+        took < Duration::from_secs(5),
+        "within the 4 s budget: {took:?}, {:?}",
+        calls(&log)
+    );
     assert!(said.is_some_and(|s| s.contains("Resource busy")));
 }
 
@@ -250,7 +254,10 @@ fn the_last_words_of_hdiutil_are_kept_over_the_tries_and_through_a_timeout() {
     );
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let said = super::plain_tries(&tool, &dir, &disk);
-    assert!(said.as_deref().is_some_and(|s| s.contains("Resource busy")), "{said:?}");
+    assert!(
+        said.as_deref().is_some_and(|s| s.contains("Resource busy")),
+        "{said:?}"
+    );
     // A detach that explains itself and then outlives the deadline.
     let (_temp, dir, mut tool, _log) = settle_fixture(
         "echo 'hdiutil: still waiting for the volume' >&2; exec sleep 30",
@@ -258,7 +265,10 @@ fn the_last_words_of_hdiutil_are_kept_over_the_tries_and_through_a_timeout() {
     );
     tool.detach = Duration::from_secs(2);
     let said = super::plain_tries(&tool, &dir, &disk);
-    assert!(said.as_deref().is_some_and(|s| s.contains("still waiting")), "{said:?}");
+    assert!(
+        said.as_deref().is_some_and(|s| s.contains("still waiting")),
+        "{said:?}"
+    );
 }
 
 #[test]

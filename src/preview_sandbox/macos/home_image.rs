@@ -273,9 +273,16 @@ fn listing(tool: &Hdiutil, limit: Duration) -> Option<Vec<u8>> {
 /// `hdiutil`'s own words on its error stream (kept on a timeout too). Each
 /// caller authorizes the detach first.
 fn plain_detach(tool: &Hdiutil, disk: &ImageDisk, deadline: Duration) -> (Ran, String) {
-    let args: [&std::ffi::OsStr; 3] = ["detach".as_ref(), "-quiet".as_ref(), disk.path().as_os_str()];
+    let args: [&std::ffi::OsStr; 3] = [
+        "detach".as_ref(),
+        "-quiet".as_ref(),
+        disk.path().as_os_str(),
+    ];
     let (ran, errors) = tool.run_program(&tool.program, &args, deadline, Output::Errors);
-    (ran, String::from_utf8_lossy(&errors.bytes).trim().to_owned())
+    (
+        ran,
+        String::from_utf8_lossy(&errors.bytes).trim().to_owned(),
+    )
 }
 
 #[path = "home_root_acl.rs"]
