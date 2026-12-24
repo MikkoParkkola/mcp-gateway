@@ -89,36 +89,6 @@ impl Root {
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
-
-    /// One WARN for the whole root when it holds preview folders: how many,
-    /// that some may belong to a gateway that is still running, and when
-    /// they can be deleted. It names no folder and no device: a ready-made
-    /// command could be stale, or reach another gateway's live preview.
-    /// Nothing is deleted.
-    pub(crate) fn report_leftovers(&self) {
-        let folders = |dir: &Path| {
-            std::fs::read_dir(dir)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .filter_map(|entry| {
-                    entry
-                        .file_type()
-                        .is_ok_and(|kind| kind.is_dir())
-                        .then(|| entry.path())
-                })
-        };
-        let found: usize = folders(&self.path)
-            .map(|gateway| folders(&gateway).count())
-            .sum();
-        if found > 0 {
-            tracing::warn!(
-                root = %self.path.display(),
-                folders = found,
-                "preview folders are left under the preview root; some may belong to a gateway that is still running. They can be deleted once every gateway is stopped and the Mac has restarted"
-            );
-        }
-    }
 }
 
 /// `dir` is a real directory (never a link), owned by this process's user,

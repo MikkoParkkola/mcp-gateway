@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::super::home::{ImageDisk, PreviewDir, Root};
-use super::root_acl::prepare_root;
+use super::root_acl::prepare_with;
 use super::{Detached, Hdiutil, Ran, Settle, detach_disk, enough, no_acl_listed, settle};
 
 /// A root, a gateway folder and a preview folder with an image file in it.
@@ -664,9 +664,9 @@ fn acl_steps(log: &Path) -> Vec<String> {
 
 #[test]
 fn the_root_acl_is_cleared_once_per_root_folder() {
-    let (_temp, root, tool, log) = acl_fake(0, 0, CLEAN);
-    assert_eq!(prepare_root(&tool, &root), Ok(()));
-    assert_eq!(prepare_root(&tool, &root), Ok(()), "a second use");
+    let (temp, root, tool, log) = acl_fake(0, 0, CLEAN);
+    assert!(prepare_with(&tool, temp.path()).is_ok());
+    assert!(prepare_with(&tool, temp.path()).is_ok(), "a second use");
     let steps = acl_steps(&log);
     assert_eq!(steps.len(), 2, "chmod and ls once per root: {steps:?}");
     assert!(steps[0].starts_with("-h -N "), "{steps:?}");
@@ -678,7 +678,7 @@ fn the_root_acl_is_cleared_once_per_root_folder() {
         .mode(0o700)
         .create(root.path())
         .expect("another root folder at the path");
-    assert_eq!(prepare_root(&tool, &root), Ok(()));
+    assert!(prepare_with(&tool, temp.path()).is_ok());
     assert_eq!(acl_steps(&log).len(), 4, "the new folder is cleared too");
 }
 
@@ -698,8 +698,8 @@ fn a_root_acl_that_may_remain_refuses() {
         ("nothing listed", 0, 0, String::new()),
         ("a clean line but a failing exit", 0, 1, CLEAN.to_owned()),
     ] {
-        let (_temp, root, tool, _log) = acl_fake(chmod_exit, ls_exit, &shown);
-        assert!(prepare_root(&tool, &root).is_err(), "{what}");
+        let (temp, _root, tool, _log) = acl_fake(chmod_exit, ls_exit, &shown);
+        assert!(prepare_with(&tool, temp.path()).is_err(), "{what}");
     }
 }
 
@@ -714,40 +714,4 @@ fn the_acl_listing_rule() {
     ));
     assert!(!no_acl_listed(b""));
     assert!(!no_acl_listed(&[0xff, 0xfe]));
-}
-
-#[test]
-fn leftovers_get_one_warning_with_no_names_and_are_never_deleted() {
-    let (temp, root, dir) = preview();
-    let image = dir.image_path();
-    // A second folder, so one warning covers several.
-    let other = PreviewDir::make(&root, &root.path().join("g"), "q").expect("another folder");
-    let text = listing(&[(&image, "/dev/disk6", Some(&dir.mount_path()))]);
-    let (tool, _log) = logging(
-        temp.path(),
-        &text,
-        "[ \"$1\" = -lde ] && echo 'drwx------ 2 me staff 64 x /r' && exit 0\nexit 0",
-    );
-    let (prepared, warnings) =
-        crate::test_log_capture::capture_warnings(|| prepare_root(&tool, &root));
-    assert_eq!(prepared, Ok(()));
-    let lines: Vec<&str> = warnings
-        .lines()
-        .filter(|l| l.contains("preview folders are left"))
-        .collect();
-    assert_eq!(lines.len(), 1, "exactly one warning: {warnings}");
-    assert!(lines[0].contains("folders=2"), "{}", lines[0]);
-    assert!(lines[0].contains("still running"), "{}", lines[0]);
-    assert!(
-        !warnings.contains("/dev/disk"),
-        "no device names: {warnings}"
-    );
-    assert!(
-        !warnings.contains(" p\n") && !warnings.contains("hdiutil detach"),
-        "{warnings}"
-    );
-    assert!(
-        dir.path().is_dir() && image.is_file() && other.path().is_dir(),
-        "nothing is deleted"
-    );
 }

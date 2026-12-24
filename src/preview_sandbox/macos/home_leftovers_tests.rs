@@ -371,3 +371,31 @@ fn a_wrong_or_unknown_entry_is_never_touched() {
         assert!(image.is_file() && lock.is_file(), "{case}: everything stays");
     }
 }
+
+#[test]
+fn preparing_the_root_clears_a_dead_runs_leftover_and_leaves_a_live_ones() {
+    let (temp, root) = root();
+    let (dead_lock, dead) = dead_gateway(&root, "dead");
+    let (live_lock, live) = dead_gateway(&root, "live");
+    let _live_gateway = held(&live_lock);
+    // The ACL steps answer clean; the listing names no image.
+    let (tool, _log) = scripted(
+        temp.path(),
+        Some(&listing(&[])),
+        "[ \"$1\" = -lde ] && echo 'drwx------  2 me  staff  64 x /r' && exit 0",
+    );
+    let prepared = super::super::root_acl::prepare_with(&tool, temp.path()).expect("prepared");
+    assert!(!dead.exists() && !dead_lock.exists(), "the dead run's folder and lock go");
+    assert!(live.join("p/home.sparseimage").is_file(), "the live run's stay");
+    let own = prepared.folder().path();
+    assert!(own.is_dir() && own.parent() == Some(root.path()), "our folder is in the root");
+    let second = std::fs::OpenOptions::new()
+        .read(true)
+        .open(own.with_extension("lock"))
+        .expect("our lock file");
+    assert!(
+        rustix::fs::flock(&second, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err(),
+        "our lock is held"
+    );
+    assert!(prepared.tool().hold.is_some(), "every later step holds it");
+}
