@@ -41,12 +41,15 @@ fn a_refusal_escapes_separators_and_bidirectional_controls() {
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Stand {
-    #[expect(dead_code, reason = "only decoded")]
     mark: u64,
 }
 
 #[test]
 fn a_plan_that_fails_to_decode_leaks_nothing_of_itself() {
+    // The control: a good plan decodes, so the refusals below are the
+    // decoder's, not a stand-in that refuses everything.
+    let good = decode::<Stand>(Some(&OsString::from(r#"{"mark": 7}"#))).unwrap();
+    assert_eq!(good.mark, 7);
     let secret = "s3cr3t-marker-value";
     for plan in [
         // A value of the wrong type, which serde would quote.
