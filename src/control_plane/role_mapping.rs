@@ -87,9 +87,12 @@ pub struct ControlPlaneRoleMappingConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ControlPlaneRoleRule {
     /// Exact OIDC issuer URL. **Required** — the rule only fires for this
-    /// issuer, which blocks cross-provider group-name collisions.
-    /// `mcp-gateway` matches every received gateway assertion; its full form
-    /// `mcp-gateway:<n>:<provider>` matches the people of one provider.
+    /// issuer, which keeps one provider's group names from granting roles to
+    /// another provider's people. The bare `mcp-gateway` is the exception: it
+    /// matches every received gateway assertion, so a group rule on it spans
+    /// all of the sending gateway's login providers and does not keep their
+    /// group names apart. The full form `mcp-gateway:<n>:<provider>` limits
+    /// the rule to the people of one provider.
     pub issuer: String,
     /// Optional group membership discriminator.
     #[serde(default, skip_serializing_if = "Option::is_none")]

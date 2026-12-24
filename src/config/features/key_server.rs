@@ -512,9 +512,10 @@ pub struct PolicyMatchConfig {
     /// email.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain: Option<String>,
-    /// Exact OIDC issuer URL. Required; must equal a `key_server.oidc[].issuer`.
-    /// `mcp-gateway` matches every received gateway assertion; its full form
-    /// `mcp-gateway:<n>:<provider>` matches the people of one provider.
+    /// Exact OIDC issuer URL. Required; must equal a `key_server.oidc[].issuer`,
+    /// or be the full received-assertion issuer `mcp-gateway:<n>:<provider>`
+    /// of the `mcp-gateway` entry, which matches the people of one provider.
+    /// The bare `mcp-gateway` matches every received gateway assertion.
     pub issuer: String,
     /// Exact email address, ASCII case-insensitive. Matches only a verified
     /// email.
