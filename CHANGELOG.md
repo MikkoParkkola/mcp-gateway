@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The release pipeline signs the `-full` image again.** The step that checks
+  the default image's signature printed its whole SBOM into the job log, and
+  the job stalled there until its time limit, so the later steps never ran.
+  The `-full` images of 3.5.4 and 3.5.5 therefore carry no signature or SBOM
+  attestation and stay unsigned. `-full` images from this release on are
+  signed; if you check signatures, move to a `-full` image of this release.
+  The checks now discard that output and keep errors visible.
+
 ## [3.5.5] - 2026-12-24
 
 ### Security

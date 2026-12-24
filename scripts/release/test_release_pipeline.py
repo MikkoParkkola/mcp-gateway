@@ -44,6 +44,17 @@ class CosignBounds(unittest.TestCase):
         for call in calls:
             self.assertIn("--timeout 2m", call, call)
 
+    def test_every_cosign_verify_discards_stdout(self):
+        # verify-attestation prints the whole SBOM (about 3 MB, one line); in a
+        # job log that stalled the Docker job to its limit. Errors go to stderr.
+        code = "\n".join(
+            line for line in (CI + RELEASE).splitlines() if not line.lstrip().startswith("#")
+        ).replace("\\\n", " ")
+        calls = re.findall(r"cosign verify(?:-attestation)? --[^\n]*?(?=&&|;\s*then|\n)", code)
+        self.assertEqual(len(calls), 5, calls)
+        for call in calls:
+            self.assertIn("> /dev/null", call, call)
+
     def test_verify_steps_are_bounded_and_retry_at_most_twice(self):
         docker = job_block(CI, "docker")
         for name in (
