@@ -410,22 +410,15 @@ enum Phase {
     Listing,
 }
 
-/// How long a server whose pipe failed has to exit before the answer names
-/// the pipe rather than the exit (R5b).
+/// How long the answer waits, after a pipe failed, for the command to exit:
+/// an exit seen within it wins and is named; once it is over, the pipe
+/// failure stays the answer (R5b).
 const EXIT_GRACE: Duration = Duration::from_millis(100);
 
 /// The command's exit, when it ended within [`EXIT_GRACE`].
 async fn exited_within(preview: &mut Preview) -> Option<PreviewFailure> {
-    let until = tokio::time::Instant::now() + EXIT_GRACE;
-    loop {
-        if let Ok(Some(status)) = preview.try_wait() {
-            return Some(PreviewFailure::Exited(End::of(status)));
-        }
-        if tokio::time::Instant::now() >= until {
-            return None;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    let status = tokio::time::timeout(EXIT_GRACE, preview.wait()).await;
+    Some(PreviewFailure::Exited(End::of(status.ok()?.ok()?)))
 }
 
 /// The closed failure for a step that returned an error: the pipe's own kind

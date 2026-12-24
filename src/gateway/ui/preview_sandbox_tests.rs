@@ -10,7 +10,8 @@
 //! per row: `ON_INIT` / `ON_LIST` say how it meets that method (and
 //! `ON_INIT_ONCE` how it meets the first initialize only), `TOOLS` is
 //! its listing, `SELECTS` the revision it picks, `BEFORE` a line it prints
-//! ahead of its first answer, `STDERR_BYTES` / `STDERR_LINE` its stderr,
+//! ahead of its first answer, `STDERR_BYTES` / `STDERR_LINE` its stderr
+//! (and `STDERR_HOLD` a writer that keeps it open),
 //! and `RECORD` the file that gets every line it reads.
 
 use std::path::PathBuf;
@@ -53,6 +54,8 @@ act() {
 }
 [ -z "$STDERR_BYTES" ] || head -c "$STDERR_BYTES" /dev/zero | tr '\0' 'e' >&2
 [ -z "$STDERR_LINE" ] || printf '%s\n' "$STDERR_LINE" >&2
+# A writer that keeps stderr open (only stderr) for STDERR_HOLD seconds.
+[ -z "$STDERR_HOLD" ] || sleep "$STDERR_HOLD" </dev/null >/dev/null &
 first=1
 while IFS= read -r line; do
     [ -z "$RECORD" ] || printf '%s\n' "$line" >> "$RECORD"
@@ -565,6 +568,20 @@ const HELPER_LINE: &str = "preview-sandbox: refused at the interpreter (node --v
 #[tokio::test(flavor = "current_thread")]
 async fn a_mac_exit_97_with_the_helpers_line_is_its_refusal() {
     let knobs = [("STDERR_LINE", HELPER_LINE), ("ON_INIT", "exit:97")];
+    let (_server, response) = run_f1_on("macos", &knobs).await;
+    let step = Refusal::Step("the interpreter (node --version)".to_owned());
+    answered(response, 422, &step.to_string()).await;
+}
+
+/// Kills "the line counts only at the end of stderr": a writer that keeps
+/// stderr open past the exit does not hide a line already read.
+#[tokio::test(flavor = "current_thread")]
+async fn a_line_read_counts_while_stderr_stays_open() {
+    let knobs = [
+        ("STDERR_LINE", HELPER_LINE),
+        ("STDERR_HOLD", "10"),
+        ("ON_INIT", "exit:97"),
+    ];
     let (_server, response) = run_f1_on("macos", &knobs).await;
     let step = Refusal::Step("the interpreter (node --version)".to_owned());
     answered(response, 422, &step.to_string()).await;
