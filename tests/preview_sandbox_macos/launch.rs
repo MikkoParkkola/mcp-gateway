@@ -28,8 +28,11 @@ async fn start(program: &str, args: &[&str]) -> Started {
 
 /// Whether a process with `pid` still exists (a zombie counts).
 fn exists(pid: u32) -> bool {
-    let pid = rustix::process::Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
-    rustix::process::test_kill_process(pid).is_ok()
+    rustix::process::test_kill_process(as_pid(pid)).is_ok()
+}
+
+fn as_pid(pid: u32) -> rustix::process::Pid {
+    rustix::process::Pid::from_raw(i32::try_from(pid).unwrap()).unwrap()
 }
 
 /// `pid` and `home` both gone within `within`.
@@ -91,8 +94,11 @@ async fn a_system_tool_runs_in_its_home_and_its_end_leaves_nothing() {
     );
     assert!(started.preview.end().await, "the end was clean");
     assert!(!exists(leader), "the leader is reaped");
-    assert!(!exists(child), "the group's child is gone");
-    assert!(!home.exists(), "the home is removed");
+    // The killed child is launchd's to reap: it may linger a moment.
+    assert!(
+        gone(&[child], &home, Duration::from_secs(10)).await,
+        "the group's child is gone and the home removed"
+    );
 }
 
 /// A preview whose leader exited is seen exited, with its status, before
@@ -111,6 +117,41 @@ async fn an_exited_preview_is_seen_exited_before_its_end_reaps_it() {
     assert_eq!(again.and_then(|s| s.code()), Some(3), "still waitable");
     assert!(started.preview.end().await, "the end was clean");
     assert!(!exists(leader), "reaped by the end");
+}
+
+/// Kills "the status read reaps the leader": a target that exits and leaves
+/// a child is seen exited while its leader stays unreaped, so the leader's
+/// pid, the group id, is still the preview's when the end's group kill and
+/// escapee scan run, and that child is ended with the rest.
+#[tokio::test]
+async fn an_exited_leader_stays_unreaped_so_its_end_still_ends_its_group() {
+    let script = r#"sleep 300 & echo "$HOME $!"; exit 3"#;
+    let mut started = start("/bin/sh", &["-c", script]).await;
+    let (home, child) = first_line(&mut started).await;
+    let leader = started.preview.id().expect("the leader ran");
+    let status = tokio::time::timeout(Duration::from_secs(20), started.preview.wait())
+        .await
+        .expect("it exited within 20 s")
+        .unwrap();
+    assert_eq!(status.code(), Some(3));
+    assert!(exists(child), "the child outlived its leader");
+    assert_eq!(
+        rustix::process::getpgid(Some(as_pid(child))),
+        Ok(as_pid(leader)),
+        "the child is still in the exited leader's group"
+    );
+    let again = started.preview.try_wait().unwrap();
+    assert_eq!(
+        again.and_then(|s| s.code()),
+        Some(3),
+        "the leader is unreaped"
+    );
+    assert!(started.preview.end().await, "the end was clean");
+    // The killed child is launchd's to reap now: it may linger a moment.
+    assert!(
+        gone(&[child], &home, Duration::from_secs(10)).await,
+        "the end ended the child and removed the home"
+    );
 }
 
 /// A dropped preview is torn down on a thread of its own, never on the one
