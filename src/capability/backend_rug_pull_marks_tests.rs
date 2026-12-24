@@ -135,6 +135,30 @@ fn a_mark_under_a_newer_lock_is_not_cleared_by_a_check_that_began_before_it() {
     assert_eq!(reasons, vec!["changed_while_checked"], "for the next pass");
 }
 
+/// The lock in force refuses the changed bytes and the disk lock approves
+/// them, so the check keeps the item as last judged. A newer record of the
+/// file is made while the check is about to list it: the check does not list
+/// the older one, it leaves the file unjudged for this pass.
+#[test]
+fn a_kept_item_overtaken_by_a_newer_mark_is_left_to_the_next_pass() {
+    let fx = Fx::new(1);
+    let backend = fx.backend();
+    let changed = cap_yaml("foo", "changed text");
+    fx.lock(&[(0, "a.yaml", &good(), "foo")]);
+    fx.write(0, "a.yaml", &changed);
+    runtime().block_on(backend.reload()).expect("loads");
+    fx.lock(&[(0, "a.yaml", &changed, "foo")]);
+    let stored = backend.rug_pull_records();
+    let stored = stored.into_iter().find(|r| r.file.ends_with("a.yaml"));
+    let stored = stored.expect("the load marked the changed bytes");
+    let (listed, unjudged) = check_holding(&backend, Step::TickClear, || {
+        backend.mark_rug_pull(stored);
+    });
+    assert!(listed.is_empty(), "the older record is not listed");
+    let reasons: Vec<&str> = unjudged.iter().map(|(_, why)| *why).collect();
+    assert_eq!(reasons, vec!["changed_while_checked"], "unjudged this pass");
+}
+
 /// The check found the file refused by both locks and is about to store its
 /// rebuilt record. Meanwhile the file is edited again and a reload marks the
 /// newer bytes. The rebuild writes nothing, and the check does not list the
