@@ -16,7 +16,7 @@ use super::*;
 /// Two capabilities on one capability backend at counting endpoints:
 /// `lookup` (read-only, ttl 60, so the executor's own cache is on too) and
 /// `mark` (a write). Returns the two endpoints' hit counts, read then write.
-async fn capability_pair(meta: &MetaMcp) -> (Arc<AtomicUsize>, Arc<AtomicUsize>) {
+pub(super) async fn capability_pair(meta: &MetaMcp) -> (Arc<AtomicUsize>, Arc<AtomicUsize>) {
     let (hits, marks) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     let (counter, marked) = (Arc::clone(&hits), Arc::clone(&marks));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -122,18 +122,24 @@ async fn w2a_a_capability_write_strands_the_response_cache() {
     );
 }
 
-/// w2b: the executor's own cache, with no response cache in front, so the
-/// hit can only be the inner copy. Mutant: the executor's key without the
-/// count, or its guard removed.
-#[tokio::test]
-async fn w2b_a_capability_write_strands_the_executors_cache() {
-    let meta = MetaMcp::with_features(
+/// A meta route with no response cache in front, so any hit is the
+/// executor's own.
+pub(super) fn without_response_cache() -> MetaMcp {
+    MetaMcp::with_features(
         Arc::new(crate::backend::BackendRegistry::new()),
         None,
         None,
         None,
         Duration::from_secs(300),
-    );
+    )
+}
+
+/// w2b: the executor's own cache, with no response cache in front, so the
+/// hit can only be the inner copy. Mutant: the executor's key without the
+/// count, or its guard removed.
+#[tokio::test]
+async fn w2b_a_capability_write_strands_the_executors_cache() {
+    let meta = without_response_cache();
     assert_eq!(
         read_write_read(&meta).await,
         2,
