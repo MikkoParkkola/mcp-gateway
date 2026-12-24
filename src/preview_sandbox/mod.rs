@@ -110,7 +110,7 @@ pub struct Started {
 
 impl Started {
     /// A started preview from its process, whose stdin, stdout and stderr
-    /// were piped; the process back when one of them is missing.
+    /// were piped; the process back, boxed, when one of them is missing.
     #[cfg_attr(
         not(target_os = "linux"),
         allow(
@@ -121,7 +121,7 @@ impl Started {
     pub(crate) fn new(
         mut child: tokio::process::Child,
         isolation: Isolation,
-    ) -> Result<Self, tokio::process::Child> {
+    ) -> Result<Self, Box<tokio::process::Child>> {
         match (child.stdin.take(), child.stdout.take(), child.stderr.take()) {
             (Some(stdin), Some(stdout), Some(stderr)) => Ok(Self {
                 stdin,
@@ -132,7 +132,7 @@ impl Started {
             }),
             (stdin, stdout, stderr) => {
                 (child.stdin, child.stdout, child.stderr) = (stdin, stdout, stderr);
-                Err(child)
+                Err(Box::new(child))
             }
         }
     }

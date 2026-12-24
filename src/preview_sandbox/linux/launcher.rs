@@ -238,7 +238,7 @@ pub(super) async fn launch_with(
                     match Started::new(child, isolation) {
                         Ok(started) => return (Ok(started), None),
                         Err(back) => {
-                            child = back;
+                            child = *back;
                             (
                                 Refusal::Step(
                                     "launching the preview (its stdio was not piped)".into(),
