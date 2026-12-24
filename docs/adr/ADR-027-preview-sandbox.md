@@ -306,7 +306,10 @@ each match the way the descendant sweep does: SIGSTOP, then once it reads stoppe
 again, then SIGKILL; a marker gone on that read sends no kill and the process is resumed. It repeats the scan until a
 pass finds no marked pid, with a 2 s deadline after which no stop or kill is sent. It settles only on a pass that
 worked, left nothing open, stopped or unconfirmed, and in which no pid it had not yet ruled out ended (a process
-that ends between the listing and its read may have left a child that only the next listing shows); not settled
+that ends between the listing and its read may have left a child that only the next listing shows); an identity
+(pid and start time) already ruled out by a read, as started earlier, another user's or unmarked, does not hold it
+open when it ends, and a pid read with another start time is a new candidate. Named limit: a ruled-out pid reused
+by a new process that ends again before its first read is matched by its pid alone and does not hold the scan open; not settled
 by the deadline is unclean, whatever the end of the scan then finds. A resume is never held back by
 the deadline. At the scan's end, however late, a later process found at a pid the scan stopped is resumed (a
 stranger is never left frozen; a resume that fails is tried again, up to three times, and the pid is reported), while the preview's own marked process that was stopped but not killed in time is

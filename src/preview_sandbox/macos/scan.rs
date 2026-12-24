@@ -75,9 +75,12 @@ struct Pass {
     /// first read, or already a zombie): it may have left a child that only
     /// the next listing shows.
     vanished: bool,
-    /// Pids already ruled out (started before the preview, another user's,
-    /// or unmarked): one of them ending cannot hide a preview child.
-    ruled_out: BTreeSet<u32>,
+    /// Identities (pid, start) already ruled out by a read (started before
+    /// the preview, another user's, or unmarked): one of them ending cannot
+    /// hide a preview child. A pid read with another start is a new process.
+    ruled_out: BTreeSet<(u32, u64)>,
+    /// Endings already counted, so a lasting zombie holds the scan once.
+    counted: BTreeSet<(u32, Option<u64>)>,
     /// Later processes at pids the scan stopped, still to be resumed.
     strays: BTreeMap<u32, u64>,
     /// When the scan must end, on the table's clock.
@@ -264,7 +267,7 @@ fn finish(table: &mut dyn Table, pass: &mut Pass, pid: u32, start: u64) {
     match table.seen(pid) {
         Seen::Gone | Seen::Zombie { .. } => {
             pass.held.remove(&pid);
-            ended(pass, pid);
+            ended(pass, pid, Some(start));
         }
         Seen::Live { start: now, .. } if now != start => {
             // Another process holds the pid now. A reuse in the instant
@@ -293,7 +296,7 @@ fn finish(table: &mut dyn Table, pass: &mut Pass, pid: u32, start: u64) {
                     pass.sent.insert(pid, start);
                 }
                 // It ended on its own before the kill: not killed by us.
-                Signalled::Gone => ended(pass, pid),
+                Signalled::Gone => ended(pass, pid, Some(start)),
                 // Replaced between the reads: our stop may sit on the new
                 // process, so it is rescued, and the pid reported.
                 Signalled::Replaced => resume_stray(table, pass, pid, start),
@@ -313,19 +316,23 @@ fn look(table: &mut dyn Table, pass: &mut Pass, pid: u32, since: u64) {
         Seen::Live {
             start, ours: true, ..
         } => start,
-        Seen::Live { ours: false, .. } | Seen::Foreign => {
-            pass.ruled_out.insert(pid);
+        Seen::Live {
+            start, ours: false, ..
+        } => {
+            pass.ruled_out.insert((pid, start));
             return;
         }
+        Seen::Foreign => return,
+        Seen::Zombie { start } if start < since => return,
         // Ended before it could be ruled out (gone at this first read, or a
         // zombie seen for the first time): it may have left a child that
-        // only the next listing shows. Counted once, then ruled out.
-        Seen::Zombie { start } if start < since => {
-            pass.ruled_out.insert(pid);
+        // only the next listing shows.
+        Seen::Gone => {
+            ended(pass, pid, None);
             return;
         }
-        Seen::Gone | Seen::Zombie { .. } => {
-            ended(pass, pid);
+        Seen::Zombie { start } => {
+            ended(pass, pid, Some(start));
             return;
         }
         Seen::Failed => {
@@ -338,12 +345,12 @@ fn look(table: &mut dyn Table, pass: &mut Pass, pid: u32, since: u64) {
     // resolution can put a child at the preview's own moment, and the
     // marker, not the time, decides whether it is the preview's.
     if start < since {
-        pass.ruled_out.insert(pid);
+        pass.ruled_out.insert((pid, start));
         return;
     }
     match table.marked(pid) {
         Mark::Absent => {
-            pass.ruled_out.insert(pid);
+            pass.ruled_out.insert((pid, start));
         }
         Mark::Present => match send(table, pass, pid, start, Sig::Stop) {
             Some(Signalled::Sent) => {
@@ -352,7 +359,7 @@ fn look(table: &mut dyn Table, pass: &mut Pass, pid: u32, since: u64) {
             // Out of time: nothing was sent, and the pass is unclean.
             None => {}
             // Ended before the stop: it may have left a child.
-            Some(Signalled::Gone) => ended(pass, pid),
+            Some(Signalled::Gone) => ended(pass, pid, Some(start)),
             // Another process holds the pid now: open, so a later pass reads
             // the new occupant, or the deadline reports it.
             Some(Signalled::Replaced) => {
@@ -366,7 +373,8 @@ fn look(table: &mut dyn Table, pass: &mut Pass, pid: u32, since: u64) {
         // zombie, is dead (it may have left a child); one whose pid changed
         // hands, or that is still there, is left open.
         Mark::Unreadable => match table.seen(pid) {
-            Seen::Gone | Seen::Zombie { .. } => ended(pass, pid),
+            Seen::Gone => ended(pass, pid, Some(start)),
+            Seen::Zombie { start: dead } => ended(pass, pid, Some(dead)),
             Seen::Live { .. } | Seen::Foreign | Seen::Failed => {
                 pass.open.insert(pid);
             }
@@ -374,10 +382,23 @@ fn look(table: &mut dyn Table, pass: &mut Pass, pid: u32, since: u64) {
     }
 }
 
-/// A pid that ended before the scan could rule it out: the pass does not
-/// settle (it may have left a child the next listing shows), once per pid.
-fn ended(pass: &mut Pass, pid: u32) {
-    if pass.ruled_out.insert(pid) {
+/// A process at `pid` (started at `start`, when known) ended: the pass does
+/// not settle, since it may have left a child the next listing shows. Not
+/// when that identity was already ruled out by a read (started before the
+/// preview, another user's, or unmarked): its children are not the
+/// preview's. A pid gone with no start to compare is matched by pid alone,
+/// ADR-027's named limit (a ruled-out pid reused, and gone again before its
+/// first read). Each ending counts once.
+fn ended(pass: &mut Pass, pid: u32, start: Option<u64>) {
+    let ruled_out = match start {
+        Some(start) => pass.ruled_out.contains(&(pid, start)),
+        None => pass
+            .ruled_out
+            .range((pid, 0)..=(pid, u64::MAX))
+            .next()
+            .is_some(),
+    };
+    if !ruled_out && pass.counted.insert((pid, start)) {
         pass.vanished = true;
     }
 }
