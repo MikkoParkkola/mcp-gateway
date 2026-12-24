@@ -257,6 +257,11 @@ impl ConfigScanner {
         let mut block_urls = false;
         for candidate in candidates {
             let path = &candidate.path;
+            // Named before the file checks: a folder is one of these too.
+            if candidate.format == Format::ContinueUnread {
+                super::continue_files::unread(path);
+                continue;
+            }
             let mut unread = |reason| {
                 unreadable.push(UnreadableClientFile {
                     source: candidate.source.clone(),
@@ -310,10 +315,8 @@ impl ConfigScanner {
                     read.map(|(servers, _)| servers)
                 }
                 Format::ContinueDropIn => super::continue_files::parse_drop_in(path).await,
-                Format::ContinueUnread => {
-                    super::continue_files::unread(path);
-                    Ok(Vec::new())
-                }
+                // Named at the top of the loop; never read.
+                Format::ContinueUnread => Ok(Vec::new()),
                 Format::Codex => super::codex::parse_codex_config(path).await,
             };
             match read {
