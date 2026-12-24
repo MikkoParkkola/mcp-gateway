@@ -10,11 +10,11 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::Value;
-use tokio::process::Child;
+use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 
 use super::Busy;
 use crate::backend::PreviewListing;
-use crate::preview_sandbox::{Refusal, StartFailed, Started, Target};
+use crate::preview_sandbox::{Preview, Refusal, StartFailed, Started, Target};
 use crate::transport::{PipeFailure, PreviewPipe, Transport as _, preview_handshake};
 
 /// How a command preview ended badly. Closed set: every text is the
@@ -212,18 +212,21 @@ impl Job {
         let started = start(&self.target, &self.protected, self.deadline).await;
         let _ = returned.send(());
         let Started {
-            mut child,
+            stdin,
+            stdout,
+            stderr,
             isolation,
+            mut preview,
         } = match started {
             Ok(started) => started,
             Err(failed) => return self.refused(*failed, busy),
         };
-        let listed = self.list(&mut child).await;
-        // Teardown before any answer: SIGKILL to unshare takes the
-        // namespace's PID 1 and everything in it; the reaper holds Busy.
-        let _ = child.start_kill();
+        let listed = self.list(stdin, stdout, stderr, &mut preview).await;
+        // Teardown before any answer: the kill goes out now and takes the
+        // sandbox and everything in it; the reaper holds Busy until the reap.
+        let _ = preview.kill();
         let closing = tokio::time::Instant::now();
-        let reaper = spawn_reaper(child, busy);
+        let reaper = spawn_reaper(preview, busy);
         // Only a reap the reaper confirmed counts: a failed wait, a panicked
         // reaper or the cap passing is a teardown not known to be done.
         let confirmed = matches!(
@@ -249,8 +252,8 @@ impl Job {
     /// answer at or after it, and a process it could not reap kept with
     /// Busy until it is.
     fn refused(&self, failed: StartFailed, busy: Busy) -> Response {
-        if let Some(child) = failed.unreaped {
-            spawn_reaper(child, busy);
+        if let Some(preview) = failed.unreaped {
+            spawn_reaper(preview, busy);
             return PreviewFailure::TeardownOverdue.answer();
         }
         if tokio::time::Instant::now() >= self.deadline {
@@ -260,14 +263,16 @@ impl Job {
             .into_response()
     }
 
-    /// The handshake and the listing over the child's pipes, by the deadline.
-    async fn list(&self, child: &mut Child) -> Result<PreviewListing, PreviewFailure> {
-        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            return Err(PreviewFailure::Protocol);
-        };
-        if let Some(stderr) = child.stderr.take() {
-            spawn_drain(stderr);
-        }
+    /// The handshake and the listing over the preview's pipes, by the
+    /// deadline; its stderr is drained unread.
+    async fn list(
+        &self,
+        stdin: ChildStdin,
+        stdout: ChildStdout,
+        stderr: ChildStderr,
+        preview: &mut Preview,
+    ) -> Result<PreviewListing, PreviewFailure> {
+        spawn_drain(stderr);
         let pipe = PreviewPipe::new(stdin, stdout);
         let steps = async {
             preview_handshake(&pipe, self.configured.as_deref())
@@ -280,7 +285,7 @@ impl Job {
         let outcome = match tokio::time::timeout_at(self.deadline, steps).await {
             Err(_) => Err(PreviewFailure::Deadline),
             Ok(Ok(listing)) => Ok(listing),
-            Ok(Err(phase)) => Err(classify(&pipe, phase, child).await),
+            Ok(Err(phase)) => Err(classify(&pipe, phase, preview).await),
         };
         let _ = pipe.close().await;
         outcome
@@ -301,12 +306,12 @@ const EXIT_GRACE: Duration = Duration::from_millis(100);
 
 /// The closed failure for a step that returned an error: the pipe's own kind
 /// first, then a JSON-RPC error's method and code, then the revision check.
-async fn classify(pipe: &PreviewPipe, phase: Phase, child: &mut Child) -> PreviewFailure {
+async fn classify(pipe: &PreviewPipe, phase: Phase, preview: &mut Preview) -> PreviewFailure {
     match pipe.failure() {
         Some(PipeFailure::OutputEnded) => {
             let until = tokio::time::Instant::now() + EXIT_GRACE;
             loop {
-                if matches!(child.try_wait(), Ok(Some(_))) {
+                if matches!(preview.try_wait(), Ok(Some(_))) {
                     return PreviewFailure::Exited;
                 }
                 if tokio::time::Instant::now() >= until {
@@ -351,16 +356,13 @@ async fn start(
     crate::preview_sandbox::start_preview(target, protected, deadline).await
 }
 
-/// Waits for a killed child; the tokio `Child` holds its pid until then, so
-/// the kill cannot reach a reused pid. Whether the wait confirmed the reap.
-async fn reap(child: Child) -> bool {
+/// Ends the preview: its kill and the reap, so the kill cannot reach a reused
+/// pid. Whether the reap was confirmed.
+async fn reap(preview: Preview) -> bool {
     #[cfg(all(test, unix))]
-    return seam::reap(child).await;
+    return seam::reap(preview).await;
     #[cfg(not(all(test, unix)))]
-    {
-        let mut child = child;
-        child.wait().await.is_ok()
-    }
+    preview.end().await
 }
 
 /// Busy as the reaper holds it: let go only by [`ReapGuard::release`] after a
@@ -387,15 +389,15 @@ impl Drop for ReapGuard {
     }
 }
 
-/// Starts a task that reaps the killed `child` and then lets `busy` go, so
-/// no next preview starts while this one's process exists (D4). Only a
-/// confirmed reap releases it; the task answers whether the reap was
-/// confirmed. The guard exists before the task does, so a task aborted
-/// before its first poll drops the guard, never a bare Busy.
-fn spawn_reaper(child: Child, busy: Busy) -> tokio::task::JoinHandle<bool> {
+/// Starts a task that ends `preview` and then lets `busy` go, so no next
+/// preview starts while this one's process exists (D4). Only a confirmed
+/// reap releases it; the task answers whether the reap was confirmed. The
+/// guard exists before the task does, so a task aborted before its first
+/// poll drops the guard, never a bare Busy.
+fn spawn_reaper(preview: Preview, busy: Busy) -> tokio::task::JoinHandle<bool> {
     let guard = ReapGuard(Some(busy));
     tokio::spawn(async move {
-        let reaped = reap(child).await;
+        let reaped = reap(preview).await;
         if reaped {
             guard.release();
         }

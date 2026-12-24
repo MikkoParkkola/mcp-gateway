@@ -166,7 +166,7 @@ Invoke-WebRequest -Uri https://github.com/MikkoParkkola/mcp-gateway/releases/lat
 mcp-gateway setup wizard --configure-client
 ```
 
-Scans Claude Desktop, Claude Code, Cursor, Zed, Continue.dev, Codex, and running MCP processes; lets you pick which servers to import into `gateway.yaml`; previews the gateway entry; writes it into each detected client config; verifies the write; and prints backup and rollback paths when an existing client config changes. Add `--yes` to skip the prompts and import everything.
+Scans Claude Desktop, Claude Code, Cursor, Zed, Continue.dev, Codex (its `config.toml` in `$CODEX_HOME` or `~/.codex`; project-level `.codex/` files are not read), and running MCP processes; lets you pick which servers to import into `gateway.yaml`; previews the gateway entry; writes it into each detected client config; verifies the write; and prints backup and rollback paths when an existing client config changes. Add `--yes` to skip the prompts and import everything.
 
 #### Option B: add servers from the built-in registry
 
@@ -426,6 +426,8 @@ Single-binary gateway. An AI client talks to the compact meta-surface, and the g
 ### Web dashboard
 
 Embedded web UI at `/ui`: live status, searchable tools, server health, a read-only control-plane view, and a config viewer. Operator dashboard at `/dashboard`, which needs the admin credential — on a loopback bind `serve` prints a single-use link to open it with, since a browser cannot attach an `Authorization` header to a navigation. Cost tracking at `/ui#costs`. All served from the same binary and port, with no frontend build step.
+
+A new web UI is in preview at `/ui/overview`. Some of its pages are not built yet and say so, with a link back to the classic page (`/ui/classic`, the same page `/ui` serves).
 
 ### Security and governance
 

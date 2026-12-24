@@ -210,6 +210,7 @@ impl Nest {
             root: self.inner_root(),
             relative: "a.yaml".to_owned(),
             lock_digest: planted_lock(),
+            accept_at: None,
         });
     }
 
