@@ -134,6 +134,10 @@ pub(crate) fn env_folder(var: &str) -> Option<PathBuf> {
 }
 
 #[cfg(not(any(test, debug_assertions)))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "one signature for all builds; the test-home variants can refuse"
+)]
 fn confine(dir: &std::path::Path) -> Option<PathBuf> {
     Some(dir.to_path_buf())
 }
