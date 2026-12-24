@@ -838,7 +838,8 @@ jobs:
   # it (a lane runs two of the shards, its train all of them). A docs-only or
   # throwaway pull request skips them. The merge-train tooling judges them on
   # the train, where a lane run that predates them would leave them unrequired;
-  # heavy-gate holds the same rule for a rollback.
+  # it requires each shard's check, heavy-gate's rollback script only this job's
+  # overall result.
   feature-combos-pr:
     needs: scope
     permissions:

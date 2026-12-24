@@ -230,10 +230,13 @@ def lane_errors(ci: dict, workflow: dict) -> list[str]:
         got = sorted(checks_run(workflow, value))
         if got != want:
             errors.append(f"input {value!r} runs {got}, not {want}")
-    if on.get("push") != {"branches": ["main", RELEASE_LINE], "tags": ["v*"]} or "workflow_dispatch" not in on:
-        errors.append(f"the push, tag or dispatch triggers changed: {on.get('push')}")
+    # A dispatch takes no input (its value is null), so nobody can pick `lane` by hand.
+    for trigger, want in (("push", {"branches": ["main", RELEASE_LINE], "tags": ["v*"]}), ("workflow_dispatch", None)):
+        if trigger not in on or on[trigger] != want:
+            errors.append(f"trigger {trigger} is {on.get(trigger, 'absent')!r}, not {want!r}")
     for event, ref in (("push", "refs/heads/main"), ("push", f"refs/heads/{RELEASE_LINE}"),
-                       ("push", "refs/tags/v9.9.9"), ("workflow_dispatch", "refs/heads/main")):
+                       ("push", "refs/tags/v9.9.9"), ("workflow_dispatch", "refs/heads/main"),
+                       ("workflow_dispatch", "refs/heads/feature/x")):
         got = sorted(checks_run(workflow, None, dict(ctx(event, "success", "false")["github"], ref=ref)))
         if got != TRAIN_CHECKS:
             errors.append(f"a {event} of {ref} runs {got}, not every shard")
@@ -293,6 +296,9 @@ def lane_self_test(ci: dict, workflow: dict) -> list[str]:
     def skips_pushes(c: dict, w: dict) -> None:
         w["jobs"][FULL]["if"] = "${{ inputs.shards != 'lane' && github.event_name != 'push' }}"
 
+    def dispatch_picks(c: dict, w: dict) -> None:
+        w[True]["workflow_dispatch"] = {"inputs": {"shards": {"type": "string", "default": "lane"}}}
+
     def tags_dropped(c: dict, w: dict) -> None:
         del w[True]["push"]["tags"]
 
@@ -306,7 +312,8 @@ def lane_self_test(ci: dict, workflow: dict) -> list[str]:
                           ("a lane job key differing from the full job", lane_fails_fast),
                           ("a second axis in both matrices", second_axis),
                           ("a display name on the caller", caller_named),
-                          ("a guard that skips pushes", skips_pushes), ("tags no longer trigger", tags_dropped)):
+                          ("a guard that skips pushes", skips_pushes), ("tags no longer trigger", tags_dropped),
+                          ("a shards input on a manual run", dispatch_picks)):
         c, w = copy.deepcopy(ci), copy.deepcopy(workflow)
         try:
             mutate(c, w)
