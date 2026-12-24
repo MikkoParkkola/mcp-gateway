@@ -102,8 +102,14 @@ fn m6_the_target_gets_the_plans_environment_and_the_marker() {
     assert_eq!(got, want);
 }
 
+/// The helper's file-size limit (`helper_args::FILE_SIZE`), in bytes.
+const FILE_SIZE: u64 = 512 << 20;
+
 /// M7: every limit holds inside the profile with hard equal to soft: file
-/// size (in 512-byte blocks), descriptors, processes and CPU seconds.
+/// size, descriptors, processes and CPU seconds. macOS's `/bin/sh` (bash
+/// 3.2) prints `ulimit -f` in 1024-byte blocks even as `sh` (measured:
+/// after `ulimit -f 1024`, getrlimit reads 1048576 bytes), so the file size
+/// reads `FILE_SIZE / 1024`. M7c checks the bytes themselves.
 #[test]
 fn m7_the_limits_hold_inside_hard_equal_to_soft() {
     let rig = rig();
@@ -111,11 +117,42 @@ fn m7_the_limits_hold_inside_hard_equal_to_soft() {
     let out = helper(&plan(&rig, &["/bin/sh", "-c", script], &[], 7), None);
     assert!(out.status.success(), "{}", err(&out));
     let processes = (super::processes() + 256).to_string();
-    let want: Vec<String> = ["1048576", "1024", processes.as_str(), "7"]
+    let blocks = (FILE_SIZE / 1024).to_string();
+    let want: Vec<String> = [blocks.as_str(), "1024", processes.as_str(), "7"]
         .iter()
         .flat_map(|v| [(*v).to_owned(), (*v).to_owned()])
         .collect();
     assert_eq!(lines(&out), want);
+}
+
+/// M7c: the file-size promise in bytes, without writing 512 MiB: in a sparse
+/// file inside the home, one byte at offset `FILE_SIZE - 1` is written, one
+/// byte at offset `FILE_SIZE` fails with "File too large". The shell ignores
+/// SIGXFSZ, and `dd` inherits that, so the error is what shows.
+#[test]
+fn m7c_one_byte_past_the_file_size_limit_is_refused() {
+    let rig = rig();
+    let write =
+        |at: u64| format!("/bin/dd if=/dev/zero of=sparse bs=1 count=1 seek={at} conv=notrunc");
+    let script = format!(
+        "trap '' XFSZ; {} 2>/dev/null && echo at-limit-written; {}; echo \"past=$?\"",
+        write(FILE_SIZE - 1),
+        write(FILE_SIZE)
+    );
+    let out = helper(&plan(&rig, &["/bin/sh", "-c", &script], &[], 30), None);
+    let (stdout, said) = (lines(&out), err(&out));
+    assert!(
+        stdout.iter().any(|l| l == "at-limit-written"),
+        "{stdout:?} {said}"
+    );
+    let past = stdout.iter().find_map(|l| l.strip_prefix("past="));
+    assert!(
+        past.is_some_and(|s| s != "0"),
+        "the write past the limit: {stdout:?}"
+    );
+    assert!(said.contains("File too large"), "{said}");
+    let size = std::fs::metadata(rig.home.join("sparse")).unwrap().len();
+    assert_eq!(size, FILE_SIZE, "the file reached exactly the limit");
 }
 
 /// A helper run left to the row, killed and reaped on every path out,
