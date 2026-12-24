@@ -274,13 +274,13 @@ pub(super) async fn write_then_finish(
     write: impl FnOnce() -> Result<Written, Refusal> + Send + 'static,
 ) -> Response {
     let live = Arc::clone(&after.live);
-    let task = async move {
-        Ok::<_, tokio::task::JoinError>(match tokio::task::spawn_blocking(write).await {
+    let task = tokio::spawn(async move {
+        match tokio::task::spawn_blocking(write).await {
             Ok(Ok(written)) => Ok(Some(finish(after, written).await)),
             Ok(Err(why)) => Err(why),
             Err(_) => Ok(None),
-        })
-    };
+        }
+    });
     match task.await {
         Ok(Ok(Some(body))) => Json(body).into_response(),
         Ok(Err(why)) => refusal(&why),
