@@ -8,6 +8,7 @@
 'use strict';
 const fs = require('node:fs');
 const { Writable, Readable, PassThrough } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const tar = require('./node_modules/tar');
 
 // tar 7 spelled the entry callback `onentry`; tar 8 spells it `onEntry`.
@@ -34,18 +35,18 @@ function feed(run) {
 }
 
 // tar.x / tar.extract: a stream (pacote, node-gyp's pipeline), or with
-// opt.file a promise (node-gyp's cached headers).
+// opt.file a promise (node-gyp's cached headers). The stream's 'finish'
+// waits for the extraction, so the pipeline settles once it is done.
 function x(opt = {}) {
   if (!opt.file) return feed((input) => tar.extract({ ...opts(opt), input }));
   const { file, ...rest } = opt;
-  return new Promise((resolve, reject) => {
-    const sink = x(rest).on('end', resolve).on('error', reject);
-    fs.createReadStream(file).on('error', reject).pipe(sink);
-  });
+  return pipeline(fs.createReadStream(file), x(rest));
 }
 
 // tar.t / tar.list: npm writes the whole archive with end(buffer) and reads
 // the entries right after, so the listing runs synchronously inside end().
+// That buffers the archive, which npm already holds in memory as one buffer,
+// so this adds no new limit; extraction (x) never takes this path.
 function t(opt = {}) {
   const chunks = [];
   const out = new Writable({ write(chunk, encoding, cb) { chunks.push(Buffer.from(chunk)); cb(); } });
@@ -68,7 +69,9 @@ function c(opt, files) {
 // calls pass none of those beyond what each function names here; any other
 // shape fails by name instead of being half-honoured.
 const shaped = (name, fn, arity) => (...args) => {
-  if (args.length > arity || (name === 'c' && !Array.isArray(args[1])) || (name === 't' && args[0] && args[0].file)) {
+  const opt = args[0];
+  if (args.length > arity || Array.isArray(opt) || typeof opt === 'function'
+      || (name === 'c' && !Array.isArray(args[1])) || (name === 't' && opt && opt.file)) {
     throw new Error(`tar adapter: tar.${name} called with a file list, a callback or opt.file it does not offer`);
   }
   return fn(...args);
