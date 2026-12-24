@@ -34,11 +34,9 @@ use super::launch::start_with;
 use super::{Refusal, Started, Target};
 use crate::capability::resolve_command;
 
-/// The helper subcommands, dispatched before the CLI parser and any runtime.
-pub(crate) const SANDBOX: &str = "__preview-sandbox";
+pub(crate) use super::helper_args::{REFUSED, SANDBOX, decode, refuse};
+/// The drop stage's subcommand, dispatched like [`SANDBOX`].
 pub(crate) const DROP: &str = "__preview-drop";
-/// The helper's exit status when it refuses; its stderr names the step.
-pub(crate) const REFUSED: u8 = 97;
 
 /// Where util-linux installs `unshare`; the first that exists is used.
 const UNSHARE: [&str; 2] = ["/usr/bin/unshare", "/bin/unshare"];
@@ -71,18 +69,6 @@ pub(super) fn dispatch(args: &[OsString]) -> Option<ExitCode> {
         }),
         _ => None,
     }
-}
-
-fn decode<T: serde::de::DeserializeOwned>(arg: Option<&OsString>) -> Result<T, String> {
-    let arg = arg
-        .and_then(|a| a.to_str())
-        .ok_or("a missing plan argument")?;
-    serde_json::from_str(arg).map_err(|e| format!("reading the plan ({e})"))
-}
-
-fn refuse(step: &str) -> ExitCode {
-    eprintln!("preview-sandbox: refused at {step}");
-    ExitCode::from(REFUSED)
 }
 
 /// Start `target` inside a fresh namespace set and private root, once its
@@ -202,16 +188,28 @@ async fn probe_with(
             launcher::launch_with(&mut prepared, spawn, deadline, bounds, launcher::reap_exit)
                 .await;
         let refusal = match (launched, ending) {
-            (Ok(Started { mut child, .. }), _) => {
-                drop(child.stdin.take());
-                let stderr = child.stderr.take();
-                match tokio::time::timeout_at(deadline, child.wait()).await {
+            (
+                Ok(Started {
+                    stdin,
+                    stdout: _held,
+                    stderr,
+                    mut preview,
+                    ..
+                }),
+                _,
+            ) => {
+                // stdin closed at once; stdout held open until the wait ends.
+                drop(stdin);
+                match tokio::time::timeout_at(deadline, preview.wait()).await {
                     Ok(Ok(status)) if status.success() => return Ok(()),
-                    Ok(Ok(_)) => classify_with(&super::probe_stderr(stderr).await, host),
+                    Ok(Ok(_)) => classify_with(&super::probe_stderr(Some(stderr)).await, host),
                     Ok(Err(e)) => Refusal::Step(format!("waiting for the probe ({e})")),
                     Err(_) => {
-                        // Killing `unshare` ends the namespace; `kill` reaps it.
-                        let _ = child.kill().await;
+                        // Killing `unshare` ends the namespace; the reap
+                        // follows only a kill that went out.
+                        if preview.kill().is_ok() {
+                            let _ = preview.end().await;
+                        }
                         super::probe_unanswered()
                     }
                 }
@@ -220,8 +218,8 @@ async fn probe_with(
                 // ponytail: an unbounded reap of a killed `unshare`; one stuck
                 // in the kernel would hold the probe lock, while callers are
                 // still answered within the deadline by `Availability`.
-                if let Some(mut child) = failed.unreaped {
-                    let _ = child.wait().await;
+                if let Some(mut preview) = failed.unreaped {
+                    let _ = preview.wait().await;
                 }
                 match ending {
                     Some(launcher::Ending {
@@ -448,7 +446,7 @@ fn build_plan(
         masked,
         hidden,
         bound_back,
-        limits: plan::limits(user_process_count() + 256),
+        limits: plan::limits(user_process_count() + super::helper_args::PROCESS_HEADROOM),
         env,
         program: utf8(&exec)?,
         target: argv,

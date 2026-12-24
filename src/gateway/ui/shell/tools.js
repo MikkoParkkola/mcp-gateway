@@ -333,7 +333,7 @@ async function statusTab(body, ctx) {
   const { list, servers } = read;
   ctx.header({ subtitle: `${plural(list.length, 'tool', 'tools')} from ${plural(servers.length, 'server', 'servers')}. Agents find them through search and invoke.` });
   if (list.length === 0) {
-    body.append(ctx.state('empty', { title: 'No tools yet', body: 'No tools yet. Add a server and its tools appear here.' }));
+    body.append(ctx.state('empty', { title: 'No tools yet', body: 'Add a server and its tools appear here.' }));
     return;
   }
   if (showingAll()) catalogue(body, list, servers);

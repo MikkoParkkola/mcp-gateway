@@ -79,7 +79,16 @@ Every phase, on every OS, also gets:
   the preview's process group and kills the group past the bound. A fast allocation can overshoot it briefly, a
   process that leaves the group is not counted, and the refused `RLIMIT_AS` is recorded, not a refusal of the
   preview (ADR-030's amendment adds the one call that reads the footprint). `RLIMIT_NPROC` counts the uid host-wide, which is a known limit: a pids cgroup would
-  be exact but needs privileges the gateway does not have.
+  be exact but needs privileges the gateway does not have. On macOS every limit's hard value equals its soft
+  one. If the gateway crashes mid-preview, the per-process limits stay with every process of the preview
+  (`RLIMIT_CPU`, the preview's time limit plus a margin; `RLIMIT_FSIZE`; `RLIMIT_NOFILE`; `RLIMIT_NPROC`), and
+  the preview-wide ones end with the gateway (the 30 s wall clock and the 4 GiB total, both kept by the
+  gateway). Measured on macOS 27.2: past the CPU limit the kernel sends `SIGXCPU`, which ends a process that
+  keeps that signal's default action, and it sends no `SIGKILL` at the hard limit (a spinner ignoring `SIGXCPU`
+  ran 48 s past a 2 s hard limit). So after a gateway crash, a program that deliberately ignores `SIGXCPU`, or
+  sleeps, keeps running under the run profile, without network and without the protected files, until someone
+  ends it; no later gateway start promises to find it, and a logout ends it only if macOS ends that user's
+  processes. Do not "fix" this with a larger hard limit: it changes nothing.
 - **Its own environment**: the launcher builds it; it never calls the stdio path's
   `configure_child_environment` or `assigned_package_cache_dir`, which set the real `HOME` and a persistent
   per-backend cache.
@@ -279,9 +288,18 @@ binds (so `subprocess.DEVNULL` and the like work); no `mach-lookup` of the keych
 reopen; nothing a preview needs lives only there); then allow reads of the command
 interpreter's binary directory plus the library directories it needs (never a whole Homebrew prefix, and an
 NVM `node` under the user's own home is allowed back here, after the home deny), and reads and writes of the
-preview home, whose disk image is attached outside every denied path; then, **last**, `deny file-read*` and
+preview home, whose disk image is attached outside every denied path; right after that allow, denies of
+`file-write-mode`, `file-write-flags`, `file-write-acl` and `file-write-owner` on the home's own entry, so the home keeps its mode,
+flags, ACL, owner and group (measured on macOS 27.2: a raw `acl_set_file` on the home entry, with the qualifier UUID already
+in hand, passes the mode and flags denies, and a `chgrp` to another of the user's groups by number passes all three; only the
+`file-write-acl` and `file-write-owner` denies refuse them, while the same calls on a file inside the home still work); then, **last**, `deny file-read*` and
 `deny file-write*` on the resolved gateway state, config and data paths, so a state directory placed under an
 allowed prefix (for example by `MCP_GATEWAY_CONFIG_DIR` under `/usr/local/etc`) stays unreadable.
+
+The helper takes the profile's inputs (the home and the protected paths), never its text, and builds the
+profile with the same builder the report reads; it checks each path is its own canonical form first, byte for
+byte (a doubled or trailing `/` or a `/./` is refused too), and builds from the canonical form, since
+Seatbelt matches the text. The target's environment is the plan's plus `MCP_PREVIEW_MARK`, nothing else.
 
 - Fetch profile: network outbound only to the proxy, written `(remote tcp "localhost:<proxy port>")` (Seatbelt host filters accept only
   `localhost` and `*`, so "only the proxy" is the expressible rule; the proxy enforces the allowlist). The fetch
@@ -297,18 +315,38 @@ allowed prefix (for example by `MCP_GATEWAY_CONFIG_DIR` under `/usr/local/etc`) 
 **Cleanup.** The launcher kills the run phase's process group. macOS has no unprivileged way to kill a
 descendant that calls `setsid` or double-forks (no PID namespace, no subreaper, no cgroups; kqueue `NOTE_TRACK`
 returns `ENOTSUP`); measured here, one survives and is reparented to launchd. Every process inherits
-`MCP_PREVIEW_MARK=<preview id>`. After the group kill the launcher reads each candidate's environment as whole
-entries through `KERN_PROCARGS2` (via a safe crate, `sysinfo`'s process environment reader the candidate,
-confirmed by the source-read gate below; never by parsing `ps` text, which a process can shape), matches the
-exact entry, considers only pids that started after the preview began, never the gateway's own pid, SIGKILLs
-each match, and repeats the scan until one finds no marked pid, with a 2 s deadline. It fails closed: a
-process of the gateway's user, started after the preview began, whose environment cannot be read counts as a
-survivor, never as clean; a pid left at the
-deadline is listed, and after a fetch it refuses the run phase. Immediately before each signal it re-reads that
-pid's start time and marker; if either changed (the pid was reused), it does not signal and reports the pid
-instead. macOS has no pidfd, so a race remains between that check and the signal: a reuse inside it needs the PID counter to wrap past every other process in the instant between two system calls. That residual is named here and the report says "killed or reported", never more. The scan runs after the fetch phase as well as after the run phase. The report lists by pid every
-match it found and whether it was killed. A process that `exec`s itself with an empty environment is not found; it is still
-sandboxed with no network. No text on macOS says the processes are "gone" or "stopped"; it reports the group
+`MCP_PREVIEW_MARK=<preview id>`. After the group kill the launcher scans. A pass lists every pid in one fill, into
+a buffer ten slots below the kernel's cap (`nprocs + 20`) from one size query: a fill that uses every slot may have
+been cut, and the pass is unresolved (the kernel's own cap can bite first only if more than ten processes ended
+between the two calls and a burst of starts followed). It reads every listed identity first: unique id, pid version, real and effective user, zombie
+or not (`proc_pidinfo` flavour 18, by ADR-030's 2026-12-23 amendment). These are out: the gateway's own pid, a
+process the kernel will not show us (EPERM: another user's, or set-uid), another real or effective user, and a unique
+id below the preview root's. It then reads each remaining environment as whole entries through `KERN_PROCARGS2` (one
+`sysctl` call in the same module; never by parsing `ps` text, which a process can shape), then the identity again.
+With the same identity in both reads, which also ties the read to one program image (an exec takes a new pid
+version), the exact marker entry means one SIGKILL bound to that pid and pid version
+(`proc_signal_with_audittoken`). The kernel signals that process or nobody, so no stranger is ever hit. macOS
+previews are promised on macOS 15 or later, the oldest system CI can still run; without the call, macOS previews are
+refused, and nothing is killed by pid. The call's presence decides, not a version check, so macOS 14.4 to 14.8, which
+have it, get previews untested and unpromised. A zombie counts as settled only when
+the pass before read the same unique id as a zombie; seen for the first time, it may have forked after the list, and
+it costs one more pass. Anything else (gone or changed between reads, unreadable, a refused kill) is unresolved. The
+scan ends clean on a pass with nothing marked and nothing unresolved: every preview process alive at the list was in
+it, and none is left; every process killed was then no longer listed, or a settled zombie, so the report may call
+it killed. Otherwise another pass runs, up to a 2 s deadline after which no pass and no kill starts (one already
+handed to the kernel may still arrive a moment later; a pass begun in time may end a few milliseconds after it, and
+its verdict stands) and the result
+is unclean. Measured beside a load of 43 short processes a second under the same user, on a 3-core virtual M1
+(unoptimized test build): 50 of 50 scans clean, at most 4 passes, median 10.5 ms, longest 495 ms; 15 pids were
+unresolved over the 50 scans, all gone before a read. A kill answered ESRCH is no kill (an exec may have taken a new pid version); the next pass reads the
+process again. The report keys kills by unique id and says "killed" only if the scan ends clean, "signalled"
+otherwise. An unclean scan refuses: after a fetch the run phase does not start; after the run phase the request
+answers 500 and the preview's home is kept, as after a watchdog kill. Named limits: a listed pid reused before its
+first read, which needs the pid counter (pids are handed out in sequence) to wrap fully between the process's own
+start and the reuse, and the reuse itself to land in the milliseconds between the list and the read; and a process that
+`exec`s itself with an empty environment, or drops the marker by an exec while a marked child lives on, is not found;
+it is still sandboxed with no network. The scan runs after the fetch phase as well as after the run phase. No text
+on macOS says the processes are "gone" or "stopped"; it reports the group
 kill and the scan.
 
 **The home's teardown removes one file and two empty directories, never a tree** (amended 2026-12-20). Each
@@ -385,7 +423,7 @@ refused host has no `Isolation`, only the refusal.
   commit adds the pinned dependency, its source is read from the crate cache before any code calls it, and
   cargo-deny and the repo's supply-chain checks run on it. For the seccomp filter (`seccompiler`) the read
   confirms `apply_filter` and the `BpfProgram` type have no `unsafe` in their public API (a reviewer read them
-  as safe; not yet re-read here); for the macOS process-environment reader (`sysinfo`, the candidate), the same. If either needs `unsafe`,
+  as safe; not yet re-read here). The macOS process-environment read needs no crate: it is ADR-030's amendment. If the filter needs `unsafe`,
   work stops and it becomes an ADR-016-style maintainer decision, not one taken in the PR.
 
 ## Acceptance (the sandbox's tests prove these; each denial has its positive control)

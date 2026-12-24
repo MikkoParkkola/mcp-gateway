@@ -92,6 +92,13 @@ fn open_root(root: &Path) -> std::io::Result<File> {
     Ok(held)
 }
 
+/// The folder at `path`, links followed, named as a walk names the folder it
+/// reads a file from.
+#[cfg(feature = "webui")]
+pub(super) fn folder_id(path: &Path) -> Option<(u64, u128)> {
+    crate::win_acl::file_identity(&open_root(path).ok()?).ok()
+}
+
 /// The size of an open handle if it is a regular file, not a reparse point.
 fn size_of(file: &File) -> Result<u64, Why> {
     let meta = file.metadata().map_err(|e| failed(&e))?;
@@ -343,12 +350,16 @@ impl Ctx<'_> {
             self.skipped(Bound::Staging, 1);
             return Err(Stop);
         }
-        // Taken from the handle about to be read, so it names those bytes.
-        let id = crate::win_acl::file_identity(&file).ok();
+        // The folder handle this read went through, which names the place.
+        let folder = crate::win_acl::file_identity(dir).ok();
         match read_held(file, self.bounds.file_bytes.min(left)) {
             Ok(bytes) => {
                 self.staged += bytes.len() as u64;
-                self.out.files.push(ReadFile { path, bytes, id });
+                self.out.files.push(ReadFile {
+                    path,
+                    bytes,
+                    folder,
+                });
             }
             Err(why) => self.unread(path, why),
         }

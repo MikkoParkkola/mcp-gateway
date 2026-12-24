@@ -51,6 +51,8 @@ mod enforced_transform;
 mod input_requests;
 #[path = "tests/invoke_bridge.rs"]
 mod invoke_bridge;
+#[path = "tests/load_upfront.rs"]
+mod load_upfront;
 #[path = "tests/modern_connections.rs"]
 mod modern_connections;
 #[path = "tests/narrowed_tool_lists.rs"]
