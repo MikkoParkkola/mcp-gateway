@@ -65,8 +65,7 @@ fn the_environment_sends_everything_through_this_fetchs_proxy() {
     let value = |name: &str| {
         env.iter()
             .find(|(k, _)| k == name)
-            .map(|(_, v)| v.as_str())
-            .unwrap_or_else(|| panic!("{name} unset"))
+            .map_or_else(|| panic!("{name} unset"), |(_, v)| v.as_str())
     };
     let proxy = proxy_url("c0ffee", 41_234);
     for name in [
