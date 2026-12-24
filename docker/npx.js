@@ -81,15 +81,18 @@ for (let s = 0; s < specs.length; s++) {
   if (/^\.\.?\//.test(specs[s])) specs[s] = path.resolve(specs[s]);
   else if (/^file:\.\.?\//.test(specs[s])) specs[s] = `file:${path.resolve(specs[s].slice(5))}`;
 }
-// Git packages come from any repository with no registry in between. The npm
-// this image used to ship refused them by default, so the shim keeps refusing
-// them: git+…, git:, git@host:, host shortcuts (github: and the like), and the
-// user/repo form.
+// Git packages come from any repository with no registry in between, and so
+// does a tarball fetched from a URL. The npm this image used to ship refused
+// both by default, so the shim keeps refusing them: git+…, git:, git@host:,
+// host shortcuts (github: and the like), the user/repo form, and http(s) URLs.
 for (const spec of specs) {
+  if (/^https?:\/\//i.test(spec)) {
+    die(`'${spec}' is a tarball URL; this image installs packages from a registry or a local path only`);
+  }
   const name = spec.replace(/@[^@/]*$/, '');
   if (/^git(\+[a-z]+)?:/i.test(spec) || /^git@/i.test(spec) || /^(github|gitlab|bitbucket|gist):/i.test(spec)
       || (/^[^@./][^/:]*\/[^/]+$/.test(name) && !fs.existsSync(spec))) {
-    die(`'${spec}' is a git package; this image installs packages from a registry, a tarball or a local path only`);
+    die(`'${spec}' is a git package; this image installs packages from a registry or a local path only`);
   }
 }
 
@@ -208,6 +211,10 @@ if (!runs) die('no writable folder for the npx project (tried TMPDIR or /tmp, an
 const st = fs.lstatSync(runs);
 if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== uid) die(`${runs} is a symlink or not owned by uid ${uid}`);
 fs.chmodSync(runs, 0o700);
+// pnpm keeps its store locks in $XDG_RUNTIME_DIR when that is a private folder
+// of ours, else in /tmp, which a read-only root filesystem lacks. Only pnpm's
+// install sees this; the program keeps the environment it was given.
+if (!env.XDG_RUNTIME_DIR) env.XDG_RUNTIME_DIR = runs;
 for (const name of fs.readdirSync(runs)) {
   if (!/^\d+$/.test(name)) continue;
   if (name === String(process.pid) || !fs.existsSync(`/proc/${name}`)) {
