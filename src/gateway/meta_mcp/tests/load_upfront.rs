@@ -43,7 +43,7 @@ fn u1_the_full_list_marks_search_and_invoke_only() {
 /// missing from the list.
 #[test]
 fn u2_static_code_mode_marks_search_and_execute() {
-    let meta = make_meta_mcp_code_mode();
+    let meta = MetaMcp::new(Arc::new(BackendRegistry::new())).with_code_mode(true);
     let (marked, plain) = marked_and_not(&meta.handle_tools_list(RequestId::Number(2)));
     assert_eq!(marked, ["gateway_search", "gateway_execute"]);
     assert!(plain.is_empty(), "{plain:?}");
