@@ -42,10 +42,12 @@ pub(super) enum PreviewFailure {
     Protocol,
 }
 
-/// How a command ended: its exit status, or the signal that ended it.
+/// How a command ended: its exit status, or (Unix only, where a signal can
+/// end a process) the signal that ended it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum End {
     Status(i32),
+    #[cfg(unix)]
     Signal(i32),
 }
 
@@ -97,6 +99,7 @@ impl std::fmt::Display for PreviewFailure {
                 f.write_str("the command exited before it answered")?;
                 match end {
                     Some(End::Status(code)) => write!(f, " (exit {code})"),
+                    #[cfg(unix)]
                     Some(End::Signal(signal)) => write!(f, " (signal {signal})"),
                     None => Ok(()),
                 }
