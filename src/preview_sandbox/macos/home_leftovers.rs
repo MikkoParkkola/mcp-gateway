@@ -138,7 +138,8 @@ fn names(path: &Path, file: &std::fs::File) -> bool {
 pub(crate) struct Cleared {
     /// Preview folders whose image was detached and removed, folders too.
     pub(crate) cleared: usize,
-    /// Preview folders of a dead gateway left in place, each named.
+    /// Preview folders of a dead gateway left in place, each named, and
+    /// gateway folders not looked at in time.
     pub(crate) left: usize,
 }
 
@@ -178,8 +179,9 @@ fn clear_with(
         .collect();
     for lock_path in locks {
         let folder = lock_path.with_extension("");
+        // Past the deadline nothing more is opened: only counted.
         if Instant::now() >= end {
-            out_of_time += previews(&folder).len();
+            out_of_time += 1;
             continue;
         }
         let Some(file) = existing_lock(&lock_path) else {
@@ -214,9 +216,10 @@ fn clear_with(
         held.hold = Some(std::sync::Arc::new(file));
         let before = report.left;
         for name in previews(&folder) {
+            // Cut short: this gateway folder was not looked at in full.
             if Instant::now() >= end {
                 out_of_time += 1;
-                continue;
+                break;
             }
             match clear_one(&held, root, &folder, &name, end) {
                 Ok(()) => report.cleared += 1,
@@ -235,7 +238,7 @@ fn clear_with(
     if out_of_time > 0 {
         tracing::warn!(
             folders = out_of_time,
-            "preview folders earlier gateway runs left were not looked at in time; the next gateway run does"
+            "gateway folders earlier runs left were not looked at in time; the next gateway run does"
         );
     }
     if report.cleared > 0 {

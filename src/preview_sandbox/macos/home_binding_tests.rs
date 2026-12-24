@@ -256,7 +256,8 @@ fn the_tries_and_their_reads_stay_inside_the_one_detach_deadline() {
 fn a_busy_detach_leaves_the_next_read_only_the_rest_of_the_budget() {
     // An 8 s budget: the first read is quick, the busy detach takes 6 s,
     // and every later read hangs 30 s. The second read gets only what is
-    // left; given its own 40 s it would hold the tries past the 15 s bound.
+    // left. A renewed 8 s budget for it would end near 15 s, its own 40 s
+    // later still: both pass the 12 s bound.
     let (temp, dir, mut tool, log) = settle_fixture("exit 16", 0);
     let count = temp.path().join("count");
     std::fs::write(
@@ -280,7 +281,7 @@ fn a_busy_detach_leaves_the_next_read_only_the_rest_of_the_budget() {
     let said = super::plain_tries(&tool, &dir, &disk, started + tool.detach);
     let elapsed = started.elapsed();
     assert!(
-        elapsed < Duration::from_secs(15),
+        elapsed < Duration::from_secs(12),
         "within the 8 s budget: {elapsed:?}, {:?}",
         calls(&log)
     );

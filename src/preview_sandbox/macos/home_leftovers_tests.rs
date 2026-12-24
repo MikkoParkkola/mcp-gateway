@@ -270,11 +270,12 @@ fn past_the_deadline_the_rest_is_named_in_one_line() {
     let own = GatewayFolder::make(&root).expect("our own folder");
     dead_gateway(&root, "one");
     dead_gateway(&root, "two");
-    let (tool, _log) = fake(temp.path());
+    let (tool, log) = fake(temp.path());
     let (report, warnings) = crate::test_log_capture::capture_warnings(|| {
         clear_leftovers(&tool, &root, &own, Duration::ZERO)
     });
-    assert_eq!(report.left, 2, "{warnings}");
+    assert_eq!(report.left, 2, "two gateway folders: {warnings}");
+    assert!(calls(&log).is_empty(), "nothing opened: {:?}", calls(&log));
     let lines: Vec<&str> = warnings
         .lines()
         .filter(|l| l.contains("not looked at in time"))
