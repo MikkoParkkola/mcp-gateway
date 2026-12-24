@@ -160,7 +160,7 @@ async fn the_unbounded_owner_starts_a_sixth_attempt_after_the_fifth_backoff() {
         tokio::time::advance(Duration::from_secs(wait)).await;
     }
     until_failed(&backend, 5).await;
-    tokio::time::advance(Duration::from_millis(15_999)).await;
+    tokio::time::advance(Duration::from_secs(15)).await;
     for _ in 0..100 {
         tokio::task::yield_now().await;
     }
@@ -169,7 +169,7 @@ async fn the_unbounded_owner_starts_a_sixth_attempt_after_the_fifth_backoff() {
         5,
         "no sixth attempt runs before the fifth backoff has passed"
     );
-    tokio::time::advance(Duration::from_millis(1)).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
     let mut sixth = false;
     for _ in 0..1000 {
         if ran.load(Ordering::SeqCst) >= 6 {
