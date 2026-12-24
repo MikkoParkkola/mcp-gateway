@@ -120,6 +120,15 @@ where
         };
         failed += 1;
         backend.note_scan_attempt_failed();
+        // Knock-outs (red proof, never merged), picked by RED_KO: the owner
+        // stops at five, or skips the fifth backoff.
+        let ko = std::env::var("RED_KO").unwrap_or_default();
+        if ko == "stop5" && failed >= 5 {
+            return Ok(());
+        }
+        if ko == "skip5" && failed == 5 {
+            continue;
+        }
         if let Bound::Attempts(limit) = bound
             && failed >= limit
         {

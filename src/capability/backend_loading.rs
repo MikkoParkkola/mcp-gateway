@@ -456,7 +456,8 @@ impl CapabilityBackend {
         // are recorded by the caller after the publish, so a mark made at the
         // findings reads the trusted name as it stood before this load.
         let lock_log = match lock_snapshot {
-            Some(snapshot) => self.commit_lock(snapshot, &refresh_guard).ok()?,
+            // Knock-out (red proof, never merged): install whatever the final look says.
+            Some(snapshot) => self.commit_lock(snapshot, &refresh_guard).unwrap_or(None),
             None => None,
         };
         self.store_findings(None, findings.to_vec());
