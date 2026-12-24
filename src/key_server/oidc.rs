@@ -334,10 +334,10 @@ pub(crate) fn gateway_tenant(issuer: &str) -> Option<&str> {
 /// The provider entry an identity's issuer belongs to, for rule matching:
 /// every received assertion belongs to the `mcp-gateway` entry.
 pub(crate) fn entry_issuer(issuer: &str) -> &str {
-    match gateway_tenant(issuer) {
-        Some(_) => crate::identity_propagation::SignedAssertionStrategy::ISSUER,
-        None => issuer,
+    if gateway_tenant(issuer).is_none() {
+        return issuer;
     }
+    crate::identity_propagation::SignedAssertionStrategy::ISSUER
 }
 
 /// Google's ID-token issuer, in both spellings its documentation allows.
