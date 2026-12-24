@@ -1,0 +1,444 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The preview home's disk image with the real `hdiutil`, on macOS only:
+//! detaches that fail or meet an outside unmount, oversized volumes, a bare
+//! mount point after the volume goes away, and the root's ACL step. The
+//! fixtures and bounded helpers are the parent rows' own.
+
+use std::io::Write as _;
+use std::os::unix::fs::DirBuilderExt as _;
+use std::time::Duration;
+
+use super::super::super::home::{PreviewDir, Root};
+use super::super::leftovers::{GatewayFolder, clear_leftovers};
+use super::super::{Detached, Hdiutil, Image};
+use super::{
+    fake, keep, outside_unmount, preview_dir, ran, raw_detach, real_image, reopen_folder,
+    reopen_mount_point, serial, step,
+};
+
+#[test]
+fn the_reader_accepts_this_machines_whole_listing() {
+    // Before any image of ours is attached: whatever the machine has
+    // attached (on a CI runner, Xcode's simulator runtimes) must not make
+    // the listing unknown, or every preview there would refuse.
+    let _serial = serial();
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let probe = temp.path().join("not-attached.sparseimage");
+    std::fs::write(&probe, b"x").expect("a file that is attached nowhere");
+    let system = Hdiutil::system();
+    let printed = super::super::listing(&system, std::time::Instant::now() + system.info)
+        .expect("a complete listing");
+    let entries = printed
+        .windows(b"<key>image-path</key>".len())
+        .filter(|w| *w == b"<key>image-path</key>")
+        .count();
+    // Written to the stderr handle directly: the harness keeps a passing
+    // row's eprintln! output out of the log, but not this.
+    let _ = writeln!(
+        std::io::stderr(),
+        "hdiutil listing: attached images = {entries}"
+    );
+    assert_eq!(
+        super::super::binding(&printed, &probe),
+        super::super::Binding::Entries(Vec::new()),
+        "the reader accepts every entry here, and none is ours"
+    );
+}
+
+#[test]
+fn a_detach_that_fails_keeps_the_directory() {
+    let _serial = serial();
+    let (temp, dir, path) = preview_dir();
+    let tool = Hdiutil::system();
+    let (image, temp) = real_image(&tool, dir, temp);
+    let home = image.home().path().to_path_buf();
+    let broken = fake(temp.path(), "exit 1\n");
+    let failed = image.detach(&broken);
+    let kept = path.join("home.sparseimage").is_file() && home.is_dir();
+    // The image is still held: the same handle retries with the real tool.
+    let retried = image.detach(&tool);
+    if retried == Detached::Failed {
+        keep(temp);
+    }
+    assert_eq!(failed, Detached::Failed);
+    assert!(kept, "the image and the mount point stay in place");
+    // Plain or forced: either is a detach verified gone.
+    assert!(
+        matches!(retried, Detached::Plain | Detached::Forced),
+        "a retry detaches it: {retried:?}"
+    );
+    assert!(!path.exists(), "and tears the directory down");
+}
+
+#[test]
+fn a_recorded_device_not_mounted_here_gets_a_plain_detach_and_never_a_forced_one() {
+    let _serial = serial();
+    let (temp, dir, path) = preview_dir();
+    let tool = Hdiutil::system();
+    let (image, temp) = real_image(&tool, dir, temp);
+    let home = image.home().path().to_path_buf();
+    // A tool whose detach always fails, logging every detach; its listing
+    // is the real one, so the binding is read for real.
+    let log = temp.path().join("calls");
+    let refusing = fake(
+        temp.path(),
+        &format!(
+            "[ \"$1\" = info ] && exec /usr/bin/hdiutil \"$@\"\necho \"$*\" >> '{}'\nexit 1\n",
+            log.display()
+        ),
+    );
+    let unmounted = outside_unmount(&home);
+    let refused = image.detach(&refusing);
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    // Clean up with the real tool through the same handle.
+    let cleaned = image.detach(&tool);
+    if cleaned == Detached::Failed {
+        keep(temp);
+    }
+    assert!(unmounted, "diskutil unmounts the volume");
+    assert_eq!(refused, Detached::Failed);
+    assert_eq!(calls.lines().count(), 1, "one detach was tried: {calls:?}");
+    assert!(!calls.contains("-force"), "never forced: {calls:?}");
+    assert_eq!(
+        cleaned,
+        Detached::Plain,
+        "the real tool detaches it plainly"
+    );
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_volume_unmounted_from_outside_is_detached_by_device_before_the_image_goes() {
+    let _serial = serial();
+    let (temp, dir, path) = preview_dir();
+    let tool = Hdiutil::system();
+    let (image, temp) = real_image(&tool, dir, temp);
+    let home = image.home().path().to_path_buf();
+    let device = image.device().to_path_buf();
+    // The real tool, noting whether the image file still existed when the
+    // detach ran.
+    let marker = temp.path().join("image-present-at-detach");
+    let image_file = path.join("home.sparseimage");
+    let mut watching = fake(
+        temp.path(),
+        &format!(
+            "[ \"$1\" = detach ] && [ -f '{}' ] && : > '{}'\n\
+             exec /usr/bin/hdiutil \"$@\"\n",
+            image_file.display(),
+            marker.display()
+        ),
+    );
+    watching.detach = Duration::from_secs(10);
+    watching.forced = Duration::from_secs(5);
+    // Unmounts the volume but leaves the image's devices attached.
+    let unmounted = outside_unmount(&home);
+    let attached_after_unmount = device.exists();
+    let detached = image.detach(&watching);
+    if detached == Detached::Failed {
+        keep(temp);
+    }
+    assert!(unmounted, "diskutil unmounts the volume");
+    assert!(attached_after_unmount, "the device outlives the unmount");
+    assert_eq!(detached, Detached::Plain, "the recorded device is detached");
+    assert!(
+        marker.exists(),
+        "the image was still there when the device was detached"
+    );
+    assert!(!device.exists(), "the device is gone");
+    assert!(
+        !path.exists(),
+        "then the image and the directory are removed"
+    );
+}
+
+#[test]
+fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
+    use std::os::unix::fs::MetadataExt as _;
+    let _serial = serial();
+    let (temp, dir, path) = preview_dir();
+    // The real tool, except that create makes a 2 GiB image (refused at
+    // attach) and detach only unmounts the volume, leaving its disk
+    // attached, and fails; the disk it was asked for and the unmount's
+    // exit status are logged.
+    let disk_log = temp.path().join("disk");
+    let status_log = temp.path().join("unmount-status");
+    let mut tool = fake(
+        temp.path(),
+        &format!(
+            "for a; do last=$a; done\n\
+             if [ \"$1\" = create ]; then\n\
+               exec /usr/bin/hdiutil create -quiet -size 2g -type SPARSE -fs APFS \"$last\"\n\
+             fi\n\
+             if [ \"$1\" = detach ]; then\n\
+               echo \"$last\" > '{disk}'\n\
+               /usr/sbin/diskutil unmount '{home}' > /dev/null\n\
+               echo $? > '{status}'\n\
+               exit 1\n\
+             fi\n\
+             exec /usr/bin/hdiutil \"$@\"\n",
+            disk = disk_log.display(),
+            home = path.join("home").display(),
+            status = status_log.display()
+        ),
+    );
+    tool.create = Duration::from_secs(30);
+    tool.attach = Duration::from_secs(30);
+    tool.detach = Duration::from_secs(10);
+    tool.forced = Duration::from_secs(5);
+    let made = Image::make(&tool, dir);
+    let image_kept = path.join("home.sparseimage").is_file();
+    let unmount_status = std::fs::read_to_string(&status_log).unwrap_or_default();
+    let bare = match (
+        std::fs::metadata(&path),
+        std::fs::symlink_metadata(path.join("home")),
+    ) {
+        (Ok(p), Ok(m)) => p.dev() == m.dev(),
+        _ => false,
+    };
+    // Detach the logged image disk for real, plain and bounded: it is no
+    // longer mounted here, so the forced detach is not ours to use.
+    let disk = std::fs::read_to_string(&disk_log).unwrap_or_default();
+    let freed = ran(
+        std::process::Command::new("/usr/bin/hdiutil").args(["detach", "-quiet", disk.trim()]),
+        Duration::from_secs(10),
+    );
+    if freed {
+        reopen_mount_point(&path);
+    } else {
+        keep(temp);
+    }
+    let text = step(made);
+    assert!(text.contains("1 GiB"), "{text}");
+    assert_eq!(unmount_status.trim(), "0", "the volume was unmounted");
+    assert!(bare, "the mount point was bare before the cleanup");
+    assert!(
+        image_kept,
+        "the image stays while its disk may still be attached"
+    );
+    assert!(freed, "the disk was still attached, and detaches for real");
+}
+
+#[test]
+fn a_volume_larger_than_the_bound_is_refused_and_detached() {
+    let _serial = serial();
+    let (temp, dir, path) = preview_dir();
+    // The real tool, except that create makes a 2 GiB image.
+    let mut tool = fake(
+        temp.path(),
+        "for a; do last=$a; done\n\
+         if [ \"$1\" = create ]; then\n\
+           exec /usr/bin/hdiutil create -quiet -size 2g -type SPARSE -fs APFS \"$last\"\n\
+         fi\n\
+         exec /usr/bin/hdiutil \"$@\"\n",
+    );
+    tool.create = Duration::from_secs(30);
+    tool.attach = Duration::from_secs(30);
+    tool.detach = Duration::from_secs(10);
+    tool.forced = Duration::from_secs(5);
+    let made = Image::make(&tool, dir);
+    let left = path.exists();
+    if left {
+        keep(temp);
+    }
+    let text = step(made);
+    assert!(text.contains("1 GiB"), "{text}");
+    assert!(!left, "the oversized volume is detached and torn down");
+}
+
+#[test]
+fn an_unmounted_home_refuses_writes_and_teardown_still_completes() {
+    use std::os::unix::fs::MetadataExt as _;
+    let _serial = serial();
+    let (temp, dir, path) = preview_dir();
+    let tool = Hdiutil::system();
+    let (image, temp) = real_image(&tool, dir, temp);
+    let home = image.home().path().to_path_buf();
+    let image_file = path.join("home.sparseimage");
+    let image_mode = std::fs::metadata(&image_file).map(|m| m.mode() & 0o7777);
+    let wrote_mounted = std::fs::write(home.join("f"), b"x").is_ok();
+    // The volume goes away under the preview, as a detach from outside would.
+    let unmounted = raw_detach(&home);
+    if !unmounted {
+        // Too slow or refused: tear down through the held image instead,
+        // and keep the tree only if even that leaves something attached.
+        if image.detach(&tool) == Detached::Failed {
+            keep(temp);
+        }
+        panic!("the real tool detaches the volume from outside");
+    }
+    let wrote_bare = std::fs::write(home.join("g"), b"x").is_ok();
+    let detached = image.detach(&tool);
+    assert!(wrote_mounted, "the mounted volume is writable");
+    assert_eq!(image_mode.ok(), Some(0o600), "the image file is owner-only");
+    assert!(!wrote_bare, "the bare mount point refuses writes");
+    assert_eq!(detached, Detached::NotMounted, "nothing left to detach");
+    assert!(!path.exists(), "teardown still removes the directory");
+}
+
+#[test]
+fn an_inheriting_acl_planted_on_the_root_is_cleared_before_any_preview() {
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let root = Root::open(temp.path()).expect("the root");
+    let planted = ran(
+        std::process::Command::new("/bin/chmod")
+            .arg("+a")
+            .arg("everyone allow search,add_file,add_subdirectory,file_inherit,directory_inherit")
+            .arg(root.path()),
+        Duration::from_secs(10),
+    );
+    assert!(
+        planted,
+        "the inheriting entry is planted (positive control)"
+    );
+    // Control: before the root is cleared, the planted entry really lets a
+    // write into a mode-0000 folder made below it.
+    let control = root.path().join("control");
+    std::fs::DirBuilder::new()
+        .mode(0o000)
+        .create(&control)
+        .expect("a mode-0000 control folder");
+    let control_wrote = std::fs::write(control.join("x"), b"x").is_ok();
+    reopen_folder(&control);
+    let _ = std::fs::remove_file(control.join("x"));
+    let _ = std::fs::remove_dir(&control);
+    assert!(
+        control_wrote,
+        "the planted entry grants the write it would leak"
+    );
+    super::super::root_acl::prepare_root(temp.path()).expect("the root's ACL is cleared");
+    let gateway = root.path().join("g");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&gateway)
+        .expect("a gateway directory");
+    let dir = PreviewDir::make(&root, &gateway, "p").expect("a preview directory");
+    let mount = dir.make_mount_point().expect("the mount point");
+    let listed = std::process::Command::new("/bin/ls")
+        .arg("-lde")
+        .arg(&mount)
+        .output()
+        .expect("list the mount point");
+    let wrote = std::fs::write(mount.join("x"), b"x").is_ok();
+    reopen_mount_point(dir.path());
+    let text = String::from_utf8_lossy(&listed.stdout);
+    assert_eq!(
+        text.lines().count(),
+        1,
+        "no ACL entry was inherited: {text}"
+    );
+    assert!(!wrote, "the bare mount point refuses writes");
+}
+
+#[test]
+fn a_volume_still_mounted_is_left_though_the_listing_names_it_nowhere() {
+    let _serial = serial();
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let root = Root::open(temp.path()).expect("the root");
+    // A dead gateway's folder, its free lock, and a real volume mounted in it.
+    let folder = root.path().join("other");
+    std::fs::write(folder.with_extension("lock"), b"").expect("a lock file");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&folder)
+        .expect("a gateway folder");
+    let dir = PreviewDir::make(&root, &folder, "p").expect("a preview folder");
+    let tool = Hdiutil::system();
+    let (image, temp) = real_image(&tool, dir, temp);
+    let own = GatewayFolder::make(&root).expect("our own folder");
+    // A listing that names our image nowhere is not enough: the mount is.
+    let blind = fake(
+        temp.path(),
+        "[ \"$1\" = info ] && echo '<plist version=\"1.0\"><dict><key>images</key><array/></dict></plist>'\nexit 0\n",
+    );
+    let (report, warnings) = crate::test_log_capture::capture_warnings(|| {
+        clear_leftovers(&blind, &root, &own, Duration::from_secs(20))
+    });
+    let kept = folder.join("p/home.sparseimage").is_file();
+    let undone = image.detach(&tool);
+    if !matches!(undone, Detached::Plain | Detached::Forced) {
+        keep(temp);
+    }
+    assert_eq!((report.cleared, report.left), (0, 1), "{report:?}");
+    assert!(kept, "the image stays");
+    assert!(
+        warnings.contains("no proof"),
+        "left for want of evidence: {warnings}"
+    );
+}
+
+/// Set in the child this row starts: where its root lives.
+const CHILD_BASE: &str = "PREVIEW_LEFTOVER_CHILD_BASE";
+
+#[test]
+fn a_killed_gateways_attached_image_is_cleared_by_the_next_run() {
+    if let Some(base) = std::env::var_os(CHILD_BASE) {
+        // The child: a gateway run whose every tool step holds its lock as
+        // stdin, killed with its preview home attached.
+        let base = std::path::PathBuf::from(base);
+        let root = Root::open(&base).expect("the root");
+        let own = GatewayFolder::make(&root).expect("a gateway folder");
+        let mut tool = Hdiutil::system();
+        tool.hold = Some(own.lock());
+        let dir = PreviewDir::make(&root, own.path(), "p").expect("a preview folder");
+        let image = Image::make(&tool, dir).expect("the image attaches");
+        std::fs::File::create(base.join("ready")).expect("ready");
+        std::mem::forget(image);
+        std::thread::sleep(Duration::from_secs(120));
+        return;
+    }
+    let _serial = serial();
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let row = format!(
+        "{}::a_killed_gateways_attached_image_is_cleared_by_the_next_run",
+        module_path!().split_once("::").map_or("", |(_, rest)| rest)
+    );
+    let mut child = std::process::Command::new(std::env::current_exe().expect("this binary"))
+        .args([row.as_str(), "--exact", "--test-threads", "1"])
+        .env(CHILD_BASE, temp.path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("the child gateway");
+    let ready = temp.path().join("ready");
+    let end = std::time::Instant::now() + Duration::from_secs(90);
+    while !ready.exists() && std::time::Instant::now() < end {
+        if child.try_wait().ok().flatten().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(
+        ready.exists(),
+        "the child attached its image before it was killed"
+    );
+    let root = Root::open(temp.path()).expect("the root");
+    let lock = std::fs::read_dir(root.path())
+        .expect("the root")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "lock"))
+        .expect("the dead gateway's lock file");
+    let folder = lock.with_extension("");
+    let image = folder.join("p/home.sparseimage");
+    let tool = Hdiutil::system();
+    let attached = !super::super::bound(&tool, &image).none();
+    // The next run: its own folder, then the clearing step.
+    let own = GatewayFolder::make(&root).expect("our own folder");
+    let report = clear_leftovers(&tool, &root, &own, Duration::from_secs(20));
+    let cleared = !image.exists() && !folder.exists() && !lock.exists();
+    if !cleared {
+        // A helper still holding the lock, or a refused detach.
+        let _ = super::cleanup_detach(&folder.join("p/home"), temp.path());
+        keep(temp);
+    }
+    assert!(attached, "the image stayed attached after the kill");
+    assert_eq!(
+        report.cleared, 1,
+        "the lock was free (no disk-image helper kept it through stdin) and the image was cleared: {report:?}"
+    );
+    assert!(cleared, "image, folder and lock file are gone");
+}

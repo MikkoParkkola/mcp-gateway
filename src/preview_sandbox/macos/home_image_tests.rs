@@ -33,10 +33,14 @@ fn preview_dir() -> (tempfile::TempDir, PreviewDir, PathBuf) {
     (temp, dir, path)
 }
 
-/// A fake tool: `/bin/sh` running `script` with the step's arguments.
+/// A fake tool: `/bin/sh` running `script` with the step's arguments; the
+/// root's `chmod` and `ls` steps run the same script (their first argument
+/// is `-h` and `-lde`). The mount point's `ls -lde` is answered before
+/// `script` runs: by the real `ls` on macOS, and with a clean line
+/// elsewhere (`ls` cannot show ACLs there).
 fn fake(base: &Path, script: &str) -> Hdiutil {
     let file = base.join("fake-hdiutil.sh");
-    std::fs::write(&file, script).expect("write the fake tool");
+    std::fs::write(&file, format!("{}{script}", acl_listing())).expect("write the fake tool");
     Hdiutil {
         program: PathBuf::from("/bin/sh"),
         lead: vec![file.into_os_string()],
@@ -44,6 +48,20 @@ fn fake(base: &Path, script: &str) -> Hdiutil {
         attach: Duration::from_secs(5),
         detach: Duration::from_secs(1),
         forced: Duration::from_secs(1),
+        info: Duration::from_secs(5),
+        chmod: PathBuf::from("/bin/sh"),
+        ls: PathBuf::from("/bin/sh"),
+        reserve: 0,
+        hold: None,
+    }
+}
+
+/// The shell line a fake tool answers `ls -lde <path>` with.
+fn acl_listing() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "[ \"$1\" = -lde ] && exec /bin/ls -lde \"$2\"\n"
+    } else {
+        "[ \"$1\" = -lde ] && echo 'd---------  2 me  staff  64 x /p/home' && exit 0\n"
     }
 }
 
@@ -75,9 +93,17 @@ fn the_system_tool_is_hdiutil_by_absolute_path_with_fixed_deadlines() {
         "no leading arguments for the real tool"
     );
     assert_eq!(
-        [tool.create, tool.attach, tool.detach, tool.forced],
-        [30, 30, 10, 5].map(Duration::from_secs)
+        [
+            tool.create,
+            tool.attach,
+            tool.detach,
+            tool.forced,
+            tool.info
+        ],
+        [30, 30, 10, 5, 10].map(Duration::from_secs)
     );
+    assert_eq!(tool.chmod, Path::new("/bin/chmod"));
+    assert_eq!(tool.ls, Path::new("/bin/ls"));
 }
 
 #[test]
@@ -218,6 +244,13 @@ fn reopen_mount_point(preview: &Path) {
     let _ = std::fs::set_permissions(preview.join("home"), std::fs::Permissions::from_mode(0o700));
 }
 
+/// Give a mode-0000 folder its owner's access back.
+#[cfg(target_os = "macos")]
+fn reopen_folder(folder: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _ = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
@@ -232,7 +265,7 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
     let mut tool = fake(
         temp.path(),
         &format!(
-            "echo \"$1\" >> '{log}'\n\
+            "echo \"$*\" >> '{log}'\n\
              if [ \"$1\" = attach ]; then\n\
                : > '{began}'\n\
                exec sleep 30\n\
@@ -244,6 +277,8 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
     );
     tool.create = Duration::from_secs(30);
     tool.attach = Duration::from_secs(10);
+    // The system's detach deadline: the plain tries share it.
+    tool.detach = Duration::from_secs(10);
     let home = path.join("home");
     let image = path.join("home.sparseimage");
     let late = {
@@ -272,14 +307,15 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
     let made = Image::make(&tool, dir);
     let (late_attach, mounted_after) = late.join().unwrap_or((Ended::Unreaped, None));
     let calls = std::fs::read_to_string(&log);
-    let image_kept = image.is_file();
-    // Clean up as the sweep would: detach what is mounted there for real,
-    // but only once the late attach is known to have ended.
-    let freed = late_attach != Ended::Unreaped && cleanup_detach(&home);
-    if freed {
-        reopen_mount_point(&path);
-    } else {
-        keep(temp);
+    let left = path.exists();
+    // Clean up only what the make left, and only once the late attach is
+    // known to have ended.
+    let cleaned =
+        (left && late_attach != Ended::Unreaped).then(|| cleanup_detach(&home, temp.path()));
+    match &cleaned {
+        Some(Ok(())) => reopen_mount_point(&path),
+        None if !left => {}
+        _ => keep(temp),
     }
     let text = step(made);
     assert!(text.contains("attaching the preview home image"), "{text}");
@@ -290,13 +326,37 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
         "the volume was mounted before the make's attach deadline: {mounted_after:?}"
     );
     let calls = calls.expect("the call log is readable");
-    assert_eq!(
-        calls.lines().collect::<Vec<_>>(),
-        ["create", "attach"],
-        "a timeout detaches nothing"
+    let steps: Vec<&str> = calls
+        .lines()
+        .map(|line| line.split_whitespace().next().unwrap_or(""))
+        .collect();
+    // After the timeout: a read that finds our one entry here, then up to
+    // three plain tries, each right after a fresh read.
+    assert_eq!(steps[..2], ["create", "attach"], "{calls:?}");
+    let detaches = steps.iter().filter(|s| **s == "detach").count();
+    assert!((1..=3).contains(&detaches), "plain tries: {calls:?}");
+    assert!(
+        steps
+            .windows(2)
+            .all(|pair| pair[1] != "detach" || pair[0] == "info"),
+        "every detach follows a fresh read: {calls:?}"
     );
-    assert!(image_kept, "the image stays while it is attached");
-    assert!(freed, "the late mount detaches for real");
+    assert!(!calls.contains("-force"), "never forced: {calls:?}");
+    // Two outcomes are right. The plain tries freed the late mount and the
+    // folder went; or the volume stayed busy past the tries' budget, and
+    // then the image and its folder stayed (nothing removed under a mount),
+    // which the row's own cleanup confirms by finding it still mounted.
+    let freed_by_the_make = !left;
+    assert!(
+        freed_by_the_make || (image_kept_after(&path) && matches!(cleaned, Some(Ok(())))),
+        "left in place but not found mounted; the row's own cleanup: {cleaned:?}, calls: {calls:?}"
+    );
+}
+
+/// The image file is still in the preview folder at `path`.
+#[cfg(target_os = "macos")]
+fn image_kept_after(path: &Path) -> bool {
+    path.join("home.sparseimage").is_file()
 }
 
 /// Run `command` (output discarded) as a child this test holds: true for a
@@ -369,17 +429,38 @@ fn keep(temp: tempfile::TempDir) {
 }
 
 /// Detach whatever is mounted at our own mount point `mount` when a row
-/// cleans up: plain first, then, if that is refused (busy), forced, each
-/// under its own bound. True when it detached.
+/// cleans up: plain, then forced, and the pair again every 2 s, inside one
+/// 30 s deadline that is checked before each command and bounds it, since a
+/// volume mounted a moment ago can still be busy. A command killed at that
+/// bound is then given up to 5 s to be reaped, so the whole cleanup can
+/// take up to 35 s. On failure, the tool's last message (kept in `scratch`).
 #[cfg(target_os = "macos")]
-fn cleanup_detach(mount: &Path) -> bool {
-    raw_detach(mount)
-        || ran(
-            std::process::Command::new("/usr/bin/hdiutil")
-                .args(["detach", "-quiet", "-force"])
-                .arg(mount),
-            Duration::from_secs(10),
-        )
+fn cleanup_detach(mount: &Path, scratch: &Path) -> Result<(), String> {
+    let said = scratch.join("cleanup-detach.err");
+    let end = Instant::now() + Duration::from_secs(30);
+    let left = || end.saturating_duration_since(Instant::now());
+    while !left().is_zero() {
+        for script in [
+            "exec /usr/bin/hdiutil detach -quiet \"$1\" 2> \"$2\"",
+            "exec /usr/bin/hdiutil detach -quiet -force \"$1\" 2> \"$2\"",
+        ] {
+            if left().is_zero() {
+                break;
+            }
+            let mut detach = std::process::Command::new("/bin/sh");
+            detach.arg("-c").arg(script).arg("sh").arg(mount).arg(&said);
+            if ran(&mut detach, Duration::from_secs(10).min(left())) {
+                return Ok(());
+            }
+        }
+        std::thread::sleep(Duration::from_secs(2).min(left()));
+    }
+    let message = std::fs::read_to_string(&said).unwrap_or_default();
+    Err(format!(
+        "hdiutil detach of {}: {}",
+        mount.display(),
+        message.trim()
+    ))
 }
 
 /// How filling the home ended.
@@ -394,10 +475,11 @@ enum Filled {
 
 /// Write files of at most 256 MiB each into `home`, every write limited to
 /// what the file and a 1 GiB-plus-margin total still allow, until a write
-/// fails or the total is reached; the bytes written and how it ended. Never
-/// panics, so the caller always reaches its detach.
+/// fails, the total is reached or `until` passes (a timed-out error); the
+/// bytes written and how it ended. Never panics, so the caller always
+/// reaches its detach.
 #[cfg(target_os = "macos")]
-fn fill(home: &Path) -> (u64, Filled) {
+fn fill(home: &Path, until: Instant) -> (u64, Filled) {
     use std::io::Write as _;
     const PER_FILE: u64 = 256 << 20;
     const TOTAL: u64 = (1 << 30) + (64 << 20);
@@ -412,6 +494,9 @@ fn fill(home: &Path) -> (u64, Filled) {
         n += 1;
         let mut in_file = 0u64;
         while in_file < PER_FILE && total < TOTAL {
+            if Instant::now() >= until {
+                return (total, Filled::Failed(std::io::ErrorKind::TimedOut.into()));
+            }
             let room = (PER_FILE - in_file).min(TOTAL - total);
             let len = usize::try_from(room).map_or(chunk.len(), |r| r.min(chunk.len()));
             match file.write(&chunk[..len]) {
@@ -486,17 +571,79 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
     let tool = Hdiutil::system();
     let (image, temp) = real_image(&tool, dir, temp);
     let home = image.home().path().to_path_buf();
+    // A second image, attached without a mount, so the live listing holds
+    // another entry beside ours. Its disk is read from its own attach
+    // output, not through the listing reader, so a reader bug cannot leave
+    // it attached.
+    let other = temp.path().join("other.sparseimage");
+    let printed = temp.path().join("other-attach.txt");
+    let other_created = ran(
+        std::process::Command::new("/usr/bin/hdiutil")
+            .args([
+                "create", "-quiet", "-size", "16m", "-type", "SPARSE", "-fs", "APFS",
+            ])
+            .arg(&other),
+        Duration::from_secs(30),
+    );
+    // An attach was tried once the image exists, whether or not it reported
+    // success in time: from then on only a confirmed detach frees the tree.
+    let other_attached = other_created
+        && ran(
+            std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg("exec /usr/bin/hdiutil attach -nobrowse -nomount \"$1\" > \"$2\"")
+                .arg("sh")
+                .arg(&other)
+                .arg(&printed),
+            Duration::from_secs(30),
+        );
+    let other_disk = std::fs::read(&printed).ok().and_then(|bytes| {
+        super::super::home::ImageDisk::from_attach_output(&bytes).map(|d| d.path().to_path_buf())
+    });
+    // The live listing binds our image once, at our mount point, on the disk
+    // our attach printed, and the other image's disk is not ours.
+    let live = super::bound(&tool, &path.join("home.sparseimage"));
+    let bound_here = live
+        .only_at(&home)
+        .is_some_and(|one| one.holds(image.device(), None));
+    let other_separate = other_disk.as_ref().is_some_and(|disk| !live.ties(disk));
+    // And the listing ties the second image to the disk its own attach
+    // reported.
+    let other_bound = other_disk.as_ref().is_some_and(|disk| {
+        super::bound(&tool, &other)
+            .sole()
+            .is_some_and(|entry| entry.holds(disk, None))
+    });
+    let other_freed = other_disk.as_ref().is_some_and(|disk| {
+        ran(
+            std::process::Command::new("/usr/bin/hdiutil")
+                .args(["detach", "-quiet"])
+                .arg(disk),
+            Duration::from_secs(10),
+        )
+    });
     // The volume's own size, read independently of the writes.
     let capacity = rustix::fs::statvfs(&home).map(|s| s.f_blocks * s.f_frsize);
-    let (written, ended) = fill(&home);
+    let (written, ended) = fill(&home, Instant::now() + Duration::from_secs(180));
     // Detached before any assertion, so a failing one leaves nothing mounted.
     let detached = image.detach(&tool);
-    if detached != Detached::Plain {
-        // Never let the temporary tree's cleanup walk into a volume whose
-        // detach was not confirmed.
+    if detached != Detached::Plain || (other_created && !other_freed) {
+        // Never let the temporary tree's cleanup walk into a volume, ours or
+        // the second image's, whose detach was not confirmed.
         keep(temp);
     }
     assert_eq!(detached, Detached::Plain, "the plain detach ends it");
+    assert!(bound_here, "the live listing binds our disk here: {live:?}");
+    assert!(other_attached, "a second image is attached (control)");
+    assert!(
+        other_separate,
+        "the other image is its own entry: {other_disk:?}"
+    );
+    assert!(
+        other_bound,
+        "the listing ties the second image to its own disk: {other_disk:?}"
+    );
+    assert!(other_freed, "the second image detaches");
     assert!(
         !home.exists() && !path.exists(),
         "home and directory are gone"
@@ -547,239 +694,8 @@ fn outside_unmount(mount: &Path) -> bool {
     )
 }
 
+/// More real-tool rows, in a file of their own; they use this file's
+/// fixtures and bounded helpers.
 #[cfg(target_os = "macos")]
-#[test]
-fn a_detach_that_fails_keeps_the_directory() {
-    use super::Detached;
-    let _serial = serial();
-    let (temp, dir, path) = preview_dir();
-    let tool = Hdiutil::system();
-    let (image, temp) = real_image(&tool, dir, temp);
-    let home = image.home().path().to_path_buf();
-    let broken = fake(temp.path(), "exit 1\n");
-    let failed = image.detach(&broken);
-    let kept = path.join("home.sparseimage").is_file() && home.is_dir();
-    // The image is still held: the same handle retries with the real tool.
-    let retried = image.detach(&tool);
-    if retried == Detached::Failed {
-        keep(temp);
-    }
-    assert_eq!(failed, Detached::Failed);
-    assert!(kept, "the image and the mount point stay for the sweep");
-    // Plain or forced: either is a detach verified gone.
-    assert!(
-        matches!(retried, Detached::Plain | Detached::Forced),
-        "a retry detaches it: {retried:?}"
-    );
-    assert!(!path.exists(), "and tears the directory down");
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn a_recorded_device_not_mounted_here_gets_a_plain_detach_and_never_a_forced_one() {
-    use super::Detached;
-    let _serial = serial();
-    let (temp, dir, path) = preview_dir();
-    let tool = Hdiutil::system();
-    let (image, temp) = real_image(&tool, dir, temp);
-    let home = image.home().path().to_path_buf();
-    // A tool whose detach always fails, logging every call.
-    let log = temp.path().join("calls");
-    let refusing = fake(
-        temp.path(),
-        &format!("echo \"$*\" >> '{}'\nexit 1\n", log.display()),
-    );
-    let unmounted = outside_unmount(&home);
-    let refused = image.detach(&refusing);
-    let calls = std::fs::read_to_string(&log).unwrap_or_default();
-    // Clean up with the real tool through the same handle.
-    let cleaned = image.detach(&tool);
-    if cleaned == Detached::Failed {
-        keep(temp);
-    }
-    assert!(unmounted, "diskutil unmounts the volume");
-    assert_eq!(refused, Detached::Failed);
-    assert_eq!(calls.lines().count(), 1, "one detach was tried: {calls:?}");
-    assert!(!calls.contains("-force"), "never forced: {calls:?}");
-    assert_eq!(
-        cleaned,
-        Detached::Plain,
-        "the real tool detaches it plainly"
-    );
-    assert!(!path.exists());
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn a_volume_unmounted_from_outside_is_detached_by_device_before_the_image_goes() {
-    use super::Detached;
-    let _serial = serial();
-    let (temp, dir, path) = preview_dir();
-    let tool = Hdiutil::system();
-    let (image, temp) = real_image(&tool, dir, temp);
-    let home = image.home().path().to_path_buf();
-    let device = image.device().to_path_buf();
-    // The real tool, noting whether the image file still existed when the
-    // detach ran.
-    let marker = temp.path().join("image-present-at-detach");
-    let image_file = path.join("home.sparseimage");
-    let mut watching = fake(
-        temp.path(),
-        &format!(
-            "[ \"$1\" = detach ] && [ -f '{}' ] && : > '{}'\n\
-             exec /usr/bin/hdiutil \"$@\"\n",
-            image_file.display(),
-            marker.display()
-        ),
-    );
-    watching.detach = Duration::from_secs(10);
-    watching.forced = Duration::from_secs(5);
-    // Unmounts the volume but leaves the image's devices attached.
-    let unmounted = outside_unmount(&home);
-    let attached_after_unmount = device.exists();
-    let detached = image.detach(&watching);
-    if detached == Detached::Failed {
-        keep(temp);
-    }
-    assert!(unmounted, "diskutil unmounts the volume");
-    assert!(attached_after_unmount, "the device outlives the unmount");
-    assert_eq!(detached, Detached::Plain, "the recorded device is detached");
-    assert!(
-        marker.exists(),
-        "the image was still there when the device was detached"
-    );
-    assert!(!device.exists(), "the device is gone");
-    assert!(
-        !path.exists(),
-        "then the image and the directory are removed"
-    );
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
-    use std::os::unix::fs::MetadataExt as _;
-    let _serial = serial();
-    let (temp, dir, path) = preview_dir();
-    // The real tool, except that create makes a 2 GiB image (refused at
-    // attach) and detach only unmounts the volume, leaving its disk
-    // attached, and fails; the disk it was asked for and the unmount's
-    // exit status are logged.
-    let disk_log = temp.path().join("disk");
-    let status_log = temp.path().join("unmount-status");
-    let mut tool = fake(
-        temp.path(),
-        &format!(
-            "for a; do last=$a; done\n\
-             if [ \"$1\" = create ]; then\n\
-               exec /usr/bin/hdiutil create -quiet -size 2g -type SPARSE -fs APFS \"$last\"\n\
-             fi\n\
-             if [ \"$1\" = detach ]; then\n\
-               echo \"$last\" > '{disk}'\n\
-               /usr/sbin/diskutil unmount '{home}' > /dev/null\n\
-               echo $? > '{status}'\n\
-               exit 1\n\
-             fi\n\
-             exec /usr/bin/hdiutil \"$@\"\n",
-            disk = disk_log.display(),
-            home = path.join("home").display(),
-            status = status_log.display()
-        ),
-    );
-    tool.create = Duration::from_secs(30);
-    tool.attach = Duration::from_secs(30);
-    tool.detach = Duration::from_secs(10);
-    tool.forced = Duration::from_secs(5);
-    let made = Image::make(&tool, dir);
-    let image_kept = path.join("home.sparseimage").is_file();
-    let unmount_status = std::fs::read_to_string(&status_log).unwrap_or_default();
-    let bare = match (
-        std::fs::metadata(&path),
-        std::fs::symlink_metadata(path.join("home")),
-    ) {
-        (Ok(p), Ok(m)) => p.dev() == m.dev(),
-        _ => false,
-    };
-    // Clean up as the sweep would: detach the logged disk for real.
-    let disk = std::fs::read_to_string(&disk_log).unwrap_or_default();
-    // Detach the logged image disk for real, plain and bounded: it is no
-    // longer mounted here, so the forced detach is not ours to use.
-    let freed = ran(
-        std::process::Command::new("/usr/bin/hdiutil").args(["detach", "-quiet", disk.trim()]),
-        Duration::from_secs(10),
-    );
-    if freed {
-        reopen_mount_point(&path);
-    } else {
-        keep(temp);
-    }
-    let text = step(made);
-    assert!(text.contains("1 GiB"), "{text}");
-    assert_eq!(unmount_status.trim(), "0", "the volume was unmounted");
-    assert!(bare, "the mount point was bare before the cleanup");
-    assert!(
-        image_kept,
-        "the image stays while its disk may still be attached"
-    );
-    assert!(freed, "the disk was still attached, and detaches for real");
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn a_volume_larger_than_the_bound_is_refused_and_detached() {
-    let _serial = serial();
-    let (temp, dir, path) = preview_dir();
-    // The real tool, except that create makes a 2 GiB image.
-    let mut tool = fake(
-        temp.path(),
-        "for a; do last=$a; done\n\
-         if [ \"$1\" = create ]; then\n\
-           exec /usr/bin/hdiutil create -quiet -size 2g -type SPARSE -fs APFS \"$last\"\n\
-         fi\n\
-         exec /usr/bin/hdiutil \"$@\"\n",
-    );
-    tool.create = Duration::from_secs(30);
-    tool.attach = Duration::from_secs(30);
-    tool.detach = Duration::from_secs(10);
-    tool.forced = Duration::from_secs(5);
-    let made = Image::make(&tool, dir);
-    let left = path.exists();
-    if left {
-        keep(temp);
-    }
-    let text = step(made);
-    assert!(text.contains("1 GiB"), "{text}");
-    assert!(!left, "the oversized volume is detached and torn down");
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn an_unmounted_home_refuses_writes_and_teardown_still_completes() {
-    use super::Detached;
-    use std::os::unix::fs::MetadataExt as _;
-    let _serial = serial();
-    let (temp, dir, path) = preview_dir();
-    let tool = Hdiutil::system();
-    let (image, temp) = real_image(&tool, dir, temp);
-    let home = image.home().path().to_path_buf();
-    let image_file = path.join("home.sparseimage");
-    let image_mode = std::fs::metadata(&image_file).map(|m| m.mode() & 0o7777);
-    let wrote_mounted = std::fs::write(home.join("f"), b"x").is_ok();
-    // The volume goes away under the preview, as a detach from outside would.
-    let unmounted = raw_detach(&home);
-    if !unmounted {
-        // Too slow or refused: tear down through the held image instead,
-        // and keep the tree only if even that leaves something attached.
-        if image.detach(&tool) == Detached::Failed {
-            keep(temp);
-        }
-        panic!("the real tool detaches the volume from outside");
-    }
-    let wrote_bare = std::fs::write(home.join("g"), b"x").is_ok();
-    let detached = image.detach(&tool);
-    assert!(wrote_mounted, "the mounted volume is writable");
-    assert_eq!(image_mode.ok(), Some(0o600), "the image file is owner-only");
-    assert!(!wrote_bare, "the bare mount point refuses writes");
-    assert_eq!(detached, Detached::NotMounted, "nothing left to detach");
-    assert!(!path.exists(), "teardown still removes the directory");
-}
+#[path = "home_image_live_tests.rs"]
+mod live;
