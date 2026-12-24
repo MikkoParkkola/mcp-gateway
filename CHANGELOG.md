@@ -43,7 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a `tenant` claim is refused (every gateway since 3.0.0 sends one). What to
   do: every gateway with that entry, whatever its number of providers, gets
   new ids for these people and must rewrite identity grants written for the
-  bare `mcp-gateway` issuer. In a chain, upgrade the middle gateway before the
+  bare `mcp-gateway` issuer. For example, for people who sign in through
+  `https://accounts.google.com` at the sending gateway, a grant's
+  `subject.authority` becomes `mcp-gateway:27:https://accounts.google.com`
+  (27 is that address's length in bytes). In a chain, upgrade the middle
+  gateway before the
   receiving one; an assertion relayed by an older gateway is refused. A chain
   still on 3.5.3 or older that uses email rules cannot follow both this order
   and 3.5.4's "receiving key servers first": stop its assertion traffic and
