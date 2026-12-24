@@ -88,19 +88,29 @@ async fn inherited_descriptors_are_closed_and_the_preview_runs() {
         .expect("the preview's output");
     drop(planted);
     let listing = String::from_utf8_lossy(&output.stdout);
-    // Each entry is `... <number> -> <what it points at>`; the one pointing
-    // at a `/proc/<pid>/fd` directory is the listing's own, whatever its number.
-    let seen: BTreeSet<&str> = listing
+    // Each entry is `... <number> -> <what it points at>`. Exactly one more
+    // than 0 to 2 is allowed: the listing's own, pointing at a
+    // `/proc/<pid>/fd` directory, whatever its number.
+    let entries: Vec<(&str, &str)> = listing
         .lines()
         .filter_map(|line| line.split_once(" -> "))
-        .filter(|(_, points_at)| !(points_at.starts_with("/proc/") && points_at.ends_with("/fd")))
-        .filter_map(|(entry, _)| entry.split_whitespace().last())
+        .filter_map(|(entry, points_at)| Some((entry.split_whitespace().last()?, points_at)))
         .collect();
+    let own = |points_at: &str| points_at.starts_with("/proc/") && points_at.ends_with("/fd");
+    let seen: BTreeSet<&str> = entries
+        .iter()
+        .filter(|(_, points_at)| !own(points_at))
+        .map(|(number, _)| *number)
+        .collect();
+    let report = format!("{listing}{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(seen, BTreeSet::from(["0", "1", "2"]), "{report}");
     assert_eq!(
-        seen,
-        BTreeSet::from(["0", "1", "2"]),
-        "{listing}{}",
-        String::from_utf8_lossy(&output.stderr)
+        entries
+            .iter()
+            .filter(|(_, points_at)| own(points_at))
+            .count(),
+        1,
+        "{report}"
     );
 }
 
