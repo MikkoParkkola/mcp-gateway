@@ -104,14 +104,27 @@ fn text(path: &Path) -> Result<String, Refusal> {
         .ok_or_else(|| Refusal::Step("the probe (a path that is not UTF-8)".into()))
 }
 
+/// The gateway's own data folder, made if missing (as the serving gateway
+/// makes it when it starts) and resolved; never owned or removed. Every
+/// protected list is built after it, so the gateway's own state is always
+/// in the list, even on a Mac where nothing has made the folder yet.
+fn data_folder() -> std::io::Result<PathBuf> {
+    let data = crate::config_persistence::gateway_data_dir();
+    fs::create_dir_all(&data)?;
+    fs::canonicalize(&data)
+}
+
 /// The protected list a macOS preview gets, from the same inputs the launch
 /// takes: the gateway's own paths and the route's `extra` (the loaded config
-/// file's folder), resolved (see `resolve_protected`).
+/// file's folder), resolved (see `resolve_protected`), once the data folder
+/// exists.
 ///
 /// # Errors
 ///
-/// A path that exists but cannot be resolved.
+/// A data folder that cannot be made, or a path that exists but cannot be
+/// resolved.
 pub(crate) fn protected_list(extra: &[PathBuf]) -> Result<Vec<String>, Refusal> {
+    data_folder().map_err(|e| Refusal::Step(format!("making the gateway's data folder ({e})")))?;
     resolve_protected(&gateway_own_paths(extra))
 }
 
@@ -133,10 +146,7 @@ pub(crate) async fn probe_with(
     }
     let id = random();
     let failed = |e: std::io::Error| Refusal::Step(format!("the probe (making its folders: {e})"));
-    // The gateway's own data folder: made if missing, never owned or removed.
-    let data = crate::config_persistence::gateway_data_dir();
-    fs::create_dir_all(&data).map_err(failed)?;
-    let data = fs::canonicalize(&data).map_err(failed)?;
+    let data = data_folder().map_err(failed)?;
     let temp = fs::canonicalize(std::env::temp_dir()).map_err(failed)?;
     let mut made = Made(Vec::new());
     let home = fresh_folder(&temp, "mcp-gateway-probe", random, &mut made)?;
