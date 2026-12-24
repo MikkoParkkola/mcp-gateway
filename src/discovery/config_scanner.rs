@@ -375,9 +375,10 @@ impl ConfigScanner {
         self.parse_zed_config(&config_path).await
     }
 
-    /// Scan Continue.dev's files (`config.yaml` or the legacy `config.json`
-    /// in its global folder, and the drop-ins under `mcpServers/`), through
-    /// the per-file scan every client file goes through.
+    /// Scan Continue.dev's files (`config.yaml` in its global folder and the
+    /// JSON drop-ins directly in `mcpServers/`; a legacy `config.json` is
+    /// named, not read), through the per-file scan every client file goes
+    /// through.
     ///
     /// # Errors
     ///

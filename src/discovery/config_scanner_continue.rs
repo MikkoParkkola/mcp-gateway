@@ -193,7 +193,7 @@ fn server(name: &str, entry: &Value, path: &Path) -> Option<DiscoveredServer> {
         reading.need("cwd".to_string());
     }
     // Without a folder of its own, Continue runs a command from the open
-    // workspace: a relative program path or a `./` argument points there.
+    // workspace: a relative program path, or an argument naming a file there.
     let command = fields.get("command").and_then(Value::as_str);
     let relative_program =
         command.is_some_and(|c| c.contains(['/', '\\']) && Path::new(c).is_relative());
@@ -202,11 +202,7 @@ fn server(name: &str, entry: &Value, path: &Path) -> Option<DiscoveredServer> {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .any(|a| {
-            ["./", "../", ".\\", "..\\"]
-                .iter()
-                .any(|start| a.starts_with(start))
-        });
+        .any(names_a_workspace_file);
     if cwd.is_none() && (relative_program || relative_arg) {
         reading.skip(
             "command",
@@ -218,9 +214,45 @@ fn server(name: &str, entry: &Value, path: &Path) -> Option<DiscoveredServer> {
     let mut plain = fields.clone();
     plain.retain(|k, _| PLAIN.contains(&k.as_str()));
     let source = DiscoverySource::Continue;
-    let mut found = super::super::client_entry::parse(name, &Value::Object(plain), &source, path)?;
+    let Some(mut found) =
+        super::super::client_entry::parse(name, &Value::Object(plain), &source, path)
+    else {
+        warn!(
+            "Continue: skipped {} in {}: neither a usable command nor a url",
+            shown(name),
+            shown(&base(path))
+        );
+        return None;
+    };
     reading.finish(&mut found);
     Some(found)
+}
+
+/// Script and config file endings: a relative argument with one names a file
+/// in the folder the command starts in.
+const FILE_ENDINGS: [&str; 12] = [
+    "js", "mjs", "cjs", "ts", "mts", "py", "rb", "sh", "json", "yaml", "yml", "toml",
+];
+
+/// Whether an argument, or the part after `=` in one, names a file under the
+/// folder the command starts in: it starts with `./` or `../` (either slash),
+/// or it is a relative path, not a URL, ending in a script or config ending.
+/// A slash alone is no sign: `@scope/server` and `org/name` are names.
+fn names_a_workspace_file(arg: &str) -> bool {
+    let after = arg.split_once('=').map(|(_, value)| value);
+    [Some(arg), after].into_iter().flatten().any(|part| {
+        let dotted = ["./", "../", ".\\", "..\\"]
+            .iter()
+            .any(|start| part.starts_with(start));
+        let file = Path::new(part);
+        let script = !part.contains("://")
+            && file.is_relative()
+            && file
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| FILE_ENDINGS.contains(&e.to_ascii_lowercase().as_str()));
+        dotted || script
+    })
 }
 
 /// Across Continue's files: while `config.yaml` is not read cleanly or sets

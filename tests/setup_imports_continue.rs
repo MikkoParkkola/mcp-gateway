@@ -76,11 +76,19 @@ fn plain_continue_servers_import() {
     let yaml = format!(
         "{YAML_HEAD}mcpServers:\n  - name: cz-one\n    command: uvx\n  - name: cz-two\n    type: stdio\n    command: uvx\n"
     );
-    let json = r#"{"mcpServers": {"cz-node": {"command": "node", "args": ["a.js"]}, "cz-web": {"type": "sse", "url": "https://web.example.test/mcp"}}}"#;
+    // An absolute script: a relative one names a file in Continue's workspace.
+    let script = if cfg!(windows) {
+        r"C:\\cz\\a.js"
+    } else {
+        "/opt/cz/a.js"
+    };
+    let json = format!(
+        r#"{{"mcpServers": {{"cz-node": {{"command": "node", "args": ["{script}"]}}, "cz-web": {{"type": "sse", "url": "https://web.example.test/mcp"}}}}}}"#
+    );
     let (_home, printed, _) = import(
         &[
             (".continue/config.yaml", &yaml),
-            (".continue/mcpServers/list.json", json),
+            (".continue/mcpServers/list.json", &json),
         ],
         &[],
     );
@@ -317,6 +325,79 @@ fn a_workspace_relative_command_is_skipped() {
             "{name}: {printed}"
         );
     }
+    assert!(imported(&printed, "cz-bare"), "{printed}");
+}
+
+/// Without a `cwd`, an argument that names a file is read from Continue's workspace, so the server is skipped: one
+/// starting `./`, `../`, `.\` or `..\`, a relative path with a script or config ending, and either as the part
+/// after `=`. A slash alone names a package or an image, and those import.
+#[test]
+fn an_argument_naming_a_workspace_file_is_skipped() {
+    let mut skipped: Vec<(String, String)> = [
+        ("cz-dot", "./x"),
+        ("cz-up", "../x"),
+        ("cz-dot-back", r".\x"),
+        ("cz-up-back", r"..\x"),
+        ("cz-bare-js", "a.js"),
+        ("cz-sub-js", "tools/run.js"),
+        ("cz-flag-dot", "--config=./x.json"),
+        ("cz-flag-file", "--config=conf.toml"),
+    ]
+    .iter()
+    .map(|(n, a)| (n.to_string(), a.to_string()))
+    .collect();
+    for ending in [
+        "js", "mjs", "cjs", "ts", "mts", "py", "rb", "sh", "json", "yaml", "yml", "toml",
+    ] {
+        skipped.push((format!("cz-end-{ending}"), format!("dir/file.{ending}")));
+    }
+    let kept = [
+        ("cz-scope", "@scope/server"),
+        ("cz-slash", "mcp/github"),
+        ("cz-image", "ghcr.io/x/y"),
+        ("cz-model", "--model=org/name"),
+    ];
+    let mut yaml = format!("{YAML_HEAD}mcpServers:\n");
+    let all = skipped
+        .iter()
+        .map(|(n, a)| (n.as_str(), a.as_str()))
+        .chain(kept);
+    for (name, arg) in all {
+        // Single-quoted YAML keeps a backslash as written.
+        yaml.push_str(&format!(
+            "  - name: {name}\n    command: node\n    args:\n      - '{arg}'\n"
+        ));
+    }
+    let (_home, printed, _) = import(&[(".continue/config.yaml", &yaml)], &[]);
+    for (name, _) in &skipped {
+        assert!(!imported(&printed, name), "{name}: {printed}");
+        assert!(
+            printed.contains(&format!(
+                "Skipped '{name}' (runs relative to the Continue workspace"
+            )),
+            "{name}: {printed}"
+        );
+    }
+    for (name, _) in kept {
+        assert!(imported(&printed, name), "{name}: {printed}");
+    }
+}
+
+/// An entry with neither a usable command nor a url is not dropped without a word: a line names it.
+#[test]
+fn an_entry_with_nothing_to_run_is_named() {
+    let yaml = format!(
+        "{YAML_HEAD}mcpServers:\n  - name: cz-nothing\n  - name: cz-bare\n    command: uvx\n"
+    );
+    let (_home, printed, _) = import(&[(".continue/config.yaml", &yaml)], &[]);
+    assert!(!imported(&printed, "cz-nothing"), "{printed}");
+    assert!(
+        says(
+            &printed,
+            &["cz-nothing", "neither a usable command nor a url"]
+        ),
+        "{printed}"
+    );
     assert!(imported(&printed, "cz-bare"), "{printed}");
 }
 

@@ -166,7 +166,7 @@ Invoke-WebRequest -Uri https://github.com/MikkoParkkola/mcp-gateway/releases/lat
 mcp-gateway setup wizard --configure-client
 ```
 
-Scans Claude Desktop, Claude Code, Cursor, Zed, Continue.dev (servers in `mcpServers` of its `config.yaml` and in JSON files directly in `~/.continue/mcpServers/`; anything else there is named, not imported), Codex (its `config.toml` in `$CODEX_HOME` or `~/.codex`; project-level `.codex/` files are not read), and running MCP processes; lets you pick which servers to import into `gateway.yaml`; previews the gateway entry; writes it into each detected client config; verifies the write; and prints backup and rollback paths when an existing client config changes. Add `--yes` to skip the prompts and import everything.
+Scans Claude Desktop, Claude Code, Cursor, Zed, Continue.dev (servers in `mcpServers` of its `config.yaml` and in JSON files directly in its `mcpServers/` folder, in `$CONTINUE_GLOBAL_DIR` or else `~/.continue`; anything else there is named, not imported), Codex (its `config.toml` in `$CODEX_HOME` or `~/.codex`; project-level `.codex/` files are not read), and running MCP processes; lets you pick which servers to import into `gateway.yaml`; previews the gateway entry; writes it into each detected client config; verifies the write; and prints backup and rollback paths when an existing client config changes. Add `--yes` to skip the prompts and import everything.
 
 #### Option B: add servers from the built-in registry
 

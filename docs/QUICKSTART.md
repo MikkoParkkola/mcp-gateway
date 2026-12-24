@@ -11,7 +11,7 @@ mcp-gateway serve                            # 3. run
 mcp-gateway doctor                           # 4. verify
 ```
 
-The wizard scans Claude Desktop, Claude Code, Cursor, Windsurf, Zed, Continue.dev (servers in `mcpServers` of its `config.yaml` and in JSON files directly in `~/.continue/mcpServers/`; anything else there is named, not imported), and Codex (its `config.toml` in `$CODEX_HOME` or `~/.codex`; project-level `.codex/` files are not read) for existing MCP servers, imports them into `gateway.yaml`, previews the gateway client entry, writes it into detected clients, verifies the write, and prints any backup/rollback paths.
+The wizard scans Claude Desktop, Claude Code, Cursor, Windsurf, Zed, Continue.dev (servers in `mcpServers` of its `config.yaml` and in JSON files directly in its `mcpServers/` folder, in `$CONTINUE_GLOBAL_DIR` or else `~/.continue`; anything else there is named, not imported), and Codex (its `config.toml` in `$CODEX_HOME` or `~/.codex`; project-level `.codex/` files are not read) for existing MCP servers, imports them into `gateway.yaml`, previews the gateway client entry, writes it into detected clients, verifies the write, and prints any backup/rollback paths.
 
 > **Nothing to import yet?** `mcp-gateway setup wizard --configure-client` now bootstraps the local starter profile when no existing MCP servers are found. You can still run `mcp-gateway init --profile local` directly if you only want to create `gateway.yaml` plus zero-key sample capability files. The starter profile turns on the memory and sequential-thinking servers, which recommend Node.js 24 or later.
 
