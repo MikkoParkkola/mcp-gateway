@@ -740,6 +740,17 @@ fn finish(dir: &PreviewDir, evidence: Option<Unheld>) {
     }
 }
 
+/// The real-`hdiutil` rows run one at a time, in every file that has them:
+/// parallel attaches and detaches contend in the disk-image system, and a
+/// busy plain detach would make a row's outcome depend on its neighbours.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn real_tool_rows() -> std::sync::MutexGuard<'static, ()> {
+    static REAL_TOOL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    REAL_TOOL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[cfg(tp1)]
 #[cfg(test)]
 #[path = "home_image_tests.rs"]

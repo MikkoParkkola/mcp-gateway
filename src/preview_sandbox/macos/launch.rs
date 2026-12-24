@@ -50,8 +50,26 @@ pub(crate) struct Guard {
     /// The leader's handle until the watchdog takes it.
     leader: Option<Leader>,
     watchdog: Option<Watchdog<Leader>>,
+    /// The escapee scan: the host's in production, a row's own in rows.
+    scanner: Scanner,
     /// The teardown ran: the drop has nothing left to do.
     finished: bool,
+}
+
+/// An escapee scan for the preview marked `mark`: whether it settled.
+type Scanner = fn(mark: &str, kill: Kill, who: scan::Preview) -> bool;
+
+/// The host's escapee scan, named at WARN when it did not settle.
+fn host_scan(mark: &str, kill: Kill, who: scan::Preview) -> bool {
+    let scanned = scan::scan(&mut Host::new(mark), kill, who);
+    if !scanned.clean {
+        tracing::warn!(
+            mark,
+            reported = ?scanned.reported,
+            "a command preview's processes could not all be confirmed ended"
+        );
+    }
+    scanned.clean
 }
 
 impl std::fmt::Debug for Guard {
@@ -74,8 +92,21 @@ impl Guard {
             root: None,
             leader: None,
             watchdog: None,
+            scanner: host_scan,
             finished: false,
         }
+    }
+
+    /// The leader's pid, group and unique id, read from its handle at once.
+    fn read_leader(&mut self, leader: &Leader) {
+        self.pid = leader.id();
+        self.group = ProcessGroup::of(leader);
+        self.root = self
+            .pid
+            .and_then(|pid| match crate::transport::identity(pid) {
+                crate::transport::procargs::Ident::Known { uniqueid, .. } => Some(uniqueid),
+                _ => None,
+            });
     }
 
     /// The leader's pid while the preview runs.
@@ -170,22 +201,14 @@ impl Guard {
             own: std::process::id(),
             uid: rustix::process::getuid().as_raw(),
         };
-        let scanned = scan::scan(&mut Host::new(&self.mark), kill, who);
-        if !scanned.clean {
-            tracing::warn!(
-                mark = %self.mark,
-                reported = ?scanned.reported,
-                "a command preview's processes could not all be confirmed ended"
-            );
-        }
-        scanned.clean
+        (self.scanner)(&self.mark, kill, who)
     }
 
-    /// The home's end: the image is detached after a clean end and kept,
-    /// named, after any other. A folder whose image never attached was
-    /// already settled by [`Image::make`].
+    /// The home's end: the image is detached after a clean end, and after
+    /// any other kept attached, named, and left with the guard. A folder
+    /// whose image never attached was already settled by [`Image::make`].
     fn home(&mut self, clean: bool) -> bool {
-        let Some(image) = self.image.take() else {
+        let Some(image) = self.image.as_ref() else {
             return clean;
         };
         if !clean {
@@ -196,7 +219,11 @@ impl Guard {
             return false;
         }
         // `detach` names an image it could not detach itself.
-        image.detach(self.prepared.tool()) != Detached::Failed
+        let detached = image.detach(self.prepared.tool()) != Detached::Failed;
+        if detached {
+            self.image = None;
+        }
+        detached
     }
 }
 
@@ -337,14 +364,7 @@ fn spawn(
         .kill_on_drop(true);
     let mut child = crate::transport::spawn_alone(|| command.spawn())
         .map_err(|e| Refusal::Step(format!("starting the preview's helper ({e})")))?;
-    guard.pid = child.id();
-    guard.group = ProcessGroup::of(&child);
-    guard.root = guard
-        .pid
-        .and_then(|pid| match crate::transport::identity(pid) {
-            crate::transport::procargs::Ident::Known { uniqueid, .. } => Some(uniqueid),
-            _ => None,
-        });
+    guard.read_leader(&child);
     let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     if guard.group.is_none() || guard.root.is_none() {
         guard.leader = Some(child);
@@ -451,3 +471,8 @@ fn isolation(
         memory: watchdog::MEMORY,
     })
 }
+
+#[cfg(tp1)]
+#[cfg(test)]
+#[path = "launch_tests.rs"]
+mod tests;
