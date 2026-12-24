@@ -416,8 +416,9 @@ impl MetaMcp {
     }
 }
 
-/// The meta-tools every first backend call goes through: search and invoke,
-/// and Code Mode's search and execute.
+/// The entry points of the search-and-call way to a backend: search and
+/// invoke, and Code Mode's search and execute. A surfaced backend tool is
+/// called directly by its own name and is not one of them.
 const LOAD_UPFRONT: [&str; 4] = [
     "gateway_search_tools",
     "gateway_invoke",
@@ -425,10 +426,11 @@ const LOAD_UPFRONT: [&str; 4] = [
     "gateway_execute",
 ];
 
-/// Mark the [`LOAD_UPFRONT`] entries `_meta["anthropic/alwaysLoad"]: true`.
-/// A client that defers MCP tools (Claude Code's tool search) then has them
-/// in its first request instead of searching for them first; a client that
-/// does not know the key ignores it. Every other entry is left as built.
+/// Mark the [`LOAD_UPFRONT`] entries `_meta["anthropic/alwaysLoad"]: true`, a
+/// hint to Claude Code: with its tool search on, it then has them in its first
+/// request instead of searching for them first. The user's client settings
+/// can overrule the hint, and a client that does not know the key ignores it.
+/// Every other entry is left as built.
 fn mark_load_upfront(descriptors: &mut [Value]) {
     for descriptor in descriptors {
         let listed = descriptor
