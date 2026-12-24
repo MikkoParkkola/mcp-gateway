@@ -1,10 +1,11 @@
 name: CI
 
 # Red proof for the accept-sweep rows of #6147. This draft is never merged:
-# its CI is cut down to one Linux job that builds the lib test part holding
-# the rows once per knock-out (each a single commit in this branch's history,
-# reverted right after it) and runs every row against it, then once against
-# the code as it is. red-proof/run.sh says what each step checks.
+# its CI is cut down to one Linux job. It first compiles the exact head with
+# warnings denied and runs every added row on it, then, for each knock-out (a
+# single commit in this branch's history, undone right after it), builds the
+# lib test part holding the rows and runs every row against it.
+# red-proof/run.sh says what each step checks.
 
 on:
   pull_request:
@@ -14,11 +15,15 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -Dwarnings
+
 jobs:
   red-proof:
     name: Accept sweep rows against each knock-out
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,37 +37,45 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
+      - name: "compile the head, warnings denied, both feature sets"
+        timeout-minutes: 30
+        run: |
+          cargo check --lib --bins --all-features
+          cargo check --lib --bins --no-default-features
+      - name: "green: every row on the code as it is"
+        timeout-minutes: 30
+        run: red-proof/run.sh HEAD src/gateway/ui/decisions/accept.rs
       - name: "1 the sweep does nothing"
         if: ${{ !cancelled() }}
         timeout-minutes: 30
         run: >-
-          red-proof/run.sh 7f102fb016fe242360463b15439e3202998a56a4
+          red-proof/run.sh 0104aef19d49f33d0a614b5bb6d60016639b4874
           src/capability/backend/sweep_part.rs
           while_the_reload_waits_the_replaced_version_is_not_served
           a_discarded_reload_leaves_the_replaced_version_unserved
           a_replaced_version_under_its_old_name_is_unserved_too
           an_accept_that_takes_a_name_turns_off_its_unlisted_holder
-          an_accept_whose_client_left_still_finishes
           a_repeated_accept_names_the_same_files_turned_off
-      - name: "2 the request awaits the work itself"
+          a_write_that_stops_after_the_rename_still_turns_off_the_refused_version
+      - name: "2 the work is cancelled with the request"
         if: ${{ !cancelled() }}
         timeout-minutes: 30
         run: >-
-          red-proof/run.sh d77b0d18be18f52b5882ceb8bb6ef64c53e1cd6b
+          red-proof/run.sh 72ec07e67cd8634283ca62fef802464ac4303a18
           src/gateway/ui/decisions/accept.rs
           an_accept_whose_client_left_still_finishes
       - name: "3 an unreadable lock leaves the older lock in force"
         if: ${{ !cancelled() }}
         timeout-minutes: 30
         run: >-
-          red-proof/run.sh 6559e1beb7bec06bee915686c81efd6b25e241d6
+          red-proof/run.sh ed4cff16ab74e39100dbc657ffd2a886994468ac
           src/capability/lock_state.rs
           an_unreadable_lock_after_the_rename_leaves_the_written_one_in_force
       - name: "4a the sweep removes by name"
         if: ${{ !cancelled() }}
         timeout-minutes: 30
         run: >-
-          red-proof/run.sh c48449168dc0b92a57b1cc162db3f55527d60d47
+          red-proof/run.sh 4817c55fcdbc4144de0ab565be51020686fe7a3b
           src/capability/backend/sweep_part.rs
           an_approved_twin_loaded_first_still_answers
           an_approved_twin_loaded_last_still_answers
@@ -70,24 +83,27 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 30
         run: >-
-          red-proof/run.sh af9ad35e5ccbe25fbb9198f809a24e267c118bb7
+          red-proof/run.sh 81517ea35d7160648036f69deda1fe1c91fbba9a
           src/capability/backend/sweep_part.rs
           an_unlisted_served_file_stays_served
       - name: "5 retiring ignores the version"
         if: ${{ !cancelled() }}
         timeout-minutes: 30
         run: >-
-          red-proof/run.sh 862af3743fa7f53fcd6f59a963c14e03862e4ab7
+          red-proof/run.sh b6be6cf8cf79238412700ab80e9e7985697450d0
           src/capability/backend/sweep_part.rs
           a_newer_change_to_the_accepted_file_stays_listed
       - name: "6 a repeated accept answers an empty off"
         if: ${{ !cancelled() }}
         timeout-minutes: 30
         run: >-
-          red-proof/run.sh 2fae22047cfd0424357fc15b5ce7bb430666d9bf
+          red-proof/run.sh ec7ae5c4754e483f673315d217186034fb94122f
           src/gateway/ui/decisions/accept.rs
           a_repeated_accept_names_the_same_files_turned_off
-      - name: "green: every row on the code as it is"
+      - name: "7 the recovery sweeps without reading the lock again"
         if: ${{ !cancelled() }}
         timeout-minutes: 30
-        run: red-proof/run.sh HEAD src/gateway/ui/decisions/accept.rs
+        run: >-
+          red-proof/run.sh 71b44d13ca863d1ce717020b476c7114978bfd84
+          src/gateway/ui/decisions/accept.rs
+          a_write_that_stops_after_the_rename_still_turns_off_the_refused_version
