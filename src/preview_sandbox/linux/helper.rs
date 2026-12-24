@@ -21,10 +21,11 @@ use rustix::fs::FileType;
 use rustix::process::{DumpableBehavior, WaitOptions, set_dumpable_behavior};
 
 use super::control_client::{self, HELPER_BOUNDS};
-use super::fetch_step::{FetchError, Run};
+use super::fetch_step::FetchError;
 use super::plan::{self, Fetcher, HostNamespaces, Plan};
 use super::refuse;
 use crate::preview_sandbox::control_msg::{SetupStatus, SetupStep};
+use crate::preview_sandbox::npm::Run;
 
 /// A setup step that failed once the control connection was open: the step
 /// the gateway is told, whether the kernel refused permission, and the
