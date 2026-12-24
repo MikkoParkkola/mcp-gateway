@@ -79,6 +79,37 @@ fn read(path: &Path) -> String {
     format!("/bin/cat '{}'", path.display())
 }
 
+/// Kills "a Homebrew rule the kernel will not load" (a typo in the store,
+/// the etc and var denies or the openssl regex): the whole Homebrew-shaped
+/// profile loads and runs a system tool, with no node installed.
+#[test]
+fn a_homebrew_profile_loads() {
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let home = fs::canonicalize(temp.path())
+        .expect("canonical")
+        .join("home");
+    fs::create_dir(&home).expect("home");
+    let node = classify(
+        Path::new("/opt/homebrew/Cellar/node/1.0.0/bin/node"),
+        Path::new("/Users/u"),
+    )
+    .expect("a Homebrew node");
+    let protected = [home.join("protected")];
+    let text = build(&ProfileInputs {
+        home: &home,
+        protected: &protected,
+        reach: Reach::Nothing,
+        node: Some(&node),
+    })
+    .expect("profile")
+    .text;
+    assert!(
+        text.contains("openssl"),
+        "the Homebrew rules are in the text"
+    );
+    assert!(runs(&text, "exit 0"), "the profile loads and runs /bin/sh");
+}
+
 /// Kills m-nvm-tree (the whole version tree readable) and m-no-ancestors
 /// on the real profile; the controls read first, so a profile that denies
 /// everything cannot pass.
