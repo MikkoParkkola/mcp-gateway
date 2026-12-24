@@ -159,8 +159,9 @@ fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
     let (temp, dir, path) = preview_dir();
     // The real tool, except that create makes a 2 GiB image (refused at
     // attach) and detach only unmounts the volume, leaving its disk
-    // attached, and fails; the disk it was asked for and the unmount's
-    // exit status are logged.
+    // attached, and fails; the disk it was asked for and the first unmount's
+    // exit status are logged (a later plain try, for the entry now attached
+    // with no mount, finds nothing left to unmount).
     let disk_log = temp.path().join("disk");
     let status_log = temp.path().join("unmount-status");
     let mut tool = fake(
@@ -172,8 +173,10 @@ fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
              fi\n\
              if [ \"$1\" = detach ]; then\n\
                echo \"$last\" > '{disk}'\n\
-               /usr/sbin/diskutil unmount '{home}' > /dev/null\n\
-               echo $? > '{status}'\n\
+               if [ ! -e '{status}' ]; then\n\
+                 /usr/sbin/diskutil unmount '{home}' > /dev/null\n\
+                 echo $? > '{status}'\n\
+               fi\n\
                exit 1\n\
              fi\n\
              exec /usr/bin/hdiutil \"$@\"\n",
