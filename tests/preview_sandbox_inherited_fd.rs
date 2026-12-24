@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! A descriptor the gateway holds without close-on-exec makes the preview
-//! refuse instead of leaking into it (ADR-027, Linux step 1).
+//! Descriptors the gateway holds without close-on-exec, as when it is started
+//! from make, an editor or a terminal multiplexer, never reach the preview:
+//! the helper closes them first, and the preview runs (ADR-027, Linux step 1).
 //!
-//! Its own test binary: the leaked descriptor would reach every process any
+//! Its own test binary: the planted descriptors would reach every process any
 //! concurrent test in the same binary starts. The one other test, the
 //! home-routing row, holds the same lock ([`ALONE`]), so the two never overlap.
 #![cfg(target_os = "linux")]
@@ -15,45 +16,86 @@ mod private_home;
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
 
-use std::os::fd::AsFd as _;
-use std::path::Path;
+use std::os::fd::OwnedFd;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use mcp_gateway::preview_sandbox::{Refusal, probe_with_helper};
+use mcp_gateway::preview_sandbox::{
+    Refusal, Started, Target, probe_with_helper, start_preview_with_helper,
+};
 
-/// The two tests here never overlap: the descriptor the preview row leaks on
-/// purpose would reach the child the routing row starts. Each holds this lock
-/// for its whole run; tokio's, as the preview row holds it across awaits.
+/// The two tests here never overlap: the descriptors the preview row plants
+/// on purpose would reach the child the routing row starts. Each holds this
+/// lock for its whole run; tokio's, as the preview row holds it across awaits.
 static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-#[tokio::test]
-async fn an_inherited_descriptor_makes_the_preview_refuse() {
-    require_private_home!();
-    let _alone = ALONE.lock().await;
-    let file = tempfile::tempfile().unwrap();
-    rustix::io::fcntl_setfd(file.as_fd(), rustix::io::FdFlags::empty()).unwrap();
-    // The descriptor check before the helper connects is host-level, so the
-    // probe, which reads the sandbox's own words, is what reports it.
-    let refused = probe_with_helper(Path::new(gateway_bin::path())).await;
-    drop(file);
-    // Only the host refusing the namespaces may skip, and not where the
-    // sandbox is required; any other answer is this row's own.
-    let host_refused = match &refused {
+/// Low, one-digit, two-digit and high numbers: the first free one from each.
+const PLANT_FROM: [i32; 4] = [4, 9, 12, 101];
+
+/// Whether `answer` is the host refusing the namespaces, the one answer that
+/// may skip, and never where the sandbox is required.
+fn host_refused(answer: &Result<(), Refusal>) -> bool {
+    let refused = match answer {
         Err(Refusal::AppArmorRestricted | Refusal::UserNamespacesDisabled | Refusal::Container) => {
             true
         }
         Err(Refusal::Step(step)) => step.starts_with("starting the namespaces"),
         _ => false,
     };
-    if host_refused {
+    if refused {
         assert!(
             std::env::var_os("PREVIEW_SANDBOX_REQUIRED").is_none(),
-            "the sandbox is required here but refused: {refused:?}"
+            "the sandbox is required here but refused: {answer:?}"
         );
+    }
+    refused
+}
+
+#[tokio::test]
+async fn inherited_descriptors_are_closed_and_the_preview_runs() {
+    require_private_home!();
+    let _alone = ALONE.lock().await;
+    let file = tempfile::tempfile().unwrap();
+    let planted: Vec<OwnedFd> = PLANT_FROM
+        .iter()
+        .map(|&from| {
+            let fd = rustix::io::fcntl_dupfd_cloexec(&file, from).unwrap();
+            rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::empty()).unwrap();
+            fd
+        })
+        .collect();
+    let gateway = Path::new(gateway_bin::path());
+    let probed = probe_with_helper(gateway).await;
+    if host_refused(&probed) {
         return;
     }
-    assert!(
-        matches!(&refused, Err(Refusal::Step(step)) if step.starts_with("checking descriptors (inherited")),
-        "{refused:?}"
+    assert_eq!(probed, Ok(()), "the probe with {planted:?} inherited");
+    let target = Target {
+        program: PathBuf::from("/bin/ls"),
+        args: vec!["/proc/self/fd".into()],
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let Started { child, .. } =
+        start_preview_with_helper(gateway, &target, &[], deadline, None, None)
+            .await
+            .unwrap_or_else(|refusal| {
+                panic!("the probe passed, then the start refused: {refusal}")
+            });
+    let output = child
+        .wait_with_output()
+        .await
+        .expect("the preview's output");
+    drop(planted);
+    let seen: Vec<&str> = std::str::from_utf8(&output.stdout)
+        .expect("ls prints numbers")
+        .split_whitespace()
+        .collect();
+    // 3 is the listing's own descriptor, opened by ls itself.
+    assert_eq!(
+        seen,
+        ["0", "1", "2", "3"],
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 

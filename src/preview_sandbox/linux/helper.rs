@@ -82,6 +82,11 @@ enum Point {
 
 pub(super) fn run(plan: &Plan) -> ExitCode {
     fault::arm(plan);
+    // First, before anything of ours is open: descriptors the gateway
+    // inherited without close-on-exec go, and the check below still decides.
+    if !fault::keeps_inherited() {
+        super::close_range::close_inherited();
+    }
     // Before the connection, and host-level: stderr and exit 97.
     let fetcher = match fetcher(plan) {
         Ok(fetcher) => fetcher,
@@ -400,6 +405,12 @@ mod fault {
             .flatten()
     }
 
+    /// Whether the row wants the inherited descriptors kept, so it reaches
+    /// the descriptor check's refusal behind the close.
+    pub(super) fn keeps_inherited() -> bool {
+        ARMED.get() == Some(Fault::NoCloseRange)
+    }
+
     pub(super) fn trace(at: &str) {
         if ARMED.get() == Some(Fault::TraceAndHold) {
             eprintln!("preview-sandbox: order {at}");
@@ -436,6 +447,10 @@ mod fault {
 
     pub(super) fn plant(_: Point) -> Option<std::fs::File> {
         None
+    }
+
+    pub(super) fn keeps_inherited() -> bool {
+        false
     }
 
     pub(super) fn trace(_: &str) {}

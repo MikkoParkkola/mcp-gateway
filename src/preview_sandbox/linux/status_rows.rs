@@ -286,6 +286,35 @@ async fn r26e_a_stray_descriptor_before_the_status_is_refused() {
     drop(started);
 }
 
+/// R26i, kills m-no-close-range: descriptor 5 held without close-on-exec,
+/// opened by a wrapper in the helper's process only so no other row sees it,
+/// is closed first and the preview starts; with the close skipped, the first
+/// descriptor check names it, so the check stays behind the close.
+#[cfg(tp4)]
+#[tokio::test]
+async fn r26i_an_inherited_descriptor_is_closed_before_the_first_check() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let Some(gateway) = helper().await else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("wrapper folder");
+    let wrapper = dir.path().join("gateway");
+    let script = format!(
+        "#!/bin/sh\nexec 5</dev/null\nexec '{}' \"$@\"\n",
+        gateway.display()
+    );
+    std::fs::write(&wrapper, script).expect("wrapper");
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).expect("mode");
+    let sh = target("/bin/sh", &["-c", "true"]);
+    let kept = start_edited(&wrapper, &sh, |p| p.fault = Some(Fault::NoCloseRange)).await;
+    assert!(
+        matches!(&kept, Err(Refusal::Step(step)) if step.starts_with("checking descriptors (inherited: [5]")),
+        "{kept:?}"
+    );
+    let closed = start_edited(&wrapper, &sh, |_| {}).await;
+    assert!(closed.is_ok(), "{closed:?}");
+}
+
 /// R35e, kills m-skip-strict: a descriptor opened after the connection is
 /// dropped fails the strict check, so the helper exits 97 after the gateway
 /// already has `Started`, and the target never runs; without it, it runs.

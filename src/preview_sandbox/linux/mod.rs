@@ -5,6 +5,7 @@
 //! runs inside them as `__preview-sandbox` and `__preview-drop`.
 
 mod ca_bundle;
+mod close_range;
 use super::control_client;
 mod drop;
 mod fetch_step;
