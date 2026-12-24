@@ -269,9 +269,12 @@ fn changed_capabilities(set: &mut DecisionSet, live: &mut Vec<String>) -> (Vec<D
                 "scan_basis": "inferred",
                 "scan_reason": scan.is_none().then_some("unparsed"),
                 "tools_off": u8::from(change.serving == Serving::Off),
-                // Off since the change was seen: the catalogue keeps no time
-                // of the unload itself.
-                "off_since": (change.serving == Serving::Off).then(|| time(observed)),
+                // Off since this file's tool was first seen off, through edits
+                // and passes that could not judge it; the catalogue keeps no
+                // time of the unload.
+                "off_since": (change.serving == Serving::Off).then(|| {
+                    time(first_seen(&mut set.first_seen, now, &off_key(&key, backend, file), live))
+                }),
                 "observed_at": time(observed),
                 "refused_calls": null,
                 "refused_calls_reason": "not_linked",
@@ -280,6 +283,12 @@ fn changed_capabilities(set: &mut DecisionSet, live: &mut Vec<String>) -> (Vec<D
         ));
     }
     (changed, blocks)
+}
+
+/// The first-seen key of one file's tool outage: by backend and file, not by
+/// content, so an edit while the tool is off keeps when it went off.
+fn off_key(key: &[u8; 32], backend: &str, file: &str) -> String {
+    id(key, "capability_off", &json!([backend, file]))
 }
 
 /// One part of a change's lock key for its scope digest: empty for a change
@@ -316,6 +325,12 @@ fn unjudged_capabilities(
         // same item, keeping when it was first seen.
         let item_id = id(&key, "capability_unreadable", &json!([backend, file]));
         let observed = first_seen(&mut set.first_seen, now, &item_id, live);
+        // A pass that could not judge the file says nothing of its tool: an
+        // outage it was in keeps its start.
+        let off = off_key(&key, backend, file);
+        if set.first_seen.contains_key(&off) {
+            live.push(off);
+        }
         if let Some(trusted) = &bad.loaded_as {
             blocks
                 .entry(trusted.clone())

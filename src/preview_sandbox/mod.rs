@@ -94,15 +94,112 @@ pub struct Target {
     pub args: Vec<OsString>,
 }
 
-/// A sandboxed preview process. Its stdio is piped: the caller speaks MCP on
-/// stdin and stdout. Its stderr belongs to the previewed package as much as
-/// to the sandbox, so nothing on it is a refusal: the sandbox's own refusals
-/// arrive authenticated before `Started` exists. Dropping `child` ends the
-/// sandbox and everything in it.
+/// A sandboxed preview. Its stdio is piped: the caller speaks MCP on `stdin`
+/// and `stdout`. Its `stderr` belongs to the previewed package as much as to
+/// the sandbox, so nothing on it is a refusal: the sandbox's own refusals
+/// arrive authenticated before `Started` exists. `preview` is the sandbox
+/// itself: [`Preview::end`] tears it down, and dropping it does too.
 #[derive(Debug)]
 pub struct Started {
-    pub child: tokio::process::Child,
+    pub stdin: tokio::process::ChildStdin,
+    pub stdout: tokio::process::ChildStdout,
+    pub stderr: tokio::process::ChildStderr,
     pub isolation: Isolation,
+    pub preview: Preview,
+}
+
+impl Started {
+    /// A started preview from its process, whose stdin, stdout and stderr
+    /// were piped; the process back, boxed, when one of them is missing.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(
+            dead_code,
+            reason = "only the Linux launch and the route's rows make one until the macOS launch"
+        )
+    )]
+    pub(crate) fn new(
+        mut child: tokio::process::Child,
+        isolation: Isolation,
+    ) -> Result<Self, Box<tokio::process::Child>> {
+        match (child.stdin.take(), child.stdout.take(), child.stderr.take()) {
+            (Some(stdin), Some(stdout), Some(stderr)) => Ok(Self {
+                stdin,
+                stdout,
+                stderr,
+                isolation,
+                preview: Preview::new(child),
+            }),
+            (stdin, stdout, stderr) => {
+                (child.stdin, child.stdout, child.stderr) = (stdin, stdout, stderr);
+                Err(Box::new(child))
+            }
+        }
+    }
+}
+
+/// The running sandbox of one preview, by its end of life. On Linux the
+/// process is `unshare`, whose kill takes the namespace's PID 1 and
+/// everything in it; dropping a `Preview` kills it too (`kill_on_drop`).
+#[derive(Debug)]
+pub struct Preview {
+    child: tokio::process::Child,
+}
+
+impl Preview {
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(
+            dead_code,
+            reason = "only the Linux launch and the route's rows make one until the macOS launch"
+        )
+    )]
+    pub(crate) fn new(child: tokio::process::Child) -> Self {
+        Self { child }
+    }
+
+    /// Waits for the preview's natural end and gives its exit status.
+    ///
+    /// # Errors
+    ///
+    /// The wait's own error.
+    pub async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        self.child.wait().await
+    }
+
+    /// The exit status if the preview has ended, without waiting.
+    ///
+    /// # Errors
+    ///
+    /// The check's own error.
+    pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.child.try_wait()
+    }
+
+    /// The preview's own process id while it runs (Linux: `unshare`'s).
+    #[must_use]
+    pub fn id(&self) -> Option<u32> {
+        self.child.id()
+    }
+
+    /// Sends the kill now, without waiting: the teardown starts before any
+    /// task that reaps the preview has run.
+    ///
+    /// # Errors
+    ///
+    /// The kill's own error, for one that has already been reaped.
+    pub fn kill(&mut self) -> std::io::Result<()> {
+        self.child.start_kill()
+    }
+
+    /// Ends the preview: kills it (again, if [`Preview::kill`] already did:
+    /// harmless before the reap, the pid is not yet free) and waits for it
+    /// to be reaped, so the kill cannot reach a reused pid. Whether the reap
+    /// was confirmed.
+    pub async fn end(mut self) -> bool {
+        let _ = self.child.start_kill();
+        self.child.wait().await.is_ok()
+    }
 }
 
 /// What the sandbox enforced, built from the same table that drove the binds,
@@ -271,7 +368,7 @@ pub(crate) struct StartFailed {
             reason = "only the Linux sandbox and the preview route read it"
         )
     )]
-    pub(crate) unreaped: Option<tokio::process::Child>,
+    pub(crate) unreaped: Option<Preview>,
 }
 
 /// The gateway's own binary, which the sandbox runs as its helper: the one
