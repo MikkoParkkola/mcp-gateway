@@ -369,8 +369,11 @@ counts as a working sandbox.
 The probe's canary lies in a fresh folder in the data dir, and its profile hides the same list every preview
 hides (`gateway_own_paths`, with the same extra paths as the launch), so the probe runs the product's own
 profile. A pass cannot single out the list: the run profile denies by default, so outside the preview home the
-canary is unreadable with or without its entry; a row checks instead that the list holds the data and config
-folders. The target is a shell that prints a start line and then becomes `cat` reading the canary, so the
+canary is unreadable with or without its entry; a row checks instead that the plan the probe runs holds the data
+folder and the route's extra folder (and off macOS the config folder). A pass shows that this one read was denied, not
+that every rule of the profile holds. Before the run the gateway reads its canary back itself, outside the sandbox,
+and refuses if that fails, so a refusal from anything but the sandbox never counts; a capture past its 64 KiB cap
+refuses instead of being judged. The target is a shell that prints a start line and then becomes `cat` reading the canary, so the
 helper's exit status is the read's own; the answer is "available" only for that start line, a normal exit
 with a non-zero status and the whole line `cat: <canary>: Operation not permitted`, with
 `LC_ALL=C` so the words cannot arrive translated. The helper is started through `/bin/sh`, which closes every
@@ -378,8 +381,8 @@ descriptor above 2 first, so descriptors the gateway itself inherited (from make
 terminal multiplexer) never make it refuse. On macOS a protected path with no entry at all is left out of the
 profile, since the helper takes resolved paths only; one whose entry exists but does not resolve (a dangling
 or looping link) refuses. The limit
-is small: everything under `/Users` is denied anyway, so it concerns only a gateway folder outside `/Users`
-that is created while a preview runs.
+is small: everything under `/Users` is denied except the interpreter folders the profile reopens, so it concerns
+only a gateway folder outside `/Users`, or inside a reopened interpreter folder, that is created while a preview runs.
 
 Before the macOS switch-on, the probe also checks that the kernel can kill by identity (previews are promised on macOS 15 or later;
 the function lookup decides, so 14.4 to 14.8 get previews untested and unpromised; the scan's call), and refuses a system without it with that one reason, saying "macOS 15 or later"; the switch-on passes the probe the
