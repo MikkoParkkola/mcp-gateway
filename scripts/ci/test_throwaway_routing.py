@@ -97,7 +97,9 @@ def evaluate(expr: str, ctx: dict) -> bool:
         while peek() in ("==", "!="):
             op = take()
             right = primary()
-            eq = (left or "") == (right or "")
+            # GitHub compares strings case-insensitively ('LANE' == 'lane').
+            a, b = left or "", right or ""
+            eq = a.lower() == b.lower() if isinstance(a, str) and isinstance(b, str) else a == b
             left = eq if op == "==" else not eq
         return left
 

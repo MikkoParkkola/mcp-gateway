@@ -278,10 +278,12 @@ registered, then on that runner; see `scripts/ci/trusted-runner/`.
 shards, Windows clippy (`Windows check`), the feature combinations, the release tooling tests,
 Task SDK recovery, gws dry-run, Linux keychain, Kani and the upgrade rehearsal on its own CI, the
 same jobs its merge train runs, so a Windows or feature-gating break fails the pull request that
-made it. Of the 14 feature-combination shards a lane runs two (`no defaults 8/8` and
-`windows target 2/2`, the two that caught every failure where a combination alone failed); its
-merge train, every push, tag and dispatch run all 14 (`docs/design/lane-feature-combos.md`).
-A docs-only pull request skips the ones the docs-only rule skips. The merge train still
+made it. Of the 14 feature-combination shards a lane runs two, `no defaults 8/8` and
+`windows target 2/2`: of the 9 failures where a combination alone failed, they caught 3
+directly and 6 by the older, wider shard each replaced. Its merge train runs all 14, as do a
+push to `main` or the release branch, a `v*` tag and a manual dispatch
+(`docs/design/lane-feature-combos.md`). A docs-only pull request, lane or train, skips the ones
+the docs-only rule skips, and a `throwaway/` branch skips them all. The merge train still
 judges all of them (`Heavy checks (merge train)`).
 **The `os-sensitive` label.** A pull request into the release branch skips the macOS test shards;
 the merge train runs them. Label a pull request `os-sensitive` when it touches file

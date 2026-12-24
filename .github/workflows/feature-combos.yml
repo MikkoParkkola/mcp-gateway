@@ -4,8 +4,9 @@ name: Feature combinations
 # tag. A red run here blocks the next merge. Every pull request into the
 # release line that is not docs-only (lane or merge train) also runs it, called
 # from ci.yml's `feature-combos-pr`, so a feature-gating break fails the pull
-# request that made it. A lane runs only the two shards that caught every
-# failure where a combination alone failed; its merge train runs all of them
+# request that made it. A lane runs two shards: of the 9 failures where a
+# combination alone failed, they caught 3 directly and 6 by the older, wider
+# shard each replaced. Its merge train runs all of them
 # (docs/design/lane-feature-combos.md).
 on:
   push:
@@ -14,8 +15,10 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
-      # `lane`: the two lane shards only. `all`, absent, or any other value:
-      # every shard. A push, tag or dispatch has no input and runs every shard.
+      # `lane`, compared case-insensitively as GitHub compares strings (`LANE`
+      # is `lane` too): the two lane shards only. `all`, absent, or any other
+      # value: every shard. A push, tag or dispatch has no input and runs every
+      # shard.
       shards:
         type: string
         required: false

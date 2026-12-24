@@ -19,7 +19,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gating_ctx import as_train, ctx  # noqa: E402
+from gating_ctx import as_train, ctx, runs  # noqa: E402
 from test_throwaway_routing import evaluate  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -150,8 +150,9 @@ def self_test() -> list[str]:
     return out
 
 
-# A lane pull request runs these two shards: between them they caught every failure where a combination alone failed
-# (docs/design/lane-feature-combos.md). A merge train, push, tag and dispatch run every shard.
+# A lane pull request runs these two shards: of the 9 failures where a combination alone failed, they caught 3
+# directly and 6 by the older, wider shard each replaced (docs/design/lane-feature-combos.md). A merge train runs
+# every shard, as does every run feature-combos.yml's own push, tag and dispatch triggers start.
 LANE_SHARDS = {"no defaults 8/8", "windows target 2/2"}
 CALLER = "feature-combos-pr"
 FULL, LANE = "feature-combos", "feature-combos-lane"
@@ -169,47 +170,64 @@ def caller_value(ci: dict, c: dict) -> str | None:
     return "all" if evaluate("${{ " + m.group("cond") + " }}", c) else "lane"
 
 
-def shards_run(workflow: dict, value: str | None) -> list[str]:
-    """Shard names (or job names) the called workflow runs for input `value` (None: absent, as on a push)."""
-    c = {"github": {}, "inputs": {} if value is None else {"shards": value}, "_status": {"success": True}}
-    out = []
-    for jid, job in (workflow.get("jobs") or {}).items():
-        if "if" in job and not evaluate(str(job["if"]), c):
-            continue
-        rows = ((job.get("strategy") or {}).get("matrix") or {}).get("include")
-        out += [r.get("shard") for r in rows] if rows else [job.get("name") or jid]
-    return out
+def rows_of(job: dict) -> list:
+    return ((job.get("strategy") or {}).get("matrix") or {}).get("include") or []
+
+
+def checks(job: dict, jid: str) -> list[str]:
+    """The check names a job renders: its name with each `${{ matrix.<key> }}` filled from each matrix row."""
+    name = str(job.get("name") or jid)
+    fill = lambda r: re.sub(r"\$\{\{\s*matrix\.(\w+)\s*\}\}", lambda m: str(r.get(m.group(1))), name)  # noqa: E731
+    return [fill(r) for r in rows_of(job)] or [name]
+
+
+def checks_run(workflow: dict, value: str | None) -> list[str]:
+    """Check names the called workflow renders for input `value` (None: absent, as on a push)."""
+    c = {"github": {}, "inputs": {} if value is None else {"shards": value}, "needs": {}, "_status": {"success": True}}
+    return [n for jid, j in (workflow.get("jobs") or {}).items() if runs(j, c) for n in checks(j, jid)]
+
+
+# The literal names the train tooling requires on a train (each behind `feature-combos-pr / `): every name the base
+# callee's static matrices expand to. Renaming them is a change to every train's required checks.
+TRAIN_CHECKS = sorted([f"Feature combinations ({s})" for s in (
+    *(f"defaults on {i}/4" for i in range(1, 5)), *(f"no defaults {i}/8" for i in range(1, 9)),
+    "windows target 1/2", "windows target 2/2")] + ["Test compile without debug assertions"])
+LANE_CHECKS = sorted([f"Feature combinations ({s})" for s in LANE_SHARDS] + ["Test compile without debug assertions"])
 
 
 def lane_errors(ci: dict, workflow: dict) -> list[str]:
     """COMBO.1-3: lanes run the two lane shards, everything else all of them; the lane job renders a subset of the
     full job's checks, so a lane's passed names are names its train runs, and a train can skip none."""
+    import copy
     errors = []
     jobs = workflow.get("jobs") or {}
     full, lane = jobs.get(FULL) or {}, jobs.get(LANE)
     if lane is None:
         return [f"feature-combos.yml has no {LANE} job"]
-    full_rows = ((full.get("strategy") or {}).get("matrix") or {}).get("include") or []
-    lane_rows = ((lane.get("strategy") or {}).get("matrix") or {}).get("include") or []
-    every = [r.get("shard") for r in full_rows]
-    for r in lane_rows:
-        if r not in full_rows:
+    for r in rows_of(lane):
+        if r not in rows_of(full):
             errors.append(f"lane row {r.get('shard')!r} is not a row of the full matrix")
-    if {r.get("shard") for r in lane_rows} != LANE_SHARDS:
-        errors.append(f"the lane job runs {sorted(r.get('shard') for r in lane_rows)}, not {sorted(LANE_SHARDS)}")
-    for key in ("name", "runs-on", "timeout-minutes", "steps"):
-        if lane.get(key) != full.get(key):
-            errors.append(f"the lane job's {key} differs from the full job's")
-    others = [j.get("name") or k for k, j in jobs.items() if k not in (FULL, LANE)]
-    for value, want in (("lane", sorted(LANE_SHARDS) + others), ("all", every + others), (None, every + others),
-                        ("", every + others), ("lanes", every + others)):
-        got = shards_run(workflow, value)
-        if sorted(got) != sorted(want):
-            errors.append(f"input {value!r} runs {sorted(got)}, not {sorted(want)}")
-    # The train tooling requires every name the callee's static matrices expand to; on a train each must be rendered
-    # once by a job that runs there.
-    required = {r.get("shard") for j in jobs.values()
-                for r in ((j.get("strategy") or {}).get("matrix") or {}).get("include") or []}
+    # The whole job, but for its `if` and its rows, is the full job's.
+    bare = [copy.deepcopy(j) for j in (full, lane)]
+    for j in bare:
+        j.pop("if", None)
+        ((j.get("strategy") or {}).get("matrix") or {}).pop("include", None)
+    if bare[0] != bare[1]:
+        errors.append("the lane job differs from the full job in more than its if and matrix rows")
+    on = workflow.get(True) or workflow.get("on") or {}  # PyYAML reads the `on:` key as the boolean True
+    default = (((on.get("workflow_call") or {}).get("inputs") or {}).get("shards") or {}).get("default")
+    if default != "all":
+        errors.append(f"the shards input defaults to {default!r}, not 'all': a caller passing nothing gets fewer shards")
+    # GitHub compares strings case-insensitively: `LANE` is `lane`.
+    for value, want in (("lane", LANE_CHECKS), ("LANE", LANE_CHECKS), ("all", TRAIN_CHECKS), ("ALL", TRAIN_CHECKS),
+                        (None, TRAIN_CHECKS), ("", TRAIN_CHECKS), ("lanes", TRAIN_CHECKS)):
+        got = sorted(checks_run(workflow, value))
+        if got != want:
+            errors.append(f"input {value!r} runs {got}, not {want}")
+    # Every name the callee's static matrices expand to is required on a train, rendered there exactly once.
+    required = sorted({n for jid, j in jobs.items() for n in checks(j, jid)})
+    if required != TRAIN_CHECKS:
+        errors.append(f"the callee expands to {required}, not the names trains require {TRAIN_CHECKS}")
     train = as_train(ctx("pull_request", "success", "false"))
     lane_pr = ctx("pull_request", "success", "false")
     fork = as_train(ctx("pull_request", "success", "false"), repo="fork/x")
@@ -219,9 +237,9 @@ def lane_errors(ci: dict, workflow: dict) -> list[str]:
         got = caller_value(ci, c)
         if got != want:
             errors.append(f"{CALLER} passes {got!r} on {label}, not {want!r}")
-    ran = shards_run(workflow, caller_value(ci, train) or "lane")
-    if sorted(n for n in ran if n in required) != sorted(required):
-        errors.append(f"a train runs {sorted(n for n in ran if n in required)}, not every required {sorted(required)}")
+    ran = sorted(checks_run(workflow, caller_value(ci, train) or "lane"))
+    if ran != TRAIN_CHECKS:
+        errors.append(f"a train runs {ran}, not every required {TRAIN_CHECKS}")
     return errors
 
 
@@ -239,10 +257,27 @@ def lane_self_test(ci: dict, workflow: dict) -> list[str]:
     def unknown_skips_full(c: dict, w: dict) -> None:
         w["jobs"][FULL]["if"] = "${{ inputs.shards == 'all' }}"
 
+    def guard_excludes_all(c: dict, w: dict) -> None:
+        w["jobs"][FULL]["if"] = "${{ inputs.shards != 'lane' && inputs.shards != 'ALL' }}"
+
+    def both_renamed(c: dict, w: dict) -> None:
+        for jid in (FULL, LANE):
+            w["jobs"][jid]["name"] = "Feature combos (${{ matrix.shard }})"
+
+    def default_lane(c: dict, w: dict) -> None:
+        w[True]["workflow_call"]["inputs"]["shards"]["default"] = "lane"
+
+    def lane_fails_fast(c: dict, w: dict) -> None:
+        w["jobs"][LANE]["strategy"]["fail-fast"] = True
+
     out = []
     for label, mutate in (("a train passing lane", train_passes_lane),
                           ("a lane shard missing from the full matrix", lane_row_off_matrix),
-                          ("an unknown value that skips jobs", unknown_skips_full)):
+                          ("an unknown value that skips jobs", unknown_skips_full),
+                          ("a guard excluding ALL", guard_excludes_all),
+                          ("both name templates renamed together", both_renamed),
+                          ("the input defaulting to lane", default_lane),
+                          ("a lane job key differing from the full job", lane_fails_fast)):
         c, w = copy.deepcopy(ci), copy.deepcopy(workflow)
         try:
             mutate(c, w)
