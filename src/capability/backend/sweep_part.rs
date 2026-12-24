@@ -30,6 +30,11 @@ impl CapabilityBackend {
                 .as_ref()
                 .is_none_or(|source| admits(&lock, &roots, &definition.name, source))
         });
+        let refused: std::collections::HashSet<String> =
+            gone.iter().map(|(cap, _)| cap.name.clone()).collect();
+        let (kept, more): (Vec<_>, Vec<_>) =
+            kept.into_iter().partition(|(cap, _)| !refused.contains(&cap.name));
+        let gone: Vec<_> = gone.into_iter().chain(more).collect();
         caps.install(kept);
         if gone.is_empty() {
             return Vec::new();
