@@ -23,6 +23,7 @@ use rustix::process::{DumpableBehavior, WaitOptions, set_dumpable_behavior};
 use super::control_client::{self, HELPER_BOUNDS};
 use super::fetch_step::{FetchError, Run};
 use super::plan::{self, Fetcher, HostNamespaces, Plan};
+use super::refuse;
 use crate::preview_sandbox::control_msg::{SetupStatus, SetupStep};
 
 /// A setup step that failed once the control connection was open: the step
@@ -84,16 +85,16 @@ pub(super) fn run(plan: &Plan) -> ExitCode {
     // Before the connection, and host-level: stderr and exit 97.
     let fetcher = match fetcher(plan) {
         Ok(fetcher) => fetcher,
-        Err(why) => return refused(&why),
+        Err(why) => return refuse(&why),
     };
     if let Err(why) = check_namespaces(plan.host).and_then(|()| check_descriptors(None)) {
-        return refused(&why);
+        return refuse(&why);
     }
     // On the host path, before the new root hides it; std sockets are
     // close-on-exec.
     let mut control = match UnixStream::connect(&plan.control) {
         Ok(control) => control,
-        Err(e) => return refused(&format!("connecting the control socket ({e})")),
+        Err(e) => return refuse(&format!("connecting the control socket ({e})")),
     };
     let ready = match set_up(plan, fetcher, &mut control) {
         Ok(ready) => ready,
@@ -125,21 +126,20 @@ pub(super) fn run(plan: &Plan) -> ExitCode {
     let _late = fault::plant(Point::AfterClose);
     // Strict now: the control descriptor is gone, so nothing is exempt.
     if let Err(why) = check_descriptors(None) {
-        return refused(&why);
+        return refuse(&why);
     }
     fault::trace("strict-check");
     // Only a debug build has a hold: a release build has no fault to obey.
     #[cfg(debug_assertions)]
     if let Err(why) = fault::hold() {
-        return refused(&why);
+        return refuse(&why);
     }
     supervise(plan, &ready)
 }
 
-/// The helper's own refusal before or after the report: on stderr only.
-fn refused(why: &str) -> ExitCode {
-    eprintln!("{}{why}", super::REFUSED_AT);
-    ExitCode::from(super::REFUSED)
+/// The descriptor check over this process's own fd directory.
+fn check_descriptors(exempt: Option<u32>) -> Result<(), String> {
+    crate::preview_sandbox::helper_args::check_descriptors("/proc/self/fd", exempt)
 }
 
 /// What the run needs once the setup is reported: the limits as the drop
@@ -291,57 +291,6 @@ fn check_namespaces(host: HostNamespaces) -> Result<(), String> {
     Ok(())
 }
 
-/// The descriptors above 2 in `open` other than `exempt`, sorted: what the
-/// descriptor check refuses (D13: before the status, the helper's own control
-/// descriptor is exempt; after the close, nothing is).
-pub(super) fn extra_descriptors(open: &[u32], exempt: Option<u32>) -> Vec<u32> {
-    let mut extra: Vec<u32> = open
-        .iter()
-        .copied()
-        .filter(|fd| *fd > 2 && Some(*fd) != exempt)
-        .collect();
-    extra.sort_unstable();
-    extra
-}
-
-/// Refuse if any descriptor other than 0 to 2 and `exempt` is open: closing a
-/// raw one would need `unsafe`, so a descriptor inherited without
-/// close-on-exec fails the preview closed instead of leaking into it.
-fn check_descriptors(exempt: Option<u32>) -> Result<(), String> {
-    let mut listing =
-        fs::read_dir("/proc/self/fd").map_err(|e| format!("listing descriptors ({e})"))?;
-    let mut extra = Vec::new();
-    for entry in listing.by_ref() {
-        let entry = entry.map_err(|e| format!("listing descriptors ({e})"))?;
-        let Some(fd) = entry
-            .file_name()
-            .to_str()
-            .and_then(|n| n.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        if fd > 2 {
-            extra.push(fd);
-        }
-    }
-    // The listing holds one descriptor of its own, on the fd directory. It is
-    // still open here, so its link still names that directory.
-    let own = extra.iter().position(|fd| {
-        fs::read_link(format!("/proc/self/fd/{fd}"))
-            .is_ok_and(|target| target.ends_with("fd") && target.starts_with("/proc"))
-    });
-    drop(listing);
-    if let Some(own) = own {
-        extra.swap_remove(own);
-    }
-    let extra = extra_descriptors(&extra, exempt);
-    if extra.is_empty() {
-        Ok(())
-    } else {
-        Err(format!("checking descriptors (inherited: {extra:?})"))
-    }
-}
-
 /// The one fetcher the plan names, if any; a plan naming both refuses.
 fn fetcher(plan: &Plan) -> Result<Option<Fetcher<'_>>, String> {
     plan.fetch
@@ -378,7 +327,7 @@ fn supervise(plan: &Plan, ready: &Ready) -> ExitCode {
         .spawn();
     let child = match child {
         Ok(child) => child,
-        Err(e) => return refused(&format!("starting the target ({e})")),
+        Err(e) => return refuse(&format!("starting the target ({e})")),
     };
     fault::trace("spawned");
     let target = rustix::process::Pid::from_child(&child);

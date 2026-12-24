@@ -32,11 +32,8 @@ fn fail(step: &'static str) -> impl FnOnce(rustix::io::Errno) -> String {
 /// failure.
 pub(super) fn run(limits: Limits, program: &OsStr, target: &[OsString]) -> ExitCode {
     match drop_then_exec(limits, program, target) {
-        Err(step) => {
-            // The helper relays this line to the gateway as the refusal.
-            eprintln!("{}{step}", super::REFUSED_AT);
-            ExitCode::from(super::REFUSED)
-        }
+        // The helper relays this line to the gateway as the refusal.
+        Err(step) => super::refuse(&step),
     }
 }
 

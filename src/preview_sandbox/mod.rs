@@ -15,6 +15,10 @@ mod control_client;
 #[cfg(unix)]
 mod control_msg;
 mod fetch;
+// Its users' conditions together: the Linux helper, and the macOS module,
+// which every unix test build compiles too.
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
+mod helper_args;
 #[cfg(unix)]
 mod launch;
 #[cfg(target_os = "linux")]
@@ -33,11 +37,18 @@ use linux as os;
 pub(crate) use linux::route_seam_tests as cold_npx;
 
 /// Every other OS: no sandbox in this release, so every command preview is
-/// refused and no helper subcommand exists.
+/// refused. macOS has the helper subcommand already, dark: nothing starts it
+/// until the macOS flip.
 #[cfg(not(target_os = "linux"))]
 mod os {
     use super::{Refusal, StartFailed, Started, Target};
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn dispatch(args: &[std::ffi::OsString]) -> Option<std::process::ExitCode> {
+        super::macos::dispatch(args)
+    }
+
+    #[cfg(not(target_os = "macos"))]
     pub(super) fn dispatch(_: &[std::ffi::OsString]) -> Option<std::process::ExitCode> {
         None
     }
@@ -315,19 +326,18 @@ pub(crate) fn check(target: &Target) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// The sandbox helper's exit status when it refuses, on every system; its
-/// stderr then holds one line, [`REFUSED_AT`] and the step.
+/// The sandbox helper's refusal status, on every system.
 #[cfg_attr(
-    not(any(target_os = "linux", feature = "webui")),
-    expect(dead_code, reason = "the Linux helper and the preview route read it")
+    not(any(target_os = "linux", target_os = "macos", feature = "webui")),
+    expect(dead_code, reason = "the helpers and the preview route read it")
 )]
 pub(crate) const REFUSED: u8 = 97;
 
-/// How the helper's one refusal line starts; the step follows, then the
-/// newline.
+/// The prefix of the helper's refusal line on stderr, when one is written;
+/// the step follows, then the newline.
 #[cfg_attr(
-    not(any(target_os = "linux", feature = "webui")),
-    expect(dead_code, reason = "the Linux helper and the preview route read it")
+    not(any(target_os = "linux", target_os = "macos", feature = "webui")),
+    expect(dead_code, reason = "the helpers and the preview route read it")
 )]
 pub(crate) const REFUSED_AT: &str = "preview-sandbox: refused at ";
 
