@@ -579,13 +579,10 @@ struct Frozen {
     envelope_sha256: &'static str,
 }
 
-/// FREEZE.1: splitting `evaluate` changes nothing it returns. Each case's readable fields are
-/// written out, and both hash fields are recomputed over the content it judged.
-#[test]
-fn evaluate_returns_the_envelope_frozen_before_the_split() {
+fn frozen_envelopes() -> [Frozen; 5] {
     use ContextIntegrityClassifier::{PersonalData, PromptInjection, ToolAccessEscalation};
     use ContextIntegrityDecisionKind::{Allow, Deny, Strip, Summarize};
-    let cases = [
+    [
         Frozen {
             name: "clean",
             decision: Allow,
@@ -636,8 +633,14 @@ fn evaluate_returns_the_envelope_frozen_before_the_split() {
             classifiers: &[PromptInjection, PromptInjection, ToolAccessEscalation],
             envelope_sha256: "3ae89c7c8d0b25c05db444794ce3961ae53537228c6e5f7a63a70e8e2de905c3",
         },
-    ];
-    for want in cases {
+    ]
+}
+
+/// FREEZE.1: splitting `evaluate` changes nothing it returns. Each case's readable fields are
+/// written out, and both hash fields are recomputed over the content it judged.
+#[test]
+fn evaluate_returns_the_envelope_frozen_before_the_split() {
+    for want in frozen_envelopes() {
         let name = want.name;
         let (kernel, input) = frozen_case(name);
         let judged = canonical_json_sha256(&input.content);
