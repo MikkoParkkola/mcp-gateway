@@ -174,3 +174,5 @@ src/trust/provenance_public_cli.rs	verify_receipt	fs::read_to_string	3	not-confi
 src/validator/cli_handler.rs	run_validate_command	fs::read_to_string	1	not-config	capability YAML being validated; public
 src/win_acl.rs	create_file_private	.open	1	write-only	Windows: creates an owner-only file; reads nothing
 src/cli_support/init.rs	same_sample	File::open	1	no-content	Windows sample identity check before rolling back this init attempt
+src/preview_sandbox/macos/home_leftovers.rs	new_lock	.open	1	no-content	creates this gateway run's empty lock file in the macOS preview root (new name only, 0600, no link followed), only to lock it; reads nothing
+src/preview_sandbox/macos/home_leftovers.rs	existing_lock	.open	1	no-content	opens another gateway run's lock file in the macOS preview root read-only with no link followed, only to try its lock; reads nothing

@@ -253,6 +253,50 @@ fn the_tries_and_their_reads_stay_inside_the_one_detach_deadline() {
 }
 
 #[test]
+fn a_busy_detach_leaves_the_next_read_only_the_rest_of_the_budget() {
+    // An 8 s budget: the first read is quick, the busy detach takes 6 s,
+    // and every later read hangs 30 s. The second read gets only what is
+    // left. A renewed 8 s budget for it would end near 15 s, its own 40 s
+    // later still: both pass the 12 s bound.
+    let (temp, dir, mut tool, log) = settle_fixture("exit 16", 0);
+    let count = temp.path().join("count");
+    std::fs::write(
+        temp.path().join("busy.sh"),
+        format!(
+            "echo \"$*\" >> '{log}'\n\
+             if [ \"$1\" = info ]; then [ -e '{count}' ] && sleep 30; exec cat '{listing}'; fi\n\
+             if [ \"$1\" = detach ]; then echo x >> '{count}'; sleep 6\n\
+               echo 'hdiutil: detach failed - Resource busy' >&2; exit 16; fi\n\
+             exit 0\n",
+            log = log.display(),
+            count = count.display(),
+            listing = temp.path().join("listing.plist").display(),
+        ),
+    )
+    .expect("write the fake tool");
+    tool.detach = Duration::from_secs(8);
+    tool.info = Duration::from_secs(40);
+    let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
+    let started = std::time::Instant::now();
+    let said = super::plain_tries(&tool, &dir, &disk, started + tool.detach);
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(12),
+        "within the 8 s budget: {elapsed:?}, {:?}",
+        calls(&log)
+    );
+    let reads = calls(&log).iter().filter(|c| c.starts_with("info")).count();
+    assert_eq!(reads, 2, "a read, then one cut short: {:?}", calls(&log));
+    assert_eq!(
+        detaches(&log).len(),
+        1,
+        "one busy detach: {:?}",
+        calls(&log)
+    );
+    assert!(said.is_some_and(|s| s.contains("Resource busy")));
+}
+
+#[test]
 fn the_last_words_of_hdiutil_are_kept_over_the_tries_and_through_a_timeout() {
     // The first try explains itself; the later ones fail silently.
     let (_temp, dir, tool, _log) = settle_fixture(
@@ -307,6 +351,10 @@ fn disk_names_are_taken_out_of_hdiutils_words() {
     assert_eq!(
         super::without_disk_names("failed device=/dev/disk4, (disk5s2)"),
         "failed a disk a disk"
+    );
+    assert_eq!(
+        super::without_disk_names("rdisk4 busy; rdiskutil fine"),
+        "a disk busy; rdiskutil fine"
     );
 }
 

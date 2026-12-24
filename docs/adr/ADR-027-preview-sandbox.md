@@ -431,13 +431,21 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   checked once, at admission. Nothing is reserved and nothing watches the disk afterwards, so
   previews started at once, or other programs, can still fill the disk; an image whose volume runs out
   of room makes writes inside the preview fail.
-- *Leftovers (known limit).* No sweep. A preview folder is left behind in two ways: the gateway ends
-  during a preview (at most 30 s), or a teardown finds no evidence or cannot finish (a timed-out or
-  refused attach whose listing does not single out our entry, a step that fails). At the first preview
-  of a gateway run, if the root holds preview folders, one WARN says how many, that some may belong to
-  a gateway that is still running, and that they can be deleted once every gateway is stopped and the
-  Mac has restarted. It names no folder and no device, so it cannot point at another gateway's live
-  preview. Nothing is deleted. An automatic sweep may follow if leftovers are seen in practice.
+- *Leftovers, cleared before the first preview.* A preview folder is left behind when the gateway
+  ends during a preview, or when a teardown finds no evidence or cannot finish. Each gateway run
+  makes a random-named lock file in the root, locks it for its whole life and makes its own folder
+  beside it; every `hdiutil` step gets a copy of that lock as stdin, so a step a crash orphaned keeps
+  it held. One call, `prepare_root`, runs the order: open the root, clear its ACL, make and lock this
+  run's folder, then clear what dead runs left, within 20 s. A lock it can take marks a dead run;
+  that run's folders are cleared with the same evidence rules as a failed attach (plain detaches
+  only, never forced, removal only with evidence), each step holding that folder's own lock. A held
+  lock is left alone and never waited on; a folder with no lock file beside it is never touched.
+  What stays is named in a warning with no disk number; what the deadline cuts off is counted in
+  one line.
+- *Leftovers (known limit).* The root is in the system's temporary folder, which macOS clears of
+  files nobody touched for some days. If that removes a running gateway's lock file, the gateway
+  keeps its lock and nothing unsafe follows: a folder with no lock file beside it is never touched,
+  so at worst that run's leftovers stay behind for the user to delete.
 
 **Probe and refusal (SBX.5).** At gateway start the launcher creates a canary file under the gateway's data
 dir, runs the run profile against `/bin/cat <canary>` and requires `EPERM`; any
