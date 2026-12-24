@@ -170,6 +170,22 @@ fn an_entry_without_the_sampled_volume_or_one_of_several_authorizes_nothing() {
 /// a disk no machine has, and a fake whose plain detach answers "busy"
 /// `busy` times before it succeeds; after that the listing shows nothing.
 fn busy_detach(busy: u32) -> (tempfile::TempDir, PreviewDir, Hdiutil, PathBuf) {
+    settle_fixture(
+        &format!(
+            "[ \"$(wc -l < \"$COUNT\")\" -le {busy} ] && echo 'hdiutil: detach failed - Resource busy' >&2 && exit 16\n\
+             : > \"$FREED\"; exit 0"
+        ),
+        0,
+    )
+}
+
+/// The fixture of [`busy_detach`] with the detach step's own shell text
+/// (`$COUNT` holds one line per detach so far, `$FREED` marks it detached)
+/// and a listing that takes `info_sleep` seconds.
+fn settle_fixture(
+    detach: &str,
+    info_sleep: u32,
+) -> (tempfile::TempDir, PreviewDir, Hdiutil, PathBuf) {
     let (temp, _root, dir) = preview();
     let (image, mount) = (dir.image_path(), dir.mount_path());
     let attached = listing(&[(&image, "/dev/disk987654", Some(&mount))]);
@@ -179,15 +195,16 @@ fn busy_detach(busy: u32) -> (tempfile::TempDir, PreviewDir, Hdiutil, PathBuf) {
     std::fs::write(
         &file,
         format!(
-            "echo \"$*\" >> '{log}'\n\
+            "COUNT='{count}'; FREED='{freed}'\n\
+             echo \"$*\" >> '{log}'\n\
              if [ \"$1\" = info ]; then\n\
-               [ -e '{freed}' ] && exec cat '{empty}'\n\
+               sleep {info_sleep}\n\
+               [ -e \"$FREED\" ] && exec cat '{empty}'\n\
                exec cat '{attached}'\n\
              fi\n\
              if [ \"$1\" = detach ]; then\n\
-               echo x >> '{count}'\n\
-               [ \"$(wc -l < '{count}')\" -le {busy} ] && echo 'hdiutil: detach failed - Resource busy' >&2 && exit 16\n\
-               : > '{freed}'; exit 0\n\
+               echo x >> \"$COUNT\"\n\
+               {detach}\n\
              fi\n\
              exit 0\n",
             log = log.display(),
@@ -204,6 +221,44 @@ fn busy_detach(busy: u32) -> (tempfile::TempDir, PreviewDir, Hdiutil, PathBuf) {
     tool.detach = Duration::from_secs(10);
     dir.attaching();
     (temp, dir, tool, log)
+}
+
+#[test]
+fn the_tries_and_their_reads_stay_inside_the_one_detach_deadline() {
+    // Each read takes 2 s and every detach is busy: with a 4 s budget the
+    // tries must stop by its end, reads included.
+    let (_temp, dir, mut tool, log) = settle_fixture(
+        "echo 'hdiutil: detach failed - Resource busy' >&2; exit 16",
+        2,
+    );
+    tool.detach = Duration::from_secs(4);
+    let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
+    let started = std::time::Instant::now();
+    let said = super::plain_tries(&tool, &dir, &disk);
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(5), "within the 4 s budget: {took:?}, {:?}", calls(&log));
+    assert!(said.is_some_and(|s| s.contains("Resource busy")));
+}
+
+#[test]
+fn the_last_words_of_hdiutil_are_kept_over_the_tries_and_through_a_timeout() {
+    // The first try explains itself; the later ones fail silently.
+    let (_temp, dir, tool, _log) = settle_fixture(
+        "[ \"$(wc -l < \"$COUNT\")\" -le 1 ] && echo 'hdiutil: could not unmount: Resource busy' >&2\n\
+         exit 16",
+        0,
+    );
+    let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
+    let said = super::plain_tries(&tool, &dir, &disk);
+    assert!(said.as_deref().is_some_and(|s| s.contains("Resource busy")), "{said:?}");
+    // A detach that explains itself and then outlives the deadline.
+    let (_temp, dir, mut tool, _log) = settle_fixture(
+        "echo 'hdiutil: still waiting for the volume' >&2; exec sleep 30",
+        0,
+    );
+    tool.detach = Duration::from_secs(2);
+    let said = super::plain_tries(&tool, &dir, &disk);
+    assert!(said.as_deref().is_some_and(|s| s.contains("still waiting")), "{said:?}");
 }
 
 #[test]
@@ -233,9 +288,12 @@ fn a_volume_busy_every_time_is_left_with_hdiutils_message() {
         path.join("home.sparseimage").display().to_string(),
         path.join("home").display().to_string(),
         "Resource busy".to_owned(),
+        "hdiutil info".to_owned(),
     ] {
         assert!(line.contains(&part), "{part} in {line}");
     }
+    // A disk number can be reused, so the warning names none.
+    assert!(!line.contains("/dev/disk"), "no disk named: {line}");
 }
 
 #[test]
