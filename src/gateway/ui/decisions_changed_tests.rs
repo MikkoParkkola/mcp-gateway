@@ -563,6 +563,53 @@ impl crate::control_plane::ControlPlaneStore for Gated {
     }
 }
 
+/// A governance store that panics on the first committed approval record:
+/// the writer has renamed the lock by then, so the panic lands after it.
+struct PanicsOnCommit {
+    inner: Arc<dyn crate::control_plane::ControlPlaneStore>,
+    armed: std::sync::atomic::AtomicBool,
+}
+
+impl crate::control_plane::ControlPlaneStore for PanicsOnCommit {
+    handed_on! {
+        list_grants() -> crate::control_plane::StoreResult<Vec<crate::control_plane::ControlPlaneGrant>>;
+        get_grant(id: &str) -> crate::control_plane::StoreResult<Option<crate::control_plane::ControlPlaneGrant>>;
+        put_grant(grant: crate::control_plane::ControlPlaneGrant) -> crate::control_plane::StoreResult<()>;
+        delete_grant(id: &str) -> crate::control_plane::StoreResult<()>;
+        list_policies() -> crate::control_plane::StoreResult<Vec<crate::control_plane::ControlPlanePolicy>>;
+        get_policy(id: &str) -> crate::control_plane::StoreResult<Option<crate::control_plane::ControlPlanePolicy>>;
+        put_policy(policy: crate::control_plane::ControlPlanePolicy) -> crate::control_plane::StoreResult<()>;
+        delete_policy(id: &str) -> crate::control_plane::StoreResult<()>;
+        read_audit(filter: &crate::control_plane::AuditFilter) -> crate::control_plane::StoreResult<crate::control_plane::AuditPage>;
+    }
+
+    fn append_audit(
+        &self,
+        event: &crate::control_plane::ControlPlaneAuditEvent,
+    ) -> crate::control_plane::StoreResult<()> {
+        let commit = event.event_id.ends_with("-committed");
+        if commit && self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            panic!("the committed record cannot be appended (planted)");
+        }
+        self.inner.append_audit(event)
+    }
+}
+
+/// A bench over the files `extra` (listed as `listed` says) whose first
+/// committed approval record panics.
+pub(super) async fn panicking_on_commit(
+    extra: &[(&str, String)],
+    listed: &[(&str, &str)],
+) -> Bench {
+    Bench::start_over(extra, listed, |inner| {
+        Arc::new(PanicsOnCommit {
+            inner,
+            armed: std::sync::atomic::AtomicBool::new(true),
+        })
+    })
+    .await
+}
+
 /// A bench over `b.yaml` whose first committed record waits at the gate; the
 /// receiver fires when a write reaches it, the sender lets it go.
 async fn gated() -> (
