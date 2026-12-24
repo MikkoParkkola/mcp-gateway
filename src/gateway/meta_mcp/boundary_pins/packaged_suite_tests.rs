@@ -111,7 +111,7 @@ const TEST_STEP: &str = "- name: Run the tests from the packaged crate";
 
 /// Whether `workflow` installs `tool` with apt before its test step: in an unconditional step (no `if:`) above
 /// [`TEST_STEP`], one of its [`shell_lines`] holds `apt-get install` and the tool as one word, or the step uses a
-/// local action (`uses: ./.github/actions/<name>`) whose `action.yml`, read by `action`, has such a step. The file
+/// local action (`uses: ./<path>`) whose `action.yml`, read by `action` from that path, has such a step. The file
 /// holds the one packaged job, so a step above the test step is in that job.
 fn installs_before_tests(workflow: &str, tool: &str, action: &dyn Fn(&str) -> String) -> bool {
     let Some(at) = workflow.find(TEST_STEP) else {
@@ -123,7 +123,7 @@ fn installs_before_tests(workflow: &str, tool: &str, action: &dyn Fn(&str) -> St
         .any(|step| {
             unconditional(step)
                 && (installs(step, tool)
-                    || local_action(step).is_some_and(|name| action_installs(&action(name), tool)))
+                    || local_action(step).is_some_and(|path| action_installs(&action(path), tool)))
         })
 }
 
@@ -177,23 +177,31 @@ fn installs(step: &[&str], tool: &str) -> bool {
     })
 }
 
-/// The `<name>` of a step's `uses: ./.github/actions/<name>`, if it has one.
+/// The crate-root-relative path of a step's local action (`uses: ./<path>`), if it has one.
 fn local_action<'a>(step: &[&'a str]) -> Option<&'a str> {
     step.iter().find_map(|line| {
         line.trim_start_matches("- ")
             .strip_prefix("uses:")?
             .trim()
-            .strip_prefix("./.github/actions/")
-            .map(|name| name.trim_end_matches('/'))
+            .strip_prefix("./")
+            .map(|path| path.trim_end_matches('/'))
     })
 }
 
-/// A local action's `action.yml` in this checkout. Only reached once the workflow itself was read, so the repository
-/// is here: a named action that cannot be read fails rather than counting as no install.
-fn read_action(name: &str) -> String {
-    let rel = format!(".github/actions/{name}/action.yml");
-    std::fs::read_to_string(crate_root().join(&rel))
-        .unwrap_or_else(|e| panic!("{rel}, named by the packaged workflow: {e}"))
+/// The `action.yml` of the local action at `path`, read as a [`PinnedFile`]. Only reached once the workflow itself was
+/// read, so the repository is here: an action that is not pinned, or not read, fails rather than counting as no install.
+fn read_action(path: &str) -> String {
+    let rel = format!("{path}/action.yml");
+    [
+        PinnedFile::AddSwapAction,
+        PinnedFile::CompletionShellsAction,
+    ]
+    .into_iter()
+    .find(|file| file.path() == rel)
+    .and_then(repo_file)
+    .unwrap_or_else(|| {
+        panic!("{rel}, used by the packaged workflow, is not pinned or not read; add a PinnedFile variant for it")
+    })
 }
 
 /// A step's lines as the shell reads them, roughly: from a word starting with `#` on is a comment and dropped, and
@@ -235,7 +243,7 @@ fn the_install_check_reads_unconditional_steps_above_the_test_step() {
         "{}      - name: Late\n        run: sudo apt-get install -y fish\n",
         job("")
     );
-    let none = |name: &str| panic!("no action is named here, got {name}");
+    let none = |path: &str| panic!("no action is named here, got {path}");
     assert!(installs_before_tests(&plain, "fish", &none));
     let continued = job(
         "      - name: Install\n        run: |\n          sudo apt-get install -y \\\n            fish\n",
@@ -269,8 +277,8 @@ fn the_install_check_reads_a_local_actions_steps() {
     let commented = action("      run: |\n        # sudo apt-get install -y fish\n");
     let gated = action("      if: runner.os == 'Linux'\n      run: sudo apt-get install -y fish\n");
     let reads = |text: String| {
-        move |name: &str| {
-            assert_eq!(name, "shells", "the action's name");
+        move |path: &str| {
+            assert_eq!(path, ".github/actions/shells", "the action's path");
             text.clone()
         }
     };
@@ -279,6 +287,16 @@ fn the_install_check_reads_a_local_actions_steps() {
         "fish",
         &reads(plain.clone())
     ));
+    let unnamed = "      - uses: ./.github/actions/shells\n";
+    assert!(
+        installs_before_tests(&job(unnamed), "fish", &reads(plain.clone())),
+        "a step that starts with uses"
+    );
+    let no_steps = "name: x\nruns:\n  using: node24\n".to_owned();
+    assert!(
+        !installs_before_tests(&job(uses), "fish", &reads(no_steps)),
+        "an action without steps"
+    );
     assert!(
         !installs_before_tests(&job(uses), "fish", &reads(commented)),
         "commented in the action"
@@ -386,7 +404,7 @@ fn the_packaged_install_mutants_each_name_fish() {
         &uses.replace("        uses", "        if: always()\n        uses"),
         1,
     );
-    let action = read_action("completion-shells");
+    let action = repo_file(PinnedFile::CompletionShellsAction).expect("read, as the workflow was");
     let install = "        sudo apt-get install -y --no-install-recommends fish\n";
     assert_eq!(
         action.matches(install).count(),
