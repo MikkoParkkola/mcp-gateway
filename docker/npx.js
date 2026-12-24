@@ -81,6 +81,17 @@ for (let s = 0; s < specs.length; s++) {
   if (/^\.\.?\//.test(specs[s])) specs[s] = path.resolve(specs[s]);
   else if (/^file:\.\.?\//.test(specs[s])) specs[s] = `file:${path.resolve(specs[s].slice(5))}`;
 }
+// Git packages come from any repository with no registry in between. The npm
+// this image used to ship refused them by default, so the shim keeps refusing
+// them: git+…, git:, git@host:, host shortcuts (github: and the like), and the
+// user/repo form.
+for (const spec of specs) {
+  const name = spec.replace(/@[^@/]*$/, '');
+  if (/^git(\+[a-z]+)?:/i.test(spec) || /^git@/i.test(spec) || /^(github|gitlab|bitbucket|gist):/i.test(spec)
+      || (/^[^@./][^/:]*\/[^/]+$/.test(name) && !fs.existsSync(spec))) {
+    die(`'${spec}' is a git package; this image installs packages from a registry, a tarball or a local path only`);
+  }
+}
 
 // ---- Settings --------------------------------------------------------------
 // npm reads npm_config_* from the environment; pnpm 12 reads only some, and

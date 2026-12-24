@@ -139,9 +139,16 @@ for spec in ./p.tgz ../p.tgz file:./p.tgz; do
   [[ ${out} == *PID=* ]] && pass "12 relative spec ${spec}" || fail "12 relative spec ${spec}" "${out}"
 done
 
-# 13. A git package named directly: record what happens (the note quotes it).
-run -- -y -p github:piuccio/cowsay -c 'cowsay git'
-echo "INFO  13 git package named directly: exit ${rc}: $(tail -3 <<< "${out}" | tr '\n' ' ')"
+# 13. Git packages named directly are refused, in every form, as today's npm
+# refused them (its own words differ; any refusal counts in the old image).
+for spec in github:piuccio/cowsay piuccio/cowsay git+https://github.com/piuccio/cowsay.git; do
+  run -- -y -p "${spec}" -c 'cowsay git'
+  if [ "${rc}" != 0 ] && [[ ${out} != *'(oo)'* ]]; then pass "13 git package refused: ${spec}"
+  else fail "13 git package ${spec}" "exit ${rc}: ${out}"; fi
+done
+# A plain https tarball URL: recorded, so the shim can match what npm did.
+run -- -y https://registry.npmjs.org/cowsay/-/cowsay-1.6.0.tgz tarball
+echo "INFO  13 https tarball URL: exit ${rc}: $(tail -2 <<< "${out}" | tr '\n' ' ' | cut -c1-200)"
 
 # 14. A registry set in ~/.npmrc is honoured (HOME is the gateway's own).
 printf 'registry=%s\n' "${R}" > "${HOME}/.npmrc"
