@@ -447,6 +447,10 @@ const BSDINFO_WITH_UNIQID: i32 = 18;
     dead_code,
     reason = "an FFI record: the kernel fills fields the scan never reads"
 )]
+#[allow(
+    clippy::struct_field_names,
+    reason = "the kernel's own field names, kept for matching the header"
+)]
 struct UniqIdentifierInfo {
     p_uuid: [u8; 16],
     p_uniqueid: u64,

@@ -46,9 +46,14 @@ pub(crate) use self::lender::{Lender, LentCredential, Loan, Refusal, SendCheck};
 pub(crate) use self::preview_pipe::{PipeFailure, PreviewPipe};
 // For src/preview_sandbox only: its macOS launcher reads these through here.
 #[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(test),
+    expect(unused_imports, reason = "the macOS launch path asks it once wired")
+)]
+pub(crate) use self::stdio::kill_available;
+#[cfg(target_os = "macos")]
 pub(crate) use self::stdio::{
-    footprint, group_members, identity, kill_available, kill_identity, leader_start, listing,
-    marked,
+    footprint, group_members, identity, kill_identity, leader_start, listing, marked,
 };
 // Only the A2A deferred cancel counts its refusal from outside the lender.
 #[cfg(feature = "a2a")]
