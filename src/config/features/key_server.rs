@@ -209,8 +209,11 @@ impl KeyServerConfig {
                 .map(|p| p.email_trusted || crate::key_server::oidc::is_google_issuer(issuer))
         };
         let opt_in = |issuer: &str| {
+            // A rule on one provider's full assertion issuer is opted in on
+            // the `mcp-gateway` entry, the only one an operator can edit.
+            let entry = crate::key_server::oidc::entry_issuer(issuer);
             format!(
-                "set `email_trusted: true` on the key_server.oidc entry for '{issuer}' if that \
+                "set `email_trusted: true` on the key_server.oidc entry for '{entry}' if that \
                  provider verifies the addresses it signs and users cannot edit them; otherwise \
                  match on `group` instead (key_server settings take effect at the next restart)"
             )

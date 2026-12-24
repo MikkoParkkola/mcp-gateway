@@ -34,7 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with a `key_server.oidc` entry for issuer `mcp-gateway` gets new ids for
   these people and must rewrite identity grants written for the bare
   `mcp-gateway` issuer. In a chain, upgrade the middle gateway before the
-  receiving one; an assertion relayed by an older gateway is refused. Gateways
+  receiving one; an assertion relayed by an older gateway is refused. A chain
+  still on 3.5.3 or older that uses email rules cannot follow both this order
+  and 3.5.4's "receiving key servers first": stop its assertion traffic and
+  upgrade both gateways together. Gateways
   without that entry need nothing, unless a `key_server.oidc` issuer is written
   in the now reserved form `mcp-gateway:<n>:<text>`, which is refused at start.
 
