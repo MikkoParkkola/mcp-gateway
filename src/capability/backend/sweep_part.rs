@@ -59,7 +59,7 @@ impl CapabilityBackend {
     /// with these bytes. A newer finding for the same file stays.
     pub(crate) fn retire_finding(&self, root: &str, relative: &str, digest: &str) {
         let answered = |found: &super::super::verify::Finding| {
-            found.root == root && found.relative == relative && (found.digest == digest || true)
+            found.root == root && found.relative == relative && found.digest == digest
         };
         self.findings.lock().retain(|found| !answered(found));
     }
