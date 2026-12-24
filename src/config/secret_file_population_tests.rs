@@ -211,6 +211,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "src/discovery/config_scanner_codex.rs",
         "Codex's config.toml, another MCP client's config; not the gateway's files",
     ),
+    (
+        "src/discovery/config_scanner_continue.rs",
+        "Continue's config.yaml and JSON drop-ins, another MCP client's config; not the gateway's files",
+    ),
     ("src/fs_lock.rs", "lock files; empty"),
     ("src/fs_lock_windows.rs", "lock files; empty"),
     (

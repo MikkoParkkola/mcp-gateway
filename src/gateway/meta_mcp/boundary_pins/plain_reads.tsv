@@ -63,11 +63,11 @@ src/cost_accounting/spend_history.rs	read_capped	File::open	1	not-config	saved s
 src/counters/persist.rs	restore	fs::read	1	not-config	persisted counters
 src/debug_trust_roots.rs	with_roots_from	fs::read	1	not-config	test-only trust roots PEM
 src/discovery/config_scanner.rs	parse_claude_config	fs::read_to_string	1	not-config	a third-party MCP client config, never gateway.yaml
-src/discovery/config_scanner.rs	parse_continue_config	fs::read_to_string	1	not-config	a third-party MCP client config, never gateway.yaml
 src/discovery/config_scanner.rs	parse_vscode_config	fs::read_to_string	1	not-config	a third-party MCP client config, never gateway.yaml
 src/discovery/config_scanner.rs	parse_zed_config	fs::read_to_string	1	not-config	a third-party MCP client config, never gateway.yaml
 src/discovery/config_scanner_client_scan.rs	scan_candidates	File::open	1	no-content	opens a third-party client config only to classify an unreadable one by its error kind
 src/discovery/config_scanner_codex.rs	parse_codex_config	fs::read_to_string	1	not-config	Codex's config.toml, another MCP client's file; the gateway's own config is never read here
+src/discovery/config_scanner_continue.rs	body	fs::read_to_string	1	not-config	Continue's config.yaml or a JSON drop-in, another MCP client's file; never gateway.yaml
 src/events/records.rs	sync_dir	File::open	1	no-content	opens a directory only to fsync it or list it; no file bytes are read
 src/events/tap.rs	tap_reader	.open	1	not-a-file	opens a sealed tap cursor with the hub's key; no file is opened
 src/events/tap.rs	tap_cursor_owned	.open	1	not-a-file	checks a caller's own sealed tap cursor with the hub's key; no file is opened
