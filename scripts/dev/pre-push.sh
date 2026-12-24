@@ -3,7 +3,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # pre-push gate — public hygiene, the cheap release-line gates CI enforces,
 # and local fmt + lint + lib-test parity with CI.
-# The cheap half is scripts/dev/pre-push-checks.sh, which also runs on its own.
 # Cargo steps run `${CARGO:-cargo}`: `CARGO=spark-cargo scripts/dev/pre-push.sh`
 # sends the builds to Spark.
 # Bypass: SKIP_PREPUSH=1 (logged, audit-only).
@@ -16,8 +15,7 @@ step() {
   current_step="$1"
   echo "[pre-push] $1"
 }
-# An empty step: the checks script is running, and it names its own stopping step.
-trap 'rc=$?; if [[ $rc -ne 0 && -n $current_step ]]; then echo "FAIL: pre-push stopped at step: ${current_step} (exit ${rc})" >&2; fi' EXIT
+trap 'rc=$?; if [[ $rc -ne 0 ]]; then echo "FAIL: pre-push stopped at step: ${current_step} (exit ${rc})" >&2; fi' EXIT
 
 if [[ "${SKIP_PREPUSH:-0}" == "1" ]]; then
   echo "WARN: pre-push bypassed via SKIP_PREPUSH=1" >&2
@@ -28,11 +26,24 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
 if [[ -f Cargo.toml ]]; then
-  # The cheap gates CI enforces first, in their own script; it stops the push at the first failing step and names
-  # it (PREPUSH_KEEP_GOING=1: every failing step). Each takes seconds; the cargo steps below take minutes.
-  current_step=""
-  scripts/dev/pre-push-checks.sh
+  # The cheap checks run first, in their own script, which names its own stopping step.
+  scripts/dev/pre-push-checks.sh || { rc=$?; trap - EXIT; exit "$rc"; }
   base="$(git merge-base HEAD origin/docs/ranking-1-release-line)"
+  # The CI-check scanner's own drift tests first (CI runs them too;
+  # the runner's 22.5 s suite runs in CI only), then CI's cargo-free
+  # PR-workflow checks, before any cargo step.
+  ci_selftest_step() {
+    python3 -c 'import yaml' 2>/dev/null || { echo "PyYAML is missing: pip install --user pyyaml (CI pins 6.0.2); pre-push installs nothing"; return 1; }
+    python3 scripts/dev/test_prepush_ci_checks.py
+  }
+  ci_scripts_step() {
+    bash scripts/dev/prepush_ci_step.sh "$base"
+  }
+
+  step "CI-check gate self-tests"
+  ci_selftest_step
+  step "CI script checks"
+  ci_scripts_step
 
   # Cargo's own exit code decides, never a pipe's: the full output goes to a
   # log, a failure prints its tail and keeps the log, and every `test result:`

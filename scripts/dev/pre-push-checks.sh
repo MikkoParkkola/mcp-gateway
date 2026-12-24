@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Mikko Parkkola
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# pre-push checks — public hygiene and the cheap release-line gates CI enforces, with no cargo step and no change
-# to the commit. scripts/dev/pre-push.sh runs this first, then its cargo steps; run it on its own before a push
-# without a local build. PREPUSH_KEEP_GOING=1 names every failing step instead of stopping at the first.
+# pre-push checks — public hygiene and the cheap release-line gates CI enforces, in about five minutes, with no
+# cargo step and no change to the commit. scripts/dev/pre-push.sh runs this first, then the replay of CI's script
+# checks and its cargo steps; run it on its own before a push without a local build. PREPUSH_KEEP_GOING=1 names
+# every failing step here instead of stopping at the first.
 set -euo pipefail
 
 # Every step names itself; any non-zero exit says which step stopped the push,
@@ -77,16 +78,6 @@ if [[ -f Cargo.toml ]]; then
   public_hygiene_step() {
     scripts/dev/check-public-repo-hygiene.sh --base "$base"
   }
-  # The CI-check scanner's own drift tests first (CI runs them too;
-  # the runner's 22.5 s suite runs in CI only), then CI's cargo-free
-  # PR-workflow checks, before any cargo step.
-  ci_selftest_step() {
-    python3 -c 'import yaml' 2>/dev/null || { echo "PyYAML is missing: pip install --user pyyaml (CI pins 6.0.2); pre-push installs nothing"; return 1; }
-    python3 scripts/dev/test_prepush_ci_checks.py
-  }
-  ci_scripts_step() {
-    bash scripts/dev/prepush_ci_step.sh "$base"
-  }
 
   # changelog.yml skips this repository's throwaway/ branches (red-first and
   # mutant probes), so the hook does too.
@@ -107,8 +98,6 @@ if [[ -f Cargo.toml ]]; then
   cheap "scope acceptance" scope_step
   cheap "commit message hygiene" commit_hygiene_step
   cheap "public repo hygiene" public_hygiene_step
-  cheap "CI-check gate self-tests" ci_selftest_step
-  cheap "CI script checks" ci_scripts_step
   if (( ${#cheap_failed[@]} )); then
     echo "FAIL: cheap steps failed (keep-going): ${cheap_failed[*]}"
     # The EXIT trap names the stopping step last; name the first real one that failed.

@@ -152,8 +152,8 @@ class Step(unittest.TestCase):
         self.assertEqual(done.stderr.strip().splitlines()[-1], "FAIL: pre-push stopped at step: two (exit 3)")
 
     # P1: the step script fails when the runner fails, naming the step. Its
-    # unconditional call from pre-push-checks.sh, and that script's unconditional
-    # call from pre-push.sh, are text checks (the weaker half).
+    # unconditional call from pre-push.sh is a text check (the weaker half), as is
+    # the hook's one call of the checks script, whose failure ends the hook with its status.
     def test_p1_the_step_fails_when_the_runner_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = pathlib.Path(tmp)
@@ -163,11 +163,12 @@ class Step(unittest.TestCase):
             done = subprocess.run(["bash", str(step), "deadbeef"], cwd=d, capture_output=True, text=True)
             self.assertNotEqual(done.returncode, 0)
             self.assertIn("CI script checks", done.stdout + done.stderr)
-        for script, called in (("pre-push-checks.sh", "prepush_ci_step.sh"), ("pre-push.sh", "pre-push-checks.sh")):
-            text = (HERE / script).read_text()
-            calls = [l for l in text.splitlines() if called in l and not l.lstrip().startswith("#")]
-            self.assertEqual(len(calls), 1, (script, calls))
-            self.assertNotIn("||", calls[0])
+        text = (HERE / "pre-push.sh").read_text()
+        calls = [l for l in text.splitlines() if "prepush_ci_step.sh" in l and not l.lstrip().startswith("#")]
+        self.assertEqual(len(calls), 1, calls)
+        self.assertNotIn("||", calls[0])
+        calls = [l.strip() for l in text.splitlines() if "pre-push-checks.sh" in l and not l.lstrip().startswith("#")]
+        self.assertEqual(calls, ['scripts/dev/pre-push-checks.sh || { rc=$?; trap - EXIT; exit "$rc"; }'])
 
     # X4b (impl r1 F21): without PyYAML the real CLI prints the install hint
     # and exits 1; it never dies on an import traceback first.
@@ -193,13 +194,11 @@ class Step(unittest.TestCase):
         steps = [l.strip().split('"')[1] for l in pre_push.splitlines()
                  if l.strip().startswith(('step "', 'cheap "')) and '"$' not in l]
         self.assertLess(steps.index("cargo test --lib"), steps.index("doc/CLI Rust tests (--all-features)"))
-        # The cheap checks, "CI script checks" their last step, run in their own script before any cargo step.
+        self.assertLess(steps.index("CI script checks"), steps.index("cargo fmt --check"))
+        # The cheap checks run in their own script, called before the CI-check steps.
         lines = pre_push.splitlines()
-        call = next(i for i, l in enumerate(lines) if l.strip() == "scripts/dev/pre-push-checks.sh")
-        self.assertLess(call, next(i for i, l in enumerate(lines) if l.strip() == 'step "cargo fmt --check"'))
-        checks = (HERE / "pre-push-checks.sh").read_text()
-        self.assertEqual([l.strip().split('"')[1] for l in checks.splitlines() if l.strip().startswith('cheap "')][-1],
-                         "CI script checks")
+        call = next(i for i, l in enumerate(lines) if l.strip().startswith("scripts/dev/pre-push-checks.sh"))
+        self.assertLess(call, next(i for i, l in enumerate(lines) if l.strip() == 'step "CI-check gate self-tests"'))
         rust = [l.strip() for l in pre_push.splitlines() if "run_prepush_ci_checks.py --rust" in l and not l.lstrip().startswith("#")]
         self.assertEqual(len(rust), 1, rust)
         with tempfile.TemporaryDirectory() as tmp:
@@ -214,11 +213,13 @@ class Step(unittest.TestCase):
     # P4 (r2 gpt): the pre-push self-test step, run as pre-push.sh writes it,
     # prints the PyYAML hint and stops when PyYAML is missing; no traceback.
     def test_p4_the_self_test_step_without_yaml_prints_the_hint(self):
-        pre_push = (HERE / "pre-push-checks.sh").read_text().splitlines()
-        self.assertIn('  cheap "CI-check gate self-tests" ci_selftest_step', pre_push)
+        pre_push = (HERE / "pre-push.sh").read_text().splitlines()
+        # A stop-first step: its plain step line, then the call.
+        at = pre_push.index('  step "CI-check gate self-tests"')
+        self.assertEqual(pre_push[at + 1], "  ci_selftest_step")
         start = pre_push.index("  ci_selftest_step() {")
         body = pre_push[start:pre_push.index("  }", start) + 1]
-        body.append("  ci_selftest_step")  # define it, then call it as `cheap` would
+        body.append("  ci_selftest_step")  # define it, then call it as the hook does
         self.assertTrue(any("test_prepush_ci_checks.py" in t for t in body), body)
         with tempfile.TemporaryDirectory() as tmp:
             d = pathlib.Path(tmp)
