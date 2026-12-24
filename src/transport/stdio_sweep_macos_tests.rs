@@ -258,3 +258,11 @@ fn libproc_lists_this_process_and_reads_its_identity() {
         "no such process"
     );
 }
+
+#[test]
+fn the_kill_token_carries_only_the_pid_and_its_version() {
+    // The kernel's lookup reads val[5] and val[7]; every other word is zero,
+    // so nothing else in the token can name another process.
+    let token = token(4242, 7);
+    assert_eq!(token.val, [0, 0, 0, 0, 0, 4242, 0, 7]);
+}
