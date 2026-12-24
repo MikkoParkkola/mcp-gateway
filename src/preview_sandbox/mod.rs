@@ -560,16 +560,26 @@ async fn probe_stderr(stderr: Option<tokio::process::ChildStderr>) -> String {
 
 /// Up to 64 KiB of `reader` into `text`; what was read stays there if the
 /// caller gives up first. The one cap every probe reads its sandbox with.
+/// True when the reader held more than the cap, so a caller that judges the
+/// text can refuse a capture that was cut instead of judging part of it.
 #[cfg(any(
     target_os = "linux",
     all(target_os = "macos", any(test, feature = "sandbox-fixtures"))
 ))]
-async fn read_capped_into<R: tokio::io::AsyncRead + Unpin>(reader: Option<R>, text: &mut String) {
+async fn read_capped_into<R: tokio::io::AsyncRead + Unpin>(
+    reader: Option<R>,
+    text: &mut String,
+) -> bool {
     use tokio::io::AsyncReadExt as _;
-    if let Some(reader) = reader {
-        let mut capped = reader.take(64 * 1024);
-        let _ = capped.read_to_string(text).await;
-    }
+    const CAP: u64 = 64 * 1024;
+    let Some(reader) = reader else {
+        return false;
+    };
+    // One byte past the cap tells a full capture from one that was cut: the
+    // read used the whole limit only if the reader held more than the cap.
+    let mut capped = reader.take(CAP + 1);
+    let _ = capped.read_to_string(text).await;
+    capped.limit() == 0
 }
 
 /// The macOS probe with the gateway binary, the launcher seam, the canary's

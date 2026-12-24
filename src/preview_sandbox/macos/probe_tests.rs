@@ -219,6 +219,40 @@ fn p10_the_probes_protected_list_is_the_products_own() {
     assert!(gateway_own_paths(&[]).contains(&crate::config_persistence::gateway_data_dir()));
 }
 
+/// P13: the plan the probe really runs: the reader on the canary, the given
+/// home, untranslated words, and a protected list holding the gateway's data
+/// folder and the route's extra folder. The data folder is made here, as the
+/// probe makes it, under the private test home, and left there: another row
+/// may be reading it.
+#[cfg(target_os = "macos")]
+#[test]
+fn p13_the_probes_plan_holds_the_data_folder_and_the_extra_path() {
+    let data = crate::config_persistence::gateway_data_dir();
+    std::fs::create_dir_all(&data).unwrap();
+    let data = std::fs::canonicalize(&data).unwrap();
+    let extra = tempfile::tempdir().unwrap();
+    let extra = [std::fs::canonicalize(extra.path()).unwrap()];
+    let plan = super::super::probe_run::probe_plan("/the/canary", "/the/home".into(), &extra, "id")
+        .unwrap();
+    let reader = super::super::probe_run::READER;
+    assert_eq!(plan.target, ["/bin/sh", "-c", reader, "sh", "/the/canary"]);
+    assert_eq!(plan.profile.home, "/the/home");
+    assert!(
+        plan.env.contains(&("LC_ALL".into(), "C".into())),
+        "{:?}",
+        plan.env
+    );
+    let protected = &plan.profile.protected;
+    assert!(
+        protected.contains(&data.to_str().unwrap().to_owned()),
+        "{protected:?}"
+    );
+    assert!(
+        protected.contains(&extra[0].to_str().unwrap().to_owned()),
+        "{protected:?}"
+    );
+}
+
 /// P8: the probe stays dark. On macOS the gateway's own availability check
 /// still answers that this system has no sandbox in this release, whatever
 /// the new probe would say, until the macOS flip wires it in.

@@ -556,7 +556,7 @@ fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
             match listed.ours_here_or_unmounted(&dir.mount_path()) {
                 Some(one) => {
                     let disk = ImageDisk::from_binding(one);
-                    let refused = plain_tries(tool, dir, &disk, Instant::now() + tool.detach);
+                    let (_, refused) = plain_tries(tool, dir, &disk, Instant::now() + tool.detach);
                     let evidence = gone(tool, dir, &disk, Instant::now() + tool.info);
                     if evidence.is_none() {
                         // No disk number: one can be reused, and a user who
@@ -589,7 +589,7 @@ fn plain_tries(
     dir: &PreviewDir,
     disk: &ImageDisk,
     until: Instant,
-) -> Option<String> {
+) -> (bool, Option<String>) {
     let mount = dir.mount_path();
     // One absolute deadline for every read and detach of the tries, checked
     // before each command starts and handed to it as is; a caller with less
@@ -597,6 +597,7 @@ fn plain_tries(
     let end = until.min(Instant::now() + tool.detach);
     let past = || Instant::now() >= end;
     let mut said: Option<String> = None;
+    let mut detached = false;
     for attempt in 0..PLAIN_TRIES {
         if past() {
             break;
@@ -608,18 +609,19 @@ fn plain_tries(
         if !authorized || past() {
             break;
         }
-        let (detached, words) = plain_detach(tool, disk, end);
+        let (ran, words) = plain_detach(tool, disk, end);
         if !words.is_empty() || said.is_none() {
             said = Some(words);
         }
-        if detached == Ran::Ok {
+        if ran == Ran::Ok {
+            detached = true;
             break;
         }
         if attempt + 1 < PLAIN_TRIES {
             std::thread::sleep(PLAIN_PAUSE.min(end.saturating_duration_since(Instant::now())));
         }
     }
-    said.filter(|words| !words.is_empty())
+    (detached, said.filter(|words| !words.is_empty()))
 }
 
 /// Evidence that nothing holds the image of `dir` whose disk is `disk`:
@@ -632,12 +634,13 @@ fn gone(tool: &Hdiutil, dir: &PreviewDir, disk: &ImageDisk, until: Instant) -> O
     Unheld::device_gone(dir, disk, &bound_within(tool, &dir.image_path(), until))
 }
 
-/// Detach `disk`, plain under its deadline. Before each detach the
-/// directory must still be the one made and a fresh binding must still tie
-/// `disk` to our image path (the gap between that read and the detach is
-/// the stated limit). The forced detach follows only with `volume`, while
-/// that volume disk is mounted at this preview's own mount point; without
-/// `volume` there is no forced detach.
+/// Detach `disk`: up to [`PLAIN_TRIES`] plain detaches inside the one plain
+/// budget ([`plain_tries`]). Before each, the directory must still be the
+/// one made and a fresh binding must still tie `disk` to our image path
+/// (the gap between that read and the detach is the stated limit). The
+/// forced detach follows only with `volume`, while that volume disk is
+/// mounted at this preview's own mount point; without `volume` there is no
+/// forced detach.
 fn detach_disk(
     tool: &Hdiutil,
     dir: &PreviewDir,
@@ -645,18 +648,11 @@ fn detach_disk(
     volume: Option<&std::path::Path>,
 ) -> Detached {
     let image = dir.image_path();
-    // Plain: the listing names our image exactly once, with this disk.
-    let tied = || {
-        dir.still_ours()
-            && bound(tool, &image)
-                .sole()
-                .is_some_and(|one| one.holds(disk.path(), None))
-    };
-    if !tied() {
-        return Detached::Failed;
-    }
-    let (plain, _) = plain_detach(tool, disk, Instant::now() + tool.detach);
-    if plain == Ran::Ok {
+    // Plain: the same tries as every other detach, each after a fresh read
+    // that must still show our image's one entry at our mount point (or
+    // attached with no mount) holding this disk, all inside the one plain
+    // budget, so the forced try below keeps its own time.
+    if plain_tries(tool, dir, disk, Instant::now() + tool.detach).0 {
         return Detached::Plain;
     }
     let Some(volume) = volume else {

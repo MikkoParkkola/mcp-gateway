@@ -239,7 +239,7 @@ fn the_tries_and_their_reads_stay_inside_the_one_detach_deadline() {
     tool.info = Duration::from_secs(20);
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let started = std::time::Instant::now();
-    let said = super::plain_tries(&tool, &dir, &disk, started + tool.detach);
+    let (_, said) = super::plain_tries(&tool, &dir, &disk, started + tool.detach);
     let elapsed = started.elapsed();
     assert!(
         elapsed < Duration::from_secs(12),
@@ -278,7 +278,7 @@ fn a_busy_detach_leaves_the_next_read_only_the_rest_of_the_budget() {
     tool.info = Duration::from_secs(40);
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let started = std::time::Instant::now();
-    let said = super::plain_tries(&tool, &dir, &disk, started + tool.detach);
+    let (_, said) = super::plain_tries(&tool, &dir, &disk, started + tool.detach);
     let elapsed = started.elapsed();
     assert!(
         elapsed < Duration::from_secs(12),
@@ -305,7 +305,7 @@ fn the_last_words_of_hdiutil_are_kept_over_the_tries_and_through_a_timeout() {
         0,
     );
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
-    let said = super::plain_tries(&tool, &dir, &disk, std::time::Instant::now() + tool.detach);
+    let (_, said) = super::plain_tries(&tool, &dir, &disk, std::time::Instant::now() + tool.detach);
     assert!(
         said.as_deref().is_some_and(|s| s.contains("Resource busy")),
         "{said:?}"
@@ -316,7 +316,7 @@ fn the_last_words_of_hdiutil_are_kept_over_the_tries_and_through_a_timeout() {
         0,
     );
     tool.detach = Duration::from_secs(2);
-    let said = super::plain_tries(&tool, &dir, &disk, std::time::Instant::now() + tool.detach);
+    let (_, said) = super::plain_tries(&tool, &dir, &disk, std::time::Instant::now() + tool.detach);
     assert!(
         said.as_deref().is_some_and(|s| s.contains("still waiting")),
         "{said:?}"
@@ -763,3 +763,8 @@ fn the_acl_listing_rule() {
     assert!(!no_acl_listed(b""));
     assert!(!no_acl_listed(&[0xff, 0xfe]));
 }
+
+/// The teardown detach's rows, in a file of their own; they use this file's
+/// fixtures.
+#[path = "home_detach_tests.rs"]
+mod detach_tests;
