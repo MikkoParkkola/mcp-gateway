@@ -5,7 +5,11 @@
 # lib-a leg of windows-lib-shards, with the shared lib test exe as its one argument.
 param([Parameter(Mandatory = $true)][string]$Exe)
           $ErrorActionPreference = 'Stop'
-          Add-MpPreference -ExclusionPath $env:RUNNER_TEMP
+          # The Defender exclusion only makes the rows faster, never more correct. Some runners refuse
+          # the call (0x800106ba, the Defender service is not answering), so that one failure is a
+          # warning; every other step below still stops the script.
+          try { Add-MpPreference -ExclusionPath $env:RUNNER_TEMP }
+          catch { Write-Output "::warning::Defender exclusion not set, the rows run without it: $_" }
           $free = 68..90 | ForEach-Object { [char]$_ } | Where-Object { -not (Test-Path "${_}:\") }
           # Second user: Users only, never Administrators.
           $pass = 'Mg1!' + [guid]::NewGuid().ToString('N').Substring(0, 10)
