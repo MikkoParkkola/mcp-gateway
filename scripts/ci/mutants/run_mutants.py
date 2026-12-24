@@ -1203,98 +1203,9 @@ def schemata_self_test() -> tuple[int, list[str]]:
     return n, failures
 
 
-FAKE_TEST_BINARY = r'''#!/usr/bin/env python3
-"""A stand-in libtest executable: answers from a scripted table."""
-import json, os, subprocess, sys, time
-PART = ""  # the fake cargo bakes a lib part's number here when it builds that part
-table = json.load(open(os.environ["FAKE_TABLE"]))
-args = sys.argv[1:]
-with open(os.environ["FAKE_CALLS"], "a") as f:
-    f.write(json.dumps({"args": args, "mutant": os.environ.get("MCP_GATEWAY_MUTANT"),
-                        "exe": os.path.basename(sys.argv[0]), "part": PART,
-                        "dir": os.path.basename(os.path.dirname(sys.argv[0]))}) + "\n")
-if args[:1] == ["--list"]:
-    # A lib part's build lists only the names the table puts in its baked part (by default part 3, where src/
-    # puts the control tests and m::t1); a non-lib build has no part and lists nothing.
-    part = PART
-    probe = [] if table.get("no_probe") else ["mutant::mutants_build::only_the_named_site_switches_on"]
-    default = {"3": probe + ["mutant_scan::tests::list_mutant_sites", "m::t1"]}
-    for name in table.get("parts", default).get(part, []):
-        print(name + ": test")
-    sys.exit(0)
-if "--exact" not in args:
-    # libtest without --exact: the name is a substring filter, so the sibling
-    # m::t10 runs beside m::t1.
-    flt = next(a for a in args if not a.startswith("-"))
-    names = [n for n in ("m::t1", "m::t10") if flt in n]
-    mutant = os.environ.get("MCP_GATEWAY_MUTANT") or "base"
-    print(f"running {len(names)} tests")
-    failed = 0
-    for name in names:
-        row = table["rows"].get(mutant + " " + name, {"status": "ok"})
-        print(f"test {name} ... {row['status']}")
-        if row["status"] == "FAILED":
-            failed += 1
-            print(f"thread '{name}' (7) panicked at {row['panic']}:5:")
-    print(f"test result: {'FAILED' if failed else 'ok'}. {len(names) - failed} passed; {failed} failed; 0 ignored; 0 measured; 3 filtered out")
-    sys.exit(101 if failed else 0)
-test = args[args.index("--exact") + 1]
-if test == "mutant_scan::tests::list_mutant_sites":
-    for site in table["sites"]:
-        print("MUTANT-SITE " + site)
-    print("MUTANT-SITES-DONE")
-    sys.exit(0)
-key = (os.environ.get("MCP_GATEWAY_MUTANT") or "base") + " " + test
-row = table["rows"].get(key, {"status": "ok"})
-if row["status"] == "fail_first":
-    # Red on its first run only: a later row with the same name passes.
-    seen = os.environ["FAKE_CALLS"] + ".fail_first"
-    row = {"status": "ok"} if os.path.exists(seen) else {"status": "FAILED", "panic": row["panic"]}
-    open(seen, "a").close()
-if table.get("tamper") and key.startswith("base "):
-    # The executable rewrites its own bytes after the runner copied and hashed it.
-    with open(sys.argv[0], "a") as f:
-        f.write("\n# changed after its copy\n")
-if row["status"] == "hang":
-    child = subprocess.Popen(["sleep", "600"])
-    open(os.environ["FAKE_CHILD"], "w").write(str(child.pid))
-    time.sleep(600)
-print("running 1 test")
-print(f"test {test} ... {row['status']}")
-if row["status"] == "FAILED":
-    print(f"thread '{test}' (7) panicked at {row['panic']}:5:")
-    print(f"test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out")
-    sys.exit(101)
-print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out")
-'''
-
-FAKE_CARGO = r'''#!/usr/bin/env python3
-import json, os, sys
-args = sys.argv[1:]
-table = json.load(open(os.environ["FAKE_TABLE"]))
-targets = [("mcp_gateway", ["lib"]), ("itest", ["test"])] + [(n, ["test"]) for n in table.get("extra_targets", [])]
-if args[:1] == ["metadata"]:
-    print("warning: `package.homepage` is redundant with `package.repository`", file=sys.stderr, flush=True)
-    print(json.dumps({"packages": [{"targets": [{"name": n, "kind": k} for n, k in targets]}]}))
-    sys.exit(0)
-with open(os.environ["FAKE_CALLS"], "a") as f:
-    f.write(json.dumps({"cargo": args, "rustflags": os.environ.get("RUSTFLAGS", ""),
-                        "mutant": os.environ.get("MCP_GATEWAY_MUTANT"),
-                        "part": os.environ.get("MCP_GATEWAY_TEST_PART")}) + "\n")
-exe = os.environ["FAKE_EXE"]
-for name, kind in targets:
-    # A build makes what it names: the lib with --lib, a target named after its flag, everything with --all-targets.
-    if "--all-targets" in args or (kind == ["lib"] and "--lib" in args) or (kind != ["lib"] and name in args):
-        path, part = exe, os.environ.get("MCP_GATEWAY_TEST_PART")
-        if kind == ["lib"] and part:
-            # A part's build is its own file with the part baked in, so a copy taken from the wrong build shows.
-            path = f"{exe}-built-p{part}"
-            with open(exe) as src, open(path, "w") as dst:
-                dst.write(src.read().replace('PART = ""', f'PART = "{part}"', 1))
-            os.chmod(path, 0o755)
-        print(json.dumps({"reason": "compiler-artifact", "executable": path, "profile": {"test": True},
-                          "target": {"name": name, "kind": table.get("artifact_kinds", {}).get(name, kind)}}))
-'''
+# The self-test's stand-ins for a libtest executable and for cargo, run as scripts. Only --self-test reads them: a
+# batch run fetches this file alone and never needs them.
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 def schemata_driver_self_test() -> tuple[int, list[str]]:
@@ -1308,8 +1219,8 @@ def schemata_driver_self_test() -> tuple[int, list[str]]:
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
         exe, cargo = d / "fake-test", d / "cargo"
-        exe.write_text(FAKE_TEST_BINARY)
-        cargo.write_text(FAKE_CARGO)
+        exe.write_text((FIXTURES / "fake-libtest.txt").read_text())
+        cargo.write_text((FIXTURES / "fake-cargo.txt").read_text())
         for f in (exe, cargo):
             f.chmod(0o755)
         os.environ.update(PATH=f"{d}{os.pathsep}{saved_path}", FAKE_EXE=str(exe),
