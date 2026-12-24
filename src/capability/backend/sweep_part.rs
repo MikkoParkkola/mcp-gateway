@@ -77,5 +77,5 @@ fn admits(lock: &Lock, roots: &[String], name: &str, source: &super::ServedSourc
         return false;
     };
     let (_, said) = super::super::verify::lock_admits(lock, key, &source.sha256, name);
-    said.is_ok()
+    said.is_ok() && lock.get(key.0, key.1).is_some()
 }
