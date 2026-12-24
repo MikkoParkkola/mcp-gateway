@@ -152,7 +152,8 @@ fn read_plain(at: impl AsFd, name: &Path, cap: u64) -> Result<Vec<u8>, Unread> {
 /// opened file.
 fn open_plain(at: impl AsFd, name: &Path) -> Result<(File, u64), Unread> {
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let file = File::from(rustix::fs::openat(at, name, flags, Mode::empty())?);
+    let fd = rustix::fs::openat(at, name, flags, Mode::empty()).map_err(io::Error::from)?;
+    let file = File::from(fd);
     let meta = file.metadata()?;
     if !meta.is_file() {
         return Err(Unread::NotPlain);
