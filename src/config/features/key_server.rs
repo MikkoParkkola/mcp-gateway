@@ -390,9 +390,10 @@ pub struct PolicyMatchConfig {
     /// a trailing dot; subdomains do not match.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain: Option<String>,
-    /// Exact OIDC issuer URL. Bare `mcp-gateway` covers every person from a
-    /// received gateway assertion; the full `mcp-gateway:<n>:<provider>`
-    /// covers those of one login provider.
+    /// Exact OIDC issuer URL: a `key_server.oidc` issuer, or the full
+    /// received-assertion issuer `mcp-gateway:<n>:<provider>`, which covers
+    /// the people of one provider. Bare `mcp-gateway` covers every person
+    /// from a received gateway assertion.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issuer: Option<String>,
     /// Exact email address.

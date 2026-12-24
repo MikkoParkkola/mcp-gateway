@@ -35,7 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   these people and must rewrite identity grants written for the bare
   `mcp-gateway` issuer. In a chain, upgrade the middle gateway before the
   receiving one; an assertion relayed by an older gateway is refused. Gateways
-  without that entry need nothing.
+  without that entry need nothing, unless a `key_server.oidc` issuer is written
+  in the now reserved form `mcp-gateway:<n>:<text>`, which is refused at start.
 
 - **One person's key-server tokens draw on one rate limit and one breaker.**
   Each new token exchange used to start a fresh quota and a closed breaker for
