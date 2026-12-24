@@ -268,7 +268,7 @@ pub(crate) fn prepare_root(tool: &Hdiutil, root: &Root) -> Result<(), Refusal> {
             "the preview home root changed while its access control list was cleared".to_owned(),
         ));
     }
-    report_leftovers(root);
+    root.report_leftovers();
     prepared.insert(root.path().to_path_buf(), before);
     Ok(())
 }
@@ -326,34 +326,6 @@ fn no_acl_listed(printed: &[u8]) -> bool {
     }
 }
 
-/// One WARN for the whole root when it holds preview folders: how many, that
-/// some may belong to a gateway that is still running, and when they can be
-/// deleted. It names no folder and no device: a ready-made command could be
-/// stale, or reach another gateway's live preview. Nothing is deleted.
-fn report_leftovers(root: &Root) {
-    let folders = |dir: &std::path::Path| {
-        std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| {
-                entry
-                    .file_type()
-                    .is_ok_and(|kind| kind.is_dir())
-                    .then(|| entry.path())
-            })
-    };
-    let found: usize = folders(root.path())
-        .map(|gateway| folders(&gateway).count())
-        .sum();
-    if found > 0 {
-        tracing::warn!(
-            root = %root.path().display(),
-            folders = found,
-            "preview folders are left under the preview root; some may belong to a gateway that is still running. They can be deleted once every gateway is stopped and the Mac has restarted"
-        );
-    }
-}
 
 /// The most of a tool's output kept. The attach prints a few lines; the
 /// listing grows with every image attached on the machine (simulator
