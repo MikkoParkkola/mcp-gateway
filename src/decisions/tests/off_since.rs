@@ -55,11 +55,11 @@ fn off_since_is_when_the_tool_was_first_seen_off() {
     );
 }
 
-/// The file is edited while its tool is off (a new item, by content), then
-/// one pass cannot read it at all. Neither ends the outage: off_since stays
-/// when the tool first went off.
+/// The file is edited while its tool is off, which makes a new item (items
+/// are by content). The outage goes on: off_since stays when the tool first
+/// went off.
 #[test]
-fn off_since_holds_over_an_edit_and_a_pass_that_could_not_judge() {
+fn off_since_holds_over_an_edit() {
     let mut set = ready();
     let off = change("/c/a.yaml", "h1", Some("stripe.charges"));
     set.set_capability_changes("caps", vec![off], at(5));
@@ -69,6 +69,16 @@ fn off_since_holds_over_an_edit_and_a_pass_that_could_not_judge() {
     set.set_capability_changes("caps", vec![edited], at(8));
     let item = &set.list()[0];
     assert_eq!(item["off_since"], at(5).to_rfc3339(), "edit: {item}");
+}
+
+/// One pass cannot read the file at all, which says nothing of its tool:
+/// off_since stays when the tool first went off.
+#[test]
+fn off_since_holds_over_a_pass_that_could_not_judge() {
+    let mut set = ready();
+    let off = change("/c/a.yaml", "h1", Some("stripe.charges"));
+    set.set_capability_changes("caps", vec![off], at(5));
+    assert_eq!(set.list()[0]["off_since"], at(5).to_rfc3339());
 
     let unread = super::super::CapabilityUnreadable {
         file: "/c/a.yaml".to_owned(),
@@ -80,7 +90,7 @@ fn off_since_holds_over_an_edit_and_a_pass_that_could_not_judge() {
     let _ = set.list();
     set.set_capability_unreadable("caps", Vec::new());
 
-    let again = change("/c/a.yaml", "h2", Some("stripe.charges"));
+    let again = change("/c/a.yaml", "h1", Some("stripe.charges"));
     set.set_capability_changes("caps", vec![again], at(12));
     let item = &set.list()[0];
     assert_eq!(item["off_since"], at(5).to_rfc3339(), "pass: {item}");
