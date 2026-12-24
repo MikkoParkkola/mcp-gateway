@@ -10,8 +10,9 @@
 # Sources: free -m, /proc/pressure/{memory,io}, /proc/loadavg, the cgroup's memory.current and memory.events;
 # "n/a" for any that is missing. MEM_LOG_PROC and MEM_LOG_CGROUP point the reads elsewhere (the tests' stubs).
 #
-# CMD runs in the background and this shell samples between waits, so no sampler process outlives CMD and
-# nothing holds the step's output pipe after it ends. TERM, INT and HUP are passed on to CMD.
+# CMD runs in the background; samples and the naps between them run as one child at a time. When CMD ends a nap is
+# stopped and a sample still running is waited for, so no sampler outlives this script and nothing holds the step's
+# output pipe after it ends. TERM, INT and HUP are passed on to CMD.
 # Until CMD ends, every sample runs in a background child and this shell only waits. bash parses a trap's action
 # when the signal is handled; on bash 5.2.37, handled while this shell read a command substitution, that parse failed
 # ("unexpected EOF while looking for matching `)'") and bash then aborted ("bad jump", exit 134) or the signal was

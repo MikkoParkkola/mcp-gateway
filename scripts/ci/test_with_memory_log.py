@@ -94,11 +94,12 @@ def run_session(argv: list[str], env: dict[str, str], during=None,
             rc = p.returncode
         except subprocess.TimeoutExpired:
             pass
-        ps = subprocess.run(["ps", "-A", "-o", "pgid=,comm="], capture_output=True, text=True)
-        if ps.returncode == 0 and ps.stdout.strip():
-            left = any(f[0] == str(p.pid) for f in map(str.split, ps.stdout.splitlines()) if f)
+        table = _ps()  # pid, ppid, pgid, ...: matched by group
+        if table and table.strip():
+            left = any(len(f) >= 3 and f[2] == str(p.pid) for f in map(str.split, table.splitlines()))
     finally:
-        with contextlib.suppress(ProcessLookupError):
+        # EPERM as well: macOS has answered it for a group that was going away.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(p.pid, signal.SIGKILL)
         if rc == -1:
             so, se = p.communicate()  # the group is gone, so the pipes close
@@ -503,38 +504,35 @@ def rows() -> list[tuple[str, bool, str]]:
     # nothing: the wrapper stays up until the sample is done, the start line comes before the end line, the end line is
     # last, and no process of the run outlives the wrapper. The date stub holds only its first caller, the start
     # sample, until released; a later call (the end sample's) passes at once, so an end line written too early lands
-    # above the start line. The command writes its pid and exits 3 as soon as the stub is entered; the signal is sent
-    # every 0.1 s for 1.5 s once that pid is gone, so one lands in the wrapper's last wait. (A wrapper that samples in
-    # its own shell aborts here on bash 5.2: the trap's action fails to parse inside the held `$(date)`.)
+    # above the start line. The command exits 3 as soon as the stub is entered; a hook marks the start of the final
+    # drain from inside the wrapper, and from then the signal is sent every 0.1 s for 1.5 s, so it lands in that last
+    # wait. (A wrapper that samples in its own shell has no such drain line, and on bash 5.2 it aborts earlier: the
+    # trap's action fails to parse inside the held `$(date)`.)
     for sig in ("TERM", "INT", "HUP"):
         with tempfile.TemporaryDirectory() as d:
             tmp = Path(d)
             env = stubs(tmp)
-            entered, pid_file, released = tmp / "entered", tmp / "cmd.pid", tmp / "released"
+            entered, released = tmp / "entered", tmp / "released"
             slow = tmp / "bin" / "date"
             slow.write_text(f"#!/bin/sh\n[ -e {entered} ] && exec {real_date} \"$@\"\n: > {entered}\n"
                             f"until [ -e {released} ]; do sleep 0.05; done\nexec {real_date} \"$@\"\n")
             slow.chmod(0o755)
-            body = f"echo $$ > {pid_file}; until [ -e {entered} ]; do sleep 0.05; done; exit 3"
+            body = f"until [ -e {entered} ]; do sleep 0.05; done; exit 3"
+            # The final drain's start, marked from inside the wrapper (a BASH_ENV hook, as W14's): the line after the
+            # loop that decides between stopping a nap and waiting for a sample.
+            draining = tmp / "draining"
+            hook = tmp / "drain-hook.sh"
+            hook.write_text("case $0 in *with-memory-log.sh)\n"
+                            "  drain_mark() { case $BASH_COMMAND in '[ \"$kind\" = sample ]'*) trap - DEBUG; "
+                            f": > {draining} ;; esac; }}\n"
+                            "  trap drain_mark DEBUG ;;\nesac\n")
 
-            def drain(p: subprocess.Popen, sig: str = sig, pid_file: Path = pid_file,
+            def drain(p: subprocess.Popen, sig: str = sig, draining: Path = draining,
                       released: Path = released) -> tuple[int, bool]:
-                """(signals delivered, wrapper still up after them); (0, False) if the command never ended."""
+                """(signals delivered, wrapper still up after them); (0, False) if the drain never started."""
                 try:
-                    end = time.monotonic() + 30
-                    while not (pid_file.exists() and pid_file.read_text().strip()):  # written, not just created
-                        if time.monotonic() > end:
-                            return 0, False
-                        time.sleep(0.05)
-                    cmd_pid = int(pid_file.read_text())
-                    while True:  # the command's pid gone: the wrapper has reaped it
-                        try:
-                            os.kill(cmd_pid, 0)
-                        except ProcessLookupError:
-                            break
-                        if time.monotonic() > end:
-                            return 0, False
-                        time.sleep(0.05)
+                    if not wait_for(draining):
+                        return 0, False
                     sent = 0
                     for _ in range(15):
                         with contextlib.suppress(ProcessLookupError):
@@ -545,7 +543,7 @@ def rows() -> list[tuple[str, bool, str]]:
                 finally:
                     released.touch()
 
-            rc, so, se, left, (sent, up) = run_session([w, "bash", "-c", body], env, drain)
+            rc, so, se, left, (sent, up) = run_session([w, "bash", "-c", body], dict(env, BASH_ENV=str(hook)), drain)
             lines = [l for l in se.splitlines() if l.startswith("memory ")]
             starts = [i for i, l in enumerate(lines) if " start: " in l]
             ordered = bool(starts) and bool(lines) and "end, exit 3" in lines[-1] and starts[0] < len(lines) - 1
