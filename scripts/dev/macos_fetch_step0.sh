@@ -216,7 +216,7 @@ measure() { # $1 name, $2 layout rules file, rest: the command
 cat >"$work/fetch.sh" <<'EOF'
 #!/bin/sh
 # $1 node, $2 npm-cli.js, $3 spec; the home is the working directory.
-rm -rf pkg && mkdir pkg || exit 90
+rm -rf pkg .npm && mkdir pkg || exit 90
 "$1" "$2" install --package-lock-only --ignore-scripts --prefix "$PWD/pkg" "$3" || exit 91
 test -s pkg/package-lock.json || exit 92
 "$1" "$2" ci --ignore-scripts --prefix "$PWD/pkg" || exit 93
