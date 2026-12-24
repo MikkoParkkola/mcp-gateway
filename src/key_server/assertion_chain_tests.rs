@@ -127,8 +127,11 @@ async fn a_minted_assertion_verifies_and_matches_a_validated_role_rule() {
          jwks_uri: \"JWKS\"\n"
     );
     let h = Harness::start(&config_yaml("[]", &extra)).await;
+    // Groups travel in the assertion (`groups` claim), so a group rule is one
+    // a received assertion can meet.
     let person = |issuer: &str| {
-        super::oidc::VerifiedIdentity::for_test("1234", "", None, vec![], issuer).untrusted()
+        super::oidc::VerifiedIdentity::for_test("1234", "", None, vec!["ops".to_owned()], issuer)
+            .untrusted()
     };
     let backend = BackendDescriptor {
         id: "b".to_owned(),
@@ -148,15 +151,18 @@ async fn a_minted_assertion_verifies_and_matches_a_validated_role_rule() {
         let bearer = cred.headers[0].1.strip_prefix("Bearer ").expect("bearer");
         let got = h.verify(bearer).await.expect("verified");
         assert_eq!(got.issuer(), assertion_authority(source));
+        assert_eq!(got.groups(), ["ops".to_owned()], "the group travelled");
         seen.push(got);
     }
     assert_ne!(seen[0].stable_actor_id(), seen[1].stable_actor_id());
-    let roles: crate::control_plane::ControlPlaneRoleMappingConfig =
-        serde_json::from_value(json!({"rules": [{"issuer": "mcp-gateway", "role": "viewer"}]}))
-            .expect("roles");
+    let roles: crate::control_plane::ControlPlaneRoleMappingConfig = serde_json::from_value(
+        json!({"rules": [{"issuer": "mcp-gateway", "group": "ops", "role": "viewer"}]}),
+    )
+    .expect("roles");
     roles.validate().expect("role mapping validates");
     assert!(roles.resolve_role(&seen[0]).is_some());
     assert!(roles.resolve_role(&seen[1]).is_some());
+    // The same group from a direct login is another issuer's group.
     let direct = person(super::oidc_test_harness::ISS_A);
     assert!(roles.resolve_role(&direct).is_none());
 }
