@@ -167,6 +167,57 @@ fn a_package_name_that_leaves_node_modules_refuses() {
     }
 }
 
+/// Package `p`'s manifest in `pkg`, rewritten with `bin` as its bin.
+fn with_bin(pkg: &Path, bin: &str) {
+    let manifest = serde_json::json!({"name": "p", "bin": bin}).to_string();
+    std::fs::write(pkg.join("node_modules/p/package.json"), manifest).expect("manifest");
+}
+
+/// Kills "a `..` in the bin always refuses" and "a `..` may climb out": a
+/// parent step that stays in the package runs, as it did on Linux, and one
+/// that would leave it refuses.
+#[test]
+fn a_parent_step_in_the_bin_stays_inside_the_package() {
+    let (_home, pkg, _canary) = home();
+    let package = pkg.join("node_modules/p");
+    std::fs::write(package.join("cli.js"), b"#!/usr/bin/env node\n").expect("cli");
+    std::fs::create_dir_all(pkg.join("node_modules/x")).expect("x");
+    std::fs::write(pkg.join("node_modules/x/cli.js"), b"").expect("x cli");
+    let install = open(&pkg).expect("install");
+    with_bin(&pkg, "dist/../cli.js");
+    assert_eq!(install.bin("p").expect("dist/.."), package.join("cli.js"));
+    for bin in ["../x/cli.js", "dist/../../x/cli.js"] {
+        with_bin(&pkg, bin);
+        let refused = install.bin("p").expect_err(bin);
+        assert!(
+            refused.to_string().contains("outside the package"),
+            "{bin}: {refused}"
+        );
+    }
+}
+
+/// Kills m-follow-link on the bin's own path: a linked bin file, and a
+/// linked folder on the way to it, both refuse, even when the link points
+/// inside the package.
+#[test]
+fn a_link_on_the_way_to_the_bin_refuses() {
+    let (_home, pkg, _canary) = home();
+    let package = pkg.join("node_modules/p");
+    symlink(package.join("bin.js"), package.join("linked.js")).expect("file link");
+    std::fs::create_dir_all(package.join("real")).expect("real");
+    std::fs::write(package.join("real/cli.js"), b"").expect("real cli");
+    symlink(package.join("real"), package.join("lib")).expect("folder link");
+    let install = open(&pkg).expect("install");
+    for bin in ["linked.js", "lib/cli.js"] {
+        with_bin(&pkg, bin);
+        let refused = install.bin("p").expect_err(bin);
+        assert!(
+            refused.to_string().contains("outside the package"),
+            "{bin}: {refused}"
+        );
+    }
+}
+
 /// Kills "a FIFO is read": a FIFO as the lock refuses at once instead of
 /// waiting for a writer.
 #[test]
