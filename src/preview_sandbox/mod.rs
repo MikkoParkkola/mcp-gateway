@@ -72,6 +72,8 @@ mod os {
 }
 
 mod install;
+// Descriptor-relative reads; previews run on Linux and macOS only.
+#[cfg(unix)]
 mod npm;
 
 use std::ffi::OsString;
