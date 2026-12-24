@@ -328,9 +328,10 @@ fn a_workspace_relative_command_is_skipped() {
     assert!(imported(&printed, "cz-bare"), "{printed}");
 }
 
-/// Without a `cwd`, an argument that names a file is read from Continue's workspace, so the server is skipped: one
-/// starting `./`, `../`, `.\` or `..\`, a relative path with a script or config ending, and either as the part
-/// after `=`. A slash alone names a package or an image, and those import.
+/// Without a `cwd`, an argument that names the workspace or a file in it points into Continue's workspace, so the
+/// server is skipped: `.` or `..`, one starting `./`, `../`, `.\` or `..\`, a relative path with a script or config
+/// ending, and either as the part after `=`. A slash alone, a package (`@scope/...`) and a flag's absolute file
+/// import.
 #[test]
 fn an_argument_naming_a_workspace_file_is_skipped() {
     let mut skipped: Vec<(String, String)> = [
@@ -342,6 +343,9 @@ fn an_argument_naming_a_workspace_file_is_skipped() {
         ("cz-sub-js", "tools/run.js"),
         ("cz-flag-dot", "--config=./x.json"),
         ("cz-flag-file", "--config=conf.toml"),
+        ("cz-here", "."),
+        ("cz-parent", ".."),
+        ("cz-root-here", "--root=."),
     ]
     .iter()
     .map(|(n, a)| (n.to_string(), a.to_string()))
@@ -351,11 +355,19 @@ fn an_argument_naming_a_workspace_file_is_skipped() {
     ] {
         skipped.push((format!("cz-end-{ending}"), format!("dir/file.{ending}")));
     }
+    // A flag's absolute file is judged by its value alone.
+    let absolute_flag = if cfg!(windows) {
+        r"--config=C:\mcp\config.json"
+    } else {
+        "--config=/opt/mcp/config.json"
+    };
     let kept = [
         ("cz-scope", "@scope/server"),
+        ("cz-scope-js", "@scope/server.js"),
         ("cz-slash", "mcp/github"),
         ("cz-image", "ghcr.io/x/y"),
         ("cz-model", "--model=org/name"),
+        ("cz-flag-abs", absolute_flag),
     ];
     let mut yaml = format!("{YAML_HEAD}mcpServers:\n");
     let all = skipped
@@ -383,11 +395,12 @@ fn an_argument_naming_a_workspace_file_is_skipped() {
     }
 }
 
-/// An entry with neither a usable command nor a url is not dropped without a word: a line names it.
+/// An entry with neither a usable command nor a url is not dropped without a word: a line names it. A name over
+/// two lines stays on that one line, and the entry's values are not shown.
 #[test]
 fn an_entry_with_nothing_to_run_is_named() {
     let yaml = format!(
-        "{YAML_HEAD}mcpServers:\n  - name: cz-nothing\n  - name: cz-bare\n    command: uvx\n"
+        "{YAML_HEAD}mcpServers:\n  - name: cz-nothing\n  - name: \"cz-two\\nlines\"\n    env:\n      CZ_KEY: cz-canary-value\n  - name: cz-bare\n    command: uvx\n"
     );
     let (_home, printed, _) = import(&[(".continue/config.yaml", &yaml)], &[]);
     assert!(!imported(&printed, "cz-nothing"), "{printed}");
@@ -398,6 +411,18 @@ fn an_entry_with_nothing_to_run_is_named() {
         ),
         "{printed}"
     );
+    assert!(
+        says(
+            &printed,
+            &["cz-two", "lines", "neither a usable command nor a url"]
+        ),
+        "{printed}"
+    );
+    assert!(
+        !printed.lines().any(|line| line.starts_with("lines")),
+        "{printed}"
+    );
+    assert!(!printed.contains("cz-canary-value"), "{printed}");
     assert!(imported(&printed, "cz-bare"), "{printed}");
 }
 

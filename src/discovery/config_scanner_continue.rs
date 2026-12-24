@@ -234,16 +234,28 @@ const FILE_ENDINGS: [&str; 12] = [
     "js", "mjs", "cjs", "ts", "mts", "py", "rb", "sh", "json", "yaml", "yml", "toml",
 ];
 
-/// Whether an argument, or the part after `=` in one, names a file under the
-/// folder the command starts in: it starts with `./` or `../` (either slash),
-/// or it is a relative path, not a URL, ending in a script or config ending.
-/// A slash alone is no sign: `@scope/server` and `org/name` are names.
+/// Whether an argument, or the part after `=` in one (for a `-` flag, that
+/// part alone), names the folder the command starts in or a file under it:
+/// it is `.` or `..`, starts with `./` or `../` (either slash), or is a
+/// relative path, not a URL, ending in a script or config ending. A slash
+/// alone is no sign: `org/name` is a name, and `@scope/...` a package.
 fn names_a_workspace_file(arg: &str) -> bool {
-    let after = arg.split_once('=').map(|(_, value)| value);
-    [Some(arg), after].into_iter().flatten().any(|part| {
-        let dotted = ["./", "../", ".\\", "..\\"]
-            .iter()
-            .any(|start| part.starts_with(start));
+    // A flag's value alone counts: `--config=/opt/x.json` names an absolute file.
+    let parts = match arg.split_once('=') {
+        Some((flag, value)) if flag.starts_with('-') => [Some(value), None],
+        Some((_, value)) => [Some(arg), Some(value)],
+        None => [Some(arg), None],
+    };
+    parts.into_iter().flatten().any(|part| {
+        // `@scope/x` is a package; `.` and `..` are the workspace itself.
+        if part.starts_with('@') {
+            return false;
+        }
+        let dotted = part == "."
+            || part == ".."
+            || ["./", "../", ".\\", "..\\"]
+                .iter()
+                .any(|start| part.starts_with(start));
         let file = Path::new(part);
         let script = !part.contains("://")
             && file.is_relative()
