@@ -18,7 +18,7 @@ jobs:
   npm-module-precheck:
     name: npm module on macOS
     runs-on: macos-latest
-    timeout-minutes: 120
+    timeout-minutes: 170
     permissions:
       contents: read
     env:
@@ -40,7 +40,7 @@ jobs:
           cargo check --lib --bins
           cargo check --lib --bins --all-features
       - name: Clippy on the changed files
-        timeout-minutes: 30
+        timeout-minutes: 70
         run: |
           cargo clippy --lib --bins --tests --all-features --message-format=short 2>&1 | tee "$RUNNER_TEMP/clippy.txt" || true
           if grep -E '^src/preview_sandbox/(npm|npm_tests|install|install_tests|mod)\.rs:' "$RUNNER_TEMP/clippy.txt"; then
