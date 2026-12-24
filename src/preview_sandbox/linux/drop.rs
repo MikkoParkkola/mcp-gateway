@@ -34,7 +34,7 @@ pub(super) fn run(limits: Limits, program: &OsStr, target: &[OsString]) -> ExitC
     match drop_then_exec(limits, program, target) {
         Err(step) => {
             // The helper relays this line to the gateway as the refusal.
-            eprintln!("preview-sandbox: refused at {step}");
+            eprintln!("{}{step}", super::REFUSED_AT);
             ExitCode::from(super::REFUSED)
         }
     }

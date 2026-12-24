@@ -37,8 +37,7 @@ use crate::capability::resolve_command;
 /// The helper subcommands, dispatched before the CLI parser and any runtime.
 pub(crate) const SANDBOX: &str = "__preview-sandbox";
 pub(crate) const DROP: &str = "__preview-drop";
-/// The helper's exit status when it refuses; its stderr names the step.
-pub(crate) const REFUSED: u8 = 97;
+pub(crate) use super::{REFUSED, REFUSED_AT};
 
 /// Where util-linux installs `unshare`; the first that exists is used.
 const UNSHARE: [&str; 2] = ["/usr/bin/unshare", "/bin/unshare"];
@@ -81,7 +80,7 @@ fn decode<T: serde::de::DeserializeOwned>(arg: Option<&OsString>) -> Result<T, S
 }
 
 fn refuse(step: &str) -> ExitCode {
-    eprintln!("preview-sandbox: refused at {step}");
+    eprintln!("{REFUSED_AT}{step}");
     ExitCode::from(REFUSED)
 }
 

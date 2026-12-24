@@ -98,7 +98,7 @@ pub(super) fn run(plan: &Plan) -> ExitCode {
     let ready = match set_up(plan, fetcher, &mut control) {
         Ok(ready) => ready,
         Err(FetchError::Setup(failure)) => {
-            eprintln!("preview-sandbox: refused at {}", failure.detail);
+            eprintln!("{}{}", super::REFUSED_AT, failure.detail);
             let status = SetupStatus::Refused {
                 step: failure.step,
                 denied: failure.denied,
@@ -108,7 +108,7 @@ pub(super) fn run(plan: &Plan) -> ExitCode {
             return ExitCode::from(super::REFUSED);
         }
         Err(FetchError::Reported(detail)) => {
-            eprintln!("preview-sandbox: refused at {detail}");
+            eprintln!("{}{detail}", super::REFUSED_AT);
             let _ =
                 control_client::report_and_leave(&mut control, None, HELPER_BOUNDS.write, || {});
             return ExitCode::from(super::REFUSED);
@@ -138,7 +138,7 @@ pub(super) fn run(plan: &Plan) -> ExitCode {
 
 /// The helper's own refusal before or after the report: on stderr only.
 fn refused(why: &str) -> ExitCode {
-    eprintln!("preview-sandbox: refused at {why}");
+    eprintln!("{}{why}", super::REFUSED_AT);
     ExitCode::from(super::REFUSED)
 }
 
