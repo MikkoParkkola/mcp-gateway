@@ -43,7 +43,7 @@ fn a_tenant_from_an_older_merging_gateway_is_refused() {
     assert!(identity_from_claims_json(&gateway, assertion_with_tenant(&keyed)).is_ok());
 }
 
-fn key_server_with(oidc_issuer: &str, rules: serde_json::Value) -> crate::config::KeyServerConfig {
+fn key_server_with(oidc_issuer: &str, rules: &serde_json::Value) -> crate::config::KeyServerConfig {
     serde_json::from_value(json!({
         "enabled": true,
         "oidc": [
@@ -62,7 +62,7 @@ fn key_server_with(oidc_issuer: &str, rules: serde_json::Value) -> crate::config
 /// though its trimmed form is not.
 #[test]
 fn the_shape_check_reads_the_exact_issuer() {
-    let err = key_server_with("mcp-gateway:3:ab ", json!([]))
+    let err = key_server_with("mcp-gateway:3:ab ", &json!([]))
         .validate()
         .expect_err("refused")
         .to_string();
@@ -76,13 +76,13 @@ fn the_shape_check_reads_the_exact_issuer() {
 fn public_provider_safeguard_applies_inside_the_full_issuer() {
     let rule = |issuer: &str| json!([{"match": {"issuer": issuer}, "scopes": {"backends": ["b"]}}]);
     let full = assertion_authority(GOOGLE);
-    let err = key_server_with("https://idp.example", rule(&full))
+    let err = key_server_with("https://idp.example", &rule(&full))
         .validate()
         .expect_err("refused")
         .to_string();
     assert!(err.contains("multi-tenant"), "{err}");
     assert!(
-        key_server_with("https://idp.example", rule("mcp-gateway"))
+        key_server_with("https://idp.example", &rule("mcp-gateway"))
             .validate()
             .is_ok()
     );
@@ -96,7 +96,7 @@ fn an_email_rule_refusal_names_the_gateway_entry() {
     let full = assertion_authority(GOOGLE);
     let rule = json!([{"match": {"issuer": full, "email": "bob@corp.example"},
         "scopes": {"backends": ["b"]}}]);
-    let err = key_server_with("https://idp.example", rule)
+    let err = key_server_with("https://idp.example", &rule)
         .validate_email_trust(&crate::control_plane::ControlPlaneRoleMappingConfig::default())
         .expect_err("refused")
         .to_string();
