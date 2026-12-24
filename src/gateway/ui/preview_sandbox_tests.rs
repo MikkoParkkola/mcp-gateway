@@ -573,16 +573,21 @@ async fn a_mac_exit_97_with_the_helpers_line_is_its_refusal() {
     answered(response, 422, &step.to_string()).await;
 }
 
-/// Kills "the line counts only at the end of stderr": a writer that keeps
-/// stderr open past the exit does not hide a line already read.
+/// Kills "the line counts only at the end of stderr": a writer holds stderr
+/// open for 60 s past the exit, twice what the row allows for the answer, so
+/// a route that waited for stderr to close could not answer in time; a line
+/// already read still answers the refusal. Only this row starts the writer.
 #[tokio::test(flavor = "current_thread")]
 async fn a_line_read_counts_while_stderr_stays_open() {
     let knobs = [
         ("STDERR_LINE", HELPER_LINE),
-        ("STDERR_HOLD", "10"),
+        ("STDERR_HOLD", "60"),
         ("ON_INIT", "exit:97"),
     ];
-    let (_server, response) = run_f1_on("macos", &knobs).await;
+    let (_server, response) =
+        tokio::time::timeout(Duration::from_secs(30), run_f1_on("macos", &knobs))
+            .await
+            .expect("answered within 30 s while stderr stays open");
     let step = Refusal::Step("the interpreter (node --version)".to_owned());
     answered(response, 422, &step.to_string()).await;
 }
