@@ -428,10 +428,11 @@ fn keep(temp: tempfile::TempDir) {
 }
 
 /// Detach whatever is mounted at our own mount point `mount` when a row
-/// cleans up: plain, then forced, and the pair again every 2 s, all inside
-/// one 30 s deadline that is checked before each command and bounds it,
-/// since a volume mounted a moment ago can still be busy. On failure, the
-/// tool's last message (kept in `scratch`).
+/// cleans up: plain, then forced, and the pair again every 2 s, inside one
+/// 30 s deadline that is checked before each command and bounds it, since a
+/// volume mounted a moment ago can still be busy. A command killed at that
+/// bound is then given up to 5 s to be reaped, so the whole cleanup can
+/// take up to 35 s. On failure, the tool's last message (kept in `scratch`).
 #[cfg(target_os = "macos")]
 fn cleanup_detach(mount: &Path, scratch: &Path) -> Result<(), String> {
     let said = scratch.join("cleanup-detach.err");
