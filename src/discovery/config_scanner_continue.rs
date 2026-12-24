@@ -111,16 +111,15 @@ pub(super) async fn parse_yaml(path: &Path) -> Result<(Read, bool)> {
     };
     let (mut found, mut names) = (Vec::new(), Vec::new());
     for item in list {
-        match item.get("name").and_then(Value::as_str) {
-            Some(name) => {
-                names.push(name.to_string());
-                found.extend(server(name, item, path));
-            }
+        if let Some(name) = item.get("name").and_then(Value::as_str) {
+            names.push(name.to_string());
+            found.extend(server(name, item, path));
+        } else {
             // A hub block (`uses`) has no name; its value is never shown.
-            None => warn!(
+            warn!(
                 "Continue: an entry with no name (a hub block?) in {} is not imported",
                 shown(&base(path))
-            ),
+            );
         }
     }
     Ok(((found, names), options))

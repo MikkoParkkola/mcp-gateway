@@ -129,25 +129,24 @@ pub(crate) fn expand_or_cwd(path: &str) -> PathBuf {
 /// exported cannot lead a test to a real folder. A test build with no
 /// known home follows none.
 pub(crate) fn env_folder(var: &str) -> Option<PathBuf> {
-    confine(PathBuf::from(
-        std::env::var_os(var).filter(|v| !v.is_empty())?,
-    ))
+    let value = std::env::var_os(var).filter(|v| !v.is_empty())?;
+    confine(std::path::Path::new(&value))
 }
 
 #[cfg(not(any(test, debug_assertions)))]
-fn confine(dir: PathBuf) -> Option<PathBuf> {
-    Some(dir)
+fn confine(dir: &std::path::Path) -> Option<PathBuf> {
+    Some(dir.to_path_buf())
 }
 #[cfg(all(not(test), debug_assertions))]
-fn confine(dir: PathBuf) -> Option<PathBuf> {
+fn confine(dir: &std::path::Path) -> Option<PathBuf> {
     match test_override() {
-        Some(home) => inside(&dir, &home),
-        None => Some(dir),
+        Some(home) => inside(dir, &home),
+        None => Some(dir.to_path_buf()),
     }
 }
 #[cfg(test)]
-fn confine(dir: PathBuf) -> Option<PathBuf> {
-    inside(&dir, &home_dir()?)
+fn confine(dir: &std::path::Path) -> Option<PathBuf> {
+    inside(dir, &home_dir()?)
 }
 
 /// `dir` resolved, when it lies inside `home` resolved: canonical paths, so a

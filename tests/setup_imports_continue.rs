@@ -9,6 +9,8 @@ mod dry_run;
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
 
+use std::fmt::Write as _;
+
 /// One wizard run over a fresh home holding `files` (a path under the home, then its text), with `vars` set for
 /// the child; `{home}` in a value stands for the home's path. Gives back the home (kept alive), everything the run
 /// printed, and the gateway config it wrote.
@@ -413,9 +415,11 @@ fn an_argument_naming_a_workspace_file_is_skipped() {
         .chain(kept);
     for (name, arg) in all {
         // Single-quoted YAML keeps a backslash as written.
-        yaml.push_str(&format!(
+        write!(
+            yaml,
             "  - name: {name}\n    command: node\n    args:\n      - '{arg}'\n"
-        ));
+        )
+        .expect("a String takes any text");
     }
     let (_home, printed, _) = import(&[(".continue/config.yaml", &yaml)], &[]);
     for (name, _) in &skipped {
