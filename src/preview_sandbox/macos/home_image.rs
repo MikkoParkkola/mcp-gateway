@@ -254,9 +254,9 @@ fn listing(tool: &Hdiutil) -> Option<Vec<u8>> {
         &tool.program,
         &["info".as_ref(), "-plist".as_ref()],
         tool.info,
-        Output::End,
+        Output::Exit,
     );
-    (ran == Ran::Ok && printed.complete && printed.closed).then_some(printed.bytes)
+    (ran == Ran::Ok && printed.complete).then_some(printed.bytes)
 }
 
 #[path = "home_root_acl.rs"]
@@ -586,14 +586,14 @@ fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
 /// within it. None once a detach succeeded or a read stopped the tries;
 /// otherwise `hdiutil`'s last message.
 fn plain_tries(tool: &Hdiutil, dir: &PreviewDir, disk: &ImageDisk) -> Option<String> {
-    let mount = dir.mount_path();
+    let _mount = dir.mount_path();
     let end = Instant::now() + tool.detach;
     let mut said = None;
     for attempt in 0..PLAIN_TRIES {
         let left = end.saturating_duration_since(Instant::now());
         let authorized = dir.still_ours()
             && bound(tool, &dir.image_path())
-                .only_at(&mount)
+                .sole()
                 .is_some_and(|entry| entry.holds(disk.path(), None));
         if left.is_zero() || !authorized {
             break;
