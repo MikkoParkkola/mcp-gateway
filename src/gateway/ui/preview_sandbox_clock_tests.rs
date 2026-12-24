@@ -6,7 +6,7 @@
 //! line ceiling; the fixtures (F1, the seam helpers) are the parent's.
 
 use super::*;
-use crate::gateway::ui::preview::command::spawn_reaper;
+use crate::gateway::ui::preview::command::{TEARDOWN, spawn_reaper};
 
 // ── One clock, teardown before the answer, Busy until the reap (D1, D4) ─────
 
@@ -102,15 +102,16 @@ async fn r9_busy_until_the_reap_then_the_answer() {
     assert!(Busy::for_key(key).is_some(), "free once answered");
 }
 
-/// R9b: a reap past 5 s answers 500 at the cap and keeps Busy until the
-/// wait returns; a 4.9 s reap answers the usual 200. The listing runs on
-/// the wall clock; the reap seam pauses tokio's clock once the real wait
-/// returned, so the cap and the delay are exact.
+/// R9b: a reap a second past the system's teardown bound (`TEARDOWN`: 5 s
+/// on Linux, 22 s on macOS) answers 500 at the cap and keeps Busy until the
+/// wait returns; one 100 ms under it answers the usual 200. The listing runs
+/// on the wall clock; the reap seam pauses tokio's clock once the real wait
+/// returned, so the cap and the delay are exact and cost no real time.
 #[tokio::test(flavor = "current_thread")]
 async fn r9b_a_slow_reap_answers_500_and_keeps_busy() {
     let (_server, started) = f1(&[]);
     seam::script(Scripted::started(started));
-    seam::delay_reap_paused(Duration::from_secs(6));
+    seam::delay_reap_paused(TEARDOWN + Duration::from_secs(1));
     let key = fresh_key();
     failed_with(confirmed(key, None).await, PreviewFailure::TeardownOverdue).await;
     assert_eq!(seam::reaps(), 0, "the wait is still held");
@@ -121,7 +122,7 @@ async fn r9b_a_slow_reap_answers_500_and_keeps_busy() {
     tokio::time::resume();
     let (_server, started) = f1(&[]);
     seam::script(Scripted::started(started));
-    seam::delay_reap_paused(Duration::from_millis(4_900));
+    seam::delay_reap_paused(TEARDOWN - Duration::from_millis(100));
     let (status, body) = opened(confirmed(fresh_key(), None).await).await;
     assert_eq!(status, 200, "body {body}");
 }

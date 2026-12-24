@@ -54,8 +54,10 @@ act() {
 }
 [ -z "$STDERR_BYTES" ] || head -c "$STDERR_BYTES" /dev/zero | tr '\0' 'e' >&2
 [ -z "$STDERR_LINE" ] || printf '%s\n' "$STDERR_LINE" >&2
-# A writer that keeps stderr open (only stderr) for STDERR_HOLD seconds.
-[ -z "$STDERR_HOLD" ] || sleep "$STDERR_HOLD" </dev/null >/dev/null &
+# A writer that keeps stderr open (only stderr) for STDERR_HOLD seconds. The
+# sleep alone goes to the background: `a || b &` would fork a subshell that
+# keeps stdout too where sh does not exec its last command (macOS).
+if [ -n "$STDERR_HOLD" ]; then sleep "$STDERR_HOLD" </dev/null >/dev/null & fi
 first=1
 while IFS= read -r line; do
     [ -z "$RECORD" ] || printf '%s\n' "$line" >> "$RECORD"
