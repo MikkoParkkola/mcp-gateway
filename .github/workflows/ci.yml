@@ -836,9 +836,9 @@ jobs:
   # and, before a change lands, on its pull request into the release line, lane
   # or merge train, so a feature-gating break fails the pull request that made
   # it (a lane runs two of the shards, its train all of them). A docs-only or
-  # throwaway pull request skips them. heavy-gate judges them
-  # on the train, where a lane run that predates them would leave them
-  # unrequired.
+  # throwaway pull request skips them. The merge-train tooling judges them on
+  # the train, where a lane run that predates them would leave them unrequired;
+  # heavy-gate holds the same rule for a rollback.
   feature-combos-pr:
     needs: scope
     permissions:

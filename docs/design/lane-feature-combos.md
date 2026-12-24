@@ -63,7 +63,8 @@ failed, so their attribution to these two shards is inferred, not observed.
   case-insensitively, as GitHub does. Planted mutants: a train passing `lane`, a
   lane row missing from the full matrix, an unknown value that skips the full
   job, a guard excluding `ALL`, both name templates renamed together, a `lane`
-  default, a lane job key differing from the full job.
+  default, a lane job key differing from the full job, a second matrix axis, a
+  display name on the caller, a guard that skips pushes, a dropped tag trigger.
 - `scripts/ci/test_heavy_train_gating.py` keeps refusing, in the heavy gate's
   rollback script, a train whose feature combinations were skipped or failed.
 
@@ -74,8 +75,8 @@ failed, so their attribution to these two shards is inferred, not observed.
   checks one refusal path in a build without `firewall`, which a lane change
   rarely touches, and it has never been a combination-only failure in the
   measured runs. The full job `feature-combos` still runs it on every merge
-  train, every push to the release line or `main`, every tag and every dispatch,
-  so a break there fails the train before it lands. The unit test in
+  train that is not docs-only, every push to the release line or `main`, every
+  `v*` tag and every dispatch, so a break there fails the train before it lands. The unit test in
   `strict_keys.rs` keeps covering the refusal table on every pull request.
 - How GitHub reports the skipped twin inside a called workflow is not provable
   locally. The first train after landing shows it.

@@ -152,7 +152,7 @@ def check(workflow: str, name: str, rc: list) -> None:
     kinds = ("throwaway", "fork", "branch", "into-main", "push")
     if workflow == "mutants.yml":
         kinds = ("throwaway",)  # push-triggered only; admission is the runner hook
-    for var in (None, "ready"):
+    for var in (None, "ready", "READY"):
         for kind in kinds:
             ctx = event(kind, var)
             labels = [j["runs-on"] for j in group.values() if evaluate(str(j.get("if", "true")), ctx)]
@@ -167,7 +167,7 @@ def check(workflow: str, name: str, rc: list) -> None:
             hosted = re.match(r"^(ubuntu|windows|macos)-", labels[0]) is not None
             if var is None and not hosted:
                 rc.append(f"{workflow}: with the variable unset '{name}' runs on {labels[0]}")
-            if var == "ready" and labels[0] != TRUSTED:
+            if var and labels[0] != TRUSTED:
                 rc.append(f"{workflow}: with the variable ready '{name}' runs on {labels[0]}")
 
 

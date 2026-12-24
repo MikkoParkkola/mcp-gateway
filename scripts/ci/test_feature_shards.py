@@ -20,7 +20,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gating_ctx import as_train, ctx, runs  # noqa: E402
-from test_throwaway_routing import evaluate  # noqa: E402
+from test_throwaway_routing import RELEASE_LINE, evaluate  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 # Each combination lints the lib test target one part at a time (11-18 min on the hosted runners), so a shard of
@@ -181,9 +181,9 @@ def checks(job: dict, jid: str) -> list[str]:
     return [fill(r) for r in rows_of(job)] or [name]
 
 
-def checks_run(workflow: dict, value: str | None) -> list[str]:
+def checks_run(workflow: dict, value: str | None, github: dict | None = None) -> list[str]:
     """Check names the called workflow renders for input `value` (None: absent, as on a push)."""
-    c = {"github": {}, "inputs": {} if value is None else {"shards": value}, "needs": {}, "_status": {"success": True}}
+    c = {"github": github or {}, "inputs": {} if value is None else {"shards": value}, "needs": {}, "_status": {"success": True}}
     return [n for jid, j in (workflow.get("jobs") or {}).items() if runs(j, c) for n in checks(j, jid)]
 
 
@@ -214,6 +214,12 @@ def lane_errors(ci: dict, workflow: dict) -> list[str]:
         ((j.get("strategy") or {}).get("matrix") or {}).pop("include", None)
     if bare[0] != bare[1]:
         errors.append("the lane job differs from the full job in more than its if and matrix rows")
+    # `checks` reads include rows only; any other matrix key would render more checks than it counts.
+    if ((bare[0].get("strategy") or {}).get("matrix") or {}) != {}:
+        errors.append("the full matrix has a key besides include")
+    # A called job's check is `<caller> / <name>`; without a `name:` the caller part is its id.
+    if "name" in ((ci.get("jobs") or {}).get(CALLER) or {}):
+        errors.append(f"{CALLER} has a display name, which renames every check trains require")
     on = workflow.get(True) or workflow.get("on") or {}  # PyYAML reads the `on:` key as the boolean True
     default = (((on.get("workflow_call") or {}).get("inputs") or {}).get("shards") or {}).get("default")
     if default != "all":
@@ -224,6 +230,13 @@ def lane_errors(ci: dict, workflow: dict) -> list[str]:
         got = sorted(checks_run(workflow, value))
         if got != want:
             errors.append(f"input {value!r} runs {got}, not {want}")
+    if on.get("push") != {"branches": ["main", RELEASE_LINE], "tags": ["v*"]} or "workflow_dispatch" not in on:
+        errors.append(f"the push, tag or dispatch triggers changed: {on.get('push')}")
+    for event, ref in (("push", "refs/heads/main"), ("push", f"refs/heads/{RELEASE_LINE}"),
+                       ("push", "refs/tags/v9.9.9"), ("workflow_dispatch", "refs/heads/main")):
+        got = sorted(checks_run(workflow, None, dict(ctx(event, "success", "false")["github"], ref=ref)))
+        if got != TRAIN_CHECKS:
+            errors.append(f"a {event} of {ref} runs {got}, not every shard")
     # Every name the callee's static matrices expand to is required on a train, rendered there exactly once.
     required = sorted({n for jid, j in jobs.items() for n in checks(j, jid)})
     if required != TRAIN_CHECKS:
@@ -270,6 +283,19 @@ def lane_self_test(ci: dict, workflow: dict) -> list[str]:
     def lane_fails_fast(c: dict, w: dict) -> None:
         w["jobs"][LANE]["strategy"]["fail-fast"] = True
 
+    def second_axis(c: dict, w: dict) -> None:
+        for jid in (FULL, LANE):
+            w["jobs"][jid]["strategy"]["matrix"]["os"] = ["a", "b"]
+
+    def caller_named(c: dict, w: dict) -> None:
+        c["jobs"][CALLER]["name"] = "Combos"
+
+    def skips_pushes(c: dict, w: dict) -> None:
+        w["jobs"][FULL]["if"] = "${{ inputs.shards != 'lane' && github.event_name != 'push' }}"
+
+    def tags_dropped(c: dict, w: dict) -> None:
+        del w[True]["push"]["tags"]
+
     out = []
     for label, mutate in (("a train passing lane", train_passes_lane),
                           ("a lane shard missing from the full matrix", lane_row_off_matrix),
@@ -277,7 +303,10 @@ def lane_self_test(ci: dict, workflow: dict) -> list[str]:
                           ("a guard excluding ALL", guard_excludes_all),
                           ("both name templates renamed together", both_renamed),
                           ("the input defaulting to lane", default_lane),
-                          ("a lane job key differing from the full job", lane_fails_fast)):
+                          ("a lane job key differing from the full job", lane_fails_fast),
+                          ("a second axis in both matrices", second_axis),
+                          ("a display name on the caller", caller_named),
+                          ("a guard that skips pushes", skips_pushes), ("tags no longer trigger", tags_dropped)):
         c, w = copy.deepcopy(ci), copy.deepcopy(workflow)
         try:
             mutate(c, w)
