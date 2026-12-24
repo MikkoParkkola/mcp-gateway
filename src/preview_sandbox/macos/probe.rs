@@ -113,10 +113,13 @@ pub(super) fn resolve_protected(paths: &[std::path::PathBuf]) -> Result<Vec<Stri
                 resolved.push(text.to_owned());
             }
             // Absent only when not even the entry itself is there: a link
-            // whose target is missing still names a path someone made.
+            // whose target is missing still names a path someone made, and
+            // an entry the probe may not look at (a folder above it it cannot
+            // search) is not known to be absent.
             Err(e)
                 if e.kind() == std::io::ErrorKind::NotFound
-                    && std::fs::symlink_metadata(path).is_err() => {}
+                    && std::fs::symlink_metadata(path)
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
             Err(e) => {
                 return Err(refused(
                     "a protected path that cannot be resolved",

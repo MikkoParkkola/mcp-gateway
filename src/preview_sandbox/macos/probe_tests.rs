@@ -106,6 +106,7 @@ fn p7_a_refusal_line_is_escaped() {
 /// is kept resolved.
 #[test]
 fn p9_only_a_missing_protected_path_drops_out() {
+    use std::os::unix::fs::PermissionsExt as _;
     let root = tempfile::tempdir().unwrap();
     let base = std::fs::canonicalize(root.path()).unwrap();
     let kept = base.join("kept");
@@ -125,6 +126,51 @@ fn p9_only_a_missing_protected_path_drops_out() {
         };
         assert!(step.contains("cannot be resolved"), "{step}");
     }
+
+    // An entry behind a folder the probe may not search is not known to be
+    // absent: it refuses too.
+    let locked = base.join("locked");
+    std::fs::create_dir_all(locked.join("inner")).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let got = resolve_protected(&[locked.join("inner"), locked.join("missing")]);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let Err(Refusal::Step(step)) = &got else {
+        panic!("behind a locked folder: {got:?}");
+    };
+    assert!(step.contains("cannot be resolved"), "{step}");
+}
+
+/// P12: a folder name already taken (left by a crash, or planted) never
+/// switches the probe off: the next try takes a new name, and the taken
+/// entry is neither used nor removed; only names taken every time refuse.
+#[cfg(target_os = "macos")]
+#[test]
+fn p12_a_taken_folder_name_takes_the_next() {
+    use super::super::probe_run::{Made, fresh_folder};
+    let root = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(root.path()).unwrap();
+    let taken = base.join("probe-taken");
+    std::fs::create_dir(&taken).unwrap();
+    std::fs::write(taken.join("keep"), b"not the probe's").unwrap();
+    let mut names = ["taken", "free"].into_iter().map(str::to_owned);
+    let mut made = Made(Vec::new());
+    let got = fresh_folder(&base, "probe", || names.next().unwrap(), &mut made).unwrap();
+    assert_eq!(got, base.join("probe-free"));
+    assert_eq!(made.0, [base.join("probe-free")]);
+    drop(made);
+    assert!(taken.join("keep").exists(), "the taken folder was touched");
+    assert!(
+        !base.join("probe-free").exists(),
+        "the probe's own folder stayed"
+    );
+
+    let mut made = Made(Vec::new());
+    let always = fresh_folder(&base, "probe", || "taken".to_owned(), &mut made);
+    let Err(Refusal::Step(step)) = always else {
+        panic!("{always:?}");
+    };
+    assert!(step.contains("fresh names in a row were taken"), "{step}");
+    assert!(made.0.is_empty());
 }
 
 /// P11: the plan's process count is the gateway's own limit minus the

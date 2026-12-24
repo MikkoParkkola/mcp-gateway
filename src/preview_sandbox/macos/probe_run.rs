@@ -51,7 +51,7 @@ pub enum Launcher {
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
 /// Folders this run made, and only those, removed on every path out.
-struct Made(Vec<PathBuf>);
+pub(super) struct Made(pub(super) Vec<PathBuf>);
 
 impl Drop for Made {
     fn drop(&mut self) {
@@ -61,19 +61,40 @@ impl Drop for Made {
     }
 }
 
-/// `name` made fresh in `parent`, owner-only, and resolved: an entry already
-/// there (a stale folder, a planted link) refuses, so the probe never writes
-/// into or removes what it did not make.
-fn fresh_folder(parent: &Path, name: &str, made: &mut Made) -> Result<PathBuf, Refusal> {
+/// How many fresh names the probe tries for one folder before it refuses.
+const TRIES: usize = 3;
+
+/// A folder made fresh in `parent`, owner-only, and resolved, its name
+/// `<base>-<suffix()>`: an entry already there (left by a crash, or planted)
+/// is never written into or removed; the next try takes a new suffix, and
+/// only `TRIES` names all taken refuse. Production's suffix is a random UUID.
+pub(super) fn fresh_folder(
+    parent: &Path,
+    base: &str,
+    mut suffix: impl FnMut() -> String,
+    made: &mut Made,
+) -> Result<PathBuf, Refusal> {
     use std::os::unix::fs::DirBuilderExt as _;
     let failed = |e: std::io::Error| Refusal::Step(format!("the probe (making its folders: {e})"));
-    let path = parent.join(name);
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&path)
-        .map_err(failed)?;
-    made.0.push(path.clone());
-    fs::canonicalize(&path).map_err(failed)
+    for _ in 0..TRIES {
+        let path = parent.join(format!("{base}-{}", suffix()));
+        match fs::DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => {
+                made.0.push(path.clone());
+                return fs::canonicalize(&path).map_err(failed);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(failed(e)),
+        }
+    }
+    Err(Refusal::Step(format!(
+        "the probe (making its folders: {TRIES} fresh names in a row were taken)"
+    )))
+}
+
+/// A random suffix for one folder name.
+fn random() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
 }
 
 /// UTF-8 text of `path`, as the plan carries it.
@@ -110,10 +131,7 @@ pub(crate) async fn probe_with(
     if launcher == Launcher::Missing || !Path::new(SANDBOX_EXEC).is_file() {
         return Err(Refusal::MissingTool(SANDBOX_EXEC));
     }
-    // One name per run: rows run probes side by side in one process.
-    static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let id = format!("{}-{run}", std::process::id());
+    let id = random();
     let failed = |e: std::io::Error| Refusal::Step(format!("the probe (making its folders: {e})"));
     // The gateway's own data folder: made if missing, never owned or removed.
     let data = crate::config_persistence::gateway_data_dir();
@@ -121,10 +139,10 @@ pub(crate) async fn probe_with(
     let data = fs::canonicalize(&data).map_err(failed)?;
     let temp = fs::canonicalize(std::env::temp_dir()).map_err(failed)?;
     let mut made = Made(Vec::new());
-    let home = fresh_folder(&temp, &format!("mcp-gateway-probe-{id}"), &mut made)?;
+    let home = fresh_folder(&temp, "mcp-gateway-probe", random, &mut made)?;
     let canary_folder = match place {
-        CanaryPlace::DataDir => fresh_folder(&data, &format!("preview-probe-{id}"), &mut made)?,
-        CanaryPlace::ProbeHome => fresh_folder(&home, "canary", &mut made)?,
+        CanaryPlace::DataDir => fresh_folder(&data, "preview-probe", random, &mut made)?,
+        CanaryPlace::ProbeHome => fresh_folder(&home, "canary", random, &mut made)?,
     };
     let canary = canary_folder.join("canary");
     fs::write(&canary, b"probe canary\n")
