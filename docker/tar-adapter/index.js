@@ -64,7 +64,18 @@ function c(opt, files) {
   return Readable.fromWeb(tar.create(opts(opt), files));
 }
 
-const offered = { x, extract: x, t, list: t, c, create: c };
+// tar 7 also took a file list, a callback, and (for list) opt.file. npm's
+// calls pass none of those beyond what each function names here; any other
+// shape fails by name instead of being half-honoured.
+const shaped = (name, fn, arity) => (...args) => {
+  if (args.length > arity || (name === 'c' && !Array.isArray(args[1])) || (name === 't' && args[0] && args[0].file)) {
+    throw new Error(`tar adapter: tar.${name} called with a file list, a callback or opt.file it does not offer`);
+  }
+  return fn(...args);
+};
+const offered = {};
+for (const [name, fn, arity] of [['x', x, 1], ['t', t, 1], ['c', c, 2]]) offered[name] = shaped(name, fn, arity);
+Object.assign(offered, { extract: offered.x, list: offered.t, create: offered.c });
 module.exports = new Proxy(offered, {
   get(target, name) {
     if (typeof name === 'symbol' || name === '__esModule' || name === 'then') return undefined;
