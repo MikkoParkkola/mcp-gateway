@@ -134,10 +134,11 @@ impl Unread {
     }
 }
 
-/// The whole of the regular file `name` under `at`, at most `cap` bytes.
-/// The open follows no link and never waits on a FIFO, the type comes from
-/// the opened file, and the read stops one byte past the cap, so a file
-/// that grows or shrinks while it is read can give no wrong prefix.
+/// The bytes of the regular file `name` under `at`, at most `cap` of them.
+/// The open follows no link and never waits on a FIFO, and the type comes
+/// from the opened file. The read takes what it gets up to the first end of
+/// file, stopping one byte past the cap to refuse a larger file; it is not
+/// a snapshot of a file that changes while it is read.
 fn read_plain(at: impl AsFd, name: &Path, cap: u64) -> Result<Vec<u8>, Unread> {
     let mut bytes = Vec::new();
     open_plain(at, name)?
@@ -244,14 +245,18 @@ impl Install {
     ///
     /// # Errors
     ///
-    /// No single entry point, or one outside the package (a `..` or a link).
+    /// No single entry point, or one outside the package: a link on the way,
+    /// or a `..` that climbs above the package's own folder (a `..` that
+    /// stays inside it is taken back, not refused).
     pub(crate) fn bin(&self, spec: &str) -> Result<PathBuf, Refusal> {
         let name = package_name(spec);
         // The plan already refuses such names; this keeps the module from
         // depending on that: one part, or `@scope/name`, each a plain name.
-        let parts: Vec<&str> = name.split('/').collect();
+        let scoped = name.starts_with('@');
+        // The `@` is not part of the scope, so `@/name` has an empty one.
+        let parts: Vec<&str> = name.strip_prefix('@').unwrap_or(name).split('/').collect();
         let plain = |part: &&str| !part.is_empty() && *part != "." && *part != "..";
-        if parts.len() != 1 + usize::from(name.starts_with('@')) || !parts.iter().all(plain) {
+        if parts.len() != 1 + usize::from(scoped) || !parts.iter().all(plain) {
             return Err(Refusal::Command(OUTSIDE.to_owned()));
         }
         let package = Path::new("node_modules").join(name);
