@@ -46,8 +46,10 @@ impl Scripted {
         Self(Script::Start(Start::Refused(delay, refusal)))
     }
 
-    /// A start refused after `unshare` existed, its process not reaped.
-    pub(crate) fn unreaped(preview: Preview, refusal: Refusal) -> Self {
+    /// A start refused after `unshare` existed, its process killed and not
+    /// reaped, as the launcher hands it back.
+    pub(crate) fn unreaped(mut preview: Preview, refusal: Refusal) -> Self {
+        preview.kill().expect("the row's process takes the kill");
         Self(Script::Start(Start::Unreaped(Box::new(preview), refusal)))
     }
 }

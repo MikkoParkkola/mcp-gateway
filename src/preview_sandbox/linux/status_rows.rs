@@ -463,7 +463,7 @@ async fn r24_r27_the_target_holds_nothing_of_the_control_connection() {
     let mut rig = rig(&target("/bin/sh", &["-c", FD_REPORT, "sh"]));
     let control = rig.prepared.plan.control.clone();
     rig.prepared.plan.target.push(control.clone());
-    let mut started = launch_prepared(&mut rig.prepared, &gateway, deadline())
+    let started = launch_prepared(&mut rig.prepared, &gateway, deadline())
         .await
         .expect("started");
     drop(started.stdin);
@@ -516,7 +516,7 @@ async fn r24_r27_a_fetched_run_holds_nothing_of_the_control_connection() {
         .and_then(|f| f.npm.as_mut())
         .expect("an npm fetch was planned");
     npm.run_args = vec![control.clone()];
-    let mut started = launch_prepared(&mut prepared, &gateway, deadline())
+    let started = launch_prepared(&mut prepared, &gateway, deadline())
         .await
         .expect("started");
     drop(started.stdin);
@@ -540,7 +540,7 @@ async fn r29_an_escaped_session_dies_with_the_namespace() {
         return;
     };
     let script = format!("(setsid sleep {MARKER} &); exec sleep 300");
-    let mut started = start_edited(&gateway, &target("/bin/sh", &["-c", &script]), |_| {})
+    let started = start_edited(&gateway, &target("/bin/sh", &["-c", &script]), |_| {})
         .await
         .expect("started");
     assert!(
@@ -684,7 +684,7 @@ async fn the_target_gets_only_the_plans_environment() {
     let Some(gateway) = helper().await else {
         return;
     };
-    let mut started = start_edited(&gateway, &target("/usr/bin/env", &[]), |_| {})
+    let started = start_edited(&gateway, &target("/usr/bin/env", &[]), |_| {})
         .await
         .expect("started");
     drop(started.stdin);

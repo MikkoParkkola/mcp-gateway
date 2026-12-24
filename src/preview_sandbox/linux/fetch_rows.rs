@@ -724,7 +724,7 @@ async fn the_ca_snapshot_sits_under_tmp_on_this_host() {
     }
     let fake = script_package("mcp-sleeper", b"#!/bin/sh\nexec sleep 30\n");
     let registry = Registry::start(vec![fake], "CA snapshot CA").await;
-    let mut started = started_npx(&gateway, &registry, "mcp-sleeper").await;
+    let started = started_npx(&gateway, &registry, "mcp-sleeper").await;
     let unshare = started.preview.id().expect("unshare is running");
     let cmdline = std::fs::read(format!("/proc/{unshare}/cmdline")).expect("cmdline");
     let text = String::from_utf8_lossy(&cmdline).into_owned();

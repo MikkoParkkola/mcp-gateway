@@ -331,6 +331,35 @@ async fn a_started_preview_keeps_its_stdin_open() {
     };
 }
 
+/// A process that lost a pipe before its setup was done is no preview: the
+/// launch refuses it as unpiped, then kills and reaps it before returning.
+#[tokio::test]
+async fn a_process_without_its_stdout_is_refused_and_reaped() {
+    let runtime = tempfile::tempdir().expect("runtime");
+    let mut prepared = prepare(&sh(), &[], ambient(runtime.path()), Phase::Run).expect("prepared");
+    let pid = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let seen = pid.clone();
+    let spawn = stand_in(&[r#"{"setup_done":true}"#], false);
+    let spawn = move |plan: &Plan| {
+        let mut child = spawn(plan)?;
+        drop(child.stdout.take());
+        seen.store(child.id().unwrap_or(0), Ordering::SeqCst);
+        Ok(child)
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let (launched, _) = launch_with(&mut prepared, spawn, deadline, SHORT, reap_exit).await;
+    let Err(failed) = launched else {
+        panic!("a process without its stdout started");
+    };
+    assert_eq!(
+        failed.refusal,
+        Refusal::Step("launching the preview (its stdio was not piped)".into())
+    );
+    assert!(failed.unreaped.is_none(), "the process was reaped");
+    let gone = !Path::new(&format!("/proc/{}", pid.load(Ordering::SeqCst))).exists();
+    assert!(gone, "the process is gone when the launch returns");
+}
+
 /// D3, pins where the fetch step's clock starts: at the launch, so a fetch
 /// refusal's time holds a delay inside the launch (1 s, before the spawn)
 /// and not the 4 s between the prepare and the launch. A clock started
