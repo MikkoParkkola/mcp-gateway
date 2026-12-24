@@ -7,13 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.5] - 2026-12-24
+
 ### Security
 
-- **Scanning the `-full` image no longer needs any exception for node-tar.**
-  Inside the image, npm now reaches node-tar 8.2.0 through a thin adapter, so
-  npm and npx behave as before. All 18 allowlist entries for the old bundled
-  tar are gone. Replace a `-full` image with one built from this release; the
-  default image is not affected.
+- **The `-full` image no longer carries npm's vulnerable node-tar.** Its tar
+  had 18 known vulnerabilities, among them CVE-2026-140229, CVE-2026-140118
+  and CVE-2026-140119, denials of service while npm unpacks an archive.
+  npm now uses node-tar 8.2.0, and npm and npx behave as before. Replace a
+  `-full` image with one built from this release; the default image is not
+  affected.
 
 - **The `-full` image no longer carries npm's vulnerable `http-cache-semantics`
   (CVE-2026-93750).** npm's copy is replaced with 4.3.0, checked against a
@@ -32,20 +35,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A gateway that accepts identity assertions from a gateway keeps the
   person's login provider.** Before, two people with the same user id at two
   login providers were one person on the receiving gateway and could share
-  grants, permissions and cached exchanged tokens. The person's issuer is now
+  grants, permissions and cached exchanged tokens. This needs a gateway with a
+  `key_server.oidc` entry for issuer `mcp-gateway` whose sending gateway signs
+  people in through two or more login providers. The person's issuer is now
   `mcp-gateway:<n>:<tenant>`, the sender's login provider included; rules on
   issuer `mcp-gateway` still match every such person, and an assertion without
-  a `tenant` claim is refused (every gateway since 3.0.0 sends one). The mix-up
-  needs a sending gateway with two or more login providers, but every gateway
-  with a `key_server.oidc` entry for issuer `mcp-gateway` gets new ids for
-  these people and must rewrite identity grants written for the bare
-  `mcp-gateway` issuer. In a chain, upgrade the middle gateway before the
+  a `tenant` claim is refused (every gateway since 3.0.0 sends one). What to
+  do: every gateway with that entry, whatever its number of providers, gets
+  new ids for these people and must rewrite identity grants written for the
+  bare `mcp-gateway` issuer. For example, for people who sign in through
+  `https://accounts.google.com` at the sending gateway, a grant's
+  `subject.authority` becomes `mcp-gateway:27:https://accounts.google.com`
+  (27 is that address's length in bytes). In a chain, upgrade the middle
+  gateway before the
   receiving one; an assertion relayed by an older gateway is refused. A chain
   still on 3.5.3 or older that uses email rules cannot follow both this order
   and 3.5.4's "receiving key servers first": stop its assertion traffic and
-  upgrade both gateways together. Gateways
-  without that entry need nothing, unless a `key_server.oidc` issuer is written
-  in the now reserved form `mcp-gateway:<n>:<text>`, which is refused at start.
+  upgrade both gateways together. Gateways without that entry need nothing,
+  unless a `key_server.oidc` issuer is written in the now reserved form
+  `mcp-gateway:<n>:<text>`, which is refused at start.
 
 - **One person's key-server tokens draw on one rate limit and one breaker.**
   Each new token exchange used to start a fresh quota and a closed breaker for
@@ -1686,6 +1694,7 @@ credential path.
 - Configuration via YAML with Pydantic validation
 - systemd/launchd service templates
 
+[3.5.5]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.4...v3.5.5
 [3.5.4]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.3...v3.5.4
 [3.5.3]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.2...v3.5.3
 [3.5.2]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.1...v3.5.2
