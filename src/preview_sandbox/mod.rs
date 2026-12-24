@@ -23,6 +23,13 @@ mod helper_args;
 mod launch;
 #[cfg(target_os = "linux")]
 mod linux;
+// The Linux sandbox, and the macOS probe, which only its test door reaches
+// until the macOS flip.
+#[cfg(any(
+    target_os = "linux",
+    all(unix, any(test, feature = "sandbox-fixtures"))
+))]
+mod own_paths;
 // Compiled in every unix test build too, so its pure rows (test part 1)
 // run on Linux CI as well as on macOS.
 #[cfg(any(target_os = "macos", all(test, unix)))]
@@ -79,8 +86,6 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use serde::Serialize;
-#[cfg(target_os = "linux")]
-use tokio::io::AsyncReadExt as _;
 
 /// The command to preview: a program and its arguments, as typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -388,13 +393,51 @@ pub async fn probe_with_helper(gateway: &std::path::Path) -> Result<(), Refusal>
 #[cfg(target_os = "linux")]
 async fn probe_stderr(stderr: Option<tokio::process::ChildStderr>) -> String {
     let mut text = String::new();
-    if let Some(stderr) = stderr {
-        let mut capped = stderr.take(64 * 1024);
-        let read = capped.read_to_string(&mut text);
-        let _ = tokio::time::timeout(Duration::from_secs(1), read).await;
-    }
+    let read = read_capped_into(stderr, &mut text);
+    let _ = tokio::time::timeout(Duration::from_secs(1), read).await;
     text
 }
+
+/// Up to 64 KiB of `reader` into `text`; what was read stays there if the
+/// caller gives up first. The one cap every probe reads its sandbox with.
+#[cfg(any(
+    target_os = "linux",
+    all(target_os = "macos", any(test, feature = "sandbox-fixtures"))
+))]
+async fn read_capped_into<R: tokio::io::AsyncRead + Unpin>(reader: Option<R>, text: &mut String) {
+    use tokio::io::AsyncReadExt as _;
+    if let Some(reader) = reader {
+        let mut capped = reader.take(64 * 1024);
+        let _ = capped.read_to_string(text).await;
+    }
+}
+
+/// The macOS probe with the gateway binary, the launcher's path and the
+/// canary's place named, for the macOS integration rows. Test builds only.
+///
+/// # Errors
+///
+/// The [`Refusal`] the probe answers.
+#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[doc(hidden)]
+pub async fn probe_macos_with_helper(
+    gateway: &std::path::Path,
+    sandbox_exec: &std::path::Path,
+    place: CanaryPlace,
+) -> Result<(), Refusal> {
+    macos::probe_run::probe_with(gateway, sandbox_exec, place).await
+}
+
+/// Where the macOS probe's canary lies (the rows' seam).
+#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[doc(hidden)]
+pub use macos::probe_run::CanaryPlace;
+
+/// The shell step that starts the macOS helper with descriptors 0 to 2
+/// alone, for the macOS rows, which start the helper the same way.
+#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[doc(hidden)]
+pub use macos::probe_run::HELPER_START;
 
 /// The probe that got no answer by its deadline.
 fn probe_unanswered() -> Refusal {

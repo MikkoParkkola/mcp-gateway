@@ -380,15 +380,7 @@ fn build_plan(
         ProgramBind::Runtime(prefix) => read_only.push(utf8(&prefix)?),
         ProgramBind::File(file) => read_only.push(utf8(&file)?),
     }
-    let gateway_paths = [
-        Some(crate::config_persistence::gateway_data_dir()),
-        crate::home_dir::config_dir().map(|c| c.join("mcp-gateway")),
-    ];
-    for path in gateway_paths
-        .into_iter()
-        .flatten()
-        .chain(protected.iter().cloned())
-    {
+    for path in super::own_paths::gateway_own_paths(protected) {
         // Hidden where it is named and where it really is: a state directory
         // that is a symlink into a bound prefix (`/usr/...`) would otherwise
         // stay readable at its real path. Hidden paths never bind anything

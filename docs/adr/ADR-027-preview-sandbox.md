@@ -366,6 +366,20 @@ dir, runs the run profile against `/bin/cat <canary>` and requires `EPERM`, then
 other result, `sandbox-exec` missing included, refuses every command preview with the reason. ENOENT never
 counts as a working sandbox.
 
+The probe's canary lies in a fresh folder in the data dir, and its profile hides the same list every preview
+hides (`gateway_own_paths`), so a pass proves the product's list, not one made for the probe. The target is a
+shell that prints a start line, reads the canary with `cat` and prints its status; the answer is "available"
+only for that start line, a failing status and the whole line `cat: <canary>: Operation not permitted`, with
+`LC_ALL=C` so the words cannot arrive translated. The helper is started through `/bin/sh`, which closes every
+descriptor above 2 first, so descriptors the gateway itself inherited (from make, a service manager, a
+terminal multiplexer) never make it refuse. On macOS a protected path that does not exist is left out of the
+profile, since the helper takes resolved paths only; one that exists but cannot be resolved refuses. The limit
+is small: everything under `/Users` is denied anyway, so it concerns only a gateway folder outside `/Users`
+that is created while a preview runs.
+
+Before the macOS switch-on, the probe also checks that the kernel can kill by identity (macOS 14.4 or later,
+the scan's call), and refuses an older system with that one reason.
+
 ### Windows
 
 Command previews are refused (SBX.5): "command previews need a sandbox this platform does not have in 4.0.0".
