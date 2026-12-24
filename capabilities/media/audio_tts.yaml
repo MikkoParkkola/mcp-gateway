@@ -1,4 +1,4 @@
-sha256: 8ea370fc4b6d696d2fe98ae9c7c251395e62c26a677b8f9764115815a15dd363
+sha256: eef8633924f8a1fb24bba90f096b73f2a10e406d303bea7bc79b10f15c546239
 fulcrum: "1.0"
 name: audio_tts
 description: >
@@ -107,6 +107,4 @@ metadata:
     - audioData
   consumes:
     - text
-  chains_with:
-    - audio_transcribe
   docs: https://platform.openai.com/docs/api-reference/audio/createSpeech

@@ -49,6 +49,7 @@
 
 mod fixture;
 mod gateway;
+mod stall;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

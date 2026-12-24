@@ -190,9 +190,18 @@ impl SecretResolver {
     /// - **Other**: Returns error
     #[cfg(target_os = "macos")]
     fn fetch_from_keychain(service: &str) -> Result<String> {
-        let output = Command::new("security")
+        use std::process::Stdio;
+        // Spawned alone (`spawn_alone`): a backend forked at the same instant
+        // could keep this pipe open, and the read below would never end.
+        // Stdio as `output()` sets it.
+        let mut command = Command::new("security");
+        command
             .args(["find-generic-password", "-s", service, "-w"])
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let output = crate::transport::spawn_alone(|| command.spawn())
+            .and_then(std::process::Child::wait_with_output)
             .map_err(|e| Error::Config(format!("Failed to access macOS Keychain: {e}")))?;
 
         if output.status.success() {
