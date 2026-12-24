@@ -11,6 +11,7 @@
 
 #[cfg(target_os = "macos")]
 mod helper;
+pub(super) mod home_info;
 pub(super) mod plan;
 pub(super) mod probe;
 // Only the probe's test door runs it until the macOS flip.
