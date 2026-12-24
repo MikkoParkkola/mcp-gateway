@@ -49,6 +49,41 @@ fn u2_static_code_mode_marks_search_and_execute() {
     assert!(plain.is_empty(), "{plain:?}");
 }
 
+/// u4: a surfaced backend tool in the served list keeps its entry as the
+/// backend gave it, unmarked, while the two meta-tools are marked. Mutant:
+/// the mark applied after surfaced tools are appended.
+#[test]
+fn u4_a_surfaced_backend_tool_stays_unmarked() {
+    let definition = crate::capability::parse_capability(
+        "name: pinned_lookup\ndescription: a surfaced lookup\nproviders:\n  primary:\n    \
+         service: rest\n    config:\n      base_url: https://example.invalid\n      path: /x\n",
+    )
+    .expect("the fixture capability parses");
+    let backend = Arc::new(crate::capability::CapabilityBackend::new(
+        "pins",
+        Arc::new(crate::capability::CapabilityExecutor::new()),
+    ));
+    backend
+        .register_capability(definition)
+        .expect("the fixture capability registers");
+    let meta = MetaMcp::new(Arc::new(BackendRegistry::new()));
+    meta.set_capabilities(backend);
+    let meta = meta.with_surfaced_tools(vec![crate::config::SurfacedToolConfig {
+        server: "pins".to_owned(),
+        tool: "pinned_lookup".to_owned(),
+    }]);
+    let (marked, plain) = marked_and_not(&meta.handle_tools_list(RequestId::Number(4)));
+    assert!(
+        plain.iter().any(|name| name == "pinned_lookup"),
+        "premise: the surfaced tool is listed: {plain:?}"
+    );
+    assert_eq!(
+        marked,
+        ["gateway_search_tools", "gateway_invoke"],
+        "{plain:?}"
+    );
+}
+
 /// u3: Code Mode turned on by the URL takes its own route and is marked the
 /// same. Mutant: the mark on the served route only.
 #[test]
