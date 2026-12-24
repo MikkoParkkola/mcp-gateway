@@ -588,10 +588,11 @@ SUBSHELL_WORDS = re.compile(r"\b(eval|coproc)\b")
 
 
 def trap_window_hits(text: str) -> list[str]:
-    """Lines of the wrapper, from its forwarding trap line to the line that sets the trap to ignore, that hold one
-    of the forms above, or that call in the foreground (no trailing `&`) a function of the script whose body holds
-    one: the original wrapper's `sample start` was such a call. Comment lines are skipped: they run nothing. A text
-    check of this one script, not a parser."""
+    """Lines of a script, from its first forwarding trap line to the line that sets traps to ignore, that hold one
+    of the forms above, or that call in the foreground a function of the script whose body holds one (the original
+    wrapper's `sample start` was such a call). A call counts at any command position: line start, after `;`, `&&`,
+    `||` or `|`, and after `if`, `then`, `do` and the like; only a call ended by a lone `&` runs in a child. Comment
+    lines are skipped: they run nothing. A text check of these scripts, not a parser."""
     lines = text.splitlines()
 
     def nested(line: str) -> bool:
@@ -606,17 +607,26 @@ def trap_window_hits(text: str) -> list[str]:
             risky.add(name)
         if line == "}":
             name = None
-    first = next((i for i, l in enumerate(lines) if l.startswith("trap '") and "TERM INT HUP" in l), None)
-    last = next((i for i, l in enumerate(lines) if l.strip() == "trap '' TERM INT HUP"), None)
+    first = next((i for i, l in enumerate(lines) if l.startswith("trap '") and not l.startswith("trap ''")), None)
+    last = next((i for i, l in enumerate(lines) if l.strip().startswith("trap '' ")), None)
     if first is None or last is None or last < first:
         return ["the forwarding trap line or the ignore line is missing"]
+    keywords = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "(", "time"}
     hits = []
     for i in range(first, last):
         code = lines[i].strip()
         if code.startswith("#"):
             continue
-        calls = code.split()[0] in risky if code else False
-        if nested(code) or (calls and not code.endswith("&")):
+        parts = re.split(r"(&&|\|\||;|\||&)", code)
+        foreground_call = False
+        for k in range(0, len(parts), 2):
+            words = [w for w in parts[k].split()]
+            while words and words[0] in keywords:
+                words.pop(0)
+            ender = parts[k + 1] if k + 1 < len(parts) else ""
+            if words and words[0] in risky and ender != "&":
+                foreground_call = True
+        if nested(code) or foreground_call:
             hits.append(f":{i + 1} {code}")
     return hits
 
@@ -630,12 +640,19 @@ def text_rule_rows() -> list[tuple[str, bool, str]]:
     out = [("W20 no nested command in the wrapper's shell from the trap line to the ignore line", not hits,
             "; ".join(hits))]
     planted = ("x=$(date)", "x=`date`", "read -r x < <(date)", "echo x > >(cat)", "x=$[1+1]", "x=${ date; }",
-               "x=${| REPLY=1; }", "x=$((1+1))", "eval x", "coproc cat", "sample running")
+               "x=${| REPLY=1; }", "x=$((1+1))", "eval x", "coproc cat", "sample running",
+               "if sample running; then :; fi", "true && sample running", "sample running | cat")
     lines = text.splitlines()
     loop = next((i for i, l in enumerate(lines) if l == "while :; do"), None)
-    missed = [form for form in planted if loop is None or not any(
-        hit.endswith(" " + form) for hit in trap_window_hits("\n".join(lines[:loop + 1] + ["  " + form]
-                                                                       + lines[loop + 1:])))]
+
+    def planted_hits(form: str) -> list[str]:
+        return trap_window_hits("\n".join(lines[:loop + 1] + ["  " + form] + lines[loop + 1:]))
+
+    missed = [form for form in planted if loop is None or not any(hit.endswith(" " + form)
+                                                                   for hit in planted_hits(form))]
+    # A sample launched with a lone `&` runs in a child: that is the fix, not a hit.
+    if loop is not None and any(hit.endswith(" sample running &") for hit in planted_hits("sample running &")):
+        missed.append("flagged: sample running &")
     out.append(("W20 each nested form planted in the loop is caught", not missed, f"missed: {missed}"))
     return out
 
