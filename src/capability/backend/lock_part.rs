@@ -270,6 +270,21 @@ impl CapabilityBackend {
         }
     }
 
+    /// [`Self::refresh_lock`] right after this process wrote `written`: a read
+    /// that finds no usable lock leaves `written` in force, not the lock that
+    /// stood before the write.
+    #[cfg(feature = "webui")]
+    pub(crate) async fn refresh_after_write(&self, written: Lock) {
+        let observed = self.read_lock_once().await;
+        {
+            let _one_at_a_time = self.hold_lock_refresh().await;
+            self.lock.write().hold_written(written);
+        }
+        if let Some(observed) = observed {
+            self.log_lock(&observed);
+        }
+    }
+
     /// The read and the state write, one refresh at a time: a later read
     /// always lands last. Returns the observation when it is news: the first
     /// look (even when it equals the initial `Missing`) or a change from the last.

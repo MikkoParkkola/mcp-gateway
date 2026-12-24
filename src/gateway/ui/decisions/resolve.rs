@@ -435,7 +435,7 @@ fn answer_again(done: &Outcome, request: &ResolveRequest) -> Response {
             "already_recorded": true,
         }))
         .into_response(),
-        (OutcomeKind::Capability, ResolveAction::Accept) => match done.status {
+        (OutcomeKind::Capability, ResolveAction::Accept) => match &done.status {
             Some(status) => {
                 Json(super::accept::answer(&done.event_id, status, true)).into_response()
             }

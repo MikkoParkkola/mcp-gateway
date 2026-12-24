@@ -268,10 +268,9 @@ impl DecisionSet {
         }
     }
 
-    /// Mark `source`'s replay finished: once every replay has, the held live
-    /// events are applied and the source is `Ready`. If a held event was
-    /// dropped meanwhile, the source stays `Unavailable` and this answers
-    /// `false`: the replay must run again to read it back from the log.
+    /// End `source`'s replay; once all have ended, held live events apply and
+    /// the source is `Ready`. A held event dropped meanwhile keeps it
+    /// `Unavailable` and answers `false`: replay again to read it back.
     pub(crate) fn replay_done(&mut self, source: Source) -> bool {
         if self.held_lost.remove(&source) {
             // This log's held events are re-read by its next replay; another
@@ -403,10 +402,9 @@ impl DecisionSet {
         requested.closed.extend(decision.closes);
     }
 
-    /// Apply UI decisions now, never held behind a replay: the resolve route
-    /// folds what it just wrote so the item leaves the queue at once, and the
-    /// start folds the ones the governance audit recorded. A decision is
-    /// order-independent, so applying the same one again changes nothing.
+    /// Apply UI decisions at once, never held behind a replay: the resolve
+    /// route folds its own write so the item leaves the queue now, and startup
+    /// folds the audit's. Order does not matter; a repeat changes nothing.
     pub(crate) fn apply_decisions(&mut self, decisions: Vec<UiDecision>) {
         for decision in decisions {
             self.fold_decided(decision);
@@ -660,12 +658,14 @@ pub(crate) struct Outcome {
 }
 
 /// What an approval's answer reported beyond the lock commit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ApprovalStatus {
     /// Whether the committed audit event was appended.
     pub(crate) audit_recorded: bool,
     /// Whether the reload after the commit worked.
     pub(crate) reloaded: bool,
+    /// The files the accept stopped serving because the lock refuses them.
+    pub(crate) off: Vec<String>,
 }
 
 /// The kind of decision a recorded [`Outcome`] resolved.
