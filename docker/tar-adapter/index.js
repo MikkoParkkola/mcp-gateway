@@ -45,14 +45,15 @@ function x(opt = {}) {
 
 // tar.t / tar.list: npm writes the whole archive with end(buffer) and reads
 // the entries right after, so the listing runs synchronously inside end().
-// That buffers the archive, which npm already holds in memory as one buffer,
-// so this adds no new limit; extraction (x) never takes this path.
+// Extraction (x) never takes this path.
 function t(opt = {}) {
   const chunks = [];
-  const out = new Writable({ write(chunk, encoding, cb) { chunks.push(Buffer.from(chunk)); cb(); } });
+  const out = new Writable({ write(chunk, encoding, cb) { chunks.push(chunk); cb(); } });
   out.end = (chunk) => {
-    if (chunk) chunks.push(Buffer.from(chunk));
-    try { tar.listSync({ ...opts(opt), input: Buffer.concat(chunks) }); out.emit('finish'); out.emit('end'); }
+    if (chunk) chunks.push(chunk);
+    // The usual case, end(tarball) with nothing before it, is used as it is.
+    const input = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+    try { tar.listSync({ ...opts(opt), input }); out.emit('finish'); out.emit('end'); }
     catch (err) { out.emit('error', err); }
     return out;
   };

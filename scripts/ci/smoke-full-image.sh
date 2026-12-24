@@ -393,7 +393,11 @@ mcp_post 10 '{"jsonrpc":"2.0","method":"notifications/initialized"}' -o /dev/nul
 mcp_post 240 '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"gateway_list_tools","arguments":{"server":"everything"}}}' \
   -o "${CALLDIR}/list.body" || fail "the npx backend's tool listing did not answer: $(call_log_tail)"
 LIST_BODY="$(cat "${CALLDIR}/list.body")"
-[[ "${LIST_BODY}" == *'echo'* && "${LIST_BODY}" != *'"isError":true'* ]] \
+# Parsed, not grepped: the reply with id 3 must be a result, not an error, and
+# list a tool named exactly echo (the image's own node reads it).
+docker run -e DO_NOT_TRACK=1 --rm -i --pull never --entrypoint node \
+  -v "$(cd "$(dirname "$0")" && pwd)/smoke-tools-list-has.js:/check.js:ro" "${IMAGE}" /check.js 3 echo \
+  < "${CALLDIR}/list.body" \
   || fail "the npx-launched MCP server did not list its tools: ${LIST_BODY} $(call_log_tail)"
 echo "call case: the npx-launched MCP server answered tools/list"
 mcp_post 90 '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"gateway_invoke","arguments":{"server":"slow","tool":"slow_answer","arguments":{}}}}' \
