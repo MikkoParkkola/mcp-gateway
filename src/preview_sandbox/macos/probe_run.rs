@@ -92,9 +92,9 @@ pub(super) fn fresh_folder(
     )))
 }
 
-/// A random suffix for one folder name.
+/// A random suffix for one folder name: a temp name, not a secret.
 fn random() -> String {
-    uuid::Uuid::new_v4().simple().to_string()
+    crate::ids::new_v4().simple().to_string()
 }
 
 /// UTF-8 text of `path`, as the plan carries it.
