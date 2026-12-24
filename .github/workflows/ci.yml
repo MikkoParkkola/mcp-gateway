@@ -24,6 +24,9 @@ jobs:
     env:
       # As macos-shards: the 3-core, 7 GB runner swapped at the default.
       CARGO_BUILD_JOBS: 2
+      # The lib test part that holds src/preview_sandbox (test-parts.tsv), as
+      # CI builds the lib tests one part at a time.
+      MCP_GATEWAY_TEST_PART: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
