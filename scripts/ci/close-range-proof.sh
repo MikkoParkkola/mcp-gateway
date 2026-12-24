@@ -11,6 +11,8 @@ side="$1"
 ROW=preview_sandbox::linux::status_rows::r26i_an_inherited_descriptor_is_closed_before_the_first_check
 INT=inherited_descriptors_are_closed_and_the_preview_runs
 export MCP_GATEWAY_TEST_HOME_DIR="$(mktemp -d)"
+# The private-home check wants these unset (the runner sets XDG_CONFIG_HOME).
+unset XDG_CONFIG_HOME MCP_GATEWAY_CONFIG_DIR
 cargo build --all-features --bin mcp-gateway
 export PREVIEW_SANDBOX_GATEWAY_BIN="$PWD/target/debug/mcp-gateway"
 
