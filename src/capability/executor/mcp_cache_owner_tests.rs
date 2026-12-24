@@ -93,6 +93,20 @@ fn k2n_a_named_caller_on_a_single_user_gateway_owns_the_entry() {
     assert_eq!(hit.stored_by.as_deref(), Some(STORING));
 }
 
+/// k2o: a caller whose child name is exactly the shared child's keys into the
+/// shared child's entries, so its entry counts as shared and names no
+/// storing call. Mutant: shared decided by the variant, not by the key.
+#[test]
+fn k2o_a_caller_named_like_the_shared_child_is_shared() {
+    assert_eq!(super::Child::Shared.name(), "operator", "premise");
+    let named = super::Child::Named("operator".to_owned());
+    assert_eq!(named.owner(), EntryOwner::Shared);
+    assert_eq!(
+        super::Child::Named("alice".to_owned()).owner(),
+        EntryOwner::OneCaller
+    );
+}
+
 /// k2m: on a multi-user gateway a child is one caller's. Mutant: every child
 /// key read as shared.
 #[test]

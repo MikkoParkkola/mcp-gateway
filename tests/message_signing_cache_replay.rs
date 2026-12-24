@@ -47,6 +47,15 @@ fn now_unix() -> u64 {
 
 /// Verify `response` with the independent oracle, for `request_id` and `nonce`.
 async fn verify(response: &Value, request_id: &str, nonce: &str) {
+    let (accepted, stderr) = oracle(response, request_id, nonce).await;
+    assert!(
+        accepted,
+        "oracle refused the {request_id} delivery: stderr={stderr} wire={response}"
+    );
+}
+
+/// The oracle's verdict on `response`, and what it printed to stderr.
+async fn oracle(response: &Value, request_id: &str, nonce: &str) -> (bool, String) {
     let input = json!({
         "wire": serde_json::to_string(response).expect("serialize delivered wire"),
         "options": {
@@ -61,11 +70,7 @@ async fn verify(response: &Value, request_id: &str, nonce: &str) {
     let Some(status) = run.status else {
         panic!("{}", run.timeout_message());
     };
-    assert!(
-        status.success(),
-        "oracle refused the {request_id} delivery: stderr={} wire={response}",
-        run.stderr
-    );
+    (status.success(), run.stderr)
 }
 
 /// A fresh random nonce per request, made at run time rather than written
@@ -145,6 +150,12 @@ async fn a_cache_hit_is_signed_for_its_own_nonce() {
     assert!(marker(&first).is_none(), "a live answer is marked: {first}");
     verify(&first, "cache-1", &cache_nonce_1).await;
     verify(&second, "cache-2", &cache_nonce_2).await;
+    // The signature covers the marker: the hit with only its age changed is
+    // refused.
+    let mut aged = second.clone();
+    aged["result"]["_meta"]["io.mcp-gateway/cache"]["age_secs"] = json!(9999);
+    let (accepted, _) = oracle(&aged, "cache-2", &cache_nonce_2).await;
+    assert!(!accepted, "a hit with a changed age verified: {aged}");
     assert_ne!(signature_of(&first), signature_of(&second));
     gateway.stop().await;
 }

@@ -120,6 +120,97 @@ async fn c1b_a_hit_names_its_age_and_the_call_that_stored_it() {
     );
 }
 
+/// `meta` with `docs:read` surfaced, so a client can call it by its own name.
+fn surfaced(meta: MetaMcp) -> MetaMcp {
+    meta.with_surfaced_tools(vec![crate::config::SurfacedToolConfig {
+        server: "docs".to_owned(),
+        tool: "read".to_owned(),
+    }])
+}
+
+/// `read` called by its own name as alice (the native shape: the result is
+/// the tool result itself), delivered in a cell of its own.
+async fn read_by_name(meta: &MetaMcp) -> serde_json::Value {
+    crate::gateway::delivery_facts::scope(async {
+        let response = Box::pin(meta.handle_tools_call(
+            RequestId::Number(3),
+            "read",
+            json!({}),
+            Some("session-1"),
+            named("alice"),
+        ))
+        .await;
+        serde_json::to_value(&response).expect("serialises")
+    })
+    .await
+}
+
+/// n1: a direct caller's cached hit says so too: age and storing call on
+/// the delivered result. Mutant: only the wrapped shape marked.
+#[tokio::test]
+async fn n1_a_hit_by_name_names_its_age_and_storing_call() {
+    let (meta, gates) = gateway(&["docs"]).await;
+    let meta = surfaced(meta);
+    let live = read_by_name(&meta).await;
+    assert!(marker(&live).is_none(), "a live answer is marked: {live}");
+    let stored = live["result"]["_trace_id"].clone();
+    assert!(
+        stored.is_string(),
+        "premise: the answer names its call: {live}"
+    );
+    let moved = backdate(&meta, 30);
+    let hit = read_by_name(&meta).await;
+    assert_eq!(gates[0].reads(), 1, "premise: the second read is a hit");
+    let mark = marker(&hit).unwrap_or_else(|| panic!("the hit carries no marker: {hit}"));
+    let age = mark["age_secs"].as_u64().unwrap_or(u64::MAX);
+    assert!(
+        (moved..=moved + 1).contains(&age),
+        "age_secs {age}, want {moved}"
+    );
+    assert_eq!(
+        mark["stored_by"], stored,
+        "stored_by names the storing call"
+    );
+}
+
+/// n2: a direct caller's answer whose `_meta` the backend sent as a
+/// non-object is left as sent and unmarked. Mutant: the backend's `_meta`
+/// overwritten.
+#[tokio::test]
+async fn n2_an_odd_meta_by_name_is_left_as_sent() {
+    let (meta, gates) = gateway(&["docs"]).await;
+    *gates[0].meta.lock() = Some(json!("odd"));
+    let meta = surfaced(meta);
+    let _ = read_by_name(&meta).await;
+    let hit = read_by_name(&meta).await;
+    assert_eq!(gates[0].reads(), 1, "premise: the second read is a hit");
+    assert_eq!(hit["result"]["_meta"], json!("odd"), "{hit}");
+}
+
+/// g1: a chain of two cached steps stored by two calls at different times is
+/// marked with the older entry's age and names no storing call, since the
+/// answer has two. Mutants: the younger age kept; one step's trace id kept.
+#[tokio::test]
+async fn g1_two_cached_steps_give_the_older_age_and_no_storing_call() {
+    let (meta, gates) = gateway(&["docs"]).await;
+    let meta = meta.with_code_mode(true);
+    let first = json!({"tool": "docs:read", "arguments": {}});
+    let second = json!({"tool": "docs:read", "arguments": {"q": 1}});
+    let _ = chain(&meta, json!([first.clone()])).await;
+    let moved = backdate(&meta, 30);
+    let _ = chain(&meta, json!([second.clone()])).await;
+    let response = chain(&meta, json!([first, second])).await;
+    assert_eq!(gates[0].reads(), 2, "premise: both steps were hits");
+    let mark =
+        marker(&response).unwrap_or_else(|| panic!("the chain carries no marker: {response}"));
+    let age = mark["age_secs"].as_u64().unwrap_or(0);
+    assert!(age >= moved, "age_secs {age}, want the older {moved}");
+    assert!(
+        mark.get("stored_by").is_none(),
+        "a two-entry answer named one storing call: {response}"
+    );
+}
+
 /// c4: an answer from the backend carries no marker. Mutant: every answer
 /// marked.
 #[tokio::test]

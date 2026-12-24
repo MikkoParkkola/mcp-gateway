@@ -20,6 +20,7 @@ fn every_member() -> Value {
             "provenance": {"p": 1},
             "io.mcp-gateway/executionOutcome": "not_executed",
             "io.mcp-gateway/reason": "r",
+            "io.mcp-gateway/cache": {"age_secs": 1},
             "io.modelcontextprotocol/serverInfo": {"name": "b"},
             "io.mcp-gateway/signature-chain": [],
             "backend.example/own": 1,

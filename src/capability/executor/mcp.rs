@@ -56,6 +56,17 @@ impl Child {
             Self::Shared => SHARED_CHILD,
         }
     }
+
+    /// Who reads this child's cache entries back, decided by the key: every
+    /// entry under the shared child's name is shared, a caller who happens to
+    /// carry that exact name included, so its trace id never reaches them.
+    pub(crate) fn owner(&self) -> crate::cache::EntryOwner {
+        if self.name() == SHARED_CHILD {
+            crate::cache::EntryOwner::Shared
+        } else {
+            crate::cache::EntryOwner::OneCaller
+        }
+    }
 }
 
 /// [`child`]'s name.

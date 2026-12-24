@@ -286,14 +286,20 @@ impl ResponseCache {
     pub(crate) fn backdate_for_test(&self, by: Duration) -> Duration {
         // A monotonic clock younger than `by` (a freshly booted host) cannot
         // go back that far: nothing moves, and the row reads the real age.
-        let mut moved = by;
+        // Every entry is checked before any moves, so none is moved alone.
+        let reachable = self
+            .entries
+            .iter()
+            .all(|entry| entry.cached_at.checked_sub(by).is_some());
+        if !reachable {
+            return Duration::ZERO;
+        }
         for mut entry in self.entries.iter_mut() {
-            match entry.cached_at.checked_sub(by) {
-                Some(earlier) => entry.cached_at = earlier,
-                None => moved = Duration::ZERO,
+            if let Some(earlier) = entry.cached_at.checked_sub(by) {
+                entry.cached_at = earlier;
             }
         }
-        moved
+        by
     }
 
     /// Store a value in the cache with the given TTL.
