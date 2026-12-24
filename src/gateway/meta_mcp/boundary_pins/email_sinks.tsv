@@ -11,7 +11,7 @@ src/key_server/oidc/verified.rs	VerifiedIdentity::fmt	read	1	the redacting Debug
 src/projection/engine.rs	build_actor	read	1	reads ActorSpec.email, a projection setting naming where an email sits in a record; not a verified identity's email
 src/key_server/audit.rs	SafeIdentity::of	read	1	hashes the email into email_hash for the audit record; the email itself is not written
 src/key_server/oidc.rs	IdTokenClaims::fmt	read	1	the claims Debug reports only whether an email is present, never its text
-src/config/features/key_server.rs	KeyServerConfig::validate_policy_match	body	e2f0b53ec7ef30b2a5f58cc4fc47373bff98e42066b571ff1fe884d43143a9b3	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
+src/config/features/key_server.rs	KeyServerConfig::validate_policy_match	body	ff84d684bb525230ab32fc343d1b958d3a85bff858347ce28cb90d1d22387c9a	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
 src/control_plane/role_mapping.rs	ControlPlaneRoleMappingConfig::validate	body	e54ad223b65bba818488060b2e5d14e21b1d22f834402bb7dd5db558ad3efa18	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
 src/events/records.rs	StoredIdentity::from	body	db04091fcfab91ca813c6d7bec7d3e0ce78d972be2cac28cec20df0c73b76425	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
 src/events/records.rs	StoredIdentity::verified	body	3170773edf3973ca1c9333f1468bac3c4c33d58b3d82fdebb81f989e04d0510a	the reviewed body of the reader in the read row above; an edit to it is a reviewed change

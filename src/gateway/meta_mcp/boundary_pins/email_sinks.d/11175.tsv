@@ -8,10 +8,10 @@ src/key_server/oidc.rs	identity_from_claims	read	2	the verifier's claims step: k
 src/key_server/oidc/verified.rs	VerifiedIdentity::trusted_domain	read	1	the accessor deriving the trusted address's domain
 src/key_server/policy.rs	judge	read	4	compares the verifier's trusted address with a policy rule's email or domain; no log field
 src/config/features/key_server.rs	KeyServerConfig::validate_email_trust	body	0697dab3a16d6bc57da648773189dc1dfc9022f9891a57b7c0172d31897705ef	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
-src/control_plane/role_mapping.rs	ControlPlaneRoleRule::judge	body	ba6f920d289534caf22fa594ded3ac0002b385dd836b33204a2dbd699c65d7ed	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
+src/control_plane/role_mapping.rs	ControlPlaneRoleRule::judge	body	0ce53035badde8dd3b888b310c683b594d8839fbe91d797319e18790179ade5f	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
 src/identity_propagation/mod.rs	SignedAssertionStrategy::mint	body	6583ce809791734423c9371db5f2a0fed5e3ab4ce2ce2427159ba8d4d5e7488d	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
 src/identity_propagation/token_exchange.rs	asserted_facts	body	15a87833f4de2911faf36b9e89065027730ffb48518feb4502dc59fd13b9e581	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
 src/key_server/email_trust.rs	EmailClaims::trusted	body	b0b7d419b7aa19ec0ca6dbd4f15b49ae9ea28e2be150edecbdee1141e1bb7861	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
-src/key_server/oidc.rs	identity_from_claims	body	63855ddfc0a1e4c3dace2b61d5785cf69dc736ef48bd480d19b2a796febe75fb	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
+src/key_server/oidc.rs	identity_from_claims	body	015a86b808a4c1f406495fe2e9c7990347a47940eb60df4a15919a8a8f5378b1	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
 src/key_server/oidc/verified.rs	VerifiedIdentity::trusted_domain	body	0f5dfd42ba1f891b66608d5bd7d6a74e6f893052979fd0d1ded6fb5cd00779d1	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
-src/key_server/policy.rs	judge	body	8938d37b9d272cb47d3772fb3c990e870f5de444ac4c663867aa6cca968e67c4	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
+src/key_server/policy.rs	judge	body	b6f0ae2ba3d0bed42e61c0f348ef38f8ace7a07124070a550c097903984f3cfa	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
