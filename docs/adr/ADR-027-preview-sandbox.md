@@ -285,9 +285,19 @@ binds (so `subprocess.DEVNULL` and the like work); no `mach-lookup` of the keych
 (checked on macOS 27.0.1: a deny after an allow denies, the same deny before the allow does not): `deny file-read*` and
 `deny file-write*` on `/usr/local`, as Linux masks it, on all of `/Users`, and on all of `/System/Volumes`
 (the data volume's own spelling of `/Users` and `/usr/local`, which the `/System` allow would otherwise
-reopen; nothing a preview needs lives only there); then allow reads of the command
-interpreter's binary directory plus the library directories it needs (never a whole Homebrew prefix, and an
-NVM `node` under the user's own home is allowed back here, after the home deny), and reads and writes of the
+reopen; nothing a preview needs lives only there); then the node the command runs, by a closed table matched on
+node's canonical path (every other program outside the system roots, and every Python, is refused by name before
+any process starts): Homebrew's `/opt/homebrew/Cellar/node[@digits]/<v>/bin/node` gets all of `Cellar` and `opt`
+read only (node links its dependency kegs through `opt`, and one keg alone exits at load; the store holds public
+software and no user files), npm's package `lib/node_modules/npm` and nothing else under the prefix, then `etc` and
+`var` denied again and the one file `^/opt/homebrew/etc/openssl@[0-9.]+/openssl\.cnf$` reopened (Homebrew
+OpenSSL reads its default configuration at start); nvm's `<user home>/.nvm/versions/node/<v>/bin/node` and the
+node.org installer's `/usr/local/bin/node` get that file and their npm package only, never the global packages
+beside it. Every allowed path's ancestors, and the preview home's, are readable as metadata only (node resolves
+real paths through each). Both profiles also allow six named sysctl reads, `hw.pagesize_compat` and the five
+`uname()` reads, without which node aborts (measured on macOS 15.8.3; nothing else of the kind, no mach
+service), so a previewed package can read the Mac's host name, and with no network in the run phase it can show
+it only in its own answers. Then reads and writes of the
 preview home, whose disk image is attached outside every denied path; right after that allow, denies of
 `file-write-mode`, `file-write-flags`, `file-write-acl` and `file-write-owner` on the home's own entry, so the home keeps its mode,
 flags, ACL, owner and group (measured on macOS 27.2: a raw `acl_set_file` on the home entry, with the qualifier UUID already
@@ -362,7 +372,7 @@ volume by its backing image, a lock on the preview directory, a quarantine for n
 separate, later step.
 
 **Probe and refusal (SBX.5).** At gateway start the launcher creates a canary file under the gateway's data
-dir, runs the run profile against `/bin/cat <canary>` and requires `EPERM`, then runs `<interpreter> --version` under the same profile with the real preview home and requires success ("Operation not permitted"); any
+dir, runs the run profile against `/bin/cat <canary>` and requires `EPERM`; any
 other result, `sandbox-exec` missing included, refuses every command preview with the reason. ENOENT never
 counts as a working sandbox.
 
@@ -384,8 +394,9 @@ that is created while a preview runs.
 Before the macOS switch-on, the probe also checks that the kernel can kill by identity (previews are promised on macOS 15 or later;
 the function lookup decides, so 14.4 to 14.8 get previews untested and unpromised; the scan's call), and refuses a system without it with that one reason, saying "macOS 15 or later"; the switch-on passes the probe the
 same extra protected paths the launch gets (the loaded config file's folder, `protected_dir`), through the one
-argument both take; and the interpreter check (`<interpreter> --version` under the run profile) comes with
-the interpreter work, not with this probe.
+argument both take. The probe has no interpreter leg: before each preview the helper runs `<node> --version`
+under that preview's own run profile, and a node that does not start there is that preview's refusal, named, before
+the command runs.
 
 ### Windows
 
