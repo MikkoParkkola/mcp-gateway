@@ -390,7 +390,11 @@ pub(crate) fn observation_key(
 pub(crate) fn identity_binding_prefix(
     subject: &crate::identity_grants::GrantSubject,
 ) -> Option<String> {
-    if !url::Url::parse(subject.authority()).is_ok_and(|url| url.has_host()) {
+    let authority = subject.authority();
+    // A received gateway assertion's issuer is no URL host, but it keys a
+    // slot like one.
+    let assertion = crate::key_server::email_trust::assertion_tenant(authority).is_some();
+    if !assertion && !url::Url::parse(authority).is_ok_and(|url| url.has_host()) {
         return None;
     }
     // The verified identity's own actor-id formula rather than a restatement,

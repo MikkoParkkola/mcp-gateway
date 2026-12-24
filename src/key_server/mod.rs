@@ -35,6 +35,11 @@
 #[cfg(tp5)]
 #[cfg(test)]
 mod assertion_tenant_tests;
+/// Received assertions at the edges: older middle gateways, exact issuer
+/// shapes, eviction, the public-provider safeguard, a real mint and verify.
+#[cfg(tp5)]
+#[cfg(test)]
+mod assertion_chain_tests;
 pub mod audit;
 /// The per-identity token cap holds under concurrent mints.
 #[cfg(tp5)]

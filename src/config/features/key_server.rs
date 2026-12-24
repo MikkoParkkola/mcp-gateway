@@ -340,8 +340,10 @@ impl KeyServerConfig {
                      agent_oauth, api_key); use the provider's real https issuer URL"
                 )));
             }
-            // Only a received gateway assertion may carry this shape.
-            if crate::key_server::email_trust::assertion_tenant(issuer).is_some() {
+            // Only a received gateway assertion may carry this shape; the
+            // verifier keys on the exact string, so that is judged too.
+            let shaped = |s: &str| crate::key_server::email_trust::assertion_tenant(s).is_some();
+            if shaped(issuer) || shaped(&provider.issuer) {
                 return Err(Error::ConfigValidation(format!(
                     "key_server.oidc[{idx}].issuer is a received-assertion authority; name the \
                      `mcp-gateway` entry or the provider's real https issuer URL"
@@ -418,7 +420,9 @@ impl KeyServerConfig {
             }
         }
         let issuer_only = m.email.is_none() && m.domain.is_none() && m.group.is_none();
-        if issuer_only && is_public_multi_tenant_issuer(&m.issuer) {
+        // A full assertion issuer is judged by the provider it names.
+        let judged = crate::key_server::email_trust::assertion_origin(&m.issuer);
+        if issuer_only && is_public_multi_tenant_issuer(judged) {
             return refuse(format!(
                 "issuer-only rule on multi-tenant issuer '{}' admits every account it issues \
                  for our audience; add a domain, email or group condition",
@@ -509,6 +513,8 @@ pub struct PolicyMatchConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain: Option<String>,
     /// Exact OIDC issuer URL. Required; must equal a `key_server.oidc[].issuer`.
+    /// `mcp-gateway` matches every received gateway assertion; its full form
+    /// `mcp-gateway:<n>:<provider>` matches the people of one provider.
     pub issuer: String,
     /// Exact email address, ASCII case-insensitive. Matches only a verified
     /// email.

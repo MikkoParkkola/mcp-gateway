@@ -47,6 +47,23 @@ pub(crate) fn provider_issuer(issuer: &str) -> &str {
     }
 }
 
+/// The login provider at the start of a chain of gateways: the innermost
+/// tenant of nested [`assertion_authority`] strings, or `issuer` itself.
+pub(crate) fn assertion_origin(issuer: &str) -> &str {
+    let mut origin = issuer;
+    while let Some(inner) = assertion_tenant(origin) {
+        origin = inner;
+    }
+    origin
+}
+
+/// Whether a rule naming `rule_issuer` covers an identity with
+/// `identity_issuer`: the exact issuer, or the `mcp-gateway` entry for every
+/// received assertion. Policy and role mapping both judge through this.
+pub(crate) fn issuer_matches(rule_issuer: &str, identity_issuer: &str) -> bool {
+    identity_issuer == rule_issuer || provider_issuer(identity_issuer) == rule_issuer
+}
+
 /// Whether `issuer` is Google, whose email trust is built in (the `hd` rule)
 /// rather than opted in.
 pub(crate) fn is_google_issuer(issuer: &str) -> bool {
