@@ -145,13 +145,15 @@ fn a_link_at_any_part_of_a_read_refuses() {
     assert!(open(&pkg).is_err(), "a linked install folder opens");
 }
 
-/// Kills "the package name is joined as given": a spec whose name is `..`,
-/// `@s/..` or `../x` names a folder outside `node_modules`, each holding a
-/// real package here, and refuses without reading it.
+/// Kills "the package name is joined as given": a spec whose name is `..`
+/// or `../x` names a folder outside `node_modules`, and `@s/..` leaves the
+/// scoped package while staying under `node_modules`; each folder holds a
+/// real package here, and every such spec refuses without reading it.
 #[test]
 fn a_package_name_that_leaves_node_modules_refuses() {
     let (_home, pkg, _canary) = home();
     let manifest = br#"{"name":"p","bin":"bin.js"}"#;
+    std::fs::create_dir_all(pkg.join("node_modules/@s")).expect("scope");
     for dir in [pkg.clone(), pkg.join("node_modules"), pkg.join("x")] {
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::write(dir.join("package.json"), manifest).expect("manifest");
@@ -165,6 +167,29 @@ fn a_package_name_that_leaves_node_modules_refuses() {
             "{spec}: {refused}"
         );
     }
+}
+
+/// Kills "the `@` counts as the scope": a spec with an empty scope, `@/p`,
+/// refuses even when `node_modules/@/p` holds a real package.
+#[test]
+fn an_empty_scope_refuses() {
+    let (_home, pkg, _canary) = home();
+    let package = pkg.join("node_modules/@/p");
+    std::fs::create_dir_all(&package).expect("package");
+    std::fs::write(
+        package.join("package.json"),
+        br#"{"name":"p","bin":"bin.js"}"#,
+    )
+    .expect("manifest");
+    std::fs::write(package.join("bin.js"), b"#!/usr/bin/env node\n").expect("bin");
+    let refused = open(&pkg)
+        .expect("install")
+        .bin("@/p")
+        .expect_err("empty scope");
+    assert!(
+        refused.to_string().contains("outside the package"),
+        "{refused}"
+    );
 }
 
 /// Package `p`'s manifest in `pkg`, rewritten with `bin` as its bin.
@@ -181,6 +206,8 @@ fn a_parent_step_in_the_bin_stays_inside_the_package() {
     let (_home, pkg, _canary) = home();
     let package = pkg.join("node_modules/p");
     std::fs::write(package.join("cli.js"), b"#!/usr/bin/env node\n").expect("cli");
+    // `dist` exists, as the old Linux lookup needed it to resolve the path.
+    std::fs::create_dir_all(package.join("dist")).expect("dist");
     std::fs::create_dir_all(pkg.join("node_modules/x")).expect("x");
     std::fs::write(pkg.join("node_modules/x/cli.js"), b"").expect("x cli");
     let install = open(&pkg).expect("install");
