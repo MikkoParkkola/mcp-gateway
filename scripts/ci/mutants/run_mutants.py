@@ -49,6 +49,7 @@ HARNESS = (".github/workflows/mutants.yml", "scripts/ci/mutants/run_mutants.py",
            ".github/actions/add-swap/action.yml")
 COMPILE_LIMIT = 30 * 60
 TEST_LIMIT = 20 * 60
+REAP_WAIT = 10  # seconds a killed row's leader has to end before it counts as a leak
 EVIDENCE_LINES = 15
 SUMMARY_RE = re.compile(r"^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored")
 EVIDENCE_RE = re.compile(r"^---- .* stdout ----$|panicked at|assertion|^thread '.*' panicked|left:|right:")
@@ -239,9 +240,12 @@ def run_in_group(cmd: list[str], limit: int, log: Path, env: dict | None = None)
             if os.name == "nt":
                 subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
             else:
-                os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
-        leaked = os.name != "nt" and not group_gone(proc.pid)
+                kill_group(proc.pid)
+            # Bounded: a leader that outlives SIGKILL is a leak, reported below.
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=REAP_WAIT)
+        # A leader still alive after the bounded wait is a leak on every system, the group check aside.
+        leaked = proc.poll() is None or (os.name != "nt" and not group_gone(proc.pid))
         buf.seek(0)
         output = buf.read()
     try:
@@ -255,16 +259,38 @@ def run_in_group(cmd: list[str], limit: int, log: Path, env: dict | None = None)
     return Outcome(proc.returncode, output, timed_out)
 
 
-def group_gone(pgid: int) -> bool:
-    """Kills what is left of the group (a test that spawned a server, say) and
-    waits up to 10 s for it to be empty."""
+def kill_group(pgid: int, killpg=None) -> bool:
+    """SIGKILL to the whole group; True if it was already gone. EPERM is not an
+    error: macOS has answered it for a group that was going away (its last
+    members likely zombies), and what is left is checked by group_gone.
+    `killpg` (os.killpg when None; Windows has none) is the self-test's seam."""
     try:
-        os.killpg(pgid, signal.SIGKILL)
-        for _ in range(100):
-            os.killpg(pgid, 0)
-            time.sleep(0.1)
+        (killpg or os.killpg)(pgid, signal.SIGKILL)
     except ProcessLookupError:
         return True
+    except PermissionError:
+        pass
+    return False
+
+
+def group_gone(pgid: int, killpg=None, polls: int = 100, sleep=None) -> bool:
+    """Kills what is left of the group (a test that spawned a server, say) and
+    checks up to `polls` times, 0.1 s apart, the first check right after the
+    kill, that it is empty. Only "no such process" means empty; EPERM counts
+    as still there and checking goes on (see kill_group). `killpg`, `polls`
+    and `sleep` are the self-test's seams."""
+    killpg, sleep = killpg or os.killpg, sleep or time.sleep
+    if kill_group(pgid, killpg):
+        return True
+    for n in range(polls):
+        if n:
+            sleep(0.1)
+        try:
+            killpg(pgid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            pass
     return False
 
 
@@ -1179,104 +1205,15 @@ def schemata_self_test() -> tuple[int, list[str]]:
     return n, failures
 
 
-FAKE_TEST_BINARY = r'''#!/usr/bin/env python3
-"""A stand-in libtest executable: answers from a scripted table."""
-import json, os, subprocess, sys, time
-PART = ""  # the fake cargo bakes a lib part's number here when it builds that part
-table = json.load(open(os.environ["FAKE_TABLE"]))
-args = sys.argv[1:]
-with open(os.environ["FAKE_CALLS"], "a") as f:
-    f.write(json.dumps({"args": args, "mutant": os.environ.get("MCP_GATEWAY_MUTANT"),
-                        "exe": os.path.basename(sys.argv[0]), "part": PART,
-                        "dir": os.path.basename(os.path.dirname(sys.argv[0]))}) + "\n")
-if args[:1] == ["--list"]:
-    # A lib part's build lists only the names the table puts in its baked part (by default part 3, where src/
-    # puts the control tests and m::t1); a non-lib build has no part and lists nothing.
-    part = PART
-    probe = [] if table.get("no_probe") else ["mutant::mutants_build::only_the_named_site_switches_on"]
-    default = {"3": probe + ["mutant_scan::tests::list_mutant_sites", "m::t1"]}
-    for name in table.get("parts", default).get(part, []):
-        print(name + ": test")
-    sys.exit(0)
-if "--exact" not in args:
-    # libtest without --exact: the name is a substring filter, so the sibling
-    # m::t10 runs beside m::t1.
-    flt = next(a for a in args if not a.startswith("-"))
-    names = [n for n in ("m::t1", "m::t10") if flt in n]
-    mutant = os.environ.get("MCP_GATEWAY_MUTANT") or "base"
-    print(f"running {len(names)} tests")
-    failed = 0
-    for name in names:
-        row = table["rows"].get(mutant + " " + name, {"status": "ok"})
-        print(f"test {name} ... {row['status']}")
-        if row["status"] == "FAILED":
-            failed += 1
-            print(f"thread '{name}' (7) panicked at {row['panic']}:5:")
-    print(f"test result: {'FAILED' if failed else 'ok'}. {len(names) - failed} passed; {failed} failed; 0 ignored; 0 measured; 3 filtered out")
-    sys.exit(101 if failed else 0)
-test = args[args.index("--exact") + 1]
-if test == "mutant_scan::tests::list_mutant_sites":
-    for site in table["sites"]:
-        print("MUTANT-SITE " + site)
-    print("MUTANT-SITES-DONE")
-    sys.exit(0)
-key = (os.environ.get("MCP_GATEWAY_MUTANT") or "base") + " " + test
-row = table["rows"].get(key, {"status": "ok"})
-if row["status"] == "fail_first":
-    # Red on its first run only: a later row with the same name passes.
-    seen = os.environ["FAKE_CALLS"] + ".fail_first"
-    row = {"status": "ok"} if os.path.exists(seen) else {"status": "FAILED", "panic": row["panic"]}
-    open(seen, "a").close()
-if table.get("tamper") and key.startswith("base "):
-    # The executable rewrites its own bytes after the runner copied and hashed it.
-    with open(sys.argv[0], "a") as f:
-        f.write("\n# changed after its copy\n")
-if row["status"] == "hang":
-    child = subprocess.Popen(["sleep", "60"])
-    open(os.environ["FAKE_CHILD"], "w").write(str(child.pid))
-    time.sleep(60)
-print("running 1 test")
-print(f"test {test} ... {row['status']}")
-if row["status"] == "FAILED":
-    print(f"thread '{test}' (7) panicked at {row['panic']}:5:")
-    print(f"test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out")
-    sys.exit(101)
-print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out")
-'''
-
-FAKE_CARGO = r'''#!/usr/bin/env python3
-import json, os, sys
-args = sys.argv[1:]
-table = json.load(open(os.environ["FAKE_TABLE"]))
-targets = [("mcp_gateway", ["lib"]), ("itest", ["test"])] + [(n, ["test"]) for n in table.get("extra_targets", [])]
-if args[:1] == ["metadata"]:
-    print("warning: `package.homepage` is redundant with `package.repository`", file=sys.stderr, flush=True)
-    print(json.dumps({"packages": [{"targets": [{"name": n, "kind": k} for n, k in targets]}]}))
-    sys.exit(0)
-with open(os.environ["FAKE_CALLS"], "a") as f:
-    f.write(json.dumps({"cargo": args, "rustflags": os.environ.get("RUSTFLAGS", ""),
-                        "mutant": os.environ.get("MCP_GATEWAY_MUTANT"),
-                        "part": os.environ.get("MCP_GATEWAY_TEST_PART")}) + "\n")
-exe = os.environ["FAKE_EXE"]
-for name, kind in targets:
-    # A build makes what it names: the lib with --lib, a target named after its flag, everything with --all-targets.
-    if "--all-targets" in args or (kind == ["lib"] and "--lib" in args) or (kind != ["lib"] and name in args):
-        path, part = exe, os.environ.get("MCP_GATEWAY_TEST_PART")
-        if kind == ["lib"] and part:
-            # A part's build is its own file with the part baked in, so a copy taken from the wrong build shows.
-            path = f"{exe}-built-p{part}"
-            with open(exe) as src, open(path, "w") as dst:
-                dst.write(src.read().replace('PART = ""', f'PART = "{part}"', 1))
-            os.chmod(path, 0o755)
-        print(json.dumps({"reason": "compiler-artifact", "executable": path, "profile": {"test": True},
-                          "target": {"name": name, "kind": table.get("artifact_kinds", {}).get(name, kind)}}))
-'''
+# The self-test's stand-ins for a libtest executable and for cargo, run as scripts. Only --self-test reads them: a
+# batch run fetches this file alone and never needs them.
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 def schemata_driver_self_test() -> tuple[int, list[str]]:
     """(cases run, failures) for the driver (D1-D3, D6-D9, R9, R23), with a fake
     cargo and a fake test executable on PATH."""
-    global TEST_LIMIT, PART_TABLE, PART_BUILD
+    global TEST_LIMIT, PART_TABLE, PART_BUILD, REAP_WAIT, kill_group
     failures: list[str] = []
     n = 0
     saved_path, saved_limit = os.environ.get("PATH", ""), TEST_LIMIT
@@ -1284,8 +1221,8 @@ def schemata_driver_self_test() -> tuple[int, list[str]]:
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
         exe, cargo = d / "fake-test", d / "cargo"
-        exe.write_text(FAKE_TEST_BINARY)
-        cargo.write_text(FAKE_CARGO)
+        exe.write_text((FIXTURES / "fake-libtest.txt").read_text())
+        cargo.write_text((FIXTURES / "fake-cargo.txt").read_text())
         for f in (exe, cargo):
             f.chmod(0o755)
         os.environ.update(PATH=f"{d}{os.pathsep}{saved_path}", FAKE_EXE=str(exe),
@@ -1354,9 +1291,18 @@ def schemata_driver_self_test() -> tuple[int, list[str]]:
             expect("R9 an executable the build did not produce is refused", rc, "aborted")
             rc, _ = run({**killed, "sites": ["B src/x.rs:3"]})
             expect("D6 a spec that does not reconcile refuses before any row", rc, "aborted")
-            TEST_LIMIT = 2
-            rc, _ = run({**killed, "rows": {"A m::t1": {"status": "hang"}}})
+            # D9's limit is 30 s, far under the fake's 600 s hang and far over a loaded host's Python start, and it
+            # bounds this one case: a 2 s limit kept for the cases below once aborted R-KEY at a part's --list.
+            TEST_LIMIT = 30
+            try:
+                rc, _ = run({**killed, "rows": {"A m::t1": {"status": "hang"}}})
+            finally:
+                TEST_LIMIT = saved_limit
             expect("D9 a hung row is ERROR and exits 1", rc, 1)
+            report = d / "out" / "mutants-schemata.json"
+            recorded = json.loads(report.read_text())["rows"] if report.is_file() else []
+            expect("D9 the hung row is recorded as a timeout",
+                   [row["result"] for row in recorded if row["mutant"] == "A"], ["ERROR:timeout"])
             pid_file = d / "child.pid"
             expect("D9 the hung row started its child", pid_file.is_file(), True)
             alive = None
@@ -1367,6 +1313,58 @@ def schemata_driver_self_test() -> tuple[int, list[str]]:
                 except ProcessLookupError:
                     alive = False
             expect("D9 the hung row's child process is killed too", alive, False)
+
+            # group_gone on stand-ins for os.killpg and time.sleep (no race, no real waiting): each killpg call
+            # answers with the next reply, None for a group still there, after the list EPERM; the signals sent
+            # and the sleeps taken are recorded.
+            def drive(replies, polls):
+                queue, sent, slept = list(replies), [], []
+
+                def stand_in(pgid, sig):
+                    sent.append(sig)
+                    reply = queue.pop(0) if queue else PermissionError
+                    if reply is not None:
+                        raise reply()
+                try:
+                    gone = group_gone(1, stand_in, polls=polls, sleep=slept.append)
+                except PermissionError:
+                    gone = "raised EPERM"
+                return gone, sent, len(slept)
+
+            kill = signal.SIGKILL
+            expect("R-EPERM EPERM twice, then no such process: the group is gone",
+                   drive((PermissionError, PermissionError, ProcessLookupError), 5), (True, [kill, 0, 0], 1))
+            expect("R-EPERM EPERM until the checks run out: a leak", drive((), 3), (False, [kill, 0, 0, 0], 2))
+            expect("R-EPERM a group gone at the first check is found without a sleep",
+                   drive((None, ProcessLookupError), 5), (True, [kill, 0], 0))
+
+            # kill_group, used at a row's time-out before the reap: EPERM must not raise there either.
+            def one_reply(reply):
+                def stand_in(pgid, sig):
+                    raise reply()
+                return stand_in
+            for reply, want in ((PermissionError, False), (ProcessLookupError, True)):
+                try:
+                    got = kill_group(1, one_reply(reply))
+                except PermissionError:
+                    got = "raised EPERM"
+                expect(f"R-EPERM the time-out kill answered {reply.__name__}", got, want)
+
+            # A leader still alive after the time-out kill (made a no-op here) is a ProcessLeak on every system, not a
+            # plain time-out result. The leader writes its pid, so the case kills it for real afterwards.
+            saved_kill, saved_reap, pid_path = kill_group, REAP_WAIT, d / "leader.pid"
+            kill_group, REAP_WAIT = (lambda pgid, killpg=None: False), 0.2
+            try:
+                run_in_group([sys.executable, "-c", "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid()));"
+                              " time.sleep(60)", str(pid_path)], 1, d / "leak.log")
+                leak = "no ProcessLeak"
+            except ProcessLeak:
+                leak = "ProcessLeak"
+            finally:
+                kill_group, REAP_WAIT = saved_kill, saved_reap
+                with contextlib.suppress(OSError, ValueError):
+                    os.killpg(int(pid_path.read_text()), signal.SIGKILL)
+            expect("R-LEAK a leader alive after the time-out kill is a ProcessLeak", leak, "ProcessLeak")
             # MUT.5: a batch builds only what its rows need, the lib test crate one part at a time,
             # so no single compile holds the whole crate (a hosted runner dies under it).
             parted = {**killed, "parts": {"1": ["m::t1"],

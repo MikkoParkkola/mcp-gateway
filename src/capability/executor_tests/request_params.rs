@@ -162,7 +162,11 @@ fn test_cache() {
     assert!(cache.set_payload(
         "key1",
         value.clone(),
-        (None, crate::gateway::gateway_writes::WriteRecord::default()),
+        (
+            None,
+            crate::gateway::gateway_writes::WriteRecord::default(),
+            crate::cache::EntryOwner::Shared,
+        ),
         std::time::Duration::from_secs(60),
     ));
     assert_eq!(cache.get("key1"), Some(value));

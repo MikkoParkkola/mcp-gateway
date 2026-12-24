@@ -20,10 +20,13 @@ use crate::test_wait::slash_path;
 const READER: &str = "src/test_wait.rs";
 
 /// Whether `text` names the nested crates' folder: the folder's name as a whole string, or a `join` of a quoted path
-/// under it. A fixture path in another string (a scanner's sample file name) is not a read and is not matched. Spelled
+/// under it, each also with a leading `./`. A fixture path in another string (a scanner's sample file name) is not a read and is not matched. Spelled
 /// in pieces, so this file does not name it.
 fn names_nested_crates(text: &str) -> bool {
-    text.contains(concat!("\"cra", "tes\"")) || text.contains(concat!("join(\"cra", "tes/"))
+    ["\"", "\"./"].iter().any(|open| {
+        let name = format!("{open}cra{}", "tes");
+        text.contains(&format!("{name}\"")) || text.contains(&format!("join({name}/"))
+    })
 }
 
 /// Mutant: put a `root.join` of the folder back in any test (`src/log_escape_tests.rs` had one); this row names that
@@ -32,7 +35,7 @@ fn names_nested_crates(text: &str) -> bool {
 fn only_the_shared_reader_names_the_nested_crates_folder() {
     let root = crate_root();
     let mut files = Vec::new();
-    for tree in ["src", "tests"] {
+    for tree in ["src", "tests", "examples"] {
         rust_files(&root.join(tree), &mut files);
     }
     assert!(files.len() > 100, "the walk saw {} files", files.len());
@@ -61,6 +64,12 @@ fn the_nested_crates_needle_reads_a_name_or_a_joined_path() {
     let longer = concat!("\"cra", "tes_io\"");
     let fixture = concat!("\"cra", "tes/nested/src/x.rs\"");
     assert!(names_nested_crates(quoted) && names_nested_crates(below));
+    let dotted = concat!("join(\"./cra", "tes\")");
+    let dotted_below = concat!("join(\"./cra", "tes/inner\")");
+    assert!(
+        names_nested_crates(dotted) && names_nested_crates(dotted_below),
+        "./ spelling"
+    );
     assert!(!names_nested_crates(longer) && !names_nested_crates(fixture));
 }
 
@@ -101,7 +110,7 @@ const RUNNER_IMAGE: [(&str, &str, &str); 2] = [
 const TEST_STEP: &str = "- name: Run the tests from the packaged crate";
 
 /// Whether `workflow` installs `tool` with apt before its test step: in an unconditional step (no `if:`) above
-/// [`TEST_STEP`], a line that is not a comment holds `apt-get install` and the tool as one word. The file holds the
+/// [`TEST_STEP`], one of its [`shell_lines`] holds `apt-get install` and the tool as one word. The file holds the
 /// one packaged job, so a step above the test step is in that job.
 fn installs_before_tests(workflow: &str, tool: &str) -> bool {
     let Some(at) = workflow.find(TEST_STEP) else {
@@ -123,12 +132,33 @@ fn installs_before_tests(workflow: &str, tool: &str) -> bool {
             .iter()
             .any(|line| line.trim_start_matches("- ").starts_with("if:"));
         !conditional
-            && step.iter().any(|line| {
-                !line.starts_with('#')
-                    && line.contains("apt-get install")
-                    && line.split_whitespace().any(|word| word == tool)
+            && shell_lines(step).iter().any(|line| {
+                line.contains("apt-get install") && line.split_whitespace().any(|word| word == tool)
             })
     })
+}
+
+/// A step's lines as the shell reads them, roughly: from a word starting with `#` on is a comment and dropped, and
+/// a line ending in `\` is joined to the next. Quotes are not looked into, so a quoted `#` also starts a comment.
+fn shell_lines(step: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut held = String::new();
+    for line in step {
+        let words: Vec<&str> = line
+            .split_whitespace()
+            .take_while(|word| !word.starts_with('#'))
+            .collect();
+        let code = words.join(" ");
+        match code.strip_suffix('\\') {
+            Some(prefix) => {
+                held.push_str(prefix);
+                held.push(' ');
+            }
+            None => out.push(std::mem::take(&mut held) + &code),
+        }
+    }
+    out.push(held);
+    out
 }
 
 /// The installer's own cases: an unconditional step installs; a commented line, a conditional step and a step below
@@ -148,6 +178,15 @@ fn the_install_check_reads_unconditional_steps_above_the_test_step() {
         job("")
     );
     assert!(installs_before_tests(&plain, "fish"));
+    let continued = job(
+        "      - name: Install\n        run: |\n          sudo apt-get install -y \\\n            fish\n",
+    );
+    assert!(installs_before_tests(&continued, "fish"), "continued line");
+    let trailing = job("      - name: Install\n        run: sudo apt-get install -y curl # fish\n");
+    assert!(
+        !installs_before_tests(&trailing, "fish"),
+        "trailing comment"
+    );
     for (case, text) in [("commented", commented), ("gated", gated), ("below", below)] {
         assert!(!installs_before_tests(&text, "fish"), "{case}");
     }
@@ -173,6 +212,32 @@ fn runs_on(workflow: &str) -> Option<&str> {
         .map(str::trim)
 }
 
+/// Whether a test source uses required mode: directly, or by including a `tests/common` helper in `helpers` (file
+/// stems) that does, through `#[path = "common/<stem>.rs"]` or `common::<stem>::`.
+fn reaches_required(text: &str, helpers: &[String]) -> bool {
+    text.contains("common/required.rs")
+        || text.contains("required::skip_or_fail")
+        || helpers.iter().any(|stem| {
+            text.contains(&format!("common/{stem}.rs"))
+                || text.contains(&format!("common::{stem}::"))
+        })
+}
+
+/// A target that includes a helper using required mode is a user too; one including another helper is not.
+#[test]
+fn a_target_reaches_required_mode_through_a_shared_helper() {
+    let helpers = ["shells".to_owned()];
+    assert!(reaches_required(
+        "#[path = \"common/shells.rs\"]\nmod shells;",
+        &helpers
+    ));
+    assert!(reaches_required("use common::shells::run;", &helpers));
+    assert!(!reaches_required(
+        "#[path = \"common/pty.rs\"]\nmod pty;",
+        &helpers
+    ));
+}
+
 /// Mutant: drop the "Install fish" step from packaged-suite.yml (or move it below the test step); this row names
 /// fish. Second mutant: remove a census entry; the census half names the unclassified file.
 #[test]
@@ -180,12 +245,22 @@ fn every_tool_a_required_skip_names_reaches_the_packaged_run() {
     let root = crate_root();
     let mut files = Vec::new();
     rust_files(&root.join("tests"), &mut files);
+    // Shared helpers under tests/common that use required mode themselves, by file stem.
+    let helpers: Vec<String> = files
+        .iter()
+        .filter_map(|file| {
+            let rel = slash_path(root, file);
+            let stem = rel.strip_prefix("tests/common/")?.strip_suffix(".rs")?;
+            let text = std::fs::read_to_string(file).ok()?;
+            (stem != "required" && reaches_required(&text, &[])).then(|| stem.to_owned())
+        })
+        .collect();
     let mut users: Vec<String> = files
         .iter()
         .filter(|file| {
             let text =
                 std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
-            text.contains("common/required.rs") || text.contains("required::skip_or_fail")
+            reaches_required(&text, &helpers)
         })
         .filter_map(|file| test_target(&slash_path(root, file)))
         .collect();
