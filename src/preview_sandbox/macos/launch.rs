@@ -374,7 +374,8 @@ fn spawn(
     }
     match Watchdog::over(child, watchdog::BOUND, watchdog::EVERY) {
         Ok(watching) => guard.watchdog = Some(watching),
-        Err((leader, e)) => {
+        Err(refused) => {
+            let (leader, e) = *refused;
             guard.leader = Some(leader);
             return Err(Refusal::Step(format!(
                 "starting the preview's memory watchdog ({e})"

@@ -62,7 +62,7 @@ async fn rig(watched: bool) -> Rig {
     let child = line.trim().parse().expect("a pid");
     if watched {
         let watchdog = Watchdog::over(leader, watchdog::BOUND, watchdog::EVERY)
-            .map_err(|(_, e)| e)
+            .map_err(|refused| refused.1)
             .expect("the watchdog starts");
         guard.watchdog = Some(watchdog);
     } else {
