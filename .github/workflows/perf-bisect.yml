@@ -1,0 +1,66 @@
+name: Perf bisect (diagnostic)
+
+# Throwaway branch only, never merged. Diagnostic, grades nothing. PHASE=curve
+# measures the tip against GOOD and a few evenly spread commits; PHASE=bisect
+# runs `git bisect run` on the first-parent path with THRESHOLD, set from the
+# curve. The harness and these scripts are copied out first, since a bisect step
+# checks out commits that do not have them.
+on:
+  push:
+    branches: ["throwaway/perf-bisect-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-bisect
+  cancel-in-progress: false
+
+env:
+  PHASE: curve
+  GOOD: ec6b674020
+  TIP: facce393c195f20b0caa31c171b9b8d6920592f8
+  THRESHOLD: ""
+  BISECT_REPS: "6"
+  MIN_RATIO: "1.06"
+  CURVE_POINTS: "4"
+  K6_IMAGE_DIGEST: sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755
+
+jobs:
+  bisect:
+    name: Bisect ${{ github.ref_name }} (grades nothing)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+      - name: Copy the harness and scripts out of the checkout
+        run: |
+          mkdir -p "$RUNNER_TEMP/kit/benchmarks"
+          cp -r benchmarks/workload benchmarks/workload-trial "$RUNNER_TEMP/kit/benchmarks/"
+          git worktree add --detach "$RUNNER_TEMP/kit/repo" "$TIP"
+          rm -rf "$RUNNER_TEMP/kit/repo/benchmarks/workload" "$RUNNER_TEMP/kit/repo/benchmarks/workload-trial"
+          cp -r "$RUNNER_TEMP/kit/benchmarks/workload" "$RUNNER_TEMP/kit/benchmarks/workload-trial" "$RUNNER_TEMP/kit/repo/benchmarks/"
+      - name: Curve
+        if: env.PHASE == 'curve'
+        run: bash "$RUNNER_TEMP/kit/repo/benchmarks/workload-trial/bisect_trial.sh" curve "$RUNNER_TEMP/out"
+      - name: Bisect
+        if: env.PHASE == 'bisect'
+        run: |
+          mkdir -p "$HOME/bisect"
+          git worktree add --detach "$HOME/bisect/step" "$TIP"
+          cd "$HOME/bisect/step"
+          git bisect start --first-parent "$TIP" "$GOOD"
+          git bisect run bash "$RUNNER_TEMP/kit/repo/benchmarks/workload-trial/bisect_trial.sh" step "$RUNNER_TEMP/out"
+          git bisect log | tee "$RUNNER_TEMP/out/bisect.log"
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perf-bisect-${{ env.PHASE }}
+          path: |
+            ${{ runner.temp }}/out/log.jsonl
+            ${{ runner.temp }}/out/bisect.log
+          retention-days: 30
