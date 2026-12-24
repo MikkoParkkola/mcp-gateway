@@ -28,6 +28,11 @@ pub(crate) enum Step {
     Swap,
     /// After that lock is released, before the publish.
     BeforePublish,
+    /// The changed-file check, between reading its records and the locks.
+    TickRecords,
+    /// The changed-file check, between re-reading a file and clearing or
+    /// listing its record.
+    TickClear,
 }
 
 /// Arrival order of steps a test actually held. Ungated reaches are not

@@ -396,7 +396,10 @@ pub(crate) fn check(target: &Target) -> Result<(), Refusal> {
         target_os = "linux",
         all(target_os = "macos", any(test, feature = "sandbox-fixtures"))
     )),
-    expect(dead_code, reason = "the macOS flip uses it; until then only the dark launch")
+    expect(
+        dead_code,
+        reason = "the macOS flip uses it; until then only the dark launch"
+    )
 )]
 pub(crate) const TEARDOWN_CAP: Duration = Duration::from_secs(5);
 
