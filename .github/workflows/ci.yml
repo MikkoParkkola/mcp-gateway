@@ -1,9 +1,8 @@
 name: CI
 
 # Dispatch-only pre-check of the shared npm module, kept off the line: on a
-# Mac, the crate builds with warnings denied, clippy has nothing in the files
-# this change touches, the lib tests build, and every npm and install row of
-# the preview sandbox passes.
+# Mac, the crate builds with warnings denied, the lib tests build, and every
+# npm and install row of the preview sandbox passes. Lint runs elsewhere.
 on:
   workflow_dispatch:
 
@@ -18,7 +17,7 @@ jobs:
   npm-module-precheck:
     name: npm module on macOS
     runs-on: macos-latest
-    timeout-minutes: 170
+    timeout-minutes: 120
     permissions:
       contents: read
     env:
@@ -39,14 +38,9 @@ jobs:
         run: |
           cargo check --lib --bins
           cargo check --lib --bins --all-features
-      - name: Clippy on the changed files
-        timeout-minutes: 70
-        run: |
-          cargo clippy --lib --bins --tests --all-features --message-format=short 2>&1 | tee "$RUNNER_TEMP/clippy.txt" || true
-          if grep -E '^src/preview_sandbox/(npm|npm_tests|install|install_tests|mod)\.rs:' "$RUNNER_TEMP/clippy.txt"; then
-            echo "::error::clippy has findings in the changed files"
-            exit 1
-          fi
+      - name: The lib test build
+        timeout-minutes: 50
+        run: cargo test --lib --no-run
       - name: The npm and install rows
         timeout-minutes: 40
         env:
