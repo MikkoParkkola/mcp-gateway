@@ -278,11 +278,13 @@ impl MetaMcp {
                 &result,
             )
             .then_some("requestState");
-            if self
+            let clean = self
                 .context_integrity_kernel
                 .read()
-                .allows_untouched(&shell, &result, skip)
-            {
+                .allows_untouched(&shell, &result, skip);
+            if let Some(classification) = clean {
+                // Noted as the full path's noted_classes does.
+                audit::note_data_classes(&classification.data_classes);
                 return (result, GateEffect::PassedThrough, false);
             }
         }

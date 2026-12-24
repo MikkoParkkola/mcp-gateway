@@ -310,7 +310,13 @@ pub(crate) fn note_uninspected(meta: &MetaMcp) {
 
 /// MIK-7116.MIN.1: note the kernel's data classes, and hand the evaluation on.
 pub(super) fn noted_classes(evaluation: ContextIntegrityEvaluation) -> ContextIntegrityEvaluation {
-    let classes = &evaluation.classification.data_classes;
+    note_data_classes(&evaluation.classification.data_classes);
+    evaluation
+}
+
+/// PROTOTYPE (throwaway): the noting half of [`noted_classes`], for the
+/// borrowed clean path that has a classification but no evaluation.
+pub(super) fn note_data_classes<T: serde::Serialize>(classes: &[T]) {
     let names = classes
         .iter()
         .filter_map(|class| match serde_json::to_value(class) {
@@ -319,7 +325,6 @@ pub(super) fn noted_classes(evaluation: ContextIntegrityEvaluation) -> ContextIn
         });
     let names: Vec<String> = names.collect();
     note(|notes| notes.data_classes.extend(names));
-    evaluation
 }
 
 /// MIN.1 gap 1: this dispatch captured the raw upstream handle of task `id`.

@@ -95,7 +95,7 @@ impl ContextIntegrityKernel {
         input: &ContextIntegrityInput,
         content: &Value,
         skip_member: Option<&str>,
-    ) -> bool {
+    ) -> Option<ContextIntegrityClassification> {
         let text = match (skip_member, content) {
             (Some(skip), Value::Object(map)) => {
                 let mut collected = TextSample::default();
@@ -109,8 +109,9 @@ impl ContextIntegrityKernel {
             _ => classification_sample(content).0,
         };
         let classification = self.classify_text(input, &text);
-        classification.findings.is_empty()
-            && self.resolve_decision(input, &classification) == ContextIntegrityDecisionKind::Allow
+        (classification.findings.is_empty()
+            && self.resolve_decision(input, &classification) == ContextIntegrityDecisionKind::Allow)
+            .then_some(classification)
     }
 
     /// Evaluate tool-result content and produce a policy envelope.
