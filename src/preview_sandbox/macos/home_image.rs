@@ -96,6 +96,10 @@ impl Hdiutil {
                 Stdio::null()
             }
         };
+        // A step whose deadline has passed is never started.
+        if Instant::now() >= end {
+            return (Ran::TimedOut, Printed::default());
+        }
         let Ok(mut child) = Command::new(program)
             .args(&self.lead)
             .args(args)
@@ -290,14 +294,18 @@ fn plain_detach(tool: &Hdiutil, disk: &ImageDisk, until: Instant) -> (Ran, Strin
 /// `text` with every word that names a disk (`/dev/disk4s1`, `/dev/rdisk4`,
 /// `"disk4"`) replaced by "a disk", trimmed.
 fn without_disk_names(text: &str) -> String {
+    // A word names a disk when any piece of it does (`"disk4"`,
+    // `device=/dev/disk4`, `/dev/disk4s1:`).
     let names_disk = |word: &str| {
-        let bare = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '/');
-        let name = bare
-            .strip_prefix("/dev/r")
-            .or_else(|| bare.strip_prefix("/dev/"))
-            .unwrap_or(bare);
-        name.strip_prefix("disk")
-            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        word.split(|c: char| !c.is_ascii_alphanumeric() && c != '/')
+            .any(|piece| {
+                let name = piece
+                    .strip_prefix("/dev/r")
+                    .or_else(|| piece.strip_prefix("/dev/"))
+                    .unwrap_or(piece);
+                name.strip_prefix("disk")
+                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+            })
     };
     text.split_whitespace()
         .map(|word| if names_disk(word) { "a disk" } else { word })
@@ -543,7 +551,8 @@ impl Image {
             Mount::None | Mount::Unreadable => Detached::NotMounted,
         };
         let Some(evidence) = gone(tool, &self.dir, image) else {
-            tracing::warn!(dir = %self.dir.path().display(), disk = %image.path().display(), "a preview image may still be attached; left in place");
+            // No disk number: one can be reused.
+            tracing::warn!(dir = %self.dir.path().display(), image = %self.dir.image_path().display(), "a preview image may still be attached; find its current disk with hdiutil info before removing its folder");
             return Detached::Failed;
         };
         finish(&self.dir, Some(evidence));

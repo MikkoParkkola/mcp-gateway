@@ -224,9 +224,10 @@ fn settle_fixture(
 
 #[test]
 fn the_tries_and_their_reads_stay_inside_the_one_detach_deadline() {
-    // Each read hangs 15 s and every detach is busy: with a 4 s budget the
-    // tries must stop by its end, reads included. A read the budget did not
-    // cut would alone pass the 12 s bound.
+    // Each read hangs 15 s against a 4 s budget: the first read is cut at
+    // the budget's end, so no detach ever runs and nothing is said. A read
+    // the budget did not cut would alone pass the 12 s bound. Busy detaches
+    // retried over the tries are a_volume_busy_every_time's row.
     let (_temp, dir, mut tool, log) = settle_fixture(
         "echo 'hdiutil: detach failed - Resource busy' >&2; exit 16",
         15,
@@ -244,7 +245,10 @@ fn the_tries_and_their_reads_stay_inside_the_one_detach_deadline() {
         "within the 4 s budget: {elapsed:?}, {:?}",
         calls(&log)
     );
-    assert!(said.is_some_and(|s| s.contains("Resource busy")));
+    let reads = calls(&log).iter().filter(|c| c.starts_with("info")).count();
+    assert_eq!(reads, 1, "one read, cut short: {:?}", calls(&log));
+    assert!(detaches(&log).is_empty(), "no detach: {:?}", calls(&log));
+    assert_eq!(said, None, "nothing was said");
 }
 
 #[test]
@@ -298,6 +302,10 @@ fn disk_names_are_taken_out_of_hdiutils_words() {
     assert_eq!(
         super::without_disk_names("diskutil said no"),
         "diskutil said no"
+    );
+    assert_eq!(
+        super::without_disk_names("failed device=/dev/disk4, (disk5s2)"),
+        "failed a disk a disk"
     );
 }
 
