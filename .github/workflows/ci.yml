@@ -835,7 +835,8 @@ jobs:
   # Feature combinations run on every release-line push (feature-combos.yml)
   # and, before a change lands, on its pull request into the release line, lane
   # or merge train, so a feature-gating break fails the pull request that made
-  # it. A docs-only or throwaway pull request skips them. heavy-gate judges them
+  # it (a lane runs two of the shards, its train all of them). A docs-only or
+  # throwaway pull request skips them. heavy-gate judges them
   # on the train, where a lane run that predates them would leave them
   # unrequired.
   feature-combos-pr:
@@ -844,6 +845,11 @@ jobs:
       contents: read
     if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && !(github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') }}
     uses: ./.github/workflows/feature-combos.yml
+    # A merge train (a `train/` head in this repository) runs every shard; a lane runs the two lane shards, whose
+    # names its train then runs again with the rest (docs/design/lane-feature-combos.md;
+    # scripts/ci/test_feature_shards.py pins the value).
+    with:
+      shards: ${{ (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) && 'all' || 'lane' }}
 
   # The Windows suite as shards (MIK-8482): `windows-check` below is the
   # aggregate that keeps the required name. Starts alongside the Linux suite,

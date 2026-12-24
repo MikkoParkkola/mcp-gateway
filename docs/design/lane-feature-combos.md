@@ -58,8 +58,14 @@ times, never on a merge train, and two shards caught all 9:
 
 ## Known losses and risks
 
-- The `A firewall key names the missing feature` step runs on `no defaults 1/8`,
-  so lanes stop running it; trains and pushes still do.
+- The `A firewall key names the missing feature` step runs only in the
+  `no defaults 1/8` shard, so lanes stop running it. That is acceptable: it
+  checks one refusal path in a build without `firewall`, which a lane change
+  rarely touches, and it has never been a combination-only failure in the
+  measured runs. The full job `feature-combos` still runs it on every merge
+  train, every push to the release line or `main`, every tag and every dispatch,
+  so a break there fails the train before it lands. The unit test in
+  `strict_keys.rs` keeps covering the refusal table on every pull request.
 - How GitHub reports the skipped twin inside a called workflow is not provable
   locally. The first train after landing shows it.
 - Revert trigger: more than 1 train in 50 failing only on a shard that lanes skip.
