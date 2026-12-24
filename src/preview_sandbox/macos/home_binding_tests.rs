@@ -294,7 +294,10 @@ fn disk_names_are_taken_out_of_hdiutils_words() {
         super::without_disk_names(" /dev/disk4s1: busy\n/dev/rdisk12 too \n"),
         "a disk busy a disk too"
     );
-    assert_eq!(super::without_disk_names("diskutil said no"), "diskutil said no");
+    assert_eq!(
+        super::without_disk_names("diskutil said no"),
+        "diskutil said no"
+    );
 }
 
 #[test]

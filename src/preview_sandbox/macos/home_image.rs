@@ -281,7 +281,10 @@ fn plain_detach(tool: &Hdiutil, disk: &ImageDisk, until: Instant) -> (Ran, Strin
         disk.path().as_os_str(),
     ];
     let (ran, errors) = tool.run_program(&tool.program, &args, until, Output::Errors);
-    (ran, without_disk_names(&String::from_utf8_lossy(&errors.bytes)))
+    (
+        ran,
+        without_disk_names(&String::from_utf8_lossy(&errors.bytes)),
+    )
 }
 
 /// `text` with every word that names a disk (`/dev/disk4s1`, `/dev/rdisk4`,
