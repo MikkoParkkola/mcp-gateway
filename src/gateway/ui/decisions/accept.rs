@@ -267,31 +267,38 @@ impl After {
 }
 
 /// Run `write` and all that follows it as one detached task; the handler only
-/// waits for the answer. If the write or the task stops unexpectedly, what
-/// the lock in force refuses is still turned off before the error answer.
+/// waits for the answer. If the write or the work after it stops unexpectedly
+/// (a panic), the task itself reads the lock again and turns off what it
+/// refuses before the error answer, so a client gone by then changes nothing.
 pub(super) async fn write_then_finish(
     after: After,
     write: impl FnOnce() -> Result<Written, Refusal> + Send + 'static,
 ) -> Response {
-    let live = Arc::clone(&after.live);
     let task = tokio::spawn(async move {
-        match tokio::task::spawn_blocking(write).await {
-            Ok(Ok(written)) => Ok(Some(finish(after, written).await)),
-            Ok(Err(why)) => Err(why),
-            Err(_) => Ok(None),
+        let live = Arc::clone(&after.live);
+        let finished = match tokio::task::spawn_blocking(write).await {
+            Ok(Ok(written)) => {
+                let finishing = std::panic::AssertUnwindSafe(finish(after, written));
+                futures::FutureExt::catch_unwind(finishing).await.ok()
+            }
+            Ok(Err(why)) => return Err(why),
+            Err(_) => None,
+        };
+        if finished.is_none() {
+            // The lock may be renamed by now: judged by it, not the old one.
+            live.refresh_lock().await;
+            live.sweep_refused().await;
         }
+        Ok(finished)
     });
     match task.await {
         Ok(Ok(Some(body))) => Json(body).into_response(),
         Ok(Err(why)) => refusal(&why),
-        Ok(Ok(None)) | Err(_) => {
-            live.sweep_refused().await;
-            resolve_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "lock_write_failed",
-                "the write stopped unexpectedly; whether the lock changed is not known, check the lock file",
-            )
-        }
+        Ok(Ok(None)) | Err(_) => resolve_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "lock_write_failed",
+            "the write stopped unexpectedly; whether the lock changed is not known, check the lock file",
+        ),
     }
 }
 
@@ -312,6 +319,11 @@ async fn finish(after: After, written: Written) -> serde_json::Value {
     } = after;
     backend.refresh_after_write(written.lock.clone()).await;
     let off = backend.sweep_refused().await;
+    // Before the reload: a finding it makes afresh for the same bytes under a
+    // newer lock stays, and a failed reload still leaves this one retired.
+    if let Some((root, relative, digest)) = &accepted {
+        backend.retire_finding(root, relative, digest);
+    }
     let reloaded = match backend.reload().await {
         Ok(_) => true,
         Err(error) => {
@@ -319,13 +331,10 @@ async fn finish(after: After, written: Written) -> serde_json::Value {
             false
         }
     };
-    if let Some((root, relative, digest)) = &accepted {
-        backend.retire_finding(root, relative, digest);
-    }
     // The scan reads files: off the async workers. A failed read leaves the
     // changes as they were rather than emptying them.
     let current = tokio::task::spawn_blocking({
-        let backend = Arc::clone(backend);
+        let backend = Arc::clone(&backend);
         move || super::capability_changes(&backend)
     })
     .await

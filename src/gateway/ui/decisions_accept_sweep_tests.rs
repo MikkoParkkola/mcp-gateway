@@ -4,7 +4,7 @@
 //! whatever became of the reload, and nothing it still admits was taken away.
 
 use super::accept::{APPROVER, lock_text};
-use super::changed::{accepted, dropped_mid_write, gated_over};
+use super::changed::{accepted, dropped_mid_write, gated_over, panicking_on_commit};
 use super::lock::{Bench, CHANGED, accept, cap, first_of, of_kind};
 use super::*;
 use crate::capability::op_gate::{self, Gate, Step};
@@ -217,14 +217,20 @@ fn in_force(bench: &Bench) -> String {
 /// in the request.
 #[tokio::test]
 async fn an_accept_whose_client_left_still_finishes() {
-    let (bench, item, at_gate, go) = edited_gated().await;
+    let files = [("s.yaml", strict("served", "the reviewed text"))];
+    let (bench, at_gate, go) = gated_over(&files, &[("s.yaml", "served")]).await;
+    // The accepted bytes take another name, so the old one never comes back:
+    // a gap where it is still served cannot hide behind the reload.
+    edit_and_scan(&bench, &strict("renamed", "a later edit")).await;
+    let item = first_of(&bench.listed(CHANGED).await, CHANGED);
     dropped_mid_write(&bench, &item, at_gate).await;
     go.send(()).expect("the writer still waits");
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
-    while served(&bench, "served").await {
-        assert!(tokio::time::Instant::now() < deadline, "never turned off");
+    while !served(&bench, "renamed").await {
+        assert!(tokio::time::Instant::now() < deadline, "never finished");
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
+    assert!(!served(&bench, "served").await, "the old name stays off");
     served_when(&bench.state, |body| of_kind(body, CHANGED).is_empty()).await;
 }
 
@@ -305,7 +311,14 @@ async fn a_newer_change_to_the_accepted_file_stays_listed() {
     go.send(()).expect("the writer still waits");
     let (status, body) = request.await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    served_when(&bench.state, |body| !of_kind(body, CHANGED).is_empty()).await;
+    // Items are keyed by content: the one listed is the second edit, and the
+    // accepted first edit is gone.
+    let accepted_id = item["id"].clone();
+    let body = served_when(&bench.state, |body| !of_kind(body, CHANGED).is_empty()).await;
+    let listed = of_kind(&body, CHANGED);
+    let ids: Vec<Value> = listed.iter().map(|i| i["id"].clone()).collect();
+    assert_eq!(ids.len(), 1, "one changed item: {body}");
+    assert_ne!(ids[0], accepted_id, "the newer edit, not the accepted one");
 }
 
 /// A repeat of the same accept is answered from what the first one did, and
@@ -321,4 +334,23 @@ async fn a_repeated_accept_names_the_same_files_turned_off() {
     let (status, again) = accepted(&bench, &item).await;
     assert_eq!(status, StatusCode::OK, "{again}");
     assert_eq!(again["off"], Value::Array(off), "{again}");
+}
+
+/// The committed audit record panics after the rename. The accept answers
+/// 503 and still turns off what the new lock refuses, judged by that lock,
+/// not the one before it. Fails if the recovery skips reading the lock again
+/// or the sweep, or runs only while the client waits.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_that_stops_after_the_rename_still_turns_off_the_refused_version() {
+    let files = [("s.yaml", strict("served", "the reviewed text"))];
+    let bench = panicking_on_commit(&files, &[("s.yaml", "served")]).await;
+    edit_and_scan(&bench, &strict("served", "a later edit")).await;
+    let item = first_of(&bench.listed(CHANGED).await, CHANGED);
+    let before = in_force(&bench);
+    let (status, body) = accepted(&bench, &item).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    let written = crate::hashing::sha256_hex(lock_text(&bench).as_bytes());
+    assert_ne!(written, before, "the lock was written");
+    assert_eq!(in_force(&bench), written, "judged by the written lock");
+    assert!(!served(&bench, "served").await, "the refused one is off");
 }
