@@ -304,7 +304,7 @@ fn an_inheriting_acl_planted_on_the_root_is_cleared_before_any_preview() {
         control_wrote,
         "the planted entry grants the write it would leak"
     );
-    super::super::prepare_root(&Hdiutil::system(), &root).expect("the root's ACL is cleared");
+    super::super::root_acl::prepare_root(&Hdiutil::system(), &root).expect("the root's ACL is cleared");
     let gateway = root.path().join("g");
     std::fs::DirBuilder::new()
         .mode(0o700)

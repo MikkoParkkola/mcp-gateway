@@ -9,9 +9,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::super::home::{ImageDisk, PreviewDir, Root};
-use super::{
-    Detached, Hdiutil, Ran, Settle, detach_disk, enough, no_acl_listed, prepare_root, settle,
-};
+use super::root_acl::prepare_root;
+use super::{Detached, Hdiutil, Ran, Settle, detach_disk, enough, no_acl_listed, settle};
 
 /// A root, a gateway folder and a preview folder with an image file in it.
 fn preview() -> (tempfile::TempDir, Root, PreviewDir) {

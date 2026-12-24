@@ -286,11 +286,10 @@ fn plain_detach(tool: &Hdiutil, disk: &ImageDisk, deadline: Duration) -> (Ran, S
 }
 
 #[path = "home_root_acl.rs"]
-mod root_acl;
+pub(crate) mod root_acl;
 use root_acl::listed_without_acl;
 #[cfg(test)]
 use root_acl::no_acl_listed;
-pub(crate) use root_acl::prepare_root;
 
 /// The most of a tool's output kept. The attach prints a few lines; the
 /// listing grows with every image attached on the machine (simulator
