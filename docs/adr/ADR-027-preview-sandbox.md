@@ -79,7 +79,16 @@ Every phase, on every OS, also gets:
   the preview's process group and kills the group past the bound. A fast allocation can overshoot it briefly, a
   process that leaves the group is not counted, and the refused `RLIMIT_AS` is recorded, not a refusal of the
   preview (ADR-030's amendment adds the one call that reads the footprint). `RLIMIT_NPROC` counts the uid host-wide, which is a known limit: a pids cgroup would
-  be exact but needs privileges the gateway does not have.
+  be exact but needs privileges the gateway does not have. On macOS every limit's hard value equals its soft
+  one. If the gateway crashes mid-preview, the per-process limits stay with every process of the preview
+  (`RLIMIT_CPU`, the preview's time limit plus a margin; `RLIMIT_FSIZE`; `RLIMIT_NOFILE`; `RLIMIT_NPROC`), and
+  the preview-wide ones end with the gateway (the 30 s wall clock and the 4 GiB total, both kept by the
+  gateway). Measured on macOS 27.2: past the CPU limit the kernel sends `SIGXCPU`, which ends a process that
+  keeps that signal's default action, and it sends no `SIGKILL` at the hard limit (a spinner ignoring `SIGXCPU`
+  ran 48 s past a 2 s hard limit). So after a gateway crash, a program that deliberately ignores `SIGXCPU`, or
+  sleeps, keeps running under the run profile, without network and without the protected files, until someone
+  ends it; no later gateway start promises to find it, and a logout ends it only if macOS ends that user's
+  processes. Do not "fix" this with a larger hard limit: it changes nothing.
 - **Its own environment**: the launcher builds it; it never calls the stdio path's
   `configure_child_environment` or `assigned_package_cache_dir`, which set the real `HOME` and a persistent
   per-backend cache.
@@ -279,9 +288,18 @@ binds (so `subprocess.DEVNULL` and the like work); no `mach-lookup` of the keych
 reopen; nothing a preview needs lives only there); then allow reads of the command
 interpreter's binary directory plus the library directories it needs (never a whole Homebrew prefix, and an
 NVM `node` under the user's own home is allowed back here, after the home deny), and reads and writes of the
-preview home, whose disk image is attached outside every denied path; then, **last**, `deny file-read*` and
+preview home, whose disk image is attached outside every denied path; right after that allow, denies of
+`file-write-mode`, `file-write-flags`, `file-write-acl` and `file-write-owner` on the home's own entry, so the home keeps its mode,
+flags, ACL, owner and group (measured on macOS 27.2: a raw `acl_set_file` on the home entry, with the qualifier UUID already
+in hand, passes the mode and flags denies, and a `chgrp` to another of the user's groups by number passes all three; only the
+`file-write-acl` and `file-write-owner` denies refuse them, while the same calls on a file inside the home still work); then, **last**, `deny file-read*` and
 `deny file-write*` on the resolved gateway state, config and data paths, so a state directory placed under an
 allowed prefix (for example by `MCP_GATEWAY_CONFIG_DIR` under `/usr/local/etc`) stays unreadable.
+
+The helper takes the profile's inputs (the home and the protected paths), never its text, and builds the
+profile with the same builder the report reads; it checks each path is its own canonical form first, byte for
+byte (a doubled or trailing `/` or a `/./` is refused too), and builds from the canonical form, since
+Seatbelt matches the text. The target's environment is the plan's plus `MCP_PREVIEW_MARK`, nothing else.
 
 - Fetch profile: network outbound only to the proxy, written `(remote tcp "localhost:<proxy port>")` (Seatbelt host filters accept only
   `localhost` and `*`, so "only the proxy" is the expressible rule; the proxy enforces the allowlist). The fetch
@@ -310,6 +328,38 @@ instead. macOS has no pidfd, so a race remains between that check and the signal
 match it found and whether it was killed. A process that `exec`s itself with an empty environment is not found; it is still
 sandboxed with no network. No text on macOS says the processes are "gone" or "stopped"; it reports the group
 kill and the scan.
+
+**The home's teardown removes one file and two empty directories, never a tree** (amended 2026-12-20). Each
+preview's directory, `<temp>/mcp-gateway-previews/<gateway>/<preview>/` (mode 0700, held open from creation),
+holds only the image file (mode 0600) and its mount point. Everything the preview writes lives inside the
+image. The mount point is made with mode 0000 before the attach, so if the volume goes away while the preview
+runs, nothing can be written into the bare folder. At attach the volume mounted there is read through
+the held directory: it must be APFS and no larger than 1 GiB. The image's own whole disk is taken from what our
+attach of our image file prints (its first entry, the one moment that binding is certain); detaches name it,
+and the image counts as detached only when nothing is mounted at the home and that disk is gone. The volume's
+disk only tells whether our volume is still mounted here: a forced detach is used only while it is; a volume
+unmounted from outside whose image disk is still attached gets a plain detach only, so a reused disk number can
+at worst detach an idle image cleanly, never a busy one. **Three prerequisites keep macOS command previews off
+until all land:** the run profile's deny of mode and flag changes on the home; teardown evidence and the
+volume binding coming from `hdiutil info` (at attach and in the sweep); and the root, gateway folder, preview
+folder and mount point carrying no extended ACL, checked and refused (an inherited ACL could make the bare
+mode-0000 mount point writable after an unmount, which would let a preview write past the 1 GiB bound). Until
+then the one residual of the disk binding is a disk number reused after an outside detach. Teardown,
+once the detach is confirmed: rmdir the
+mount point, then unlink the image (only a regular file), then rmdir the preview directory (only while its
+name still resolves to the directory made), all through the held descriptors. rmdir refuses a non-empty or
+mounted directory, so a leftover or a live mount stops teardown instead of being entered; an entry already gone
+counts as done, so an interrupted teardown can run again. Each path-named `hdiutil` step (create, attach,
+detach) first checks that the preview directory is still the one made. Why: an earlier design removed the
+preview directory recursively, and three review rounds each found a new way for that walk to reach the wrong
+place (a mount appearing between scan and open, a swapped folder). Removing the walk removes that class of
+fault. The image is unlinked only with evidence that no device holds it: the one teardown function takes an
+argument with two sources only: no attach was ever tried in this directory, or the image's own disk, named by
+our attach's output, has vanished while the mount point is bare. Each piece of evidence belongs to one
+directory. Lacking it (the attach erred, ran out of time, left no mount here or never named the disk; or the
+volume went away but its disk remained), cleanup removes nothing and detaches only what it confirmed itself. What is left in place is logged at WARN with its path; the sweep of a dead gateway's previews (finding a
+volume by its backing image, a lock on the preview directory, a quarantine for non-empty leftovers) is a
+separate, later step.
 
 **Probe and refusal (SBX.5).** At gateway start the launcher creates a canary file under the gateway's data
 dir, runs the run profile against `/bin/cat <canary>` and requires `EPERM`, then runs `<interpreter> --version` under the same profile with the real preview home and requires success ("Operation not permitted"); any

@@ -350,12 +350,16 @@ fn proven_subject_owner<'a>(
 /// so this passes them down rather than mixing a discriminator of its own.
 ///
 /// `None` for an `Unresolved` principal: no key means no `get` and no `set`.
+///
+/// `writes` is the backend's write count taken once, before the cache is read:
+/// the store reuses it, so a read that raced a write stores where no later
+/// read looks.
 pub(super) fn response_cache_key_for(
     server: &str,
     tool: &str,
     arguments: &Value,
     projection_key_suffix: &str,
-    principal: &CachePrincipal,
+    (principal, writes): (&CachePrincipal, u64),
     retry: &crate::protocol::mrtr::RetryFields,
     context: crate::cache::KeyContext<'_>,
 ) -> Option<String> {
@@ -372,7 +376,7 @@ pub(super) fn response_cache_key_for(
         principal,
         context,
     );
-    Some(format!("{base}{}", retry.key_discriminator()))
+    Some(format!("{base}{}|w:{writes}", retry.key_discriminator()))
 }
 
 // ============================================================================

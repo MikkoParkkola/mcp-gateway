@@ -68,6 +68,42 @@ fn r20_only_registry_names_are_quoted_in_a_lock_refusal() {
     }
 }
 
+/// R31's per-slot precheck: each canary lock the route rows have their fake
+/// npm write is refused by its own branch, with exactly that branch's reason,
+/// which holds no part of the canary name. The registry-name lock's reason
+/// does quote its canary.
+#[test]
+fn r31_each_canary_lock_is_refused_with_its_own_reason() {
+    for slot in &lock_canaries::SLOTS {
+        let lock: Value = serde_json::from_str(slot.lock).expect("the slot's lock is JSON");
+        let text = check_lock(&lock).expect_err(slot.name).to_string();
+        assert_eq!(
+            text,
+            format!(
+                "this command cannot be previewed: {}; \
+                 the server can still be added without a preview",
+                slot.reason
+            ),
+            "{}",
+            slot.name
+        );
+        for canary in lock_canaries::CANARIES {
+            assert!(slot.lock.contains(canary), "{}: {canary}", slot.name);
+            assert!(!text.contains(canary), "{}: {text}", slot.name);
+        }
+    }
+    // A registry name is quoted by the check itself: only the control
+    // socket keeps it out of the route's answer.
+    let slot = lock_canaries::REGISTRY_NAME;
+    let lock: Value = serde_json::from_str(slot.lock).expect("the slot's lock is JSON");
+    let text = check_lock(&lock).expect_err(slot.name).to_string();
+    assert!(text.contains(slot.reason), "{text}");
+    assert!(text.contains(lock_canaries::REGISTRY_CANARY), "{text}");
+}
+
+#[path = "test_lock_canaries.rs"]
+mod lock_canaries;
+
 /// R20's grammar, both sides of each bound: 214 characters pass and 215 do
 /// not; a scope needs both halves; capitals are not registry names.
 #[test]

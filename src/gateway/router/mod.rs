@@ -224,6 +224,9 @@ mod direct_sole_operator_tests;
 mod direct_tasks_owner_tests;
 #[cfg(tp1)]
 #[cfg(test)]
+mod direct_write_cache_tests;
+#[cfg(tp1)]
+#[cfg(test)]
 mod dispatch_parity_tests;
 /// E5: dashboard session expiry, logout and re-entry (MIK-7570.SESSION.1).
 #[cfg(all(test, feature = "webui"))]

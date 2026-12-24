@@ -277,7 +277,7 @@ fn response_cache_key_separates_two_answers_to_one_gate() {
             "book",
             &args,
             "",
-            &CachePrincipal::Anonymous,
+            (&CachePrincipal::Anonymous, 0),
             &retry,
             crate::cache::KeyContext::default(),
         )
@@ -289,20 +289,19 @@ fn response_cache_key_separates_two_answers_to_one_gate() {
     );
 }
 
-/// A call with no retry fields MUST derive exactly the key the
-/// principal-scoped builder derives on its own, or the upgrade silently
-/// empties every cache. What is actually under test is that
-/// `NO_RETRY.key_discriminator()` contributes nothing: any non-empty
+/// A call with no retry fields MUST derive the key the principal-scoped
+/// builder derives on its own plus only the write count. What is under test
+/// is that `NO_RETRY.key_discriminator()` contributes nothing: any non-empty
 /// discriminator on an ordinary call fails this.
 #[test]
-fn response_cache_key_is_unchanged_for_an_ordinary_call() {
+fn response_cache_key_for_an_ordinary_call_adds_only_the_write_count() {
     let args = json!({"q": 1});
     let key = super::response_cache_key_for(
         "srv",
         "tool",
         &args,
         "|proj",
-        &caller("actor-1"),
+        (&caller("actor-1"), 0),
         &crate::protocol::mrtr::NO_RETRY,
         crate::cache::KeyContext::default(),
     );
@@ -314,7 +313,8 @@ fn response_cache_key_is_unchanged_for_an_ordinary_call() {
         Some("actor-1"),
         crate::cache::KeyContext::default(),
     );
-    assert_eq!(key, Some(before));
+    // The write count is the one suffix every call carries.
+    assert_eq!(key, Some(format!("{before}|w:0")));
 }
 
 /// The principal is part of the key, not decoration: two callers must not
@@ -329,7 +329,7 @@ fn response_cache_key_separates_two_principals() {
             "tool",
             &args,
             "",
-            &caller(p),
+            (&caller(p), 0),
             &crate::protocol::mrtr::NO_RETRY,
             crate::cache::KeyContext::default(),
         )

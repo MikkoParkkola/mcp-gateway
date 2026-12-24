@@ -247,7 +247,7 @@ impl MetaMcp {
         (want_full, stopped_to_ask, chained): (bool, bool, bool),
         protocol_revision: Option<&'static str>,
         arguments: &Value,
-        (projection_key_suffix, caller_principal): (&str, &CachePrincipal),
+        (projection_key_suffix, caller_principal, writes): (&str, &CachePrincipal, u64),
         (routing_profile, policy_epoch): (&str, u64),
         (result, written): (&Value, &super::gateway_writes::WriteRecord),
     ) {
@@ -272,7 +272,7 @@ impl MetaMcp {
                 tool,
                 arguments,
                 projection_key_suffix,
-                caller_principal,
+                (caller_principal, writes),
                 caller.retry,
                 crate::cache::KeyContext {
                     routing_profile,
@@ -283,7 +283,16 @@ impl MetaMcp {
             && cache.set_read(
                 &cache_key,
                 result.clone(),
-                (self.dispatch_reading(args), written.clone()),
+                (
+                    self.dispatch_reading(args),
+                    written.clone(),
+                    match caller_principal {
+                        CachePrincipal::Caller(_) => crate::cache::EntryOwner::OneCaller,
+                        CachePrincipal::Anonymous | CachePrincipal::Unresolved => {
+                            crate::cache::EntryOwner::Shared
+                        }
+                    },
+                ),
                 self.default_cache_ttl,
             )
         {
@@ -308,7 +317,7 @@ impl MetaMcp {
     pub(super) async fn settle_round(
         &self,
         call: &Call<'_, '_>,
-        dispatched: &mut Dispatched,
+        dispatched: &mut Dispatched<'_>,
         bridge_account_credential: &mut super::propagation::DispatchAccount,
         idem_reservation: &mut Option<IdempotencyReservation>,
     ) -> Result<ControlFlow<GuardedValue, Settled>> {
@@ -489,7 +498,7 @@ impl MetaMcp {
     pub(super) fn deliver(
         &self,
         call: &Call<'_, '_>,
-        dispatched: Dispatched,
+        dispatched: Dispatched<'_>,
         settled: Settled,
         idem_reservation: &mut Option<IdempotencyReservation>,
     ) -> Result<TracedOutcome> {
@@ -513,6 +522,7 @@ impl MetaMcp {
             protocol_revision,
             chained,
             read_only,
+            writes,
             ..
         } = call;
         let Dispatched {
@@ -568,8 +578,12 @@ impl MetaMcp {
         #[cfg(feature = "cost-governance")]
         self.inject_cost_advice(&mut result, &cost_warnings, tool, caller, session_id);
         let written = gateway_writes::snapshot_since(writes_mark);
+        // The executor's own cache answered this execution: not stored again
+        // here, which would restart its age and keep it past the capability's
+        // own ttl. The delivery's marker is set where the hit was noted.
+        let inner_hit = super::audit::inner_hit();
 
-        if read_only {
+        if read_only && !inner_hit {
             self.store_response(
                 caller,
                 args,
@@ -578,7 +592,7 @@ impl MetaMcp {
                 (want_full, stopped_to_ask, chained),
                 protocol_revision,
                 arguments,
-                (projection_key_suffix, caller_principal),
+                (projection_key_suffix, caller_principal, writes),
                 (&profile.name, policy_epoch),
                 (&result, &written),
             );
@@ -615,9 +629,8 @@ impl MetaMcp {
         let mut final_result =
             augment_with_trace(augment_with_predictions(result, predictions), trace_id);
         // Runtime provenance stamp (MIK-6905): off by default. Inserted BEFORE
-        // response signing so the message MAC also covers the receipt. Cache
-        // hits at the early returns above are stamped with cache=Hit; this is
-        // the live-fetch (cache-miss) path.
+        // response signing so the message MAC also covers the receipt. Here
+        // the receipt says Hit when the executor's own cache answered.
         // The direct route stamps through `stamp_direct_result`; every route's
         // public signature is sealed at delivery by `seal_public_provenance`.
         final_result = self.maybe_stamp_provenance(
@@ -625,7 +638,11 @@ impl MetaMcp {
             server,
             tool,
             api_key_name,
-            crate::trust::CacheOutcome::Miss,
+            if inner_hit {
+                crate::trust::CacheOutcome::Hit
+            } else {
+                crate::trust::CacheOutcome::Miss
+            },
             client_claim.as_ref(),
         );
 

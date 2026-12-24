@@ -244,11 +244,13 @@ fn w10_concurrent_notes_are_all_counted() {
 }
 
 /// The hook sites: file, and how many notes it holds.
-const HOOK_SITES: [(&str, usize); 3] = [
+/// A `sending_write` call is a hook site: it notes the write.
+const HOOK_SITES: [(&str, usize); 4] = [
+    ("src/gateway/meta_mcp/accessors.rs", 1),
     ("src/gateway/meta_mcp/invoke/send.rs", 1),
     (
         "src/gateway/router/backend_handlers/direct_dispatch/forward.rs",
-        2,
+        1,
     ),
     ("src/gateway/meta_mcp/call_dispatch.rs", 1),
 ];
@@ -333,7 +335,11 @@ fn f2_counter_and_hook_sites_carry_no_feature_cfg() {
         let text = source(path);
         let lines: Vec<&str> = text.lines().collect();
         let sites: Vec<usize> = (0..lines.len())
-            .filter(|&i| lines[i].contains("recent_writes") && lines[i].contains(".note("))
+            .filter(|&i| {
+                let line = lines[i];
+                (line.contains("recent_writes") && line.contains(".note("))
+                    || line.contains(".sending_write(")
+            })
             .collect();
         assert_eq!(sites.len(), want, "{path}: hook sites {sites:?}");
         assert!(
@@ -359,5 +365,29 @@ fn f2_counter_and_hook_sites_carry_no_feature_cfg() {
                 site + 1
             );
         }
+    }
+}
+
+/// F2b: each direct forwarding arm takes the write guard itself, so a write
+/// through either arm is counted and strands the cached reads; one shared
+/// call in forward.rs could sit in only one of them.
+#[test]
+fn f2b_each_forwarding_arm_takes_the_write_guard() {
+    let text = source("src/gateway/router/backend_handlers/direct_dispatch/forward.rs");
+    let lines: Vec<&str> = text.lines().collect();
+    for arm in ["fn forward_sanitized(", "fn forward_plain("] {
+        let start = lines
+            .iter()
+            .position(|l| l.contains(arm))
+            .unwrap_or_else(|| panic!("forward.rs defines {arm}"));
+        // The arm's body ends at the first top-level closing brace after it.
+        let end = (start..lines.len())
+            .find(|&i| lines[i].trim_end() == "}")
+            .unwrap_or_else(|| panic!("{arm} has a closing brace"));
+        let calls = lines[start..end]
+            .iter()
+            .filter(|l| l.contains("write_guard("))
+            .count();
+        assert_eq!(calls, 1, "{arm} takes the write guard {calls} times");
     }
 }

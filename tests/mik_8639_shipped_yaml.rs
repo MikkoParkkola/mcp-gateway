@@ -47,7 +47,7 @@ fn collect_yaml_files(root: &Path, out: &mut Vec<PathBuf>) {
 /// Whether `root` is the unpacked published crate, where the packaged suite
 /// runs the tests: the repo YAML walked below is not published there
 /// (Cargo.toml `include`). Same rule as the lib's `packaged_crate_at`
-/// (`src/gateway/meta_mcp/boundary_pins/packaged.rs`): `cargo package` writes
+/// (`src/test_wait.rs`): `cargo package` writes
 /// `Cargo.toml.orig`, and an unpacked crate has no `.git`.
 fn is_packaged_crate(root: &Path) -> bool {
     root.join("Cargo.toml.orig").exists() && !root.join(".git").exists()

@@ -34,31 +34,75 @@ use children::IDLE_STOP;
 use children::MAX_CHILDREN_PER_CAPABILITY;
 pub(crate) use children::McpChildren;
 
+/// The name of the one child every unnamed caller of a single-user gateway
+/// shares.
+const SHARED_CHILD: &str = "operator";
+
+/// Whose child a call gets: one caller's, by name, or the single-user
+/// gateway's one shared child. The shared child is told apart by this
+/// variant, never by its name, which a real caller could also carry.
+pub(crate) enum Child {
+    /// One caller's child, by the name its evidence gives.
+    Named(String),
+    /// The single-user gateway's one child, which every unnamed caller shares.
+    Shared,
+}
+
+impl Child {
+    /// The child's name: the key it is pooled and cached under.
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Named(name) => name,
+            Self::Shared => SHARED_CHILD,
+        }
+    }
+
+    /// Who reads this child's cache entries back, decided by the key: every
+    /// entry under the shared child's name is shared, a caller who happens to
+    /// carry that exact name included, so its trace id never reaches them.
+    pub(crate) fn owner(&self) -> crate::cache::EntryOwner {
+        if self.name() == SHARED_CHILD {
+            crate::cache::EntryOwner::Shared
+        } else {
+            crate::cache::EntryOwner::OneCaller
+        }
+    }
+}
+
+/// [`child`]'s name.
+pub(crate) fn principal(
+    capability: &CapabilityDefinition,
+    context: &CapabilityExecutionContext,
+    multi_user: bool,
+) -> Result<String> {
+    child(capability, context, multi_user).map(|child| child.name().to_owned())
+}
+
 /// Which child a call belongs to: the dispatch binding, else the verified
 /// OIDC subject, else the caller's grant subject, else, on a multi-user
 /// gateway, an authenticated caller's credential owner key. A caller none of
 /// these names
 /// shares the one child of a single-user gateway and is refused on a
 /// multi-user one, where sharing would hand it another caller's state.
-pub(crate) fn principal(
+pub(crate) fn child(
     capability: &CapabilityDefinition,
     context: &CapabilityExecutionContext,
     multi_user: bool,
-) -> Result<String> {
+) -> Result<Child> {
     if let Some(binding) = context.cache_binding.as_deref() {
-        return Ok(format!("idp:{}:{binding}", binding.len()));
+        return Ok(Child::Named(format!("idp:{}:{binding}", binding.len())));
     }
     if let Some(identity) = context.verified_identity.as_deref() {
-        return Ok(identity.stable_actor_id());
+        return Ok(Child::Named(identity.stable_actor_id()));
     }
     if let Some(subject) = context.caller_identity.as_ref() {
-        return Ok(format!(
+        return Ok(Child::Named(format!(
             "grant:{}:{}:{}:{}",
             subject.authority().len(),
             subject.authority(),
             subject.subject().len(),
             subject.subject()
-        ));
+        )));
     }
     // An API-key caller named by nothing above: its credential owner key
     // (MIK-7825), the same string for a live call and the task it starts.
@@ -70,7 +114,7 @@ pub(crate) fn principal(
             .as_deref()
             .filter(|owner| !owner.is_empty())
     {
-        return Ok(format!("cred:{}:{owner}", owner.len()));
+        return Ok(Child::Named(format!("cred:{}:{owner}", owner.len())));
     }
     if multi_user {
         return Err(Error::Config(format!(
@@ -79,7 +123,7 @@ pub(crate) fn principal(
             capability.name
         )));
     }
-    Ok("operator".to_owned())
+    Ok(Child::Shared)
 }
 
 /// What `select` resolves for one call.
@@ -495,6 +539,11 @@ mod shipped_capability_tests;
 #[cfg(test)]
 #[path = "mcp_principal_tests.rs"]
 mod principal_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "mcp_cache_owner_tests.rs"]
+mod cache_owner_tests;
 
 impl super::CapabilityExecutor {
     /// Stop every MCP child of one capability, mid-call included (its

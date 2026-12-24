@@ -458,7 +458,7 @@ impl MetaMcp {
         (want_full, chained): (bool, bool),
         protocol_revision: Option<&'static str>,
         arguments: &Value,
-        (projection_key_suffix, caller_principal): (&str, &CachePrincipal),
+        (projection_key_suffix, caller_principal, writes): (&str, &CachePrincipal, u64),
         (routing_profile, policy_epoch): (&str, u64),
         (arm_key, tool_key): (Option<&str>, &str),
         api_key_name: Option<&str>,
@@ -475,7 +475,7 @@ impl MetaMcp {
                 tool,
                 arguments,
                 projection_key_suffix,
-                caller_principal,
+                (caller_principal, writes),
                 caller.retry,
                 crate::cache::KeyContext {
                     routing_profile,
@@ -486,12 +486,16 @@ impl MetaMcp {
             // Scrubbed on the way out against the values current now (a value
             // marked secret after this entry was stored is removed); a refused
             // scrub serves no hit, and the call goes to the backend.
-            && let Some((cached, read, writes)) =
-                cache.get_read(&cache_key).and_then(|(mut cached, read, writes)| {
-                    self.backends
-                        .scrub_stored_value(&mut cached)
-                        .ok()
-                        .map(|_| (cached, read, writes))
+            && let Some(crate::cache::CacheHit {
+                value: cached,
+                read,
+                writes,
+                marker,
+            }) = cache.get_read(&cache_key).and_then(|mut hit| {
+                self.backends
+                    .scrub_stored_value(&mut hit.value)
+                    .ok()
+                    .map(|_| hit)
                 })
         {
             cache_reads::restore(read.as_ref());
@@ -522,6 +526,8 @@ impl MetaMcp {
             let predictions =
                 self.record_and_predict(session_id, arm_key, tool_key, caller.scope());
             let hit = audit::Answered::CacheHit;
+            // Beside the payload, never in it: the shaped result is marked.
+            crate::gateway::delivery_facts::cache_hit::note(marker);
             return Some(GuardedValue::from_cache(cached, hit).augment(|v| {
                 let v = augment_with_trace(augment_with_predictions(v, predictions), trace_id);
                 self.maybe_stamp_provenance(

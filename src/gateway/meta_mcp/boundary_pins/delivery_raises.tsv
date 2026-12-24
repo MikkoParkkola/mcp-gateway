@@ -75,6 +75,8 @@ src/gateway/meta_mcp/invoke/relay_catalogue.rs	forward_catalogue	refused	1
 src/gateway/meta_mcp/invoke/send.rs	admit_send	refused_while_vouched	1
 src/gateway/meta_mcp/invoke/worker_clock.rs	seal	via note	1
 src/gateway/meta_mcp/protocol.rs	handle_prompts_get	raise	2
+src/gateway/meta_mcp/response_security.rs	mark_cached	via note	1
+src/gateway/meta_mcp/response_security.rs	shape_meta_result	via mark_cached	1
 src/gateway/meta_mcp/response_security/error_answers.rs	error_response_preserving_status	outlet	1
 src/gateway/meta_mcp/search.rs	list_tools_single_server	refused	2
 src/gateway/meta_mcp/search/chain_exec.rs	resume_fingerprint	withheld	2

@@ -20,13 +20,11 @@ P	src/commands/upgrade.rs	print_whats_new	println!("What's new in v{current}:")	
 P	src/commands/upgrade.rs	UpgradeContext::run	println!("  {verb}: {}" , m . description)	serve path, but printed only when not quiet (serve passes quiet: true): version strings and fixed items
 P	src/gateway/server/stdio_single.rs	Gateway::run_stdio	tokio::io::stdout()	the stdio transport JSON-RPC stream: serde_json frames escape control characters
 P	src/oauth/client/browser.rs	announce_on_stderr	std::io::stderr()	the OAuth link: a serialized url::Url carries no control characters
-P	src/preview_sandbox/linux/drop.rs	run	eprintln!("preview-sandbox: refused at {step}")	the sandbox child refusal line: a fixed step name or an OS error
+P	src/preview_sandbox/helper_args.rs	refuse	eprintln!("preview-sandbox: refused at {step}")	every helper stage's refusal line (Linux helper and drop stage, macOS helper): a step name with helper error text, which can include process-specific detail; safe because a normal run never reads the helper's stderr (launcher.rs:183), and the macOS helper is not started by any run until the macOS flip
 P	src/preview_sandbox/linux/helper.rs	fault::trace	eprintln!("preview-sandbox: order {at}")	debug builds only (this fault module is cfg(debug_assertions)), printed only when a test armed the trace fault; at is a literal step name
-P	src/preview_sandbox/linux/helper.rs	refused	eprintln!("preview-sandbox: refused at {why}")	carries helper error text, which can include process-specific detail; safe because a normal run never reads the helper's stderr (launcher.rs:183)
 P	src/preview_sandbox/linux/helper.rs	run	eprintln!("preview-sandbox: refused at {detail}")	fetch refusal text, may carry the package fetcher's output tail; safe only because a normal run never reads the helper's stderr (launcher.rs:183)
 P	src/preview_sandbox/linux/helper.rs	run	eprintln!("preview-sandbox: refused at {}" , failure . detail)	carries helper error text, which can include process-specific detail, never sent over the control socket; safe because a normal run never reads the helper's stderr (launcher.rs:183)
 P	src/preview_sandbox/linux/helper.rs	supervise	eprintln!("preview-sandbox: waiting for the target ({e})")	the sandbox child refusal line: a fixed step name or an OS error
-P	src/preview_sandbox/linux/mod.rs	refuse	eprintln!("preview-sandbox: refused at {step}")	the sandbox child refusal line: a fixed step name or an OS error
 P	src/retire.rs	tail	writeln!(std :: io :: stderr () , "mcp-gateway: the log writer: {note}")	the log writer own fixed notice
 P	src/security/firewall/audit.rs	AuditLogger::stderr	io::stderr()	the firewall audit stderr fallback: serde_json lines
 P	src/security/firewall/construct.rs	Firewall::from_config	audit::AuditLogger::stderr()	the firewall audit stderr fallback: serde_json lines
@@ -109,6 +107,7 @@ T	src/commands/ranking.rs	print_ranking_eval_report	-	CLI subcommand output (ran
 T	src/commands/setup.rs	bootstrap_local_profile	-	CLI subcommand output (setup.rs)
 T	src/commands/setup.rs	discover_all_servers	-	CLI subcommand output (setup.rs)
 T	src/commands/setup.rs	handle_empty_discovery	-	CLI subcommand output (setup.rs)
+T	src/commands/setup.rs	importable	-	CLI subcommand output (setup.rs)
 T	src/commands/setup.rs	interactive_select	-	CLI subcommand output (setup.rs)
 T	src/commands/setup.rs	Merged::print_after_write	-	CLI subcommand output (setup.rs)
 T	src/commands/setup.rs	preview_existing	-	CLI subcommand output (setup.rs)

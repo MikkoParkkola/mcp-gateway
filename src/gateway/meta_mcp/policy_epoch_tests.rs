@@ -37,7 +37,10 @@ fn key_now(meta: &MetaMcp, retry: &RetryFields) -> String {
         "tool",
         &json!({"a": 1}),
         "",
-        &super::support::CachePrincipal::Caller("alice".to_string()),
+        (
+            &super::support::CachePrincipal::Caller("alice".to_string()),
+            0,
+        ),
         retry,
         KeyContext {
             routing_profile: "default",

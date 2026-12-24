@@ -334,24 +334,35 @@ impl CapabilityExecutor {
         // Check cache first. Loopback-relaxed fetches never enter the store.
         // The key uses the invoke-path snapshot on `context` (revision, profile,
         // epoch, already-resolved cache_binding), never a reload of the Arcs.
+        // Every capability shares one write count (no capability field names a
+        // service its siblings share), taken once so the store below reuses it.
         let cache_key = if capability.is_cacheable() && !context.allow_loopback_egress {
             self.build_cache_key(capability, &params, &context)
+                .map(|(key, owner)| (format!("{key}|w={}", self.cache.writes_seen("")), owner))
         } else {
             None
         };
+        // A new execution: no hit of an earlier one is this one's.
+        crate::gateway::note_inner_hit(None);
         // A web UI call runs the capability itself; it may still store.
-        if let Some(ref cache_key) = cache_key
+        if let Some((ref cache_key, _)) = cache_key
             && !crate::gateway::ui_call_runs_live()
-            && let Some((cached, read, _writes)) = self.cache.get_read(cache_key)
+            && let Some(hit) = self.cache.get_read(cache_key)
         {
             // A hit restores, into the caller's read scope, the attribution
             // stored beside the value; an entry without one counts as unread
             // (MIK-7116.MIN.2 F2). A plain `get` would drop it.
-            crate::security::tenant_reads::note_restored(read.as_ref());
+            crate::security::tenant_reads::note_restored(hit.read.as_ref());
+            // This execution's answer is a hit: the delivery is marked, and
+            // the response cache does not store it again.
+            crate::gateway::note_inner_hit(Some(hit.marker));
             tracing::debug!("Cache hit");
-            return Ok(cached);
+            return Ok(hit.value);
         }
 
+        // A capability not declared read-only may write: held across the
+        // dispatch, it strands every cached capability read when it ends.
+        let _wrote = (!capability.metadata.read_only).then(|| self.cache.wrote(""));
         // A process-running provider (MIK-7782) has its own executor; every
         // other provider routes through the protocol executor trait.
         let (response, protocol) = if let Some(process) = process::spawned_process(capability) {
@@ -387,12 +398,12 @@ impl CapabilityExecutor {
             "Capability executed successfully"
         );
 
-        if let Some(key) = &cache_key {
+        if let Some((key, owner)) = &cache_key {
             // The capability path records no gateway write into a payload.
             self.cache.set_payload(
                 key,
                 response.clone(),
-                (read, WriteRecord::default()),
+                (read, WriteRecord::default(), *owner),
                 Duration::from_secs(capability.cache.ttl),
             );
         }

@@ -21,10 +21,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::marker_scan::{Stat, argv, pids, sleeping, sleeping_each, stat};
-use super::{
-    BEARER, FIXTURE, Gateway, PREVIEW, SudoDir, elf_fixture, gateway_bin, sandbox_runs, sudo_dir,
-    write_config,
-};
+use super::{BEARER, FIXTURE, Gateway, PREVIEW, elf_fixture, rig};
 
 /// How long a row waits for the escapee's whole shape to show.
 const TOPOLOGY: Duration = Duration::from_secs(10);
@@ -177,34 +174,6 @@ impl Drop for Leftovers {
     }
 }
 
-/// The sudo-made bind with a config in it, and a gateway on that config.
-struct Rig {
-    bind: SudoDir,
-    gateway: Gateway,
-    _state: tempfile::TempDir,
-}
-
-async fn rig() -> Option<Rig> {
-    if !sandbox_runs(Path::new(gateway_bin::path())).await {
-        return None;
-    }
-    let bind = sudo_dir()?;
-    // The route hides the loaded config's folder from the preview, so the
-    // config gets a folder of its own: the fixtures and `go` files stay
-    // readable in the bind around it.
-    let hidden = bind.path().join("hidden");
-    std::fs::create_dir(&hidden).expect("a folder for the r29 config");
-    let yaml = hidden.join("r29.yaml");
-    write_config(&yaml);
-    let state = tempfile::tempdir().expect("a home for the r29 gateway");
-    let gateway = Gateway::start(state.path(), &yaml).await;
-    Some(Rig {
-        bind,
-        gateway,
-        _state: state,
-    })
-}
-
 fn request(name: &str, program: &Path) -> Value {
     json!({"name": name, "command": program.to_str().expect("UTF-8")})
 }
@@ -255,7 +224,9 @@ enum Ending {
 /// lives. That is checked before the status, so a survivor fails the row
 /// whatever the status.
 async fn escapee_gone_after(row: u8, ending: Ending, expected: u16) {
-    let Some(rig) = rig().await else { return };
+    let Some(rig) = rig("r29", |_| None).await else {
+        return;
+    };
     let mark = marker(row);
     let go = rig.bind.path().join(format!("go-{row}"));
     let _leftovers = Leftovers {
@@ -305,7 +276,9 @@ async fn r29b_a_double_forked_escapee_is_gone_after_a_504() {
 #[tokio::test]
 async fn r29c_a_double_forked_escapee_is_gone_after_a_client_disconnect() {
     require_private_home!();
-    let Some(rig) = rig().await else { return };
+    let Some(rig) = rig("r29", |_| None).await else {
+        return;
+    };
     let (mark, started_mark) = (marker(3), marker(4));
     let bin = rig.bind.path().join("bin");
     let (never, go) = (rig.bind.path().join("go-3"), rig.bind.path().join("go-4"));
