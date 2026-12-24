@@ -141,8 +141,8 @@ pub(crate) fn packaged_crate_at(root: &std::path::Path) -> bool {
 
 /// The workspace's other crates' folder (`crates/` under `root`), the one way a test reaches it: the unpacked
 /// published crate has no such folder (cargo packages each member on its own), so there it skips through
-/// [`skip_unshipped`] and gives `None`. In a checkout it panics when the folder is missing or holds no folder, so a
-/// scan cannot pass over nothing.
+/// [`skip_unshipped`] and gives `None`. A checkout must have that folder with at least one member manifest
+/// (`<child>/Cargo.toml`) under it, or this panics: a walk over an empty or missing tree would prove nothing.
 #[allow(dead_code, reason = "parts without a scan never call it")]
 pub(crate) fn nested_crates_dir(root: &std::path::Path) -> Option<std::path::PathBuf> {
     let packaged = packaged_crate_at(root);
@@ -153,7 +153,9 @@ pub(crate) fn nested_crates_dir(root: &std::path::Path) -> Option<std::path::Pat
     let dir = root.join("crates");
     let listing =
         std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("cannot list {}: {e}", dir.display()));
-    let has_crate = listing.flatten().any(|entry| entry.path().is_dir());
+    let has_crate = listing
+        .flatten()
+        .any(|entry| entry.path().join("Cargo.toml").is_file());
     assert!(has_crate, "{} holds no crate in a checkout", dir.display());
     Some(dir)
 }
@@ -447,6 +449,7 @@ mod tests {
         assert_eq!(super::nested_crates_dir(packaged.path()), None);
         let checkout = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir_all(checkout.path().join("crates/inner")).expect("mkdir");
+        std::fs::write(checkout.path().join("crates/inner/Cargo.toml"), "").expect("manifest");
         assert_eq!(
             super::nested_crates_dir(checkout.path()),
             Some(checkout.path().join("crates"))
@@ -468,5 +471,14 @@ mod tests {
         let checkout = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir(checkout.path().join("crates")).expect("mkdir");
         let _ = super::nested_crates_dir(checkout.path());
+    }
+
+    /// N4: a child folder with no `Cargo.toml` is not a crate; a folder of only such children fails.
+    #[test]
+    #[should_panic(expected = "holds no crate")]
+    fn n4_a_child_without_a_manifest_is_no_crate() {
+        let tree = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(tree.path().join("crates/empty")).expect("mkdir");
+        let _ = super::nested_crates_dir(tree.path());
     }
 }

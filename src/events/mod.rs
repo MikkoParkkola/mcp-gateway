@@ -81,6 +81,9 @@ mod stream_beat_gap_tests;
 mod stream_caps_tests;
 #[cfg(tp5)]
 #[cfg(test)]
+mod stream_catalogue_age_tests;
+#[cfg(tp5)]
+#[cfg(test)]
 mod stream_catalogue_tests;
 #[cfg(tp5)]
 #[cfg(test)]
