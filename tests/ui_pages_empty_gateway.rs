@@ -47,6 +47,22 @@ const NOT_ASKED: [(&str, &str, &str); 6] = [
     ),
 ];
 
+/// Reads the page always sends with a query that the files build at run time, with one fixed value each. The
+/// Activity counts need a window, as the page's own `from` and `to` (UTC seconds).
+const FIXED_QUERY: [(&str, &str); 1] = [(
+    "/ui/api/activity/counts",
+    "from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z",
+)];
+
+/// `?<query>` from [`FIXED_QUERY`] for `path`, or nothing.
+fn fixed_query(path: &str) -> String {
+    FIXED_QUERY
+        .iter()
+        .find(|(p, _)| *p == path)
+        .map(|(_, query)| format!("?{query}"))
+        .unwrap_or_default()
+}
+
 /// The value an open query parameter (`name=${...}`) is given.
 fn query_value(path: &str) -> &'static str {
     if path.ends_with("metric=") {
@@ -176,7 +192,10 @@ async fn an_empty_gateway_answers_every_read_of_the_new_ui() {
     let mut refused = Vec::new();
     for (path, place) in &wanted {
         let answer = http
-            .get(format!("http://127.0.0.1:{port}{path}"))
+            .get(format!(
+                "http://127.0.0.1:{port}{path}{}",
+                fixed_query(path)
+            ))
             .bearer_auth(TOKEN)
             .send()
             .await;
