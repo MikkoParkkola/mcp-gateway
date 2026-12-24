@@ -187,3 +187,45 @@ fn capability_catalog_docs_match_current_inventory() {
         "community registry docs should not hard-code the obsolete category list"
     );
 }
+
+/// A `chains_with` hint names the capability to call next, so every name must
+/// be a shipped capability that can run (held ones load but refuse to run); a
+/// removed one left dangling misleads the caller.
+#[test]
+fn every_chains_with_name_is_a_shipped_capability() {
+    let parsed: Vec<_> = shipped_capability_yaml_files()
+        .map(|entry| {
+            let text = std::fs::read_to_string(entry.path()).expect("capability YAML readable");
+            mcp_gateway::capability::parse_capability(&text)
+                .unwrap_or_else(|e| panic!("{} should parse: {e}", entry.path().display()))
+        })
+        .collect();
+    let held: std::collections::BTreeSet<String> = load_claims()
+        .held_capabilities
+        .into_iter()
+        .map(|h| h.name)
+        .collect();
+    let shipped: std::collections::BTreeSet<&str> = parsed
+        .iter()
+        .map(|c| c.name.as_str())
+        .filter(|name| !held.contains(*name))
+        .collect();
+    assert!(
+        !shipped.is_empty() && parsed.iter().any(|c| !c.metadata.chains_with.is_empty()),
+        "the walk found no shipped capability or no chains_with entry to check"
+    );
+    let dangling: Vec<String> = parsed
+        .iter()
+        .flat_map(|c| {
+            c.metadata
+                .chains_with
+                .iter()
+                .filter(|next| !shipped.contains(next.as_str()))
+                .map(|next| format!("{} -> {next}", c.name))
+        })
+        .collect();
+    assert!(
+        dangling.is_empty(),
+        "chains_with names no shipped capability: {dangling:?}"
+    );
+}

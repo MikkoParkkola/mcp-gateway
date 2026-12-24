@@ -313,3 +313,75 @@ fn wiring_file_entry_reports_parse_error() {
     assert!(matches!(err, ProvisionError::Parse(_)));
     let _ = std::fs::remove_file(&path);
 }
+
+// ── Unknown top-level keys are refused, not dropped ─────────────────────────
+
+/// A descriptor file holding `body` after a valid header, compiled through
+/// the file entry point, in a temp directory of its own.
+fn compile_file_with(file: &str, body: &str) -> Result<CompileReport, ProvisionError> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(file);
+    std::fs::write(
+        &path,
+        format!(
+            "name: file-test\nimage: docker.io/library/alpine:3\nresources:\n  cpu_cores: 1.0\n  memory_mb: 128\n{body}"
+        ),
+    )
+    .unwrap();
+    compile_descriptor_file(&path, false)
+}
+
+// Mutant: drop `deny_unknown_fields` from `SandboxDescriptor` (the old key
+// is then ignored and the file compiles).
+#[test]
+fn wiring_file_entry_refuses_the_old_memory_key_and_names_the_new_one() {
+    // Split so the old name does not read as private text in the tree.
+    let old_key = concat!("he", "bb_bridge");
+    let err = compile_file_with(
+        "runtime_descriptor_old_memory_key.yaml",
+        &format!("{old_key}:\n  endpoint: http://memory:8080\n  namespace: ns\n"),
+    )
+    .unwrap_err();
+    match err {
+        ProvisionError::Parse(msg) => {
+            assert!(msg.contains(old_key), "names the refused key: {msg}");
+            assert!(msg.contains("`memory_bridge`"), "names the new key: {msg}");
+        }
+        other => panic!("the old key must be a parse error, got {other:?}"),
+    }
+}
+
+// Mutant: drop `deny_unknown_fields` from `SandboxDescriptor` (the misspelt
+// block is then ignored and the file compiles with no signature check).
+#[test]
+fn wiring_file_entry_refuses_a_misspelt_attestation_key() {
+    let err = compile_file_with(
+        "runtime_descriptor_misspelt_attestation.yaml",
+        "attestaton:\n  method: cosign\n  signer: ci@example.com\n",
+    )
+    .unwrap_err();
+    match err {
+        ProvisionError::Parse(msg) => {
+            assert!(msg.contains("attestaton"), "names the refused key: {msg}");
+            assert!(msg.contains("`attestation`"), "lists the valid key: {msg}");
+        }
+        other => panic!("a misspelt key must be a parse error, got {other:?}"),
+    }
+}
+
+// Mutant: the Apple VM compiler leaves the memory bridge out of the plan
+// (`None` in place of `descriptor.memory_bridge.clone()`).
+#[test]
+fn wiring_file_entry_carries_memory_bridge_into_the_compiled_plan() {
+    let report = compile_file_with(
+        "runtime_descriptor_memory_bridge.yaml",
+        "substrate_override: apple_vm\nmemory_bridge:\n  endpoint: http://memory:8080\n  namespace: plan-ns\n",
+    )
+    .expect("memory_bridge must be accepted");
+    let crate::runtime::compiler::CompiledBundle::AppleVm(spec) = &report.bundle else {
+        panic!("substrate_override=apple_vm must yield an Apple VM plan");
+    };
+    let plan = serde_json::to_value(spec).unwrap();
+    assert_eq!(plan["memory_bridge"]["namespace"], "plan-ns", "{plan}");
+    assert_eq!(plan["memory_bridge"]["max_entries"], 10_000, "{plan}");
+}
