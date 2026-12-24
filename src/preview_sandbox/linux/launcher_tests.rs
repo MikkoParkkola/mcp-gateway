@@ -213,8 +213,9 @@ fn stand_in(lines: &[&str], hold: bool) -> impl FnOnce(&Plan) -> Result<Child, R
             .arg(&script)
             .arg(&plan.control)
             .kill_on_drop(true)
-            // Piped, as the real launch's is, so a row can see the launch keep it.
+            // Piped, as the real launch's are: a `Started` takes all three.
             .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
             .map_err(|e| Refusal::Step(format!("the stand-in ({e})")))
@@ -323,13 +324,11 @@ async fn r41_each_status_ending_at_the_launch() {
 async fn a_started_preview_keeps_its_stdin_open() {
     let done = r#"{"setup_done":true}"#;
     let (launched, _) = launch_against(&[done], false, Duration::from_secs(20)).await;
-    let Ok(started) = launched else {
+    // A launch that closed the preview's stdin cannot make a `Started` (its
+    // stdin is not optional), so it refuses and the `let` above fails.
+    let Ok(_started) = launched else {
         panic!("one setup_done then the close should start");
     };
-    assert!(
-        started.child.stdin.is_some(),
-        "the launch closed the preview's stdin"
-    );
 }
 
 /// D3, pins where the fetch step's clock starts: at the launch, so a fetch
