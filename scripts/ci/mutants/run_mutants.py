@@ -49,6 +49,7 @@ HARNESS = (".github/workflows/mutants.yml", "scripts/ci/mutants/run_mutants.py",
            ".github/actions/add-swap/action.yml")
 COMPILE_LIMIT = 30 * 60
 TEST_LIMIT = 20 * 60
+REAP_WAIT = 10  # seconds a killed row's leader has to end before it counts as a leak
 EVIDENCE_LINES = 15
 SUMMARY_RE = re.compile(r"^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored")
 EVIDENCE_RE = re.compile(r"^---- .* stdout ----$|panicked at|assertion|^thread '.*' panicked|left:|right:")
@@ -240,10 +241,11 @@ def run_in_group(cmd: list[str], limit: int, log: Path, env: dict | None = None)
                 subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
             else:
                 kill_group(proc.pid)
-            # Bounded: a leader that outlives SIGKILL is a leak, which group_gone then reports.
+            # Bounded: a leader that outlives SIGKILL is a leak, reported below.
             with contextlib.suppress(subprocess.TimeoutExpired):
-                proc.wait(timeout=10)
-        leaked = os.name != "nt" and not group_gone(proc.pid)
+                proc.wait(timeout=REAP_WAIT)
+        # A leader still alive after the bounded wait is a leak on every system, the group check aside.
+        leaked = proc.poll() is None or (os.name != "nt" and not group_gone(proc.pid))
         buf.seek(0)
         output = buf.read()
     try:
@@ -1211,7 +1213,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 def schemata_driver_self_test() -> tuple[int, list[str]]:
     """(cases run, failures) for the driver (D1-D3, D6-D9, R9, R23), with a fake
     cargo and a fake test executable on PATH."""
-    global TEST_LIMIT, PART_TABLE, PART_BUILD
+    global TEST_LIMIT, PART_TABLE, PART_BUILD, REAP_WAIT, kill_group
     failures: list[str] = []
     n = 0
     saved_path, saved_limit = os.environ.get("PATH", ""), TEST_LIMIT
@@ -1347,6 +1349,22 @@ def schemata_driver_self_test() -> tuple[int, list[str]]:
                 except PermissionError:
                     got = "raised EPERM"
                 expect(f"R-EPERM the time-out kill answered {reply.__name__}", got, want)
+
+            # A leader still alive after the time-out kill (made a no-op here) is a ProcessLeak on every system, not a
+            # plain time-out result. The leader writes its pid, so the case kills it for real afterwards.
+            saved_kill, saved_reap, pid_path = kill_group, REAP_WAIT, d / "leader.pid"
+            kill_group, REAP_WAIT = (lambda pgid, killpg=None: False), 0.2
+            try:
+                run_in_group([sys.executable, "-c", "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid()));"
+                              " time.sleep(60)", str(pid_path)], 1, d / "leak.log")
+                leak = "no ProcessLeak"
+            except ProcessLeak:
+                leak = "ProcessLeak"
+            finally:
+                kill_group, REAP_WAIT = saved_kill, saved_reap
+                with contextlib.suppress(OSError, ValueError):
+                    os.killpg(int(pid_path.read_text()), signal.SIGKILL)
+            expect("R-LEAK a leader alive after the time-out kill is a ProcessLeak", leak, "ProcessLeak")
             # MUT.5: a batch builds only what its rows need, the lib test crate one part at a time,
             # so no single compile holds the whole crate (a hosted runner dies under it).
             parted = {**killed, "parts": {"1": ["m::t1"],

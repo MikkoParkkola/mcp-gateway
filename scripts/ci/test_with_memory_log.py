@@ -105,7 +105,9 @@ def run_session(argv: list[str], env: dict[str, str], during=None,
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(p.pid, signal.SIGKILL)
         if rc == -1:
-            so, se = p.communicate()  # the group is gone, so the pipes close
+            # The group is gone, so the pipes close; bounded all the same, for a holder outside the group.
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                so, se = p.communicate(timeout=10)
             se += f"\nHUNG past {timeout} s"
     return rc, so, se, left, seen
 
@@ -375,8 +377,11 @@ def trap_window_hits(text: str) -> list[str]:
             risky.add(name)
         if line == "}":
             name = None
-    first = next((i for i, l in enumerate(lines) if l.startswith("trap '") and not l.startswith("trap ''")), None)
-    last = next((i for i, l in enumerate(lines) if l.strip().startswith("trap '' ")), None)
+    forwarded = {"TERM", "INT", "HUP"}
+    first = next((i for i, l in enumerate(lines) if l.startswith("trap '") and not l.startswith("trap ''")
+                  and forwarded & set(l.split())), None)
+    last = next((i for i, l in enumerate(lines) if l.strip().startswith("trap '' ")
+                 and forwarded & set(l.split())), None)
     if first is None or last is None or last < first:
         return ["the forwarding trap line or the ignore line is missing"]
     keywords = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "(", "time"}
@@ -385,7 +390,8 @@ def trap_window_hits(text: str) -> list[str]:
         code = lines[i].strip()
         if code.startswith("#"):
             continue
-        parts = re.split(r"(&&|\|\||;|\||&)", code)
+        # An `&` inside a redirection (`2>&1`, `>&2`, `&>`) does not start a background job.
+        parts = re.split(r"(&&|\|\||;|\||(?<![<>&0-9])&(?![>&]))", code)
         foreground_call = False
         for k in range(0, len(parts), 2):
             words = [w for w in parts[k].split()]
@@ -409,7 +415,8 @@ def text_rule_rows() -> list[tuple[str, bool, str]]:
             "; ".join(hits))]
     planted = ("x=$(date)", "x=`date`", "read -r x < <(date)", "echo x > >(cat)", "x=$[1+1]", "x=${ date; }",
                "x=${| REPLY=1; }", "x=$((1+1))", "eval x", "coproc cat", "sample running",
-               "if sample running; then :; fi", "true && sample running", "sample running | cat")
+               "if sample running; then :; fi", "true && sample running", "sample running | cat",
+               "sample running 2>&1")
     lines = text.splitlines()
     loop = next((i for i, l in enumerate(lines) if l == "while :; do"), None)
 
@@ -418,9 +425,11 @@ def text_rule_rows() -> list[tuple[str, bool, str]]:
 
     missed = [form for form in planted if loop is None or not any(hit.endswith(" " + form)
                                                                    for hit in planted_hits(form))]
-    # A sample launched with a lone `&` runs in a child: that is the fix, not a hit.
+    # A lone `&` launches a child: that is the fix, not a hit. A trap line for another signal does not end the window.
     if loop is not None and any(hit.endswith(" sample running &") for hit in planted_hits("sample running &")):
         missed.append("flagged: sample running &")
+    if loop is not None and not any(hit.endswith(" x=$(date)") for hit in planted_hits("trap '' PIPE\n  x=$(date)")):
+        missed.append("trap '' PIPE ended the window")
     out.append(("W20 each nested form planted in the loop is caught", not missed, f"missed: {missed}"))
     return out
 
