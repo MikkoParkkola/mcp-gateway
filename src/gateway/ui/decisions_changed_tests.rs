@@ -32,7 +32,7 @@ async fn changed(bench: &Bench, text: &str) -> Value {
 }
 
 /// An accept of `item` by an approver, with the scope digest it was listed at.
-async fn accepted(bench: &Bench, item: &Value) -> (StatusCode, Value) {
+pub(super) async fn accepted(bench: &Bench, item: &Value) -> (StatusCode, Value) {
     bench.resolve_as(APPROVER, id(item), &accept(item)).await
 }
 
@@ -570,26 +570,34 @@ async fn gated() -> (
     tokio::sync::oneshot::Receiver<()>,
     std::sync::mpsc::Sender<()>,
 ) {
+    gated_over(&[("b.yaml", cap("fresh", "a new one"))], &[]).await
+}
+
+/// [`gated`] over the files `extra`, listed in the lock as `listed` says.
+pub(super) async fn gated_over(
+    extra: &[(&str, String)],
+    listed: &[(&str, &str)],
+) -> (
+    Bench,
+    tokio::sync::oneshot::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
     let (reached, at_gate) = tokio::sync::oneshot::channel();
     let (go, wait) = std::sync::mpsc::channel();
-    let bench = Bench::start_over(
-        &[("b.yaml", cap("fresh", "a new one"))],
-        &[],
-        move |inner| {
-            Arc::new(Gated {
-                inner,
-                reached: std::sync::Mutex::new(Some(reached)),
-                go: std::sync::Mutex::new(wait),
-            })
-        },
-    )
+    let bench = Bench::start_over(extra, listed, move |inner| {
+        Arc::new(Gated {
+            inner,
+            reached: std::sync::Mutex::new(Some(reached)),
+            go: std::sync::Mutex::new(wait),
+        })
+    })
     .await;
     (bench, at_gate, go)
 }
 
 /// The accept of `item`, dropped once its write has renamed the lock: the
 /// request is gone, its blocking write goes on.
-async fn dropped_mid_write(
+pub(super) async fn dropped_mid_write(
     bench: &Bench,
     item: &Value,
     at_gate: tokio::sync::oneshot::Receiver<()>,
