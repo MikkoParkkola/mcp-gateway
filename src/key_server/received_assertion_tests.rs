@@ -18,7 +18,7 @@ use crate::identity_grants::GrantSubject;
 const GOOGLE: &str = "https://accounts.google.com";
 const OKTA: &str = "https://corp.okta.example";
 
-fn entry(issuer: &str) -> KeyServerProviderConfig {
+pub(crate) fn entry(issuer: &str) -> KeyServerProviderConfig {
     serde_json::from_value(json!({"issuer": issuer, "audiences": ["gw"],
         "allowed_domains": [], "email_trusted": false}))
     .expect("provider")

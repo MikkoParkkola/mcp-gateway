@@ -29,11 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   grants, permissions and cached exchanged tokens. The person's issuer is now
   `mcp-gateway:<n>:<tenant>`, the sender's login provider included; rules on
   issuer `mcp-gateway` still match every such person, and an assertion without
-  a `tenant` claim is refused (every gateway since 3.0.0 sends one). Only a
-  gateway with a `key_server.oidc` entry for issuer `mcp-gateway`, whose sending
-  gateway signs people in through two or more login providers, is affected; it
-  must rewrite identity grants written for the bare `mcp-gateway` issuer.
-  Everyone else needs nothing.
+  a `tenant` claim is refused (every gateway since 3.0.0 sends one). The mix-up
+  needs a sending gateway with two or more login providers, but every gateway
+  with a `key_server.oidc` entry for issuer `mcp-gateway` gets new ids for
+  these people and must rewrite identity grants written for the bare
+  `mcp-gateway` issuer. In a chain, upgrade the middle gateway before the
+  receiving one; an assertion relayed by an older gateway is refused. Gateways
+  without that entry need nothing.
 
 - **One person's key-server tokens draw on one rate limit and one breaker.**
   Each new token exchange used to start a fresh quota and a closed breaker for

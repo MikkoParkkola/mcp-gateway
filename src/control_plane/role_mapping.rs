@@ -50,7 +50,9 @@ pub struct ControlPlaneRoleMappingConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ControlPlaneRoleRule {
     /// Exact OIDC issuer URL. **Required** — the rule only fires for this
-    /// issuer, which blocks cross-provider group-name collisions.
+    /// issuer, which blocks cross-provider group-name collisions. Bare
+    /// `mcp-gateway` covers every person from a received gateway assertion;
+    /// the full `mcp-gateway:<n>:<provider>` covers those of one provider.
     pub issuer: String,
     /// Optional group membership discriminator.
     #[serde(default, skip_serializing_if = "Option::is_none")]

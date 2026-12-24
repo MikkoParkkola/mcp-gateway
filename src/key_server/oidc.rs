@@ -99,6 +99,19 @@ pub enum OidcError {
     /// The OIDC discovery document returned a non-HTTPS `jwks_uri`.
     #[error("OIDC discovery returned insecure (non-HTTPS) jwks_uri: {0}")]
     InsecureJwksUri(String),
+
+    /// The assertion was relayed by a gateway that keys people without their
+    /// login provider (its `tenant` chain ends in the bare `mcp-gateway`).
+    #[error(
+        "this gateway assertion was relayed by a gateway that does not yet keep login \
+         providers apart; upgrade that gateway before this one"
+    )]
+    MergedAssertionSource,
+
+    /// The issuer built from the assertion's `tenant` is longer than a grant
+    /// subject keeps, so two people could compare equal.
+    #[error("gateway assertion tenant is too long to key a person")]
+    AssertionTenantTooLong,
 }
 
 /// Verified identity extracted from a valid OIDC ID token.
@@ -306,11 +319,42 @@ fn identity_issuer(
         return Ok(iss);
     }
     match tenant.and_then(serde_json::Value::as_str) {
-        Some(t) if !t.trim().is_empty() => Ok(gateway_issuer(t)),
-        _ => Err(OidcError::JwtError(jsonwebtoken::errors::Error::from(
-            jsonwebtoken::errors::ErrorKind::MissingRequiredClaim("tenant".to_owned()),
-        ))),
+        Some(t) if t.trim().is_empty() => Err(missing_tenant()),
+        // An older relay already merged its people under the bare issuer.
+        Some(t)
+            if chain_start(t) == crate::identity_propagation::SignedAssertionStrategy::ISSUER =>
+        {
+            Err(OidcError::MergedAssertionSource)
+        }
+        Some(t) => {
+            let issuer = gateway_issuer(t);
+            // The grant lookup keeps 512 characters of an authority.
+            if issuer.chars().count() > GRANT_AUTHORITY_MAX_CHARS {
+                return Err(OidcError::AssertionTenantTooLong);
+            }
+            Ok(issuer)
+        }
+        None => Err(missing_tenant()),
     }
+}
+
+/// How many characters of an authority a grant subject keeps
+/// (`HEADER_IDENTITY_MAX_LEN` in the router).
+const GRANT_AUTHORITY_MAX_CHARS: usize = 512;
+
+fn missing_tenant() -> OidcError {
+    OidcError::JwtError(jsonwebtoken::errors::Error::from(
+        jsonwebtoken::errors::ErrorKind::MissingRequiredClaim("tenant".to_owned()),
+    ))
+}
+
+/// The provider a chain of relays began at: peel nested gateway issuers.
+pub(crate) fn chain_start(issuer: &str) -> &str {
+    let mut at = issuer;
+    while let Some(inner) = gateway_tenant(at) {
+        at = inner;
+    }
+    at
 }
 
 /// `mcp-gateway:<byte length>:<tenant>`, the issuer of a received assertion.

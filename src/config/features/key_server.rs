@@ -167,7 +167,9 @@ impl KeyServerConfig {
             return Ok(());
         }
         for (idx, provider) in self.oidc.iter().enumerate() {
-            if crate::key_server::oidc::gateway_tenant(provider.issuer.trim()).is_some() {
+            let gateway_shaped = |s: &str| crate::key_server::oidc::gateway_tenant(s).is_some();
+            // Judged as written too: the verifier keys on the untrimmed issuer.
+            if gateway_shaped(provider.issuer.trim()) || gateway_shaped(&provider.issuer) {
                 return Err(Error::ConfigValidation(format!(
                     "key_server.oidc[{idx}].issuer has the shape of a received gateway \
                      assertion's issuer, which no provider may use"
@@ -388,7 +390,9 @@ pub struct PolicyMatchConfig {
     /// a trailing dot; subdomains do not match.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain: Option<String>,
-    /// Exact OIDC issuer URL.
+    /// Exact OIDC issuer URL. Bare `mcp-gateway` covers every person from a
+    /// received gateway assertion; the full `mcp-gateway:<n>:<provider>`
+    /// covers those of one login provider.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issuer: Option<String>,
     /// Exact email address.

@@ -657,9 +657,10 @@ async fn assertion_carries_only_a_trusted_email_and_marks_it() {
 #[test]
 fn receiver_trusts_an_assertion_email_only_with_the_marker() {
     let gateway = provider(GATEWAY, true, &[]);
+    // Real assertions name the sender's login provider in `tenant`.
     let unmarked = id_from(
         &gateway,
-        &json!({"email": "bob@corp.example", "email_verified": true}),
+        &json!({"email": "bob@corp.example", "email_verified": true, "tenant": IDP}),
     );
     assert!(
         !email_rule_selects(&unmarked, "bob@corp.example"),
@@ -667,7 +668,7 @@ fn receiver_trusts_an_assertion_email_only_with_the_marker() {
     );
     let marked = id_from(
         &gateway,
-        &json!({"email": "bob@corp.example", "email_trusted": true}),
+        &json!({"email": "bob@corp.example", "email_trusted": true, "tenant": IDP}),
     );
     assert!(email_rule_selects(&marked, "bob@corp.example"));
 }
