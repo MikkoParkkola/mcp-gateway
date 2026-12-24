@@ -25,9 +25,7 @@ use std::path::PathBuf;
     reason = "the one place the platform lookups are called"
 )]
 pub(crate) fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("MCP_GATEWAY_TEST_HOME_DIR")
-        .map(PathBuf::from)
-        .or_else(dirs::home_dir)
+    test_override().or_else(dirs::home_dir)
 }
 
 /// The user's home directory.
@@ -50,8 +48,9 @@ pub(crate) fn home_dir() -> Option<PathBuf> {
     resolve_home(override_home, None, test_home)
 }
 
-/// The test-home override, the one place a test build reads it.
-#[cfg(test)]
+/// The test-home override, the one place any build reads it; a release build
+/// has none.
+#[cfg(any(test, debug_assertions))]
 pub(crate) fn test_override() -> Option<PathBuf> {
     // Empty counts as absent: "" would resolve every path against the working dir.
     std::env::var_os("MCP_GATEWAY_TEST_HOME_DIR")
@@ -124,35 +123,40 @@ pub(crate) fn expand_or_cwd(path: &str) -> PathBuf {
 }
 
 /// The folder an environment variable such as `CODEX_HOME` names, when it is
-/// followed. Under a test home (the debug override, or any test build) only a
+/// followed: in a release build, as written. Under a test home (the debug
+/// override, or any test build) only a
 /// folder inside that home is followed, so a variable a developer or a runner
-/// exported cannot lead a test to a real folder. Paths compare canonical, so
-/// a symlinked temp folder cannot fool the check.
+/// exported cannot lead a test to a real folder. A test build with no
+/// known home follows none.
 pub(crate) fn env_folder(var: &str) -> Option<PathBuf> {
-    let dir = std::path::absolute(std::env::var_os(var).filter(|v| !v.is_empty())?).ok()?;
-    let Some(home) = confining_home() else {
-        return Some(dir);
-    };
-    let inside = std::fs::canonicalize(&dir)
-        .ok()?
-        .starts_with(std::fs::canonicalize(home).ok()?);
-    inside.then_some(dir)
+    confine(PathBuf::from(
+        std::env::var_os(var).filter(|v| !v.is_empty())?,
+    ))
 }
 
-/// The home a followed folder must lie in: none in a release build.
-#[cfg(all(not(test), debug_assertions))]
-fn confining_home() -> Option<PathBuf> {
-    std::env::var_os("MCP_GATEWAY_TEST_HOME_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
+#[cfg(not(any(test, debug_assertions)))]
+fn confine(dir: PathBuf) -> Option<PathBuf> {
+    Some(dir)
 }
-#[cfg(all(not(test), not(debug_assertions)))]
-fn confining_home() -> Option<PathBuf> {
-    None
+#[cfg(all(not(test), debug_assertions))]
+fn confine(dir: PathBuf) -> Option<PathBuf> {
+    match test_override() {
+        Some(home) => inside(&dir, &home),
+        None => Some(dir),
+    }
 }
 #[cfg(test)]
-fn confining_home() -> Option<PathBuf> {
-    home_dir()
+fn confine(dir: PathBuf) -> Option<PathBuf> {
+    inside(&dir, &home_dir()?)
+}
+
+/// `dir` resolved, when it lies inside `home` resolved: canonical paths, so a
+/// symlink cannot lead out, and the caller gets the folder that was checked.
+#[cfg(any(test, debug_assertions))]
+fn inside(dir: &std::path::Path, home: &std::path::Path) -> Option<PathBuf> {
+    let dir = std::fs::canonicalize(dir).ok()?;
+    dir.starts_with(std::fs::canonicalize(home).ok()?)
+        .then_some(dir)
 }
 
 /// The OS config directory. Under the test override it follows
@@ -163,10 +167,9 @@ fn confining_home() -> Option<PathBuf> {
     reason = "the one place the platform lookups are called"
 )]
 pub(crate) fn config_dir() -> Option<PathBuf> {
-    match std::env::var_os("MCP_GATEWAY_TEST_HOME_DIR") {
+    match test_override() {
         Some(home) => Some(
-            std::env::var_os("XDG_CONFIG_HOME")
-                .map_or_else(|| PathBuf::from(home).join(".config"), PathBuf::from),
+            std::env::var_os("XDG_CONFIG_HOME").map_or_else(|| home.join(".config"), PathBuf::from),
         ),
         None => dirs::config_dir(),
     }
