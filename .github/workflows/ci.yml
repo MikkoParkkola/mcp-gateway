@@ -1459,8 +1459,8 @@ jobs:
     name: Windows lib test exe
     if: *windows-pr-guard
     runs-on: windows-2025
-    # The build step's own 50 min plus the 10 min reserve the step-limit rule keeps.
-    timeout-minutes: 60
+    # The build step's own 80 min plus the 10 min reserve the step-limit rule keeps.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # No later step pushes or calls the API.
@@ -1478,7 +1478,7 @@ jobs:
       # pwsh, as the legs: the same shell builds and runs the exe.
       - name: Build the shared lib test exe
         shell: pwsh
-        timeout-minutes: 50
+        timeout-minutes: 80
         run: python scripts/ci/shard_tests.py export-lib "$env:RUNNER_TEMP\lib-bin"
       - name: Hand the exe to the lib legs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

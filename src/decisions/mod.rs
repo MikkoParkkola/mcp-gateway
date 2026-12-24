@@ -26,7 +26,7 @@ mod record;
 pub(crate) use capability::{
     CAPABILITY_KINDS, CapabilityFinding, CapabilityHit, FindingKind, keyed_digest,
 };
-pub(crate) use change_key::{ChangeKey, ChangeReason};
+pub(crate) use change_key::{ChangeKey, ChangeReason, Serving};
 pub(crate) use items::OpenRequest;
 pub(crate) use record::{decision_record, decisions_from_record, decisions_of, event_id};
 
@@ -110,6 +110,7 @@ pub(crate) struct CapabilityChange {
     /// ever shown.
     pub(crate) content: String,
     pub(crate) key: Option<ChangeKey>,
+    pub(crate) serving: Serving,
 }
 
 /// A changed capability's file that one pass could neither read nor parse:
