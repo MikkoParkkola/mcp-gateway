@@ -69,10 +69,14 @@ const NEEDS_TOOLS: [(&str, &[&str]); 1] =
     [("tests/completion_shells.rs", &["fish", "pwsh", "bash"])];
 
 /// Each other test target using it, and what its required skips are about instead of a program.
-const NEEDS_NO_TOOL: [(&str, &str); 4] = [
+const NEEDS_NO_TOOL: [(&str, &str); 5] = [
     (
         "tests/integration_tests.rs",
         "a running gateway and its admin key",
+    ),
+    (
+        "tests/preview_sandbox_macos.rs",
+        "a non-loopback address and a second group for this user (macOS only)",
     ),
     (
         "tests/private_home_rule.rs",
