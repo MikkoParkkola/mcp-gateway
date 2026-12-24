@@ -19,7 +19,7 @@ use super::fetch_rows::{
 };
 use super::launcher::{Phase, Prepared, launch_prepared, prepare};
 use super::plan::{Fault, Plan};
-use super::test_marker_scan::sleeping;
+use super::test_marker_scan::{pids, sleeping, stat};
 use super::{Ambient, launch};
 use crate::preview_sandbox::control::{CONTROL_BOUNDS, accept_helper, serve_control};
 use crate::preview_sandbox::control_msg::{SetupStatus, SetupStep};
@@ -89,23 +89,13 @@ async fn soon(bound: Duration, check: impl Fn() -> bool) -> bool {
     true
 }
 
-/// The pids whose parent is `parent`.
+/// The pids whose parent is `parent`, through the shared scanner's listing
+/// and stat parser.
 fn children_of(parent: u32) -> Vec<u32> {
-    let mut found = Vec::new();
-    for entry in std::fs::read_dir("/proc").expect("/proc").flatten() {
-        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
-            continue;
-        };
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-        let its_parent = stat
-            .rsplit_once(") ")
-            .and_then(|(_, rest)| rest.split_whitespace().nth(1))
-            .and_then(|p| p.parse::<u32>().ok());
-        if its_parent == Some(parent) {
-            found.push(pid);
-        }
-    }
-    found
+    pids()
+        .into_iter()
+        .filter(|pid| stat(*pid).is_some_and(|s| s.parent == parent))
+        .collect()
 }
 
 /// A regular file outside `/tmp` (which the helper's staging covers), in a
