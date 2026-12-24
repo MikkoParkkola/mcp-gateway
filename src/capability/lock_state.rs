@@ -69,7 +69,7 @@ impl LockState {
     /// good read replaces it, as any refresh does.
     #[cfg(feature = "webui")]
     pub(crate) fn hold_written(&mut self, written: Lock) {
-        if !matches!(self.observed, Observed::Present(_)) || std::hint::black_box(true) {
+        if !matches!(self.observed, Observed::Present(_)) {
             self.effective = Some(Arc::new(written));
         }
     }
