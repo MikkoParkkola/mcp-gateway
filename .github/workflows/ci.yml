@@ -39,7 +39,7 @@ jobs:
       - name: Before the fix, each row fails three times
         timeout-minutes: 60
         run: |
-          git diff HEAD~1 HEAD~2 -- src/gateway/ui | git apply
+          git diff HEAD~2 HEAD~3 -- src/gateway/ui | git apply
           git diff --stat
           cargo test --lib --no-run
           status=0
