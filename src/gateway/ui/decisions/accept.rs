@@ -387,7 +387,7 @@ pub(super) fn answer(
         "event_id": event_id,
         "audit_recorded": status.audit_recorded,
         "reloaded": status.reloaded,
-        "off": status.off,
+        "off": if already_recorded { Vec::new() } else { status.off.clone() },
     });
     if already_recorded {
         body["already_recorded"] = json!(true);
