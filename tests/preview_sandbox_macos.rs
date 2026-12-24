@@ -88,19 +88,20 @@ pub(crate) fn plan(rig: &Rig, target: &[&str], env: &[(&str, &str)], cpu: u64) -
     })
 }
 
-/// Closes every descriptor above 2 that this test process hands its
-/// children (macOS CI showed 4, 5 and 9 under `cargo test`, most likely the
-/// jobserver's pipes; the helper rightly refuses them), so the helper starts
-/// as a clean gateway would start it. `/bin/sh` closes them, as std cannot
-/// without `unsafe`.
-const CLEAN: &str =
-    r#"for fd in /dev/fd/*; do n=${fd##*/}; if [ "$n" -gt 2 ]; then eval "exec $n>&-"; fi; done; "#;
+/// The helper's last step in the product's start, which `then` goes before:
+/// the shell becomes the helper.
+const BECOME_HELPER: &str = r#"exec "$0" "$@""#;
 
-/// A command for the helper on `plan`, its gateway home `home`: the
-/// descriptors closed first, then `then` (shell text, may be empty), then
-/// the helper.
+/// A command for the helper on `plan`, its gateway home `home`, started the
+/// way the product starts it (`HELPER_START`: descriptors 0 to 2 alone; macOS
+/// CI's `cargo test` hands its children 4, 5 and 9), with `then` (shell
+/// text, may be empty) run just before the helper.
 pub(crate) fn helper_command(plan: &Value, home: &Path, then: &str) -> std::process::Command {
-    let script = format!(r#"{CLEAN}{then}exec "$0" "$@""#);
+    let start = mcp_gateway::preview_sandbox::HELPER_START;
+    let closing = start
+        .strip_suffix(BECOME_HELPER)
+        .expect("the start ends by becoming the helper");
+    let script = format!("{closing}{then}{BECOME_HELPER}");
     let inherit = gateway_bin::Inherit::Nothing;
     let mut command = gateway_bin::wrapped(&["/bin/sh", "-c", &script], home, inherit);
     command.arg("__preview-sandbox").arg(plan.to_string());

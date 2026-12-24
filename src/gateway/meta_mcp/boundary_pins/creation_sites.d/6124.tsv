@@ -1,0 +1,2 @@
+# file	function	kind	count	class	reason
+src/preview_sandbox/macos/probe_run.rs	probe_with	fs-write	1	no-secret	the macOS probe's canary: a fixed line written into a fresh owner-only folder the probe made, under the gateway's data folder in production or under the probe's own temporary home for the ProbeHome fixture, removed with that folder when the probe ends

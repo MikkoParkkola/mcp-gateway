@@ -236,6 +236,22 @@ const WRAPPED: &[(&str, &str)] = &[
     ),
     ("preview_sandbox_linux", "tmp_is_bounded"),
     (
+        "preview_sandbox_macos_probe",
+        "s1_the_real_probe_answers_available",
+    ),
+    (
+        "preview_sandbox_macos_probe",
+        "s2_a_missing_sandbox_exec_is_named",
+    ),
+    (
+        "preview_sandbox_macos_probe",
+        "s3_a_read_that_works_refuses_every_preview",
+    ),
+    (
+        "preview_sandbox_macos_probe",
+        "s4_stray_descriptors_never_reach_the_helper",
+    ),
+    (
         "webui_management_tests",
         "api4_5_and_api4_1_status_rows_keep_every_old_key_and_add_the_state",
     ),

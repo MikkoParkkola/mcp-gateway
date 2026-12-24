@@ -427,6 +427,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "debug builds only, at a row's request: /dev/null opened and kept as a stray descriptor the helper's own checks must catch; reads nothing, no secret",
     ),
     (
+        "src/preview_sandbox/macos/probe_run.rs",
+        "the macOS probe's own canary: a fixed line written into a fresh owner-only folder the probe made, then read back once outside the sandbox as the control; no user file, no secret",
+    ),
+    (
         "src/preview_sandbox/linux/status_rows.rs",
         "test-only (cfg(test)): /proc/<pid>/stat for the helper's pid and a target's marker, and a plain file written into a scratch dir; no secret",
     ),

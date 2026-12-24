@@ -12,6 +12,10 @@
 #[cfg(target_os = "macos")]
 mod helper;
 pub(super) mod plan;
+pub(super) mod probe;
+// Only the probe's test door runs it until the macOS flip.
+#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+pub(super) mod probe_run;
 pub(super) mod profile;
 
 pub(super) mod home;
