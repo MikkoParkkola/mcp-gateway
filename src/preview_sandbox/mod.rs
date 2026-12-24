@@ -415,14 +415,11 @@ async fn read_capped_into<R: tokio::io::AsyncRead + Unpin>(
     let Some(reader) = reader else {
         return false;
     };
-    // One byte past the cap tells a full capture from one that was cut. The
-    // count is of what this call added: `read_to_string` keeps only valid
-    // UTF-8, so those are the bytes read, and text the caller already held
-    // never counts.
-    let before = text.len();
+    // One byte past the cap tells a full capture from one that was cut: the
+    // read used the whole limit only if the reader held more than the cap.
     let mut capped = reader.take(CAP + 1);
     let _ = capped.read_to_string(text).await;
-    text.len() - before > usize::try_from(CAP).unwrap_or(usize::MAX)
+    capped.limit() == 0
 }
 
 /// The macOS probe with the gateway binary, the launcher seam, the canary's
