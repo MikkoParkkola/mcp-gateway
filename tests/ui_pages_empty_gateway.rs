@@ -1,17 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! A new user's first look at the web UI: on a gateway with an empty config, every read the new UI's built pages
-//! make gets a good answer.
+//! What someone meets on first opening the new web UI: a freshly configured gateway gives a JSON answer to each
+//! read the UI's files name.
 //!
-//! The pages are drawn in the browser, so an answer for `/ui/<page>` proves nothing on its own. The test reads the
-//! UI's own sources instead: the sidebar (`NAV` in `src/gateway/ui/shell/shell.js`), the screen script that registers
-//! each page together with the scripts it imports, and every `/ui/api/...` text those scripts and the shell hand to
-//! `api(...)`. It then asks a real gateway for each one and expects a 2xx. A page or a read added later is covered
-//! with no edit here, and a built page whose scripts name no read fails.
+//! Every text file the shell serves (`src/gateway/ui/shell`, listed from the folder) is searched for `/ui/api/`, in
+//! code and comments alike. An occurrence is a write when a verb other than GET stands just before it, or when
+//! `method: '<VERB>'` is on its line or the next; writes are not sent. Every other occurrence is a GET that is asked
+//! once on a real gateway, unless [`NOT_ASKED`] names it with a reason. Occurrences must equal asked plus writes
+//! plus named, so none falls out unseen, and a named entry that no file holds any more fails.
 //!
-//! Out of its sight: a script error in the browser (the fixture specs under `ui-tests/` draw the pages), the pages
-//! of one object such as `/ui/servers/<name>` (an empty gateway has none), writes (named in [`SKIPPED`]), and paths
-//! a helper puts together instead of passing them to `api(...)` as text.
+//! Not seen here: whether a page draws its answer without a script error (the specs under `ui-tests/` render the
+//! pages), and reads that need an object an empty gateway does not have.
 
 #![cfg(unix)]
 
@@ -19,206 +18,182 @@
 mod gateway_bin;
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::time::Duration;
 
 const TOKEN: &str = "first-look-admin";
 const SHELL_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/gateway/ui/shell");
 
-/// Paths the scripts name that this test does not ask for, each with why. Every entry must still be named by some
-/// script, so the list cannot outlive what it excuses.
-const SKIPPED: [(&str, &str); 3] = [
+const PREFIX: &str = "/ui/api/";
+/// Each request's own bound; a read that takes longer fails with its path.
+const PER_REQUEST: Duration = Duration::from_secs(30);
+const WRITES: [&str; 4] = ["POST", "PUT", "PATCH", "DELETE"];
+
+/// GETs the files name that are not asked, by method and path, each with why. A comment that names a new path
+/// lands here too, or is asked.
+const NOT_ASKED: [(&str, &str, &str); 6] = [
+    ("GET", "/ui/api/", "the api() helper's own prefix check"),
+    ("GET", "/ui/api/stream", "the live event stream never ends"),
+    ("GET", "/ui/api/reload", "a comment saying Gateway posts it"),
+    ("GET", "/ui/api/activity/", "one call by id; none exist yet"),
     (
-        "/ui/api/reload",
-        "a write: the Gateway page's reload POSTs it",
+        "GET",
+        "/ui/api/backends/",
+        "one server by name; none exist yet",
     ),
     (
-        "/ui/api/tools/call",
-        "a write: the Tools page's try POSTs it",
-    ),
-    (
-        "/ui/api/activity/",
-        "one call's record by id; an empty gateway has no calls",
+        "GET",
+        "/ui/api/settings/secrets/unused/",
+        "one entry, to delete",
     ),
 ];
 
-/// What a trailing `name=` query parameter is given (the Tools page looks up one receipt).
-const QUERY_VALUE: &str = "none";
-
-fn shell_file(name: &str) -> String {
-    let path = Path::new(SHELL_DIR).join(name);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
-
-/// The page ids in the sidebar's `export const NAV = [ ... ];`, an id written in `+`-joined pieces read whole.
-fn sidebar_ids(shell: &str) -> Vec<String> {
-    let from = shell
-        .find("export const NAV = [")
-        .expect("shell.js exports NAV");
-    let table = &shell[from..];
-    let table = &table[..table.find("];").expect("the end of NAV")];
-    let mut ids = Vec::new();
-    for row in table.lines().map(str::trim) {
-        let Some((first, _)) = row.strip_prefix('[').and_then(|r| r.split_once(',')) else {
-            continue;
-        };
-        ids.push(
-            first
-                .split('+')
-                .map(|p| p.trim().trim_matches('\''))
-                .collect(),
-        );
+/// The value an open query parameter (`name=${...}`) is given.
+fn query_value(path: &str) -> &'static str {
+    if path.ends_with("metric=") {
+        "calls"
+    } else {
+        "none"
     }
-    ids
 }
 
-/// The script that registers page `id`, when the page is built.
-fn registering_script(id: &str) -> Option<String> {
-    let call = format!("register('{id}'");
-    let mut scripts: Vec<String> = std::fs::read_dir(SHELL_DIR)
-        .expect("read the shell folder")
+/// One `/ui/api/` occurrence: file and line, the method it goes with, and its path as it would be asked.
+struct Occurrence {
+    place: String,
+    method: &'static str,
+    path: String,
+}
+
+/// Every occurrence in every text file of the shell folder (a font is not text and is passed over).
+fn occurrences() -> Vec<Occurrence> {
+    let mut names: Vec<String> = std::fs::read_dir(SHELL_DIR)
+        .expect("list the shell folder")
         .flatten()
+        .filter(|entry| entry.path().is_file())
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.ends_with(".js") && name != "shell.js")
         .collect();
-    scripts.sort();
-    scripts
-        .into_iter()
-        .find(|name| shell_file(name).contains(&call))
-}
-
-/// The text of `name` and of each shell script it imports, `shell.js` aside (its reads belong to every page).
-fn with_imports(name: &str) -> Vec<String> {
-    let own = shell_file(name);
-    let mut texts = Vec::new();
-    for line in own.lines().filter(|l| l.starts_with("import ")) {
-        let imported = line
-            .split_once("from '/ui/assets/")
-            .and_then(|(_, rest)| rest.split_once('\''))
-            .map(|(file, _)| file);
-        if let Some(file) = imported.filter(|f| *f != "shell.js") {
-            texts.push(shell_file(file));
-        }
-    }
-    texts.push(own);
-    texts
-}
-
-/// Each `/ui/api/` path a script hands to `api(` as a '…' or `…` literal. A template ends at its first `${`; then a
-/// trailing `?` goes, a trailing `name=` gets [`QUERY_VALUE`], and a trailing `/` stays, for [`SKIPPED`] to name.
-fn read_paths(script: &str) -> BTreeSet<String> {
-    let mut paths = BTreeSet::new();
-    for (at, _) in script.match_indices("api(") {
-        let after = &script[at + "api(".len()..];
-        let Some(quote) = after.chars().next().filter(|c| matches!(c, '\'' | '`')) else {
+    names.sort();
+    let mut found = Vec::new();
+    for name in names {
+        let Ok(text) = std::fs::read_to_string(format!("{SHELL_DIR}/{name}")) else {
             continue;
         };
-        let Some(literal) = after[1..]
-            .split(quote)
-            .next()
-            .filter(|l| l.starts_with("/ui/api/"))
-        else {
-            continue;
-        };
-        let mut path = literal.split("${").next().unwrap_or_default().to_owned();
-        if path.ends_with('?') {
-            path.pop();
-        } else if path.ends_with('=') {
-            path.push_str(QUERY_VALUE);
+        let lines: Vec<&str> = text.lines().collect();
+        for (n, line) in lines.iter().enumerate() {
+            let near = [*line, lines.get(n + 1).copied().unwrap_or_default()];
+            for (at, _) in line.match_indices(PREFIX) {
+                let rest = &line[at..];
+                let stop = rest
+                    .find(['\'', '"', '`', '$', ')', ',', ' '])
+                    .unwrap_or(rest.len());
+                let mut path = rest[..stop].trim_end_matches('.').to_owned();
+                if path.ends_with('?') {
+                    path.pop();
+                } else if path.ends_with('=') {
+                    path.push_str(query_value(&path));
+                }
+                let lead = line[..at].trim_end();
+                let method = WRITES
+                    .into_iter()
+                    .find(|verb| {
+                        let named = format!("method: '{verb}'");
+                        lead.ends_with(verb) || near.iter().any(|l| l.contains(&named))
+                    })
+                    .unwrap_or("GET");
+                let place = format!("src/gateway/ui/shell/{name}:{}", n + 1);
+                found.push(Occurrence {
+                    place,
+                    method,
+                    path,
+                });
+            }
         }
-        paths.insert(path);
     }
-    paths
-}
-
-/// The readers alone, on hand-written text: each literal form, the template cut, the parameter, the skip shape, and
-/// an id in pieces.
-#[test]
-fn the_readers_take_each_form_the_scripts_use() {
-    let script = "const a = await api('/ui/api/tools');\n\
-                  ctx.api(`/ui/api/activity?${query}`, { signal });\n\
-                  ctx.api(`/ui/api/activity?q=${encodeURIComponent(r)}`);\n\
-                  ctx.api(`/ui/api/activity/${id}`);\n\
-                  fetch('/ui/api/stream');\n\
-                  api(computed);\n";
-    let paths: Vec<String> = read_paths(script).into_iter().collect();
-    assert_eq!(
-        paths,
-        [
-            "/ui/api/activity",
-            "/ui/api/activity/",
-            "/ui/api/activity?q=none",
-            "/ui/api/tools"
-        ]
-    );
-    let nav = "export const NAV = [\n  ['overview', 'Overview'],\n  ['to' + 'do', 'To do'],\n];\n";
-    assert_eq!(sidebar_ids(nav), ["overview", "todo"]);
+    found
 }
 
 #[tokio::test]
 async fn an_empty_gateway_answers_every_read_of_the_new_ui() {
-    let shell = shell_file("shell.js");
-    let ids = sidebar_ids(&shell);
-    assert!(ids.len() >= 5, "the sidebar reads as {ids:?}");
-    let mut wanted = read_paths(&shell);
-    let mut built = 0;
-    for id in &ids {
-        let Some(script) = registering_script(id) else {
-            continue; // not built: the page itself says so, and makes no read
-        };
-        built += 1;
-        let reads: BTreeSet<String> = with_imports(&script)
+    let all = occurrences();
+    let mut wanted = std::collections::BTreeMap::new();
+    let (mut writes, mut named) = (0, BTreeSet::new());
+    for o in &all {
+        if o.method != "GET" {
+            writes += 1;
+        } else if let Some(entry) = NOT_ASKED
             .iter()
-            .flat_map(|t| read_paths(t))
-            .collect();
+            .find(|(m, p, _)| *m == o.method && *p == o.path)
+        {
+            named.insert(entry.1);
+        } else if o.path.ends_with('/') || o.path.contains('{') {
+            panic!(
+                "{}: {} {} needs an object an empty gateway lacks; add it to NOT_ASKED with a reason",
+                o.place, o.method, o.path
+            );
+        } else {
+            wanted
+                .entry(o.path.clone())
+                .or_insert_with(|| o.place.clone());
+        }
+    }
+    // Each occurrence lands in exactly one of the three, so their sum is the whole count.
+    let asked = all
+        .iter()
+        .filter(|o| o.method == "GET" && wanted.contains_key(&o.path))
+        .count();
+    let skipped = all
+        .iter()
+        .filter(|o| o.method == "GET" && named.contains(o.path.as_str()))
+        .count();
+    assert_eq!(
+        all.len(),
+        asked + writes + skipped,
+        "an occurrence was neither asked, a write nor named"
+    );
+    for (method, path, why) in NOT_ASKED {
         assert!(
-            !reads.is_empty(),
-            "the built page {id} ({script}) names no /ui/api read"
-        );
-        wanted.extend(reads);
-    }
-    assert!(built > 0, "no page in the sidebar is built: {ids:?}");
-    for (path, why) in SKIPPED {
-        assert!(
-            wanted.remove(path),
-            "{path} is skipped ({why}), but no script names it now"
+            named.contains(path),
+            "{method} {path} is in NOT_ASKED ({why}), but no file names it now"
         );
     }
-    if let Some(open) = wanted.iter().find(|p| p.ends_with('/')) {
-        panic!("{open} takes a value: give it one here or name it in SKIPPED");
-    }
+    assert!(wanted.len() >= 5, "only {wanted:?} would be asked");
+    eprintln!(
+        "asking {} reads; {writes} writes and {skipped} named occurrences are not sent",
+        wanted.len()
+    );
 
     let folder = tempfile::tempdir().expect("a folder for the gateway");
     let config = format!(
         "server:\n  host: 127.0.0.1\n  port: {}\nauth:\n  enabled: true\n  bearer_token: {TOKEN}\n",
         gateway_bin::ANY_PORT
     );
-    let (mut gateway, port) = gateway_bin::serve(folder.path(), &config).await;
+    let (mut gateway, port) = gateway_bin::serve(folder, &config).await;
 
-    let http = reqwest::Client::new();
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(PER_REQUEST)
+        .build()
+        .expect("an HTTP client");
     let mut refused = Vec::new();
-    for path in &wanted {
+    for (path, place) in &wanted {
         let answer = http
             .get(format!("http://127.0.0.1:{port}{path}"))
             .bearer_auth(TOKEN)
             .send()
             .await
             .unwrap_or_else(|e| panic!("GET {path}: {e}"));
-        if !answer.status().is_success() {
-            let status = answer.status();
-            let body: String = answer
-                .text()
-                .await
-                .unwrap_or_default()
-                .chars()
-                .take(200)
-                .collect();
-            refused.push(format!("{path}: {status} {body}"));
+        let status = answer.status();
+        let text = answer.text().await.unwrap_or_default();
+        let is_json = status == reqwest::StatusCode::NO_CONTENT
+            || serde_json::from_str::<serde_json::Value>(&text).is_ok();
+        if !status.is_success() || !is_json {
+            let head: String = text.chars().take(200).collect();
+            refused.push(format!("GET {path} (named at {place}): {status} {head}"));
         }
     }
-    gateway.owning(folder);
     gateway.stop().await;
     assert!(
         refused.is_empty(),
-        "reads of the new UI an empty gateway does not answer: {refused:#?}"
+        "an empty gateway gives these reads no JSON answer; if one is a comment or no read, \
+         add it to NOT_ASKED with a reason: {refused:#?}"
     );
 }

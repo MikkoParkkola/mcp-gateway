@@ -18,8 +18,10 @@ test('the classic page links to the new UI and calls it a preview', async ({ pag
     return route.fulfill({ json: {} });
   });
   await page.goto('/ui/classic');
-  const link = page.getByRole('link', { name: /new web UI/i });
+  // In the sidebar, so the link is where a user of the classic page looks for pages.
+  const link = page.locator('nav').getByRole('link', { name: /new web UI/i });
   await expect(link).toHaveCount(1);
-  await expect(link).toHaveAttribute('href', '/ui/overview');
   await expect(link).toContainText(/preview/i);
+  await link.click();
+  await expect(page).toHaveURL(/\/ui\/overview$/);
 });

@@ -532,13 +532,15 @@ pub async fn served_port(gateway: &mut Reaped, log: &Path, within: std::time::Du
     );
 }
 
-/// A gateway started on `config` (YAML text, written owner-only as `<root>/gateway.yaml`), its home, state and log
-/// under `root`, and the port it serves on. The caller hands `root`'s folder to the returned owner.
-pub async fn serve(root: &Path, config: &str) -> (Reaped, u16) {
+/// A gateway started on `config` (YAML text, written owner-only as `gateway.yaml` in `folder`), its home, state and
+/// log in `folder`, and the port it serves on. The returned owner holds `folder`, so it outlives the gateway.
+pub async fn serve(folder: tempfile::TempDir, config: &str) -> (Reaped, u16) {
+    let root = folder.path().to_path_buf();
     let file = root.join("gateway.yaml");
     mcp_gateway::gateway::test_helpers::write_owner_only(&file, config).expect("write the config");
     let log = root.join("gateway.log");
-    let mut gateway = spawn_logged(&root.join("home"), &root.join("state"), &file, root, &log);
+    let mut gateway = spawn_logged(&root.join("home"), &root.join("state"), &file, &root, &log);
+    gateway.owning(folder);
     let port = served_port(&mut gateway, &log, SERVE_BOUND).await;
     (gateway, port)
 }
