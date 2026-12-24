@@ -40,6 +40,8 @@ jobs:
           cargo check --lib --bins --all-features
       - name: The lib test build
         timeout-minutes: 50
+        env:
+          MCP_GATEWAY_TEST_PART: "1"
         run: cargo test --lib --no-run
       - name: The npm and install rows
         timeout-minutes: 40
