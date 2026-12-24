@@ -46,6 +46,17 @@ pub(crate) struct ProfilePlan {
     pub(crate) home: String,
     /// The gateway's state, config and data paths, denied last.
     pub(crate) protected: Vec<String>,
+    /// Set when the target is node; the helper checks it again.
+    #[serde(default)]
+    pub(crate) node: Option<NodePlan>,
+}
+
+/// Node's canonical file and the user's own home (for nvm).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NodePlan {
+    pub(crate) binary: String,
+    pub(crate) user_home: String,
 }
 
 /// The plan in `arg`, decoded and checked.
@@ -116,6 +127,13 @@ fn check(plan: &Plan) -> Result<(), String> {
     }
     if plan.profile.protected.iter().any(String::is_empty) {
         return refused("an empty protected path");
+    }
+    if let Some(node) = &plan.profile.node
+        && [&node.binary, &node.user_home]
+            .iter()
+            .any(|path| !path.starts_with('/') || has_nul(*path))
+    {
+        return refused("a node path that is not absolute, or holds a NUL");
     }
     let texts = plan.target.iter().chain([&plan.mark, &plan.profile.home]);
     let env = plan.env.iter().flat_map(|(k, v)| [k, v]);

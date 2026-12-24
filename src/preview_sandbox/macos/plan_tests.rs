@@ -142,3 +142,34 @@ fn u2_a_name_macos_strips_is_refused_by_name_alone() {
     kept["env"] = json!([["PATH", "/bin"], ["XDYLD_X", "1"]]);
     assert!(parsed(&kept).is_ok());
 }
+
+/// Kills "a relative or NUL-holding node path reaches the helper" and "the
+/// node field is required of a system tool's plan".
+#[test]
+fn u2_a_node_is_two_absolute_paths_or_nothing() {
+    assert_eq!(parsed(&good()).unwrap().profile.node, None);
+    let node = |binary: &str, home: &str| {
+        let mut plan = good();
+        plan["profile"]["node"] = json!({"binary": binary, "user_home": home});
+        plan
+    };
+    let ok = parsed(&node("/usr/local/bin/node", "/Users/u")).unwrap();
+    let got = ok.profile.node.expect("node");
+    assert_eq!(
+        (got.binary.as_str(), got.user_home.as_str()),
+        ("/usr/local/bin/node", "/Users/u")
+    );
+    let why = "a node path that is not absolute, or holds a NUL";
+    for (binary, home) in [
+        ("node", "/Users/u"),
+        ("/usr/local/bin/node", "u"),
+        ("/a\u{0}b", "/Users/u"),
+    ] {
+        let plan = node(binary, home);
+        let e = parsed(&plan).unwrap_err();
+        assert!(e.contains(why), "{e}");
+    }
+    let mut extra = node("/usr/local/bin/node", "/Users/u");
+    extra["profile"]["node"]["layout"] = json!("any");
+    assert!(parsed(&extra).is_err(), "an unknown node field");
+}

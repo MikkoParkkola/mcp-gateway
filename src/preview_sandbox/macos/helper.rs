@@ -33,12 +33,14 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
+use std::time::{Duration, Instant};
 
 use rustix::process::{Resource, Rlimit, setrlimit};
 
 use super::MARK;
-use super::plan::Plan;
+use super::node::{Node, classify};
+use super::plan::{NodePlan, Plan};
 use super::profile::{self, ProfileInputs, Reach};
 use crate::preview_sandbox::Refusal;
 use crate::preview_sandbox::helper_args::{
@@ -63,11 +65,12 @@ fn exec(plan: &Plan) -> Result<Infallible, String> {
         .iter()
         .map(|path| canonical(path, "protected"))
         .collect::<Result<Vec<_>, _>>()?;
+    let node = plan.profile.node.as_ref().map(node_of).transpose()?;
     let inputs = ProfileInputs {
         home: &home,
         protected: &protected,
         reach: Reach::Nothing,
-        node: None,
+        node: node.as_ref(),
     };
     let profile = profile::build(&inputs).map_err(|refusal| match refusal {
         Refusal::Step(step) => step,
@@ -77,6 +80,9 @@ fn exec(plan: &Plan) -> Result<Infallible, String> {
     let program = plan.target.first().map_or("", String::as_str);
     executable(SANDBOX_EXEC)?;
     executable(program)?;
+    if let Some(node) = &node {
+        version(&profile.text, node, &home)?;
+    }
     set_limits(plan)?;
     // Last before the exec: nothing is opened after it.
     check_descriptors("/dev/fd", None)?;
@@ -104,6 +110,57 @@ fn canonical(path: &str, role: &str) -> Result<PathBuf, String> {
         Ok(real) if real.as_os_str() == std::ffi::OsStr::new(path) => Ok(real),
         Ok(_) => Err(format!("checking the {role} path (not canonical)")),
         Err(e) => Err(format!("checking the {role} path ({e})")),
+    }
+}
+
+/// The plan's node, classified again here from its canonical file: the
+/// helper builds the profile itself and trusts no layout it is told.
+fn node_of(node: &NodePlan) -> Result<Node, String> {
+    let binary = canonical(&node.binary, "node")?;
+    let user_home = canonical(&node.user_home, "user home")?;
+    classify(&binary, &user_home).map_err(|refusal| match refusal {
+        Refusal::Command(reason) => format!("checking node ({reason})"),
+        other => other.to_string(),
+    })
+}
+
+/// How long node's version call may take.
+const VERSION_BOUND: Duration = Duration::from_secs(10);
+
+/// `node --version` under the target's own profile, before the target:
+/// it proves only that node starts there (its allows and libraries load).
+/// A failure is the interpreter step's refusal, and the target never runs.
+fn version(profile: &str, node: &Node, home: &Path) -> Result<(), String> {
+    let step = |why: String| format!("the interpreter (node --version under the profile: {why})");
+    let mut child = Command::new(SANDBOX_EXEC)
+        .arg("-p")
+        .arg(profile)
+        .arg("--")
+        .arg(&node.binary)
+        .arg("--version")
+        .env_clear()
+        .env("HOME", home)
+        .current_dir(home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| step(e.to_string()))?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => return Err(step(status.to_string())),
+            Ok(None) if started.elapsed() < VERSION_BOUND => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(step("no answer within 10 s".to_owned()));
+            }
+            Err(e) => return Err(step(e.to_string())),
+        }
     }
 }
 
