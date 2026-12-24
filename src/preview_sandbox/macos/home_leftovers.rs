@@ -275,7 +275,7 @@ fn clear_one(
     let evidence = match listed.ours_here_or_unmounted(&dir.mount_path()) {
         Some(entry) => {
             let disk = ImageDisk::from_binding(entry);
-            said = plain_tries(tool, &dir, &disk, end);
+            said = plain_tries(tool, &dir, &disk, end).1;
             gone(tool, &dir, &disk, end)
         }
         // Nothing mounted, and the image listed nowhere or already gone.
