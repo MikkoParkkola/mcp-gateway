@@ -167,6 +167,14 @@ impl KeyServerConfig {
             return Ok(());
         }
         for (idx, provider) in self.oidc.iter().enumerate() {
+            let gateway_shaped = |s: &str| crate::key_server::oidc::gateway_tenant(s).is_some();
+            // Judged as written too: the verifier keys on the untrimmed issuer.
+            if gateway_shaped(provider.issuer.trim()) || gateway_shaped(&provider.issuer) {
+                return Err(Error::ConfigValidation(format!(
+                    "key_server.oidc[{idx}].issuer has the shape of a received gateway \
+                     assertion's issuer, which no provider may use"
+                )));
+            }
             let has_audience = provider.audiences.iter().any(|a| !a.trim().is_empty());
             if !has_audience {
                 return Err(Error::ConfigValidation(format!(
@@ -197,12 +205,15 @@ impl KeyServerConfig {
         let opted_in = |issuer: &str| {
             self.oidc
                 .iter()
-                .find(|p| p.issuer == issuer)
+                .find(|p| p.issuer == crate::key_server::oidc::entry_issuer(issuer))
                 .map(|p| p.email_trusted || crate::key_server::oidc::is_google_issuer(issuer))
         };
         let opt_in = |issuer: &str| {
+            // A rule on one provider's full assertion issuer is opted in on
+            // the `mcp-gateway` entry, the only one an operator can edit.
+            let entry = crate::key_server::oidc::entry_issuer(issuer);
             format!(
-                "set `email_trusted: true` on the key_server.oidc entry for '{issuer}' if that \
+                "set `email_trusted: true` on the key_server.oidc entry for '{entry}' if that \
                  provider verifies the addresses it signs and users cannot edit them; otherwise \
                  match on `group` instead (key_server settings take effect at the next restart)"
             )
@@ -382,7 +393,10 @@ pub struct PolicyMatchConfig {
     /// a trailing dot; subdomains do not match.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain: Option<String>,
-    /// Exact OIDC issuer URL.
+    /// Exact OIDC issuer URL: a `key_server.oidc` issuer, or the full
+    /// received-assertion issuer `mcp-gateway:<n>:<provider>`, which covers
+    /// the people of one provider. Bare `mcp-gateway` covers every person
+    /// from a received gateway assertion.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issuer: Option<String>,
     /// Exact email address.

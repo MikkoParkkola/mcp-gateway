@@ -381,6 +381,33 @@ fn email_trust_warnings_name_the_rule_and_the_opt_in() {
     );
 }
 
+/// An email rule on one provider's full assertion issuer, under an entry
+/// not opted in, is told to opt in the `mcp-gateway` entry, never the full
+/// issuer, which no entry may carry.
+#[test]
+fn an_assertion_rule_warning_names_the_gateway_entry() {
+    let mut config = Config::default();
+    config.key_server.enabled = true;
+    config.key_server.oidc = vec![provider(GATEWAY, false, &[])];
+    let full = super::oidc::gateway_issuer(IDP);
+    config.key_server.policies = vec![policy(
+        Some(&full),
+        Some("bob@corp.example"),
+        None,
+        None,
+        "a",
+    )];
+    let warnings = config.email_trust_warnings();
+    let opt_in: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.contains("email_trusted: true"))
+        .collect();
+    assert!(!opt_in.is_empty(), "{warnings:#?}");
+    for w in opt_in {
+        assert!(w.contains("entry for 'mcp-gateway'"), "{w}");
+    }
+}
+
 /// Two entries with one issuer still load (4.0 refuses them), and startup
 /// warns once, naming both indexes and the fix: the verifier uses only the
 /// first, so the second's settings are ignored.
@@ -657,9 +684,10 @@ async fn assertion_carries_only_a_trusted_email_and_marks_it() {
 #[test]
 fn receiver_trusts_an_assertion_email_only_with_the_marker() {
     let gateway = provider(GATEWAY, true, &[]);
+    // Real assertions name the sender's login provider in `tenant`.
     let unmarked = id_from(
         &gateway,
-        &json!({"email": "bob@corp.example", "email_verified": true}),
+        &json!({"email": "bob@corp.example", "email_verified": true, "tenant": IDP}),
     );
     assert!(
         !email_rule_selects(&unmarked, "bob@corp.example"),
@@ -667,7 +695,7 @@ fn receiver_trusts_an_assertion_email_only_with_the_marker() {
     );
     let marked = id_from(
         &gateway,
-        &json!({"email": "bob@corp.example", "email_trusted": true}),
+        &json!({"email": "bob@corp.example", "email_trusted": true, "tenant": IDP}),
     );
     assert!(email_rule_selects(&marked, "bob@corp.example"));
 }

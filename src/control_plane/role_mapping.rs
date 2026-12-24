@@ -50,7 +50,11 @@ pub struct ControlPlaneRoleMappingConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ControlPlaneRoleRule {
     /// Exact OIDC issuer URL. **Required** — the rule only fires for this
-    /// issuer, which blocks cross-provider group-name collisions.
+    /// issuer, so one provider's group names grant nothing to another
+    /// provider's people. Not so for the bare `mcp-gateway`: it covers every
+    /// person from a received gateway assertion, so a group rule there spans
+    /// all of the sender's login providers. The full
+    /// `mcp-gateway:<n>:<provider>` limits it to one provider.
     pub issuer: String,
     /// Optional group membership discriminator.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -72,7 +76,10 @@ impl ControlPlaneRoleRule {
     /// discriminator and the identity has no trusted email. Resolution then
     /// stops, so passing over the rule never grants the one behind it.
     fn judge(&self, identity: &VerifiedIdentity) -> Option<bool> {
-        if identity.issuer != self.issuer {
+        // A rule on the `mcp-gateway` entry covers every received assertion.
+        if identity.issuer != self.issuer
+            && crate::key_server::oidc::entry_issuer(&identity.issuer) != self.issuer
+        {
             return Some(false);
         }
         if let Some(group) = &self.group {

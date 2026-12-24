@@ -625,6 +625,28 @@ mod tests {
         );
     }
 
+    // A middle gateway's cached exchange must not serve one source
+    // provider's user to another's user with the same `sub`.
+    #[test]
+    fn exchange_cache_key_splits_one_sub_at_two_assertion_tenants() {
+        let gateway = serde_json::json!({"issuer": "mcp-gateway", "audiences": ["gw"],
+            "allowed_domains": [], "email_trusted": false});
+        let gateway: crate::config::KeyServerProviderConfig =
+            serde_json::from_value(gateway).expect("provider");
+        let actor = |tenant: &str| {
+            let claims = serde_json::json!({"iss": "mcp-gateway", "sub": "42", "aud": "gw",
+                "exp": 4_000_000_000_u64, "iat": 1, "tenant": tenant});
+            crate::key_server::oidc::identity_from_claims_json(&gateway, claims)
+                .expect("accepted")
+                .stable_actor_id()
+        };
+        let key = |a: &str| exchange_cache_key(a, "https://m", "https://sts/t", "", "");
+        assert_ne!(
+            key(&actor("https://accounts.google.com")),
+            key(&actor("https://corp.okta.example"))
+        );
+    }
+
     // M1 (MIK-6729 review): the exchanged-token cache key must fold in
     // `token_exchange_endpoint` and `scope`, not just `(subject, audience)` —
     // two backends sharing an audience but differing in endpoint or scope

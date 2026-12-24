@@ -99,6 +99,19 @@ pub enum OidcError {
     /// The OIDC discovery document returned a non-HTTPS `jwks_uri`.
     #[error("OIDC discovery returned insecure (non-HTTPS) jwks_uri: {0}")]
     InsecureJwksUri(String),
+
+    /// The assertion was relayed by a gateway that keys people without their
+    /// login provider (its `tenant` chain ends in the bare `mcp-gateway`).
+    #[error(
+        "this gateway assertion was relayed by a gateway that does not yet keep login \
+         providers apart; upgrade that gateway before this one"
+    )]
+    MergedAssertionSource,
+
+    /// The issuer built from the assertion's `tenant` is longer than a grant
+    /// subject keeps, so two people could compare equal.
+    #[error("gateway assertion tenant is too long to key a person")]
+    AssertionTenantTooLong,
 }
 
 /// Verified identity extracted from a valid OIDC ID token.
@@ -235,6 +248,11 @@ struct IdTokenClaims {
     /// Groups (custom claim)
     #[serde(default)]
     groups: Option<Vec<String>>,
+    /// The gateway assertion's source login provider, raw: read only under
+    /// the `mcp-gateway` provider entry, so any other token's claim of this
+    /// name, of any type, is ignored.
+    #[serde(default)]
+    tenant: Option<serde_json::Value>,
 }
 
 /// Turn the claims of a token whose signature, expiry and audience already
@@ -281,9 +299,89 @@ fn identity_from_claims(
         email: claims.email.unwrap_or_default(),
         name: claims.name,
         groups: claims.groups.unwrap_or_default(),
-        issuer: claims.iss,
+        issuer: identity_issuer(provider, claims.iss, claims.tenant.as_ref())?,
         trusted_email,
     })
+}
+
+/// The issuer a verified identity is keyed under. A token under the
+/// `mcp-gateway` entry is another gateway's assertion, whose `sub` names a
+/// user of the provider in its signed `tenant`: that provider becomes part
+/// of the issuer, so one `sub` at two providers gives two identities (grants,
+/// client key, exchange cache, control-plane id). No usable tenant: refused,
+/// naming the claim only.
+fn identity_issuer(
+    provider: &KeyServerProviderConfig,
+    iss: String,
+    tenant: Option<&serde_json::Value>,
+) -> Result<String, OidcError> {
+    if provider.issuer != crate::identity_propagation::SignedAssertionStrategy::ISSUER {
+        return Ok(iss);
+    }
+    match tenant.and_then(serde_json::Value::as_str) {
+        Some(t) if t.trim().is_empty() => Err(missing_tenant()),
+        // An older relay already merged its people under the bare issuer.
+        Some(t)
+            if chain_start(t) == crate::identity_propagation::SignedAssertionStrategy::ISSUER =>
+        {
+            Err(OidcError::MergedAssertionSource)
+        }
+        Some(t) => {
+            let issuer = gateway_issuer(t);
+            // The grant lookup keeps 512 characters of an authority.
+            if issuer.chars().count() > GRANT_AUTHORITY_MAX_CHARS {
+                return Err(OidcError::AssertionTenantTooLong);
+            }
+            Ok(issuer)
+        }
+        None => Err(missing_tenant()),
+    }
+}
+
+/// How many characters of an authority a grant subject keeps
+/// (`HEADER_IDENTITY_MAX_LEN` in the router).
+const GRANT_AUTHORITY_MAX_CHARS: usize = 512;
+
+fn missing_tenant() -> OidcError {
+    OidcError::JwtError(jsonwebtoken::errors::Error::from(
+        jsonwebtoken::errors::ErrorKind::MissingRequiredClaim("tenant".to_owned()),
+    ))
+}
+
+/// The provider a chain of relays began at: peel nested gateway issuers.
+pub(crate) fn chain_start(issuer: &str) -> &str {
+    let mut at = issuer;
+    while let Some(inner) = gateway_tenant(at) {
+        at = inner;
+    }
+    at
+}
+
+/// `mcp-gateway:<byte length>:<tenant>`, the issuer of a received assertion.
+pub(crate) fn gateway_issuer(tenant: &str) -> String {
+    let base = crate::identity_propagation::SignedAssertionStrategy::ISSUER;
+    format!("{base}:{}:{tenant}", tenant.len())
+}
+
+/// Inverse of [`gateway_issuer`]: `Some(tenant)` only for a string it could
+/// have built (exact decimal length, tenant not blank).
+pub(crate) fn gateway_tenant(issuer: &str) -> Option<&str> {
+    let base = crate::identity_propagation::SignedAssertionStrategy::ISSUER;
+    let (len, tenant) = issuer
+        .strip_prefix(base)?
+        .strip_prefix(':')?
+        .split_once(':')?;
+    let exact = len == tenant.len().to_string();
+    (exact && !tenant.trim().is_empty()).then_some(tenant)
+}
+
+/// The provider entry an identity's issuer belongs to, for rule matching:
+/// every received assertion belongs to the `mcp-gateway` entry.
+pub(crate) fn entry_issuer(issuer: &str) -> &str {
+    if gateway_tenant(issuer).is_none() {
+        return issuer;
+    }
+    crate::identity_propagation::SignedAssertionStrategy::ISSUER
 }
 
 /// Google's ID-token issuer, in both spellings its documentation allows.
