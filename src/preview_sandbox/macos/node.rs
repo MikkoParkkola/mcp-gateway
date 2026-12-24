@@ -107,6 +107,20 @@ pub(super) fn program(canonical: &Path, user_home: &Path) -> Result<Option<Node>
     classify(canonical, user_home).map(Some)
 }
 
+/// What a node's layout opens in the profile, read only; the profile
+/// builder writes the text.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Rules {
+    /// Trees readable with everything under them.
+    pub(super) trees: Vec<PathBuf>,
+    /// Single files readable.
+    pub(super) files: Vec<PathBuf>,
+    /// Trees denied again after the allows.
+    pub(super) denies: Vec<PathBuf>,
+    /// Whether Homebrew OpenSSL's default configuration is reopened.
+    pub(super) openssl: bool,
+}
+
 impl Node {
     /// npm's package inside this node's layout.
     pub(super) fn npm_package(&self) -> PathBuf {
@@ -116,6 +130,35 @@ impl Node {
             Layout::Installer => PathBuf::from(INSTALLER),
         };
         root.join("lib/node_modules/npm")
+    }
+
+    /// The layout's rules. Homebrew: the whole store (node links its
+    /// dependency kegs through `opt`, and one keg alone exits at load), npm's
+    /// package and nothing else under the prefix, `etc` and `var` denied
+    /// again. nvm and the installer: node's file and npm's package only,
+    /// never the global packages beside it.
+    pub(super) fn rules(&self) -> Rules {
+        match self.layout {
+            Layout::Homebrew => {
+                let prefix = Path::new(HOMEBREW);
+                Rules {
+                    trees: vec![
+                        prefix.join("Cellar"),
+                        prefix.join("opt"),
+                        self.npm_package(),
+                    ],
+                    files: Vec::new(),
+                    denies: vec![prefix.join("etc"), prefix.join("var")],
+                    openssl: true,
+                }
+            }
+            Layout::Nvm(_) | Layout::Installer => Rules {
+                trees: vec![self.npm_package()],
+                files: vec![self.binary.clone()],
+                denies: Vec::new(),
+                openssl: false,
+            },
+        }
     }
 }
 

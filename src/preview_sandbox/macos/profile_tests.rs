@@ -69,6 +69,7 @@ fn run_profile() -> super::Profile {
         home: Path::new("/h"),
         protected: &protected,
         reach: Reach::Nothing,
+        node: None,
     })
     .expect("run profile")
 }
@@ -100,6 +101,12 @@ fn r_a2_rules_come_in_the_adr_order() {
         "(allow process-fork)",
         "(allow process-exec)",
         "(allow signal (target same-sandbox))",
+        r#"(allow sysctl-read (sysctl-name "hw.pagesize_compat"))"#,
+        r#"(allow sysctl-read (sysctl-name "kern.ostype"))"#,
+        r#"(allow sysctl-read (sysctl-name "kern.osrelease"))"#,
+        r#"(allow sysctl-read (sysctl-name "kern.version"))"#,
+        r#"(allow sysctl-read (sysctl-name "kern.hostname"))"#,
+        r#"(allow sysctl-read (sysctl-name "hw.machine"))"#,
         r#"(allow file-read* (literal "/"))"#,
         r#"(allow file-read* (subpath "/usr"))"#,
         r#"(allow file-read* (subpath "/bin"))"#,
@@ -130,6 +137,7 @@ fn r_a2_rules_come_in_the_adr_order() {
         home: Path::new("/h"),
         protected: &protected,
         reach: Reach::Proxy { port: 8080 },
+        node: None,
     })
     .expect("fetch profile")
     .text;
@@ -174,6 +182,7 @@ fn r_a3_a_path_cannot_add_a_rule() {
         home: Path::new(r#"/h")(allow network*)("#),
         protected: &protected,
         reach: Reach::Nothing,
+        node: None,
     })
     .expect("profile")
     .text;
@@ -196,6 +205,7 @@ fn r_a3_a_path_cannot_add_a_rule() {
         home: Path::new("/h"),
         protected: &root,
         reach: Reach::Nothing,
+        node: None,
     });
     assert_eq!(
         whole.map(|p| p.text),
