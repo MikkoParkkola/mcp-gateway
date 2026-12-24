@@ -23,10 +23,12 @@ type Int1Source = (&'static str, String, fn(&str) -> String);
 /// per source, each with a unique name and command, so de-duplication cannot
 /// merge them. Parsers in `src/discovery/config_scanner.rs`: `parse_claude_config`
 /// :275, `parse_vscode_config` :303, `parse_zed_config` :454,
-/// `parse_continue_config` :504, `scan_mcp_config_dir` :191.
+/// `parse_continue_config` :504, `scan_mcp_config_dir` :191; Codex's TOML in
+/// `src/discovery/config_scanner_codex.rs`: `parse_codex_config`.
 fn int1_sources() -> Vec<Int1Source> {
     let mcp_servers: fn(&str) -> String =
         |n| format!(r#"{{"mcpServers":{{"{n}":{{"command":"{n}"}}}}}}"#);
+    let codex: fn(&str) -> String = |n| format!("[mcp_servers.{n}]\ncommand = \"{n}\"\n");
     let vscode: fn(&str) -> String =
         |n| format!(r#"{{"mcp":{{"servers":{{"{n}":{{"command":"{n}"}}}}}}}}"#);
     let continue_: fn(&str) -> String =
@@ -49,7 +51,7 @@ fn int1_sources() -> Vec<Int1Source> {
         ("claude-code", ".claude.json".into(), mcp_servers),
         ("cursor-mcp", ".cursor/mcp.json".into(), mcp_servers),
         ("continue", ".continue/config.json".into(), continue_),
-        ("codex", ".codex/config.json".into(), mcp_servers),
+        ("codex", ".codex/config.toml".into(), codex),
         (
             "claude-desktop",
             format!("{app}/Claude/claude_desktop_config.json"),

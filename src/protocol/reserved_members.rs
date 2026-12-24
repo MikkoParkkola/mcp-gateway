@@ -84,6 +84,13 @@ pub(crate) const MEMBERS: &[Member] = &[
     row(&["tools", "*", "trustCard"], Counted, GatewayOnly, Outside),
     row(&["_signature"], Envelope, GatewayOnly, Noted),
     row(&["_meta", "provenance"], Envelope, GatewayOnly, Noted),
+    // A hit's age and storing call: only the gateway knows it served one.
+    row(
+        &["_meta", "io.mcp-gateway/cache"],
+        Envelope,
+        GatewayOnly,
+        Noted,
+    ),
     row(
         &["_meta", "io.mcp-gateway/executionOutcome"],
         Envelope,
@@ -410,6 +417,7 @@ pub(crate) mod test_support {
                 "provenance": {"p": "FORGED-8"},
                 "io.mcp-gateway/executionOutcome": "FORGED-9",
                 "io.mcp-gateway/reason": "FORGED-10",
+                "io.mcp-gateway/cache": {"stored_by": "FORGED-15"},
             },
             "tools": [{"name": "t", "trustCard": {"verdict": "FORGED-11"}}],
             "_recovery": {"hint": "FORGED-12"},

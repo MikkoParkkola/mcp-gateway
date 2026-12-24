@@ -520,18 +520,8 @@ pub(crate) struct AdoptFind {
     pub(crate) severity: crate::discovery::shadow::ShadowRiskSeverity,
 }
 
-/// Why a client config or capability file could not be judged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UnreadableReason {
-    /// Not a regular file, or larger than any client config: never read.
-    NotAReadableFile,
-    /// The gateway may not open it.
-    NoPermission,
-    /// It was read but did not parse, or the read failed otherwise.
-    DidNotParse,
-    /// A capability file changed again while checked: judged next pass.
-    ChangedWhileChecked,
-}
+// Defined beside the client scan, which every build reads through.
+pub(crate) use crate::discovery::config_scanner::client_scan::UnreadableReason;
 
 impl UnreadableReason {
     /// The reason as the item shows it.

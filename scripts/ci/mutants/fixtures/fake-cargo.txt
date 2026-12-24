@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+table = json.load(open(os.environ["FAKE_TABLE"]))
+targets = [("mcp_gateway", ["lib"]), ("itest", ["test"])] + [(n, ["test"]) for n in table.get("extra_targets", [])]
+if args[:1] == ["metadata"]:
+    print("warning: `package.homepage` is redundant with `package.repository`", file=sys.stderr, flush=True)
+    print(json.dumps({"packages": [{"targets": [{"name": n, "kind": k} for n, k in targets]}]}))
+    sys.exit(0)
+with open(os.environ["FAKE_CALLS"], "a") as f:
+    f.write(json.dumps({"cargo": args, "rustflags": os.environ.get("RUSTFLAGS", ""),
+                        "mutant": os.environ.get("MCP_GATEWAY_MUTANT"),
+                        "part": os.environ.get("MCP_GATEWAY_TEST_PART")}) + "\n")
+exe = os.environ["FAKE_EXE"]
+for name, kind in targets:
+    # A build makes what it names: the lib with --lib, a target named after its flag, everything with --all-targets.
+    if "--all-targets" in args or (kind == ["lib"] and "--lib" in args) or (kind != ["lib"] and name in args):
+        path, part = exe, os.environ.get("MCP_GATEWAY_TEST_PART")
+        if kind == ["lib"] and part:
+            # A part's build is its own file with the part baked in, so a copy taken from the wrong build shows.
+            path = f"{exe}-built-p{part}"
+            with open(exe) as src, open(path, "w") as dst:
+                dst.write(src.read().replace('PART = ""', f'PART = "{part}"', 1))
+            os.chmod(path, 0o755)
+        print(json.dumps({"reason": "compiler-artifact", "executable": path, "profile": {"test": True},
+                          "target": {"name": name, "kind": table.get("artifact_kinds", {}).get(name, kind)}}))

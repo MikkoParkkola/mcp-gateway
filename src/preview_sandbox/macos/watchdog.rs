@@ -155,16 +155,17 @@ impl Watchdog<Leader> {
     /// the group cannot be reaped, and its id reused, under a kill. Refused,
     /// with the handle back, when `leader` was already reaped (tokio's `id()`
     /// is then `None`), does not lead its own group (it must be spawned with
-    /// `process_group(0)`), or its start time cannot be read.
+    /// `process_group(0)`), or its start time cannot be read. The refusal is
+    /// boxed: a child handle is large, and `Ok` should not carry its size.
     pub(crate) fn over(
         leader: Leader,
         bound: u64,
         every: Duration,
-    ) -> Result<Self, (Leader, std::io::Error)> {
+    ) -> Result<Self, Box<(Leader, std::io::Error)>> {
         let Some(group) = leader.id().and_then(ProcessGroup::led_by) else {
             let err =
                 std::io::Error::other("the preview's leader does not lead its own process group");
-            return Err((leader, err));
+            return Err(Box::new((leader, err)));
         };
         match start(group, bound, every) {
             Ok((running, outcome)) => Ok(Self {
@@ -172,7 +173,7 @@ impl Watchdog<Leader> {
                 outcome,
                 leader,
             }),
-            Err(err) => Err((leader, err)),
+            Err(err) => Err(Box::new((leader, err))),
         }
     }
 }
