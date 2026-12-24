@@ -34,11 +34,9 @@ use super::launch::start_with;
 use super::{Refusal, Started, Target};
 use crate::capability::resolve_command;
 
-/// The helper subcommands, dispatched before the CLI parser and any runtime.
-pub(crate) const SANDBOX: &str = "__preview-sandbox";
+pub(crate) use super::helper_args::{REFUSED, SANDBOX, decode, refuse};
+/// The drop stage's subcommand, dispatched like [`SANDBOX`].
 pub(crate) const DROP: &str = "__preview-drop";
-/// The helper's exit status when it refuses; its stderr names the step.
-pub(crate) const REFUSED: u8 = 97;
 
 /// Where util-linux installs `unshare`; the first that exists is used.
 const UNSHARE: [&str; 2] = ["/usr/bin/unshare", "/bin/unshare"];
@@ -71,18 +69,6 @@ pub(super) fn dispatch(args: &[OsString]) -> Option<ExitCode> {
         }),
         _ => None,
     }
-}
-
-fn decode<T: serde::de::DeserializeOwned>(arg: Option<&OsString>) -> Result<T, String> {
-    let arg = arg
-        .and_then(|a| a.to_str())
-        .ok_or("a missing plan argument")?;
-    serde_json::from_str(arg).map_err(|e| format!("reading the plan ({e})"))
-}
-
-fn refuse(step: &str) -> ExitCode {
-    eprintln!("preview-sandbox: refused at {step}");
-    ExitCode::from(REFUSED)
 }
 
 /// Start `target` inside a fresh namespace set and private root, once its
@@ -406,15 +392,7 @@ fn build_plan(
         ProgramBind::Runtime(prefix) => read_only.push(utf8(&prefix)?),
         ProgramBind::File(file) => read_only.push(utf8(&file)?),
     }
-    let gateway_paths = [
-        Some(crate::config_persistence::gateway_data_dir()),
-        crate::home_dir::config_dir().map(|c| c.join("mcp-gateway")),
-    ];
-    for path in gateway_paths
-        .into_iter()
-        .flatten()
-        .chain(protected.iter().cloned())
-    {
+    for path in super::own_paths::gateway_own_paths(protected) {
         // Hidden where it is named and where it really is: a state directory
         // that is a symlink into a bound prefix (`/usr/...`) would otherwise
         // stay readable at its real path. Hidden paths never bind anything
@@ -460,7 +438,7 @@ fn build_plan(
         masked,
         hidden,
         bound_back,
-        limits: plan::limits(user_process_count() + 256),
+        limits: plan::limits(user_process_count() + super::helper_args::PROCESS_HEADROOM),
         env,
         program: utf8(&exec)?,
         target: argv,

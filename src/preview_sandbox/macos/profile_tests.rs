@@ -69,6 +69,7 @@ fn run_profile() -> super::Profile {
         home: Path::new("/h"),
         protected: &protected,
         reach: Reach::Nothing,
+        node: None,
     })
     .expect("run profile")
 }
@@ -88,7 +89,7 @@ fn at(text: &str, line: &str) -> usize {
 /// Kills any rule moved, dropped or added: "a protected deny placed before
 /// the home allow" (the home allow would reopen it), "a system allow after
 /// the system denies", "the security-service lookup denies dropped", "the
-/// home's mode and flag denies dropped, or placed before the home allow
+/// home's mode, flag, ACL and owner denies dropped, or placed before the home allow
 /// that would reopen them" and "the run profile gets a network rule". The
 /// run profile is this list, whole and in order; the fetch profile is the
 /// same list plus the one proxy rule.
@@ -100,6 +101,12 @@ fn r_a2_rules_come_in_the_adr_order() {
         "(allow process-fork)",
         "(allow process-exec)",
         "(allow signal (target same-sandbox))",
+        r#"(allow sysctl-read (sysctl-name "hw.pagesize_compat"))"#,
+        r#"(allow sysctl-read (sysctl-name "kern.ostype"))"#,
+        r#"(allow sysctl-read (sysctl-name "kern.osrelease"))"#,
+        r#"(allow sysctl-read (sysctl-name "kern.version"))"#,
+        r#"(allow sysctl-read (sysctl-name "kern.hostname"))"#,
+        r#"(allow sysctl-read (sysctl-name "hw.machine"))"#,
         r#"(allow file-read* (literal "/"))"#,
         r#"(allow file-read* (subpath "/usr"))"#,
         r#"(allow file-read* (subpath "/bin"))"#,
@@ -117,6 +124,8 @@ fn r_a2_rules_come_in_the_adr_order() {
         r#"(allow file-read* file-write* (subpath "/h"))"#,
         r#"(deny file-write-mode (literal "/h"))"#,
         r#"(deny file-write-flags (literal "/h"))"#,
+        r#"(deny file-write-acl (literal "/h"))"#,
+        r#"(deny file-write-owner (literal "/h"))"#,
         r#"(deny file-read* file-write* (subpath "/p"))"#,
     ];
     let text = run_profile().text;
@@ -128,6 +137,7 @@ fn r_a2_rules_come_in_the_adr_order() {
         home: Path::new("/h"),
         protected: &protected,
         reach: Reach::Proxy { port: 8080 },
+        node: None,
     })
     .expect("fetch profile")
     .text;
@@ -172,6 +182,7 @@ fn r_a3_a_path_cannot_add_a_rule() {
         home: Path::new(r#"/h")(allow network*)("#),
         protected: &protected,
         reach: Reach::Nothing,
+        node: None,
     })
     .expect("profile")
     .text;
@@ -194,6 +205,7 @@ fn r_a3_a_path_cannot_add_a_rule() {
         home: Path::new("/h"),
         protected: &root,
         reach: Reach::Nothing,
+        node: None,
     });
     assert_eq!(
         whole.map(|p| p.text),

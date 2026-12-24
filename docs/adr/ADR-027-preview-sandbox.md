@@ -79,7 +79,16 @@ Every phase, on every OS, also gets:
   the preview's process group and kills the group past the bound. A fast allocation can overshoot it briefly, a
   process that leaves the group is not counted, and the refused `RLIMIT_AS` is recorded, not a refusal of the
   preview (ADR-030's amendment adds the one call that reads the footprint). `RLIMIT_NPROC` counts the uid host-wide, which is a known limit: a pids cgroup would
-  be exact but needs privileges the gateway does not have.
+  be exact but needs privileges the gateway does not have. On macOS every limit's hard value equals its soft
+  one. If the gateway crashes mid-preview, the per-process limits stay with every process of the preview
+  (`RLIMIT_CPU`, the preview's time limit plus a margin; `RLIMIT_FSIZE`; `RLIMIT_NOFILE`; `RLIMIT_NPROC`), and
+  the preview-wide ones end with the gateway (the 30 s wall clock and the 4 GiB total, both kept by the
+  gateway). Measured on macOS 27.2: past the CPU limit the kernel sends `SIGXCPU`, which ends a process that
+  keeps that signal's default action, and it sends no `SIGKILL` at the hard limit (a spinner ignoring `SIGXCPU`
+  ran 48 s past a 2 s hard limit). So after a gateway crash, a program that deliberately ignores `SIGXCPU`, or
+  sleeps, keeps running under the run profile, without network and without the protected files, until someone
+  ends it; no later gateway start promises to find it, and a logout ends it only if macOS ends that user's
+  processes. Do not "fix" this with a larger hard limit: it changes nothing.
 - **Its own environment**: the launcher builds it; it never calls the stdio path's
   `configure_child_environment` or `assigned_package_cache_dir`, which set the real `HOME` and a persistent
   per-backend cache.
@@ -276,12 +285,31 @@ binds (so `subprocess.DEVNULL` and the like work); no `mach-lookup` of the keych
 (checked on macOS 27.0.1: a deny after an allow denies, the same deny before the allow does not): `deny file-read*` and
 `deny file-write*` on `/usr/local`, as Linux masks it, on all of `/Users`, and on all of `/System/Volumes`
 (the data volume's own spelling of `/Users` and `/usr/local`, which the `/System` allow would otherwise
-reopen; nothing a preview needs lives only there); then allow reads of the command
-interpreter's binary directory plus the library directories it needs (never a whole Homebrew prefix, and an
-NVM `node` under the user's own home is allowed back here, after the home deny), and reads and writes of the
-preview home, whose disk image is attached outside every denied path; then, **last**, `deny file-read*` and
+reopen; nothing a preview needs lives only there); then the node the command runs, by a closed table matched on
+node's canonical path (every other program outside the system roots, and every Python, is refused by name before
+any process starts): Homebrew's `/opt/homebrew/Cellar/node[@digits]/<v>/bin/node` gets all of `Cellar` and `opt`
+read only (node links its dependency kegs through `opt`, and one keg alone exits at load; the store holds public
+software and no user files), npm's package `lib/node_modules/npm` and nothing else under the prefix, then `etc` and
+`var` denied again and the one file `^/opt/homebrew/etc/openssl@[0-9.]+/openssl\.cnf$` reopened (Homebrew
+OpenSSL reads its default configuration at start); nvm's `<user home>/.nvm/versions/node/<v>/bin/node` and the
+node.org installer's `/usr/local/bin/node` get that file and their npm package only, never the global packages
+beside it. Every allowed path's ancestors, and the preview home's, are readable as metadata only (node resolves
+real paths through each). Both profiles also allow six named sysctl reads, `hw.pagesize_compat` and the five
+`uname()` reads, without which node aborts (measured on macOS 15.8.3; nothing else of the kind, no mach
+service), so a previewed package can read the Mac's host name, and with no network in the run phase it can show
+it only in its own answers. Then reads and writes of the
+preview home, whose disk image is attached outside every denied path; right after that allow, denies of
+`file-write-mode`, `file-write-flags`, `file-write-acl` and `file-write-owner` on the home's own entry, so the home keeps its mode,
+flags, ACL, owner and group (measured on macOS 27.2: a raw `acl_set_file` on the home entry, with the qualifier UUID already
+in hand, passes the mode and flags denies, and a `chgrp` to another of the user's groups by number passes all three; only the
+`file-write-acl` and `file-write-owner` denies refuse them, while the same calls on a file inside the home still work); then, **last**, `deny file-read*` and
 `deny file-write*` on the resolved gateway state, config and data paths, so a state directory placed under an
 allowed prefix (for example by `MCP_GATEWAY_CONFIG_DIR` under `/usr/local/etc`) stays unreadable.
+
+The helper takes the profile's inputs (the home and the protected paths), never its text, and builds the
+profile with the same builder the report reads; it checks each path is its own canonical form first, byte for
+byte (a doubled or trailing `/` or a `/./` is refused too), and builds from the canonical form, since
+Seatbelt matches the text. The target's environment is the plan's plus `MCP_PREVIEW_MARK`, nothing else.
 
 - Fetch profile: network outbound only to the proxy, written `(remote tcp "localhost:<proxy port>")` (Seatbelt host filters accept only
   `localhost` and `*`, so "only the proxy" is the expressible rule; the proxy enforces the allowlist). The fetch
@@ -344,9 +372,31 @@ volume by its backing image, a lock on the preview directory, a quarantine for n
 separate, later step.
 
 **Probe and refusal (SBX.5).** At gateway start the launcher creates a canary file under the gateway's data
-dir, runs the run profile against `/bin/cat <canary>` and requires `EPERM`, then runs `<interpreter> --version` under the same profile with the real preview home and requires success ("Operation not permitted"); any
+dir, runs the run profile against `/bin/cat <canary>` and requires `EPERM`; any
 other result, `sandbox-exec` missing included, refuses every command preview with the reason. ENOENT never
 counts as a working sandbox.
+
+The probe's canary lies in a fresh folder in the data dir, and its profile hides the same list every preview
+hides (`gateway_own_paths`, with the same extra paths as the launch), so the probe runs the product's own
+profile. A pass cannot single out the list: the run profile denies by default, so outside the preview home the
+canary is unreadable with or without its entry; a row checks instead that the list holds the data and config
+folders. The target is a shell that prints a start line and then becomes `cat` reading the canary, so the
+helper's exit status is the read's own; the answer is "available" only for that start line, a normal exit
+with a non-zero status and the whole line `cat: <canary>: Operation not permitted`, with
+`LC_ALL=C` so the words cannot arrive translated. The helper is started through `/bin/sh`, which closes every
+descriptor above 2 first, so descriptors the gateway itself inherited (from make, a service manager, a
+terminal multiplexer) never make it refuse. On macOS a protected path with no entry at all is left out of the
+profile, since the helper takes resolved paths only; one whose entry exists but does not resolve (a dangling
+or looping link) refuses. The limit
+is small: everything under `/Users` is denied anyway, so it concerns only a gateway folder outside `/Users`
+that is created while a preview runs.
+
+Before the macOS switch-on, the probe also checks that the kernel can kill by identity (previews are promised on macOS 15 or later;
+the function lookup decides, so 14.4 to 14.8 get previews untested and unpromised; the scan's call), and refuses a system without it with that one reason, saying "macOS 15 or later"; the switch-on passes the probe the
+same extra protected paths the launch gets (the loaded config file's folder, `protected_dir`), through the one
+argument both take. The probe has no interpreter leg: before each preview the helper runs `<node> --version`
+under that preview's own run profile, and a node that does not start there is that preview's refusal, named, before
+the command runs.
 
 ### Windows
 
@@ -402,7 +452,8 @@ refused host has no `Isolation`, only the refusal.
 | helper refusals (Linux) | a descriptor inherited without close-on-exec makes the preview refuse; a helper started outside fresh namespaces refuses before any mount; from inside, reading `/proc/1/environ` and `/proc/1/fd` of the helper fails and `/proc/1/cmdline` holds no credential; the run phase finds the fetch's install in the home, the proxy socket path does not exist, and a process the fetch left behind is gone before the run starts (including one forked during the first sweep); the applied filter's first instructions equal the published preamble tuples for the host's architecture, value for value, and `keyctl` and `ptrace` called by their x32 numbers each end the child with `SIGSYS`; a refusal at the 2 s sweep deadline leaves the fetch's credential refused by the proxy; an interpreter under `/usr/local` starts (the bind-back mountpoint exists) while another `/usr/local` file stays unreadable; a canary under `/etc/ssl/private` is unreadable inside | a descriptor inherited without close-on-exec makes the preview refuse |
 | macOS limits | n/a | writing past 1 GiB in the preview home fails; an escapee from one fetch cannot use the proxy during the next (its credential is refused); a fetch-phase connect to a second localhost port is refused; a canary under `/usr/local` outside the interpreter directory is unreadable; a canary in the gateway user's own home outside the interpreter directory is unreadable while an NVM `node` in that home starts; a child writes to `/dev/null` and reads `/dev/urandom`; a canary read through `/System/Volumes/Data/Users/<user>/` fails; a scan seam returning an unreadable environment refuses the run; open tunnels close when the credential expires; a profile path holding `"` or `\` is quoted and one holding a newline refuses; a fetch survivor the scan cannot kill refuses the run phase |
 | tool versions | the probe records `npm --version` and `uv --version`; npm older than 9 or uv older than 0.4 refuses the fetch; CI runs the fetch fixtures against the pinned versions | same |
-| positive controls | a cold fetch and an offline start succeed for an `npx` and a `uvx` server, with `node` from a Homebrew and an NVM prefix and Python from the system and Homebrew | same |
+| node layouts (macOS) | n/a | lib rows: each of the three layouts gets exactly its rules (store, npm's package, etc and var denied, the openssl file reopened; node's file and npm's package for nvm and the installer), every other program and every Python is refused by name, a system tool is one the profile's table reads; on a fake nvm tree under the real profile node's file and npm's package read while a neighbour package and a file beside node do not, and a write beside node is refused while the home takes it; through the helper's entry a node whose version call fails is refused at the interpreter step and the target never runs. Before each release, by dispatch: Homebrew node, an nvm tree and the node.org installer each answer an MCP request, spawn `node` by name and start a `#!/usr/bin/env node` script under both profiles, with the openssl.cnf, npmrc and neighbour-package canaries |
+| positive controls | a cold fetch and an offline start succeed for an `npx` and a `uvx` server, with `node` from a Homebrew and an NVM prefix and Python from the system and Homebrew | a cold fetch and an offline start succeed for an `npx` server with `node` from Homebrew, nvm and the node.org installer; no Python in 4.0 |
 | Ubuntu AppArmor step | a CI job loads the documented profile with `apparmor_restrict_unprivileged_userns` still on, and the sandbox tests pass | n/a |
 
 ## References
