@@ -138,22 +138,37 @@ pub(crate) fn sleeping_each(markers: &[&str]) -> Vec<Vec<u32>> {
 }
 
 /// Waits until no live `sleep <marker>` is left, scanning every `poll`, else
-/// fails naming what is. Only a scan started within `within` can pass.
+/// fails naming each one left with its state and parent. Only a scan started
+/// within `within` can pass.
 pub(crate) fn wait_gone(
     marker: &str,
     within: std::time::Duration,
     poll: std::time::Duration,
 ) -> Result<(), String> {
     let deadline = std::time::Instant::now() + within;
-    let mut left = Vec::new();
+    let mut left = None;
     while std::time::Instant::now() < deadline {
-        left = sleeping(marker);
-        if left.is_empty() {
+        let found = sleeping(marker);
+        if found.is_empty() {
             return Ok(());
         }
+        left = Some(found);
         std::thread::sleep(poll);
     }
-    Err(format!("sleep {marker} left after {within:?}: {left:?}"))
+    let Some(left) = left else {
+        return Err(format!("no scan for sleep {marker} ran within {within:?}"));
+    };
+    let each: Vec<String> = left
+        .into_iter()
+        .map(|pid| match stat(pid) {
+            Some(s) => format!("pid {pid} in state {} under parent {}", s.state, s.parent),
+            None => format!("pid {pid}, gone since the last scan"),
+        })
+        .collect();
+    Err(format!(
+        "sleep {marker} left after {within:?}: {}",
+        each.join("; ")
+    ))
 }
 
 /// What the existence probe of `/proc/<pid>` answered after a failed read.
@@ -178,9 +193,11 @@ enum Judged {
 }
 
 /// Which of `markers` a raw `cmdline` runs as exactly `sleep <marker>`, matched
-/// on the program's file name and the one argument.
+/// on the program's file name and the one argument. Only the closing NUL is
+/// dropped, so an empty argument still counts as one.
 fn marked_at(markers: &[&str], raw: &[u8]) -> Option<usize> {
-    let args: Vec<&[u8]> = raw.split(|b| *b == 0).filter(|a| !a.is_empty()).collect();
+    let raw = raw.strip_suffix(&[0]).unwrap_or(raw);
+    let args: Vec<&[u8]> = raw.split(|b| *b == 0).collect();
     let program = args
         .first()
         .map(|p| p.rsplit(|b| *b == b'/').next().unwrap_or(*p));
@@ -265,6 +282,12 @@ mod judged {
         assert_eq!(
             judge(&[MARK], &sleeper(), &stat_in('S'), None),
             Judged::Counted(0)
+        );
+        // An empty argument before the marker makes it no marked sleeper.
+        let padded = ok(&format!("/bin/sleep\0\0{MARK}\0"));
+        assert_eq!(
+            judge(&[MARK], &padded, &stat_in('S'), None),
+            Judged::NotCounted
         );
     }
 

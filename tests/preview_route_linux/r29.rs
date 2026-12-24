@@ -9,11 +9,14 @@
 //! The fixture sleeps once stdin closes instead of exiting, so the route's
 //! teardown is the only thing that can end it.
 //!
-//! Known limit of r29c: a Busy released before teardown ends is seen only
-//! while the escapee outlives the start of the admitted preview's marker
-//! child. When the escapee dies before that child is forked, `/proc` holds
-//! no trace of the overlap; seeing it needs ordering evidence from the
-//! product side.
+//! Known limit of r29c: it samples `/proc` for the release of Busy and cannot
+//! see every ordering. A release before teardown ends shows only while the
+//! escapee outlives the start of the admitted preview's marker child; when it
+//! dies before that child is forked, nothing on the host records the overlap,
+//! and the running gateway marks no teardown-complete point a test could
+//! read. The ordering itself is proven in the lib by
+//! `r9_busy_until_the_reap_then_the_answer`, which holds the reap and finds
+//! Busy still taken, and fails on a mutant that releases it first.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
