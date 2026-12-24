@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use super::plan::{NodePlan, Plan, ProfilePlan};
+use super::plan::{Plan, ProfilePlan};
 use super::probe::{Answer, READER, judge, plan_processes, resolve_protected};
 use crate::preview_sandbox::helper_args::SANDBOX;
 use crate::preview_sandbox::own_paths::gateway_own_paths;
@@ -171,20 +171,7 @@ pub(crate) async fn probe_with(
         cpu: 10,
         processes,
     };
-    // Every leg shares the one deadline.
-    let until = tokio::time::Instant::now() + PROBE_DEADLINE;
-    let answer = run_plan(gateway, &plan, until).await?;
-    judge(&answer, &canary)?;
-    node_leg(gateway, &plan, until).await
-}
-
-/// One helper run with `plan`, read to its end or until `until`.
-async fn run_plan(
-    gateway: &Path,
-    plan: &Plan,
-    until: tokio::time::Instant,
-) -> Result<Answer, Refusal> {
-    let plan = serde_json::to_string(plan)
+    let plan = serde_json::to_string(&plan)
         .map_err(|e| Refusal::Step(format!("the probe (writing its plan: {e})")))?;
     // The gateway's own inherited descriptors never reach the helper (see
     // `HELPER_START`); std cannot close them without `unsafe`. The spawn
@@ -212,58 +199,17 @@ async fn run_plan(
         );
         child.wait().await.ok().and_then(|s| s.code())
     };
-    let waited = tokio::time::timeout_at(until, run).await;
+    let waited = tokio::time::timeout(PROBE_DEADLINE, run).await;
     let Ok(status) = waited else {
         let _ = child.kill().await;
         return Err(probe_unanswered());
     };
-    Ok(Answer {
-        status,
-        stdout,
-        stderr,
-    })
-}
-
-/// What the node leg runs: the modules servers commonly load and the host
-/// name (so the profile's named reads are proven too), then one line.
-const NODE_LEG: &str = "require('http');require('https');require('crypto');\
-    require('os').hostname();console.log('node ' + process.version)";
-
-/// The node leg: for the node on the gateway's `PATH`, when its layout is a
-/// supported one, the helper's version call and [`NODE_LEG`] under the run
-/// profile. A missing or unsupported node is no failure here: a preview
-/// that needs it is refused when it is described.
-async fn node_leg(
-    gateway: &Path,
-    canary: &Plan,
-    until: tokio::time::Instant,
-) -> Result<(), Refusal> {
-    let found = std::env::var_os("PATH")
-        .and_then(|path| crate::capability::resolve_command("node", Some(&path), None).ok());
-    let binary = found.and_then(|found| fs::canonicalize(found).ok());
-    let user_home = crate::home_dir::home_dir().and_then(|home| fs::canonicalize(home).ok());
-    let (Some(binary), Some(user_home)) = (binary, user_home) else {
-        return Ok(());
-    };
-    if !matches!(super::node::program(&binary, &user_home), Ok(Some(_))) {
-        return Ok(());
-    }
-    let folder = text(binary.parent().unwrap_or(Path::new("/")))?;
-    let (binary, user_home) = (text(&binary)?, text(&user_home)?);
-    let mut plan = canary.clone();
-    plan.target = vec![binary.clone(), "-e".to_owned(), NODE_LEG.to_owned()];
-    plan.env = vec![
-        ("PATH".into(), format!("{folder}:/usr/bin:/bin")),
-        ("HOME".into(), plan.profile.home.clone()),
-        ("LC_ALL".into(), "C".into()),
-    ];
-    plan.profile.node = Some(NodePlan { binary, user_home });
-    let answer = run_plan(gateway, &plan, until).await?;
-    if answer.status == Some(0) && answer.stdout.starts_with("node v") {
-        Ok(())
-    } else {
-        Err(Refusal::Step(
-            "the probe (node did not start under the run profile)".to_owned(),
-        ))
-    }
+    judge(
+        &Answer {
+            status,
+            stdout,
+            stderr,
+        },
+        &canary,
+    )
 }
