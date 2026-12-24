@@ -173,10 +173,10 @@ fn request(name: &str, program: &Path) -> Value {
 }
 
 /// One admin request to the preview route on a task of its own, so the row
-/// can drop it mid-flight; its client bound is the row's hang guard.
+/// can drop it mid-flight; the client's bound is the route harness's.
 fn post(port: u16, body: Value) -> tokio::task::JoinHandle<(u16, Value)> {
     tokio::spawn(async move {
-        let (status, text) = send(port, &body, RELEASED)
+        let (status, text) = send(port, &body)
             .await
             .unwrap_or_else(|why| panic!("{why}"));
         (status, decoded(text))

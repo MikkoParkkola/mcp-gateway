@@ -532,6 +532,7 @@ async fn started_until(target: &Target, marker: &str) -> Option<Started> {
 }
 
 fn assert_gone_soon(marker: &str) {
+    // limit-under-test (absorbed-by: wait_gone): the 50 ms only paces scans within its 10 s bound
     marker_scan::wait_gone(marker, Duration::from_secs(10), Duration::from_millis(50))
         .unwrap_or_else(|why| panic!("the sandboxed sleep outlived its drop: {why}"));
 }

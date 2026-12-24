@@ -258,7 +258,7 @@ impl Gateway {
 
     /// [`Self::preview`] with the body exactly as the route sent it.
     async fn preview_text(&self, body: &Value) -> (u16, String) {
-        send(self.port, body, REQUEST_BOUND)
+        send(self.port, body)
             .await
             .unwrap_or_else(|why| panic!("{why}\n{}", self.logs()))
     }
@@ -289,12 +289,12 @@ impl Gateway {
 
 /// The one way a row posts to the preview route: status and body as sent, a
 /// failed send or body read an error (never an empty body).
-async fn send(port: u16, body: &Value, bound: Duration) -> Result<(u16, String), String> {
+async fn send(port: u16, body: &Value) -> Result<(u16, String), String> {
     let url = format!("http://127.0.0.1:{port}{PREVIEW}");
     let failed = |e: reqwest::Error| format!("POST {url}: {e}");
     let response = reqwest::Client::builder()
         .no_proxy()
-        .timeout(bound)
+        .timeout(REQUEST_BOUND)
         .build()
         .expect("an HTTP client")
         .post(&url)
