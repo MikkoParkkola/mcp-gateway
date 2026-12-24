@@ -26,7 +26,8 @@ fn the_reader_accepts_this_machines_whole_listing() {
     let probe = temp.path().join("not-attached.sparseimage");
     std::fs::write(&probe, b"x").expect("a file that is attached nowhere");
     let system = Hdiutil::system();
-    let printed = super::super::listing(&system, system.info).expect("a complete listing");
+    let printed = super::super::listing(&system, std::time::Instant::now() + system.info)
+        .expect("a complete listing");
     let entries = printed
         .windows(b"<key>image-path</key>".len())
         .filter(|w| *w == b"<key>image-path</key>")
