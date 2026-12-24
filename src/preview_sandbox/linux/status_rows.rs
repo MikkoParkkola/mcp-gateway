@@ -302,7 +302,7 @@ async fn r35e_a_stray_descriptor_after_the_close_stops_the_target() {
     })
     .await
     .expect("started before the strict check");
-    let status = tokio::time::timeout(GUARD, started.child.wait())
+    let status = tokio::time::timeout(GUARD, started.preview.wait())
         .await
         .expect("ended within the guard")
         .expect("status");
@@ -354,7 +354,7 @@ async fn r23_the_status_and_the_close_come_before_the_target() {
     let mut started = start_edited(&gateway, &sleeper, |p| p.fault = Some(Fault::TraceAndHold))
         .await
         .expect("started");
-    let mut stderr = BufReader::new(started.child.stderr.take().expect("stderr"));
+    let mut stderr = BufReader::new(started.stderr);
     let mut order = Vec::new();
     let read_to = read_trace_to;
     tokio::time::timeout(
@@ -374,7 +374,8 @@ async fn r23_the_status_and_the_close_come_before_the_target() {
         sleeping(MARKER).is_empty(),
         "the target ran during the hold"
     );
-    let helpers = children_of(started.child.id().expect("unshare's pid"));
+    let unshare = started.preview.id();
+    let helpers = children_of(unshare.expect("unshare's pid"));
     assert_eq!(
         helpers.len(),
         1,
@@ -385,7 +386,7 @@ async fn r23_the_status_and_the_close_come_before_the_target() {
         Vec::<u32>::new(),
         "the helper has a child before the release"
     );
-    let stdin = started.child.stdin.as_mut().expect("stdin");
+    let stdin = &mut started.stdin;
     stdin.write_all(b"x").await.expect("release");
     stdin.flush().await.expect("release");
     tokio::time::timeout(
@@ -418,7 +419,7 @@ async fn r23b_a_hold_that_ends_without_its_release_refuses() {
     let mut started = start_edited(&gateway, &sleeper, |p| p.fault = Some(Fault::TraceAndHold))
         .await
         .expect("started");
-    let mut stderr = BufReader::new(started.child.stderr.take().expect("stderr"));
+    let mut stderr = BufReader::new(started.stderr);
     let mut order = Vec::new();
     tokio::time::timeout(
         Duration::from_secs(10),
@@ -427,8 +428,8 @@ async fn r23b_a_hold_that_ends_without_its_release_refuses() {
     .await
     .expect("the trace reached the strict check");
     // The end of input instead of the release byte.
-    drop(started.child.stdin.take());
-    let status = tokio::time::timeout(GUARD, started.child.wait())
+    drop(started.stdin);
+    let status = tokio::time::timeout(GUARD, started.preview.wait())
         .await
         .expect("ended within the guard")
         .expect("status");
@@ -462,12 +463,12 @@ async fn r24_r27_the_target_holds_nothing_of_the_control_connection() {
     let mut rig = rig(&target("/bin/sh", &["-c", FD_REPORT, "sh"]));
     let control = rig.prepared.plan.control.clone();
     rig.prepared.plan.target.push(control.clone());
-    let mut started = launch_prepared(&mut rig.prepared, &gateway, deadline())
+    let started = launch_prepared(&mut rig.prepared, &gateway, deadline())
         .await
         .expect("started");
-    drop(started.child.stdin.take());
+    drop(started.stdin);
     let mut out = String::new();
-    let mut stdout = started.child.stdout.take().expect("stdout");
+    let mut stdout = started.stdout;
     tokio::time::timeout(GUARD, stdout.read_to_string(&mut out))
         .await
         .expect("ended within the guard")
@@ -515,12 +516,12 @@ async fn r24_r27_a_fetched_run_holds_nothing_of_the_control_connection() {
         .and_then(|f| f.npm.as_mut())
         .expect("an npm fetch was planned");
     npm.run_args = vec![control.clone()];
-    let mut started = launch_prepared(&mut prepared, &gateway, deadline())
+    let started = launch_prepared(&mut prepared, &gateway, deadline())
         .await
         .expect("started");
-    drop(started.child.stdin.take());
+    drop(started.stdin);
     let mut out = String::new();
-    let mut stdout = started.child.stdout.take().expect("stdout");
+    let mut stdout = started.stdout;
     tokio::time::timeout(GUARD, stdout.read_to_string(&mut out))
         .await
         .expect("ended within the guard")
@@ -529,8 +530,8 @@ async fn r24_r27_a_fetched_run_holds_nothing_of_the_control_connection() {
 }
 
 /// R29, kills m-reap-unshare-only: a process the target leaves in a session
-/// of its own dies with the namespace once the row kills and reaps
-/// `Started.child`.
+/// of its own dies with the namespace once the row ends the preview
+/// (`Preview::end`: the kill and the reap).
 #[cfg(tp4)]
 #[tokio::test]
 async fn r29_an_escaped_session_dies_with_the_namespace() {
@@ -539,15 +540,14 @@ async fn r29_an_escaped_session_dies_with_the_namespace() {
         return;
     };
     let script = format!("(setsid sleep {MARKER} &); exec sleep 300");
-    let mut started = start_edited(&gateway, &target("/bin/sh", &["-c", &script]), |_| {})
+    let started = start_edited(&gateway, &target("/bin/sh", &["-c", &script]), |_| {})
         .await
         .expect("started");
     assert!(
         soon(GUARD, || !sleeping(MARKER).is_empty()).await,
         "the escapee ran"
     );
-    let _ = started.child.start_kill();
-    let _ = started.child.wait().await;
+    let _ = started.preview.end().await;
     assert!(
         soon(Duration::from_secs(5), || marked(MARKER).is_empty()).await,
         "the escapee outlived the namespace"
@@ -583,7 +583,7 @@ async fn r42_a_stranger_on_the_control_socket_is_refused() {
     let late = std::os::unix::net::UnixStream::connect(&later.prepared.plan.control);
     assert!(late.is_err(), "a connection after the start was taken");
     assert!(
-        started.child.try_wait().expect("status").is_none(),
+        started.preview.try_wait().expect("status").is_none(),
         "the preview ran on"
     );
 }
@@ -684,12 +684,12 @@ async fn the_target_gets_only_the_plans_environment() {
     let Some(gateway) = helper().await else {
         return;
     };
-    let mut started = start_edited(&gateway, &target("/usr/bin/env", &[]), |_| {})
+    let started = start_edited(&gateway, &target("/usr/bin/env", &[]), |_| {})
         .await
         .expect("started");
-    drop(started.child.stdin.take());
+    drop(started.stdin);
     let mut out = String::new();
-    let mut stdout = started.child.stdout.take().expect("stdout");
+    let mut stdout = started.stdout;
     tokio::time::timeout(GUARD, stdout.read_to_string(&mut out))
         .await
         .expect("ended within the guard")

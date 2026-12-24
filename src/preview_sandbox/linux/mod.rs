@@ -188,16 +188,28 @@ async fn probe_with(
             launcher::launch_with(&mut prepared, spawn, deadline, bounds, launcher::reap_exit)
                 .await;
         let refusal = match (launched, ending) {
-            (Ok(Started { mut child, .. }), _) => {
-                drop(child.stdin.take());
-                let stderr = child.stderr.take();
-                match tokio::time::timeout_at(deadline, child.wait()).await {
+            (
+                Ok(Started {
+                    stdin,
+                    stdout: _held,
+                    stderr,
+                    mut preview,
+                    ..
+                }),
+                _,
+            ) => {
+                // stdin closed at once; stdout held open until the wait ends.
+                drop(stdin);
+                match tokio::time::timeout_at(deadline, preview.wait()).await {
                     Ok(Ok(status)) if status.success() => return Ok(()),
-                    Ok(Ok(_)) => classify_with(&super::probe_stderr(stderr).await, host),
+                    Ok(Ok(_)) => classify_with(&super::probe_stderr(Some(stderr)).await, host),
                     Ok(Err(e)) => Refusal::Step(format!("waiting for the probe ({e})")),
                     Err(_) => {
-                        // Killing `unshare` ends the namespace; `kill` reaps it.
-                        let _ = child.kill().await;
+                        // Killing `unshare` ends the namespace; the reap
+                        // follows only a kill that went out.
+                        if preview.kill().is_ok() {
+                            let _ = preview.end().await;
+                        }
                         super::probe_unanswered()
                     }
                 }
@@ -206,8 +218,8 @@ async fn probe_with(
                 // ponytail: an unbounded reap of a killed `unshare`; one stuck
                 // in the kernel would hold the probe lock, while callers are
                 // still answered within the deadline by `Availability`.
-                if let Some(mut child) = failed.unreaped {
-                    let _ = child.wait().await;
+                if let Some(mut preview) = failed.unreaped {
+                    let _ = preview.wait().await;
                 }
                 match ending {
                     Some(launcher::Ending {
