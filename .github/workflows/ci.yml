@@ -54,6 +54,8 @@ jobs:
           fi
       - name: The lib and macOS integration test builds
         timeout-minutes: 50
+        env:
+          MCP_GATEWAY_TEST_PART: "1"
         run: |
           cargo test --lib --no-run
           cargo test --features sandbox-fixtures --test preview_sandbox_macos --no-run
