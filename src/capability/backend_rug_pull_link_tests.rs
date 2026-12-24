@@ -3,10 +3,13 @@
 //! The same file, whichever root's spelling reaches it: a root reached
 //! through a link can own a recorded file and can serve it.
 
+#[cfg(unix)]
 use std::sync::Arc;
 
+use super::CapabilityBackend;
 use super::verify_fixture_tests::{Fx, cap_yaml, digest};
-use super::{CapabilityBackend, CapabilityExecutor, RugPullReason, RugPullRecord};
+#[cfg(unix)]
+use super::{CapabilityExecutor, RugPullReason, RugPullRecord};
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
@@ -16,6 +19,7 @@ fn runtime() -> tokio::runtime::Runtime {
 }
 
 /// A backend over `roots`, with the lock beside `fx`'s config.
+#[cfg(unix)]
 fn over(fx: &Fx, roots: &[String]) -> CapabilityBackend {
     let backend = CapabilityBackend::new("caps", Arc::new(CapabilityExecutor::new()))
         .with_config_path(fx.config.clone());
@@ -33,6 +37,7 @@ fn linked_root(fx: &Fx) -> (tempfile::TempDir, String) {
 }
 
 /// `a.yaml` under `fx`'s first root, as a record and the loader name it.
+#[cfg(unix)]
 fn direct_file(fx: &Fx) -> String {
     super::loader::source_path(&fx.root(0), &fx.roots[0].path().join("a.yaml"))
 }

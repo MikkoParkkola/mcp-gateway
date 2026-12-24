@@ -178,7 +178,7 @@ impl CapabilityBackend {
             let found = if record.root.is_empty() {
                 self.judge_pinned(&record)
             } else {
-                self.judge_locked((in_force.as_deref(), &on_disk), &record)
+                Self::judge_locked((in_force.as_deref(), &on_disk), &record)
             };
             self.settle(&mut mismatches, mark, record, found);
         }
@@ -228,7 +228,6 @@ impl CapabilityBackend {
     /// it clears, stays as last judged, or is rebuilt under the disk lock.
     #[cfg(feature = "webui")]
     fn judge_locked(
-        &self,
         (in_force, on_disk): (Option<&Lock>, &Result<Option<Lock>, ()>),
         record: &RugPullRecord,
     ) -> Judgement {
@@ -281,7 +280,7 @@ impl CapabilityBackend {
                 }),
         };
         Judgement::Listed {
-            rebuilt,
+            rebuilt: rebuilt.map(Box::new),
             content,
             actual,
         }
@@ -318,6 +317,7 @@ impl CapabilityBackend {
             } => {
                 let listed = match rebuilt {
                     Some(rebuilt) => {
+                        let rebuilt = *rebuilt;
                         *stored = (super::next_mark(), rebuilt.clone());
                         rebuilt
                     }
@@ -442,7 +442,7 @@ enum Judgement {
     /// Still changed: listed with the bytes read, under `rebuilt` when the
     /// pass built a newer record for it.
     Listed {
-        rebuilt: Option<RugPullRecord>,
+        rebuilt: Option<Box<RugPullRecord>>,
         content: String,
         actual: String,
     },

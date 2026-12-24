@@ -75,7 +75,7 @@ pub(crate) struct ReadFile {
     pub(crate) path: PathBuf,
     pub(crate) bytes: Vec<u8>,
     /// The folder that was held open when the file was read, as
-    /// [`folder_id`] names one; `None` where the filesystem reports none.
+    /// `folder_id` names one; `None` where the filesystem reports none.
     pub(crate) folder: Option<(u64, u128)>,
 }
 

@@ -354,8 +354,7 @@ pub(super) fn refusal(why: &Refusal) -> Response {
         Refusal::NotConfigured => (
             StatusCode::CONFLICT,
             "scope_changed",
-            "the folder this capability was found in is no longer a configured capability \
-             root; nothing was written",
+            "the root for this approval is no longer configured; nothing was written",
         ),
         Refusal::Busy => (
             StatusCode::CONFLICT,

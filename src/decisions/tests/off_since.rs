@@ -56,8 +56,8 @@ fn off_since_is_when_the_tool_was_first_seen_off() {
 }
 
 /// The file is edited while its tool is off, which makes a new item (items
-/// are by content). The outage goes on: off_since stays when the tool first
-/// went off.
+/// are by content). The outage goes on: `off_since` stays when the tool
+/// first went off.
 #[test]
 fn off_since_holds_over_an_edit() {
     let mut set = ready();
@@ -72,7 +72,7 @@ fn off_since_holds_over_an_edit() {
 }
 
 /// One pass cannot read the file at all, which says nothing of its tool:
-/// off_since stays when the tool first went off.
+/// `off_since` stays when the tool first went off.
 #[test]
 fn off_since_holds_over_a_pass_that_could_not_judge() {
     let mut set = ready();
