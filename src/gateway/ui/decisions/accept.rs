@@ -291,13 +291,6 @@ pub(super) async fn write_then_finish(
         }
         Ok(finished)
     });
-    struct Cancel(tokio::task::AbortHandle);
-    impl Drop for Cancel {
-        fn drop(&mut self) {
-            self.0.abort();
-        }
-    }
-    let _with_the_request = Cancel(task.abort_handle());
     match task.await {
         Ok(Ok(Some(body))) => Json(body).into_response(),
         Ok(Err(why)) => refusal(&why),
