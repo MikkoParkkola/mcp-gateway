@@ -51,51 +51,19 @@ impl ConfigScanner {
     ///
     /// Returns an error if a critical scanning operation fails.
     pub async fn scan_all(&self) -> Result<Vec<DiscoveredServer>> {
-        let mut servers = Vec::new();
-
-        // Scan Claude Desktop config
-        if let Ok(mut s) = self.scan_claude_desktop().await {
-            servers.append(&mut s);
-        }
-
-        // Scan Claude Code CLI config
-        if let Ok(mut s) = self.scan_claude_code().await {
-            servers.append(&mut s);
-        }
-
-        // Scan VS Code config
-        if let Ok(mut s) = self.scan_vscode().await {
-            servers.append(&mut s);
-        }
-
-        // Scan Cursor standalone mcp.json
-        if let Ok(mut s) = self.scan_cursor_mcp_json().await {
-            servers.append(&mut s);
-        }
-
-        // Scan Windsurf config
-        if let Ok(mut s) = self.scan_windsurf().await {
-            servers.append(&mut s);
-        }
-
-        // Scan Zed editor
-        if let Ok(mut s) = self.scan_zed().await {
-            servers.append(&mut s);
-        }
-
-        // Scan Continue.dev
-        if let Ok(mut s) = self.scan_continue().await {
-            servers.append(&mut s);
-        }
-
-        // Scan OpenAI Codex CLI
-        if let Ok(mut s) = self.scan_codex().await {
-            servers.append(&mut s);
-        }
-
-        // Scan generic MCP config directory
-        if let Ok(mut s) = self.scan_mcp_config_dir().await {
-            servers.append(&mut s);
+        // The client files through the one per-file scan the listing uses, so
+        // a file that does not parse is named here too, and the others read.
+        let scan = self.scan_client_configs().await;
+        let mut servers = scan.finds;
+        for file in &scan.unreadable {
+            // The file name and reason only: a parser's message can quote the
+            // offending line, which can hold a secret.
+            tracing::warn!(
+                "{:?}: {} {}; skipped",
+                file.source,
+                shown(&file.file_name()),
+                file.reason.as_sentence()
+            );
         }
 
         // Scan environment variables
@@ -430,9 +398,9 @@ impl ConfigScanner {
         self.parse_continue_config(&config_path).await
     }
 
-    /// Scan `OpenAI` Codex CLI configuration (`~/.codex/config.json`).
+    /// Scan `OpenAI` Codex CLI configuration ([`Self::codex_config_path`]).
     ///
-    /// Format: `{ "mcpServers": { "<name>": { "command": "...", "args": [...] } } }`
+    /// Format: TOML, one `[mcp_servers.<name>]` table per server.
     ///
     /// # Errors
     ///
@@ -444,8 +412,7 @@ impl ConfigScanner {
             return Ok(Vec::new());
         }
         debug!("Scanning Codex config at {}", shown_path(&config_path));
-        self.parse_claude_config(&config_path, DiscoverySource::Codex)
-            .await
+        codex::parse_codex_config(&config_path).await
     }
 
     // ── Zed-specific parser ────────────────────────────────────────────────
@@ -598,11 +565,15 @@ impl ConfigScanner {
         Ok(home.join(".continue/config.json"))
     }
 
-    /// Get `OpenAI` Codex CLI config path (`~/.codex/config.json`).
+    /// Get `OpenAI` Codex CLI config path: `config.toml` in `$CODEX_HOME`,
+    /// else in `~/.codex`, where Codex keeps its state.
     fn codex_config_path() -> Result<PathBuf> {
+        if let Some(dir) = crate::home_dir::env_folder("CODEX_HOME") {
+            return Ok(dir.join("config.toml"));
+        }
         let home = home_dir()
             .ok_or_else(|| Error::Config("Could not determine home directory".to_string()))?;
-        Ok(home.join(".codex/config.json"))
+        Ok(home.join(".codex/config.toml"))
     }
 
     /// Get Claude Desktop config path
@@ -682,9 +653,10 @@ impl ConfigScanner {
     }
 }
 
-#[cfg(feature = "webui")]
 #[path = "config_scanner_client_scan.rs"]
 pub(crate) mod client_scan;
+#[path = "config_scanner_codex.rs"]
+mod codex;
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
 

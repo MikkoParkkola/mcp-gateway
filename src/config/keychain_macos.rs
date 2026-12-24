@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use core_foundation::data::CFData;
+use security_framework::base::Error;
 use security_framework::item::{
     ItemAddOptions, ItemAddValue, ItemClass, ItemSearchOptions, Limit, Location,
 };
@@ -78,7 +79,7 @@ impl MacKeychain {
 /// prompts back on, and a gateway never wants a dialog.
 fn no_prompts() -> Result<(), KeychainError> {
     static NO_PROMPTS: OnceLock<Result<KeychainUserInteractionLock, i32>> = OnceLock::new();
-    match NO_PROMPTS.get_or_init(|| SecKeychain::disable_user_interaction().map_err(|e| e.code())) {
+    match NO_PROMPTS.get_or_init(|| SecKeychain::disable_user_interaction().map_err(Error::code)) {
         Ok(_) => Ok(()),
         Err(code) => Err(KeychainError::Unavailable(format!(
             "keychain prompts could not be switched off (status {code})"
@@ -192,7 +193,7 @@ impl SecretStore for MacKeychain {
                 .set_label(&name)
                 .set_location(location);
             // SecItemAdd refuses a duplicate itself: create-only.
-            Ok(add.add().map_err(|e| e.code()))
+            Ok(add.add().map_err(Error::code))
         })
         .map_err(store_error)?;
         match added {

@@ -7,7 +7,7 @@
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use super::{Install, Start, package_name, proxy_url, run_after};
+use super::{Install, Start, fetch_env, package_name, proxy_url, run_after};
 
 const CANARY: &str = "canary text of a file of the user's";
 
@@ -51,6 +51,36 @@ fn a_spec_names_its_package_without_the_version() {
     ] {
         assert_eq!(package_name(spec), name, "{spec}");
     }
+}
+
+/// Kills "a name is set twice" and "a proxy variable misses the proxy": on
+/// every system the environment names each variable once, every proxy
+/// variable holds this fetch's proxy, the scripts stay off, and the trust
+/// files come from `config`.
+#[test]
+fn the_environment_sends_everything_through_this_fetchs_proxy() {
+    let env = fetch_env("c0ffee", 41_234, "/n/bin", "/h", "/cfg");
+    let names: std::collections::BTreeSet<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(names.len(), env.len(), "a name is set twice: {env:?}");
+    let value = |name: &str| {
+        env.iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+            .unwrap_or_else(|| panic!("{name} unset"))
+    };
+    let proxy = proxy_url("c0ffee", 41_234);
+    for name in [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "npm_config_proxy",
+        "npm_config_https_proxy",
+    ] {
+        assert_eq!(value(name), proxy, "{name}");
+    }
+    assert_eq!(value("npm_config_ignore_scripts"), "true");
+    assert_eq!(value("npm_config_cafile"), "/cfg/ca.pem");
+    assert_eq!(value("HOME"), "/h");
+    assert_eq!(value("PATH"), "/n/bin");
 }
 
 /// Kills "the proxy is named `localhost`", which does not resolve inside the

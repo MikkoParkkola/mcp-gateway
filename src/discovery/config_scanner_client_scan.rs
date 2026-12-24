@@ -25,6 +25,30 @@ pub(crate) enum Format {
     Zed,
     /// Continue's `mcpServers`, an array or an object.
     Continue,
+    /// Codex `config.toml` with `[mcp_servers.<name>]` tables.
+    Codex,
+}
+
+/// Why a client config file could not be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnreadableReason {
+    /// Not a regular file, or larger than any client config: never read.
+    NotAReadableFile,
+    /// The gateway may not open it.
+    NoPermission,
+    /// It was read but did not parse, or the read failed otherwise.
+    DidNotParse,
+}
+
+impl UnreadableReason {
+    /// The reason as a log line says it, after the file name.
+    pub(crate) const fn as_sentence(self) -> &'static str {
+        match self {
+            Self::NotAReadableFile => "is not a readable file",
+            Self::NoPermission => "may not be opened",
+            Self::DidNotParse => "did not parse",
+        }
+    }
 }
 
 /// One client config file discovery may read.
@@ -35,9 +59,11 @@ pub(crate) struct Candidate {
     pub(crate) format: Format,
 }
 
-/// A client file larger than this is not parsed: no MCP client config is
-/// this big, and a scan holds the discovery cache while it reads.
-const MAX_CLIENT_FILE: u64 = 1024 * 1024;
+/// A client file larger than this is not parsed, and is named as not a
+/// readable file. Claude Code's `~/.claude.json` keeps history beside its
+/// servers and passes 1 MiB for a heavy user; nothing a client writes comes
+/// near this, and a scan holds the discovery cache while it reads.
+const MAX_CLIENT_FILE: u64 = 64 * 1024 * 1024;
 
 /// A hash over every candidate path with its size, modified time and (on
 /// Unix) inode, absent ones included: equal fingerprints mean no client file
@@ -51,6 +77,10 @@ pub(crate) struct Fingerprint(String);
 pub(crate) struct ClientScan {
     pub(crate) finds: Vec<DiscoveredServer>,
     /// Taken before the reads, from the same candidate list.
+    #[cfg_attr(
+        not(feature = "webui"),
+        allow(dead_code, reason = "only the web UI's discovery cache keys on it")
+    )]
     pub(crate) fingerprint: Fingerprint,
     /// Files that exist but could not be read, with their full paths: kept
     /// only for this scan, never cached (the cache keeps a keyed digest).
@@ -62,7 +92,7 @@ pub(crate) struct ClientScan {
 pub(crate) struct UnreadableClientFile {
     pub(crate) source: DiscoverySource,
     pub(crate) path: PathBuf,
-    pub(crate) reason: crate::decisions::UnreadableReason,
+    pub(crate) reason: UnreadableReason,
 }
 
 impl UnreadableClientFile {
@@ -77,6 +107,10 @@ impl UnreadableClientFile {
     /// A digest of the full path under `key`: tells two files with one name
     /// apart without holding the path, and without letting anyone test a
     /// guess at it.
+    #[cfg_attr(
+        not(feature = "webui"),
+        allow(dead_code, reason = "only the web UI's decision items show it")
+    )]
     pub(crate) fn path_digest(&self, key: &[u8; 32]) -> String {
         crate::hashing::hmac_sha256_hex(key, self.path.as_os_str().as_encoded_bytes())
     }
@@ -86,9 +120,7 @@ impl UnreadableClientFile {
 impl ClientScan {
     /// Each unreadable file as its file name, reason class and path digest
     /// under a fixed test key.
-    pub(crate) fn unreadable_rows(
-        &self,
-    ) -> Vec<(String, crate::decisions::UnreadableReason, String)> {
+    pub(crate) fn unreadable_rows(&self) -> Vec<(String, UnreadableReason, String)> {
         self.unreadable
             .iter()
             .map(|file| (file.file_name(), file.reason, file.path_digest(&[3; 32])))
@@ -165,7 +197,7 @@ impl ConfigScanner {
             (
                 Self::codex_config_path(),
                 DiscoverySource::Codex,
-                Format::Claude,
+                Format::Codex,
             ),
         ];
         let mut candidates: Vec<Candidate> = fixed
@@ -215,7 +247,6 @@ impl ConfigScanner {
         let mut finds = Vec::new();
         let mut unreadable = Vec::new();
         for candidate in candidates {
-            use crate::decisions::UnreadableReason;
             let path = &candidate.path;
             let mut unread = |reason| {
                 unreadable.push(UnreadableClientFile {
@@ -263,6 +294,7 @@ impl ConfigScanner {
                 }
                 Format::Zed => self.parse_zed_config(path).await,
                 Format::Continue => self.parse_continue_config(path).await,
+                Format::Codex => super::codex::parse_codex_config(path).await,
             };
             match read {
                 Ok(mut servers) => finds.append(&mut servers),

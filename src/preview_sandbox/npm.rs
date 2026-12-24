@@ -285,14 +285,15 @@ pub(crate) enum Start<'a> {
     ByNode(&'a Path),
 }
 
-/// What the run phase runs after an npm fetch.
+/// What the run phase runs after a fetch (npm's here; the uv fetch builds
+/// one too).
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Run {
     /// The file executed.
     pub(crate) program: String,
     /// `argv[0]` onwards.
     pub(crate) argv: Vec<String>,
-    /// `node_dir`, then the install's `.bin` folder.
+    /// The run's PATH.
     pub(crate) path: String,
 }
 
