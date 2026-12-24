@@ -123,6 +123,30 @@ pub(crate) struct DispatchNotes {
     decision: crate::security::decision_record::Noted,
     /// The response firewall refused this call's answer.
     response_refused: bool,
+    /// The capability executor's own cache answered this call's execution:
+    /// its answer is not stored again, and its receipt says Hit.
+    inner_hit: bool,
+}
+
+/// Whether the capability executor's own cache answered the execution now
+/// running: `None` when an execution starts, the hit's marker on its hit,
+/// which also marks the delivery. Per execution, not per message: one fresh
+/// step after a hit is still stored. Outside a dispatch scope only the
+/// delivery's mark is kept.
+pub(crate) fn note_inner_hit(hit: Option<crate::cache::HitMarker>) {
+    note(|notes| notes.inner_hit = hit.is_some());
+    if let Some(marker) = hit {
+        crate::gateway::delivery_facts::cache_hit::note(marker);
+    }
+}
+
+/// Take what [`note_inner_hit`] noted for this call, clearing it. Each
+/// `invoke_tool` runs one capability execution in its own notes scope, so
+/// the note read here is that execution's.
+pub(super) fn inner_hit() -> bool {
+    NOTES
+        .try_with(|notes| std::mem::take(&mut notes.borrow_mut().inner_hit))
+        .unwrap_or(false)
 }
 
 /// A backend send of this call took `elapsed` and ended `end`. A
