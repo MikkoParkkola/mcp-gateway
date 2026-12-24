@@ -131,6 +131,55 @@ async fn five_failed_attempts_make_the_backend_say_failed_to_load_without_the_er
     owner.await.expect("the owner ends").expect("no refusal");
 }
 
+/// PUB.3: past the fifth failure the unbounded owner goes on: after the fifth
+/// backoff (16 s) a sixth attempt starts. Knock-out: an owner that stops at five
+/// (returns once five attempts have failed); no sixth attempt ever starts.
+#[tokio::test(start_paused = true)]
+async fn the_unbounded_owner_starts_a_sixth_attempt_after_the_fifth_backoff() {
+    let backend = scanning_backend();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (tx, rx) = broadcast::channel(1);
+    let owner = {
+        let (backend, calls) = (Arc::clone(&backend), Arc::clone(&calls));
+        tokio::spawn(async move {
+            own_startup(&backend, rx, Bound::Forever, move || {
+                let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
+                async move {
+                    assert!(n == 0, "test: every attempt fails ({n})");
+                    Ok(ScanEnd::Published)
+                }
+            })
+            .await
+        })
+    };
+
+    for (made, wait) in [(1_u32, 1), (2, 2), (3, 4), (4, 8), (5, 16)] {
+        until_failed(&backend, made).await;
+        tokio::time::advance(Duration::from_secs(wait)).await;
+    }
+    let mut sixth = false;
+    for _ in 0..1000 {
+        if calls.load(Ordering::SeqCst) >= 6 {
+            sixth = true;
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        sixth,
+        "a sixth attempt starts after the fifth backoff; started {}",
+        calls.load(Ordering::SeqCst)
+    );
+    assert!(
+        !backend.initial_scan_complete(),
+        "failed attempts never complete the scan"
+    );
+
+    // The owner may have stopped in the knock-out: the send then has no receiver.
+    let _ = tx.send(());
+    let _ = owner.await;
+}
+
 /// The operation lock is not held across a backoff: a reload can take it.
 /// During the second wait (2 s) a 1 s timeout on the lock must still succeed.
 #[tokio::test(start_paused = true)]
