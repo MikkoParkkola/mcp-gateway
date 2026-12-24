@@ -133,7 +133,7 @@ its probe resolved.
 The helper subcommand is dispatched on the main thread before `on_main_stack` and before any runtime starts,
 and then, inside the namespaces, in this order:
 
-1. First closes every descriptor from 3 up with one raw `close_range` call (`linux/close_range.rs`, the one
+1. When a descriptor from 3 up is open, first closes every descriptor from 3 up with one raw `close_range` call (`linux/close_range.rs`, the one
    `unsafe` this ADR adds: no safe crate in use offers it, and a shell cannot close two-digit numbers on Linux),
    so a gateway started from make, an editor or a terminal multiplexer still gets its previews; child-side only,
    as a private module of the helper, so nothing else can call it. Then refuses unless it is really in fresh namespaces: the gateway passes its own user, mount, PID and network

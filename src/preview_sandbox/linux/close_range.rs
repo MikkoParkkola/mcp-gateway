@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! The Linux helper's first step: close every descriptor from 3 up, so a
-//! gateway started from make, an editor or a terminal multiplexer, holding
-//! descriptors without close-on-exec, still gets its previews (ADR-027).
+//! The Linux helper's first step when the gateway handed down descriptors:
+//! close every descriptor from 3 up, so a gateway started from make, an
+//! editor or a terminal multiplexer, holding descriptors without
+//! close-on-exec, still gets its previews (ADR-027). A gateway with none
+//! makes no call.
 //!
 //! One `close_range` system call, the only `unsafe` here and the reason this
 //! file is on the unsafe allowlist: no safe crate we use offers it (rustix
@@ -21,9 +23,10 @@
 pub(super) fn close_inherited() {
     let (first, last, flags): (libc::c_uint, libc::c_uint, libc::c_uint) =
         (3, libc::c_uint::MAX, 0);
-    // SAFETY: the helper calls this as its very first step, in a process with
-    // one thread, before its own code has opened anything; no Rust object owns
-    // a descriptor from 3 up, so closing them breaks no owner. The call takes
-    // plain integers and touches no memory of ours.
+    // SAFETY: the helper calls this first, in a process with one thread,
+    // after only a descriptor check whose listing is already closed; its own
+    // code holds nothing open, no Rust object owns a descriptor from 3 up, so
+    // closing them breaks no owner. The call takes plain integers and touches
+    // no memory of ours.
     let _ = unsafe { libc::syscall(libc::SYS_close_range, first, last, flags) };
 }

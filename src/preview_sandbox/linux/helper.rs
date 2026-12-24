@@ -86,9 +86,10 @@ enum Point {
 
 pub(super) fn run(plan: &Plan) -> ExitCode {
     fault::arm(plan);
-    // First, before anything of ours is open: descriptors the gateway
-    // inherited without close-on-exec go, and the check below still decides.
-    if !fault::keeps_inherited() {
+    // Only when the gateway handed down descriptors without close-on-exec:
+    // they go, before anything of ours is open, and the check below decides
+    // again. A cleanly started gateway makes no close call at all.
+    if check_descriptors(None).is_err() && !fault::keeps_inherited() {
         close_range::close_inherited();
     }
     // Before the connection, and host-level: stderr and exit 97.
