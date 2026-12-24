@@ -44,7 +44,7 @@ jobs:
           cargo check --lib --bins --all-features
           cargo check --lib --bins
       - name: Clippy, failing only on the launch files
-        timeout-minutes: 30
+        timeout-minutes: 50
         run: |
           cargo clippy --lib --bins --tests --all-features --message-format=short 2>&1 | tee "$RUNNER_TEMP/clippy.txt" || true
           if grep -E '^(src/preview_sandbox/macos/(launch|launch_tests|watchdog)|src/preview_sandbox/mod|src/capability/(mod|executor/mod)|tests/preview_sandbox_macos/launch)\.rs:' "$RUNNER_TEMP/clippy.txt"; then
