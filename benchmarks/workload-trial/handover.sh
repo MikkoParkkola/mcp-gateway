@@ -24,9 +24,15 @@ chmod 600 "$CONFIG"
 build() {
   local name="$1" ref="$2" tree="$HOME/count/$1"
   git -C "$REPO" worktree add --detach "$tree" "${ref}^{commit}" >/dev/null || return 1
+  # Arm X only: the same source with older tokio crates, nothing else moved.
+  if [[ "$name" == X && -n "${HANDOVER_PIN:-}" ]]; then
+    ( cd "$tree" && for p in $HANDOVER_PIN; do cargo update -p "${p%@*}" --precise "${p#*@}" || exit 1; done ) || return 1
+    git -C "$tree" diff -- Cargo.lock | tee "$OUT/$name.lock.diff.log"
+  fi
   ( cd "$tree" && CARGO_PROFILE_RELEASE_STRIP=none \
       cargo build --release --locked --features "$FEATURES" ) || return 1
   git -C "$tree" rev-parse HEAD > "$OUT/$name.sha"
+  ( cd "$tree" && cargo tree --locked -i tokio --depth 0; cargo tree --locked -i tokio-util --depth 0 ) | tee "$OUT/$name.tokio.log" || true
 }
 
 port_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
