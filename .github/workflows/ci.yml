@@ -1934,6 +1934,9 @@ jobs:
       # Hosted runners only: the trusted machine sizes its own memory.
       - if: runner.environment == 'github-hosted'
         uses: ./.github/actions/add-swap
+      # The full suite below runs the completion rows in required mode; first, so no failed step skips it.
+      - name: Install fish (completion rows)
+        uses: ./.github/actions/completion-shells
       # The release tooling's Python suites, which `release-script-tests` runs
       # but which that job skips here. Without this, a throwaway meant to show
       # a workflow-wiring or release-script test going red passes on cargo

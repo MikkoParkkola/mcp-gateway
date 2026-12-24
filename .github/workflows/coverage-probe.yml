@@ -168,8 +168,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
       - name: Install cargo-llvm-cov
         run: cargo install cargo-llvm-cov --locked --version "$COVERAGE_LLVM_COV"
+      # Every part: the part list comes from linux-plan at run time, so no condition here can name the int-a part.
       - name: Install fish (completion rows)
-        if: matrix.part == 'int-a'
         uses: ./.github/actions/completion-shells
       - name: Run the part
         env:
