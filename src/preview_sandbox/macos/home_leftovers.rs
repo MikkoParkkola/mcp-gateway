@@ -211,10 +211,16 @@ fn clear_with(
     }
     report.left += out_of_time;
     if out_of_time > 0 {
-        tracing::warn!(folders = out_of_time, "out of time clearing preview folders earlier gateway runs left; the next gateway run tries again");
+        tracing::warn!(
+            folders = out_of_time,
+            "out of time clearing preview folders earlier gateway runs left; the next gateway run tries again"
+        );
     }
     if report.cleared > 0 {
-        tracing::info!(folders = report.cleared, "cleared preview images left by an earlier gateway run");
+        tracing::info!(
+            folders = report.cleared,
+            "cleared preview images left by an earlier gateway run"
+        );
     }
     report
 }

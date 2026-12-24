@@ -25,9 +25,15 @@ fn dead_gateway(root: &Root, name: &str) -> (PathBuf, PathBuf) {
     let lock = root.path().join(format!("{name}.lock"));
     std::fs::write(&lock, b"").expect("a lock file");
     let folder = root.path().join(name);
-    std::fs::DirBuilder::new().mode(0o700).create(&folder).expect("a gateway folder");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&folder)
+        .expect("a gateway folder");
     let preview = folder.join("p");
-    std::fs::DirBuilder::new().mode(0o700).create(&preview).expect("a preview folder");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&preview)
+        .expect("a preview folder");
     std::fs::write(preview.join("home.sparseimage"), b"image").expect("an image file");
     (lock, folder)
 }
@@ -60,12 +66,20 @@ fn fake(base: &Path) -> (Hdiutil, PathBuf) {
 }
 
 fn calls(log: &Path) -> Vec<String> {
-    std::fs::read_to_string(log).unwrap_or_default().lines().map(str::to_owned).collect()
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Lock `path` on a descriptor of its own, as another gateway would.
 fn held(path: &Path) -> std::fs::File {
-    let file = std::fs::OpenOptions::new().read(true).write(true).open(path).expect("open");
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .expect("open");
     rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive).expect("lock");
     file
 }
@@ -78,11 +92,17 @@ fn a_live_gateways_folder_is_left_and_a_dead_ones_is_cleared() {
     let (tool, _log) = fake(temp.path());
     let holder = held(&lock);
     let report = clear_leftovers(&tool, &root, &own, Duration::from_secs(20));
-    assert!(folder.join("p/home.sparseimage").is_file(), "a live gateway's image stays");
+    assert!(
+        folder.join("p/home.sparseimage").is_file(),
+        "a live gateway's image stays"
+    );
     assert_eq!(report.cleared, 0);
     drop(holder);
     let report = clear_leftovers(&tool, &root, &own, Duration::from_secs(20));
-    assert!(!folder.exists() && !lock.exists(), "a dead gateway's folder and lock go");
+    assert!(
+        !folder.exists() && !lock.exists(),
+        "a dead gateway's folder and lock go"
+    );
     assert_eq!(report.cleared, 1);
     assert!(own.path().is_dir(), "our own folder is never in the walk");
 }
@@ -93,9 +113,16 @@ fn a_gateways_own_lock_holds_against_a_second_descriptor_of_the_same_process() {
     let own = GatewayFolder::make(&root).expect("our own folder");
     let lock = own.path().with_extension("lock");
     assert!(lock.is_file(), "the lock file sits beside the folder");
-    let second = std::fs::OpenOptions::new().read(true).open(&lock).expect("open");
+    let second = std::fs::OpenOptions::new()
+        .read(true)
+        .open(&lock)
+        .expect("open");
     assert!(
-        rustix::fs::flock(&second, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err(),
+        rustix::fs::flock(
+            &second,
+            rustix::fs::FlockOperation::NonBlockingLockExclusive
+        )
+        .is_err(),
         "the gateway's lock is held"
     );
 }
@@ -149,7 +176,11 @@ fn an_image_already_unlinked_leaves_only_empty_folders_to_remove() {
     let (tool, log) = fake(temp.path());
     clear_leftovers(&tool, &root, &own, Duration::from_secs(20));
     assert!(!folder.exists() && !lock.exists());
-    assert!(calls(&log).iter().all(|c| !c.starts_with("detach")), "{:?}", calls(&log));
+    assert!(
+        calls(&log).iter().all(|c| !c.starts_with("detach")),
+        "{:?}",
+        calls(&log)
+    );
     // Unknown content stays, and the folder with it.
     let (lock, folder) = dead_gateway(&root, "third");
     std::fs::write(folder.join("p/theirs"), b"x").expect("something unknown");
@@ -170,8 +201,14 @@ fn a_fresh_name_not_ours_is_dropped_for_a_new_one() {
     let _cleaner = held(&lock);
     let claimed = GatewayFolder::claim(&root, "taken").expect("not a failure");
     assert!(claimed.is_none(), "the name is dropped");
-    assert!(!root.path().join("taken").exists(), "no folder beside a lock not ours");
-    assert!(GatewayFolder::make(&root).is_ok(), "the first preview goes ahead");
+    assert!(
+        !root.path().join("taken").exists(),
+        "no folder beside a lock not ours"
+    );
+    assert!(
+        GatewayFolder::make(&root).is_ok(),
+        "the first preview goes ahead"
+    );
 }
 
 #[test]
@@ -202,7 +239,10 @@ fn a_slow_detach_is_cut_to_what_is_left_of_the_budget() {
     let started = std::time::Instant::now();
     let report = clear_leftovers(&tool, &root, &own, Duration::from_secs(3));
     let elapsed = started.elapsed();
-    assert!(elapsed < Duration::from_secs(15), "cut to the budget: {elapsed:?}");
+    assert!(
+        elapsed < Duration::from_secs(15),
+        "cut to the budget: {elapsed:?}"
+    );
     assert_eq!(report.left, 1, "the folder is left, never forced");
     assert!(image.is_file());
 }
@@ -218,7 +258,10 @@ fn past_the_deadline_the_rest_is_named_in_one_line() {
         clear_leftovers(&tool, &root, &own, Duration::ZERO)
     });
     assert_eq!(report.left, 2, "{warnings}");
-    let lines: Vec<&str> = warnings.lines().filter(|l| l.contains("out of time")).collect();
+    let lines: Vec<&str> = warnings
+        .lines()
+        .filter(|l| l.contains("out of time"))
+        .collect();
     assert_eq!(lines.len(), 1, "one line: {warnings}");
 }
 
@@ -300,7 +343,10 @@ fn a_lock_file_replaced_after_its_lock_is_taken_is_let_go() {
         std::fs::rename(&fresh, path).expect("put in place");
     });
     assert_eq!(report.cleared, 0, "{report:?}");
-    assert!(folder.join("p/home.sparseimage").is_file(), "no folder touched");
+    assert!(
+        folder.join("p/home.sparseimage").is_file(),
+        "no folder touched"
+    );
     assert!(lock.is_file(), "the replacement stays");
     assert!(calls(&log).is_empty(), "no tool ran: {:?}", calls(&log));
 }
@@ -312,7 +358,11 @@ fn our_busy_entry_gets_plain_tries_and_never_a_forced_detach() {
     let (lock, folder) = dead_gateway(&root, "other");
     let (image, mount) = (folder.join("p/home.sparseimage"), folder.join("p/home"));
     let attached = temp.path().join("attached.plist");
-    std::fs::write(&attached, listing(&[(&image, "/dev/disk987654", Some(&mount))])).expect("write");
+    std::fs::write(
+        &attached,
+        listing(&[(&image, "/dev/disk987654", Some(&mount))]),
+    )
+    .expect("write");
     let (empty, done, tries) = (
         temp.path().join("empty.plist"),
         temp.path().join("done"),
@@ -340,11 +390,20 @@ fn our_busy_entry_gets_plain_tries_and_never_a_forced_detach() {
     .expect("write the fake tool");
     tool.lead = vec![file.into_os_string()];
     let report = clear_leftovers(&tool, &root, &own, Duration::from_secs(20));
-    let detaches: Vec<String> = calls(&log).into_iter().filter(|c| c.starts_with("detach")).collect();
+    let detaches: Vec<String> = calls(&log)
+        .into_iter()
+        .filter(|c| c.starts_with("detach"))
+        .collect();
     assert_eq!(detaches.len(), 3, "three plain tries: {detaches:?}");
-    assert!(detaches.iter().all(|c| !c.contains("-force")), "never forced: {detaches:?}");
+    assert!(
+        detaches.iter().all(|c| !c.contains("-force")),
+        "never forced: {detaches:?}"
+    );
     assert_eq!(report.cleared, 1, "{report:?}");
-    assert!(!folder.exists() && !lock.exists(), "then the folders and the lock file go");
+    assert!(
+        !folder.exists() && !lock.exists(),
+        "then the folders and the lock file go"
+    );
 }
 
 #[test]
@@ -368,7 +427,10 @@ fn a_wrong_or_unknown_entry_is_never_touched() {
         let detached = calls(&log).iter().any(|c| c.starts_with("detach"));
         assert!(!detached, "{case}: no detach: {:?}", calls(&log));
         assert_eq!((report.cleared, report.left), (0, 1), "{case}: {report:?}");
-        assert!(image.is_file() && lock.is_file(), "{case}: everything stays");
+        assert!(
+            image.is_file() && lock.is_file(),
+            "{case}: everything stays"
+        );
     }
 }
 
@@ -385,16 +447,29 @@ fn preparing_the_root_clears_a_dead_runs_leftover_and_leaves_a_live_ones() {
         "[ \"$1\" = -lde ] && echo 'drwx------  2 me  staff  64 x /r' && exit 0",
     );
     let prepared = super::super::root_acl::prepare_with(&tool, temp.path()).expect("prepared");
-    assert!(!dead.exists() && !dead_lock.exists(), "the dead run's folder and lock go");
-    assert!(live.join("p/home.sparseimage").is_file(), "the live run's stay");
+    assert!(
+        !dead.exists() && !dead_lock.exists(),
+        "the dead run's folder and lock go"
+    );
+    assert!(
+        live.join("p/home.sparseimage").is_file(),
+        "the live run's stay"
+    );
     let own = prepared.folder().path();
-    assert!(own.is_dir() && own.parent() == Some(root.path()), "our folder is in the root");
+    assert!(
+        own.is_dir() && own.parent() == Some(root.path()),
+        "our folder is in the root"
+    );
     let second = std::fs::OpenOptions::new()
         .read(true)
         .open(own.with_extension("lock"))
         .expect("our lock file");
     assert!(
-        rustix::fs::flock(&second, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err(),
+        rustix::fs::flock(
+            &second,
+            rustix::fs::FlockOperation::NonBlockingLockExclusive
+        )
+        .is_err(),
         "our lock is held"
     );
     assert!(prepared.tool().hold.is_some(), "every later step holds it");

@@ -361,7 +361,10 @@ fn a_volume_still_mounted_is_left_though_the_listing_names_it_nowhere() {
     }
     assert_eq!((report.cleared, report.left), (0, 1), "{report:?}");
     assert!(kept, "the image stays");
-    assert!(warnings.contains("no proof"), "left for want of evidence: {warnings}");
+    assert!(
+        warnings.contains("no proof"),
+        "left for want of evidence: {warnings}"
+    );
 }
 
 /// Set in the child this row starts: where its root lives.
@@ -408,7 +411,10 @@ fn a_killed_gateways_attached_image_is_cleared_by_the_next_run() {
     }
     let _ = child.kill();
     let _ = child.wait();
-    assert!(ready.exists(), "the child attached its image before it was killed");
+    assert!(
+        ready.exists(),
+        "the child attached its image before it was killed"
+    );
     let root = Root::open(temp.path()).expect("the root");
     let lock = std::fs::read_dir(root.path())
         .expect("the root")

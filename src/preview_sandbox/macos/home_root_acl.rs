@@ -90,7 +90,10 @@ pub(crate) fn prepare_with(tool: &Hdiutil, temp: &Path) -> Result<Arc<Prepared>,
     tool.hold = Some(folder.lock());
     clear_leftovers(&tool, &root, &folder, CLEAR_BUDGET);
     let ready = Arc::new(Prepared { root, folder, tool });
-    prepared.insert(ready.root.path().to_path_buf(), (before, Arc::clone(&ready)));
+    prepared.insert(
+        ready.root.path().to_path_buf(),
+        (before, Arc::clone(&ready)),
+    );
     Ok(ready)
 }
 
