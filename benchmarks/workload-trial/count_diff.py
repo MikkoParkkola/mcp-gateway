@@ -73,8 +73,8 @@ def top(base, other, n=25):
              "base": base.get(k, 0) / calls, "other": other.get(k, 0) / calls} for k, d in rows[:n]]
 
 
-base = names[0]
-for name in names[1:]:
+pairs = [(names[i], names[j]) for j in range(len(names)) for i in range(j)]
+for base, name in pairs:
     bi, be, bs = data[base]
     oi, oe, os_ = data[name]
     report["diff"][f"{name}-{base}"] = {

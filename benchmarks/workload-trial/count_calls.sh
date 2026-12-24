@@ -55,7 +55,8 @@ start_gw() {
 for pair in $ARMS; do
   name="${pair%%=*}"; ref="${pair#*=}"
   echo "[count] arm $name ref $ref"
-  build "$name" "$ref" || { echo "void: build of $name failed"; exit 3; }
+  # An arm that does not build is dropped, not allowed to cost the others.
+  build "$name" "$ref" || { echo "dropped: build of $name failed"; continue; }
   BIN="$HOME/count/$name/target/release/mcp-gateway"
 
   # plain
@@ -83,6 +84,8 @@ for pair in $ARMS; do
   stop_gw
   callgrind_annotate --auto=no --inclusive=yes --threshold=100 "$OUT/$name.callgrind.out" > "$OUT/$name.incl.txt"
   callgrind_annotate --auto=no --inclusive=no --threshold=100 "$OUT/$name.callgrind.out" > "$OUT/$name.excl.txt"
+  COUNTED="${COUNTED:-} $pair"
 done
 
-python3 "$HERE/count_diff.py" "$OUT" "$CALLS" $ARMS
+[[ -n "${COUNTED:-}" ]] || { echo "void: no arm counted"; exit 3; }
+python3 "$HERE/count_diff.py" "$OUT" "$CALLS" $COUNTED

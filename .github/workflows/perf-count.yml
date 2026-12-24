@@ -3,7 +3,8 @@ name: Perf count (diagnostic)
 # Throwaway branch only, never merged. Counts per tools/call instead of timing
 # it: instructions (callgrind), system calls (strace -c) and context switches,
 # for each arm in COUNT_ARMS, on the workload's own config and backend. Grades
-# nothing and leaves the ledger as it is.
+# nothing and leaves the ledger as it is. Limit: one client on one kept-alive
+# connection shows no contention between the workload's 50 clients.
 on:
   push:
     branches: ["throwaway/perf-count-*"]
@@ -16,7 +17,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  COUNT_ARMS: "A=v3.5.0 C=facce393c195f20b0caa31c171b9b8d6920592f8"
+  # P: the throwaway prototype, pushed under a name no workflow triggers on.
+  COUNT_ARMS: "A=v3.5.0 C=facce393c195f20b0caa31c171b9b8d6920592f8 P=f4f76e05895a5b14fe57830fd48a2c3fb3f6f27b"
   COUNT_CALLS: "300"
 
 jobs:
