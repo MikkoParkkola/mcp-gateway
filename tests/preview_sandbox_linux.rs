@@ -532,14 +532,8 @@ async fn started_until(target: &Target, marker: &str) -> Option<Started> {
 }
 
 fn assert_gone_soon(marker: &str) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while host_has(marker) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the sandboxed sleep outlived its drop"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    marker_scan::wait_gone(marker, Duration::from_secs(10), Duration::from_millis(50))
+        .unwrap_or_else(|why| panic!("the sandboxed sleep outlived its drop: {why}"));
 }
 
 /// Teardown, dropped future: dropping the preview kills `unshare`, so

@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::marker_scan::{Stat, argv, pids, sleeping, sleeping_each, stat};
-use super::{BEARER, FIXTURE, Gateway, PREVIEW, elf_fixture, rig};
+use super::marker_scan::{argv, pids, sleeping, sleeping_each, stat, wait_gone};
+use super::{FIXTURE, Gateway, decoded, elf_fixture, rig, send};
 
 /// How long a row waits for the escapee's whole shape to show.
 const TOPOLOGY: Duration = Duration::from_secs(10);
@@ -148,14 +148,8 @@ async fn see_escapee(marker: &str, gateway: &Gateway) -> u32 {
 }
 
 /// Fail unless every `sleep <marker>` is gone within `GONE`.
-async fn assert_gone(marker: &str, what: &str) {
-    let started = Instant::now();
-    while !sleeping(marker).is_empty() {
-        let left: Vec<(u32, Option<Stat>)> =
-            sleeping(marker).iter().map(|p| (*p, stat(*p))).collect();
-        assert!(started.elapsed() < GONE, "{what}: still running: {left:?}");
-        tokio::time::sleep(POLL).await;
-    }
+fn assert_gone(marker: &str, what: &str) {
+    wait_gone(marker, GONE, POLL).unwrap_or_else(|why| panic!("{what}: {why}"));
 }
 
 /// At the row's end, writes every `go` the row named, so a fixture a red run
@@ -178,34 +172,15 @@ fn request(name: &str, program: &Path) -> Value {
     json!({"name": name, "command": program.to_str().expect("UTF-8")})
 }
 
-/// One admin request to the preview route on a task of its own, with no
-/// client timeout, so the row can drop it mid-flight.
+/// One admin request to the preview route on a task of its own, so the row
+/// can drop it mid-flight; its client bound is the row's hang guard.
 fn post(port: u16, body: Value) -> tokio::task::JoinHandle<(u16, Value)> {
     tokio::spawn(async move {
-        let response = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("an HTTP client")
-            .post(format!("http://127.0.0.1:{port}{PREVIEW}"))
-            .bearer_auth(BEARER)
-            .json(&body)
-            .send()
+        let (status, text) = send(port, &body, RELEASED)
             .await
-            .expect("the preview request");
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap_or_default();
-        let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
-        (status, value)
+            .unwrap_or_else(|why| panic!("{why}"));
+        (status, decoded(text))
     })
-}
-
-/// Describe `body` and return it with the confirmation the answer carried.
-async fn described(gateway: &Gateway, body: &Value) -> Value {
-    let (status, answer) = gateway.preview(body).await;
-    assert_eq!(status, 202, "describe step: {answer}\n{}", gateway.logs());
-    let mut confirm = body.clone();
-    confirm["confirm"] = answer["confirm"].clone();
-    confirm
 }
 
 /// How a run of the escaping fixture ends.
@@ -239,7 +214,7 @@ async fn escapee_gone_after(row: u8, ending: Ending, expected: u16) {
         &go,
     );
     // Described first, so the topology's clock starts with the run itself.
-    let confirm = described(&rig.gateway, &request("r29", &fixture)).await;
+    let confirm = rig.gateway.described(&request("r29", &fixture)).await;
     let preview = rig.gateway.preview(&confirm);
     let watch = async {
         see_escapee(&mark, &rig.gateway).await;
@@ -248,8 +223,15 @@ async fn escapee_gone_after(row: u8, ending: Ending, expected: u16) {
         }
     };
     let ((status, answer), ()) = tokio::join!(preview, watch);
-    assert_gone(&mark, &format!("{ending:?}")).await;
+    assert_gone(&mark, &format!("{ending:?}"));
     assert_eq!(status, expected, "{answer}\n{}", rig.gateway.logs());
+    if let Ending::Deadline = ending {
+        // The route's own deadline text, not some other 504 on the way.
+        assert_eq!(
+            answer["error"], "the server did not answer within 30 s",
+            "{answer}"
+        );
+    }
     rig.gateway.stop().await;
 }
 
@@ -286,11 +268,14 @@ async fn r29c_a_double_forked_escapee_is_gone_after_a_client_disconnect() {
         gos: vec![never.clone(), go.clone()],
     };
     let fixture = escaping(&bin, "r29-3", &mark, &never);
-    let first = described(&rig.gateway, &request("r29", &fixture)).await;
+    let first = rig.gateway.described(&request("r29", &fixture)).await;
     let second = control(&bin, &started_mark, &go);
     // Busy is checked before the token is spent, so one confirmation of the
     // second preview serves every try.
-    let confirm = described(&rig.gateway, &request("r29-control", &second)).await;
+    let confirm = rig
+        .gateway
+        .described(&request("r29-control", &second))
+        .await;
     let began = Instant::now();
     // The same hang guard as a deadline, the form a poll's guard takes.
     let released_by = Instant::now() + RELEASED;
@@ -352,7 +337,7 @@ async fn r29c_a_double_forked_escapee_is_gone_after_a_client_disconnect() {
         .expect("the second preview answered")
         .expect("the second preview's task");
     assert_eq!(status, 200, "{answer}\n{}", rig.gateway.logs());
-    assert_gone(&mark, "after the disconnect").await;
+    assert_gone(&mark, "after the disconnect");
     rig.gateway.stop().await;
 }
 

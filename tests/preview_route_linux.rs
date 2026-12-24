@@ -253,25 +253,14 @@ impl Gateway {
     /// One admin request to the preview route: its status and JSON body.
     async fn preview(&self, body: &Value) -> (u16, Value) {
         let (status, text) = self.preview_text(body).await;
-        let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
-        (status, value)
+        (status, decoded(text))
     }
 
     /// [`Self::preview`] with the body exactly as the route sent it.
     async fn preview_text(&self, body: &Value) -> (u16, String) {
-        let response = reqwest::Client::builder()
-            .timeout(REQUEST_BOUND)
-            .no_proxy()
-            .build()
-            .expect("an HTTP client")
-            .post(format!("http://127.0.0.1:{}{PREVIEW}", self.port))
-            .bearer_auth(BEARER)
-            .json(body)
-            .send()
+        send(self.port, body, REQUEST_BOUND)
             .await
-            .unwrap_or_else(|e| panic!("POST {PREVIEW} failed: {e}\n{}", self.logs()));
-        let status = response.status().as_u16();
-        (status, response.text().await.expect("the route's body"))
+            .unwrap_or_else(|why| panic!("{why}\n{}", self.logs()))
     }
 
     /// Describe, then confirm with the token it returned. Called only after
@@ -279,18 +268,48 @@ impl Gateway {
     /// the route's own refusal, never a host to skip.
     async fn confirmed(&self, body: &Value) -> (u16, Value) {
         let (status, text) = self.confirmed_text(body).await;
-        let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
-        (status, value)
+        (status, decoded(text))
     }
 
     /// [`Self::confirmed`] with the run's body exactly as the route sent it.
     async fn confirmed_text(&self, body: &Value) -> (u16, String) {
-        let (status, described) = self.preview(body).await;
-        assert_eq!(status, 202, "describe step: {described}\n{}", self.logs());
-        let mut confirm = body.clone();
-        confirm["confirm"] = described["confirm"].clone();
+        let confirm = self.described(body).await;
         self.preview_text(&confirm).await
     }
+
+    /// `body` described, and returned with the confirmation the 202 carried.
+    async fn described(&self, body: &Value) -> Value {
+        let (status, answer) = self.preview(body).await;
+        assert_eq!(status, 202, "describe step: {answer}\n{}", self.logs());
+        let mut confirm = body.clone();
+        confirm["confirm"] = answer["confirm"].clone();
+        confirm
+    }
+}
+
+/// The one way a row posts to the preview route: status and body as sent, a
+/// failed send or body read an error (never an empty body).
+async fn send(port: u16, body: &Value, bound: Duration) -> Result<(u16, String), String> {
+    let url = format!("http://127.0.0.1:{port}{PREVIEW}");
+    let failed = |e: reqwest::Error| format!("POST {url}: {e}");
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(bound)
+        .build()
+        .expect("an HTTP client")
+        .post(&url)
+        .bearer_auth(BEARER)
+        .json(body)
+        .send()
+        .await
+        .map_err(failed)?;
+    let status = response.status().as_u16();
+    Ok((status, response.text().await.map_err(failed)?))
+}
+
+/// A route body as JSON, or as the text itself when it is not JSON.
+fn decoded(text: String) -> Value {
+    serde_json::from_str(&text).unwrap_or(Value::String(text))
 }
 
 /// The sudo-made bind, with the config in a folder of its own (the route
