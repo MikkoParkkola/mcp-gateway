@@ -231,6 +231,9 @@ fn the_tries_and_their_reads_stay_inside_the_one_detach_deadline() {
         2,
     );
     tool.detach = Duration::from_secs(4);
+    // The listing's own deadline is longer than one read, so only the
+    // tries' shared budget can cut a read short.
+    tool.info = Duration::from_secs(5);
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let started = std::time::Instant::now();
     let said = super::plain_tries(&tool, &dir, &disk);

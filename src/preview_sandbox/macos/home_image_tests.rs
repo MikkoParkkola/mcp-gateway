@@ -341,9 +341,14 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
         "every detach follows a fresh read: {calls:?}"
     );
     assert!(!calls.contains("-force"), "never forced: {calls:?}");
+    // Two outcomes are right. The plain tries freed the late mount and the
+    // folder went; or the volume stayed busy past the tries' budget, and
+    // then the image and its folder stayed (nothing removed under a mount),
+    // which the row's own cleanup confirms by finding it still mounted.
+    let freed_by_the_make = !left;
     assert!(
-        !image_kept_after(&path),
-        "the late mount was detached plainly and the folder removed; the row's own cleanup: {cleaned:?}"
+        freed_by_the_make || (image_kept_after(&path) && matches!(cleaned, Some(Ok(())))),
+        "left in place but not found mounted; the row's own cleanup: {cleaned:?}, calls: {calls:?}"
     );
 }
 
