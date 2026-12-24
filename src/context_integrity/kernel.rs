@@ -90,6 +90,9 @@ impl ContextIntegrityKernel {
     /// Evaluate tool-result content and produce a policy envelope.
     #[must_use]
     pub fn evaluate(&self, input: ContextIntegrityInput) -> ContextIntegrityEvaluation {
+        // Test-only oracle: each hash of a result carrying a planted marker.
+        #[cfg(test)]
+        crate::test_classification_count::note("kernel_hash", &input.content.to_string());
         let content_sha256 = canonical_json_sha256(&input.content);
         let (text, whole) = classification_sample(&input.content);
         let classification = self.classify_text(&input, &text);
