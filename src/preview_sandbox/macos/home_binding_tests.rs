@@ -224,23 +224,24 @@ fn settle_fixture(
 
 #[test]
 fn the_tries_and_their_reads_stay_inside_the_one_detach_deadline() {
-    // Each read takes 2 s and every detach is busy: with a 4 s budget the
-    // tries must stop by its end, reads included.
+    // Each read hangs 15 s and every detach is busy: with a 4 s budget the
+    // tries must stop by its end, reads included. A read the budget did not
+    // cut would alone pass the 12 s bound.
     let (_temp, dir, mut tool, log) = settle_fixture(
         "echo 'hdiutil: detach failed - Resource busy' >&2; exit 16",
-        2,
+        15,
     );
     tool.detach = Duration::from_secs(4);
     // The listing's own deadline is longer than one read, so only the
     // tries' shared budget can cut a read short.
-    tool.info = Duration::from_secs(5);
+    tool.info = Duration::from_secs(20);
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let started = std::time::Instant::now();
     let said = super::plain_tries(&tool, &dir, &disk);
-    let took = started.elapsed();
+    let elapsed = started.elapsed();
     assert!(
-        took < Duration::from_secs(5),
-        "within the 4 s budget: {took:?}, {:?}",
+        elapsed < Duration::from_secs(12),
+        "within the 4 s budget: {elapsed:?}, {:?}",
         calls(&log)
     );
     assert!(said.is_some_and(|s| s.contains("Resource busy")));
