@@ -334,6 +334,62 @@ fn a_busy_volume_is_detached_on_a_later_plain_try() {
     assert!(!path.exists(), "detached, and the folder removed");
 }
 
+/// A preview whose image is still attached with no mount (unmounted from
+/// outside), and a fake whose plain detach is refused `refused` times
+/// before it succeeds.
+fn unmounted_detach(refused: u32) -> (tempfile::TempDir, PreviewDir, Hdiutil, PathBuf) {
+    let (temp, _root, dir) = preview();
+    let attached = listing(&[(&dir.image_path(), "/dev/disk987654", None)]);
+    let count = temp.path().join("count");
+    let (mut tool, log) = logging(
+        temp.path(),
+        &attached,
+        &format!(
+            "if [ \"$1\" = detach ]; then echo x >> '{count}'\n\
+               [ $(wc -l < '{count}') -gt {refused} ] && exit 0\n\
+               echo 'hdiutil: detach failed - Resource busy' >&2; exit 16\n\
+             fi\nexit 0",
+            count = count.display()
+        ),
+    );
+    // The teardown's own plain budget, shared by the tries.
+    tool.detach = Duration::from_secs(10);
+    dir.attaching();
+    (temp, dir, tool, log)
+}
+
+#[test]
+fn a_teardown_detach_refused_once_succeeds_on_a_later_plain_try() {
+    let (_temp, dir, tool, log) = unmounted_detach(1);
+    let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
+    let volume = PathBuf::from("/dev/disk9876540s1");
+    let detached = detach_disk(&tool, &dir, &disk, Some(&volume));
+    let tries = detaches(&log);
+    assert_eq!(detached, Detached::Plain, "{:?}", calls(&log));
+    assert_eq!(tries.len(), 2, "refused once, then free: {tries:?}");
+    assert!(tries.iter().all(|t| !t.contains("-force")), "never forced");
+}
+
+#[test]
+fn a_teardown_detach_refused_every_time_fails_after_three_plain_tries() {
+    let (_temp, dir, tool, log) = unmounted_detach(99);
+    let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
+    let volume = PathBuf::from("/dev/disk9876540s1");
+    let started = std::time::Instant::now();
+    let detached = detach_disk(&tool, &dir, &disk, Some(&volume));
+    let elapsed = started.elapsed();
+    let tries = detaches(&log);
+    assert_eq!(detached, Detached::Failed, "{:?}", calls(&log));
+    assert_eq!(tries.len(), 3, "three plain tries: {tries:?}");
+    // Not mounted here: the forced detach is not ours to use.
+    assert!(tries.iter().all(|t| !t.contains("-force")), "never forced");
+    assert!(
+        elapsed < Duration::from_secs(12),
+        "the tries share the one plain budget: {elapsed:?}"
+    );
+    assert!(dir.image_path().is_file(), "the image stays");
+}
+
 #[test]
 fn disk_names_are_taken_out_of_hdiutils_words() {
     assert_eq!(
