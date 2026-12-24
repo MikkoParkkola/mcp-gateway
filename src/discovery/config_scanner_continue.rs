@@ -128,10 +128,16 @@ pub(super) async fn parse_drop_in(path: &Path) -> Result<Read> {
         .and_then(Value::as_object)
         .filter(|table| table.values().all(Value::is_object));
     let Some(table) = table else {
-        warn!("Continue: {} is outside the plain case; not read", shown(&base(path)));
+        warn!(
+            "Continue: {} is outside the plain case; not read",
+            shown(&base(path))
+        );
         return Ok((Vec::new(), Vec::new()));
     };
-    let found = table.iter().filter_map(|(n, e)| server(n, e, path)).collect();
+    let found = table
+        .iter()
+        .filter_map(|(n, e)| server(n, e, path))
+        .collect();
     Ok((found, table.keys().cloned().collect()))
 }
 
@@ -179,15 +185,23 @@ fn server(name: &str, entry: &Value, path: &Path) -> Option<DiscoveredServer> {
     // Without a folder of its own, Continue runs a command from the open
     // workspace: a relative program path or a `./` argument points there.
     let command = fields.get("command").and_then(Value::as_str);
-    let relative_program = command.is_some_and(|c| {
-        c.contains(['/', '\\']) && Path::new(c).is_relative()
-    });
+    let relative_program =
+        command.is_some_and(|c| c.contains(['/', '\\']) && Path::new(c).is_relative());
     let args = fields.get("args").and_then(Value::as_array);
-    let relative_arg = args.into_iter().flatten().filter_map(Value::as_str).any(|a| {
-        ["./", "../", ".\\", "..\\"].iter().any(|start| a.starts_with(start))
-    });
+    let relative_arg = args
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .any(|a| {
+            ["./", "../", ".\\", "..\\"]
+                .iter()
+                .any(|start| a.starts_with(start))
+        });
     if cwd.is_none() && (relative_program || relative_arg) {
-        reading.skip("command", "runs relative to the Continue workspace".to_string());
+        reading.skip(
+            "command",
+            "runs relative to the Continue workspace".to_string(),
+        );
     }
     // Only the plain keys reach the conversion: an unknown key's own text is
     // never shown.
@@ -203,12 +217,17 @@ fn server(name: &str, entry: &Value, path: &Path) -> Option<DiscoveredServer> {
 /// `requestOptions`, no URL server is imported; a name held twice (`names`:
 /// each name with its file, dropped entries included) is imported from
 /// neither, and the files are named.
-pub(super) fn settle(finds: &mut Vec<DiscoveredServer>, block_urls: bool, names: &[(String, String)]) {
+pub(super) fn settle(
+    finds: &mut Vec<DiscoveredServer>,
+    block_urls: bool,
+    names: &[(String, String)],
+) {
     let ours = |f: &DiscoveredServer| f.source == DiscoverySource::Continue;
     for find in finds.iter_mut().filter(|f| ours(f) && block_urls) {
         // A URL server is the one without a command.
         if find.metadata.command.is_none() {
-            find.import_skip = Some("config.yaml is not read cleanly or sets requestOptions".into());
+            find.import_skip =
+                Some("config.yaml is not read cleanly or sets requestOptions".into());
             find.uncarried.push("url".to_string());
         }
     }
@@ -217,8 +236,11 @@ pub(super) fn settle(finds: &mut Vec<DiscoveredServer>, block_urls: bool, names:
         if !ours(find) {
             return true;
         }
-        let files: Vec<&str> =
-            names.iter().filter(|(n, _)| *n == find.name).map(|(_, f)| f.as_str()).collect();
+        let files: Vec<&str> = names
+            .iter()
+            .filter(|(n, _)| *n == find.name)
+            .map(|(_, f)| f.as_str())
+            .collect();
         if files.len() < 2 {
             return true;
         }
