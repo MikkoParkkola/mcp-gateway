@@ -5,6 +5,11 @@ name: CI
 # and names every denied operation (scripts/dev/macos_interp_step0.sh).
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "repeat: only the Homebrew shebang case, 20 times on the final profile"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -22,4 +27,6 @@ jobs:
           persist-credentials: false
       - name: Measure
         timeout-minutes: 50
+        env:
+          STEP0_ONLY: ${{ inputs.only }}
         run: bash scripts/dev/macos_interp_step0.sh

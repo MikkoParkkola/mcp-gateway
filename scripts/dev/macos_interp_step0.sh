@@ -211,6 +211,30 @@ P=/opt/homebrew
 HOMEBREW_NO_AUTO_UPDATE=1 brew list node >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install node
 { tree "$P/Cellar"; tree "$P/opt"; tree "$P/lib/node_modules/npm"; } >"$work/brew.allows"
 { deny "$P/etc"; deny "$P/var"; echo '(allow file-read* (regex #"^/opt/homebrew/etc/openssl@[0-9.]+/openssl\.cnf$"))'; } >"$work/brew.denies"
+if [ "${STEP0_ONLY:-}" = repeat ]; then
+  # The Homebrew shebang case 20 times on the final profile: the six reads.
+  for name in hw.pagesize_compat kern.ostype kern.osrelease kern.version kern.hostname hw.machine; do
+    printf '(allow sysctl-read (sysctl-name "%s"))\n' "$name"
+  done >"$work/six"
+  profile "$work/brew.allows" "$work/six" "$work/brew.denies" run >"$work/repeat.sb"
+  node="$(realpath "$P/bin/node")"
+  failures=0
+  for try in $(seq 1 20); do
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    sleep 1
+    if MEASURE_PATH="$(dirname "$node"):/usr/bin:/bin" attempt "$work/repeat.sb" "$work/repeat.out" "$home/shebang.js"; then
+      echo "TRY $try ok: $(tr '\n' ' ' <"$work/repeat.out")"
+    else
+      failures=$((failures + 1))
+      sleep 2
+      echo "TRY $try FAILED: $(head -c 300 "$work/repeat.out" | tr '\n' ' ')"
+      sudo log show --start "$since" --style compact --predicate 'eventMessage CONTAINS "deny("' 2>/dev/null |
+        grep -E 'Sandbox: (node|env|sh|bash)\(' | sed 's/^/  denial: /'
+    fi
+  done
+  echo "REPEAT failures: $failures of 20"
+  exit 0
+fi
 run_layout brew "$(realpath "$P/bin/node")" "$P/lib/node_modules/npm/bin/npm-cli.js" "$work/brew.allows" "$work/brew.denies"
 # The rule opens openssl.cnf only: a file beside it and npm's npmrc stay shut.
 echo canary | sudo tee "$P/etc/openssl@4/openssl.cnf.bak" "$P/etc/npmrc.step0" >/dev/null
