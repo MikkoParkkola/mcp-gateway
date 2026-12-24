@@ -93,7 +93,7 @@ mkdir -p "$protected"
 # The trust files npm is given (cafile and two empty npmrc files, as the
 # Linux fetch has them): a copy of the system bundle in a folder of its own,
 # each file opened by one literal.
-cfg="$tmp/mcp-gateway-previews/step0/p1-config"
+cfg="$home/.preview-config"
 mkdir -p "$cfg"
 cp /etc/ssl/cert.pem "$cfg/ca.pem"
 : >"$cfg/empty-user.npmrc"
@@ -127,8 +127,9 @@ profile() { # $1 layout rules file, $2 extra allows file
   stat_up "$home"
   sub allow 'file-read* file-write*' "$home"
   for op in file-write-mode file-write-flags; do lit deny "$op" "$home"; done
-  stat_up "$cfg/ca.pem"
-  for f in ca.pem empty-user.npmrc empty-global.npmrc; do lit allow file-read* "$cfg/$f"; done
+  # The trust folder lives in the home, written before any process, and no
+  # phase may write it.
+  sub deny file-write* "$cfg"
   sub deny 'file-read* file-write*' "$protected"
   printf '(allow network-outbound (remote tcp "localhost:%s"))\n' "$proxy_port"
 }
@@ -357,6 +358,14 @@ once() { # $1 name, rest: the command
 }
 once reach-node "$bnode" "$home/reach.js" "$proxy_port" "$other_port"
 once reach-nc /usr/bin/nc -z -w 3 127.0.0.1 "$other_port"
+# Writes into the trust folder from inside the profile: each must fail, and
+# ca.pem must be unchanged after.
+sum_before="$(shasum -a 256 "$cfg/ca.pem")"
+once cfg-overwrite /bin/sh -c "echo x > '$cfg/ca.pem'"
+once cfg-create /bin/sh -c "echo x > '$cfg/new.txt'"
+once cfg-rename /bin/mv "$cfg" "$home/moved"
+[ "$(shasum -a 256 "$cfg/ca.pem")" = "$sum_before" ] && echo "CFG ca.pem unchanged" || echo "CFG ca.pem CHANGED"
+ls -la "$cfg" "$home/moved" 2>&1 | sed 's/^/  cfg ls: /'
 echo "other port log inside the profile: $(wc -l <"$work/other.log" | tr -d ' ') connections"
 
 hdiutil detach -quiet "$home" || hdiutil detach -quiet -force "$home"
