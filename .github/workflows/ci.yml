@@ -1,22 +1,18 @@
 name: CI
 
-# Measurement branch only, never merged: started by dispatch. Runs node and
-# npm under the macOS preview's run and fetch profiles for three node layouts
-# and names every denied operation (scripts/dev/macos_interp_step0.sh).
+# A dispatch-only measurement, kept off the line: an npm fetch under the macOS
+# preview's fetch profile through a local proxy into an image home, the
+# profile's reach from inside, and where each node layout keeps npm
+# (scripts/dev/macos_fetch_step0.sh).
 on:
   workflow_dispatch:
-    inputs:
-      only:
-        description: "repeat: only the Homebrew shebang case, 20 times on the final profile"
-        type: string
-        default: ""
 
 permissions:
   contents: read
 
 jobs:
-  macos-interp-step0:
-    name: Node layouts under the preview profiles (macos-15)
+  macos-fetch-step0:
+    name: npm fetch under the fetch profile (macos-15)
     runs-on: macos-15
     timeout-minutes: 60
     permissions:
@@ -27,6 +23,4 @@ jobs:
           persist-credentials: false
       - name: Measure
         timeout-minutes: 50
-        env:
-          STEP0_ONLY: ${{ inputs.only }}
-        run: bash scripts/dev/macos_interp_step0.sh
+        run: bash scripts/dev/macos_fetch_step0.sh
