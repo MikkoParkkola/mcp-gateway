@@ -43,32 +43,19 @@ jobs:
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The call line becomes a use of its three arguments, so the stub builds
-      # without a warning and nothing else in the file moves.
+      # without a warning and nothing else in the file moves. The rows run as
+      # their binaries, not under `cargo test`: cargo hands its jobserver pipe
+      # to what it starts (seen as fds 142 and 145), which with the close cut
+      # out refuses the rows' own setup probe before their assertions.
       - name: Red, the close cut out (both rows must fail on an assertion)
         run: |
           cp "$FILE" "$RUNNER_TEMP/close_range.rs"
           sed -i 's/^\( *\)let _ = unsafe .*SYS_close_range.*$/\1let _ = (first, last, flags);/' "$FILE"
           ! grep -q 'SYS_close_range' "$FILE"
           git diff
-          cargo build --all-features --bin mcp-gateway
-          export PREVIEW_SANDBOX_GATEWAY_BIN="$PWD/target/debug/mcp-gateway"
-          cargo test --all-features --lib -- --exact "$ROW" > "$RUNNER_TEMP/red-lib.log" 2>&1 || true
-          cargo test --all-features --test preview_sandbox_inherited_fd -- --exact "$INT" > "$RUNNER_TEMP/red-int.log" 2>&1 || true
-          cat "$RUNNER_TEMP/red-lib.log" "$RUNNER_TEMP/red-int.log"
-          test "$(grep -cxF "test $ROW ... FAILED" "$RUNNER_TEMP/red-lib.log")" = 1
-          test "$(grep -cxF "test $INT ... FAILED" "$RUNNER_TEMP/red-int.log")" = 1
-          grep -q 'assert' "$RUNNER_TEMP/red-lib.log"
-          grep -q 'assert' "$RUNNER_TEMP/red-int.log"
-          echo "red: both rows failed on an assertion"
+          bash scripts/ci/close-range-proof.sh red
       - name: Green, the file restored (both rows must pass)
         run: |
           cp "$RUNNER_TEMP/close_range.rs" "$FILE"
           git diff --exit-code
-          cargo build --all-features --bin mcp-gateway
-          export PREVIEW_SANDBOX_GATEWAY_BIN="$PWD/target/debug/mcp-gateway"
-          cargo test --all-features --lib -- --exact "$ROW" > "$RUNNER_TEMP/green-lib.log" 2>&1 || true
-          cargo test --all-features --test preview_sandbox_inherited_fd -- --exact "$INT" > "$RUNNER_TEMP/green-int.log" 2>&1 || true
-          cat "$RUNNER_TEMP/green-lib.log" "$RUNNER_TEMP/green-int.log"
-          test "$(grep -cxF "test $ROW ... ok" "$RUNNER_TEMP/green-lib.log")" = 1
-          test "$(grep -cxF "test $INT ... ok" "$RUNNER_TEMP/green-int.log")" = 1
-          echo "green: both rows passed"
+          bash scripts/ci/close-range-proof.sh green
