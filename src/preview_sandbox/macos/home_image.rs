@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::home::{ImageDisk, Mount, PreviewDir, PreviewHome, Root, Unheld};
+use super::home::{ImageDisk, Mount, PreviewDir, PreviewHome, Unheld};
 use super::home_info::{Binding, binding};
 use crate::preview_sandbox::Refusal;
 
@@ -71,33 +71,39 @@ impl Hdiutil {
 
     /// [`Hdiutil::run`], keeping what the tool printed.
     fn run_output(&self, args: &[&std::ffi::OsStr], deadline: Duration) -> (Ran, Printed) {
-        self.run_program(&self.program, args, deadline, Wait::Exit)
+        self.run_program(&self.program, args, deadline, Output::Exit)
     }
 
-    /// Run `program` (after `lead`) as [`Hdiutil::run`] does. Its output is
-    /// drained without blocking at every poll while it runs and again when
-    /// it exits, so a full pipe never stalls it; how long the last drain
-    /// waits is `wait`'s. Up to [`OUTPUT_MAX`] bytes are kept; more marks
-    /// the output incomplete.
+    /// Run `program` (after `lead`) as [`Hdiutil::run`] does. The stream
+    /// `output` names is drained without blocking at every poll while it
+    /// runs and again when it exits, so a full pipe never stalls it; how
+    /// long the last drain waits is `output`'s too. Up to [`OUTPUT_MAX`]
+    /// bytes are kept; more marks the output incomplete.
     fn run_program(
         &self,
         program: &std::path::Path,
         args: &[&std::ffi::OsStr],
         deadline: Duration,
-        wait: Wait,
+        output: Output,
     ) -> (Ran, Printed) {
         let end = Instant::now() + deadline;
+        let errors = output == Output::Errors;
+        let pipe = |wanted: bool| if wanted { Stdio::piped() } else { Stdio::null() };
         let Ok(mut child) = Command::new(program)
             .args(&self.lead)
             .args(args)
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stdout(pipe(!errors))
+            .stderr(pipe(errors))
             .spawn()
         else {
             return (Ran::Failed, Printed::default());
         };
-        let mut out = child.stdout.take();
+        let mut out: Option<std::fs::File> = if errors {
+            child.stderr.take().map(|e| std::os::fd::OwnedFd::from(e).into())
+        } else {
+            child.stdout.take().map(|o| std::os::fd::OwnedFd::from(o).into())
+        };
         let readable = out
             .as_ref()
             .is_some_and(|out| rustix::fs::fcntl_setfl(out, rustix::fs::OFlags::NONBLOCK).is_ok());
@@ -122,7 +128,7 @@ impl Hdiutil {
                         let mut drained = false;
                         while Instant::now() < end {
                             drained = printed.drain(out, end);
-                            if printed.closed || (drained && wait == Wait::Exit) {
+                            if printed.closed || (drained && output != Output::End) {
                                 break;
                             }
                             if drained {
@@ -151,16 +157,20 @@ impl Hdiutil {
     }
 }
 
-/// How long a step's last drain waits once the tool has exited.
+/// Which of a tool's streams a step keeps, and how long its last drain
+/// waits once the tool has exited.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Wait {
-    /// Until the pipe runs empty: enough for output that names something
-    /// (the attach's disk), and a helper that keeps the pipe open never
-    /// holds the step.
+enum Output {
+    /// Standard output, until the pipe runs empty: enough for output that
+    /// names something (the attach's disk), and a helper that keeps the
+    /// pipe open never holds the step.
     Exit,
-    /// Until the pipe reaches its end, within the deadline: output used as
-    /// evidence (a listing) must be all there is.
+    /// Standard output, until the pipe reaches its end within the deadline:
+    /// output used as evidence (a listing) must be all there is.
     End,
+    /// The error stream, until it runs empty: the tool's own words for a
+    /// failure that is reported to the user.
+    Errors,
 }
 
 /// What a tool printed, and whether that is all of it.
@@ -183,7 +193,7 @@ impl Printed {
     /// [`OUTPUT_MAX`] the rest is read and dropped (so the tool is never
     /// stalled) and the output is marked incomplete; a read error also
     /// marks it incomplete.
-    fn drain(&mut self, out: &mut std::process::ChildStdout, until: Instant) -> bool {
+    fn drain(&mut self, out: &mut std::fs::File, until: Instant) -> bool {
         use std::io::Read as _;
         let mut chunk = [0u8; 4096];
         for _ in 0..DRAIN_PASS {
@@ -232,99 +242,17 @@ fn listing(tool: &Hdiutil) -> Option<Vec<u8>> {
         &tool.program,
         &["info".as_ref(), "-plist".as_ref()],
         tool.info,
-        Wait::End,
+        Output::End,
     );
     (ran == Ran::Ok && printed.complete && printed.closed).then_some(printed.bytes)
 }
 
-/// The roots this process has prepared, each with the device and inode its
-/// ACL step saw: the step and the leftover report run once per root in a
-/// gateway run, and again if the root's path later names another folder.
-static PREPARED: std::sync::Mutex<std::collections::BTreeMap<PathBuf, (u64, u64)>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
-
-/// Before the first preview under `root` in this process: strip the root's
-/// ACL and confirm it is gone (refusing otherwise), then report what earlier
-/// gateway runs left under it. Later calls for the same root folder do
-/// nothing.
-pub(crate) fn prepare_root(tool: &Hdiutil, root: &Root) -> Result<(), Refusal> {
-    use std::os::unix::fs::MetadataExt as _;
-    let identity = || {
-        std::fs::symlink_metadata(root.path())
-            .map(|meta| (meta.dev(), meta.ino()))
-            .map_err(|e| Refusal::Step(format!("reading the preview home root ({e})")))
-    };
-    let mut prepared = PREPARED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let before = identity()?;
-    if prepared.get(root.path()) == Some(&before) {
-        return Ok(());
-    }
-    strip_acl(tool, root)?;
-    // The folder checked must be the folder cleared.
-    if identity()? != before {
-        return Err(Refusal::Step(
-            "the preview home root changed while its access control list was cleared".to_owned(),
-        ));
-    }
-    root.report_leftovers();
-    prepared.insert(root.path().to_path_buf(), before);
-    Ok(())
-}
-
-/// Remove every ACL entry from the root and refuse unless a listing then
-/// shows none. An entry is inherited only from its parent's inheritable
-/// entries, so nothing made below a clean root gets one. `-h` acts on a link
-/// itself, never its target, and the root is checked before and after. The
-/// step goes by path, not by descriptor, on purpose: the root is a private
-/// folder of the gateway's user, so only a process of that same user could
-/// swap it, and such a process can already change that user's ACLs. An
-/// entry added after this check is not seen (a stated limit).
-fn strip_acl(tool: &Hdiutil, root: &Root) -> Result<(), Refusal> {
-    let refused = || {
-        Refusal::Step("the preview home root's access control list could not be cleared".to_owned())
-    };
-    root.check()?;
-    let path = root.path().as_os_str();
-    let (stripped, _) = tool.run_program(
-        &tool.chmod,
-        &["-h".as_ref(), "-N".as_ref(), path],
-        tool.info,
-        Wait::Exit,
-    );
-    if stripped != Ran::Ok || !listed_without_acl(tool, root.path()) {
-        return Err(refused());
-    }
-    root.check()
-}
-
-/// `ls -lde` of `path` exited 0 within its deadline and shows no ACL.
-fn listed_without_acl(tool: &Hdiutil, path: &std::path::Path) -> bool {
-    let (listed, printed) = tool.run_program(
-        &tool.ls,
-        &["-lde".as_ref(), path.as_os_str()],
-        tool.info,
-        Wait::End,
-    );
-    listed == Ran::Ok && printed.complete && printed.closed && no_acl_listed(&printed.bytes)
-}
-
-/// `ls -lde` of one folder shows no ACL: exactly one line (each entry would
-/// add a line) and no `+` after the mode.
-fn no_acl_listed(printed: &[u8]) -> bool {
-    let Ok(text) = std::str::from_utf8(printed) else {
-        return false;
-    };
-    let mut lines = text.lines();
-    match (lines.next(), lines.next()) {
-        (Some(first), None) => first
-            .split_whitespace()
-            .next()
-            .is_some_and(|mode| !mode.contains('+')),
-        _ => false,
-    }
-}
+#[path = "home_root_acl.rs"]
+mod root_acl;
+pub(crate) use root_acl::prepare_root;
+use root_acl::listed_without_acl;
+#[cfg(test)]
+use root_acl::no_acl_listed;
 
 /// The most of a tool's output kept. The attach prints a few lines; the
 /// listing grows with every image attached on the machine (simulator
@@ -619,42 +547,57 @@ fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
             match listed.only_at(&dir.mount_path()) {
                 Some(one) => {
                     let disk = ImageDisk::from_binding(one);
-                    // Each try is authorized by a fresh read that must show
-                    // our one entry at our mount point with this disk; the
-                    // plain detach is the only one here. A volume mounted a
-                    // moment ago can still be busy, so it is tried a few
-                    // times.
-                    let mount = dir.mount_path();
-                    for attempt in 0..PLAIN_TRIES {
-                        let authorized = dir.still_ours()
-                            && bound(tool, &dir.image_path())
-                                .only_at(&mount)
-                                .is_some_and(|entry| entry.holds(disk.path(), None));
-                        if !authorized {
-                            break;
-                        }
-                        let detached = tool.run(
-                            &[
-                                "detach".as_ref(),
-                                "-quiet".as_ref(),
-                                disk.path().as_os_str(),
-                            ],
-                            tool.detach,
+                    let refused = plain_tries(tool, dir, &disk);
+                    let evidence = gone(tool, dir, &disk);
+                    if evidence.is_none() {
+                        tracing::warn!(
+                            image = %dir.image_path().display(),
+                            mount = %dir.mount_path().display(),
+                            disk = %disk.path().display(),
+                            hdiutil = %refused.as_deref().unwrap_or(""),
+                            "a refused preview home image may still be attached; detach it with hdiutil detach before removing its folder"
                         );
-                        if detached == Ran::Ok {
-                            break;
-                        }
-                        if attempt + 1 < PLAIN_TRIES {
-                            std::thread::sleep(PLAIN_PAUSE);
-                        }
                     }
-                    gone(tool, dir, &disk)
+                    evidence
                 }
                 None => None,
             }
         }
     };
     finish(dir, evidence);
+}
+
+/// Up to [`PLAIN_TRIES`] plain detaches of `disk`, a volume mounted a moment
+/// ago can still be busy. Each try is authorized by a fresh read that must
+/// show our one entry at our mount point with this disk, and the tries
+/// share the one detach deadline, so the waits on `hdiutil detach` stay
+/// within it. None once a detach succeeded or a read stopped the tries;
+/// otherwise `hdiutil`'s last message.
+fn plain_tries(tool: &Hdiutil, dir: &PreviewDir, disk: &ImageDisk) -> Option<String> {
+    let mount = dir.mount_path();
+    let end = Instant::now() + tool.detach;
+    let mut said = None;
+    for attempt in 0..PLAIN_TRIES {
+        let left = end.saturating_duration_since(Instant::now());
+        let authorized = dir.still_ours()
+            && bound(tool, &dir.image_path())
+                .only_at(&mount)
+                .is_some_and(|entry| entry.holds(disk.path(), None));
+        if left.is_zero() || !authorized {
+            break;
+        }
+        let args: [&std::ffi::OsStr; 3] =
+            ["detach".as_ref(), "-quiet".as_ref(), disk.path().as_os_str()];
+        let (detached, errors) = tool.run_program(&tool.program, &args, left, Output::Errors);
+        if detached == Ran::Ok {
+            return None;
+        }
+        said = Some(String::from_utf8_lossy(&errors.bytes).trim().to_owned());
+        if attempt + 1 < PLAIN_TRIES {
+            std::thread::sleep(PLAIN_PAUSE.min(end.saturating_duration_since(Instant::now())));
+        }
+    }
+    said
 }
 
 /// Evidence that nothing holds the image of `dir` whose disk is `disk`:

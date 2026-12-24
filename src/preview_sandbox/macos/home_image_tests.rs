@@ -276,6 +276,8 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
     );
     tool.create = Duration::from_secs(30);
     tool.attach = Duration::from_secs(10);
+    // The system's detach deadline: the plain tries share it.
+    tool.detach = Duration::from_secs(10);
     let home = path.join("home");
     let image = path.join("home.sparseimage");
     let late = {
@@ -327,10 +329,16 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
         .lines()
         .map(|line| line.split_whitespace().next().unwrap_or(""))
         .collect();
-    assert_eq!(
-        steps,
-        ["create", "attach", "info", "info", "detach", "info"],
-        "after the timeout a fresh read binds our one entry here, then one detach"
+    // After the timeout: a read that finds our one entry here, then up to
+    // three plain tries, each right after a fresh read.
+    assert_eq!(steps[..2], ["create", "attach"], "{calls:?}");
+    let detaches = steps.iter().filter(|s| **s == "detach").count();
+    assert!((1..=3).contains(&detaches), "plain tries: {calls:?}");
+    assert!(
+        steps
+            .windows(2)
+            .all(|pair| pair[1] != "detach" || pair[0] == "info"),
+        "every detach follows a fresh read: {calls:?}"
     );
     assert!(!calls.contains("-force"), "never forced: {calls:?}");
     assert!(

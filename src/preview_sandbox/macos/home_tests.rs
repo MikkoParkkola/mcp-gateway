@@ -295,13 +295,21 @@ fn removal_goes_through_the_held_directory_never_the_path() {
         "a renamed directory still exists"
     );
 
-    // Removed by someone else (it was empty): already gone, so done.
+    // Removed by someone else (it was empty). Linux shows a held directory
+    // with no link left, so teardown counts it as done; APFS keeps a link
+    // count on it, so on macOS it cannot be told from a renamed one and is
+    // reported instead, which removes nothing either way.
     let dir = PreviewDir::make(&root, &gateway, "s").expect("a preview directory");
     std::fs::remove_dir(dir.path()).expect("removed from outside");
+    let expected = if cfg!(target_os = "macos") {
+        Err(super::Left::Directory)
+    } else {
+        Ok(())
+    };
     assert_eq!(
         dir.teardown(&unheld(&dir)),
-        Ok(()),
-        "a removed directory is done"
+        expected,
+        "a removed directory"
     );
 }
 

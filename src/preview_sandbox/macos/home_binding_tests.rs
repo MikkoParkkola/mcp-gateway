@@ -166,6 +166,78 @@ fn an_entry_without_the_sampled_volume_or_one_of_several_authorizes_nothing() {
     assert!(detaches(&log).is_empty(), "{:?}", calls(&log));
 }
 
+/// A preview whose failed attach left our one entry at our mount point on
+/// a disk no machine has, and a fake whose plain detach answers "busy"
+/// `busy` times before it succeeds; after that the listing shows nothing.
+fn busy_detach(busy: u32) -> (tempfile::TempDir, PreviewDir, Hdiutil, PathBuf) {
+    let (temp, _root, dir) = preview();
+    let (image, mount) = (dir.image_path(), dir.mount_path());
+    let attached = listing(&[(&image, "/dev/disk987654", Some(&mount))]);
+    let (mut tool, log) = logging(temp.path(), &attached, "exit 0");
+    let (count, freed) = (temp.path().join("count"), temp.path().join("freed"));
+    let file = temp.path().join("busy.sh");
+    std::fs::write(
+        &file,
+        format!(
+            "echo \"$*\" >> '{log}'\n\
+             if [ \"$1\" = info ]; then\n\
+               [ -e '{freed}' ] && exec cat '{empty}'\n\
+               exec cat '{attached}'\n\
+             fi\n\
+             if [ \"$1\" = detach ]; then\n\
+               echo x >> '{count}'\n\
+               [ \"$(wc -l < '{count}')\" -le {busy} ] && echo 'hdiutil: detach failed - Resource busy' >&2 && exit 16\n\
+               : > '{freed}'; exit 0\n\
+             fi\n\
+             exit 0\n",
+            log = log.display(),
+            freed = freed.display(),
+            count = count.display(),
+            empty = temp.path().join("empty.plist").display(),
+            attached = temp.path().join("listing.plist").display(),
+        ),
+    )
+    .expect("write the fake tool");
+    std::fs::write(temp.path().join("empty.plist"), listing(&[])).expect("write");
+    tool.lead = vec![file.into_os_string()];
+    // Room for all three tries and their pauses inside the one deadline.
+    tool.detach = Duration::from_secs(10);
+    dir.attaching();
+    (temp, dir, tool, log)
+}
+
+#[test]
+fn a_busy_volume_is_detached_on_a_later_plain_try() {
+    let (_temp, dir, tool, log) = busy_detach(2);
+    let path = dir.path().to_path_buf();
+    settle(&tool, &dir, Settle::Attached);
+    let tries = detaches(&log);
+    assert_eq!(tries.len(), 3, "busy twice, then free: {tries:?}");
+    assert!(tries.iter().all(|t| !t.contains("-force")), "never forced");
+    assert!(!path.exists(), "detached, and the folder removed");
+}
+
+#[test]
+fn a_volume_busy_every_time_is_left_with_hdiutils_message() {
+    let (_temp, dir, tool, log) = busy_detach(3);
+    let path = dir.path().to_path_buf();
+    let ((), warnings) =
+        crate::test_log_capture::capture_warnings(|| settle(&tool, &dir, Settle::Attached));
+    assert_eq!(detaches(&log).len(), 3, "three plain tries");
+    assert!(path.join("home.sparseimage").is_file(), "the image stays");
+    let line = warnings
+        .lines()
+        .find(|l| l.contains("may still be attached"))
+        .unwrap_or_else(|| panic!("a warning: {warnings}"));
+    for part in [
+        path.join("home.sparseimage").display().to_string(),
+        path.join("home").display().to_string(),
+        "Resource busy".to_owned(),
+    ] {
+        assert!(line.contains(&part), "{part} in {line}");
+    }
+}
+
 #[test]
 fn a_failed_attach_detaches_only_when_the_fresh_read_still_shows_our_mount() {
     let (temp, _root, dir) = preview();
@@ -381,7 +453,7 @@ fn a_timed_out_tool_started_and_is_killed_and_reaped() {
         Path::new("/bin/sh"),
         &["attach".as_ref()],
         Duration::from_secs(1),
-        super::Wait::Exit,
+        super::Output::Exit,
     );
     assert_eq!(ran, Ran::TimedOut);
     let pid: i32 = std::fs::read_to_string(&mark)
