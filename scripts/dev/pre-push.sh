@@ -29,6 +29,9 @@ if [[ -f Cargo.toml ]]; then
   # The cheap checks run first, in their own script, which names its own stopping step.
   scripts/dev/pre-push-checks.sh || { rc=$?; trap - EXIT; exit "$rc"; }
   base="$(git merge-base HEAD origin/docs/ranking-1-release-line)"
+  # The CI-check runner below replays the gates on the pinned environment, in scratch clones.
+  GATE_PY="$(scripts/dev/gate-env-python.sh)"
+  export GATE_PY
   # The CI-check scanner's own drift tests first (CI runs them too;
   # the runner's 22.5 s suite runs in CI only), then CI's cargo-free
   # PR-workflow checks, before any cargo step.

@@ -210,6 +210,25 @@ class Step(unittest.TestCase):
             self.assertEqual(done.returncode, 3)
             self.assertNotIn("AFTER", done.stdout)
 
+    # G1: the replay of CI's script checks in pre-push.sh runs on the pinned gate Python from the helper, also when
+    # the caller's environment holds another GATE_PY. Run on the hook's own lines, with the helper and the step stubbed.
+    def test_g1_the_replay_gets_the_pinned_gate_python(self):
+        lines = (HERE / "pre-push.sh").read_text().splitlines()
+        at = lines.index('  GATE_PY="$(scripts/dev/gate-env-python.sh)"')
+        self.assertEqual(lines[at + 1], "  export GATE_PY")
+        start = lines.index("  ci_scripts_step() {")
+        body = lines[at:at + 2] + lines[start:lines.index("  }", start) + 1] + ["  ci_scripts_step"]
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp)
+            (d / "scripts/dev").mkdir(parents=True)
+            (d / "scripts/dev/gate-env-python.sh").write_text("#!/bin/sh\necho /pinned/gate/python\n")
+            (d / "scripts/dev/gate-env-python.sh").chmod(0o755)
+            (d / "scripts/dev/prepush_ci_step.sh").write_text('echo "replay saw GATE_PY=$GATE_PY"\n')
+            done = subprocess.run(["bash", "-c", "set -euo pipefail\nbase=x\n" + "\n".join(body)], cwd=d,
+                                  capture_output=True, text=True, env={**os.environ, "GATE_PY": "/caller/other"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("replay saw GATE_PY=/pinned/gate/python", done.stdout)
+
     # P4 (r2 gpt): the pre-push self-test step, run as pre-push.sh writes it,
     # prints the PyYAML hint and stops when PyYAML is missing; no traceback.
     def test_p4_the_self_test_step_without_yaml_prints_the_hint(self):

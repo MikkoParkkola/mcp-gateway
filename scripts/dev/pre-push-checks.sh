@@ -90,7 +90,6 @@ if [[ -f Cargo.toml ]]; then
   # that is missing or out of date stops the push with the command to run.
   step "gate environment"
   GATE_PY="$(scripts/dev/gate-env-python.sh)"
-  # The CI-check runner below replays the gates on it too, in scratch clones.
   export GATE_PY
   cheap "inventory rows" inventory_step
   cheap "timing asserts" timing_step
