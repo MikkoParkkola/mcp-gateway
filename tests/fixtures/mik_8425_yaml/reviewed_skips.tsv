@@ -35,7 +35,7 @@ capabilities/knowledge/weather.yaml	sha256:12b703f1c249c5ab2906ccaef86d68d6bb7b4
 deploy/helm/mcp-gateway-crds/Chart.yaml	sha256:b300ede5d232e438aecff3f9ab661e83fbb2f3c8b571e5d7fa6c4fd5000e7f0d	#5778
 deploy/helm/mcp-gateway/Chart.yaml	sha256:49a6b5892c519db563c539c90466b36c15abdbd6f6361e89bf13227b267941de	#5778
 deploy/helm/mcp-gateway/values.yaml	sha256:e91c4dda0cb269ef1117659dd1a695be76d7609f787931c48a9539ede227f401	#5912
-# The next fourteen (#6056): each address input gains its
+# The next thirteen (#6056): each address input gains its
 # `service_loads_address` marker (and the pinned ones a new pin). Four also
 # change description wording: wayback_save and wayback_availability gain
 # "only for an address the operator supplied" (wayback_save's endpoint moves
@@ -47,7 +47,6 @@ capabilities/media/screenshot_url.yaml	sha256:7d0bfb72a12bcd465deb268a886de780b7
 capabilities/search/firecrawl_scrape.yaml	sha256:42241d700f3ec3db08892cc26605c74493b9f6fa606d4d257f37bc776bac3107	#6056
 capabilities/search/tavily_extract.yaml	sha256:84c0c6f16200cbb316ccfb984dd8b1abf4dce1dd3c22719ab35dff16d54c467d	#6056
 capabilities/media/image_to_text.yaml	sha256:9ca45e79b94da1de65778b87a17539ddb55628b8e6f1c94f67e94bc8ce56aa26	#6056
-capabilities/media/audio_transcribe.yaml	sha256:201780f546817af4ef9da84e8c0993590f19b47afeb69537afdc643c79134000	#6056
 capabilities/knowledge/wayback_availability.yaml	sha256:6a2a5c30ab325c233c3dd81924fab49e81ed47688539a20831996d81ed08cc45	#6056
 capabilities/knowledge/wayback_cdx.yaml	sha256:168b7edc63e9d90b74b010f66dc617144a5afb6db33e4c172cc09e8f531f42c5	#6056
 capabilities/media/video_download.yaml	sha256:121d566265e1caa6b0bdbb592d4377aa8b82e8f28081865f5118494b967cb9a1	#6056
@@ -56,3 +55,8 @@ capabilities/linear/linear_create_webhook.yaml	sha256:36beca98f1109b948dbc4eabf6
 capabilities/linear/linear_attach_url.yaml	sha256:956f44e0d2102b48abd0b45da9472983c84873fc79404cc6bbb29d1706342020	#6056
 capabilities/linear/linear_create_issue.yaml	sha256:3112aaf55bd247e940ded283d62a67e62df9dcad360996a4398aca6acca84d99	#6056
 capabilities/productivity/notion_create_page.yaml	sha256:bcde4af27f1a520b87a9f6272984128670f108f1a3e72c371f209ccb6384de30	#6056
+# The next two (#6087): audio_transcribe is removed (its request does not
+# match the provider's documented format), and audio_tts, which listed it in
+# chains_with, loses that entry and is re-pinned.
+capabilities/media/audio_transcribe.yaml	gone	#6087
+capabilities/media/audio_tts.yaml	sha256:c5bdabdd4475052c5d62b6c2a56e617598911f075b8449b04ff3a514d9f9b585	#6087
