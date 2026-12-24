@@ -88,7 +88,7 @@ fn at(text: &str, line: &str) -> usize {
 /// Kills any rule moved, dropped or added: "a protected deny placed before
 /// the home allow" (the home allow would reopen it), "a system allow after
 /// the system denies", "the security-service lookup denies dropped", "the
-/// home's mode and flag denies dropped, or placed before the home allow
+/// home's mode, flag, ACL and owner denies dropped, or placed before the home allow
 /// that would reopen them" and "the run profile gets a network rule". The
 /// run profile is this list, whole and in order; the fetch profile is the
 /// same list plus the one proxy rule.
@@ -117,6 +117,8 @@ fn r_a2_rules_come_in_the_adr_order() {
         r#"(allow file-read* file-write* (subpath "/h"))"#,
         r#"(deny file-write-mode (literal "/h"))"#,
         r#"(deny file-write-flags (literal "/h"))"#,
+        r#"(deny file-write-acl (literal "/h"))"#,
+        r#"(deny file-write-owner (literal "/h"))"#,
         r#"(deny file-read* file-write* (subpath "/p"))"#,
     ];
     let text = run_profile().text;

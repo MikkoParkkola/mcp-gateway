@@ -2,14 +2,32 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The macOS sandbox (ADR-027): each phase runs under a Seatbelt profile
 //! through `/usr/bin/sandbox-exec`. Dark until the macOS flip: on macOS
-//! `start_preview` and `availability` still refuse (`staged_dark.tsv`).
+//! `start_preview` and `availability` still refuse (`staged_dark.tsv`), and
+//! nothing starts the helper subcommand.
 #![cfg_attr(
     not(test),
     expect(dead_code, reason = "the macOS flip wires it to start_preview")
 )]
 
+#[cfg(target_os = "macos")]
+mod helper;
+pub(super) mod plan;
 pub(super) mod profile;
 
 pub(super) mod home;
 pub(super) mod home_image;
 pub(super) mod watchdog;
+
+/// The environment variable every preview process inherits (ADR-027
+/// Cleanup); its value is the preview id.
+pub(crate) const MARK: &str = "MCP_PREVIEW_MARK";
+
+/// Run `args` as the helper when they name it; `None` for any other command.
+#[cfg(target_os = "macos")]
+pub(super) fn dispatch(args: &[std::ffi::OsString]) -> Option<std::process::ExitCode> {
+    use crate::preview_sandbox::helper_args::{SANDBOX, refuse};
+    (args.get(1)?.to_str()? == SANDBOX).then(|| match plan::parse(args.get(2)) {
+        Ok(plan) => helper::run(&plan),
+        Err(e) => refuse(&e),
+    })
+}

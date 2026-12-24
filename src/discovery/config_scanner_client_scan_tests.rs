@@ -92,9 +92,10 @@ async fn a_huge_file_or_a_directory_never_reaches_a_parser() {
     let dir = tempfile::tempdir().expect("tempdir");
     let huge = dir.path().join("huge.json");
     let folder = dir.path().join("folder.json");
-    // Valid JSON, just over the cap.
-    let filler = "x".repeat(usize::try_from(MAX_CLIENT_FILE).expect("fits"));
-    write(&huge, &entry(&filler));
+    // Just over the cap, sparse: the size alone must refuse it.
+    std::fs::File::create(&huge)
+        .and_then(|file| file.set_len(MAX_CLIENT_FILE + 1))
+        .expect("huge");
     std::fs::create_dir(&folder).expect("dir");
 
     let scan = ConfigScanner::new()
@@ -109,6 +110,21 @@ async fn a_huge_file_or_a_directory_never_reaches_a_parser() {
             (DiscoverySource::ClaudeDesktop, "folder.json".to_string()),
         ]
     );
+}
+
+/// A client file of 2 MiB is read: Claude Code's `~/.claude.json` keeps
+/// history beside its servers and grows past 1 MiB for a heavy user.
+#[tokio::test]
+async fn a_two_mib_client_file_is_read() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let big = dir.path().join("claude.json");
+    write(&big, &entry(&"x".repeat(2 * 1024 * 1024)));
+
+    let scan = ConfigScanner::new().scan_candidates(&[claude(&big)]).await;
+
+    let names: Vec<&str> = scan.finds.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["srv"]);
+    assert!(scan.unreadable.is_empty(), "{:?}", unreadable_names(&scan));
 }
 
 #[tokio::test]
@@ -185,11 +201,11 @@ fn candidate(path: &Path, format: Format) -> Candidate {
 /// R9: each unreadable file carries the reason class it failed for.
 #[tokio::test]
 async fn an_unreadable_file_carries_its_reason_class() {
-    use crate::decisions::UnreadableReason;
     let dir = tempfile::tempdir().expect("tempdir");
     let huge = dir.path().join("huge.json");
-    let size = usize::try_from(MAX_CLIENT_FILE + 1).expect("fits");
-    std::fs::write(&huge, vec![b' '; size]).expect("write");
+    std::fs::File::create(&huge)
+        .and_then(|file| file.set_len(MAX_CLIENT_FILE + 1))
+        .expect("huge");
     let broken = dir.path().join("broken.json");
     std::fs::write(&broken, "{ not json").expect("write");
     let candidates = [claude(&huge), claude(&broken)];
@@ -242,11 +258,7 @@ async fn a_file_that_may_not_be_opened_is_no_permission_for_every_format() {
         .unreadable_rows();
     assert_eq!(rows.len(), 4, "{rows:?}");
     for (file, reason, _) in &rows {
-        assert_eq!(
-            *reason,
-            crate::decisions::UnreadableReason::NoPermission,
-            "{file}"
-        );
+        assert_eq!(*reason, UnreadableReason::NoPermission, "{file}");
     }
 }
 
@@ -312,4 +324,59 @@ fn the_client_scan_debug_line_shows_the_file_name_escaped() {
     for raw in ['\u{202e}', '\u{200b}'] {
         assert!(!logs.contains(raw), "{raw:?} reached the log: {logs:?}");
     }
+}
+
+/// The listing reads Codex's `config.toml`: a valid one gives its server, and a broken one is named by its file
+/// name alone, its text (a canary on the bad line) reaching neither the scan nor its debug form.
+#[tokio::test]
+async fn the_listing_reads_codex_toml_and_names_a_broken_one() {
+    const CANARY: &str = "zq-listing-canary-0123456789";
+    let codex = ConfigScanner::candidates()
+        .into_iter()
+        .find(|c| c.source == DiscoverySource::Codex)
+        .expect("a Codex candidate");
+    assert_eq!(
+        codex.path.file_name().and_then(|n| n.to_str()),
+        Some("config.toml")
+    );
+    let dir = tempfile::tempdir().expect("tempdir");
+    let good = dir.path().join("good/config.toml");
+    let bad = dir.path().join("bad/config.toml");
+    for (path, body) in [
+        (
+            &good,
+            "[mcp_servers.zq-toml]\ncommand = \"npx\"\n\n[mcp_servers.zq-scoped]\nurl = \"https://s.example.test/mcp\"\nscopes = [\"read\"]\n".to_string(),
+        ),
+        (
+            &bad,
+            format!("[mcp_servers.zq-bad\ncommand = \"{CANARY}\"\n"),
+        ),
+    ] {
+        std::fs::create_dir_all(path.parent().expect("dir")).expect("dir");
+        crate::gateway::test_helpers::write_owner_only(path, body).expect("write");
+    }
+    let at = |path: &Path| Candidate {
+        path: path.to_path_buf(),
+        ..codex.clone()
+    };
+
+    let scan = ConfigScanner::new()
+        .scan_candidates(&[at(&good), at(&bad)])
+        .await;
+
+    let mut names: Vec<&str> = scan.finds.iter().map(|s| s.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["zq-scoped", "zq-toml"]);
+    // A server the wizard skips is not adoptable anywhere else either.
+    let uncarried = |name: &str| {
+        let find = scan.finds.iter().find(|s| s.name == name).expect("found");
+        find.uncarried.clone()
+    };
+    assert_eq!(uncarried("zq-scoped"), ["scopes"]);
+    assert!(uncarried("zq-toml").is_empty());
+    assert_eq!(
+        unreadable_names(&scan),
+        vec![(DiscoverySource::Codex, "config.toml".to_string())]
+    );
+    assert!(!format!("{scan:?}").contains(CANARY), "{scan:?}");
 }

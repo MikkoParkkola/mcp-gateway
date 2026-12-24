@@ -150,6 +150,7 @@ fn the_raise_helpers_are_listed() {
         "src/gateway/meta_mcp/invoke/post_dispatch.rs::inject_cost_advice",
         "src/gateway/meta_mcp/invoke/post_dispatch.rs::settle_unsent",
         "src/gateway/meta_mcp/invoke/propagation.rs::raise",
+        "src/gateway/meta_mcp/response_security.rs::mark_cached",
         "src/gateway/meta_mcp/support.rs::note_written",
     ]
     .iter()

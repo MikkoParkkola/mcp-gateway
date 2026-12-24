@@ -94,7 +94,8 @@ async fn a_record_since_a_mark_holds_only_its_own_notes() {
 async fn a_stored_record_round_trips_every_noted_path() {
     let value = json!({
         "_recovery": {"hint": "retry"}, "_signature": {"sig": "s"}, "taskId": "t-9",
-        "_trace_id": "t-1", "_predicted_next": ["b"], "_meta": {"provenance": {"p": 1}},
+        "_trace_id": "t-1", "_predicted_next": ["b"],
+        "_meta": {"provenance": {"p": 1}, "io.mcp-gateway/cache": {"age_secs": 1}},
         "_security_findings": ["f"], "_cost_warnings": ["w"],
         "_cost_suggestion": {"message": "m"}, "requestState": "rs-1", "resultType": "complete",
         "cacheScope": "private", "ttlMs": 5000,

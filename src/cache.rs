@@ -51,6 +51,51 @@ impl Drop for WriteGuard<'_> {
     }
 }
 
+/// Who reads an entry back: the one caller whose key it is, or every caller
+/// that shares the key. Only one caller's entry names the call that stored
+/// it, so one caller's trace id never reaches another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EntryOwner {
+    /// The key names one caller.
+    OneCaller,
+    /// Callers without an identity of their own share the key.
+    Shared,
+}
+
+/// What a hit says about itself: when its entry was stored, and the call that
+/// stored it when the entry is the caller's own. The age is read when the
+/// answer is shaped, so slow later steps cannot make it look younger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HitMarker {
+    pub(crate) stored_at: Instant,
+    pub(crate) stored_by: Option<String>,
+}
+
+impl HitMarker {
+    /// The `_meta` member a served hit carries.
+    pub(crate) const MEMBER: &'static str = "io.mcp-gateway/cache";
+
+    /// The member's value now: `age_secs` (whole seconds since the entry
+    /// was stored), and `stored_by` when known.
+    pub(crate) fn to_value(&self) -> Value {
+        let mut member = serde_json::Map::new();
+        let age = self.stored_at.elapsed().as_secs();
+        member.insert("age_secs".to_owned(), age.into());
+        if let Some(stored_by) = &self.stored_by {
+            member.insert("stored_by".to_owned(), stored_by.clone().into());
+        }
+        Value::Object(member)
+    }
+}
+
+/// A served entry: the value, what was stored beside it, and its marker.
+pub(crate) struct CacheHit {
+    pub(crate) value: Value,
+    pub(crate) read: Option<ReadAttribution>,
+    pub(crate) writes: WriteRecord,
+    pub(crate) marker: HitMarker,
+}
+
 /// A cached response with TTL metadata
 struct CachedResponse {
     /// The cached JSON value
@@ -61,6 +106,9 @@ struct CachedResponse {
     /// MIK-7991: what the gateway wrote into `value` on the call that
     /// stored it, restored on a hit so the hit's receipt leaves it out.
     writes: WriteRecord,
+    /// The trace id of the call that stored this entry, kept only for an
+    /// entry of one caller.
+    stored_by: Option<String>,
     /// When this entry was cached
     cached_at: Instant,
     /// Time-to-live duration
@@ -198,15 +246,12 @@ impl ResponseCache {
     /// Returns `None` if the key doesn't exist or the entry has expired.
     /// Expired entries are automatically evicted.
     pub fn get(&self, key: &str) -> Option<Value> {
-        self.get_read(key).map(|(value, _, _)| value)
+        self.get_read(key).map(|hit| hit.value)
     }
 
     /// [`Self::get`] with the reading (MIN.2) and the gateway's write record
-    /// (MIK-7991) stored beside the value.
-    pub(crate) fn get_read(
-        &self,
-        key: &str,
-    ) -> Option<(Value, Option<ReadAttribution>, WriteRecord)> {
+    /// (MIK-7991) stored beside the value, and what the hit says about itself.
+    pub(crate) fn get_read(&self, key: &str) -> Option<CacheHit> {
         if let Some(entry) = self.entries.get(key) {
             if entry.is_expired() {
                 // Entry expired - evict it
@@ -218,17 +263,43 @@ impl ResponseCache {
             } else {
                 // Cache hit
                 self.stats.hits.fetch_add(1, Ordering::Relaxed);
-                Some((
-                    entry.value.clone(),
-                    entry.read.clone(),
-                    entry.writes.clone(),
-                ))
+                Some(CacheHit {
+                    value: entry.value.clone(),
+                    read: entry.read.clone(),
+                    writes: entry.writes.clone(),
+                    marker: HitMarker {
+                        stored_at: entry.cached_at,
+                        stored_by: entry.stored_by.clone(),
+                    },
+                })
             }
         } else {
             // Cache miss
             self.stats.misses.fetch_add(1, Ordering::Relaxed);
             None
         }
+    }
+
+    /// Test seam: every entry was stored `by` earlier than it was, so a row
+    /// reads a known age without sleeping. Returns how far the entries moved.
+    #[cfg(test)]
+    pub(crate) fn backdate_for_test(&self, by: Duration) -> Duration {
+        // A monotonic clock younger than `by` (a freshly booted host) cannot
+        // go back that far: nothing moves, and the row reads the real age.
+        // Every entry is checked before any moves, so none is moved alone.
+        let reachable = self
+            .entries
+            .iter()
+            .all(|entry| entry.cached_at.checked_sub(by).is_some());
+        if !reachable {
+            return Duration::ZERO;
+        }
+        for mut entry in self.entries.iter_mut() {
+            if let Some(earlier) = entry.cached_at.checked_sub(by) {
+                entry.cached_at = earlier;
+            }
+        }
+        by
     }
 
     /// Store a value in the cache with the given TTL.
@@ -250,17 +321,18 @@ impl ResponseCache {
     /// Returns whether the value was stored, so a caller cannot log a write
     /// that a refusal silently skipped.
     pub fn set(&self, key: &str, value: Value, ttl: Duration) -> bool {
-        self.set_read(key, value, (None, WriteRecord::default()), ttl)
+        let beside = (None, WriteRecord::default(), EntryOwner::Shared);
+        self.set_read(key, value, beside, ttl)
     }
 
     /// [`Self::set`] with the reading of the dispatch that produced `value`
     /// and what the gateway wrote into it (MIK-7991)
-    /// kept beside it, in the same entry (MIN.2).
+    /// kept beside it, in the same entry (MIN.2), and who the entry is for.
     pub(crate) fn set_read(
         &self,
         key: &str,
         value: Value,
-        (read, writes): (Option<ReadAttribution>, WriteRecord),
+        beside: (Option<ReadAttribution>, WriteRecord, EntryOwner),
         ttl: Duration,
     ) -> bool {
         // A result the backend has not finished producing is not stored:
@@ -272,7 +344,7 @@ impl ResponseCache {
             debug!("Refused to cache a non-final result");
             return false;
         }
-        self.set_payload(key, value, (read, writes), ttl)
+        self.set_payload(key, value, beside, ttl)
     }
 
     /// Store a capability's REST payload (MIK-8661). The payload is the
@@ -285,7 +357,7 @@ impl ResponseCache {
         &self,
         key: &str,
         value: Value,
-        (read, writes): (Option<ReadAttribution>, WriteRecord),
+        (read, writes, owner): (Option<ReadAttribution>, WriteRecord, EntryOwner),
         ttl: Duration,
     ) -> bool {
         // Nor is an error: replayed, a transient refusal or tool error outlives
@@ -307,6 +379,11 @@ impl ResponseCache {
             value,
             read,
             writes,
+            // The storing call is this task's; a shared entry names none.
+            stored_by: match owner {
+                EntryOwner::OneCaller => crate::gateway::trace::current(),
+                EntryOwner::Shared => None,
+            },
             cached_at: Instant::now(),
             ttl,
         };
@@ -708,13 +785,14 @@ mod tests {
         let cache = ResponseCache::new();
         let pending = json!({"resultType": "input_required"});
         let ttl = Duration::from_secs(60);
-        assert!(!cache.set_read("mcp", pending.clone(), (None, WriteRecord::default()), ttl));
+        let beside = || (None, WriteRecord::default(), EntryOwner::Shared);
+        assert!(!cache.set_read("mcp", pending.clone(), beside(), ttl));
         assert!(
             cache.get_read("mcp").is_none(),
             "a refused result is not stored"
         );
-        assert!(cache.set_payload("rest", pending.clone(), (None, WriteRecord::default()), ttl));
-        let (stored, _, _) = cache.get_read("rest").expect("the payload is stored");
+        assert!(cache.set_payload("rest", pending.clone(), beside(), ttl));
+        let stored = cache.get_read("rest").expect("the payload is stored").value;
         assert_eq!(stored, pending);
     }
 }
