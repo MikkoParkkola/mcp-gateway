@@ -219,8 +219,11 @@ async fn probe_with(
                     Ok(Ok(_)) => classify_with(&super::probe_stderr(Some(stderr)).await, host),
                     Ok(Err(e)) => Refusal::Step(format!("waiting for the probe ({e})")),
                     Err(_) => {
-                        // Ending `unshare` ends the namespace and reaps it.
-                        let _ = preview.end().await;
+                        // Killing `unshare` ends the namespace; the reap
+                        // follows only a kill that went out.
+                        if preview.kill().is_ok() {
+                            let _ = preview.end().await;
+                        }
                         super::probe_unanswered()
                     }
                 }

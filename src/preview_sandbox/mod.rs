@@ -166,8 +166,20 @@ impl Preview {
         self.child.id()
     }
 
-    /// Ends the preview: kills it and waits for it to be reaped, so the kill
-    /// cannot reach a reused pid. Whether the reap was confirmed.
+    /// Sends the kill now, without waiting: the teardown starts before any
+    /// task that reaps the preview has run.
+    ///
+    /// # Errors
+    ///
+    /// The kill's own error, for one that has already been reaped.
+    pub fn kill(&mut self) -> std::io::Result<()> {
+        self.child.start_kill()
+    }
+
+    /// Ends the preview: kills it (again, if [`Preview::kill`] already did:
+    /// harmless before the reap, the pid is not yet free) and waits for it
+    /// to be reaped, so the kill cannot reach a reused pid. Whether the reap
+    /// was confirmed.
     pub async fn end(mut self) -> bool {
         let _ = self.child.start_kill();
         self.child.wait().await.is_ok()

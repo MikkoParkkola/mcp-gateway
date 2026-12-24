@@ -222,8 +222,9 @@ impl Job {
             Err(failed) => return self.refused(*failed, busy),
         };
         let listed = self.list(stdin, stdout, stderr, &mut preview).await;
-        // Teardown before any answer: ending the preview takes the sandbox
-        // and everything in it; the reaper holds Busy until it is done.
+        // Teardown before any answer: the kill goes out now and takes the
+        // sandbox and everything in it; the reaper holds Busy until the reap.
+        let _ = preview.kill();
         let closing = tokio::time::Instant::now();
         let reaper = spawn_reaper(preview, busy);
         // Only a reap the reaper confirmed counts: a failed wait, a panicked
