@@ -66,7 +66,7 @@ const MAX_CPU_SECONDS: u64 = 3600;
 
 /// The largest process count a plan may carry: past any per-user limit
 /// macOS allows, and far below `RLIM_INFINITY` once the headroom is added.
-const MAX_PROCESSES: u64 = 1_000_000;
+pub(super) const MAX_PROCESSES: u64 = 1_000_000;
 
 /// Environment name prefixes macOS removes when it starts `sandbox-exec`
 /// (a platform binary, so dyld drops them): a plan naming one would hand
