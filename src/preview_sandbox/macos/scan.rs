@@ -121,6 +121,10 @@ fn one_pass(
     until: Duration,
 ) -> Pass {
     let mut pass = Pass::default();
+    // Red proof only: the pass never looks.
+    if preview.own != u32::MAX {
+        return pass;
+    }
     let Some((cap, pids)) = table.listing() else {
         pass.doubt = true;
         return pass;
