@@ -26,26 +26,28 @@ function serve(port) {
       const file = path.join(PKGS, `${tarball[1].replace('/', '__')}.tgz`);
       if (fs.existsSync(file)) { res.writeHead(200); res.end(fs.readFileSync(file)); return; }
     }
-    const file = path.join(PKGS, `${url.replace('/', '__')}.tgz`);
+    // pnpm 12 also asks for one version: /<name>/<version or dist-tag>.
+    const one = !tarball && url.match(/^((?:@[^/]+\/)?[^/@]+)\/([^/]+)$/);
+    const name = one ? one[1] : url;
+    const file = path.join(PKGS, `${name.replace('/', '__')}.tgz`);
     if (!tarball && fs.existsSync(file)) {
       const data = fs.readFileSync(file);
       const integrity = `sha512-${crypto.createHash('sha512').update(data).digest('base64')}`;
       const version = '1.0.0';
       const proto = port === 4877 ? 'https' : 'http';
       const now = new Date().toISOString();
+      const manifest = {
+        name, version, bin: JSON.parse(fs.readFileSync(`${file}.bin`, 'utf8')),
+        // The tarball lives where the metadata was asked for (a proxied
+        // request's Host is the made-up registry name).
+        dist: { integrity, tarball: `${proto}://${req.headers.host}/${name}/-/${name.split('/').pop()}-${version}.tgz` },
+      };
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({
-        name: url,
+      res.end(JSON.stringify(one ? manifest : {
+        name,
         'dist-tags': { latest: version },
         time: { created: now, modified: now, [version]: now },
-        versions: {
-          [version]: {
-            name: url, version, bin: JSON.parse(fs.readFileSync(`${file}.bin`, 'utf8')),
-            // The tarball lives where the metadata was asked for (a proxied
-            // request's Host is the made-up registry name).
-            dist: { integrity, tarball: `${proto}://${req.headers.host}/${url}/-/${url.split('/').pop()}-${version}.tgz` },
-          },
-        },
+        versions: { [version]: manifest },
       }));
       return;
     }
