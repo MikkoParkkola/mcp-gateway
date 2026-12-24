@@ -87,6 +87,32 @@ impl ContextIntegrityKernel {
         }
     }
 
+    /// PROTOTYPE (throwaway, measurement only): the question the caller's early
+    /// return asks of a full evaluation (no finding, would-decision Allow),
+    /// answered on borrowed content, with no copy, hash or audit event.
+    pub fn allows_untouched(
+        &self,
+        input: &ContextIntegrityInput,
+        content: &Value,
+        skip_member: Option<&str>,
+    ) -> bool {
+        let text = match (skip_member, content) {
+            (Some(skip), Value::Object(map)) => {
+                let mut collected = TextSample::default();
+                for (key, value) in map {
+                    if key != skip {
+                        collect_text_sample(value, &mut collected);
+                    }
+                }
+                collected.into_text()
+            }
+            _ => classification_sample(content).0,
+        };
+        let classification = self.classify_text(input, &text);
+        classification.findings.is_empty()
+            && self.resolve_decision(input, &classification) == ContextIntegrityDecisionKind::Allow
+    }
+
     /// Evaluate tool-result content and produce a policy envelope.
     #[must_use]
     pub fn evaluate(&self, input: ContextIntegrityInput) -> ContextIntegrityEvaluation {

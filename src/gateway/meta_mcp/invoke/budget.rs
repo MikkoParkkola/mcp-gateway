@@ -213,6 +213,36 @@ impl MetaMcp {
         input
     }
 
+    /// PROTOTYPE (throwaway, measurement only): the same input with no content
+    /// copied in, for the borrowed early-return question.
+    fn context_integrity_shell(
+        &self,
+        (server, tool): (&str, &str),
+        api_key_name: Option<&str>,
+        trace_id: &str,
+    ) -> ContextIntegrityInput {
+        let mut provenance = ContextProvenance::tool_result(
+            server,
+            tool,
+            trace_id,
+            ContextTrustBoundary::RemoteToolOutput,
+        );
+        provenance.subject = api_key_name.map(str::to_string);
+        provenance.origin = Some(format!("{server}:{tool}"));
+        let (read_only, destructive) = self.capability_context_flags(server, tool);
+        let mut input = ContextIntegrityInput::read_only_tool_result(provenance, Value::Null);
+        input.read_only = read_only;
+        input.destructive = destructive;
+        input.action_risk = if destructive {
+            ContextActionRisk::High
+        } else if read_only {
+            ContextActionRisk::Low
+        } else {
+            ContextActionRisk::Medium
+        };
+        input
+    }
+
     pub(super) fn apply_context_integrity(
         &self,
         server: &str,
@@ -238,6 +268,24 @@ impl MetaMcp {
         result: Value,
     ) -> (Value, super::super::response_security::GateEffect, bool) {
         use super::super::response_security::GateEffect;
+        // PROTOTYPE (throwaway, measurement only): the early-return question
+        // first, on the borrowed result; copy, hash and event only past it.
+        {
+            let shell = self.context_integrity_shell((server, tool), api_key_name, trace_id);
+            let skip = super::gateway_writes::owns(
+                super::gateway_writes::Layer::Value,
+                super::gateway_writes::REQUEST_STATE,
+                &result,
+            )
+            .then_some("requestState");
+            if self
+                .context_integrity_kernel
+                .read()
+                .allows_untouched(&shell, &result, skip)
+            {
+                return (result, GateEffect::PassedThrough, false);
+            }
+        }
         let input = self.context_integrity_input((server, tool), api_key_name, trace_id, &result);
         let evaluation = audit::noted_classes(self.context_integrity_kernel.read().evaluate(input));
         if evaluation.classification.findings.is_empty()

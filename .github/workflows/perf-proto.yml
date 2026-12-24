@@ -1,0 +1,60 @@
+name: Perf prototype (diagnostic)
+
+# Throwaway branch only, never merged. The NFR.WORKLOAD.1 harness, unchanged,
+# with WORKLOAD_GRADED=0, on a throwaway prototype: arm A = v3.5.0, arm B =
+# facce393c1 (the line tip the prototype was cut from), arm C = this commit.
+# So the harness's C/A reads as P/A and its C/B as P against the tip.
+on:
+  push:
+    branches: ["throwaway/perf-proto-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-workload-diagnostic
+  cancel-in-progress: false
+
+env:
+  REF_A: v3.5.0
+  REF_B: facce393c195f20b0caa31c171b9b8d6920592f8
+  REF_C: ${{ github.sha }}
+  K6_IMAGE_DIGEST: sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755
+  WORKLOAD_GRADED: "0"
+  WORKLOAD_REPS: "18"
+  WORKLOAD_SEED: "20261224"
+
+jobs:
+  workload:
+    name: Prototype diagnostic (grades nothing)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+      - name: Host CPU counters, before
+        run: |
+          nproc
+          uptime
+          grep '^cpu ' /proc/stat | tee "$RUNNER_TEMP/cpu-before.txt"
+      - name: Build the arms and measure (diagnostic)
+        run: bash benchmarks/workload/run_workload.sh all "$RUNNER_TEMP/run"
+      - name: Host CPU counters, after
+        if: always()
+        run: |
+          uptime
+          grep '^cpu ' /proc/stat | tee "$RUNNER_TEMP/cpu-after.txt"
+      - name: Score (diagnostic, not the release grade)
+        run: python3 benchmarks/workload/eval_workload.py "$RUNNER_TEMP/run"
+      - name: Keep the run directory and the CPU counters
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workload-proto
+          path: |
+            ${{ runner.temp }}/run
+            ${{ runner.temp }}/cpu-before.txt
+            ${{ runner.temp }}/cpu-after.txt
+          retention-days: 30

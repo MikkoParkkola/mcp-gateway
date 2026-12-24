@@ -225,7 +225,8 @@ impl MetaMcp {
                     &crate::security::response_policy::INTERIM_MEMBERS,
                 )
             });
-            let before = policies.redacts().then(|| result.clone());
+            // PROTOTYPE (throwaway, measurement only): no copy before the scan;
+            // the scan's own verdict says whether it rewrote the result.
             let verdict = firewall.check_response_artifact(
                 policies,
                 result,
@@ -236,7 +237,7 @@ impl MetaMcp {
             );
             note_verdict(firewall, &verdict, Part::Result);
             let outcome = firewall_outcome(verdict);
-            let rewritten = before.is_some_and(|before| before != *result);
+            let rewritten = outcome == EgressOutcome::Rewritten;
             if outcome == EgressOutcome::Rewritten && rewritten {
                 crate::gateway::delivery_facts::raise(ResponseEffect::Rewritten);
             }
