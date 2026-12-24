@@ -151,13 +151,13 @@ RUN echo "apt cache bust: ${APT_CACHE_BUST}" \
 # Past npm itself, npm protects its own vendored tree; the rest are unpacked
 # over it, not installed. tar is the exception: npm 12 calls tar 7's stream
 # API, and only tar 8 has the fixes for the node-tar CVEs of 2026-12-02. So
-# npm's node_modules/tar is docker/tar-adapter, which offers the two calls an
-# install makes (tar.x, tar.c) over the pinned tar 8.2.0 in its own
-# node_modules; any other tar call throws with its name. That leaves out
-# `npm pack`/`publish` listings (tar.t) and node-gyp's header download
-# (tar.extract): this image has no compiler, so a native build cannot run here
-# anyway. After the patch, the build installs a local tarball made with the
-# system tar (through the adapter), and `npm --version` and `npx --version` run.
+# npm's node_modules/tar is docker/tar-adapter (its own name in its
+# package.json, so a scan lists it as ours), which offers npm's tar 7 calls
+# (x/extract, t/list, c/create) over the pinned tar 8.2.0 in its own
+# node_modules, where the scan sees it under its own name; any other tar call
+# throws with its name. After the patch, the build checks four things: npm
+# packs a local package, installs that tarball back, and `npm --version` and
+# `npx --version` run.
 COPY docker/tar-adapter /tmp/tar-adapter
 RUN cd /tmp && mkdir npm-patch && cd npm-patch \
     && pins="npm@12.0.2:sha512-uIXokLlBj6FpNUTQX1PmT5pz7BlIN9QlixX+zdaSNHsd0qUXsbDLr50xzY6Sw7cJVr0uzHKDOle0swmPW/p5Qw== \
@@ -189,9 +189,9 @@ undici@6.29.1:sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsND
          test "${got}" = "${ver}" || { echo "npm patch failed: ${name} is ${got}, wanted ${ver}" >&2; exit 1; }; \
        done \
     && cd / && rm -rf /tmp/npm-patch /tmp/tar-adapter \
-    && mkdir -p /tmp/npm-smoke/package && cd /tmp/npm-smoke \
-    && printf '%s' '{"name":"smoke","version":"1.0.0"}' > package/package.json \
-    && tar -czf smoke-1.0.0.tgz package \
+    && mkdir /tmp/npm-smoke && cd /tmp/npm-smoke \
+    && printf '%s' '{"name":"smoke","version":"1.0.0"}' > package.json \
+    && npm pack --loglevel=error >/dev/null && test -s smoke-1.0.0.tgz \
     && mkdir unpack && cd unpack \
     && printf '%s' '{"name":"unpack","version":"1.0.0"}' > package.json \
     && npm install --loglevel=error --no-audit --no-fund ../smoke-1.0.0.tgz \

@@ -3,17 +3,20 @@
 //
 // npm 12 calls tar 7's stream API; tar 8 (the only line with the node-tar
 // fixes) takes promises and `opt.input`. This stands in for npm's own
-// node_modules/tar and hands the calls npm makes on an install to the real
-// tar 8 beside it (./node_modules/tar). Anything else throws with its name.
+// node_modules/tar and hands npm's calls to the real tar 8 beside it
+// (./node_modules/tar). Anything else throws with its name.
 'use strict';
+const fs = require('node:fs');
 const { Writable, Readable, PassThrough } = require('node:stream');
 const tar = require('./node_modules/tar');
 
-// tar.x(opt): pacote pipes a tarball into the returned stream and waits for
-// 'end' or 'error'. The bytes go to tar 8's extract as its input.
-function x(opt) {
+// tar 7 spelled the entry callback `onentry`; tar 8 spells it `onEntry`.
+const opts = ({ onentry, ...rest } = {}) => (onentry ? { ...rest, onEntry: onentry } : rest);
+
+// A stream to write an archive into, feeding a tar 8 reader (`run(input)`,
+// which returns a promise). 'end' once the reader is done, 'error' on failure.
+function feed(run) {
   const input = new PassThrough();
-  let done;
   const out = new Writable({
     write(chunk, encoding, cb) {
       if (input.write(chunk)) cb();
@@ -25,18 +28,43 @@ function x(opt) {
     },
     destroy(err, cb) { input.destroy(err || undefined); cb(err); },
   });
-  done = tar.extract({ ...opt, input });
+  const done = run(input);
   done.catch((err) => out.destroy(err));
   return out;
 }
 
-// tar.c(opt, files) with no opt.file: a Node stream of the archive's bytes.
-function c(opt, files) {
-  if (opt && opt.file) throw new Error('tar adapter: tar.c with opt.file is not offered');
-  return Readable.fromWeb(tar.create(opt, files));
+// tar.x / tar.extract: a stream (pacote, node-gyp's pipeline), or with
+// opt.file a promise (node-gyp's cached headers).
+function x(opt = {}) {
+  if (!opt.file) return feed((input) => tar.extract({ ...opts(opt), input }));
+  const { file, ...rest } = opt;
+  return new Promise((resolve, reject) => {
+    const sink = x(rest).on('end', resolve).on('error', reject);
+    fs.createReadStream(file).on('error', reject).pipe(sink);
+  });
 }
 
-const offered = { x, c };
+// tar.t / tar.list: npm writes the whole archive with end(buffer) and reads
+// the entries right after, so the listing runs synchronously inside end().
+function t(opt = {}) {
+  const chunks = [];
+  const out = new Writable({ write(chunk, encoding, cb) { chunks.push(Buffer.from(chunk)); cb(); } });
+  out.end = (chunk) => {
+    if (chunk) chunks.push(Buffer.from(chunk));
+    try { tar.listSync({ ...opts(opt), input: Buffer.concat(chunks) }); out.emit('finish'); out.emit('end'); }
+    catch (err) { out.emit('error', err); }
+    return out;
+  };
+  return out;
+}
+
+// tar.c / tar.create with no opt.file: a Node stream of the archive's bytes.
+function c(opt, files) {
+  if (opt && opt.file) throw new Error('tar adapter: tar.c with opt.file is not offered in this image');
+  return Readable.fromWeb(tar.create(opts(opt), files));
+}
+
+const offered = { x, extract: x, t, list: t, c, create: c };
 module.exports = new Proxy(offered, {
   get(target, name) {
     if (typeof name === 'symbol' || name === '__esModule' || name === 'then') return undefined;
