@@ -24,6 +24,10 @@ cargo run -- serve --config gateway.yaml --log-level debug
 
 ### Full CI Check (Run Before Pushing)
 
+Before a push without a local build: `scripts/dev/pre-push-checks.sh`, the hook's checks up to its first cargo step
+(it needs the gate environment: `UV_MALWARE_CHECK=1 uv sync --locked --project scripts/gate-env`). It cannot see
+what needs a build, such as the Rust boundary-pin tests in `src/gateway/meta_mcp/boundary_pins/`.
+
 ```bash
 cargo fmt --all -- --check && \
 scripts/dev/check-public-repo-hygiene.sh && \
