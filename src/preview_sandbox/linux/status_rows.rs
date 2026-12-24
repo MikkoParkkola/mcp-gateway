@@ -293,6 +293,9 @@ async fn r26e_a_stray_descriptor_before_the_status_is_refused() {
 /// refusal comes before the control connection, on the helper's stderr with
 /// exit 97, so the faulted run is read from the raw launch. A host that
 /// refuses the sandbox skips, except where `PREVIEW_SANDBOX_REQUIRED` is set.
+/// A rows job on Spark sets neither that nor `PREVIEW_SANDBOX_GATEWAY_BIN`, so
+/// there this row, like every row here, skips and proves nothing; its proof is
+/// a GitHub Linux job with both set.
 #[cfg(tp4)]
 #[tokio::test]
 async fn r26i_an_inherited_descriptor_is_closed_before_the_first_check() {
