@@ -640,7 +640,7 @@ class Ids(unittest.TestCase):
                     errors = cf.check(changes, labels, [], texts)
                     self.assertEqual([e for e in errors if self.WHY in e],
                                      [f"changelog.d/40.fixed.md:1: {T}40 {self.WHY}, citing the pull request as (#N); "
-                                      "for an id in brackets at the end of the entry, delete the brackets"])
+                                      "for brackets at the end of the entry that hold nothing but the id, delete the brackets"])
 
     def test_the_fold_copies_fragment_text_as_written(self):
         text = "- k (#23) with `a (b)`, [x](https://e.invalid/(1)) and (C9, #4).\n"
@@ -672,6 +672,15 @@ class Ids(unittest.TestCase):
         self.assertIn(f"CHANGELOG.md:7: {T}14 {self.WHY}", str(caught.exception))
         out = cf.assemble(BASE.replace("- old (#0)", f"- old (#0, {T}13)"), {"22.fixed.md": "- h (#22)\n"})
         self.assertIn(f"- old (#0, {T}13)", out.split("## [1.0.0]")[1])
+
+    def test_an_id_in_unreleased_is_refused_with_no_fragments_too(self):
+        changelog = BASE.replace("- existing fix (#2)", f"- existing fix (#2, {T}15)")
+        for fold in (lambda: cf.assemble(changelog, {}),
+                     lambda: cf.as_section(changelog, {}, "1.1.0-rc.1", "2026-12-24", set())):
+            with self.subTest(fold=fold):
+                with self.assertRaises(ValueError) as caught:
+                    fold()
+                self.assertIn(f"CHANGELOG.md:7: {T}15 {self.WHY}", str(caught.exception))
 
     def test_a_second_fold_adds_only_its_own_line(self):
         first = cf.assemble(BASE, {"23.fixed.md": "- k (#23).\n"})

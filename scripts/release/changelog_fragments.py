@@ -77,7 +77,7 @@ def find_ids(text: str) -> list[str]:
     """`<line>: <id> ...` for each tracker id in `text`, code and link targets included."""
     return [f"{text.count(chr(10), 0, m.end(1)) + 1}: {m.group(0)[len(m.group(1)):]} is a tracker id; "
             "write the entry without it, citing the pull request as (#N); "
-            "for an id in brackets at the end of the entry, delete the brackets"
+            "for brackets at the end of the entry that hold nothing but the id, delete the brackets"
             for m in TRACKER_ID.finditer(text)]
 
 
@@ -184,20 +184,23 @@ def assemble(changelog: str, fragments: dict[str, str]) -> str:
     or in Unreleased: it is reworded at source, never rewritten here. Released
     sections are history and keep their text.
     """
-    if not fragments:
-        return changelog
     lines = changelog.split("\n")
     start = next((i for i in _headings(lines) if lines[i] == "## [Unreleased]"), None)
     if start is None:
+        if not fragments:
+            return changelog
         # Right after a release: open a new Unreleased section above it.
         start = next(iter(_headings(lines)), len(lines))
         lines[start:start] = ["## [Unreleased]", ""]
     end = next((i for i in _headings(lines) if i > start), len(lines))
     section = "\n".join(lines[start:end])
+    # Unreleased is checked even with no fragments: as_section copies it into a new section.
     problems = [f"{FRAGMENT_DIR}/{n}:{p}" for n in sorted(fragments, key=_order) for p in find_ids(fragments[n])]
     problems += [f"CHANGELOG.md:{start + int(p.split(':', 1)[0])}:{p.split(':', 1)[1]}" for p in find_ids(section)]
     if problems:
         raise ValueError("\n".join(problems))
+    if not fragments:
+        return changelog
     section = section.split("\n")
     ordered = sorted(fragments, key=lambda n: (*_order(n), n))
     for kind in TYPES:
