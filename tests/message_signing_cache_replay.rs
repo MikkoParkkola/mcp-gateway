@@ -151,11 +151,18 @@ async fn a_cache_hit_is_signed_for_its_own_nonce() {
     verify(&first, "cache-1", &cache_nonce_1).await;
     verify(&second, "cache-2", &cache_nonce_2).await;
     // The signature covers the marker: the hit with only its age changed is
-    // refused.
+    // refused, and refused for its MAC, not for a crash of the oracle.
     let mut aged = second.clone();
-    aged["result"]["_meta"]["io.mcp-gateway/cache"]["age_secs"] = json!(9999);
-    let (accepted, _) = oracle(&aged, "cache-2", &cache_nonce_2).await;
+    let age = aged
+        .pointer_mut("/result/_meta/io.mcp-gateway~1cache/age_secs")
+        .unwrap_or_else(|| panic!("premise: the signed hit carries the marker: {second}"));
+    *age = json!(9999);
+    let (accepted, stderr) = oracle(&aged, "cache-2", &cache_nonce_2).await;
     assert!(!accepted, "a hit with a changed age verified: {aged}");
+    assert!(
+        stderr.contains("MAC mismatch"),
+        "the oracle failed for another reason: {stderr}"
+    );
     assert_ne!(signature_of(&first), signature_of(&second));
     gateway.stop().await;
 }

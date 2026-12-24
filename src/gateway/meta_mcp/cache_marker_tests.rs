@@ -203,8 +203,11 @@ async fn g1_two_cached_steps_give_the_older_age_and_no_storing_call() {
     assert_eq!(gates[0].reads(), 2, "premise: both steps were hits");
     let mark =
         marker(&response).unwrap_or_else(|| panic!("the chain carries no marker: {response}"));
-    let age = mark["age_secs"].as_u64().unwrap_or(0);
-    assert!(age >= moved, "age_secs {age}, want the older {moved}");
+    let age = mark["age_secs"].as_u64().unwrap_or(u64::MAX);
+    assert!(
+        (moved..=moved + 1).contains(&age),
+        "age_secs {age}, want the older {moved}"
+    );
     assert!(
         mark.get("stored_by").is_none(),
         "a two-entry answer named one storing call: {response}"
