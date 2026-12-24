@@ -255,16 +255,23 @@ def run_in_group(cmd: list[str], limit: int, log: Path, env: dict | None = None)
     return Outcome(proc.returncode, output, timed_out)
 
 
-def group_gone(pgid: int) -> bool:
+def group_gone(pgid: int, killpg=None, polls: int = 100) -> bool:
     """Kills what is left of the group (a test that spawned a server, say) and
-    waits up to 10 s for it to be empty."""
-    try:
-        os.killpg(pgid, signal.SIGKILL)
-        for _ in range(100):
-            os.killpg(pgid, 0)
+    waits up to 10 s (polls of 0.1 s) for it to be empty. Only "no such process"
+    means empty: macOS has answered EPERM for a group that was going away (its
+    last members likely zombies), so EPERM counts as still there and polling
+    goes on. `killpg` (os.killpg when None; Windows has none) and `polls` are
+    the self-test's seams."""
+    killpg = killpg or os.killpg
+    for n in range(polls + 1):
+        try:
+            killpg(pgid, signal.SIGKILL if n == 0 else 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            pass
+        if n < polls:
             time.sleep(0.1)
-    except ProcessLookupError:
-        return True
     return False
 
 
@@ -1376,6 +1383,28 @@ def schemata_driver_self_test() -> tuple[int, list[str]]:
                 except ProcessLookupError:
                     alive = False
             expect("D9 the hung row's child process is killed too", alive, False)
+
+            # group_gone on a stand-in for os.killpg (no race needed): each call answers with the next reply, None
+            # for a group still there, after the list EPERM.
+            def answers(*replies):
+                queue = list(replies)
+
+                def stand_in(pgid, sig):
+                    reply = queue.pop(0) if queue else PermissionError
+                    if reply is not None:
+                        raise reply()
+                return stand_in
+
+            try:
+                gone = group_gone(1, answers(PermissionError, PermissionError, ProcessLookupError), polls=5)
+            except PermissionError:
+                gone = "raised EPERM"
+            expect("R-EPERM EPERM twice, then no such process: the group is gone", gone, True)
+            try:
+                gone = group_gone(1, answers(), polls=3)
+            except PermissionError:
+                gone = "raised EPERM"
+            expect("R-EPERM EPERM until the polls run out: a leak", gone, False)
             # MUT.5: a batch builds only what its rows need, the lib test crate one part at a time,
             # so no single compile holds the whole crate (a hosted runner dies under it).
             parted = {**killed, "parts": {"1": ["m::t1"],
