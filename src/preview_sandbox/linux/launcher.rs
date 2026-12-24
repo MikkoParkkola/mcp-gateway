@@ -235,7 +235,18 @@ pub(super) async fn launch_with(
             match served {
                 Some(Ok(SetupStatus::Done)) => {
                     let isolation = prepared.isolation();
-                    return (Ok(Started { child, isolation }), None);
+                    match Started::new(child, isolation) {
+                        Ok(started) => return (Ok(started), None),
+                        Err(back) => {
+                            child = *back;
+                            (
+                                Refusal::Step(
+                                    "launching the preview (its stdio was not piped)".into(),
+                                ),
+                                How::Reported,
+                            )
+                        }
+                    }
                 }
                 Some(Ok(SetupStatus::Refused { step, denied })) => (
                     step.refusal(denied, HostFacts::read().restricts_userns()),

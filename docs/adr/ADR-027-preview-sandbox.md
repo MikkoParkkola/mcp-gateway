@@ -315,18 +315,38 @@ Seatbelt matches the text. The target's environment is the plan's plus `MCP_PREV
 **Cleanup.** The launcher kills the run phase's process group. macOS has no unprivileged way to kill a
 descendant that calls `setsid` or double-forks (no PID namespace, no subreaper, no cgroups; kqueue `NOTE_TRACK`
 returns `ENOTSUP`); measured here, one survives and is reparented to launchd. Every process inherits
-`MCP_PREVIEW_MARK=<preview id>`. After the group kill the launcher reads each candidate's environment as whole
-entries through `KERN_PROCARGS2` (via a safe crate, `sysinfo`'s process environment reader the candidate,
-confirmed by the source-read gate below; never by parsing `ps` text, which a process can shape), matches the
-exact entry, considers only pids that started after the preview began, never the gateway's own pid, SIGKILLs
-each match, and repeats the scan until one finds no marked pid, with a 2 s deadline. It fails closed: a
-process of the gateway's user, started after the preview began, whose environment cannot be read counts as a
-survivor, never as clean; a pid left at the
-deadline is listed, and after a fetch it refuses the run phase. Immediately before each signal it re-reads that
-pid's start time and marker; if either changed (the pid was reused), it does not signal and reports the pid
-instead. macOS has no pidfd, so a race remains between that check and the signal: a reuse inside it needs the PID counter to wrap past every other process in the instant between two system calls. That residual is named here and the report says "killed or reported", never more. The scan runs after the fetch phase as well as after the run phase. The report lists by pid every
-match it found and whether it was killed. A process that `exec`s itself with an empty environment is not found; it is still
-sandboxed with no network. No text on macOS says the processes are "gone" or "stopped"; it reports the group
+`MCP_PREVIEW_MARK=<preview id>`. After the group kill the launcher scans. A pass lists every pid in one fill, into
+a buffer ten slots below the kernel's cap (`nprocs + 20`) from one size query: a fill that uses every slot may have
+been cut, and the pass is unresolved (the kernel's own cap can bite first only if more than ten processes ended
+between the two calls and a burst of starts followed). It reads every listed identity first: unique id, pid version, real and effective user, zombie
+or not (`proc_pidinfo` flavour 18, by ADR-030's 2026-12-23 amendment). These are out: the gateway's own pid, a
+process the kernel will not show us (EPERM: another user's, or set-uid), another real or effective user, and a unique
+id below the preview root's. It then reads each remaining environment as whole entries through `KERN_PROCARGS2` (one
+`sysctl` call in the same module; never by parsing `ps` text, which a process can shape), then the identity again.
+With the same identity in both reads, which also ties the read to one program image (an exec takes a new pid
+version), the exact marker entry means one SIGKILL bound to that pid and pid version
+(`proc_signal_with_audittoken`). The kernel signals that process or nobody, so no stranger is ever hit. macOS
+previews are promised on macOS 15 or later, the oldest system CI can still run; without the call, macOS previews are
+refused, and nothing is killed by pid. The call's presence decides, not a version check, so macOS 14.4 to 14.8, which
+have it, get previews untested and unpromised. A zombie counts as settled only when
+the pass before read the same unique id as a zombie; seen for the first time, it may have forked after the list, and
+it costs one more pass. Anything else (gone or changed between reads, unreadable, a refused kill) is unresolved. The
+scan ends clean on a pass with nothing marked and nothing unresolved: every preview process alive at the list was in
+it, and none is left; every process killed was then no longer listed, or a settled zombie, so the report may call
+it killed. Otherwise another pass runs, up to a 2 s deadline after which no pass and no kill starts (one already
+handed to the kernel may still arrive a moment later; a pass begun in time may end a few milliseconds after it, and
+its verdict stands) and the result
+is unclean. Measured beside a load of 43 short processes a second under the same user, on a 3-core virtual M1
+(unoptimized test build): 50 of 50 scans clean, at most 4 passes, median 10.5 ms, longest 495 ms; 15 pids were
+unresolved over the 50 scans, all gone before a read. A kill answered ESRCH is no kill (an exec may have taken a new pid version); the next pass reads the
+process again. The report keys kills by unique id and says "killed" only if the scan ends clean, "signalled"
+otherwise. An unclean scan refuses: after a fetch the run phase does not start; after the run phase the request
+answers 500 and the preview's home is kept, as after a watchdog kill. Named limits: a listed pid reused before its
+first read, which needs the pid counter (pids are handed out in sequence) to wrap fully between the process's own
+start and the reuse, and the reuse itself to land in the milliseconds between the list and the read; and a process that
+`exec`s itself with an empty environment, or drops the marker by an exec while a marked child lives on, is not found;
+it is still sandboxed with no network. The scan runs after the fetch phase as well as after the run phase. No text
+on macOS says the processes are "gone" or "stopped"; it reports the group
 kill and the scan.
 
 **The home's teardown removes one file and two empty directories, never a tree** (amended 2026-12-20). Each
@@ -422,6 +442,30 @@ dir, runs the run profile against `/bin/cat <canary>` and requires `EPERM`, then
 other result, `sandbox-exec` missing included, refuses every command preview with the reason. ENOENT never
 counts as a working sandbox.
 
+The probe's canary lies in a fresh folder in the data dir, and its profile hides the same list every preview
+hides (`gateway_own_paths`, with the same extra paths as the launch), so the probe runs the product's own
+profile. A pass cannot single out the list: the run profile denies by default, so outside the preview home the
+canary is unreadable with or without its entry; a row checks instead that the plan the probe runs holds the data
+folder and the route's extra folder (and off macOS the config folder). A pass shows that this one read was denied, not
+that every rule of the profile holds. Before the run the gateway reads its canary back itself, outside the sandbox,
+and refuses if that fails, so a refusal from anything but the sandbox never counts; a capture past its 64 KiB cap
+refuses instead of being judged. The target is a shell that prints a start line and then becomes `cat` reading the canary, so the
+helper's exit status is the read's own; the answer is "available" only for that start line, a normal exit
+with a non-zero status and the whole line `cat: <canary>: Operation not permitted`, with
+`LC_ALL=C` so the words cannot arrive translated. The helper is started through `/bin/sh`, which closes every
+descriptor above 2 first, so descriptors the gateway itself inherited (from make, a service manager, a
+terminal multiplexer) never make it refuse. On macOS a protected path with no entry at all is left out of the
+profile, since the helper takes resolved paths only; one whose entry exists but does not resolve (a dangling
+or looping link) refuses. The limit
+is small: everything under `/Users` is denied except the interpreter folders the profile reopens, so it concerns
+only a gateway folder outside `/Users`, or inside a reopened interpreter folder, that is created while a preview runs.
+
+Before the macOS switch-on, the probe also checks that the kernel can kill by identity (previews are promised on macOS 15 or later;
+the function lookup decides, so 14.4 to 14.8 get previews untested and unpromised; the scan's call), and refuses a system without it with that one reason, saying "macOS 15 or later"; the switch-on passes the probe the
+same extra protected paths the launch gets (the loaded config file's folder, `protected_dir`), through the one
+argument both take; and the interpreter check (`<interpreter> --version` under the run profile) comes with
+the interpreter work, not with this probe.
+
 ### Windows
 
 Command previews are refused (SBX.5): "command previews need a sandbox this platform does not have in 4.0.0".
@@ -459,7 +503,7 @@ refused host has no `Isolation`, only the refusal.
   commit adds the pinned dependency, its source is read from the crate cache before any code calls it, and
   cargo-deny and the repo's supply-chain checks run on it. For the seccomp filter (`seccompiler`) the read
   confirms `apply_filter` and the `BpfProgram` type have no `unsafe` in their public API (a reviewer read them
-  as safe; not yet re-read here); for the macOS process-environment reader (`sysinfo`, the candidate), the same. If either needs `unsafe`,
+  as safe; not yet re-read here). The macOS process-environment read needs no crate: it is ADR-030's amendment. If the filter needs `unsafe`,
   work stops and it becomes an ADR-016-style maintainer decision, not one taken in the PR.
 
 ## Acceptance (the sandbox's tests prove these; each denial has its positive control)

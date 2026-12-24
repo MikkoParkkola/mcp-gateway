@@ -321,10 +321,12 @@ def buckets(root: pathlib.Path, *, ci_only=None):
     """(RUN forms, ALREADY forms, CI_ONLY form -> reason)."""
     table = CI_ONLY if ci_only is None else ci_only
     run = _forms_of((root / RUN_LIST).read_text()) if (root / RUN_LIST).exists() else set()
-    pre_push = root / "scripts/dev/pre-push.sh"
-    # pre-push.sh is read only to credit forms it already runs: a line it writes some other way earns nothing.
-    already = ({_form(e.script, e) for e in workflow_shell.executions(pre_push.read_text(), workflow_shell.ShellLines.SKIP)}
-               if pre_push.exists() else set())
+    # pre-push.sh and the checks script it runs first are read only to credit forms they already run: a line
+    # either writes some other way earns nothing.
+    already = {_form(e.script, e)
+               for name in ("pre-push.sh", "pre-push-checks.sh") if (root / "scripts/dev" / name).exists()
+               for e in workflow_shell.executions((root / "scripts/dev" / name).read_text(),
+                                                  workflow_shell.ShellLines.SKIP)}
     return run, already, {**table, **_scan(root, ci_only_lines=None if ci_only is None else {})[1]}
 
 

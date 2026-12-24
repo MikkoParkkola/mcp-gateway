@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The macOS [`ProcessTable`]: libproc for the tree, the start times and the
 //! process state; signals by pid after an identity re-read. ADR-030 allows
-//! `unsafe` here, for `proc_listallpids`, `proc_pidinfo` and (its amendment,
-//! for the preview's memory watchdog) `proc_pid_rusage` only.
+//! `unsafe` here, for `proc_listallpids`, `proc_pidinfo` and, by its
+//! amendments, `proc_pid_rusage` (the preview's memory watchdog), `sysctl`
+//! and `dlsym` (the preview's escapee scan) only.
 //!
 //! macOS has no pidfd, so the sweep reaches every process by bare pid: it stops
 //! the process first, re-reads its identity, and only then kills (the sweep's
@@ -380,6 +381,292 @@ pub(crate) fn footprint(pid: u32) -> Option<u64> {
     // valid in any case.
     let record = unsafe { record.assume_init() };
     Some(record.ri_phys_footprint)
+}
+
+/// The most bytes one argument record may hold: macOS's `ARG_MAX`.
+#[cfg(target_os = "macos")]
+const PROCARGS_CAP: usize = 1 << 20;
+
+/// The slots the escapee scan's list leaves under the kernel's own cap.
+#[cfg(target_os = "macos")]
+const UNDER_CAP: usize = 10;
+
+/// The pid list for the escapee scan, from one size query and one fill. The
+/// size query answers the kernel's cap, `nprocs + 20`, and the fill applies
+/// that cap again; the buffer is ten slots smaller, so it binds first and a
+/// fill that uses every slot is `MaybeCut`. The kernel's cap can bite first
+/// only if more than ten processes ended between the two calls and a burst
+/// of starts followed (ADR-027's named limit). `None` when either fails.
+#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the escapee scan lists through it once wired")
+)]
+pub(crate) fn listing() -> Option<crate::transport::procargs::Listed> {
+    use crate::transport::procargs::Listed;
+    // SAFETY: contract 1 and 6: a null buffer with a zero length is the
+    // documented size query; it writes nothing and returns a count.
+    let cap = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    let slots = usize::try_from(cap)
+        .ok()?
+        .checked_sub(UNDER_CAP)
+        .filter(|slots| *slots > 0)?
+        .min(SLOT_CAP);
+    let bytes = i32::try_from(slots.checked_mul(size_of::<i32>())?).ok()?;
+    let mut pids = vec![0_i32; slots];
+    // SAFETY: contract 1 and 2: `pids` is a live, writable buffer of
+    // exactly `bytes` bytes, 4-byte aligned as an `i32` slice, and the
+    // kernel writes at most `bytes` into it.
+    let returned = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+    let (count, whole) = match judge_fill(returned, slots) {
+        Fill::Complete(count) => (count, true),
+        Fill::Again => (slots, false),
+        Fill::Failed => return None,
+    };
+    let listed = pids[..count]
+        .iter()
+        .filter_map(|pid| u32::try_from(*pid).ok().filter(|pid| *pid > 0))
+        .collect();
+    Some(if whole {
+        Listed::Whole(listed)
+    } else {
+        Listed::MaybeCut(listed)
+    })
+}
+
+/// `proc_pidinfo`'s flavour that returns `proc_bsdinfo` and the process's
+/// unique identity together (`PROC_PIDT_BSDINFOWITHUNIQID`).
+#[cfg(target_os = "macos")]
+const BSDINFO_WITH_UNIQID: i32 = 18;
+
+/// `struct proc_uniqidentifierinfo`, which libc does not define; the
+/// kernel writes every field, the scan reads the two ids.
+#[repr(C)]
+#[derive(Clone, Copy)]
+#[allow(
+    dead_code,
+    reason = "an FFI record: the kernel fills fields the scan never reads"
+)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "the kernel's own field names, kept for matching the header"
+)]
+struct UniqIdentifierInfo {
+    p_uuid: [u8; 16],
+    p_uniqueid: u64,
+    p_puniqueid: u64,
+    p_idversion: i32,
+    p_orig_ppidversion: i32,
+    p_reserve2: u64,
+    p_reserve3: u64,
+}
+const _: () = assert!(size_of::<UniqIdentifierInfo>() == 56);
+const _: () = assert!(std::mem::offset_of!(UniqIdentifierInfo, p_uniqueid) == 16);
+const _: () = assert!(std::mem::offset_of!(UniqIdentifierInfo, p_idversion) == 32);
+
+/// `struct proc_bsdinfowithuniqid`: the record flavour 18 writes.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct BsdInfoWithUniqId {
+    pbsd: libc::proc_bsdinfo,
+    p_uniqidentifier: UniqIdentifierInfo,
+}
+
+/// `pid`'s identity for the escapee scan: unique id, pid version, real and
+/// effective user, and whether it is a zombie (zombies are asked for).
+/// Read under contracts 1, 3 and 10.
+#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the escapee scan reads identities once wired")
+)]
+pub(crate) fn identity(pid: u32) -> crate::transport::procargs::Ident {
+    use crate::transport::procargs::Ident;
+    let (Ok(asked), Ok(size)) = (
+        i32::try_from(pid),
+        i32::try_from(size_of::<BsdInfoWithUniqId>()),
+    ) else {
+        return Ident::Failed;
+    };
+    let mut record = std::mem::MaybeUninit::<BsdInfoWithUniqId>::zeroed();
+    // SAFETY: contract 1, 3 and 10: `record` is a live, writable, properly
+    // aligned `proc_bsdinfowithuniqid` of exactly `size` bytes, the record
+    // flavour 18 names, and the kernel writes at most `size`; the nonzero
+    // argument asks for zombies too.
+    let returned = unsafe {
+        libc::proc_pidinfo(
+            asked,
+            BSDINFO_WITH_UNIQID,
+            1,
+            record.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if returned <= 0 {
+        return match miss_of(std::io::Error::last_os_error().raw_os_error()) {
+            Miss::Gone => Ident::Gone,
+            Miss::Foreign => Ident::Denied,
+            Miss::Failed => Ident::Failed,
+        };
+    }
+    if returned != size {
+        return Ident::Failed;
+    }
+    // SAFETY: contract 3: the call returned the full record's size, so every
+    // field was written; the record is plain integers and arrays, for which
+    // the zeroed start state is valid in any case.
+    let record = unsafe { record.assume_init() };
+    if record.pbsd.pbi_pid != pid {
+        return Ident::Failed;
+    }
+    Ident::Known {
+        uniqueid: record.p_uniqidentifier.p_uniqueid,
+        idversion: record.p_uniqidentifier.p_idversion.cast_unsigned(),
+        ruid: record.pbsd.pbi_ruid,
+        euid: record.pbsd.pbi_uid,
+        zombie: record.pbsd.pbi_status == SZOMB,
+    }
+}
+
+/// `audit_token_t`, eight 32-bit words. The kernel's lookup reads only
+/// `val[5]` (the pid) and `val[7]` (the pid version).
+#[repr(C)]
+struct AuditToken {
+    val: [u32; 8],
+}
+const _: () = assert!(size_of::<AuditToken>() == 32);
+
+/// The token for one identity: pid and pid version, every other word zero.
+#[cfg_attr(
+    all(target_os = "macos", not(test)),
+    expect(dead_code, reason = "the escapee scan kills through it once wired")
+)]
+fn token(pid: u32, idversion: u32) -> AuditToken {
+    let mut val = [0; 8];
+    val[5] = pid;
+    val[7] = idversion;
+    AuditToken { val }
+}
+
+/// libproc.h: `int proc_signal_with_audittoken(audit_token_t *, int)`.
+#[cfg(target_os = "macos")]
+type SignalWithToken = unsafe extern "C" fn(*mut AuditToken, libc::c_int) -> libc::c_int;
+
+/// The kill-by-identity call, looked up once at run time: it exists from
+/// macOS 14.4 on, and a binary that linked it would not start on older ones.
+#[cfg(target_os = "macos")]
+fn signal_with_token() -> Option<SignalWithToken> {
+    static FOUND: std::sync::OnceLock<Option<SignalWithToken>> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        // `RTLD_DEFAULT` on Darwin is `(void *)-2`: search every loaded image.
+        let every_image = std::ptr::without_provenance_mut::<libc::c_void>(usize::MAX - 1);
+        // SAFETY: contract 10: `every_image` is Darwin's search-everything
+        // handle and the name is a NUL-terminated literal; dlsym only reads
+        // them and returns the symbol's address or null.
+        let address = unsafe { libc::dlsym(every_image, c"proc_signal_with_audittoken".as_ptr()) };
+        if address.is_null() {
+            return None;
+        }
+        // SAFETY: contract 10: a non-null address dlsym returned for this
+        // name is libproc's function of exactly the `SignalWithToken` type.
+        Some(unsafe { std::mem::transmute::<*mut libc::c_void, SignalWithToken>(address) })
+    })
+}
+
+/// Whether this macOS has the kill by identity; without it macOS previews
+/// are refused, never killed by pid.
+#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the macOS launch path asks it once wired")
+)]
+pub(crate) fn kill_available() -> bool {
+    signal_with_token().is_some()
+}
+
+/// SIGKILL to the process with this pid and pid version, or to nobody: the
+/// kernel looks the identity up and answers ESRCH when no such one exists.
+#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the escapee scan kills through it once wired")
+)]
+pub(crate) fn kill_identity(pid: u32, idversion: u32) -> crate::transport::procargs::Killed {
+    use crate::transport::procargs::Killed;
+    let Some(signal) = signal_with_token() else {
+        return Killed::Failed;
+    };
+    let mut token = token(pid, idversion);
+    // SAFETY: contract 10: `token` is a live `audit_token_t` the call only
+    // reads; `signal` is the function `signal_with_token` found.
+    let returned = unsafe { signal(&raw mut token, libc::SIGKILL) };
+    if returned == 0 {
+        return Killed::Sent;
+    }
+    // libproc answers -1 with errno set, or the errno itself.
+    let errno = if returned == -1 {
+        std::io::Error::last_os_error().raw_os_error()
+    } else {
+        Some(returned)
+    };
+    if errno == Some(ESRCH) {
+        Killed::NoSuchIdentity
+    } else {
+        Killed::Failed
+    }
+}
+
+/// Whether `pid`'s start-time environment holds `marker` as a whole entry.
+/// ADR-030's amendment for the preview's escapee scan: the one `sysctl`
+/// call added. The record holds the process's command line and
+/// environment; neither leaves this function (contract 9). `record` is the
+/// one buffer the caller keeps for a whole scan: it is sized here and wiped
+/// again before this returns, so no read's bytes outlive it.
+#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the macOS preview's escapee scan reads it once the preview is wired"
+    )
+)]
+pub(crate) fn marked(
+    pid: u32,
+    marker: &[u8],
+    record: &mut Vec<u8>,
+) -> crate::transport::procargs::Mark {
+    use crate::transport::procargs::{Mark, decode};
+    let Ok(pid) = libc::c_int::try_from(pid) else {
+        return Mark::Unreadable;
+    };
+    let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    record.clear();
+    record.resize(PROCARGS_CAP, 0);
+    let mut len: libc::size_t = record.len();
+    // SAFETY: contract 1 and 9: `name` is a live array of the three ints
+    // the call is told; `record` is a Rust-owned, initialised buffer of
+    // exactly `len` bytes, so the kernel writes at most its length and
+    // stores the bytes it wrote in `len`; no new value is set.
+    let returned = unsafe {
+        libc::sysctl(
+            name.as_mut_ptr(),
+            3,
+            record.as_mut_ptr().cast(),
+            &raw mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let mark = match record.get(..len) {
+        Some(bytes) if returned == 0 && !bytes.is_empty() && len < record.len() => {
+            decode(bytes, marker)
+        }
+        _ => Mark::Unreadable,
+    };
+    // Wiped after every read, in a way the compiler keeps; the length and
+    // capacity stay for the scan's next read.
+    zeroize::Zeroize::zeroize(record.as_mut_slice());
+    mark
 }
 
 /// One reading for the sweep: the whole table, with the seeds a complete scan

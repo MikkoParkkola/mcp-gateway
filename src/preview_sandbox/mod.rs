@@ -23,6 +23,13 @@ mod helper_args;
 mod launch;
 #[cfg(target_os = "linux")]
 mod linux;
+// The Linux sandbox, and the macOS probe, which only its test door reaches
+// until the macOS flip.
+#[cfg(any(
+    target_os = "linux",
+    all(unix, any(test, feature = "sandbox-fixtures"))
+))]
+mod own_paths;
 // Compiled in every unix test build too, so its pure rows (test part 1)
 // run on Linux CI as well as on macOS.
 #[cfg(any(target_os = "macos", all(test, unix)))]
@@ -79,8 +86,6 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use serde::Serialize;
-#[cfg(target_os = "linux")]
-use tokio::io::AsyncReadExt as _;
 
 /// The command to preview: a program and its arguments, as typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,15 +94,112 @@ pub struct Target {
     pub args: Vec<OsString>,
 }
 
-/// A sandboxed preview process. Its stdio is piped: the caller speaks MCP on
-/// stdin and stdout. Its stderr belongs to the previewed package as much as
-/// to the sandbox, so nothing on it is a refusal: the sandbox's own refusals
-/// arrive authenticated before `Started` exists. Dropping `child` ends the
-/// sandbox and everything in it.
+/// A sandboxed preview. Its stdio is piped: the caller speaks MCP on `stdin`
+/// and `stdout`. Its `stderr` belongs to the previewed package as much as to
+/// the sandbox, so nothing on it is a refusal: the sandbox's own refusals
+/// arrive authenticated before `Started` exists. `preview` is the sandbox
+/// itself: [`Preview::end`] tears it down, and dropping it does too.
 #[derive(Debug)]
 pub struct Started {
-    pub child: tokio::process::Child,
+    pub stdin: tokio::process::ChildStdin,
+    pub stdout: tokio::process::ChildStdout,
+    pub stderr: tokio::process::ChildStderr,
     pub isolation: Isolation,
+    pub preview: Preview,
+}
+
+impl Started {
+    /// A started preview from its process, whose stdin, stdout and stderr
+    /// were piped; the process back, boxed, when one of them is missing.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(
+            dead_code,
+            reason = "only the Linux launch and the route's rows make one until the macOS launch"
+        )
+    )]
+    pub(crate) fn new(
+        mut child: tokio::process::Child,
+        isolation: Isolation,
+    ) -> Result<Self, Box<tokio::process::Child>> {
+        match (child.stdin.take(), child.stdout.take(), child.stderr.take()) {
+            (Some(stdin), Some(stdout), Some(stderr)) => Ok(Self {
+                stdin,
+                stdout,
+                stderr,
+                isolation,
+                preview: Preview::new(child),
+            }),
+            (stdin, stdout, stderr) => {
+                (child.stdin, child.stdout, child.stderr) = (stdin, stdout, stderr);
+                Err(Box::new(child))
+            }
+        }
+    }
+}
+
+/// The running sandbox of one preview, by its end of life. On Linux the
+/// process is `unshare`, whose kill takes the namespace's PID 1 and
+/// everything in it; dropping a `Preview` kills it too (`kill_on_drop`).
+#[derive(Debug)]
+pub struct Preview {
+    child: tokio::process::Child,
+}
+
+impl Preview {
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(
+            dead_code,
+            reason = "only the Linux launch and the route's rows make one until the macOS launch"
+        )
+    )]
+    pub(crate) fn new(child: tokio::process::Child) -> Self {
+        Self { child }
+    }
+
+    /// Waits for the preview's natural end and gives its exit status.
+    ///
+    /// # Errors
+    ///
+    /// The wait's own error.
+    pub async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        self.child.wait().await
+    }
+
+    /// The exit status if the preview has ended, without waiting.
+    ///
+    /// # Errors
+    ///
+    /// The check's own error.
+    pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.child.try_wait()
+    }
+
+    /// The preview's own process id while it runs (Linux: `unshare`'s).
+    #[must_use]
+    pub fn id(&self) -> Option<u32> {
+        self.child.id()
+    }
+
+    /// Sends the kill now, without waiting: the teardown starts before any
+    /// task that reaps the preview has run.
+    ///
+    /// # Errors
+    ///
+    /// The kill's own error, for one that has already been reaped.
+    pub fn kill(&mut self) -> std::io::Result<()> {
+        self.child.start_kill()
+    }
+
+    /// Ends the preview: kills it (again, if [`Preview::kill`] already did:
+    /// harmless before the reap, the pid is not yet free) and waits for it
+    /// to be reaped, so the kill cannot reach a reused pid. Whether the reap
+    /// was confirmed.
+    pub async fn end(mut self) -> bool {
+        let _ = self.child.start_kill();
+        self.child.wait().await.is_ok()
+    }
 }
 
 /// What the sandbox enforced, built from the same table that drove the binds,
@@ -266,7 +368,7 @@ pub(crate) struct StartFailed {
             reason = "only the Linux sandbox and the preview route read it"
         )
     )]
-    pub(crate) unreaped: Option<tokio::process::Child>,
+    pub(crate) unreaped: Option<Preview>,
 }
 
 /// The gateway's own binary, which the sandbox runs as its helper: the one
@@ -388,13 +490,64 @@ pub async fn probe_with_helper(gateway: &std::path::Path) -> Result<(), Refusal>
 #[cfg(target_os = "linux")]
 async fn probe_stderr(stderr: Option<tokio::process::ChildStderr>) -> String {
     let mut text = String::new();
-    if let Some(stderr) = stderr {
-        let mut capped = stderr.take(64 * 1024);
-        let read = capped.read_to_string(&mut text);
-        let _ = tokio::time::timeout(Duration::from_secs(1), read).await;
-    }
+    let read = read_capped_into(stderr, &mut text);
+    let _ = tokio::time::timeout(Duration::from_secs(1), read).await;
     text
 }
+
+/// Up to 64 KiB of `reader` into `text`; what was read stays there if the
+/// caller gives up first. The one cap every probe reads its sandbox with.
+/// True when the reader held more than the cap, so a caller that judges the
+/// text can refuse a capture that was cut instead of judging part of it.
+#[cfg(any(
+    target_os = "linux",
+    all(target_os = "macos", any(test, feature = "sandbox-fixtures"))
+))]
+async fn read_capped_into<R: tokio::io::AsyncRead + Unpin>(
+    reader: Option<R>,
+    text: &mut String,
+) -> bool {
+    use tokio::io::AsyncReadExt as _;
+    const CAP: u64 = 64 * 1024;
+    let Some(reader) = reader else {
+        return false;
+    };
+    // One byte past the cap tells a full capture from one that was cut: the
+    // read used the whole limit only if the reader held more than the cap.
+    let mut capped = reader.take(CAP + 1);
+    let _ = capped.read_to_string(text).await;
+    capped.limit() == 0
+}
+
+/// The macOS probe with the gateway binary, the launcher seam, the canary's
+/// place and the route's extra protected paths named, for the macOS
+/// integration rows. Test builds only.
+///
+/// # Errors
+///
+/// The [`Refusal`] the probe answers.
+#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[doc(hidden)]
+pub async fn probe_macos_with_helper(
+    gateway: &std::path::Path,
+    launcher: Launcher,
+    place: CanaryPlace,
+    extra: &[PathBuf],
+) -> Result<(), Refusal> {
+    macos::probe_run::probe_with(gateway, launcher, place, extra).await
+}
+
+/// The macOS probe's seams: where its canary lies, and whether it finds the
+/// launcher.
+#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[doc(hidden)]
+pub use macos::probe_run::{CanaryPlace, Launcher};
+
+/// The shell step that starts the macOS helper with descriptors 0 to 2
+/// alone, for the macOS rows, which start the helper the same way.
+#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[doc(hidden)]
+pub use macos::probe_run::HELPER_START;
 
 /// The probe that got no answer by its deadline.
 fn probe_unanswered() -> Refusal {

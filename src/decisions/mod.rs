@@ -291,10 +291,9 @@ impl DecisionSet {
         true
     }
 
-    /// Replace one backend's changed files that its pass could not read or
-    /// parse. Listed from the next refresh: the tick calls this, then
-    /// [`Self::set_capability_changes`], under one lock, so one pass is one
-    /// refresh and the source never goes unavailable over a bad file.
+    /// Set the changed files one backend's pass left unjudged, shown from the
+    /// next refresh. The tick calls this and the change setter under a single
+    /// lock: a pass is one refresh, and a bad file never makes it unavailable.
     pub(crate) fn set_capability_unreadable(
         &mut self,
         backend: &str,
@@ -531,6 +530,7 @@ impl UnreadableReason {
             Self::NotAReadableFile => "not_a_readable_file",
             Self::NoPermission => "no_permission",
             Self::DidNotParse => "did_not_parse",
+            Self::ChangedWhileChecked => "changed_while_checked",
         }
     }
 }
@@ -628,10 +628,9 @@ pub(crate) struct Shared {
     /// Serializes the resolve route: one resolve at a time, so a second
     /// resolve of an id sees what the first one changed.
     resolve: tokio::sync::Mutex<()>,
-    /// What each resolved item id answered, one per scope digest it was
-    /// resolved at (a later refusal reopens a request under the same id), so
-    /// a retry of any of them is answered from this and writes nothing. Held
-    /// in memory: item ids do not survive a restart.
+    /// The answer each resolved item id gave, kept per scope digest it was
+    /// resolved at (a later refusal reopens a request under that id): a retry
+    /// of any is answered here and writes nothing. In memory, lost on restart.
     outcomes: parking_lot::Mutex<BTreeMap<String, Vec<Outcome>>>,
 }
 
@@ -776,10 +775,9 @@ impl Shared {
     }
 }
 
-/// The subject, agent and capability a note refused for a missing grant, or
-/// `None` for every note the projection excludes: allowed, another reason, no
-/// subject or no proven agent. `MissingGrant` is reached only for a personal
-/// capability.
+/// Subject, agent and capability of a note refused for want of a grant; `None`
+/// for each note the projection leaves out (allowed, another reason, no subject
+/// or no proven agent). `MissingGrant` comes only from a personal capability.
 fn access_key(event: &IdentityGrantAuditEvent) -> Option<(AccessKey, String)> {
     if event.allowed || event.reason != IdentityGrantDecisionReason::MissingGrant {
         return None;

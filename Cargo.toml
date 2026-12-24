@@ -403,7 +403,7 @@ required-features = ["task-sdk-recovery"]
 
 # The preview sandbox's integration rows call its test-only doors. They need
 # `--features sandbox-fixtures` (CI builds --all-features); without it cargo
-# skips these four targets.
+# skips these six targets.
 [[test]]
 name = "preview_sandbox_linux"
 path = "tests/preview_sandbox_linux.rs"
@@ -417,6 +417,16 @@ required-features = ["sandbox-fixtures"]
 [[test]]
 name = "preview_sandbox_inherited_fd"
 path = "tests/preview_sandbox_inherited_fd.rs"
+required-features = ["sandbox-fixtures"]
+
+[[test]]
+name = "preview_sandbox_macos"
+path = "tests/preview_sandbox_macos.rs"
+required-features = ["sandbox-fixtures"]
+
+[[test]]
+name = "preview_sandbox_macos_probe"
+path = "tests/preview_sandbox_macos_probe.rs"
 required-features = ["sandbox-fixtures"]
 
 [[test]]

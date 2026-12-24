@@ -427,6 +427,8 @@ Single-binary gateway. An AI client talks to the compact meta-surface, and the g
 
 Embedded web UI at `/ui`: live status, searchable tools, server health, a read-only control-plane view, and a config viewer. Operator dashboard at `/dashboard`, which needs the admin credential — on a loopback bind `serve` prints a single-use link to open it with, since a browser cannot attach an `Authorization` header to a navigation. Cost tracking at `/ui#costs`. All served from the same binary and port, with no frontend build step.
 
+A new web UI is in preview at `/ui/overview`. Some of its pages are not built yet and say so, with a link back to the classic page (`/ui/classic`, the same page `/ui` serves).
+
 ### Security and governance
 
 | Feature | Description | Docs |

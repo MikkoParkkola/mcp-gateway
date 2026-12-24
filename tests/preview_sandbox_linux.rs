@@ -55,9 +55,14 @@ async fn sandboxed_raw(program: &str, args: &[&str], protected: &[PathBuf]) -> O
         program: PathBuf::from(program),
         args: args.iter().map(Into::into).collect(),
     };
-    let Started { mut child, .. } = start(&target, protected).await?;
-    drop(child.stdin.take());
-    let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let Started {
+        stdin,
+        stdout: mut out,
+        stderr: mut err,
+        mut preview,
+        ..
+    } = start(&target, protected).await?;
+    drop(stdin);
     let run = async {
         let (mut stdout, mut stderr) = (String::new(), String::new());
         let (a, b) = tokio::join!(
@@ -66,7 +71,7 @@ async fn sandboxed_raw(program: &str, args: &[&str], protected: &[PathBuf]) -> O
         );
         a.and(b).expect("read the preview's output");
         (
-            child.wait().await.expect("wait for unshare"),
+            preview.wait().await.expect("wait for unshare"),
             stdout,
             stderr,
         )

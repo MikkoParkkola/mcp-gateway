@@ -24,6 +24,11 @@ cargo run -- serve --config gateway.yaml --log-level debug
 
 ### Full CI Check (Run Before Pushing)
 
+Before a push without a local build: `scripts/dev/pre-push-checks.sh`, the hook's quick checks (about five minutes;
+it needs the gate environment: `UV_MALWARE_CHECK=1 uv sync --locked --project scripts/gate-env`). It cannot see the
+replay of CI's script checks, nor anything that needs a build, such as the Rust boundary-pin tests in
+`src/gateway/meta_mcp/boundary_pins/`.
+
 ```bash
 cargo fmt --all -- --check && \
 scripts/dev/check-public-repo-hygiene.sh && \
@@ -433,7 +438,8 @@ We want your PR to merge fast. Here is what helps.
   `removed`, `fixed`, `security`. When that name is taken by an earlier PR under the same
   number, add `changelog.d/<number>-<n>.<type>.md` with the next unused `<n>` from 2 up, for
   example `526-2.fixed.md`. It holds your bullet(s) exactly as they should read in
-  CHANGELOG.md, for example `- doctor: report why a stdio backend died (#526)`. Do not edit
+  CHANGELOG.md, for example `- doctor: report why a stdio backend died (#526)`, with no tracker
+  id: cite the pull request as `(#N)`. Do not edit
   CHANGELOG.md itself: a shared section makes every open PR conflict whenever one merges.
   A PR that changes a shipped file without a fragment, or edits CHANGELOG.md
   by hand, fails the *Changelog fragment* check; a maintainer can apply the `no-changelog`

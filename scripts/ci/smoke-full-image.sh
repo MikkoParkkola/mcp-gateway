@@ -118,6 +118,16 @@ case "$(cat "${ANSWER}")" in
   *) fail "npx ran but produced unexpected output: $(cat "${ANSWER}")" ;;
 esac
 
+# npm's tar here is tar 8.2.0 behind docker/tar-adapter: the rows that matter
+# for an install (links dropped, ../ refused, damaged and cut-off archives
+# fail, .gitignore renamed, a local folder round trip), through the image's
+# own pacote, as the service user.
+if ! timeout -k 10 "${SOLVE_TIMEOUT}" docker run -e DO_NOT_TRACK=1 --rm --user 1001:1001 --pull never \
+  -v "$(cd "$(dirname "$0")" && pwd)/smoke-full-tar.js:/smoke-full-tar.js:ro" --entrypoint node \
+  "${IMAGE}" /smoke-full-tar.js; then
+  fail "npm's tar rows failed (see the PASS/FAIL lines above)"
+fi
+
 if ! probe "${SOLVE_TIMEOUT}" 'uvx --quiet cowsay==6.1 -t moo' uvx; then
   fail "uvx could not run a package: $(cat "${ANSWER}")"
 fi
@@ -335,6 +345,12 @@ backends:
     command: "node /case/slow.js"
     cwd: "/tmp"
     timeout: "60s"
+  # A real MCP server started through npx, as this image is for. Pinned, so an
+  # upstream release cannot turn the gate red.
+  everything:
+    command: "npx -y @modelcontextprotocol/server-everything@2.5.0"
+    cwd: "/tmp"
+    timeout: "180s"
 YAML
 in_volume 'test ! -e /case/started && test ! -e /case/release && test ! -e /case/done' \
   || fail "the call case's volume holds a marker before the gateway started"
@@ -374,6 +390,16 @@ INIT_BODY="$(cat "${CALLDIR}/init.body")"
   || fail "the call case answered initialize with no JSON-RPC body: ${INIT_BODY} $(call_log_tail)"
 SESSION="$(tr -d '\r' < "${CALLDIR}/init.headers" | sed -n 's/^[Mm][Cc][Pp]-[Ss]ession-[Ii][Dd]: *//p' | head -1)"
 mcp_post 10 '{"jsonrpc":"2.0","method":"notifications/initialized"}' -o /dev/null
+mcp_post 240 '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"gateway_list_tools","arguments":{"server":"everything"}}}' \
+  -o "${CALLDIR}/list.body" || fail "the npx backend's tool listing did not answer: $(call_log_tail)"
+LIST_BODY="$(cat "${CALLDIR}/list.body")"
+# Parsed, not grepped: the reply with id 3 must be a result, not an error, and
+# list a tool named exactly echo (the image's own node reads it).
+docker run -e DO_NOT_TRACK=1 --rm -i --pull never --entrypoint node \
+  -v "$(cd "$(dirname "$0")" && pwd)/smoke-tools-list-has.js:/check.js:ro" "${IMAGE}" /check.js 3 echo \
+  < "${CALLDIR}/list.body" \
+  || fail "the npx-launched MCP server did not list its tools: ${LIST_BODY} $(call_log_tail)"
+echo "call case: the npx-launched MCP server answered tools/list"
 mcp_post 90 '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"gateway_invoke","arguments":{"server":"slow","tool":"slow_answer","arguments":{}}}}' \
   -o "${CALLDIR}/call.body" 2> "${CALLDIR}/call.err" &
 CALL_PID=$!
