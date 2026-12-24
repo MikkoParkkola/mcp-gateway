@@ -296,7 +296,7 @@ pub(crate) struct Run {
     pub(crate) path: String,
 }
 
-/// The run of `spec`'s bin from `install`, with the server's `args`.
+/// The run of `spec`'s bin from `install`, with `server_args` after it.
 ///
 /// # Errors
 ///
@@ -304,7 +304,7 @@ pub(crate) struct Run {
 pub(crate) fn run_after(
     install: &Install,
     spec: &str,
-    args: &[String],
+    server_args: &[String],
     node_dir: &str,
     start: Start<'_>,
 ) -> Result<Run, Refusal> {
@@ -318,7 +318,7 @@ pub(crate) fn run_after(
         Start::ByNode(node) => vec![text(node)?],
     };
     argv.push(text(&install.bin(spec)?)?);
-    argv.extend(args.iter().cloned());
+    argv.extend(server_args.iter().cloned());
     Ok(Run {
         program: argv[0].clone(),
         argv,
