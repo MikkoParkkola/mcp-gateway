@@ -236,6 +236,7 @@ fn the_macos_process_table_calls_only_the_libc_functions_adr_030_names() {
         }
     }
     let named: BTreeSet<String> = [
+        "dlsym",
         "proc_listallpids",
         "proc_pid_rusage",
         "proc_pidinfo",

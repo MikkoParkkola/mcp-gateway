@@ -297,31 +297,28 @@ allowed prefix (for example by `MCP_GATEWAY_CONFIG_DIR` under `/usr/local/etc`) 
 **Cleanup.** The launcher kills the run phase's process group. macOS has no unprivileged way to kill a
 descendant that calls `setsid` or double-forks (no PID namespace, no subreaper, no cgroups; kqueue `NOTE_TRACK`
 returns `ENOTSUP`); measured here, one survives and is reparented to launchd. Every process inherits
-`MCP_PREVIEW_MARK=<preview id>`. After the group kill the launcher reads each candidate's environment as whole
-entries through `KERN_PROCARGS2` (one `sysctl` call in ADR-030's macOS process-table module, by its 2026-12-23
-amendment: no dependency in the lock file wraps it safely; never by parsing `ps` text, which a process can shape), matches the
-exact entry, considers only pids that started at or after the preview's start (an equal start counts: the clock's
-resolution can put a child at the same moment, and the marker decides), never the gateway's own pid, and kills
-each match the way the descendant sweep does: SIGSTOP, then once it reads stopped its start time and marker are read
-again, then SIGKILL; a marker gone on that read sends no kill and the process is resumed. It repeats the scan until a
-pass finds no marked pid, with a 2 s deadline after which no stop or kill is sent. It settles only on a pass that
-worked, left nothing open, stopped or unconfirmed, and in which no pid it had not yet ruled out ended (a process
-that ends between the listing and its read may have left a child that only the next listing shows); an identity
-(pid and start time) already ruled out by a read, as started earlier, another user's or unmarked, does not hold it
-open when it ends, and a pid read with another start time is a new candidate. Named limit: a ruled-out pid reused
-by a new process that ends again before its first read is matched by its pid alone and does not hold the scan open; not settled
-by the deadline is unclean, whatever the end of the scan then finds. A resume is never held back by
-the deadline. At the scan's end, however late, a later process found at a pid the scan stopped is resumed (a
-stranger is never left frozen; a resume that fails is tried again, up to three times, and the pid is reported), while the preview's own marked process that was stopped but not killed in time is
-left stopped and reported: stopped, it can do nothing, and resuming an escapee the scan could not kill would only
-let it run again. It fails closed: a
-process of the gateway's user, started after the preview began, whose environment cannot be read counts as a
-survivor, never as clean; a pid left at the
-deadline is listed, and after a fetch it refuses the run phase. Each signal goes only to the process read (its start
-time is re-read first); a pid that another process holds by then is not signalled and is reported, and a later
-process our stop may have reached is resumed by the sweep's own rescue. macOS has no pidfd, so a race remains between that check and the signal: a reuse inside it needs the PID counter to wrap past every other process in the instant between two system calls. That residual is named here and the report says "killed or reported", never more; a pid is called killed only once a later pass sees it gone. The scan runs after the fetch phase as well as after the run phase. The report lists by pid every
-match it found and whether it was killed. A process that `exec`s itself with an empty environment is not found; it is still
-sandboxed with no network. No text on macOS says the processes are "gone" or "stopped"; it reports the group
+`MCP_PREVIEW_MARK=<preview id>`. After the group kill the launcher scans. A pass lists every pid in one call,
+with the kernel's cap (`nprocs + 20`) from the size query asked just before: a list that long may have been cut, and
+the pass is unresolved. It reads every listed identity first: unique id, pid version, real and effective user, zombie
+or not (`proc_pidinfo` flavour 18, by ADR-030's 2026-12-23 amendment). These are out: the gateway's own pid, a
+process the kernel will not show us (EPERM: another user's, or set-uid), another real or effective user, and a unique
+id below the preview root's. It then reads each remaining environment as whole entries through `KERN_PROCARGS2` (one
+`sysctl` call in the same module; never by parsing `ps` text, which a process can shape), then the identity again.
+With the same identity in both reads, which also ties the read to one program image (an exec takes a new pid
+version), the exact marker entry means one SIGKILL bound to that pid and pid version
+(`proc_signal_with_audittoken`). The kernel signals that process or nobody, so no stranger is ever hit. It needs
+macOS 14.4: without it, macOS previews are refused, and nothing is killed by pid. A zombie counts as settled only when
+the pass before read the same unique id as a zombie; seen for the first time, it may have forked after the list, and
+it costs one more pass. Anything else (gone or changed between reads, unreadable, a refused kill) is unresolved. The
+scan ends clean on a pass with nothing marked and nothing unresolved: every preview process alive at the list was in
+it, and none is left. Otherwise another pass runs, up to a 2 s deadline after which no kill is sent and the result
+is unclean. A kill answered ESRCH is no kill (an exec may have taken a new pid version); the next pass reads the
+process again. The report keys kills by unique id and says "killed" only if the scan ends clean, "signalled"
+otherwise; after a fetch an unclean scan refuses the run phase. Named limits: a listed pid reused before its first
+read, which needs a full pid wrap (pids are handed out in sequence) within milliseconds; and a process that
+`exec`s itself with an empty environment, or drops the marker by an exec while a marked child lives on, is not found;
+it is still sandboxed with no network. The scan runs after the fetch phase as well as after the run phase. No text
+on macOS says the processes are "gone" or "stopped"; it reports the group
 kill and the scan.
 
 **The home's teardown removes one file and two empty directories, never a tree** (amended 2026-12-20). Each

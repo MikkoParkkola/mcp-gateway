@@ -29,37 +29,35 @@ pub(crate) enum Mark {
     Unreadable,
 }
 
-/// One process as the escapee scan sees it, from the macOS process table.
+/// One process's identity, as the escapee scan reads it from the macOS
+/// process table (`proc_pidinfo`, flavour `PROC_PIDT_BSDINFOWITHUNIQID`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Seen {
-    /// Running or stopped; `ours` when its real user is the gateway's (a
-    /// set-uid program keeps the real user), `stopped` once it reads stopped.
-    Live {
-        start: u64,
-        ours: bool,
-        stopped: bool,
+pub(crate) enum Ident {
+    Known {
+        /// Grows with every process the kernel makes; exec keeps it.
+        uniqueid: u64,
+        /// Changes on every exec; with the pid it names one program image.
+        idversion: u32,
+        ruid: u32,
+        euid: u32,
+        zombie: bool,
     },
-    /// Dead, waiting for its parent to reap it.
-    Zombie { start: u64 },
     /// No such process.
     Gone,
-    /// Not ours to read: another user's process.
-    Foreign,
-    /// The read failed; says nothing about the process.
+    /// Not ours to read (EPERM): another user's process, or a set-uid one.
+    Denied,
+    /// The read failed or returned the wrong size; says nothing.
     Failed,
 }
 
-/// What sending a signal to one read process did. The four are kept apart
-/// so the scan's report never claims a kill it did not send.
+/// What a kill bound to one identity did. ESRCH never means "gone": the
+/// process may have exec'd and taken a new idversion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Signalled {
+pub(crate) enum Killed {
     Sent,
-    /// The process had already ended (no such pid, or our own zombie):
-    /// nothing was sent.
-    Gone,
-    /// Another process holds the pid now: nothing was sent.
-    Replaced,
-    /// Refused or failed: the process may still run.
+    /// No process with that pid and idversion: nothing was sent.
+    NoSuchIdentity,
+    /// Refused, failed, or the call is missing on this macOS.
     Failed,
 }
 

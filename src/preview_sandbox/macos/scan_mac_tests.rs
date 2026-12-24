@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use super::super::profile::{ProfileInputs, Reach, build};
 use super::super::watchdog::Kill;
-use super::{Host, scan};
-use crate::transport::procargs::{Mark, Seen};
+use super::{Host, Preview, scan};
+use crate::transport::procargs::{Ident, Killed, Mark};
 
 const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -83,14 +83,13 @@ fn detached(pid: u32, leader: u32) -> bool {
 /// while its pid still names the process that started at `start`.
 struct Fixture {
     pid: u32,
-    start: u64,
 }
 
 impl Fixture {
     /// The live process at `pid` now; panics if there is none.
     fn at(pid: u32) -> Self {
-        match crate::transport::seen(pid) {
-            Seen::Live { start, .. } => Self { pid, start },
+        match crate::transport::identity(pid) {
+            Ident::Known { zombie: false, .. } => Self { pid },
             other => panic!("the fixture {pid} is not alive: {other:?}"),
         }
     }
@@ -98,23 +97,32 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        use crate::transport::{Sig, seen, signal_same};
-        let ours = |s: Seen| matches!(s, Seen::Live { start, .. } if start == self.start);
-        if !ours(seen(self.pid)) {
-            return;
-        }
-        // The table's by-pid kill takes only a stopped process: stop it,
-        // wait until it reads stopped, then kill it, each by identity.
-        let _ = signal_same(self.pid, self.start, Sig::Stop);
-        let started = Instant::now();
-        while !matches!(seen(self.pid), Seen::Live { start, stopped: true, .. } if start == self.start)
+        // By identity, read now: the kill goes to this process or nobody.
+        if let Ident::Known {
+            idversion,
+            zombie: false,
+            ..
+        } = crate::transport::identity(self.pid)
         {
-            if !ours(seen(self.pid)) || started.elapsed() >= PATIENCE {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(20));
+            let _ = crate::transport::kill_identity(self.pid, idversion);
         }
-        let _ = signal_same(self.pid, self.start, Sig::Kill);
+    }
+}
+
+/// The unique id of the live (or unreaped) process at `pid`.
+fn uniqueid(pid: u32) -> u64 {
+    match crate::transport::identity(pid) {
+        Ident::Known { uniqueid, .. } => uniqueid,
+        other => panic!("no identity for {pid}: {other:?}"),
+    }
+}
+
+/// The scan's view of this preview: its root, this test process, our user.
+fn preview(root: u32) -> Preview {
+    Preview {
+        root: uniqueid(root),
+        own: std::process::id(),
+        uid: rustix::process::getuid().as_raw(),
     }
 }
 
@@ -201,21 +209,19 @@ fn a_live_double_forked_escapee_is_found_and_killed() {
         .spawn()
         .expect("start perl");
     let leader_pid = leader.id();
-    let since = crate::transport::leader_start(leader_pid).expect("the leader's start");
+    let root = preview(leader_pid);
     let _ = leader.wait();
     let escapee = read_pid(&pid_file);
     let _guard = Fixture::at(escapee);
     assert!(detached(escapee, leader_pid), "the escapee left the group");
-    let found = scan(
-        &mut Host::new(&id),
-        Kill::Signalled,
-        since,
-        std::process::id(),
-    );
-    let after = crate::transport::seen(escapee);
-    assert!(found.killed.contains(&escapee), "{found:?}");
+    let found = scan(&mut Host::new(&id), Kill::Signalled, root);
+    let after = crate::transport::identity(escapee);
+    // Other tests' processes may keep this scan from settling; the kill is
+    // what this row proves, so it counts whether reported killed or signalled.
+    let sent = found.killed.contains(&escapee) || found.signalled.contains(&escapee);
+    assert!(sent, "{found:?}");
     assert!(
-        matches!(after, Seen::Gone | Seen::Zombie { .. }),
+        matches!(after, Ident::Gone | Ident::Known { zombie: true, .. }),
         "{after:?}"
     );
 }
@@ -230,13 +236,103 @@ fn resolved(path: &Path) -> PathBuf {
 /// The run profile for a preview home at `home`, with `protected` denied.
 /// Both must be resolved paths (see [`resolved`]).
 fn run_profile(home: &Path, protected: &[PathBuf]) -> String {
+    phase_profile(home, protected, Reach::Nothing)
+}
+
+/// A phase's profile: the run phase reaches nothing, the fetch phase only
+/// its proxy port.
+fn phase_profile(home: &Path, protected: &[PathBuf], reach: Reach) -> String {
     build(&ProfileInputs {
         home,
         protected,
-        reach: Reach::Nothing,
+        reach,
     })
-    .expect("the run profile")
+    .expect("the phase profile")
     .text
+}
+
+/// A child that sleeps, so its identity can be read and killed.
+fn sleeper() -> std::process::Child {
+    Command::new("/bin/sleep")
+        .arg("30")
+        .spawn()
+        .expect("start sleep")
+}
+
+/// The identity of `pid`, which must be a live process.
+fn live_identity(pid: u32) -> (u64, u32) {
+    match crate::transport::identity(pid) {
+        Ident::Known {
+            uniqueid,
+            idversion,
+            zombie: false,
+            ..
+        } => (uniqueid, idversion),
+        other => panic!("{pid} is not alive: {other:?}"),
+    }
+}
+
+#[test]
+fn a_kill_by_identity_lands_and_a_stale_version_kills_nothing() {
+    assert!(crate::transport::kill_available(), "macOS 14.4 or later");
+    let mut child = sleeper();
+    let pid = child.id();
+    let (_, version) = live_identity(pid);
+    let stale = crate::transport::kill_identity(pid, version.wrapping_add(1));
+    assert_eq!(stale, Killed::NoSuchIdentity, "another version is nobody");
+    assert!(matches!(child.try_wait(), Ok(None)), "the process lives");
+    assert_eq!(crate::transport::kill_identity(pid, version), Killed::Sent);
+    let status = child.wait().expect("reap");
+    use std::os::unix::process::ExitStatusExt as _;
+    assert_eq!(status.signal(), Some(9), "killed by the token");
+}
+
+#[test]
+fn an_exec_takes_a_new_version_so_the_old_token_kills_nothing() {
+    // The shell reads one line, then becomes sleep: one process, one pid,
+    // one unique id, a new pid version.
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "read _; exec /bin/sleep 30"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("start sh");
+    let pid = child.id();
+    let (unique, before) = live_identity(pid);
+    {
+        use std::io::Write as _;
+        let mut input = child.stdin.take().expect("its stdin");
+        input.write_all(b"go\n").expect("let it exec");
+    }
+    let started = Instant::now();
+    let after = loop {
+        let (now_unique, now) = live_identity(pid);
+        assert_eq!(now_unique, unique, "exec keeps the unique id");
+        if now != before {
+            break now;
+        }
+        assert!(started.elapsed() < PATIENCE, "no exec seen");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let old = crate::transport::kill_identity(pid, before);
+    assert_eq!(old, Killed::NoSuchIdentity, "the pre-exec token is stale");
+    assert!(matches!(child.try_wait(), Ok(None)), "the process lives");
+    assert_eq!(crate::transport::kill_identity(pid, after), Killed::Sent);
+    let _ = child.wait();
+}
+
+#[test]
+fn an_unreaped_child_reads_as_a_zombie() {
+    let mut child = Command::new("/usr/bin/true").spawn().expect("start true");
+    let pid = child.id();
+    let started = Instant::now();
+    while !matches!(
+        crate::transport::identity(pid),
+        Ident::Known { zombie: true, .. }
+    ) {
+        assert!(started.elapsed() < PATIENCE, "never read as a zombie");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.wait();
 }
 
 /// A bash probe, builtins only (perl cannot start under the run profile):
@@ -314,20 +410,16 @@ fn an_escapee_that_drops_its_environment_is_not_found_but_stays_confined() {
         .spawn()
         .expect("start perl");
     let leader_pid = leader.id();
-    let since = crate::transport::leader_start(leader_pid).expect("the leader's start");
+    let root = preview(leader_pid);
     let _ = leader.wait();
     let (escapee, read, net) = answers(&out);
     // Alive and detached before the clean-up, so "not found" says something;
     // the guard (or the probe's 15 s life) ends it afterwards.
     let _guard = Fixture::at(escapee);
     assert!(detached(escapee, leader_pid), "the escapee left the group");
-    let found = scan(
-        &mut Host::new(&id),
-        Kill::Signalled,
-        since,
-        std::process::id(),
-    );
-    assert!(!found.killed.contains(&escapee), "no marker, not found");
+    let found = scan(&mut Host::new(&id), Kill::Signalled, root);
+    let sent = found.killed.contains(&escapee) || found.signalled.contains(&escapee);
+    assert!(!sent, "no marker, not found");
     assert_eq!(read, "denied", "the protected canary stays unreadable");
     assert_eq!(net, "denied", "no network under the run profile");
 }
@@ -438,21 +530,30 @@ fn a_set_uid_program_under_the_run_profile_is_refused_or_not_elevated() {
         crate::test_wait::skip_or_fail("passwordless sudo, to make the set-uid fixture");
         return;
     }
-    let profile = run_profile(&home, &[]);
     let ours = rustix::process::getuid().as_raw();
     assert_ne!(ours, 0, "as root, elevated and not elevated look alike");
-    // Controls: outside the profile the fixture runs as root, and under the
-    // profile a plain copy from the same home runs as us.
+    // Control: outside any profile the fixture runs as root.
     assert_eq!(start(&fixture, None), Started::RanAs(0), "the control");
-    assert_eq!(start(&plain, Some(&profile)), Started::RanAs(ours));
-    match start(&fixture, Some(&profile)) {
-        Started::Refused => eprintln!("set-uid exec refused under the run profile"),
-        Started::RanAs(uid) if uid == ours => eprintln!("set-uid exec ran without elevation"),
-        // The scan's skip of other users' processes would then miss an
-        // escapee: the run profile needs a deny first.
-        Started::RanAs(uid) => panic!("a set-uid program ran elevated (uid {uid})"),
-        // Neither refused nor run: the row learned nothing.
-        Started::Exited(said) => panic!("the set-uid program ended unexplained: {said}"),
+    // Both phases' profiles; the fetch one may reach only its proxy port.
+    let profiles = [
+        ("run", run_profile(&home, &[])),
+        ("fetch", phase_profile(&home, &[], Reach::Proxy { port: 9 })),
+    ];
+    for (phase, profile) in &profiles {
+        // Control: under the profile a plain copy from the same home runs.
+        let plain_ran = start(&plain, Some(profile));
+        assert_eq!(plain_ran, Started::RanAs(ours), "{phase}");
+        match start(&fixture, Some(profile)) {
+            Started::Refused => eprintln!("{phase}: set-uid exec refused"),
+            Started::RanAs(uid) if uid == ours => eprintln!("{phase}: ran without elevation"),
+            // The scan's rule (another effective user = not the preview's)
+            // would then miss an escapee: the profile needs a deny first.
+            Started::RanAs(uid) => panic!("{phase}: a set-uid program ran elevated (uid {uid})"),
+            // Neither refused nor run: the row learned nothing.
+            Started::Exited(said) => {
+                panic!("{phase}: the set-uid program ended unexplained: {said}")
+            }
+        }
     }
     let _ = sudo(&["/bin/rm", "-f", &fixture_text]);
 }

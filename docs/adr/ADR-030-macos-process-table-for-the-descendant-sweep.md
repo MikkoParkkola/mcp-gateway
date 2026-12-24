@@ -44,14 +44,17 @@ call, `sysctl` with `CTL_KERN, KERN_PROCARGS2, <pid>`, which reads a process's
 start-time arguments and environment. No dependency in `Cargo.lock` wraps it safely:
 nix 0.31 (built with `net` and `signal`) and rustix 1.1 have no `KERN_PROCARGS2` call,
 and `libc` offers only the raw `unsafe fn sysctl`. No crate is added for it. It is read
-under contracts 1 and 9 below and is the only call added. Its one reader, `marked`,
-takes a pid and the marker entry and answers present, absent or unreadable. The scan
-also reads, with the calls already allowed, every pid (`all_pids`) and one process's
-start time, real user and state (`seen`). It signals through the table's own by-pid
-signal (`signal_same`): stop, read again, then kill only a stopped process; its own zombie
-is sent nothing. A later process its stop may have reached is resumed by the sweep's own
-rescue (`resume_later`). These five, and the sweep's signal names (`Sig`), are re-exported
-crate-wide, beside the watchdog's three reads.
+under contracts 1 and 9 below. Its one reader, `marked`, takes a pid and the marker entry
+and answers present, absent or unreadable. The scan also reads each process's identity
+with `proc_pidinfo` flavour `PROC_PIDT_BSDINFOWITHUNIQID` (18), which returns
+`proc_bsdinfo` and the process's unique id and pid version in one call (`identity`). It
+kills only by that identity: `proc_signal_with_audittoken` (libproc.h, macOS 14.4 and
+later), found once at run time with `dlsym`, because a binary that linked it would not
+start on older macOS. The kernel signals the process with that pid and pid version, or
+answers ESRCH. Contract 10 covers these three. The pid list comes with the kernel's cap
+from the size query already allowed (`listing`). `listing`, `identity`, `marked`,
+`kill_identity` and `kill_available` are re-exported crate-wide, beside the watchdog's
+three reads.
 
 ## Safety contract
 
@@ -92,6 +95,16 @@ Every `unsafe` block carries a `// SAFETY:` comment naming which of these it rel
    read. This narrows contract 5
    for this one call: the record holds a command line and an environment, and neither
    leaves `marked`.
+10. **Identity and the kill by identity (amendment).** Flavour 18 writes into a stack
+    `proc_bsdinfowithuniqid` of exactly its size. libc does not define it, so
+    `proc_uniqidentifierinfo` is declared here as `repr(C)` and its 56 bytes are checked
+    at compile time. The record is read only after a return of exactly that size and a
+    `pbi_pid` equal to the pid asked; a short return is a failed read. `dlsym` is given
+    Darwin's search-everything handle and a NUL-terminated literal, and a non-null answer
+    is the libproc function of the declared type. The kill passes a live `audit_token_t`
+    (`repr(C)`, 32 bytes, checked at compile time) holding only the pid in `val[5]` and
+    the pid version in `val[7]`, the two words the kernel's lookup reads. Without the
+    function, nothing is killed by pid: macOS previews are refused.
 
 ## Consequences
 

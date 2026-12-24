@@ -47,11 +47,9 @@ pub(crate) use self::preview_pipe::{PipeFailure, PreviewPipe};
 // For src/preview_sandbox only: its macOS launcher reads these through here.
 #[cfg(target_os = "macos")]
 pub(crate) use self::stdio::{
-    all_pids, footprint, group_members, leader_start, marked, resume_later, seen, signal_same,
+    footprint, group_members, identity, kill_available, kill_identity, leader_start, listing,
+    marked,
 };
-// The escapee scan's signal names, shared with the descendant sweep.
-#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
-pub(crate) use self::stdio::Sig;
 // Only the A2A deferred cancel counts its refusal from outside the lender.
 #[cfg(feature = "a2a")]
 pub(crate) use self::lender::count_refusal;

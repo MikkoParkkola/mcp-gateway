@@ -91,7 +91,6 @@ fn judge_fill(returned: i32, slots: usize) -> Fill {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Info {
     ppid: u32,
-    ruid: u32,
     start: u64,
     state: ProcState,
 }
@@ -128,23 +127,14 @@ fn miss_of(errno: Option<i32>) -> Miss {
 
 /// Decode the fields of a `proc_bsdinfo` record the kernel returned for
 /// `asked`. A record that names another pid, or whose start time does not fit,
-/// is a failure, never a process. `ruid` is the real user id.
-fn decode(
-    asked: u32,
-    named: u32,
-    parent: u32,
-    ruid: u32,
-    status: u32,
-    sec: u64,
-    usec: u64,
-) -> Lookup {
+/// is a failure, never a process.
+fn decode(asked: u32, named: u32, parent: u32, status: u32, sec: u64, usec: u64) -> Lookup {
     if named != asked {
         return Lookup::Missing(Miss::Failed);
     }
     match start_micros(sec, usec) {
         Some(start) => Lookup::Found(Info {
             ppid: parent,
-            ruid,
             start,
             state: status_of(status),
         }),
@@ -274,7 +264,6 @@ impl Probe for Libproc {
             pid,
             record.pbi_pid,
             record.pbi_ppid,
-            record.pbi_ruid,
             record.pbi_status,
             record.pbi_start_tvsec,
             record.pbi_start_tvusec,
@@ -397,124 +386,196 @@ pub(crate) fn footprint(pid: u32) -> Option<u64> {
 #[cfg(target_os = "macos")]
 const PROCARGS_CAP: usize = 1 << 20;
 
-/// Every pid on the host, for the preview's escapee scan; `None` when the
-/// listing fails.
+/// The pid list and the kernel's cap just before it, for the escapee scan.
+/// The size query answers `nprocs + 20`; a list at least that long may have
+/// been cut, which the scan treats as unresolved. `None` when either fails.
 #[cfg(target_os = "macos")]
 #[cfg_attr(
     not(test),
-    expect(
-        dead_code,
-        reason = "the macOS preview's escapee scan reads it once the preview is wired"
-    )
+    expect(dead_code, reason = "the escapee scan lists through it once wired")
 )]
-pub(crate) fn all_pids() -> Option<Vec<u32>> {
-    Libproc.list()
+pub(crate) fn listing() -> Option<(usize, Vec<u32>)> {
+    // SAFETY: contract 1 and 6: a null buffer with a zero length is the
+    // documented size query; it writes nothing and returns a count.
+    let cap = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    let cap = usize::try_from(cap).ok().filter(|cap| *cap > 0)?;
+    Libproc.list().map(|pids| (cap, pids))
 }
 
-/// `pid` as the escapee scan sees it: its start time, whether its real user
-/// is ours, and whether it is stopped or a zombie. The real user covers a
-/// set-uid program that only changed its effective user: it still reads as
-/// ours. It does not cover one that really became root and set its real
-/// user too: that reads as a system service. Whether a preview can run a
-/// set-uid program at all is what the scan's set-uid row decides.
+/// `proc_pidinfo`'s flavour that returns `proc_bsdinfo` and the process's
+/// unique identity together (`PROC_PIDT_BSDINFOWITHUNIQID`).
+#[cfg(target_os = "macos")]
+const BSDINFO_WITH_UNIQID: i32 = 18;
+
+/// `struct proc_uniqidentifierinfo`, which libc does not define; the
+/// kernel writes every field, the scan reads the two ids.
+#[repr(C)]
+#[derive(Clone, Copy)]
+#[allow(
+    dead_code,
+    reason = "an FFI record: the kernel fills fields the scan never reads"
+)]
+struct UniqIdentifierInfo {
+    p_uuid: [u8; 16],
+    p_uniqueid: u64,
+    p_puniqueid: u64,
+    p_idversion: i32,
+    p_orig_ppidversion: i32,
+    p_reserve2: u64,
+    p_reserve3: u64,
+}
+const _: () = assert!(size_of::<UniqIdentifierInfo>() == 56);
+
+/// `struct proc_bsdinfowithuniqid`: the record flavour 18 writes.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct BsdInfoWithUniqId {
+    pbsd: libc::proc_bsdinfo,
+    p_uniqidentifier: UniqIdentifierInfo,
+}
+
+/// `pid`'s identity for the escapee scan: unique id, pid version, real and
+/// effective user, and whether it is a zombie (zombies are asked for).
+/// Read under contracts 1, 3 and 10.
 #[cfg(target_os = "macos")]
 #[cfg_attr(
     not(test),
-    expect(
-        dead_code,
-        reason = "the macOS preview's escapee scan reads it once the preview is wired"
-    )
+    expect(dead_code, reason = "the escapee scan reads identities once wired")
 )]
-pub(crate) fn seen(pid: u32) -> crate::transport::procargs::Seen {
-    use crate::transport::procargs::Seen;
-    match Libproc.info(pid) {
-        Lookup::Found(info) => match info.state {
-            ProcState::Zombie => Seen::Zombie { start: info.start },
-            ProcState::Stopped | ProcState::Running => Seen::Live {
-                start: info.start,
-                ours: info.ruid == rustix::process::getuid().as_raw(),
-                stopped: matches!(info.state, ProcState::Stopped),
-            },
-            ProcState::Gone => Seen::Gone,
-            // An error, not an exit: never taken for gone.
-            ProcState::Unknown => Seen::Failed,
-        },
-        Lookup::Missing(Miss::Gone) => Seen::Gone,
-        Lookup::Missing(Miss::Foreign) => Seen::Foreign,
-        Lookup::Missing(Miss::Failed) => Seen::Failed,
+pub(crate) fn identity(pid: u32) -> crate::transport::procargs::Ident {
+    use crate::transport::procargs::Ident;
+    let (Ok(asked), Ok(size)) = (
+        i32::try_from(pid),
+        i32::try_from(size_of::<BsdInfoWithUniqId>()),
+    ) else {
+        return Ident::Failed;
+    };
+    let mut record = std::mem::MaybeUninit::<BsdInfoWithUniqId>::zeroed();
+    // SAFETY: contract 1, 3 and 10: `record` is a live, writable, properly
+    // aligned `proc_bsdinfowithuniqid` of exactly `size` bytes, the record
+    // flavour 18 names, and the kernel writes at most `size`; the nonzero
+    // argument asks for zombies too.
+    let returned = unsafe {
+        libc::proc_pidinfo(
+            asked,
+            BSDINFO_WITH_UNIQID,
+            1,
+            record.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if returned <= 0 {
+        return match std::io::Error::last_os_error().raw_os_error() {
+            Some(ESRCH) => Ident::Gone,
+            Some(EPERM) => Ident::Denied,
+            _ => Ident::Failed,
+        };
+    }
+    if returned != size {
+        return Ident::Failed;
+    }
+    // SAFETY: contract 3: the call returned the full record's size, so every
+    // field was written; the record is plain integers and arrays, for which
+    // the zeroed start state is valid in any case.
+    let record = unsafe { record.assume_init() };
+    if record.pbsd.pbi_pid != pid {
+        return Ident::Failed;
+    }
+    Ident::Known {
+        uniqueid: record.p_uniqidentifier.p_uniqueid,
+        idversion: record.p_uniqidentifier.p_idversion.cast_unsigned(),
+        ruid: record.pbsd.pbi_ruid,
+        euid: record.pbsd.pbi_uid,
+        zombie: record.pbsd.pbi_status == SZOMB,
     }
 }
 
-/// Signal `pid` for the escapee scan only if it still started at `start`:
-/// the table's own by-pid signal, which re-reads the identity first and
-/// kills only a stopped process.
-#[cfg(target_os = "macos")]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the macOS preview's escapee scan signals through it once the preview is wired"
-    )
-)]
-pub(crate) fn signal_same(pid: u32, start: u64, sig: Sig) -> crate::transport::procargs::Signalled {
-    use crate::transport::procargs::Signalled;
-    let before = Libproc.info(pid);
-    if let Some(known) = before_signal(&before, start) {
-        return known;
-    }
-    match MacTable::new().signal(Identity { pid, start }, sig, false) {
-        Ok(_) => Signalled::Sent,
-        // The identity changed between the two reads: say which way.
-        Err(SignalError::Mismatch) => {
-            before_signal(&Libproc.info(pid), start).unwrap_or(Signalled::Replaced)
-        }
-        Err(SignalError::Denied | SignalError::Failed | SignalError::NotStopped) => {
-            Signalled::Failed
-        }
-    }
+/// `audit_token_t`, eight 32-bit words. The kernel's lookup reads only
+/// `val[5]` (the pid) and `val[7]` (the pid version).
+#[repr(C)]
+struct AuditToken {
+    val: [u32; 8],
 }
+const _: () = assert!(size_of::<AuditToken>() == 32);
 
-/// What a read just before a scan signal already answers. Our own zombie is
-/// sent nothing, stop and resume included. This lives here, not in the
-/// shared `by_pid_gate`, whose "a resume is never gated" keeps the sweep's
-/// rescue of a stray stop working; a pid now held by another process is not
-/// our zombie, so its rescue goes through `resume_later` untouched.
+/// The token for one identity: pid and pid version, every other word zero.
 #[cfg_attr(
     all(target_os = "macos", not(test)),
-    expect(
-        dead_code,
-        reason = "the macOS preview's escapee scan signals through it once the preview is wired"
-    )
+    expect(dead_code, reason = "the escapee scan kills through it once wired")
 )]
-fn before_signal(lookup: &Lookup, start: u64) -> Option<crate::transport::procargs::Signalled> {
-    use crate::transport::procargs::Signalled;
-    match lookup {
-        Lookup::Missing(Miss::Gone) => Some(Signalled::Gone),
-        Lookup::Found(info) if info.start != start => Some(Signalled::Replaced),
-        Lookup::Found(info) if matches!(info.state, ProcState::Zombie | ProcState::Gone) => {
-            Some(Signalled::Gone)
-        }
-        Lookup::Found(_) | Lookup::Missing(Miss::Foreign | Miss::Failed) => None,
-    }
+fn token(pid: u32, idversion: u32) -> AuditToken {
+    let mut val = [0; 8];
+    val[5] = pid;
+    val[7] = idversion;
+    AuditToken { val }
 }
 
-/// Resume a later process at `pid` that the scan's stop of the process that
-/// started at `start` may have reached (stopped, or still running with the
-/// stop pending): the sweep's own rescue. Whether one was resumed or none
-/// needed it; `false` when it could not be resumed or read.
+/// libproc.h: `int proc_signal_with_audittoken(audit_token_t *, int)`.
+#[cfg(target_os = "macos")]
+type SignalWithToken = unsafe extern "C" fn(*mut AuditToken, libc::c_int) -> libc::c_int;
+
+/// The kill-by-identity call, looked up once at run time: it exists from
+/// macOS 14.4 on, and a binary that linked it would not start on older ones.
+#[cfg(target_os = "macos")]
+fn signal_with_token() -> Option<SignalWithToken> {
+    static FOUND: std::sync::OnceLock<Option<SignalWithToken>> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        // `RTLD_DEFAULT` on Darwin is `(void *)-2`: search every loaded image.
+        let every_image = std::ptr::without_provenance_mut::<libc::c_void>(usize::MAX - 1);
+        // SAFETY: contract 10: `every_image` is Darwin's search-everything
+        // handle and the name is a NUL-terminated literal; dlsym only reads
+        // them and returns the symbol's address or null.
+        let address = unsafe { libc::dlsym(every_image, c"proc_signal_with_audittoken".as_ptr()) };
+        if address.is_null() {
+            return None;
+        }
+        // SAFETY: contract 10: a non-null address dlsym returned for this
+        // name is libproc's function of exactly the `SignalWithToken` type.
+        Some(unsafe { std::mem::transmute::<*mut libc::c_void, SignalWithToken>(address) })
+    })
+}
+
+/// Whether this macOS has the kill by identity; without it macOS previews
+/// are refused, never killed by pid.
 #[cfg(target_os = "macos")]
 #[cfg_attr(
     not(test),
-    expect(
-        dead_code,
-        reason = "the macOS preview's escapee scan rescues through it once the preview is wired"
-    )
+    expect(dead_code, reason = "the macOS launch path asks it once wired")
 )]
-pub(crate) fn resume_later(pid: u32, start: u64) -> bool {
-    !matches!(
-        MacTable::new().rescue(Identity { pid, start }),
-        Rescue::Failed
-    )
+pub(crate) fn kill_available() -> bool {
+    signal_with_token().is_some()
+}
+
+/// SIGKILL to the process with this pid and pid version, or to nobody: the
+/// kernel looks the identity up and answers ESRCH when no such one exists.
+#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the escapee scan kills through it once wired")
+)]
+pub(crate) fn kill_identity(pid: u32, idversion: u32) -> crate::transport::procargs::Killed {
+    use crate::transport::procargs::Killed;
+    let Some(signal) = signal_with_token() else {
+        return Killed::Failed;
+    };
+    let mut token = token(pid, idversion);
+    // SAFETY: contract 10: `token` is a live `audit_token_t` the call only
+    // reads; `signal` is the function `signal_with_token` found.
+    let returned = unsafe { signal(&raw mut token, libc::SIGKILL) };
+    if returned == 0 {
+        return Killed::Sent;
+    }
+    // libproc answers -1 with errno set, or the errno itself.
+    let errno = if returned == -1 {
+        std::io::Error::last_os_error().raw_os_error()
+    } else {
+        Some(returned)
+    };
+    if errno == Some(ESRCH) {
+        Killed::NoSuchIdentity
+    } else {
+        Killed::Failed
+    }
 }
 
 /// Whether `pid`'s start-time environment holds `marker` as a whole entry.
