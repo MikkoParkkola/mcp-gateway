@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The Windows keychain backend over real Credential Manager entries.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use super::keychain::{CONFIRM_ATTEMPTS, KeychainError, KeychainRead};
@@ -14,15 +15,96 @@ fn fresh(tag: &str) -> String {
     format!("mcp-gateway-test.backend-{tag}.{}", std::process::id())
 }
 
+/// Delete `name`, trying again while the answer is exactly `TimedOut`, for
+/// at most the shared hang bound. A loaded Windows runner let one delete
+/// overrun the store's 2 s bound, and that row is not about the bound. A
+/// retry is safe because an entry already gone counts as deleted. Any other
+/// answer returns at once.
+fn delete_past_timeouts(
+    store: impl Fn() -> WindowsKeychain,
+    name: &str,
+) -> Result<(), crate::secret_store::StoreError> {
+    use crate::secret_store::{SecretStore, StoreError};
+    let bound = Instant::now() + crate::test_wait::HANG_BOUND;
+    let mut retries = 0;
+    loop {
+        match store().delete(name) {
+            Err(StoreError::TimedOut) if Instant::now() < bound => {
+                // In the log, so a real overrun on a runner is seen, not hidden.
+                eprintln!("delete {name}: timed out past the store's bound; trying again");
+                retries += 1;
+                // A pause between tries, never a window; the bound above is the hang guard.
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            answer => {
+                if retries > 0 {
+                    eprintln!("delete {name}: {retries} retries after a timeout");
+                }
+                return answer;
+            }
+        }
+    }
+}
+
+/// The forced overrun of the store's bound: the first delete a fixture sees
+/// sleeps past it, as on a loaded runner; every later one lands at once.
+fn first_delete_overruns(calls: &AtomicUsize) {
+    if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+        // The forced overrun of the store's bound, never a window.
+        // timing: fixture
+        std::thread::sleep(super::keychain::BOUND + Duration::from_secs(1));
+    }
+}
+
+/// The old single try on a fixture whose first delete overruns: `TimedOut`.
+#[test]
+fn a_single_delete_that_overran_its_bound_times_out() {
+    use crate::secret_store::{SecretStore, StoreError};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let store = WindowsKeychain::with_cred(
+        |_| {
+            first_delete_overruns(&CALLS);
+            Ok(())
+        },
+        |_| Ok(false),
+    );
+    assert_eq!(
+        store.delete("forced-overrun-once"),
+        Err(StoreError::TimedOut)
+    );
+}
+
+/// [`delete_past_timeouts`] on a fresh fixture whose first delete overruns:
+/// it tries again and the entry is deleted.
+#[test]
+fn a_delete_that_overran_its_bound_is_tried_again() {
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let store = || {
+        WindowsKeychain::with_cred(
+            |_| {
+                first_delete_overruns(&CALLS);
+                Ok(())
+            },
+            |_| Ok(false),
+        )
+    };
+    assert_eq!(delete_past_timeouts(store, "forced-overrun"), Ok(()));
+    // At least two: if the first worker starts late, a retry can meet the
+    // forced overrun too, and a third try is right. Without the retry it is one.
+    assert!(
+        CALLS.load(Ordering::SeqCst) >= 2,
+        "an overrun, then a retry"
+    );
+}
+
 #[test]
 fn an_entry_reads_back_and_a_missing_one_is_missing() {
-    use crate::secret_store::SecretStore;
     let name = fresh("read");
     win_cred::create(&name, SENTINEL).expect("create");
     let read = WindowsKeychain::new().read(&name);
     // The store's delete returns only once the entry is seen gone, so the read
     // below cannot meet a credential Credential Manager still answers for.
-    WindowsKeychain::new().delete(&name).expect("delete");
+    delete_past_timeouts(WindowsKeychain::new, &name).expect("delete");
     let read = read.expect("read");
     assert_eq!(read.expose_bytes(), SENTINEL);
     assert!(!format!("{read:?}").contains("kc-sentinel-7f3a"));

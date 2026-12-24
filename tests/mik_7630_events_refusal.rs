@@ -19,6 +19,9 @@
 #[allow(dead_code, reason = "shared harness; each binary uses a subset")]
 mod gateway;
 
+#[path = "mik_7630_events/audit_stall.rs"]
+mod audit_stall;
+
 use std::path::Path;
 
 use gateway::{ALICE, CAROL, Gateway, config, error};
@@ -74,16 +77,21 @@ fn refusal_config(root: &Path) -> Value {
     cfg
 }
 
+/// The gateway's answer to one subscription. A stalled audit log on a loaded
+/// runner is waited out, never judged: these rows are not about the log (see
+/// `audit_stall`).
 async fn subscribe(gw: &Gateway, key: &str, name: &str) -> Value {
-    gw.rpc(
-        Some(key),
-        "events/subscribe",
-        json!({
-            "name": name,
-            "arguments": {},
-            "delivery": {"mode": "webhook", "url": CALLBACK, "secret": SECRET},
-        }),
-    )
+    audit_stall::past_audit_stall(|| {
+        gw.rpc(
+            Some(key),
+            "events/subscribe",
+            json!({
+                "name": name,
+                "arguments": {},
+                "delivery": {"mode": "webhook", "url": CALLBACK, "secret": SECRET},
+            }),
+        )
+    })
     .await
 }
 
@@ -163,9 +171,15 @@ async fn the_refusal_is_not_a_probe() {
     assert_eq!(error(&answer)["code"], -32023, "invisible: {answer}");
     let unknown = subscribe(&gw, ALICE, "backend.nosuch.resources_changed").await;
     assert_eq!(error(&unknown)["code"], -32023, "unknown: {unknown}");
-    // An eligible backend is never refused for a reason it does not have.
+    // An eligible backend is never refused for a reason it does not have: an
+    // explicit streamable one waits for a connect, as an unset key does, so on
+    // a dead port it answers the backend error.
     let fine = subscribe(&gw, ALICE, "backend.fine.resources_changed").await;
-    assert_ne!(error(&fine)["code"], -32026, "eligible: {fine}");
+    assert!(
+        error(&fine)["code"] == -32000,
+        "{}",
+        mismatch_report(&gw, "backend.fine.resources_changed", &fine).await
+    );
     // A disabled backend is absent, whatever it would be refused for.
     let off = subscribe(&gw, ALICE, "backend.off.resources_changed").await;
     assert_eq!(error(&off)["code"], -32023, "disabled: {off}");
