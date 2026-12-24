@@ -170,12 +170,7 @@ jobs:
         run: cargo install cargo-llvm-cov --locked --version "$COVERAGE_LLVM_COV"
       - name: Install fish (completion rows)
         if: matrix.part == 'int-a'
-        run: |
-          bash scripts/ci/apt-drop-microsoft.sh
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fish
-          fish --version
-          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+        uses: ./.github/actions/completion-shells
       - name: Run the part
         env:
           PART: ${{ matrix.part }}
