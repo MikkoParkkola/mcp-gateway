@@ -154,6 +154,17 @@ fn importable(servers: Vec<DiscoveredServer>) -> Vec<DiscoveredServer> {
             kept.push(server);
         }
     }
+    // Said once per run, not per server: where these servers start changes.
+    let unanchored = kept.iter().any(|server| {
+        server.source == DiscoverySource::Continue
+            && matches!(&server.transport, TransportConfig::Stdio { cwd: None, .. })
+    });
+    if unanchored {
+        println!(
+            "Note: Continue starts a command server without a cwd in the open workspace; \
+             the gateway starts it in its own directory, with a clean environment."
+        );
+    }
     kept
 }
 

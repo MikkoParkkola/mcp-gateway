@@ -375,27 +375,19 @@ impl ConfigScanner {
         self.parse_zed_config(&config_path).await
     }
 
-    /// Scan Continue.dev configuration (`~/.continue/config.json`).
-    ///
-    /// Format: `{ "mcpServers": [ { "name": "...", "command": "...", "args": [...] } ] }`
+    /// Scan Continue.dev's files (`config.yaml` or the legacy `config.json`
+    /// in its global folder, and the drop-ins under `mcpServers/`), through
+    /// the per-file scan every client file goes through.
     ///
     /// # Errors
     ///
-    /// Returns an error if the file exists but cannot be read or parsed.
+    /// None today: a file that cannot be read is left out, as in `scan_all`.
     pub async fn scan_continue(&self) -> Result<Vec<DiscoveredServer>> {
-        let config_path = Self::continue_config_path()?;
-        if !config_path.exists() {
-            debug!(
-                "Continue.dev config not found at {}",
-                shown_path(&config_path)
-            );
-            return Ok(Vec::new());
-        }
-        debug!(
-            "Scanning Continue.dev config at {}",
-            shown_path(&config_path)
-        );
-        self.parse_continue_config(&config_path).await
+        let continue_files: Vec<_> = Self::candidates()
+            .into_iter()
+            .filter(|c| c.source == DiscoverySource::Continue)
+            .collect();
+        Ok(self.scan_candidates(&continue_files).await.finds)
     }
 
     /// Scan `OpenAI` Codex CLI configuration ([`Self::codex_config_path`]).
@@ -465,50 +457,6 @@ impl ConfigScanner {
         Self::parse_server_config(name, config, &DiscoverySource::Zed, config_path)
     }
 
-    // ── Continue.dev-specific parser ───────────────────────────────────────
-
-    /// Parse Continue.dev `config.json` — `mcpServers` array or object.
-    async fn parse_continue_config(&self, path: &Path) -> Result<Vec<DiscoveredServer>> {
-        let content = tokio::fs::read_to_string(path)
-            .await
-            .map_err(|e| Error::Config(format!("Failed to read Continue.dev config: {e}")))?;
-
-        let config: Value = serde_json::from_str(&content)
-            .map_err(|e| Error::Config(format!("Failed to parse Continue.dev config JSON: {e}")))?;
-
-        let mut servers = Vec::new();
-
-        // Continue.dev supports both array format (list of server objects) and
-        // object format (name-keyed map), depending on version.
-        match config.get("mcpServers") {
-            Some(Value::Array(arr)) => {
-                for entry in arr {
-                    if let Some(name) = entry.get("name").and_then(|v| v.as_str())
-                        && let Some(server) =
-                            Self::parse_server_config(name, entry, &DiscoverySource::Continue, path)
-                    {
-                        servers.push(server);
-                    }
-                }
-            }
-            Some(Value::Object(map)) => {
-                for (name, server_config) in map {
-                    if let Some(server) = Self::parse_server_config(
-                        name,
-                        server_config,
-                        &DiscoverySource::Continue,
-                        path,
-                    ) {
-                        servers.push(server);
-                    }
-                }
-            }
-            _ => {}
-        }
-
-        Ok(servers)
-    }
-
     // ── New path helpers ───────────────────────────────────────────────────
 
     /// Get Claude Code CLI config path (`~/.claude.json`).
@@ -556,13 +504,6 @@ impl ConfigScanner {
         .join("Zed/settings.json");
 
         Ok(path)
-    }
-
-    /// Get Continue.dev config path (`~/.continue/config.json`).
-    fn continue_config_path() -> Result<PathBuf> {
-        let home = home_dir()
-            .ok_or_else(|| Error::Config("Could not determine home directory".to_string()))?;
-        Ok(home.join(".continue/config.json"))
     }
 
     /// Get `OpenAI` Codex CLI config path: `config.toml` in `$CODEX_HOME`,
@@ -657,6 +598,8 @@ impl ConfigScanner {
 pub(crate) mod client_scan;
 #[path = "config_scanner_codex.rs"]
 mod codex;
+#[path = "config_scanner_continue.rs"]
+mod continue_files;
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
