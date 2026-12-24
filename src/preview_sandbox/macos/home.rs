@@ -51,12 +51,6 @@ fn component(name: &CStr) -> &Path {
     Path::new(std::ffi::OsStr::from_bytes(name.to_bytes()))
 }
 
-/// The image file's name in a preview folder, for listings outside a held
-/// directory.
-pub(crate) fn image_file() -> &'static Path {
-    component(IMAGE_NAME)
-}
-
 /// The checked preview home root.
 #[derive(Clone, Debug)]
 pub(crate) struct Root {
