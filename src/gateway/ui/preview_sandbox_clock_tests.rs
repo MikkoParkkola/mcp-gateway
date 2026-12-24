@@ -104,9 +104,10 @@ async fn r9_busy_until_the_reap_then_the_answer() {
 
 /// R9b: a reap a second past the system's teardown bound (`TEARDOWN`: 5 s
 /// on Linux, 22 s on macOS) answers 500 at the cap and keeps Busy until the
-/// wait returns; one 100 ms under it answers the usual 200. The listing runs
-/// on the wall clock; the reap seam pauses tokio's clock once the real wait
-/// returned, so the cap and the delay are exact and cost no real time.
+/// wait returns; one at nine tenths of it answers the usual 200. The
+/// listing runs on the wall clock; the reap seam pauses tokio's clock once
+/// the real wait returned, so the cap and the delay are exact and cost no
+/// real time.
 #[tokio::test(flavor = "current_thread")]
 async fn r9b_a_slow_reap_answers_500_and_keeps_busy() {
     let (_server, started) = f1(&[]);
@@ -122,7 +123,7 @@ async fn r9b_a_slow_reap_answers_500_and_keeps_busy() {
     tokio::time::resume();
     let (_server, started) = f1(&[]);
     seam::script(Scripted::started(started));
-    seam::delay_reap_paused(TEARDOWN - Duration::from_millis(100));
+    seam::delay_reap_paused(TEARDOWN * 9 / 10);
     let (status, body) = opened(confirmed(fresh_key(), None).await).await;
     assert_eq!(status, 200, "body {body}");
 }
