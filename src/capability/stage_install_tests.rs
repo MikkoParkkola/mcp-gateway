@@ -39,7 +39,7 @@ pub(super) fn tiny(name: &str) -> String {
 }
 
 struct Fixture {
-    config_dir: TempDir,
+    _config_dir: TempDir,
     root: TempDir,
     config: std::path::PathBuf,
     backend: Arc<CapabilityBackend>,
@@ -55,7 +55,7 @@ fn fixture(files: &[&str]) -> Fixture {
         .with_config_path(config.clone());
     backend.register_directories(&[root.path().to_str().unwrap().to_owned()]);
     Fixture {
-        config_dir,
+        _config_dir: config_dir,
         root,
         config,
         backend: Arc::new(backend),
@@ -146,7 +146,7 @@ fn a_lock_edited_between_build_and_install_discards_the_build() {
 #[test]
 fn a_configmap_projection_swapped_between_build_and_install_discards_the_build() {
     let fix = fixture(&["one"]);
-    let dir = fix.config_dir.path().to_path_buf();
+    let dir = fix.config.parent().unwrap().to_path_buf();
     project(&dir, "..2026_a", &lock_text("y.yaml", "other"));
     let discarded = reload_holding(&fix, Step::Load, || {
         project(&dir, "..2026_b", &lock_text("x.yaml", "one"));
@@ -168,7 +168,7 @@ fn a_configmap_projection_swapped_between_build_and_install_discards_the_build()
 fn a_configmap_projection_that_stays_put_admits_its_file() {
     let fix = fixture(&["one"]);
     project(
-        fix.config_dir.path(),
+        fix.config.parent().unwrap(),
         "..2026_a",
         &lock_text("y.yaml", "other"),
     );
