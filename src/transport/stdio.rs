@@ -508,7 +508,10 @@ mod reaper;
 mod sweep;
 // The path to the two process-table reads the macOS preview watchdog uses.
 #[cfg(target_os = "macos")]
-pub(crate) use sweep::{footprint, group_members, leader_start};
+pub(crate) use sweep::{
+    footprint, group_members, identity, kill_available, kill_identity, leader_start, listing,
+    marked,
+};
 // The kill at the stop's return and its report: Unix only, as the group
 // signals it sends are; Windows ends a tree by its Job object.
 #[cfg(unix)]
