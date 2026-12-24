@@ -60,7 +60,11 @@ fn assert_nowhere(home: &Path, out: &Output, value: &str) {
         if let Entry::File(bytes) = entry
             && !inputs.iter().any(|dir| path.starts_with(dir))
         {
-            assert!(!text(&bytes).contains(value), "{value} in {path:?}");
+            assert!(
+                !text(&bytes).contains(value),
+                "{value} in {}",
+                path.display()
+            );
         }
     }
 }

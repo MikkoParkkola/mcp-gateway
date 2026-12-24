@@ -77,6 +77,10 @@ pub(crate) struct Fingerprint(String);
 pub(crate) struct ClientScan {
     pub(crate) finds: Vec<DiscoveredServer>,
     /// Taken before the reads, from the same candidate list.
+    #[cfg_attr(
+        not(feature = "webui"),
+        allow(dead_code, reason = "only the web UI's discovery cache keys on it")
+    )]
     pub(crate) fingerprint: Fingerprint,
     /// Files that exist but could not be read, with their full paths: kept
     /// only for this scan, never cached (the cache keeps a keyed digest).
