@@ -605,6 +605,12 @@ mod start_refusal_tests;
 #[path = "stdio_spawn_classification_tests.rs"]
 mod spawn_classification_tests;
 
+// macOS only: there std forks for a bare program name with PATH set.
+#[cfg(tp5)]
+#[cfg(all(test, target_os = "macos"))]
+#[path = "stdio_concurrent_spawn_tests.rs"]
+mod concurrent_spawn_tests;
+
 // Unix-only: the fake backend is a `sh` script.
 #[cfg(tp5)]
 #[cfg(all(test, unix))]
