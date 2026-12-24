@@ -8,6 +8,8 @@
 
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
+#[path = "preview_sandbox_macos/launch.rs"]
+mod launch;
 #[path = "preview_sandbox_macos/node.rs"]
 mod node;
 #[path = "common/required.rs"]
