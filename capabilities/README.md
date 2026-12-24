@@ -1,6 +1,6 @@
 # MCP Gateway Built-in Capabilities
 
-mcp-gateway currently ships **142 built-in capabilities** (marketed publicly as **140+**): the tracked YAML inventory under `capabilities/` excluding `examples/` (143 files) minus the held capability below. Only capabilities that run are counted.
+mcp-gateway currently ships **141 built-in capabilities** (marketed publicly as **140+**): the tracked YAML inventory under `capabilities/` excluding `examples/` (142 files) minus the held capability below. Only capabilities that run are counted.
 
 ## Held
 
@@ -14,7 +14,7 @@ Held operation of a counted capability: `cisco_scanner` `scan_mcp_server` is not
 
 ## Categories
 
-Counted as raw inventory: all 143 files, the held entries included.
+Counted as raw inventory: all 142 files, the held entries included.
 
 | Category | Count |
 |----------|-------|
@@ -29,7 +29,7 @@ Counted as raw inventory: all 143 files, the held entries included.
 | **linear/** | 13 |
 | **maps/** | 6 |
 | **observability/** | 2 |
-| **media/** | 10 |
+| **media/** | 9 |
 | **productivity/** | 26 |
 | **search/** | 7 |
 | **security/** | 2 |
