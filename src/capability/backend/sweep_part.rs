@@ -65,16 +65,17 @@ impl CapabilityBackend {
     }
 }
 
-/// Whether `lock` admits the definition `name`, served from `source`: the
-/// entry at its file's key holds its bytes and its name, or, with no entry,
-/// the name is not one the lock approves. A file under no configured root is
-/// not admitted.
+/// Whether `lock` admits the definition `name`, served from `source`, by the
+/// same decision a load makes. A file under no configured root is not.
+///
+/// Not repeated here: the reload's second gate, which refuses a route to a
+/// listed file through another root. A definition the written lock refuses
+/// only that way stays served until the next reload, and the owner sees it
+/// listed as served meanwhile; that reload's commit check refuses it then.
 fn admits(lock: &Lock, roots: &[String], name: &str, source: &super::ServedSource) -> bool {
-    let Some((root, relative)) = super::super::reader::split_root(roots, &source.path) else {
+    let Some(key) = super::super::reader::split_root(roots, &source.path) else {
         return false;
     };
-    match lock.get(root, relative) {
-        Some(entry) => entry.sha256 == source.sha256 && entry.name == name,
-        None => !lock.has_name(name),
-    }
+    let (_, said) = super::super::verify::lock_admits(lock, key, &source.sha256, name);
+    said.is_ok()
 }

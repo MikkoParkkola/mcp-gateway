@@ -174,6 +174,22 @@ async fn an_unlisted_served_file_stays_served() {
     assert!(served(&bench, "loose").await, "and after the accept");
 }
 
+/// An unlisted file serves `loose`. The accepted bytes of another file now
+/// declare that name, so the written lock approves `loose` there and the
+/// unlisted file shadows it. With the reload discarded, the sweep alone takes
+/// the unlisted file out. Fails if the sweep does not judge shadowing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_accept_that_takes_a_name_turns_off_its_unlisted_holder() {
+    let extra = [("u.yaml", strict("loose", "not in the lock"))];
+    let (bench, _) = edited(&extra, &[]).await;
+    assert!(served(&bench, "loose").await, "served before");
+    edit_and_scan(&bench, &strict("loose", "now claims the name")).await;
+    let item = first_of(&bench.listed(CHANGED).await, CHANGED);
+    let (status, body) = accept_with_reload_held(&bench, &item, || touch_lock(&bench));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!served(&bench, "loose").await, "the unlisted holder is off");
+}
+
 /// [`edited`] on a bench whose first committed approval record waits at a
 /// gate: an accept is held right after its rename, its writer still busy.
 async fn edited_gated() -> (
