@@ -286,7 +286,7 @@ pub(super) async fn write_then_finish(
         };
         if finished.is_none() {
             // The lock may be renamed by now: judged by it, not the old one.
-            let _ = std::hint::black_box(());
+            live.refresh_lock().await;
             live.sweep_refused().await;
         }
         Ok(finished)
