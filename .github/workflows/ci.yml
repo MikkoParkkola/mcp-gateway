@@ -95,3 +95,35 @@ jobs:
           else
             echo "::warning::no swap or memory pressure samples were recorded"
           fi
+
+  # One-time check, red draft only: the kill-by-identity rows on the oldest
+  # offered macOS image and the current one.
+  macos-token-rows:
+    name: Kill-by-identity rows on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-latest]
+    permissions:
+      contents: read
+    env:
+      CARGO_BUILD_JOBS: 2
+      MCP_GATEWAY_TEST_PART: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: The macOS release
+        run: sw_vers
+      - name: The three token rows
+        timeout-minutes: 80
+        run: >-
+          cargo test --lib --
+          preview_sandbox::macos::scan::mac_tests::a_kill_by_identity_lands_and_a_stale_version_kills_nothing
+          preview_sandbox::macos::scan::mac_tests::an_exec_takes_a_new_version_so_the_old_token_kills_nothing
+          preview_sandbox::macos::scan::mac_tests::an_unreaped_child_reads_as_a_zombie
