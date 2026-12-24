@@ -62,7 +62,7 @@ fn strip_acl(tool: &Hdiutil, root: &Root) -> Result<(), Refusal> {
     let (stripped, _) = tool.run_program(
         &tool.chmod,
         &["-h".as_ref(), "-N".as_ref(), path],
-        tool.info,
+        std::time::Instant::now() + tool.info,
         Output::Exit,
     );
     if stripped != Ran::Ok || !listed_without_acl(tool, root.path()) {
@@ -76,7 +76,7 @@ pub(super) fn listed_without_acl(tool: &Hdiutil, path: &std::path::Path) -> bool
     let (listed, printed) = tool.run_program(
         &tool.ls,
         &["-lde".as_ref(), path.as_os_str()],
-        tool.info,
+        std::time::Instant::now() + tool.info,
         Output::End,
     );
     listed == Ran::Ok && printed.complete && printed.closed && no_acl_listed(&printed.bytes)

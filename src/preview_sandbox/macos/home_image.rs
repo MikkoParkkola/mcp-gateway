@@ -71,10 +71,12 @@ impl Hdiutil {
 
     /// [`Hdiutil::run`], keeping what the tool printed.
     fn run_output(&self, args: &[&std::ffi::OsStr], deadline: Duration) -> (Ran, Printed) {
-        self.run_program(&self.program, args, deadline, Output::Exit)
+        self.run_program(&self.program, args, Instant::now() + deadline, Output::Exit)
     }
 
-    /// Run `program` (after `lead`) as [`Hdiutil::run`] does. The stream
+    /// Run `program` (after `lead`) as [`Hdiutil::run`] does, until the
+    /// absolute instant `end`, so callers sharing one deadline never lose
+    /// time between computing a duration and starting the tool. The stream
     /// `output` names is drained without blocking at every poll while it
     /// runs and again when it exits, so a full pipe never stalls it; how
     /// long the last drain waits is `output`'s too. Up to [`OUTPUT_MAX`]
@@ -83,10 +85,9 @@ impl Hdiutil {
         &self,
         program: &std::path::Path,
         args: &[&std::ffi::OsStr],
-        deadline: Duration,
+        end: Instant,
         output: Output,
     ) -> (Ran, Printed) {
-        let end = Instant::now() + deadline;
         let errors = output == Output::Errors;
         let pipe = |wanted: bool| {
             if wanted {
@@ -247,42 +248,58 @@ const DRAIN_PASS: usize = 64;
 /// What the system lists for `image` now; `Unknown` unless the listing ran,
 /// ended in time and printed a complete, well-formed plist.
 fn bound(tool: &Hdiutil, image: &std::path::Path) -> Binding {
-    bound_within(tool, image, tool.info)
+    bound_within(tool, image, Instant::now() + tool.info)
 }
 
-/// [`bound`], with the listing held to `limit` as well as to its own
-/// deadline, for a caller that has less time left than that.
-fn bound_within(tool: &Hdiutil, image: &std::path::Path, limit: Duration) -> Binding {
-    listing(tool, limit).map_or(Binding::Unknown, |printed| binding(&printed, image))
+/// [`bound`], with the listing ending by the absolute instant `until` as
+/// well as by its own deadline, for a caller with less time left.
+fn bound_within(tool: &Hdiutil, image: &std::path::Path, until: Instant) -> Binding {
+    listing(tool, until).map_or(Binding::Unknown, |printed| binding(&printed, image))
 }
 
-/// The whole output of one `hdiutil info -plist` within `limit` (and never
-/// past the listing's own deadline), or None. Evidence: the pipe must reach
-/// its end within that time, not merely run empty.
-fn listing(tool: &Hdiutil, limit: Duration) -> Option<Vec<u8>> {
+/// The whole output of one `hdiutil info -plist` by `until` (and never past
+/// the listing's own deadline), or None. Evidence: the pipe must reach its
+/// end within that time, not merely run empty.
+fn listing(tool: &Hdiutil, until: Instant) -> Option<Vec<u8>> {
     let (ran, printed) = tool.run_program(
         &tool.program,
         &["info".as_ref(), "-plist".as_ref()],
-        tool.info.min(limit),
+        until.min(Instant::now() + tool.info),
         Output::End,
     );
     (ran == Ran::Ok && printed.complete && printed.closed).then_some(printed.bytes)
 }
 
-/// One plain detach of `disk` within `deadline`: how it ran, and
-/// `hdiutil`'s own words on its error stream (kept on a timeout too). Each
-/// caller authorizes the detach first.
-fn plain_detach(tool: &Hdiutil, disk: &ImageDisk, deadline: Duration) -> (Ran, String) {
+/// One plain detach of `disk`, ending by the absolute instant `until`: how
+/// it ran, and `hdiutil`'s own words on its error stream (kept on a timeout
+/// too) with every disk name taken out, since a disk number can be reused
+/// and the words reach the user. Each caller authorizes the detach first.
+fn plain_detach(tool: &Hdiutil, disk: &ImageDisk, until: Instant) -> (Ran, String) {
     let args: [&std::ffi::OsStr; 3] = [
         "detach".as_ref(),
         "-quiet".as_ref(),
         disk.path().as_os_str(),
     ];
-    let (ran, errors) = tool.run_program(&tool.program, &args, deadline, Output::Errors);
-    (
-        ran,
-        String::from_utf8_lossy(&errors.bytes).trim().to_owned(),
-    )
+    let (ran, errors) = tool.run_program(&tool.program, &args, until, Output::Errors);
+    (ran, without_disk_names(&String::from_utf8_lossy(&errors.bytes)))
+}
+
+/// `text` with every word that names a disk (`/dev/disk4s1`, `/dev/rdisk4`,
+/// `"disk4"`) replaced by "a disk", trimmed.
+fn without_disk_names(text: &str) -> String {
+    let names_disk = |word: &str| {
+        let bare = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '/');
+        let name = bare
+            .strip_prefix("/dev/r")
+            .or_else(|| bare.strip_prefix("/dev/"))
+            .unwrap_or(bare);
+        name.strip_prefix("disk")
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    text.split_whitespace()
+        .map(|word| if names_disk(word) { "a disk" } else { word })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[path = "home_root_acl.rs"]
@@ -607,41 +624,41 @@ fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
 
 /// Up to [`PLAIN_TRIES`] plain detaches of `disk`, a volume mounted a moment
 /// ago can still be busy. Each try is authorized by a fresh read that must
-/// show our one entry at our mount point with this disk, and the tries
-/// share the one detach deadline, so the waits on `hdiutil detach` stay
-/// within it. None once a detach succeeded or a read stopped the tries;
-/// otherwise `hdiutil`'s last message.
+/// show our one entry at our mount point with this disk, and every read and
+/// detach ends by the one absolute deadline, so the waits stay within it.
+/// `hdiutil`'s last non-empty words over the tries, kept even when a later
+/// try succeeds: only the teardown's evidence confirms the image gone, and
+/// until then they are what the user is told.
 fn plain_tries(tool: &Hdiutil, dir: &PreviewDir, disk: &ImageDisk) -> Option<String> {
     let mount = dir.mount_path();
-    // One absolute deadline for every read and detach of the tries,
-    // checked before each command starts.
+    // One absolute deadline for every read and detach of the tries, checked
+    // before each command starts and handed to it as is.
     let end = Instant::now() + tool.detach;
-    let left = || end.saturating_duration_since(Instant::now());
+    let past = || Instant::now() >= end;
     let mut said: Option<String> = None;
     for attempt in 0..PLAIN_TRIES {
-        if left().is_zero() {
+        if past() {
             break;
         }
         let authorized = dir.still_ours()
-            && bound_within(tool, &dir.image_path(), left())
+            && bound_within(tool, &dir.image_path(), end)
                 .only_at(&mount)
                 .is_some_and(|entry| entry.holds(disk.path(), None));
-        if !authorized || left().is_zero() {
+        if !authorized || past() {
             break;
         }
-        let (detached, words) = plain_detach(tool, disk, left());
-        if detached == Ran::Ok {
-            return None;
-        }
-        // The last try that explained itself is kept.
+        let (detached, words) = plain_detach(tool, disk, end);
         if !words.is_empty() || said.is_none() {
             said = Some(words);
         }
+        if detached == Ran::Ok {
+            break;
+        }
         if attempt + 1 < PLAIN_TRIES {
-            std::thread::sleep(PLAIN_PAUSE.min(left()));
+            std::thread::sleep(PLAIN_PAUSE.min(end.saturating_duration_since(Instant::now())));
         }
     }
-    said
+    said.filter(|words| !words.is_empty())
 }
 
 /// Evidence that nothing holds the image of `dir` whose disk is `disk`:
@@ -677,7 +694,7 @@ fn detach_disk(
     if !tied() {
         return Detached::Failed;
     }
-    let (plain, _) = plain_detach(tool, disk, tool.detach);
+    let (plain, _) = plain_detach(tool, disk, Instant::now() + tool.detach);
     if plain == Ran::Ok {
         return Detached::Plain;
     }

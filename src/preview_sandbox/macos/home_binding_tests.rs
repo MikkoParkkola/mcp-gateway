@@ -285,6 +285,37 @@ fn a_busy_volume_is_detached_on_a_later_plain_try() {
 }
 
 #[test]
+fn disk_names_are_taken_out_of_hdiutils_words() {
+    assert_eq!(
+        super::without_disk_names("hdiutil: couldn't unmount \"disk4\" - Resource busy"),
+        "hdiutil: couldn't unmount a disk - Resource busy"
+    );
+    assert_eq!(
+        super::without_disk_names(" /dev/disk4s1: busy\n/dev/rdisk12 too \n"),
+        "a disk busy a disk too"
+    );
+    assert_eq!(super::without_disk_names("diskutil said no"), "diskutil said no");
+}
+
+#[test]
+fn the_last_words_stay_when_a_later_detach_leaves_no_evidence() {
+    // Busy once, with words; then a detach that reports success while the
+    // listing still shows the image: no evidence, so the WARN keeps them.
+    let (_temp, dir, tool, _log) = settle_fixture(
+        "[ \"$(wc -l < \"$COUNT\")\" -le 1 ] && echo 'hdiutil: detach failed - Resource busy' >&2 && exit 16\n\
+         exit 0",
+        0,
+    );
+    let ((), warnings) =
+        crate::test_log_capture::capture_warnings(|| settle(&tool, &dir, Settle::Attached));
+    let line = warnings
+        .lines()
+        .find(|l| l.contains("may still be attached"))
+        .unwrap_or_else(|| panic!("a warning: {warnings}"));
+    assert!(line.contains("Resource busy"), "{line}");
+}
+
+#[test]
 fn a_volume_busy_every_time_is_left_with_hdiutils_message() {
     let (_temp, dir, tool, log) = busy_detach(3);
     let path = dir.path().to_path_buf();
@@ -522,7 +553,7 @@ fn a_timed_out_tool_started_and_is_killed_and_reaped() {
     let (ran, _) = tool.run_program(
         Path::new("/bin/sh"),
         &["attach".as_ref()],
-        Duration::from_secs(1),
+        std::time::Instant::now() + Duration::from_secs(1),
         super::Output::Exit,
     );
     assert_eq!(ran, Ran::TimedOut);
