@@ -130,7 +130,7 @@ const VERSION_BOUND: Duration = Duration::from_secs(10);
 /// `node --version` under the target's own profile, before the target:
 /// it proves only that node starts there (its allows and libraries load).
 /// A failure is the interpreter step's refusal, and the target never runs.
-fn version(profile: &str, node: &Node, home: &Path) -> Result<(), String> {
+pub(super) fn version(profile: &str, node: &Node, home: &Path) -> Result<(), String> {
     let step = |why: String| format!("the interpreter (node --version under the profile: {why})");
     let mut child = Command::new(SANDBOX_EXEC)
         .arg("-p")

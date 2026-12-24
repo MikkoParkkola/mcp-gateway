@@ -181,3 +181,8 @@ pub(super) fn npm_cli(node: &Node, npx: &Path) -> Result<PathBuf, Refusal> {
 #[cfg(test)]
 #[path = "node_tests.rs"]
 mod tests;
+
+#[cfg(tp1)]
+#[cfg(all(test, target_os = "macos"))]
+#[path = "node_mac_tests.rs"]
+mod mac_tests;
