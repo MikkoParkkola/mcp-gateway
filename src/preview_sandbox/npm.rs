@@ -243,6 +243,13 @@ impl Install {
     /// No single entry point, or one outside the package (a `..` or a link).
     pub(crate) fn bin(&self, spec: &str) -> Result<PathBuf, Refusal> {
         let name = package_name(spec);
+        // The plan already refuses such names; this keeps the module from
+        // depending on that: one part, or `@scope/name`, each a plain name.
+        let parts: Vec<&str> = name.split('/').collect();
+        let plain = |part: &&str| !part.is_empty() && *part != "." && *part != "..";
+        if parts.len() != 1 + usize::from(name.starts_with('@')) || !parts.iter().all(plain) {
+            return Err(Refusal::Command(OUTSIDE.to_owned()));
+        }
         let package = Path::new("node_modules").join(name);
         let package_parts: Vec<&OsStr> = package.iter().collect();
         let dir = descend(&self.dir, &package_parts)

@@ -145,6 +145,28 @@ fn a_link_at_any_part_of_a_read_refuses() {
     assert!(open(&pkg).is_err(), "a linked install folder opens");
 }
 
+/// Kills "the package name is joined as given": a spec whose name is `..`,
+/// `@s/..` or `../x` names a folder outside `node_modules`, each holding a
+/// real package here, and refuses without reading it.
+#[test]
+fn a_package_name_that_leaves_node_modules_refuses() {
+    let (_home, pkg, _canary) = home();
+    let manifest = br#"{"name":"p","bin":"bin.js"}"#;
+    for dir in [pkg.clone(), pkg.join("node_modules"), pkg.join("x")] {
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("package.json"), manifest).expect("manifest");
+        std::fs::write(dir.join("bin.js"), b"#!/usr/bin/env node\n").expect("bin");
+    }
+    let install = open(&pkg).expect("install");
+    for spec in ["..", "@s/..", "../x", "@s/../x", "./p", "@s/"] {
+        let refused = install.bin(spec).expect_err(spec);
+        assert!(
+            refused.to_string().contains("outside the package"),
+            "{spec}: {refused}"
+        );
+    }
+}
+
 /// Kills "a FIFO is read": a FIFO as the lock refuses at once instead of
 /// waiting for a writer.
 #[test]
