@@ -160,9 +160,10 @@ fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
     let (temp, dir, path) = preview_dir();
     // The real tool, except that create makes a 2 GiB image (refused at
     // attach) and detach only unmounts the volume, leaving its disk
-    // attached, and fails; the disk it was asked for and the first unmount's
-    // exit status are logged (a later plain try, for the entry now attached
-    // with no mount, finds nothing left to unmount).
+    // attached, and fails; the disk it was asked for and the first detach's
+    // unmount (up to three tries, a busy volume just after the attach) are
+    // logged with the last status and output. A later plain try, for the
+    // entry now attached with no mount, finds nothing left to unmount.
     let disk_log = temp.path().join("disk");
     let status_log = temp.path().join("unmount-status");
     let mut tool = fake(
@@ -175,24 +176,33 @@ fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
              if [ \"$1\" = detach ]; then\n\
                echo \"$last\" > '{disk}'\n\
                if [ ! -e '{status}' ]; then\n\
-                 /usr/sbin/diskutil unmount '{home}' > /dev/null\n\
-                 echo $? > '{status}'\n\
+                 for try in 1 2 3; do\n\
+                   /usr/sbin/diskutil unmount '{home}' > '{said}' 2>&1\n\
+                   unmounted=$?\n\
+                   [ $unmounted = 0 ] && break\n\
+                   sleep 1\n\
+                 done\n\
+                 echo $unmounted > '{status}'\n\
                fi\n\
                exit 1\n\
              fi\n\
              exec /usr/bin/hdiutil \"$@\"\n",
             disk = disk_log.display(),
             home = path.join("home").display(),
-            status = status_log.display()
+            status = status_log.display(),
+            said = temp.path().join("unmount-output").display()
         ),
     );
     tool.create = Duration::from_secs(30);
     tool.attach = Duration::from_secs(30);
-    tool.detach = Duration::from_secs(10);
+    // Room for the set-up's three unmount tries inside the first detach.
+    tool.detach = Duration::from_secs(20);
     tool.forced = Duration::from_secs(5);
     let made = Image::make(&tool, dir);
     let image_kept = path.join("home.sparseimage").is_file();
     let unmount_status = std::fs::read_to_string(&status_log).unwrap_or_default();
+    let unmount_said =
+        std::fs::read_to_string(temp.path().join("unmount-output")).unwrap_or_default();
     let bare = match (
         std::fs::metadata(&path),
         std::fs::symlink_metadata(path.join("home")),
@@ -214,7 +224,11 @@ fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
     }
     let text = step(made);
     assert!(text.contains("1 GiB"), "{text}");
-    assert_eq!(unmount_status.trim(), "0", "the volume was unmounted");
+    assert_eq!(
+        unmount_status.trim(),
+        "0",
+        "the volume was unmounted: {unmount_said}"
+    );
     assert!(bare, "the mount point was bare before the cleanup");
     assert!(
         image_kept,

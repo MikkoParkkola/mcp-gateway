@@ -290,14 +290,22 @@ fn a_gateway_killed_during_a_slow_attach_is_left_until_the_tool_ends() {
     let (lock, folder) = dead_gateway(&root, "dying");
     let locked = held(&lock);
     // The gateway's tool steps get a copy of its locked file as stdin. This
-    // step leaves a child behind (an attach still running) and exits.
+    // step leaves a child behind (an attach still running) and exits; the
+    // child runs until the row creates `go`, or 60 s as a safety limit, so
+    // the first look never depends on the runner's speed.
     let (mut tool, _log) = fake(temp.path());
     let script = temp.path().join("slow.sh");
+    let go = temp.path().join("go");
     // A non-interactive shell gives a background job /dev/null as stdin
     // unless the job names its own: the child keeps the inherited one.
     std::fs::write(
         &script,
-        "exec 3<&0\nsleep 3 <&3 > /dev/null 2>&1 &\nexit 0\n",
+        format!(
+            "exec 3<&0\n\
+             ( i=0; while [ ! -e '{go}' ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done ) <&3 > /dev/null 2>&1 &\n\
+             exit 0\n",
+            go = go.display()
+        ),
     )
     .expect("write");
     tool.lead = vec![script.into_os_string()];
@@ -315,6 +323,8 @@ fn a_gateway_killed_during_a_slow_attach_is_left_until_the_tool_ends() {
     let (cleaner, _calls) = fake(&temp.path().join("cleaner"));
     let first = clear_leftovers(&cleaner, &root, &own, Duration::from_secs(20));
     let untouched = folder.join("p/home.sparseimage").is_file();
+    // The orphaned attach ends.
+    std::fs::write(&go, b"").expect("let the child go");
     let end = std::time::Instant::now() + Duration::from_secs(10);
     let mut cleared = 0;
     while cleared == 0 && std::time::Instant::now() < end {
