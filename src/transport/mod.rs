@@ -14,6 +14,7 @@ pub(crate) mod notify_ingress;
 // re-exports below are the route's and so webui-only.
 #[cfg(any(feature = "webui", all(test, unix)))]
 mod preview_pipe;
+mod spawn_alone;
 mod stdio;
 pub(crate) mod submit_mark;
 pub(crate) mod upstream_tap;
@@ -24,6 +25,7 @@ mod write_claim;
 
 pub(crate) use self::command_split::join_command;
 pub use self::command_split::{split_command, split_command_unix, split_command_windows};
+pub(crate) use self::spawn_alone::spawn_alone;
 // The command preview route's transport and opening exchange.
 #[cfg(feature = "webui")]
 pub(crate) use self::handshake::preview_handshake;

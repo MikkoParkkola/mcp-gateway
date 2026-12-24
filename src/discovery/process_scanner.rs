@@ -107,11 +107,23 @@ impl ProcessScanner {
     /// Scan processes on macOS using ps
     #[cfg(target_os = "macos")]
     async fn scan_macos(&self) -> Result<Vec<DiscoveredServer>> {
-        let output = listing_command("ps")
+        use std::process::Stdio;
+        // Spawned alone (`spawn_alone`): a backend forked at the same instant
+        // could keep this pipe open until the cache's timeout. Stdout and
+        // stderr piped as `output()` pipes them; stdin, which tokio's
+        // `output()` left inherited, is /dev/null: `ps` reads none. The child
+        // keeps `kill_on_drop` for that timeout.
+        let mut command = listing_command("ps");
+        command
             .args(["-ax", "-o", "pid,command"])
-            .output()
-            .await
-            .map_err(|e| Error::Internal(format!("Failed to run ps: {e}")))?;
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let output = match crate::transport::spawn_alone(|| command.spawn()) {
+            Ok(child) => child.wait_with_output().await,
+            Err(e) => Err(e),
+        }
+        .map_err(|e| Error::Internal(format!("Failed to run ps: {e}")))?;
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         Ok(self.parse_ps_output(&stdout))

@@ -36,7 +36,8 @@ pub(super) fn spawn_in_own_tree(cmd: Command) -> Result<Box<dyn ChildWrapper>> {
     wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
     #[cfg(windows)]
     wrap.wrap(process_wrap::tokio::JobObject);
-    wrap.spawn().map_err(|e| match e.kind() {
+    // Alone: a concurrent spawn on macOS could leak this backend's pipes.
+    crate::transport::spawn_alone(|| wrap.spawn()).map_err(|e| match e.kind() {
         // A command path that does not exist, or a file that is not
         // executable. No amount of waiting fixes either, and warm-start
         // retries transport failures indefinitely -- so before this, a
