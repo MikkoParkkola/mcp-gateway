@@ -3,7 +3,9 @@
 //! The macOS launch through the shipped binary (ADR-027), dark: the rows
 //! call the launch directly. A system tool runs in its own home image under
 //! the run profile, speaks over its pipes, and its end leaves nothing: no
-//! process of its group and no home.
+//! process of its group and no home. A fake nvm node serves an MCP request
+//! the same way. The launch reads the user's home (the nvm layout lives
+//! there), so every row runs on a private one.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -21,6 +23,7 @@ fn target(program: &str, args: &[&str]) -> Target {
 }
 
 async fn start(program: &str, args: &[&str]) -> Started {
+    require_private_home!();
     start_macos_with_helper(Path::new(gateway_bin::path()), &target(program, args), &[])
         .await
         .expect("the preview starts")
@@ -179,6 +182,7 @@ async fn a_program_outside_the_table_is_refused_before_anything_runs() {
     let tool = dir.path().join("tool");
     std::fs::write(&tool, "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    require_private_home!();
     let refused = start_macos_with_helper(
         Path::new(gateway_bin::path()),
         &target(tool.to_str().unwrap(), &[]),
@@ -190,4 +194,52 @@ async fn a_program_outside_the_table_is_refused_before_anything_runs() {
         refused.to_string().contains("system tools and node"),
         "{refused}"
     );
+}
+
+/// A fake node under the private home's nvm tree: `--version` answers, any
+/// other call reads one line on stdin and answers an `initialize` request.
+fn fake_nvm_node(home: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let bin = home.join(".nvm/versions/node/v1.0.0/bin");
+    std::fs::create_dir_all(&bin).expect("the nvm tree");
+    let node = bin.join("node");
+    let script = r#"#!/bin/sh
+if [ "$1" = --version ]; then echo v1.0.0; exit 0; fi
+IFS= read -r line
+case "$line" in
+    *'"method":"initialize"'*)
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"fake-node","version":"1"}}}' ;;
+    *) exit 3 ;;
+esac
+"#;
+    std::fs::write(&node, script).expect("the fake node");
+    std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    node
+}
+
+/// Kills "the launch's stdin never reaches a node target": a fake nvm node,
+/// started by the macOS launch, passes its version call, reads an MCP
+/// `initialize` on the stdin the launch hands out and answers it on stdout;
+/// the end is clean.
+#[tokio::test]
+async fn a_fake_nvm_node_answers_an_mcp_request_on_the_launchs_stdin() {
+    require_private_home!();
+    let home = std::env::var_os("MCP_GATEWAY_TEST_HOME_DIR").expect("the private home");
+    let home = std::fs::canonicalize(home).expect("canonical");
+    let node = fake_nvm_node(&home);
+    let mut started = start(node.to_str().unwrap(), &["server.js"]).await;
+    let request = br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"row","version":"1"}}}"#;
+    started.stdin.write_all(request).await.unwrap();
+    started.stdin.write_all(b"\n").await.unwrap();
+    let mut lines = BufReader::new(&mut started.stdout).lines();
+    let answer = tokio::time::timeout(Duration::from_secs(20), lines.next_line())
+        .await
+        .expect("the fake node answered within 20 s")
+        .expect("read the answer")
+        .expect("an answer line");
+    assert!(
+        answer.contains(r#""id":1"#) && answer.contains(r#""result""#),
+        "{answer}"
+    );
+    assert!(started.preview.end().await, "the end was clean");
 }

@@ -6,6 +6,9 @@
 //! same profile.
 #![cfg(target_os = "macos")]
 
+#[path = "common/private_home.rs"]
+#[macro_use]
+mod private_home;
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
 #[path = "preview_sandbox_macos/launch.rs"]
