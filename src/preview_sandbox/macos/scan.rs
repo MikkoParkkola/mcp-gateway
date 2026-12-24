@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use super::watchdog::Kill;
-use crate::transport::procargs::{Ident, Killed, Mark};
+use crate::transport::procargs::{Ident, Killed, Listed, Mark};
 
 /// How long one scan may take (ADR-027).
 pub(crate) const DEADLINE: Duration = Duration::from_secs(2);
@@ -33,9 +33,8 @@ const PAUSE: Duration = Duration::from_millis(20);
 /// The process table the scan reads and kills through; the real one is
 /// macOS's, rows supply their own.
 pub(crate) trait Table {
-    /// The kernel's cap (asked just before) and the pid list; `None` when
-    /// either call failed.
-    fn listing(&mut self) -> Option<(usize, Vec<u32>)>;
+    /// The pid list, whole or possibly cut; `None` when it failed.
+    fn listing(&mut self) -> Option<Listed>;
     fn identity(&mut self, pid: u32) -> Ident;
     /// Whether `pid`'s start-time environment holds the preview's marker.
     fn marked(&mut self, pid: u32) -> Mark;
@@ -121,12 +120,16 @@ fn one_pass(
     until: Duration,
 ) -> Pass {
     let mut pass = Pass::default();
-    let Some((cap, pids)) = table.listing() else {
-        pass.doubt = true;
-        return pass;
+    let (pids, cut) = match table.listing() {
+        Some(Listed::Whole(pids)) => (pids, false),
+        Some(Listed::MaybeCut(pids)) => (pids, true),
+        None => {
+            pass.doubt = true;
+            return pass;
+        }
     };
-    // The kernel cuts the list at its cap: a full one may be missing pids.
-    pass.doubt = pids.len() >= cap;
+    // A fill that used every slot may be missing pids.
+    pass.doubt = cut;
     let read: Vec<(u32, Ident)> = pids
         .into_iter()
         .filter(|pid| *pid != preview.own)
@@ -211,7 +214,7 @@ impl Host {
 
 #[cfg(target_os = "macos")]
 impl Table for Host {
-    fn listing(&mut self) -> Option<(usize, Vec<u32>)> {
+    fn listing(&mut self) -> Option<Listed> {
         crate::transport::listing()
     }
 

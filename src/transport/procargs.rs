@@ -61,6 +61,15 @@ pub(crate) enum Killed {
     Failed,
 }
 
+/// The escapee scan's pid list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Listed {
+    /// The fill left a slot free: every process was listed.
+    Whole(Vec<u32>),
+    /// The fill used every slot: pids may be missing.
+    MaybeCut(Vec<u32>),
+}
+
 /// The most empty leading arguments a reading may assume; a record that
 /// allows more is unreadable, which the scan reports rather than guesses.
 const SPLITS: usize = 64;

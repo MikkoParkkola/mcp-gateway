@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The macOS [`ProcessTable`]: libproc for the tree, the start times and the
 //! process state; signals by pid after an identity re-read. ADR-030 allows
-//! `unsafe` here, for `proc_listallpids`, `proc_pidinfo` and (its amendment,
-//! for the preview's memory watchdog) `proc_pid_rusage` only.
+//! `unsafe` here, for `proc_listallpids`, `proc_pidinfo` and, by its
+//! amendments, `proc_pid_rusage` (the preview's memory watchdog), `sysctl`
+//! and `dlsym` (the preview's escapee scan) only.
 //!
 //! macOS has no pidfd, so the sweep reaches every process by bare pid: it stops
 //! the process first, re-reads its identity, and only then kills (the sweep's
@@ -386,20 +387,51 @@ pub(crate) fn footprint(pid: u32) -> Option<u64> {
 #[cfg(target_os = "macos")]
 const PROCARGS_CAP: usize = 1 << 20;
 
-/// The pid list and the kernel's cap just before it, for the escapee scan.
-/// The size query answers `nprocs + 20`; a list at least that long may have
-/// been cut, which the scan treats as unresolved. `None` when either fails.
+/// The slots the escapee scan's list leaves under the kernel's own cap.
+#[cfg(target_os = "macos")]
+const UNDER_CAP: usize = 10;
+
+/// The pid list for the escapee scan, from one size query and one fill. The
+/// size query answers the kernel's cap, `nprocs + 20`, and the fill applies
+/// that cap again; the buffer is ten slots smaller, so it binds first and a
+/// fill that uses every slot is `MaybeCut`. The kernel's cap can bite first
+/// only if more than ten processes ended between the two calls and a burst
+/// of starts followed (ADR-027's named limit). `None` when either fails.
 #[cfg(target_os = "macos")]
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "the escapee scan lists through it once wired")
 )]
-pub(crate) fn listing() -> Option<(usize, Vec<u32>)> {
+pub(crate) fn listing() -> Option<crate::transport::procargs::Listed> {
+    use crate::transport::procargs::Listed;
     // SAFETY: contract 1 and 6: a null buffer with a zero length is the
     // documented size query; it writes nothing and returns a count.
     let cap = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
-    let cap = usize::try_from(cap).ok().filter(|cap| *cap > 0)?;
-    Libproc.list().map(|pids| (cap, pids))
+    let slots = usize::try_from(cap)
+        .ok()?
+        .checked_sub(UNDER_CAP)
+        .filter(|slots| *slots > 0)?
+        .min(SLOT_CAP);
+    let bytes = i32::try_from(slots.checked_mul(size_of::<i32>())?).ok()?;
+    let mut pids = vec![0_i32; slots];
+    // SAFETY: contract 1 and 2: `pids` is a live, writable buffer of
+    // exactly `bytes` bytes, 4-byte aligned as an `i32` slice, and the
+    // kernel writes at most `bytes` into it.
+    let returned = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+    let (count, whole) = match judge_fill(returned, slots) {
+        Fill::Complete(count) => (count, true),
+        Fill::Again => (slots, false),
+        Fill::Failed => return None,
+    };
+    let listed = pids[..count]
+        .iter()
+        .filter_map(|pid| u32::try_from(*pid).ok().filter(|pid| *pid > 0))
+        .collect();
+    Some(if whole {
+        Listed::Whole(listed)
+    } else {
+        Listed::MaybeCut(listed)
+    })
 }
 
 /// `proc_pidinfo`'s flavour that returns `proc_bsdinfo` and the process's
@@ -425,6 +457,8 @@ struct UniqIdentifierInfo {
     p_reserve3: u64,
 }
 const _: () = assert!(size_of::<UniqIdentifierInfo>() == 56);
+const _: () = assert!(std::mem::offset_of!(UniqIdentifierInfo, p_uniqueid) == 16);
+const _: () = assert!(std::mem::offset_of!(UniqIdentifierInfo, p_idversion) == 32);
 
 /// `struct proc_bsdinfowithuniqid`: the record flavour 18 writes.
 #[cfg(target_os = "macos")]
@@ -465,10 +499,10 @@ pub(crate) fn identity(pid: u32) -> crate::transport::procargs::Ident {
         )
     };
     if returned <= 0 {
-        return match std::io::Error::last_os_error().raw_os_error() {
-            Some(ESRCH) => Ident::Gone,
-            Some(EPERM) => Ident::Denied,
-            _ => Ident::Failed,
+        return match miss_of(std::io::Error::last_os_error().raw_os_error()) {
+            Miss::Gone => Ident::Gone,
+            Miss::Foreign => Ident::Denied,
+            Miss::Failed => Ident::Failed,
         };
     }
     if returned != size {

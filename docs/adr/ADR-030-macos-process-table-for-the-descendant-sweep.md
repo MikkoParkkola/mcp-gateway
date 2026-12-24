@@ -51,8 +51,9 @@ with `proc_pidinfo` flavour `PROC_PIDT_BSDINFOWITHUNIQID` (18), which returns
 kills only by that identity: `proc_signal_with_audittoken` (libproc.h, macOS 14.4 and
 later), found once at run time with `dlsym`, because a binary that linked it would not
 start on older macOS. The kernel signals the process with that pid and pid version, or
-answers ESRCH. Contract 10 covers these three. The pid list comes with the kernel's cap
-from the size query already allowed (`listing`). `listing`, `identity`, `marked`,
+answers ESRCH. Contract 10 covers these three. The pid list (`listing`) is one size
+query and one fill, both already allowed, into a buffer ten slots below the kernel's cap,
+so a fill that uses every slot reads as possibly cut. `listing`, `identity`, `marked`,
 `kill_identity` and `kill_available` are re-exported crate-wide, beside the watchdog's
 three reads.
 

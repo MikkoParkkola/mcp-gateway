@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use super::super::watchdog::Kill;
 use super::{DEADLINE, Preview, Scanned, Table, scan};
-use crate::transport::procargs::{Ident, Killed, Mark};
+use crate::transport::procargs::{Ident, Killed, Listed, Mark};
 
 const OWN: u32 = 1;
 const UID: u32 = 501;
@@ -35,6 +35,9 @@ struct Proc {
     exec_between: Option<u32>,
     /// What a kill answers, and whether a sent one leaves a zombie.
     kill: Killed,
+    /// The first kill answers ESRCH and the process takes this idversion
+    /// (an exec just before the kill).
+    exec_before_kill: Option<u32>,
 }
 
 fn live(uniqueid: u64, mark: Mark) -> Proc {
@@ -50,14 +53,15 @@ fn live(uniqueid: u64, mark: Mark) -> Proc {
         marks: VecDeque::from([mark]),
         exec_between: None,
         kill: Killed::Sent,
+        exec_before_kill: None,
     }
 }
 
 #[derive(Default)]
 struct Fake {
     procs: BTreeMap<u32, Proc>,
-    /// The kernel's cap the size query answers; 0 means "room for all".
-    cap: usize,
+    /// The fill used every slot: the list may be cut.
+    cut: bool,
     listing_fails: bool,
     clock: Duration,
     /// Added to the clock by every identity read.
@@ -70,7 +74,7 @@ struct Fake {
 }
 
 impl Table for Fake {
-    fn listing(&mut self) -> Option<(usize, Vec<u32>)> {
+    fn listing(&mut self) -> Option<Listed> {
         let pass = self.passes;
         self.passes += 1;
         if self.listing_fails {
@@ -83,12 +87,11 @@ impl Table for Fake {
             .map(|(pid, _)| *pid)
             .chain([OWN])
             .collect();
-        let cap = if self.cap == 0 {
-            pids.len() + 20
+        Some(if self.cut {
+            Listed::MaybeCut(pids)
         } else {
-            self.cap
-        };
-        Some((cap, pids))
+            Listed::Whole(pids)
+        })
     }
 
     fn identity(&mut self, pid: u32) -> Ident {
@@ -131,6 +134,9 @@ impl Table for Fake {
         let Some(p) = self.procs.get_mut(&pid) else {
             return Killed::NoSuchIdentity;
         };
+        if let Some(new) = p.exec_before_kill.take() {
+            p.idversion = new;
+        }
         if p.idversion != idversion {
             return Killed::NoSuchIdentity;
         }
@@ -233,22 +239,42 @@ fn a_parent_dead_before_its_read_leaves_its_child_found() {
     assert!(found.clean);
 }
 
+/// A table holding only `p` at pid 11 is unresolved in its first pass and
+/// clean in its second.
+fn costs_one_pass(p: Proc) {
+    let mut table = fake(&[(11, p)]);
+    let found = run(&mut table);
+    assert_eq!(table.passes, 2, "unresolved once");
+    assert!(found.clean, "{found:?}");
+}
+
 #[test]
-fn each_unresolved_read_costs_a_pass_then_the_scan_settles() {
+fn a_pid_gone_before_its_read_costs_a_pass() {
     let mut gone = live(ROOT + 1, Mark::Absent);
     gone.until_pass = 1;
     gone.first_read = Some(Ident::Gone);
-    let mut failed = live(ROOT + 2, Mark::Absent);
+    costs_one_pass(gone);
+}
+
+#[test]
+fn a_failed_read_costs_a_pass() {
+    let mut failed = live(ROOT + 1, Mark::Absent);
     failed.first_read = Some(Ident::Failed);
-    let mut exec = live(ROOT + 3, Mark::Absent);
+    costs_one_pass(failed);
+}
+
+#[test]
+fn an_exec_between_the_reads_costs_a_pass() {
+    let mut exec = live(ROOT + 1, Mark::Absent);
     exec.exec_between = Some(9);
-    let mut unreadable = live(ROOT + 4, Mark::Absent);
+    costs_one_pass(exec);
+}
+
+#[test]
+fn an_unreadable_marker_costs_a_pass() {
+    let mut unreadable = live(ROOT + 1, Mark::Absent);
     unreadable.marks = VecDeque::from([Mark::Unreadable, Mark::Absent]);
-    let procs = [(11, gone), (12, failed), (13, exec), (14, unreadable)];
-    let mut table = fake(&procs);
-    let found = run(&mut table);
-    assert_eq!(table.passes, 2, "each was unresolved once");
-    assert!(found.clean, "{found:?}");
+    costs_one_pass(unreadable);
 }
 
 #[test]
@@ -269,14 +295,14 @@ fn a_failed_or_possibly_cut_list_is_never_clean() {
     assert!(!run(&mut table).clean, "failed list");
     // The size query's cap reached: the kernel may have cut the list.
     let mut table = fake(&[(11, live(ROOT + 1, Mark::Absent))]);
-    table.cap = 2;
+    table.cut = true;
     assert!(!run(&mut table).clean, "cut list");
 }
 
 #[test]
 fn no_kill_goes_out_after_the_deadline() {
     let procs: Vec<(u32, Proc)> = (10..30)
-        .map(|pid| (pid, live(ROOT + 1, Mark::Present)))
+        .map(|pid| (pid, live(ROOT + u64::from(pid), Mark::Present)))
         .collect();
     let mut table = fake(&procs);
     // The table's clock: each read moves it 50 ms, so the deadline falls
@@ -295,15 +321,20 @@ fn no_kill_goes_out_after_the_deadline() {
 
 #[test]
 fn an_esrch_kill_is_no_kill_and_the_next_pass_decides() {
-    // The kill answers ESRCH (an exec took a new idversion); the next pass
-    // reads the process again under its new version and kills it then.
+    // The kill answers ESRCH (an exec took a new idversion just before it);
+    // the next pass reads the process under its new version and kills it.
     let mut p = live(ROOT + 1, Mark::Present);
-    p.kill = Killed::NoSuchIdentity;
+    p.exec_before_kill = Some(9);
     let mut table = fake(&[(11, p)]);
     let found = run(&mut table);
-    assert!(table.kills.len() > 1, "tried again on later passes");
-    assert!(found.killed.is_empty() && found.signalled.is_empty());
-    assert!(!found.clean, "a marked process never left");
+    let asked: Vec<(u32, u32)> = table.kills.iter().map(|(p, v, _)| (*p, *v)).collect();
+    assert_eq!(
+        asked,
+        vec![(11, 1), (11, 9)],
+        "the second kill uses the new version"
+    );
+    assert_eq!(found.killed, vec![11], "{found:?}");
+    assert!(found.clean, "{found:?}");
 }
 
 #[test]

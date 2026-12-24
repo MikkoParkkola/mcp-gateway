@@ -297,9 +297,10 @@ allowed prefix (for example by `MCP_GATEWAY_CONFIG_DIR` under `/usr/local/etc`) 
 **Cleanup.** The launcher kills the run phase's process group. macOS has no unprivileged way to kill a
 descendant that calls `setsid` or double-forks (no PID namespace, no subreaper, no cgroups; kqueue `NOTE_TRACK`
 returns `ENOTSUP`); measured here, one survives and is reparented to launchd. Every process inherits
-`MCP_PREVIEW_MARK=<preview id>`. After the group kill the launcher scans. A pass lists every pid in one call,
-with the kernel's cap (`nprocs + 20`) from the size query asked just before: a list that long may have been cut, and
-the pass is unresolved. It reads every listed identity first: unique id, pid version, real and effective user, zombie
+`MCP_PREVIEW_MARK=<preview id>`. After the group kill the launcher scans. A pass lists every pid in one fill, into
+a buffer ten slots below the kernel's cap (`nprocs + 20`) from one size query: a fill that uses every slot may have
+been cut, and the pass is unresolved (the kernel's own cap can bite first only if more than ten processes ended
+between the two calls and a burst of starts followed). It reads every listed identity first: unique id, pid version, real and effective user, zombie
 or not (`proc_pidinfo` flavour 18, by ADR-030's 2026-12-23 amendment). These are out: the gateway's own pid, a
 process the kernel will not show us (EPERM: another user's, or set-uid), another real or effective user, and a unique
 id below the preview root's. It then reads each remaining environment as whole entries through `KERN_PROCARGS2` (one
@@ -312,12 +313,15 @@ the pass before read the same unique id as a zombie; seen for the first time, it
 it costs one more pass. Anything else (gone or changed between reads, unreadable, a refused kill) is unresolved. The
 scan ends clean on a pass with nothing marked and nothing unresolved: every preview process alive at the list was in
 it, and none is left; every process killed was then no longer listed, or a settled zombie, so the report may call
-it killed. Otherwise another pass runs, up to a 2 s deadline after which no kill is started (one already handed to
-the kernel may still arrive a moment later) and the result
+it killed. Otherwise another pass runs, up to a 2 s deadline after which no pass and no kill starts (one already
+handed to the kernel may still arrive a moment later; a pass begun in time may end a few milliseconds after it, and
+its verdict stands) and the result
 is unclean. A kill answered ESRCH is no kill (an exec may have taken a new pid version); the next pass reads the
 process again. The report keys kills by unique id and says "killed" only if the scan ends clean, "signalled"
-otherwise; after a fetch an unclean scan refuses the run phase. Named limits: a listed pid reused before its first
-read, which needs a full pid wrap (pids are handed out in sequence) within milliseconds; and a process that
+otherwise. An unclean scan refuses: after a fetch the run phase does not start; after the run phase the request
+answers 500 and the preview's home is kept, as after a watchdog kill. Named limits: a listed pid reused before its
+first read, which needs the pid counter (pids are handed out in sequence) to wrap fully between the process's own
+start and the reuse, and the reuse itself to land in the milliseconds between the list and the read; and a process that
 `exec`s itself with an empty environment, or drops the marker by an exec while a marked child lives on, is not found;
 it is still sandboxed with no network. The scan runs after the fetch phase as well as after the run phase. No text
 on macOS says the processes are "gone" or "stopped"; it reports the group

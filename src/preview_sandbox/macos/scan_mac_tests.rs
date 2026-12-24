@@ -80,16 +80,21 @@ fn detached(pid: u32, leader: u32) -> bool {
 }
 
 /// A detached fixture, ended when the row ends, passed or failed, and only
-/// while its pid still names the process that started at `start`.
+/// while its pid still names the process this fixture was made for.
 struct Fixture {
     pid: u32,
+    uniqueid: u64,
 }
 
 impl Fixture {
     /// The live process at `pid` now; panics if there is none.
     fn at(pid: u32) -> Self {
         match crate::transport::identity(pid) {
-            Ident::Known { zombie: false, .. } => Self { pid },
+            Ident::Known {
+                uniqueid,
+                zombie: false,
+                ..
+            } => Self { pid, uniqueid },
             other => panic!("the fixture {pid} is not alive: {other:?}"),
         }
     }
@@ -97,12 +102,15 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        // By identity, read now: the kill goes to this process or nobody.
+        // By identity, read now and required to be this fixture's (a reused
+        // pid has a later unique id): the kill goes to it or to nobody.
         if let Ident::Known {
+            uniqueid,
             idversion,
             zombie: false,
             ..
         } = crate::transport::identity(self.pid)
+            && uniqueid == self.uniqueid
         {
             let _ = crate::transport::kill_identity(self.pid, idversion);
         }
