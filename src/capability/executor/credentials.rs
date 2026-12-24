@@ -474,10 +474,18 @@ impl CapabilityExecutor {
     #[cfg(target_os = "macos")]
     #[allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
     pub(super) async fn fetch_from_keychain(&self, key: &str) -> Result<String> {
-        use std::process::Command;
-        let output = Command::new("security")
+        use std::process::{Command, Stdio};
+        // Spawned alone (`spawn_alone`): a backend forked at the same instant
+        // could keep this pipe open, and the read below would never end.
+        // Stdio as `output()` sets it.
+        let mut command = Command::new("security");
+        command
             .args(["find-generic-password", "-s", key, "-w"])
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let output = crate::transport::spawn_alone(|| command.spawn())
+            .and_then(std::process::Child::wait_with_output)
             .map_err(|e| Error::Config(format!("Failed to access keychain: {e}")))?;
         if output.status.success() {
             Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
