@@ -366,7 +366,7 @@ fn launch_sources() -> Vec<(String, String)> {
 
 /// Every gateway launch in our scripts today, by file: the D12 floor.
 const KNOWN_LAUNCHES: [(PinnedFile, usize); 5] = [
-    (PinnedFile::SmokeFullImage, 9),
+    (PinnedFile::SmokeFullImage, 11),
     (PinnedFile::SmokeImage, 3),
     (PinnedFile::DockerSmoke, 2),
     (PinnedFile::HelmKindLifecycle, 2),
