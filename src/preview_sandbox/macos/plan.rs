@@ -131,7 +131,7 @@ fn check(plan: &Plan) -> Result<(), String> {
     if let Some(node) = &plan.profile.node
         && [&node.binary, &node.user_home]
             .iter()
-            .any(|path| !path.starts_with('/') || has_nul(*path))
+            .any(|path| !path.starts_with('/') || has_nul(path))
     {
         return refused("a node path that is not absolute, or holds a NUL");
     }
