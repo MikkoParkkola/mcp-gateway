@@ -24,6 +24,7 @@ use std::time::Duration;
 use mcp_gateway::preview_sandbox::{
     Refusal, Started, Target, probe_with_helper, start_preview_with_helper,
 };
+use tokio::io::AsyncReadExt as _;
 
 /// The two tests here never overlap: the descriptors the preview row plants
 /// on purpose would reach the child the routing row starts. Each holds this
@@ -76,20 +77,24 @@ async fn inherited_descriptors_are_closed_and_the_preview_runs() {
         args: vec!["-l".into(), "/proc/self/fd".into()],
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-    let Started { child, .. } =
-        start_preview_with_helper(gateway, &target, &[], deadline, None, None)
-            .await
-            .unwrap_or_else(|refusal| {
-                panic!("the probe passed, then the start refused: {refusal}")
-            });
-    let output = child
-        .wait_with_output()
+    let Started {
+        stdin,
+        stdout: mut out,
+        stderr: mut err,
+        mut preview,
+        ..
+    } = start_preview_with_helper(gateway, &target, &[], deadline, None, None)
         .await
-        .expect("the preview's output");
+        .unwrap_or_else(|refusal| panic!("the probe passed, then the start refused: {refusal}"));
+    drop(stdin);
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let (a, b) = tokio::join!(out.read_to_end(&mut stdout), err.read_to_end(&mut stderr));
+    a.and(b).expect("the preview's output");
+    let status = preview.wait().await.expect("the preview's status");
     drop(planted);
-    let listing = String::from_utf8_lossy(&output.stdout);
-    let report = format!("{listing}{}", String::from_utf8_lossy(&output.stderr));
-    assert!(output.status.success(), "{:?}: {report}", output.status);
+    let listing = String::from_utf8_lossy(&stdout);
+    let report = format!("{listing}{}", String::from_utf8_lossy(&stderr));
+    assert!(status.success(), "{status:?}: {report}");
     // Each entry is `... <number> -> <what it points at>`. Exactly one more
     // than 0 to 2 is allowed: the listing's own, pointing at a
     // `/proc/<pid>/fd` directory, whatever its number.
