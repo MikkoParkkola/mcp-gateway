@@ -85,7 +85,7 @@ measure() { # $1 name, $2 allows, $3 denies, $4 phase, rest: the command
     profile "$allows" "$extras" "$denies" "$phase" >"$sb"
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     sleep 1
-    (cd "$home" && HOME="$home" PATH=/usr/bin:/bin perl -e 'alarm shift; exec @ARGV' 60 sandbox-exec -f "$sb" "$@" >"$out" 2>&1)
+    (cd "$home" && HOME="$home" PATH="${MEASURE_PATH:-/usr/bin:/bin}" perl -e 'alarm shift; exec @ARGV' 60 sandbox-exec -f "$sb" "$@" >"$out" 2>&1)
     rc=$?
     sleep 2
     local new=0
@@ -110,6 +110,7 @@ measure() { # $1 name, $2 allows, $3 denies, $4 phase, rest: the command
   done
   echo "RESULT $name phase=$phase exit=$rc rounds=$round extras=$(wc -l <"$extras" | tr -d ' ')"
   echo "  output: $(head -c 300 "$out" | tr '\n' ' ')"
+  grep -E '^(EXECPATH|BIN) ' "$out" | sed 's/^/  saw: /'
   sed 's/^/  needs: /' "$extras"
   {
     echo "### $name ($phase): exit $rc after $round rounds"
@@ -130,7 +131,24 @@ run_layout() { # $1 name, $2 node (real path), $3 npm-cli.js, $4 allows, $5 deni
       "const os=require('os');const c=require('crypto');console.log(process.version,os.cpus().length,os.totalmem()>0,c.randomBytes(4).toString('hex'))"
     measure "$name-npm-$phase" "$4" "$5" "$phase" "$node" "$cli" --version
   done
+  # npm starts node again by name: an install script, and a bin through its
+  # own `#!/usr/bin/env node`. PATH leads to the real node's folder.
+  rm -rf "$home/node_modules" "$home/package-lock.json" "$home/package.json"
+  MEASURE_PATH="$(dirname "$node"):/usr/bin:/bin" measure "$name-installscript-fetch" "$4" "$5" fetch \
+    "$node" "$cli" install --offline --no-audit --no-fund --foreground-scripts "$home/fixture.tgz"
+  MEASURE_PATH="$(dirname "$node"):/usr/bin:/bin" measure "$name-shebang-run" "$4" "$5" run \
+    "$home/node_modules/.bin/step0-fixture"
 }
+
+# The fixture package, as an npm tarball (a `package/` prefix), in the home.
+mkdir -p "$work/pkg/package"
+cat >"$work/pkg/package/package.json" <<'EOF'
+{"name": "step0-fixture", "version": "1.0.0", "bin": {"step0-fixture": "bin.js"},
+ "scripts": {"install": "node -e \"console.log('EXECPATH', process.execPath)\""}}
+EOF
+printf '#!/usr/bin/env node\nconsole.log("BIN", process.execPath);\n' >"$work/pkg/package/bin.js"
+chmod 755 "$work/pkg/package/bin.js"
+tar -czf "$home/fixture.tgz" -C "$work/pkg" package
 
 # A tree allow with its ancestors.
 tree() { printf '(allow file-read* (subpath "%s"))\n' "$1"; ancestors "$1"; }
