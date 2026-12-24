@@ -6,8 +6,8 @@
 //! Every text file the shell serves (`src/gateway/ui/shell`, listed from the folder) is searched for `/ui/api/`, in
 //! code and comments alike. An occurrence is a write when a verb other than GET stands just before it, or when
 //! `method: '<VERB>'` is on its line or the next; writes are not sent. Every other occurrence is a GET that is asked
-//! once on a real gateway, unless [`NOT_ASKED`] names it with a reason. Occurrences must equal asked plus writes
-//! plus named, so none falls out unseen, and a named entry that no file holds any more fails.
+//! once on a real gateway, unless [`NOT_ASKED`] names it with a reason; a named entry that no file holds any more
+//! fails.
 //!
 //! Not seen here: whether a page draws its answer without a script error (the specs under `ui-tests/` render the
 //! pages), and reads that need an object an empty gateway does not have.
@@ -63,20 +63,33 @@ struct Occurrence {
     path: String,
 }
 
-/// Every occurrence in every text file of the shell folder (a font is not text and is passed over).
+/// Every occurrence in every file under the shell folder. Fonts (`.woff2`) are passed over by their extension; any
+/// other file that cannot be read as text fails the test.
 fn occurrences() -> Vec<Occurrence> {
-    let mut names: Vec<String> = std::fs::read_dir(SHELL_DIR)
-        .expect("list the shell folder")
-        .flatten()
-        .filter(|entry| entry.path().is_file())
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
+    let mut files = Vec::new();
+    let mut folders = vec![std::path::PathBuf::from(SHELL_DIR)];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder)
+            .expect("list a shell folder")
+            .flatten()
+        {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_none_or(|ext| ext != "woff2") {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
     let mut found = Vec::new();
-    for name in names {
-        let Ok(text) = std::fs::read_to_string(format!("{SHELL_DIR}/{name}")) else {
-            continue;
-        };
+    for file in files {
+        let name = file
+            .strip_prefix(SHELL_DIR)
+            .unwrap_or(&file)
+            .display()
+            .to_string();
+        let text = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("read {name}: {e}"));
         let lines: Vec<&str> = text.lines().collect();
         for (n, line) in lines.iter().enumerate() {
             let near = [*line, lines.get(n + 1).copied().unwrap_or_default()];
@@ -115,7 +128,7 @@ fn occurrences() -> Vec<Occurrence> {
 async fn an_empty_gateway_answers_every_read_of_the_new_ui() {
     let all = occurrences();
     let mut wanted = std::collections::BTreeMap::new();
-    let (mut writes, mut named) = (0, BTreeSet::new());
+    let (mut writes, mut skipped, mut named) = (0, 0, BTreeSet::new());
     for o in &all {
         if o.method != "GET" {
             writes += 1;
@@ -123,6 +136,7 @@ async fn an_empty_gateway_answers_every_read_of_the_new_ui() {
             .iter()
             .find(|(m, p, _)| *m == o.method && *p == o.path)
         {
+            skipped += 1;
             named.insert(entry.1);
         } else if o.path.ends_with('/') || o.path.contains('{') {
             panic!(
@@ -135,20 +149,6 @@ async fn an_empty_gateway_answers_every_read_of_the_new_ui() {
                 .or_insert_with(|| o.place.clone());
         }
     }
-    // Each occurrence lands in exactly one of the three, so their sum is the whole count.
-    let asked = all
-        .iter()
-        .filter(|o| o.method == "GET" && wanted.contains_key(&o.path))
-        .count();
-    let skipped = all
-        .iter()
-        .filter(|o| o.method == "GET" && named.contains(o.path.as_str()))
-        .count();
-    assert_eq!(
-        all.len(),
-        asked + writes + skipped,
-        "an occurrence was neither asked, a write nor named"
-    );
     for (method, path, why) in NOT_ASKED {
         assert!(
             named.contains(path),
@@ -166,7 +166,7 @@ async fn an_empty_gateway_answers_every_read_of_the_new_ui() {
         "server:\n  host: 127.0.0.1\n  port: {}\nauth:\n  enabled: true\n  bearer_token: {TOKEN}\n",
         gateway_bin::ANY_PORT
     );
-    let (mut gateway, port) = gateway_bin::serve(folder, &config).await;
+    let (gateway, port) = gateway_bin::serve(folder, &config).await;
 
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -179,8 +179,14 @@ async fn an_empty_gateway_answers_every_read_of_the_new_ui() {
             .get(format!("http://127.0.0.1:{port}{path}"))
             .bearer_auth(TOKEN)
             .send()
-            .await
-            .unwrap_or_else(|e| panic!("GET {path}: {e}"));
+            .await;
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(e) => {
+                refused.push(format!("GET {path} (named at {place}): no answer: {e}"));
+                continue;
+            }
+        };
         let status = answer.status();
         let text = answer.text().await.unwrap_or_default();
         let is_json = status == reqwest::StatusCode::NO_CONTENT
