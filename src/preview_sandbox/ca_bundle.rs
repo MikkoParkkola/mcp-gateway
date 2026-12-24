@@ -9,7 +9,7 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::super::Refusal;
+use super::Refusal;
 
 /// The largest bundle accepted, in bytes.
 pub(super) const MAX_BUNDLE: usize = 4 << 20;

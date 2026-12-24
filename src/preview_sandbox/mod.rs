@@ -71,6 +71,8 @@ mod os {
     }
 }
 
+#[cfg(target_os = "linux")]
+mod ca_bundle;
 mod install;
 // Descriptor-relative reads; previews run on Linux and macOS only.
 #[cfg(unix)]
