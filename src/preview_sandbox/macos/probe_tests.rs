@@ -222,17 +222,24 @@ fn p10_the_probes_protected_list_is_the_products_own() {
 /// P13: the plan the probe really runs: the reader on the canary, the given
 /// home, untranslated words, and a protected list holding the gateway's data
 /// folder and the route's extra folder. The data folder is made here, as the
-/// probe makes it, under the private test home.
+/// probe makes it, under the private test home, and removed again if this
+/// row made it and it is still empty (another row may use it meanwhile).
 #[cfg(target_os = "macos")]
 #[test]
 fn p13_the_probes_plan_holds_the_data_folder_and_the_extra_path() {
     let data = crate::config_persistence::gateway_data_dir();
+    let made = !data.exists();
     std::fs::create_dir_all(&data).unwrap();
-    let data = std::fs::canonicalize(&data).unwrap();
+    let canonical = std::fs::canonicalize(&data).unwrap();
     let extra = tempfile::tempdir().unwrap();
     let extra = [std::fs::canonicalize(extra.path()).unwrap()];
-    let plan = super::super::probe_run::probe_plan("/the/canary", "/the/home".into(), &extra, "id")
-        .unwrap();
+    let plan = super::super::probe_run::probe_plan("/the/canary", "/the/home".into(), &extra, "id");
+    if made {
+        // Not recursive: a folder another row has written into stays.
+        let _ = std::fs::remove_dir(&data);
+    }
+    let plan = plan.unwrap();
+    let data = canonical;
     let reader = super::super::probe_run::READER;
     assert_eq!(plan.target, ["/bin/sh", "-c", reader, "sh", "/the/canary"]);
     assert_eq!(plan.profile.home, "/the/home");
