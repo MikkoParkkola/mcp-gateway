@@ -49,7 +49,7 @@ and answers present, absent or unreadable. The scan also reads each process's id
 with `proc_pidinfo` flavour `PROC_PIDT_BSDINFOWITHUNIQID` (18), which returns
 `proc_bsdinfo` and the process's unique id and pid version in one call (`identity`). It
 kills only by that identity: `proc_signal_with_audittoken` (libproc.h, macOS 14.4 and
-later), found once at run time with `dlsym`, because a binary that linked it would not
+later; previews are promised on macOS 15 or later, ADR-027), found once at run time with `dlsym`, because a binary that linked it would not
 start on older macOS. The kernel signals the process with that pid and pid version, or
 answers ESRCH. Contract 10 covers these three. The pid list (`listing`) is one size
 query and one fill, both already allowed, into a buffer ten slots below the kernel's cap,

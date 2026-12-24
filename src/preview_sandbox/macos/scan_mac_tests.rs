@@ -282,7 +282,10 @@ fn live_identity(pid: u32) -> (u64, u32) {
 
 #[test]
 fn a_kill_by_identity_lands_and_a_stale_version_kills_nothing() {
-    assert!(crate::transport::kill_available(), "macOS 14.4 or later");
+    assert!(
+        crate::transport::kill_available(),
+        "no kill by identity; previews are promised on macOS 15 or later"
+    );
     let mut child = sleeper();
     let pid = child.id();
     let (_, version) = live_identity(pid);

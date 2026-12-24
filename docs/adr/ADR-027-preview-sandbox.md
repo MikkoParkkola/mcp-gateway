@@ -307,8 +307,10 @@ id below the preview root's. It then reads each remaining environment as whole e
 `sysctl` call in the same module; never by parsing `ps` text, which a process can shape), then the identity again.
 With the same identity in both reads, which also ties the read to one program image (an exec takes a new pid
 version), the exact marker entry means one SIGKILL bound to that pid and pid version
-(`proc_signal_with_audittoken`). The kernel signals that process or nobody, so no stranger is ever hit. It needs
-macOS 14.4: without it, macOS previews are refused, and nothing is killed by pid. A zombie counts as settled only when
+(`proc_signal_with_audittoken`). The kernel signals that process or nobody, so no stranger is ever hit. macOS
+previews are promised on macOS 15 or later, the oldest system CI can still run; without the call, macOS previews are
+refused, and nothing is killed by pid. The call's presence decides, not a version check, so macOS 14.4 to 14.8, which
+have it, get previews untested and unpromised. A zombie counts as settled only when
 the pass before read the same unique id as a zombie; seen for the first time, it may have forked after the list, and
 it costs one more pass. Anything else (gone or changed between reads, unreadable, a refused kill) is unresolved. The
 scan ends clean on a pass with nothing marked and nothing unresolved: every preview process alive at the list was in
