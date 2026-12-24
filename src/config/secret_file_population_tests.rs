@@ -391,10 +391,6 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "inside the sandbox's own mount namespace: empty mountpoint files and /proc/self/mountinfo; no secret",
     ),
     (
-        "src/preview_sandbox/linux/fetch_step.rs",
-        "the npm fetch inside the sandbox: the package-lock.json npm wrote (capped at 4 MiB) and /proc's pid list for the sweep; no secret",
-    ),
-    (
         "src/preview_sandbox/linux/fetch_uv.rs",
         "the uv fetch inside the sandbox: the -S interpreter wrapper written into the preview home's tmpfs, holding only the interpreter's path; no secret",
     ),
