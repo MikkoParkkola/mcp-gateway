@@ -12,6 +12,7 @@ use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
 use super::{ImageDisk, PreviewDir, PreviewHome, Root, Unheld, under_root};
+use crate::preview_sandbox::macos::home_info::{Attached, Binding};
 
 /// Evidence for a directory no attach was ever tried in.
 fn unheld(dir: &PreviewDir) -> Unheld {
@@ -53,6 +54,26 @@ fn the_root_is_made_owner_only_under_the_canonical_temp_dir() {
     assert!(root.check().is_ok(), "a later use accepts it");
     let again = Root::open(temp.path()).expect("found again");
     assert_eq!(again.path(), path, "the same root is found on a second use");
+}
+
+#[test]
+fn a_root_another_user_made_first_is_refused() {
+    // In a shared temporary folder such as /tmp, another user can make the
+    // root's name first; a test cannot make a folder another user owns, so
+    // the rule is checked on its own.
+    let me = 501;
+    assert!(super::is_private(true, me, 0o40700, me), "positive control");
+    assert!(!super::is_private(true, 0, 0o40700, me), "owned by root");
+    assert!(
+        !super::is_private(true, 502, 0o40700, me),
+        "owned by another user"
+    );
+    assert!(
+        !super::is_private(false, me, 0o120_700, me),
+        "a link is not a directory"
+    );
+    assert!(!super::is_private(true, me, 0o40777, me), "open to others");
+    assert!(!super::is_private(true, me, 0o41700, me), "a special bit");
 }
 
 #[test]
@@ -176,7 +197,7 @@ fn a_plain_directory_is_not_a_mounted_home() {
     let dir = PreviewDir::make(&root, &gateway(&path), "p").expect("a preview directory");
     let mount = dir.make_mount_point().expect("an unmounted mount point");
     assert!(
-        PreviewHome::mounted(&dir).is_err(),
+        PreviewHome::from_snapshot(&dir, &dir.mount()).is_err(),
         "a directory with nothing mounted on it is refused"
     );
     reopen(&mount);
@@ -203,15 +224,26 @@ fn evidence_needs_its_fact_and_its_own_directory() {
     );
     // A disk can only be named as our attach printed it.
     let missing = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
+    let nowhere = Binding::Entries(Vec::new());
     #[cfg(target_os = "macos")]
     {
         let present = ImageDisk::from_attach_output(b"/dev/disk0\tGUID\n").expect("a disk");
         assert!(
-            Unheld::device_gone(&dir, &present).is_none(),
+            Unheld::device_gone(&dir, &present, &nowhere).is_none(),
             "an existing node is not gone"
         );
     }
-    let gone = Unheld::device_gone(&dir, &missing).expect("a missing node");
+    // A missing node alone is not enough: the binding must list the image
+    // nowhere, and a read that could not be trusted lists nothing.
+    assert!(Unheld::device_gone(&dir, &missing, &Binding::Unknown).is_none());
+    let listed = Binding::Entries(vec![Attached {
+        disk: PathBuf::from("/dev/disk987654"),
+        disks: vec![PathBuf::from("/dev/disk987654")],
+        mounts: Vec::new(),
+    }]);
+    assert!(Unheld::device_gone(&dir, &missing, &listed).is_none());
+    let gone =
+        Unheld::device_gone(&dir, &missing, &nowhere).expect("a missing node, listed nowhere");
     // Evidence gathered for one preview is refused by another's teardown.
     assert_eq!(other.teardown(&gone), Err(super::Left::Image));
     assert!(other.path().is_dir(), "the other preview is untouched");
@@ -262,27 +294,74 @@ fn removal_goes_through_the_held_directory_never_the_path() {
         Err(super::Left::Directory),
         "a renamed directory still exists"
     );
+
+    // Removed by someone else (it was empty). Linux shows a held directory
+    // with no link left, so teardown counts it as done; APFS keeps a link
+    // count on it, so on macOS it cannot be told from a renamed one and is
+    // reported instead, which removes nothing either way.
+    let dir = PreviewDir::make(&root, &gateway, "s").expect("a preview directory");
+    std::fs::remove_dir(dir.path()).expect("removed from outside");
+    let expected = if cfg!(target_os = "macos") {
+        Err(super::Left::Directory)
+    } else {
+        Ok(())
+    };
+    assert_eq!(dir.teardown(&unheld(&dir)), expected, "a removed directory");
 }
 
 #[test]
-fn only_a_disk_slice_names_a_whole_disk() {
-    assert_eq!(
-        super::whole_disk("/dev/disk5s1"),
-        Some(PathBuf::from("/dev/disk5"))
+fn a_bare_mount_point_is_a_directory_of_ours_with_no_mode_bit() {
+    use rustix::fs::{FileType, Mode};
+    let uid = 501;
+    assert!(super::bare_mount_point(
+        FileType::Directory,
+        Mode::empty(),
+        uid,
+        uid
+    ));
+    for bits in [0o700, 0o001, 0o1000, 0o4000] {
+        assert!(
+            !super::bare_mount_point(FileType::Directory, Mode::from_raw_mode(bits), uid, uid),
+            "{bits:o}"
+        );
+    }
+    assert!(!super::bare_mount_point(
+        FileType::RegularFile,
+        Mode::empty(),
+        uid,
+        uid
+    ));
+    assert!(!super::bare_mount_point(
+        FileType::Symlink,
+        Mode::empty(),
+        uid,
+        uid
+    ));
+    assert!(
+        !super::bare_mount_point(FileType::Directory, Mode::empty(), 0, uid),
+        "not ours"
     );
-    assert_eq!(
-        super::whole_disk("/dev/disk12s3"),
-        Some(PathBuf::from("/dev/disk12"))
-    );
+}
+
+#[test]
+fn a_disk_or_its_slice_names_the_whole_disk() {
+    use crate::preview_sandbox::macos::home_info::whole_disk;
+    for (name, whole) in [
+        ("/dev/disk5s1", "/dev/disk5"),
+        ("/dev/disk12s3", "/dev/disk12"),
+        ("/dev/disk5", "/dev/disk5"),
+    ] {
+        assert_eq!(whole_disk(name), Some(PathBuf::from(whole)), "{name}");
+    }
     for other in [
-        "/dev/disk5",
         "/dev/disk5s",
         "/dev/disks1",
+        "/dev/rdisk5s1",
         "devfs",
         "/dev/disk5s1x",
         "",
     ] {
-        assert_eq!(super::whole_disk(other), None, "{other:?}");
+        assert_eq!(whole_disk(other), None, "{other:?}");
     }
 }
 

@@ -109,6 +109,13 @@ ignores that signal, or one that sleeps, keeps running, without network and with
 files, until it is ended (for example with Activity Monitor). Restarting the gateway does not
 promise to find it, and logging out ends it only if macOS ends your processes then.
 
+On macOS, once enabled, the preview's home is a 1 GiB disk image that the gateway attaches for
+that preview and detaches afterwards; a preview starts only with at least 3 GiB free on the
+volume at that moment. If the gateway itself ends while a preview runs, or a teardown cannot
+finish, the image can stay attached and its folder stays under the preview root. Nothing removes
+it automatically: at the next gateway run's first preview, one warning says how many such folders
+there are. They can be deleted once every gateway is stopped and the Mac has restarted.
+
 Hosts that cannot provide it refuse every command preview with the reason; the server can still
 be added without a preview:
 
