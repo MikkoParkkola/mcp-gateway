@@ -306,11 +306,7 @@ fn removal_goes_through_the_held_directory_never_the_path() {
     } else {
         Ok(())
     };
-    assert_eq!(
-        dir.teardown(&unheld(&dir)),
-        expected,
-        "a removed directory"
-    );
+    assert_eq!(dir.teardown(&unheld(&dir)), expected, "a removed directory");
 }
 
 #[test]

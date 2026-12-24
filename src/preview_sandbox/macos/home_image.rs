@@ -88,7 +88,13 @@ impl Hdiutil {
     ) -> (Ran, Printed) {
         let end = Instant::now() + deadline;
         let errors = output == Output::Errors;
-        let pipe = |wanted: bool| if wanted { Stdio::piped() } else { Stdio::null() };
+        let pipe = |wanted: bool| {
+            if wanted {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            }
+        };
         let Ok(mut child) = Command::new(program)
             .args(&self.lead)
             .args(args)
@@ -100,9 +106,15 @@ impl Hdiutil {
             return (Ran::Failed, Printed::default());
         };
         let mut out: Option<std::fs::File> = if errors {
-            child.stderr.take().map(|e| std::os::fd::OwnedFd::from(e).into())
+            child
+                .stderr
+                .take()
+                .map(|e| std::os::fd::OwnedFd::from(e).into())
         } else {
-            child.stdout.take().map(|o| std::os::fd::OwnedFd::from(o).into())
+            child
+                .stdout
+                .take()
+                .map(|o| std::os::fd::OwnedFd::from(o).into())
         };
         let readable = out
             .as_ref()
@@ -249,10 +261,10 @@ fn listing(tool: &Hdiutil) -> Option<Vec<u8>> {
 
 #[path = "home_root_acl.rs"]
 mod root_acl;
-pub(crate) use root_acl::prepare_root;
 use root_acl::listed_without_acl;
 #[cfg(test)]
 use root_acl::no_acl_listed;
+pub(crate) use root_acl::prepare_root;
 
 /// The most of a tool's output kept. The attach prints a few lines; the
 /// listing grows with every image attached on the machine (simulator
@@ -586,8 +598,11 @@ fn plain_tries(tool: &Hdiutil, dir: &PreviewDir, disk: &ImageDisk) -> Option<Str
         if left.is_zero() || !authorized {
             break;
         }
-        let args: [&std::ffi::OsStr; 3] =
-            ["detach".as_ref(), "-quiet".as_ref(), disk.path().as_os_str()];
+        let args: [&std::ffi::OsStr; 3] = [
+            "detach".as_ref(),
+            "-quiet".as_ref(),
+            disk.path().as_os_str(),
+        ];
         let (detached, errors) = tool.run_program(&tool.program, &args, left, Output::Errors);
         if detached == Ran::Ok {
             return None;
