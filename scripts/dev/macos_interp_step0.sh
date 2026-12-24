@@ -63,6 +63,7 @@ ancestors() {
 allow_for() { # $1 operation, $2 argument
   case "$1" in
     file-read*|file-test-existence) printf '(allow file-read* (literal "%s"))\n' "$2" ;;
+    file-write-data) printf '(allow file-write-data (literal "%s"))\n' "$2" ;;
     sysctl-read) printf '(allow sysctl-read (sysctl-name "%s"))\n' "$2" ;;
     mach-lookup) printf '(allow mach-lookup (global-name "%s"))\n' "$2" ;;
     iokit-open*) printf '(allow iokit-open (iokit-user-client-class "%s"))\n' "$2" ;;
@@ -85,7 +86,8 @@ measure() { # $1 name, $2 allows, $3 denies, $4 phase, rest: the command
     profile "$allows" "$extras" "$denies" "$phase" >"$sb"
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     sleep 1
-    (cd "$home" && HOME="$home" PATH="${MEASURE_PATH:-/usr/bin:/bin}" perl -e 'alarm shift; exec @ARGV' 60 sandbox-exec -f "$sb" "$@" >"$out" 2>&1)
+    # shellcheck disable=SC2086 # MEASURE_ENV is a list of NAME=value words
+    (cd "$home" && env HOME="$home" PATH="${MEASURE_PATH:-/usr/bin:/bin}" ${MEASURE_ENV:-} perl -e 'alarm shift; exec @ARGV' 60 sandbox-exec -f "$sb" "$@" >"$out" 2>&1)
     rc=$?
     sleep 2
     local new=0
@@ -103,6 +105,7 @@ measure() { # $1 name, $2 allows, $3 denies, $4 phase, rest: the command
       fi
     done < <(sudo log show --start "$since" --style compact \
       --predicate 'eventMessage CONTAINS "deny("' 2>/dev/null |
+      grep -E 'Sandbox: (node|env|sh|bash|npm|step0-fixture)\(' |
       sed -n 's/.*Sandbox: [^ ]*([0-9]*) deny([0-9]*) \([^ ]*\) *\(.*\)$/\1 \2/p' | sort -u)
     if [ "$rc" -eq 0 ] || [ "$new" -eq 0 ]; then
       break
@@ -168,6 +171,10 @@ HOMEBREW_NO_AUTO_UPDATE=1 brew list node >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPD
 { tree "$P/Cellar"; tree "$P/opt"; tree "$P/lib/node_modules/npm"; } >"$work/brew.allows"
 { deny "$P/etc"; deny "$P/var"; } >"$work/brew.denies"
 run_layout brew "$(realpath "$P/bin/node")" "$P/lib/node_modules/npm/bin/npm-cli.js" "$work/brew.allows" "$work/brew.denies"
+# The same with OpenSSL pointed at an empty config in the home, so nothing
+# under <P>/etc is read.
+: >"$home/openssl.cnf"
+MEASURE_ENV="OPENSSL_CONF=$home/openssl.cnf" run_layout brew-emptyconf "$(realpath "$P/bin/node")" "$P/lib/node_modules/npm/bin/npm-cli.js" "$work/brew.allows" "$work/brew.denies"
 
 # 2. nvm's layout, from the official tarball (what `nvm install` unpacks).
 tarball="$(awk '/darwin-arm64\.tar\.gz$/ {print $2}' "$work/SHASUMS256.txt")"
