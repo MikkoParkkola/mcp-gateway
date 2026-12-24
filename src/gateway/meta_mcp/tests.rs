@@ -43,6 +43,8 @@ mod bridge_drop;
 mod bridged_origin;
 #[path = "tests/code_mode.rs"]
 mod code_mode;
+#[path = "tests/load_upfront.rs"]
+mod load_upfront;
 #[path = "tests/confirmation_binding.rs"]
 mod confirmation_binding;
 #[path = "tests/enforced_transform.rs"]
