@@ -59,7 +59,10 @@ jobs:
             preview_sandbox::macos::probe::tests::p12_a_taken_folder_name_takes_the_next \
             2>&1 | tee "$RUNNER_TEMP/p.log"
           test "$(grep -cE '^test preview_sandbox::macos::probe::tests::p(8|10|12)_[a-z_]+ \.\.\. ok$' "$RUNNER_TEMP/p.log")" = 3
+      # The rows resolve the gateway home in-process, so they need the private
+      # test home, as CI's shard runner gives them.
       - name: S1 to S4
         run: |
+          export MCP_GATEWAY_TEST_HOME_DIR="$(mktemp -d)"
           cargo test --all-features --test preview_sandbox_macos_probe -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/s.log"
           test "$(grep -cE '^test s[1-4]_[a-z_]+ \.\.\. ok$' "$RUNNER_TEMP/s.log")" = 4
