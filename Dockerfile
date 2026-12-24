@@ -149,19 +149,22 @@ RUN echo "apt cache bust: ${APT_CACHE_BUST}" \
 # `dist.integrity`) before use, so the registry cannot swap the bytes. Compare
 # the strings as written: a decoded compare can miss an edit in the last char.
 # Past npm itself, npm protects its own vendored tree; the rest are unpacked
-# over it, not installed. After the patch, the build checks four things: npm
-# packs a local package, installs that tarball back, and `npm --version` and
-# `npx --version` run. Registry fetches and launching a package are not
-# checked. tar 8.0.0 and 8.1.1 (fixes for the node-tar CVEs of 2026-12-02)
-# fail the first with npm 12.0.2 ("source.once is not a function"), so tar
-# stays at 7.5.21 and those CVEs are in .github/trivyignore-full.yaml (scoped
-# to npm's tar path) until npm works with a fixed tar.
+# over it, not installed. tar is the exception: npm 12 calls tar 7's stream
+# API, and only tar 8 has the fixes for the node-tar CVEs of 2026-12-02. So
+# npm's node_modules/tar is docker/tar-adapter, which offers the two calls an
+# install makes (tar.x, tar.c) over the pinned tar 8.2.0 in its own
+# node_modules; any other tar call throws with its name. That leaves out
+# `npm pack`/`publish` listings (tar.t) and node-gyp's header download
+# (tar.extract): this image has no compiler, so a native build cannot run here
+# anyway. After the patch, the build installs a local tarball made with the
+# system tar (through the adapter), and `npm --version` and `npx --version` run.
+COPY docker/tar-adapter /tmp/tar-adapter
 RUN cd /tmp && mkdir npm-patch && cd npm-patch \
     && pins="npm@12.0.2:sha512-uIXokLlBj6FpNUTQX1PmT5pz7BlIN9QlixX+zdaSNHsd0qUXsbDLr50xzY6Sw7cJVr0uzHKDOle0swmPW/p5Qw== \
 brace-expansion@5.0.12:sha512-YovQ3rzhaLMIrDjNDMkNS01tea93qhEhG5xy8f6+R0l+dw3Ki+5sCoIoI942iuLZTHWogWktgwVDhU09iNEimQ== \
 http-cache-semantics@4.3.0:sha512-M5t5LlJpS1UHMjvwRQVdFHvPISGeLAxNcrWuJkeGh0KxsqCHZ1O3NXZU/8x7cD0BDcGW8kapxMKTvwlqrNkHkA== \
 ip-address@10.3.1:sha512-1e9d3kb97NHJTIJDZW9rKqW2h6+dFa50Dy0fpPSMQp2ADje5gvKsXmdiK6dwY5t76TaTt5+P5N1Y/LoToIxP6g== \
-tar@7.5.21:sha512-XdhtCvlMywwxpCW8YEq3lOXBJpUPTR2OHHcwLPO3HwsJqOHa2Ok/oJ7ruGzp+JrKoRPVCzJwAdEjqLW/vNRPHA== \
+tar@8.2.0:sha512-vxGfN5kBxjZVoLlDE+kbbPdhK1rwJNuY4mnltxJwXEaaxm4lxL6NfAmPdZtfPfSFnzfx61PRypIhthZrjI+U8g== \
 undici@6.29.1:sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsNDh4lTFHhTr2XOZjKkYgueD12ZmGA==" \
     && for pin in ${pins}; do \
          spec="${pin%%:*}"; want="${pin#*:}"; \
@@ -176,15 +179,19 @@ undici@6.29.1:sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsND
          test "${name}" = npm && continue; \
          dest="/usr/lib/node_modules/npm/node_modules/${name}"; \
          rm -rf "${dest}"; \
+         if [ "${name}" = tar ]; then \
+           mkdir -p "${dest}/node_modules/tar" && cp /tmp/tar-adapter/index.js /tmp/tar-adapter/package.json "${dest}/" \
+           && dest="${dest}/node_modules/tar"; \
+         fi; \
          mkdir -p "${dest}"; \
          tar -xzf "${name}-${ver}.tgz" -C "${dest}" --strip-components=1 || exit 1; \
          got="$(node -p "require('${dest}/package.json').version")"; \
          test "${got}" = "${ver}" || { echo "npm patch failed: ${name} is ${got}, wanted ${ver}" >&2; exit 1; }; \
        done \
-    && cd / && rm -rf /tmp/npm-patch \
-    && mkdir /tmp/npm-smoke && cd /tmp/npm-smoke \
-    && printf '%s' '{"name":"smoke","version":"1.0.0"}' > package.json \
-    && npm pack --loglevel=error >/dev/null && test -s smoke-1.0.0.tgz \
+    && cd / && rm -rf /tmp/npm-patch /tmp/tar-adapter \
+    && mkdir -p /tmp/npm-smoke/package && cd /tmp/npm-smoke \
+    && printf '%s' '{"name":"smoke","version":"1.0.0"}' > package/package.json \
+    && tar -czf smoke-1.0.0.tgz package \
     && mkdir unpack && cd unpack \
     && printf '%s' '{"name":"unpack","version":"1.0.0"}' > package.json \
     && npm install --loglevel=error --no-audit --no-fund ../smoke-1.0.0.tgz \

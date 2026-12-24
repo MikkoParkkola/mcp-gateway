@@ -1,0 +1,7 @@
+{
+  "name": "tar",
+  "version": "8.2.0",
+  "description": "npm's tar 7 calls (x, c) over the real tar 8.2.0 in ./node_modules/tar; the -full image only",
+  "main": "index.js",
+  "license": "PolyForm-Noncommercial-1.0.0"
+}
