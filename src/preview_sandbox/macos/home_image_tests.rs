@@ -528,10 +528,7 @@ fn free_bytes(path: &Path) -> u64 {
 /// make a row's outcome depend on its neighbours.
 #[cfg(target_os = "macos")]
 fn serial() -> std::sync::MutexGuard<'static, ()> {
-    static REAL_TOOL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    REAL_TOOL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    super::real_tool_rows()
 }
 
 /// The real image in `dir`. A refused make may leave an attach unresolved,
