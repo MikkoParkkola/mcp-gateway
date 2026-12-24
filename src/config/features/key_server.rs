@@ -178,9 +178,11 @@ impl KeyServerConfig {
                 .iter()
                 .any(|p| p.issuer == provider_issuer(issuer))
             {
+                // The entry to opt in: `mcp-gateway` for a full assertion issuer.
+                let entry = provider_issuer(issuer);
                 format!(
                     "provider '{issuer}' is not trusted for email, so it could never match. Set \
-                     `email_trusted: true` on that key_server.oidc entry if the provider \
+                     `email_trusted: true` on the key_server.oidc entry '{entry}' if the provider \
                      verifies the addresses it signs and users cannot edit them; otherwise \
                      match on `group` instead"
                 )

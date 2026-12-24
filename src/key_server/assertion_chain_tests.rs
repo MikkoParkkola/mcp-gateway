@@ -88,6 +88,21 @@ fn public_provider_safeguard_applies_inside_the_full_issuer() {
     );
 }
 
+/// An email rule on one provider's full assertion issuer, with the
+/// `mcp-gateway` entry not opted in, is told to opt in that entry, never the
+/// full issuer, which no entry may carry.
+#[test]
+fn an_email_rule_refusal_names_the_gateway_entry() {
+    let full = assertion_authority(GOOGLE);
+    let rule = json!([{"match": {"issuer": full, "email": "bob@corp.example"},
+        "scopes": {"backends": ["b"]}}]);
+    let err = key_server_with("https://idp.example", rule)
+        .validate_email_trust(&crate::control_plane::ControlPlaneRoleMappingConfig::default())
+        .expect_err("refused")
+        .to_string();
+    assert!(err.contains("entry 'mcp-gateway'"), "{err}");
+}
+
 /// Revoking a grant evicts the cached credential of a received-assertion
 /// person, as it does for a direct login.
 #[test]
