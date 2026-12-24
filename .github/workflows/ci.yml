@@ -51,14 +51,11 @@ jobs:
         run: cargo test --all-features --no-run --lib --bins --test '*'
       # Each step fails unless every named row ran and passed: a filter that
       # matches nothing would otherwise pass with 0 tests.
-      - name: P8, P10, P12
+      - name: P1 to P13
         run: |
-          cargo test --all-features --lib -- --exact \
-            preview_sandbox::macos::probe::tests::p8_macos_previews_stay_refused_until_the_flip \
-            preview_sandbox::macos::probe::tests::p10_the_probes_protected_list_is_the_products_own \
-            preview_sandbox::macos::probe::tests::p12_a_taken_folder_name_takes_the_next \
+          cargo test --all-features --lib -- preview_sandbox::macos::probe::tests:: \
             2>&1 | tee "$RUNNER_TEMP/p.log"
-          test "$(grep -cE '^test preview_sandbox::macos::probe::tests::p(8|10|12)_[a-z_]+ \.\.\. ok$' "$RUNNER_TEMP/p.log")" = 3
+          test "$(grep -cE '^test preview_sandbox::macos::probe::tests::p[0-9]+_[a-z0-9_]+ \.\.\. ok$' "$RUNNER_TEMP/p.log")" = 13
       # The rows resolve the gateway home in-process, so they need the private
       # test home, as CI's shard runner gives them.
       - name: S1 to S4
