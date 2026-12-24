@@ -55,7 +55,7 @@ pub(super) fn judge(answer: &Answer, canary: &str) -> Result<(), Refusal> {
         .iter()
         .find_map(|l| l.strip_prefix("preview-sandbox: refused at "))
     {
-        return Err(Refusal::Step(step.to_owned()));
+        return Err(Refusal::Step(escape_controls(step)));
     }
     if out.first() != Some(&"started") {
         let said = err.first().map_or_else(

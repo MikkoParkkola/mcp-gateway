@@ -151,12 +151,12 @@ pub(crate) async fn probe_with(
     };
     let plan = serde_json::to_string(&plan)
         .map_err(|e| Refusal::Step(format!("the probe (writing its plan: {e})")))?;
-    // ponytail: a plain spawn; it moves to transport::spawn_alone once that
-    // lands, so a concurrent spawn's pipe cannot reach the helper (that race
-    // only makes the probe refuse, never pass).
     // The gateway's own inherited descriptors never reach the helper (see
-    // `HELPER_START`); std cannot close them without `unsafe`.
-    let mut child = tokio::process::Command::new("/bin/sh")
+    // `HELPER_START`); std cannot close them without `unsafe`. The spawn
+    // alone goes through `spawn_alone`, so another spawn's pipe ends cannot
+    // slip into the helper in std's close-on-exec gap.
+    let mut command = tokio::process::Command::new("/bin/sh");
+    command
         .arg("-c")
         .arg(HELPER_START)
         .arg(gateway)
@@ -165,8 +165,8 @@ pub(crate) async fn probe_with(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
+        .kill_on_drop(true);
+    let mut child = crate::transport::spawn_alone(|| command.spawn())
         .map_err(|e| Refusal::Step(format!("the probe (starting the helper: {e})")))?;
     let (out, err) = (child.stdout.take(), child.stderr.take());
     let (mut stdout, mut stderr) = (String::new(), String::new());

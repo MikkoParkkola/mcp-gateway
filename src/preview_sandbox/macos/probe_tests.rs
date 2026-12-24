@@ -91,6 +91,9 @@ fn p6_only_the_whole_denial_line_counts() {
 
 #[test]
 fn p7_a_refusal_line_is_escaped() {
+    let said = "preview-sandbox: refused at a\u{1b}[31mb\n";
+    let got = judge(&answer(Some(97), "", said), CANARY);
+    assert_eq!(got, Err(Refusal::Step("a\\u{1b}[31mb".into())));
     let got = judge(&answer(Some(1), "", "\u{1b}[31mred\n"), CANARY);
     let Err(Refusal::Step(step)) = got else {
         panic!("{got:?}");
