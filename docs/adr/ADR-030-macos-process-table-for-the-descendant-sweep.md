@@ -39,6 +39,24 @@ process group's live members with the calls already allowed. The three reads the
 watchdog needs (a member's footprint, the group's live members, the leader's start time)
 are re-exported crate-wide and nothing else of the module is.
 
+**Amended 2026-12-23, for the macOS preview's escapee scan (ADR-027 Cleanup):** one more
+call, `sysctl` with `CTL_KERN, KERN_PROCARGS2, <pid>`, which reads a process's
+start-time arguments and environment. No dependency in `Cargo.lock` wraps it safely:
+nix 0.31 (built with `net` and `signal`) and rustix 1.1 have no `KERN_PROCARGS2` call,
+and `libc` offers only the raw `unsafe fn sysctl`. No crate is added for it. It is read
+under contracts 1 and 9 below. Its one reader, `marked`, takes a pid and the marker entry
+and answers present, absent or unreadable. The scan also reads each process's identity
+with `proc_pidinfo` flavour `PROC_PIDT_BSDINFOWITHUNIQID` (18), which returns
+`proc_bsdinfo` and the process's unique id and pid version in one call (`identity`). It
+kills only by that identity: `proc_signal_with_audittoken` (libproc.h, macOS 14.4 and
+later; previews are promised on macOS 15 or later, ADR-027), found once at run time with `dlsym`, because a binary that linked it would not
+start on older macOS. The kernel signals the process with that pid and pid version, or
+answers ESRCH. Contract 10 covers these three. The pid list (`listing`) is one size
+query and one fill, both already allowed, into a buffer ten slots below the kernel's cap,
+so a fill that uses every slot reads as possibly cut. `listing`, `identity`, `marked`,
+`kill_identity` and `kill_available` are re-exported crate-wide, beside the watchdog's
+three reads.
+
 ## Safety contract
 
 Every `unsafe` block carries a `// SAFETY:` comment naming which of these it relies on.
@@ -66,6 +84,28 @@ Every `unsafe` block carries a `// SAFETY:` comment naming which of these it rel
    the buffer argument as a pointer to `rusage_info_t`, so the record's address is cast
    to it. The record is read only after a return of exactly 0; any other return means
    the footprint is unknown, and nothing in the record is read.
+9. **The argument record (amendment).** `sysctl(KERN_PROCARGS2)` writes into a
+   Rust-owned `Vec<u8>` the caller keeps for one scan, which `marked` sets to 1 MiB of
+   zeros (macOS `ARG_MAX`) before each call. The length passed
+   in is that buffer's length, so the kernel writes at most that many bytes. Only the
+   first `returned` bytes of a call that returned 0 are read. A failed call, an empty
+   return, or a return as long as the buffer (the record may be cut off) is unreadable.
+   The bytes are lent to the safe decoder `transport::procargs::decode`, which returns
+   only present, absent or unreadable. Nothing of the record is kept, logged or
+   returned, and the buffer is wiped with `zeroize` before `marked` returns, after every
+   read. This narrows contract 5
+   for this one call: the record holds a command line and an environment, and neither
+   leaves `marked`.
+10. **Identity and the kill by identity (amendment).** Flavour 18 writes into a stack
+    `proc_bsdinfowithuniqid` of exactly its size. libc does not define it, so
+    `proc_uniqidentifierinfo` is declared here as `repr(C)` and its 56 bytes are checked
+    at compile time. The record is read only after a return of exactly that size and a
+    `pbi_pid` equal to the pid asked; a short return is a failed read. `dlsym` is given
+    Darwin's search-everything handle and a NUL-terminated literal, and a non-null answer
+    is the libproc function of the declared type. The kill passes a live `audit_token_t`
+    (`repr(C)`, 32 bytes, checked at compile time) holding only the pid in `val[5]` and
+    the pid version in `val[7]`, the two words the kernel's lookup reads. Without the
+    function, nothing is killed by pid: macOS previews are refused.
 
 ## Consequences
 
