@@ -311,7 +311,9 @@ macOS 14.4: without it, macOS previews are refused, and nothing is killed by pid
 the pass before read the same unique id as a zombie; seen for the first time, it may have forked after the list, and
 it costs one more pass. Anything else (gone or changed between reads, unreadable, a refused kill) is unresolved. The
 scan ends clean on a pass with nothing marked and nothing unresolved: every preview process alive at the list was in
-it, and none is left. Otherwise another pass runs, up to a 2 s deadline after which no kill is sent and the result
+it, and none is left; every process killed was then no longer listed, or a settled zombie, so the report may call
+it killed. Otherwise another pass runs, up to a 2 s deadline after which no kill is started (one already handed to
+the kernel may still arrive a moment later) and the result
 is unclean. A kill answered ESRCH is no kill (an exec may have taken a new pid version); the next pass reads the
 process again. The report keys kills by unique id and says "killed" only if the scan ends clean, "signalled"
 otherwise; after a fetch an unclean scan refuses the run phase. Named limits: a listed pid reused before its first
