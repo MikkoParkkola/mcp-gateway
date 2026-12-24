@@ -27,7 +27,8 @@ use crate::transport::PipeFailure;
 
 /// F1. `reply RESULT` answers the line just read; `act KNOB RESULT` applies
 /// a knob: `exit:N`, `kill`, `close-out`, `close-in` (stdin shut, then
-/// `$CLOSED_LINE` or the normal reply), `error:JSON`, `raw:TEXT`, or none.
+/// `$CLOSED_LINE` or the normal reply), `close-in-exit:N` (stdin shut, the
+/// reply, then exit N), `error:JSON`, `raw:TEXT`, or none.
 /// The two closing knobs `exec` their wait, so killing F1 leaves no orphan.
 const F1: &str = r#"
 reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$1"; }
@@ -36,6 +37,7 @@ act() {
         exit:*) exit "${1#exit:}" ;;
         kill) kill -9 $$ ;;
         close-out) exec 1>&-; exec sleep 300 ;;
+        close-in-exit:*) exec 0<&-; reply "$2"; exit "${1#close-in-exit:}" ;;
         close-in)
             exec 0<&-
             if [ -n "$CLOSED_LINE" ]; then printf '%s\n' "$CLOSED_LINE"; else reply "$2"; fi
@@ -587,6 +589,31 @@ async fn a_refusal_line_counts_only_in_the_helpers_own_shape_and_place() {
     }
 }
 
+/// A refusal line of `len` bytes, its newline not counted.
+fn line_of(len: usize) -> String {
+    let prefix = "preview-sandbox: refused at ";
+    format!("{prefix}{}", "a".repeat(len - prefix.len()))
+}
+
+/// Kills an off-by-one at the cap: a 512-byte line counts, a 513-byte one
+/// does not, and a good line after a long one still counts.
+#[tokio::test(flavor = "current_thread")]
+async fn the_kept_line_cap_is_512_bytes() {
+    let at_cap = line_of(512);
+    let step = |line: &str| Refusal::Step(line["preview-sandbox: refused at ".len()..].to_owned());
+    let (_server, response) =
+        run_f1_on("macos", &[("STDERR_LINE", &at_cap), ("ON_INIT", "exit:97")]).await;
+    answered(response, 422, &step(&at_cap).to_string()).await;
+    let past = line_of(513);
+    let (_server, response) =
+        run_f1_on("macos", &[("STDERR_LINE", &past), ("ON_INIT", "exit:97")]).await;
+    failed_with(response, exited(97)).await;
+    let both = format!("{}\n{HELPER_LINE}", line_of(600));
+    let (_server, response) =
+        run_f1_on("macos", &[("STDERR_LINE", &both), ("ON_INIT", "exit:97")]).await;
+    answered(response, 422, &step(HELPER_LINE).to_string()).await;
+}
+
 /// R5b: output shut while the server stays alive.
 #[tokio::test(flavor = "current_thread")]
 async fn r5b_output_shut_while_alive() {
@@ -599,6 +626,15 @@ async fn r5b_output_shut_while_alive() {
 async fn r5c_the_next_write_finds_the_input_shut() {
     let (_server, response) = run_f1(&[("ON_INIT", "close-in")]).await;
     failed_with(response, PreviewFailure::InputClosed).await;
+}
+
+/// Kills "a closed input is never read as the exit": a command that shuts
+/// its input, answers and exits is met first as a closed input on the
+/// route's next write, and answered with how it ended.
+#[tokio::test(flavor = "current_thread")]
+async fn an_exit_met_as_a_closed_input_is_the_exit() {
+    let (_server, response) = run_f1(&[("ON_INIT", "close-in-exit:4")]).await;
+    failed_with(response, exited(4)).await;
 }
 
 /// R5k: writing the fixed refusal finds the input shut.
