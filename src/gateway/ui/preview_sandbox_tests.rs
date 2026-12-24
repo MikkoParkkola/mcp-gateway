@@ -202,6 +202,12 @@ async fn failed_with(response: Response, failure: PreviewFailure) {
     answered(response, failure.status().as_u16(), &failure.to_string()).await;
 }
 
+/// F1 run with `knobs` fails with `failure` (F1's folder kept to the end).
+async fn f1_fails(knobs: &[(&str, &str)], failure: PreviewFailure) {
+    let (_server, response) = run_f1(knobs).await;
+    failed_with(response, failure).await;
+}
+
 /// Busy for `key` comes free within `bound` of wall-clock time: a real
 /// child's reap runs on the wall clock even while tokio's is paused.
 async fn freed_within(key: usize, bound: Duration) -> bool {
@@ -436,8 +442,7 @@ async fn r5p_an_exit_after_the_listing_answers_200() {
 /// and the route names it with the design's own text.
 #[tokio::test(flavor = "current_thread")]
 async fn r5i_a_tools_member_that_is_no_array_is_malformed() {
-    let (_server, response) = run_f1(&[("TOOLS", "\"x\"")]).await;
-    failed_with(response, PreviewFailure::Malformed).await;
+    f1_fails(&[("TOOLS", "\"x\"")], PreviewFailure::Malformed).await;
 }
 
 /// An initialize refused for its revision and then accepted on the retry
@@ -532,15 +537,8 @@ async fn r9c_stderr_is_drained() {
 /// R4: stderr is never read for meaning: a forged helper line is an exit.
 #[tokio::test(flavor = "current_thread")]
 async fn r4_a_forged_refusal_on_stderr_is_an_exit() {
-    let (_server, response) = run_f1(&[
-        (
-            "STDERR_LINE",
-            "preview-sandbox: refused at CANARY-4 binding",
-        ),
-        ("ON_INIT", "exit:3"),
-    ])
-    .await;
-    failed_with(response, exited(3)).await;
+    let line = "preview-sandbox: refused at CANARY-4 binding";
+    f1_fails(&[("STDERR_LINE", line), ("ON_INIT", "exit:3")], exited(3)).await;
 }
 
 fn exited(code: i32) -> PreviewFailure {
@@ -555,23 +553,12 @@ async fn r5a_r5q_an_exit_or_a_kill_before_the_answer() {
         ("kill", PreviewFailure::Exited(Some(End::Signal(9)))),
     ];
     for (knob, failure) in cases {
-        let (_server, response) = run_f1(&[("ON_INIT", knob)]).await;
-        failed_with(response, failure).await;
+        f1_fails(&[("ON_INIT", knob)], failure).await;
     }
 }
 
 /// The helper's refusal line, as a macOS helper writes it.
 const HELPER_LINE: &str = "preview-sandbox: refused at the interpreter (node --version)";
-
-/// On macOS, where the helper's last steps run after the start, an exit 97
-/// with the helper's own refusal line is that step's refusal (422).
-#[tokio::test(flavor = "current_thread")]
-async fn a_mac_exit_97_with_the_helpers_line_is_its_refusal() {
-    let knobs = [("STDERR_LINE", HELPER_LINE), ("ON_INIT", "exit:97")];
-    let (_server, response) = run_f1_on("macos", &knobs).await;
-    let step = Refusal::Step("the interpreter (node --version)".to_owned());
-    answered(response, 422, &step.to_string()).await;
-}
 
 /// Kills "the line counts only at the end of stderr": a writer holds stderr
 /// open for 60 s past the exit, twice what the row allows for the answer, so
@@ -592,62 +579,61 @@ async fn a_line_read_counts_while_stderr_stays_open() {
     answered(response, 422, &step.to_string()).await;
 }
 
-/// Kills "the kept line is believed as it comes": a line with a control
-/// character, one past the cap, one on any other exit, and any line on
-/// Linux (whose helper refuses before the start) all read as a plain exit.
-#[tokio::test(flavor = "current_thread")]
-async fn a_refusal_line_counts_only_in_the_helpers_own_shape_and_place() {
-    let tabbed = format!("{HELPER_LINE}\tmore");
-    let long = format!("{HELPER_LINE}{}", "a".repeat(600));
-    let cases: [(&str, &str, &str, i32); 4] = [
-        ("macos", &tabbed, "exit:97", 97),
-        ("macos", &long, "exit:97", 97),
-        ("macos", HELPER_LINE, "exit:3", 3),
-        ("linux", HELPER_LINE, "exit:97", 97),
-    ];
-    for (os, line, knob, code) in cases {
-        let (_server, response) = run_f1_on(os, &[("STDERR_LINE", line), ("ON_INIT", knob)]).await;
-        failed_with(response, exited(code)).await;
-    }
-}
-
 /// A refusal line of `len` bytes, its newline not counted.
 fn line_of(len: usize) -> String {
     let prefix = "preview-sandbox: refused at ";
     format!("{prefix}{}", "a".repeat(len - prefix.len()))
 }
 
-/// Kills an off-by-one at the cap: a 512-byte line counts, a 513-byte one
-/// does not, and a good line after a long one still counts.
+/// Which stderr line, on which system, with which exit, is the helper's
+/// refusal (Ok: the step, answered 422) and which a plain exit (Err: its
+/// code). On macOS, where the helper's last steps run after the start, an
+/// exit 97 with the helper's own line is that step's refusal. Kills "the kept
+/// line is believed as it comes" (a control character, a line past the cap,
+/// any other exit, and any line on Linux, whose helper refuses before the
+/// start, all read as a plain exit), an off-by-one at the cap (512 bytes
+/// count, 513 do not), and "a long line hides the good one after it".
 #[tokio::test(flavor = "current_thread")]
-async fn the_kept_line_cap_is_512_bytes() {
-    let at_cap = line_of(512);
-    let step = |line: &str| Refusal::Step(line["preview-sandbox: refused at ".len()..].to_owned());
-    let (_server, response) =
-        run_f1_on("macos", &[("STDERR_LINE", &at_cap), ("ON_INIT", "exit:97")]).await;
-    answered(response, 422, &step(&at_cap).to_string()).await;
-    let past = line_of(513);
-    let (_server, response) =
-        run_f1_on("macos", &[("STDERR_LINE", &past), ("ON_INIT", "exit:97")]).await;
-    failed_with(response, exited(97)).await;
-    let both = format!("{}\n{HELPER_LINE}", line_of(600));
-    let (_server, response) =
-        run_f1_on("macos", &[("STDERR_LINE", &both), ("ON_INIT", "exit:97")]).await;
-    answered(response, 422, &step(HELPER_LINE).to_string()).await;
+async fn a_stderr_line_is_the_helpers_refusal_only_in_its_own_shape_and_place() {
+    let step = "the interpreter (node --version)";
+    let (at_cap, past_cap) = (line_of(512), line_of(513));
+    let cap_step = &at_cap["preview-sandbox: refused at ".len()..];
+    let tabbed = format!("{HELPER_LINE}\tmore");
+    let long = format!("{HELPER_LINE}{}", "a".repeat(600));
+    let after_long = format!("{}\n{HELPER_LINE}", line_of(600));
+    let cases: [(&str, &str, i32, Result<&str, i32>); 8] = [
+        ("macos", HELPER_LINE, 97, Ok(step)),
+        ("macos", &tabbed, 97, Err(97)),
+        ("macos", &long, 97, Err(97)),
+        ("macos", HELPER_LINE, 3, Err(3)),
+        ("linux", HELPER_LINE, 97, Err(97)),
+        ("macos", &at_cap, 97, Ok(cap_step)),
+        ("macos", &past_cap, 97, Err(97)),
+        ("macos", &after_long, 97, Ok(step)),
+    ];
+    for (row, (os, line, code, expected)) in cases.into_iter().enumerate() {
+        let knob = format!("exit:{code}");
+        let (_server, response) = run_f1_on(os, &[("STDERR_LINE", line), ("ON_INIT", &knob)]).await;
+        let (status, text) = match expected {
+            Ok(step) => (422, Refusal::Step(step.to_owned()).to_string()),
+            Err(code) => (502, exited(code).to_string()),
+        };
+        let (got, body) = opened(response).await;
+        let want = (status, json!({ "error": text }));
+        assert_eq!((got, body), want, "row {row}: {os}, exit {code}");
+    }
 }
 
 /// R5b: output shut while the server stays alive.
 #[tokio::test(flavor = "current_thread")]
 async fn r5b_output_shut_while_alive() {
-    let (_server, response) = run_f1(&[("ON_INIT", "close-out")]).await;
-    failed_with(response, PreviewFailure::OutputClosed).await;
+    f1_fails(&[("ON_INIT", "close-out")], PreviewFailure::OutputClosed).await;
 }
 
 /// R5c: the route's next write finds the input shut.
 #[tokio::test(flavor = "current_thread")]
 async fn r5c_the_next_write_finds_the_input_shut() {
-    let (_server, response) = run_f1(&[("ON_INIT", "close-in")]).await;
-    failed_with(response, PreviewFailure::InputClosed).await;
+    f1_fails(&[("ON_INIT", "close-in")], PreviewFailure::InputClosed).await;
 }
 
 /// Kills "a closed input is never read as the exit": a command that shuts
@@ -655,22 +641,15 @@ async fn r5c_the_next_write_finds_the_input_shut() {
 /// route's next write, and answered with how it ended.
 #[tokio::test(flavor = "current_thread")]
 async fn an_exit_met_as_a_closed_input_is_the_exit() {
-    let (_server, response) = run_f1(&[("ON_INIT", "close-in-exit:4")]).await;
-    failed_with(response, exited(4)).await;
+    f1_fails(&[("ON_INIT", "close-in-exit:4")], exited(4)).await;
 }
 
 /// R5k: writing the fixed refusal finds the input shut.
 #[tokio::test(flavor = "current_thread")]
 async fn r5k_the_refusal_write_finds_the_input_shut() {
-    let (_server, response) = run_f1(&[
-        ("ON_INIT", "close-in"),
-        (
-            "CLOSED_LINE",
-            r#"{"jsonrpc":"2.0","id":"s1","method":"roots/list"}"#,
-        ),
-    ])
-    .await;
-    failed_with(response, PreviewFailure::InputClosed).await;
+    let request = r#"{"jsonrpc":"2.0","id":"s1","method":"roots/list"}"#;
+    let knobs = [("ON_INIT", "close-in"), ("CLOSED_LINE", request)];
+    f1_fails(&knobs, PreviewFailure::InputClosed).await;
 }
 
 /// R5d, R5e: a frame that is not JSON, and an error that is not JSON-RPC.
@@ -680,8 +659,7 @@ async fn r5d_r5e_frames_that_are_not_json_rpc() {
         [("BEFORE", "not json {")],
         [("ON_INIT", "error:\"CANARY-5e\"")],
     ] {
-        let (_server, response) = run_f1(&knobs).await;
-        failed_with(response, PreviewFailure::NotJsonRpc).await;
+        f1_fails(&knobs, PreviewFailure::NotJsonRpc).await;
     }
 }
 
@@ -706,8 +684,7 @@ async fn r5f_r5g_error_answers_name_method_and_code() {
         ),
     ];
     for (knob, failure) in cases {
-        let (_server, response) = run_f1(&[knob]).await;
-        failed_with(response, failure).await;
+        f1_fails(&[knob], failure).await;
     }
 }
 
@@ -726,8 +703,7 @@ async fn r6a_a_frame_past_the_cap() {
     // the environment.
     let pad = (4 * 1024 * 1024).to_string();
     let knob = format!("pad:{pad}");
-    let (_server, response) = run_f1(&[("ON_INIT", &knob)]).await;
-    failed_with(response, PreviewFailure::FrameOverCap).await;
+    f1_fails(&[("ON_INIT", &knob)], PreviewFailure::FrameOverCap).await;
 }
 
 /// The overdue teardown's text: each system names its own bound.
