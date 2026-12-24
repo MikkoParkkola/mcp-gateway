@@ -31,7 +31,7 @@ pub(crate) enum Step {
     /// The changed-file check, between reading its records and the locks.
     TickRecords,
     /// The changed-file check, between re-reading a file and clearing or
-    /// rebuilding its record.
+    /// listing its record.
     TickClear,
 }
 

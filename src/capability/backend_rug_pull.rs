@@ -147,22 +147,6 @@ impl CapabilityBackend {
         served(Some(wanted))
     }
 
-    /// Store `record` for `file` under a fresh mark, in one step and only
-    /// while the stored record is the one under `mark`: a pass that judged
-    /// the older mark then changes nothing. Says which of the three it was.
-    #[cfg(feature = "webui")]
-    fn replace_rug_pull_mark(&self, file: &str, mark: u64, record: RugPullRecord) -> Replaced {
-        let mut state = self.rug_pull_state.write();
-        match state.get_mut(file) {
-            Some(stored) if stored.0 == mark => {
-                *stored = (super::next_mark(), record);
-                Replaced::Stored
-            }
-            Some(_) => Replaced::Overtaken,
-            None => Replaced::Cleared,
-        }
-    }
-
     /// Clear the record for `file` only if its observed hash is still
     /// `actual`, so a newer mismatch found meanwhile is never dropped.
     /// Returns whether a record was cleared.
@@ -268,7 +252,7 @@ impl CapabilityBackend {
                     continue;
                 }
             }
-            mismatches.changes.push((record, content, actual));
+            self.list_judged(&mut mismatches, mark, record, None, (content, actual));
         }
         mismatches
     }
@@ -324,44 +308,61 @@ impl CapabilityBackend {
         };
         let actual = crate::hashing::sha256_hex(&bytes);
         let content = String::from_utf8_lossy(&bytes).into_owned();
-        match decide(in_force_says, disk_says) {
+        let rebuilt = match decide(in_force_says, disk_says) {
             Action::Clear => {
                 #[cfg(test)]
                 super::super::op_gate::reach(super::super::op_gate::Step::TickClear);
                 self.clear_rug_pull_mark(&record.file, mark);
+                return;
             }
-            Action::Keep => out.changes.push((record, content, actual)),
-            Action::Rebuild => {
-                // Both locks refuse, so the disk lock is present. What an
-                // accept is checked against comes from this same pass: the
-                // entry that judged the bytes, the lock it sits in, and the
-                // verdict now.
-                let rebuilt = disk
-                    .ok()
-                    .flatten()
-                    .and_then(|(lock, (_, (root, relative)))| {
-                        lock_record(lock, root, relative, &record.file, &bytes)
-                    });
-                let rebuilt = rebuilt.map(|found| RugPullRecord {
+            Action::Keep => None,
+            // Both locks refuse, so the disk lock is present. What an accept
+            // is checked against comes from this same pass: the entry that
+            // judged the bytes, the lock it sits in, and the verdict now.
+            Action::Rebuild => disk
+                .ok()
+                .flatten()
+                .and_then(|(lock, (_, (root, relative)))| {
+                    lock_record(lock, root, relative, &record.file, &bytes)
+                })
+                .map(|found| RugPullRecord {
                     loaded_as: record.loaded_as.clone(),
                     ..found
-                });
-                // Stored too, so a later pass that keeps the item shows this
-                // judgement, not the older mark; only while that mark stands.
-                // A newer mark made meanwhile was not judged by this pass: it
-                // is listed as unjudged, and the next pass reads it.
-                let Some(rebuilt) = rebuilt else {
-                    out.changes.push((record, content, actual));
-                    return;
+                }),
+        };
+        self.list_judged(out, mark, record, rebuilt, (content, actual));
+    }
+
+    /// List what this pass judged of `record` only while it is still the one
+    /// stored under `mark`. A rebuilt record takes its place under a fresh
+    /// mark, so a later pass that keeps the item shows that judgement. A
+    /// newer record made meanwhile was not judged here: it is listed as
+    /// unjudged, for the next pass to read. One cleared meanwhile is left out.
+    #[cfg(feature = "webui")]
+    fn list_judged(
+        &self,
+        out: &mut Mismatches,
+        mark: u64,
+        record: RugPullRecord,
+        rebuilt: Option<RugPullRecord>,
+        (content, actual): (String, String),
+    ) {
+        #[cfg(test)]
+        super::super::op_gate::reach(super::super::op_gate::Step::TickClear);
+        let mut state = self.rug_pull_state.write();
+        match state.get_mut(&record.file) {
+            Some(stored) if stored.0 == mark => {
+                let listed = match rebuilt {
+                    Some(rebuilt) => {
+                        *stored = (super::next_mark(), rebuilt.clone());
+                        rebuilt
+                    }
+                    None => record,
                 };
-                #[cfg(test)]
-                super::super::op_gate::reach(super::super::op_gate::Step::TickClear);
-                match self.replace_rug_pull_mark(&record.file, mark, rebuilt.clone()) {
-                    Replaced::Stored => out.changes.push((rebuilt, content, actual)),
-                    Replaced::Overtaken => out.unreadable.push((record, ReadFault::Overtaken)),
-                    Replaced::Cleared => {}
-                }
+                out.changes.push((listed, content, actual));
             }
+            Some(_) => out.unreadable.push((record, ReadFault::Overtaken)),
+            None => {}
         }
     }
 
@@ -463,17 +464,6 @@ pub(crate) enum ReadFault {
     Garbled,
     /// A newer record of it was made while this pass judged the older one.
     Overtaken,
-}
-
-/// What a rebuild's conditional store found.
-#[cfg(feature = "webui")]
-enum Replaced {
-    /// The judged record was still stored, and is now the rebuilt one.
-    Stored,
-    /// A newer record stands; nothing was written.
-    Overtaken,
-    /// The record is gone; nothing was written.
-    Cleared,
 }
 
 /// The `sha256:` pin a capability file declares: `Ok(None)` for none,

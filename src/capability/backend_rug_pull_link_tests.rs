@@ -119,6 +119,9 @@ fn a_link_retargeted_after_the_load_does_not_make_another_file_served() {
     let backend = over(&fx, std::slice::from_ref(&root));
     runtime().block_on(backend.reload()).expect("loads");
     assert!(backend.serves_file(&super::loader::source_path(&root, &link.join("a.yaml"))));
+    let real = std::fs::canonicalize(fx.roots[0].path().join("a.yaml")).expect("its real path");
+    let real = real.to_str().expect("utf-8");
+    assert!(backend.serves_file(real), "found by its real path");
     std::fs::remove_file(&link).expect("the old link goes");
     std::os::unix::fs::symlink(fx.roots[1].path(), &link).expect("the new link");
     let other = super::loader::source_path(&fx.root(1), &fx.roots[1].path().join("a.yaml"));
