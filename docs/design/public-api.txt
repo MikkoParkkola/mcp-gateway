@@ -1094,6 +1094,7 @@ mcp_gateway::playbook::engine::PlaybookEngine struct
 mcp_gateway::preview_sandbox mod
 mcp_gateway::preview_sandbox::Isolation struct
 mcp_gateway::preview_sandbox::Network struct
+mcp_gateway::preview_sandbox::Preview struct
 mcp_gateway::preview_sandbox::Refusal enum
 mcp_gateway::preview_sandbox::Started struct
 mcp_gateway::preview_sandbox::Target struct

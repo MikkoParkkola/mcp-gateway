@@ -38,6 +38,10 @@ pub(crate) enum UnreadableReason {
     NoPermission,
     /// It was read but did not parse, or the read failed otherwise.
     DidNotParse,
+    /// A capability file whose record was renewed while the web UI's list
+    /// judged it: judged again on the next pass. Only that list makes it.
+    #[cfg_attr(not(feature = "webui"), expect(dead_code))]
+    ChangedWhileChecked,
 }
 
 impl UnreadableReason {
@@ -47,6 +51,7 @@ impl UnreadableReason {
             Self::NotAReadableFile => "is not a readable file",
             Self::NoPermission => "may not be opened",
             Self::DidNotParse => "did not parse",
+            Self::ChangedWhileChecked => "changed while it was checked",
         }
     }
 }

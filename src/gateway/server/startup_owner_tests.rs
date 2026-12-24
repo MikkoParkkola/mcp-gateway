@@ -131,6 +131,68 @@ async fn five_failed_attempts_make_the_backend_say_failed_to_load_without_the_er
     owner.await.expect("the owner ends").expect("no refusal");
 }
 
+/// PUB.3: past the fifth failure the unbounded owner goes on: a sixth attempt
+/// runs once the fifth backoff (16 s) has passed, and not before. Knock-outs:
+/// an owner that stops at five (no sixth attempt ever runs), and one that skips
+/// the fifth backoff (the sixth attempt runs before 16 s).
+#[tokio::test(start_paused = true)]
+async fn the_unbounded_owner_starts_a_sixth_attempt_after_the_fifth_backoff() {
+    let backend = scanning_backend();
+    let ran = Arc::new(AtomicUsize::new(0));
+    let (tx, rx) = broadcast::channel(1);
+    let owner = {
+        let (backend, ran) = (Arc::clone(&backend), Arc::clone(&ran));
+        tokio::spawn(async move {
+            own_startup(&backend, rx, Bound::Forever, move || {
+                let ran = Arc::clone(&ran);
+                async move {
+                    // Counted when the attempt runs, not when its future is made.
+                    let n = ran.fetch_add(1, Ordering::SeqCst) + 1;
+                    panic!("test: every attempt fails ({n})")
+                }
+            })
+            .await
+        })
+    };
+
+    for (made, wait) in [(1_u32, 1), (2, 2), (3, 4), (4, 8)] {
+        until_failed(&backend, made).await;
+        tokio::time::advance(Duration::from_secs(wait)).await;
+    }
+    until_failed(&backend, 5).await;
+    tokio::time::advance(Duration::from_secs(15)).await;
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        ran.load(Ordering::SeqCst),
+        5,
+        "no sixth attempt runs before the fifth backoff has passed"
+    );
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let mut sixth = false;
+    for _ in 0..1000 {
+        if ran.load(Ordering::SeqCst) >= 6 {
+            sixth = true;
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        sixth,
+        "a sixth attempt runs once the fifth backoff has passed; ran {}",
+        ran.load(Ordering::SeqCst)
+    );
+    assert!(
+        !backend.initial_scan_complete(),
+        "failed attempts never complete the scan"
+    );
+
+    // The owner may have stopped in the knock-out: the send then has no receiver.
+    let _ = tx.send(());
+    let _ = owner.await;
+}
+
 /// The operation lock is not held across a backoff: a reload can take it.
 /// During the second wait (2 s) a 1 s timeout on the lock must still succeed.
 #[tokio::test(start_paused = true)]

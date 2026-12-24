@@ -11,13 +11,13 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::time::Duration;
 
-use crate::preview_sandbox::{Refusal, StartFailed, Started, Target};
+use crate::preview_sandbox::{Preview, Refusal, StartFailed, Started, Target};
 
 /// What the fake start does once called.
 enum Start {
     Started(Duration, Box<Started>),
     Refused(Duration, Refusal),
-    Unreaped(Box<tokio::process::Child>, Refusal),
+    Unreaped(Box<Preview>, Refusal),
 }
 
 /// One thing a row scripts.
@@ -46,9 +46,11 @@ impl Scripted {
         Self(Script::Start(Start::Refused(delay, refusal)))
     }
 
-    /// A start refused after `unshare` existed, its process not reaped.
-    pub(crate) fn unreaped(child: tokio::process::Child, refusal: Refusal) -> Self {
-        Self(Script::Start(Start::Unreaped(Box::new(child), refusal)))
+    /// A start refused after `unshare` existed, its process killed and not
+    /// reaped, as the launcher hands it back.
+    pub(crate) fn unreaped(mut preview: Preview, refusal: Refusal) -> Self {
+        preview.kill().expect("the row's process takes the kill");
+        Self(Script::Start(Start::Unreaped(Box::new(preview), refusal)))
     }
 }
 
@@ -184,57 +186,54 @@ pub(super) fn start(target: &Target, protected: &[PathBuf]) -> Option<StartFutur
                     unreaped: None,
                 }))
             }
-            Start::Unreaped(mut child, refusal) => {
-                let _ = child.start_kill();
-                Err(Box::new(StartFailed {
-                    refusal,
-                    unreaped: Some(*child),
-                }))
-            }
+            Start::Unreaped(preview, refusal) => Err(Box::new(StartFailed {
+                refusal,
+                unreaped: Some(*preview),
+            })),
         };
         STATE.with_borrow_mut(|state| state.starts_finished += 1);
         answer
     }))
 }
 
-/// The row's hold and the real wait, then the count. A gated hold waits
-/// first and is held after, with tokio's clock paused; the other holds run
-/// around the wait.
-/// Whether the wait confirmed the reap: a failing hold says no and counts
+/// The row's hold and the real end, then the count. A gated hold ends the
+/// preview first and is held after, with tokio's clock paused; the other
+/// holds run around the end.
+/// Whether the end confirmed the reap: a failing hold says no and counts
 /// nothing. A hold serves one reap only, so none is left for a later row on
 /// this thread.
-pub(super) async fn reap(mut child: tokio::process::Child) -> bool {
+pub(super) async fn reap(preview: Preview) -> bool {
     let hold = STATE.with_borrow_mut(|state| state.hold.take());
-    let waited = match hold {
+    let reaped = match hold {
         Some(Hold::Wall(delay)) => {
             tokio::time::sleep(delay).await;
-            child.wait().await
+            preview.end().await
         }
         Some(Hold::Paused(delay)) => {
-            let waited = child.wait().await;
+            let reaped = preview.end().await;
             tokio::time::pause();
             tokio::time::sleep(delay).await;
-            waited
+            reaped
         }
-        // The real wait first, then tokio's clock paused before the hold: the
+        // The real end first, then tokio's clock paused before the hold: the
         // gate spins on yields, so the runtime is never idle and the paused
         // clock never advances, and the handler's teardown cap cannot pass
         // however long the row holds the gate in wall time.
         Some(Hold::Gated) => {
-            let waited = child.wait().await;
+            let reaped = preview.end().await;
             tokio::time::pause();
             STATE.with_borrow_mut(|state| state.reap_waiting = true);
             while !STATE.with_borrow(|state| state.gate_open) {
                 tokio::task::yield_now().await;
             }
-            waited
+            reaped
         }
         Some(Hold::Fails) => return false,
         Some(Hold::Panics) => panic!("the row's reaper panics before it waits"),
-        None => child.wait().await,
+        None => preview.end().await,
     };
-    // A real wait that failed is a failure too, as in production.
-    if waited.is_err() {
+    // A real end that failed is a failure too, as in production.
+    if !reaped {
         return false;
     }
     STATE.with_borrow_mut(|state| state.reaps += 1);
