@@ -376,10 +376,17 @@ pub(crate) struct ProcessGroup {
 
 #[cfg(target_os = "macos")]
 impl ProcessGroup {
+    /// The group `leader` leads, read from its handle: the launch keeps one
+    /// for the teardown's own group kill while the watchdog holds the handle.
+    /// `None` as for [`Self::led_by`].
+    pub(crate) fn of(leader: &Leader) -> Option<Self> {
+        leader.id().and_then(Self::led_by)
+    }
+
     /// The group `leader` leads, remembered with the leader's start time;
     /// `None` when `leader` is not its own group's leader or its start time
-    /// cannot be read. Private: only [`Watchdog::over`] builds one, from the
-    /// handle it then holds, so no group is ever named by a bare pid.
+    /// cannot be read. Only built from a leader's handle ([`Watchdog::over`],
+    /// [`Self::of`]), so no group is ever named by a bare pid.
     fn led_by(leader: u32) -> Option<Self> {
         let pid = i32::try_from(leader)
             .ok()

@@ -22,6 +22,9 @@ pub(super) mod profile;
 pub(super) mod home;
 pub(super) mod home_image;
 pub(super) mod home_info;
+// The launch, dark: only the rows' door starts it until the macOS flip.
+#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+pub(super) mod launch;
 pub(super) mod scan;
 pub(super) mod watchdog;
 

@@ -140,22 +140,47 @@ impl Started {
 
 /// The running sandbox of one preview, by its end of life. On Linux the
 /// process is `unshare`, whose kill takes the namespace's PID 1 and
-/// everything in it; dropping a `Preview` kills it too (`kill_on_drop`).
+/// everything in it; dropping a `Preview` kills it too (`kill_on_drop`). On
+/// macOS it is the launch's guard, which holds the home image, the helper's
+/// process group and the memory watchdog; dropping it runs the same teardown
+/// on a thread of its own.
 #[derive(Debug)]
 pub struct Preview {
-    child: tokio::process::Child,
+    inner: Inner,
 }
+
+#[derive(Debug)]
+enum Inner {
+    Child(tokio::process::Child),
+    #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+    Guard(Box<macos::launch::Guard>),
+}
+
+/// How often a macOS preview's natural end is looked for: its leader is
+/// read without being reaped, so there is no exit to wait on.
+#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+const EXIT_POLL: Duration = Duration::from_millis(20);
 
 impl Preview {
     #[cfg_attr(
         not(target_os = "linux"),
         allow(
             dead_code,
-            reason = "only the Linux launch and the route's rows make one until the macOS launch"
+            reason = "only the Linux launch and the route's rows make one from a process"
         )
     )]
     pub(crate) fn new(child: tokio::process::Child) -> Self {
-        Self { child }
+        Self {
+            inner: Inner::Child(child),
+        }
+    }
+
+    /// A macOS preview, held by its launch's guard.
+    #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+    pub(crate) fn guarded(guard: macos::launch::Guard) -> Self {
+        Self {
+            inner: Inner::Guard(Box::new(guard)),
+        }
     }
 
     /// Waits for the preview's natural end and gives its exit status.
@@ -164,7 +189,18 @@ impl Preview {
     ///
     /// The wait's own error.
     pub async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
-        self.child.wait().await
+        match &mut self.inner {
+            Inner::Child(child) => child.wait().await,
+            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+            // ponytail: a poll, as the leader must stay unreaped; a blocking
+            // waitid on the blocking pool if the 20 ms matters.
+            Inner::Guard(guard) => loop {
+                if let Some(status) = guard.try_wait()? {
+                    return Ok(status);
+                }
+                tokio::time::sleep(EXIT_POLL).await;
+            },
+        }
     }
 
     /// The exit status if the preview has ended, without waiting.
@@ -173,13 +209,22 @@ impl Preview {
     ///
     /// The check's own error.
     pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
-        self.child.try_wait()
+        match &mut self.inner {
+            Inner::Child(child) => child.try_wait(),
+            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+            Inner::Guard(guard) => guard.try_wait(),
+        }
     }
 
-    /// The preview's own process id while it runs (Linux: `unshare`'s).
+    /// The preview's own process id while it runs (Linux: `unshare`'s;
+    /// macOS: its group leader's).
     #[must_use]
     pub fn id(&self) -> Option<u32> {
-        self.child.id()
+        match &self.inner {
+            Inner::Child(child) => child.id(),
+            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+            Inner::Guard(guard) => guard.id(),
+        }
     }
 
     /// Sends the kill now, without waiting: the teardown starts before any
@@ -189,16 +234,28 @@ impl Preview {
     ///
     /// The kill's own error, for one that has already been reaped.
     pub fn kill(&mut self) -> std::io::Result<()> {
-        self.child.start_kill()
+        match &mut self.inner {
+            Inner::Child(child) => child.start_kill(),
+            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+            Inner::Guard(guard) => guard.kill(),
+        }
     }
 
     /// Ends the preview: kills it (again, if [`Preview::kill`] already did:
     /// harmless before the reap, the pid is not yet free) and waits for it
     /// to be reaped, so the kill cannot reach a reused pid. Whether the reap
-    /// was confirmed.
-    pub async fn end(mut self) -> bool {
-        let _ = self.child.start_kill();
-        self.child.wait().await.is_ok()
+    /// was confirmed; on macOS, whether the whole teardown was clean.
+    pub async fn end(self) -> bool {
+        match self.inner {
+            Inner::Child(mut child) => {
+                let _ = child.start_kill();
+                child.wait().await.is_ok()
+            }
+            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+            Inner::Guard(mut guard) => tokio::task::spawn_blocking(move || guard.finish())
+                .await
+                .unwrap_or(false),
+        }
     }
 }
 
@@ -525,6 +582,26 @@ pub async fn probe_macos_with_helper(
     extra: &[PathBuf],
 ) -> Result<(), Refusal> {
     macos::probe_run::probe_with(gateway, launcher, place, extra).await
+}
+
+/// The macOS launch with the gateway binary named, for the macOS
+/// integration rows: the command check, then the launch, which nothing else
+/// starts until the macOS flip. Test builds only.
+///
+/// # Errors
+///
+/// The [`Refusal`] the launch answers.
+#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[doc(hidden)]
+pub async fn start_macos_with_helper(
+    gateway: &std::path::Path,
+    target: &Target,
+    extra: &[PathBuf],
+) -> Result<Started, Refusal> {
+    check(target)?;
+    macos::launch::start(gateway.to_owned(), target.clone(), extra.to_vec())
+        .await
+        .map_err(|failed| failed.refusal)
 }
 
 /// The macOS probe's seams: where its canary lies, and whether it finds the

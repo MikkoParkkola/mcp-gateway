@@ -1,0 +1,453 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The macOS launch (ADR-027), dark: only the rows' door starts it until the
+//! macOS flip. One preview is the prepared root, a fresh folder with its
+//! 1 GiB home image, the helper under the run profile leading its own
+//! process group, and the memory watchdog over that group. [`Guard`] takes
+//! each over as it is made and ends exactly what it holds, in one order.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use super::home::PreviewDir;
+use super::home_image::root_acl::{Prepared, prepare_root};
+use super::home_image::{Detached, Image};
+use super::node;
+use super::plan::{Plan, ProfilePlan};
+use super::probe::plan_processes;
+use super::probe_run::{HELPER_START, protected_list};
+use super::profile::{self, ProfileInputs, Reach};
+use super::scan::{self, Host};
+use super::watchdog::{self, Group as _, Kill, Killing, Leader, ProcessGroup, Watchdog};
+use crate::preview_sandbox::helper_args::SANDBOX;
+use crate::preview_sandbox::{
+    Isolation, Network, Preview, Refusal, StartFailed, Started, TEARDOWN_CAP, Target,
+};
+
+/// CPU seconds each preview process may use: the preview's own 30 s.
+const CPU_SECONDS: u64 = 30;
+
+/// How the report states the macOS cleanup: what the teardown does, never
+/// that anything is gone.
+const CLEANUP: &str = "process group killed, then marked escapees; the home image detached";
+
+/// One preview, by what has been made of it so far. Each stage is taken
+/// over the moment it exists, so every early return drops into the one
+/// teardown: [`Guard::finish`].
+pub(crate) struct Guard {
+    prepared: Arc<Prepared>,
+    /// The preview id, the marker's value.
+    mark: String,
+    image: Option<Image>,
+    /// The helper's process group, read from its handle at the spawn.
+    group: Option<ProcessGroup>,
+    /// The leader's pid and unique id, read at the spawn.
+    pid: Option<u32>,
+    root: Option<u64>,
+    /// The leader's handle until the watchdog takes it.
+    leader: Option<Leader>,
+    watchdog: Option<Watchdog<Leader>>,
+    /// The teardown ran: the drop has nothing left to do.
+    finished: bool,
+}
+
+impl std::fmt::Debug for Guard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Guard")
+            .field("mark", &self.mark)
+            .field("pid", &self.pid)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Guard {
+    fn new(prepared: Arc<Prepared>, mark: String) -> Self {
+        Self {
+            prepared,
+            mark,
+            image: None,
+            group: None,
+            pid: None,
+            root: None,
+            leader: None,
+            watchdog: None,
+            finished: false,
+        }
+    }
+
+    /// The leader's pid while the preview runs.
+    pub(crate) fn id(&self) -> Option<u32> {
+        self.pid
+    }
+
+    /// The group kill, sent now: legal while the leader is unreaped, as only
+    /// the teardown reaps it.
+    ///
+    /// # Errors
+    ///
+    /// No group yet, or a kill that did not take.
+    pub(crate) fn kill(&mut self) -> io::Result<()> {
+        match self.group.as_mut().map(ProcessGroup::kill) {
+            Some(Kill::Signalled | Kill::SeenEmpty) => Ok(()),
+            Some(Kill::NotTaken) => Err(io::Error::other("the preview's group kill did not take")),
+            None => Err(io::Error::other("the preview has no process group yet")),
+        }
+    }
+
+    /// The leader's exit status once it has exited, read without reaping it:
+    /// the watchdog holds the leader, and its pid, the group id, must stay
+    /// taken until the teardown.
+    ///
+    /// # Errors
+    ///
+    /// No leader yet, or the read's own error.
+    pub(crate) fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
+        let pid = self
+            .pid
+            .ok_or_else(|| io::Error::other("the preview has no leader yet"))?;
+        exited(pid)
+    }
+}
+
+/// `pid`'s exit status if it has exited, left waitable (`WNOWAIT`).
+fn exited(pid: u32) -> io::Result<Option<ExitStatus>> {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+    use std::os::unix::process::ExitStatusExt as _;
+    let pid = i32::try_from(pid)
+        .ok()
+        .and_then(Pid::from_raw)
+        .ok_or_else(|| io::Error::other("the leader's pid is not a pid"))?;
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+    let Some(status) = waitid(WaitId::Pid(pid), options)? else {
+        return Ok(None);
+    };
+    Ok(status
+        .exit_status()
+        .map(|code| ExitStatus::from_raw(code << 8))
+        .or_else(|| status.terminating_signal().map(ExitStatus::from_raw)))
+}
+
+impl Guard {
+    /// The teardown, blocking: (a) the watchdog's last pass, which hands the
+    /// leader back; (b) one group kill; (c) the escapee scan; (d) the
+    /// leader's reap, bounded by [`TEARDOWN_CAP`]; (e) the home image
+    /// detached and its folder removed, after a clean end only. Whether the
+    /// end was clean: an unclean one keeps the home (MACOS.6).
+    pub(crate) fn finish(&mut self) -> bool {
+        self.finished = true;
+        let mut clean = true;
+        let leader = match self.watchdog.take() {
+            Some(watchdog) => {
+                let finished = watchdog.finish();
+                if finished.killing == Killing::Survived {
+                    clean = false;
+                }
+                Some(finished.leader)
+            }
+            None => self.leader.take(),
+        };
+        if let Some(leader) = leader {
+            let kill = self
+                .group
+                .as_mut()
+                .map_or(Kill::NotTaken, ProcessGroup::kill);
+            clean &= self.scanned(kill);
+            clean &= reap(leader);
+        }
+        self.home(clean)
+    }
+
+    /// The escapee scan after the group kill; clean only when it settled.
+    fn scanned(&self, kill: Kill) -> bool {
+        let Some(root) = self.root else {
+            return false;
+        };
+        let who = scan::Preview {
+            root,
+            own: std::process::id(),
+            uid: rustix::process::getuid().as_raw(),
+        };
+        let scanned = scan::scan(&mut Host::new(&self.mark), kill, who);
+        if !scanned.clean {
+            tracing::warn!(
+                mark = %self.mark,
+                reported = ?scanned.reported,
+                "a command preview's processes could not all be confirmed ended"
+            );
+        }
+        scanned.clean
+    }
+
+    /// The home's end: the image is detached after a clean end and kept,
+    /// named, after any other. A folder whose image never attached was
+    /// already settled by [`Image::make`].
+    fn home(&mut self, clean: bool) -> bool {
+        let Some(image) = self.image.take() else {
+            return clean;
+        };
+        if !clean {
+            tracing::warn!(
+                home = %image.home().path().display(),
+                "a command preview's home image was kept attached: its end was not clean"
+            );
+            return false;
+        }
+        // `detach` names an image it could not detach itself.
+        image.detach(self.prepared.tool()) != Detached::Failed
+    }
+}
+
+/// Reap `leader` within [`TEARDOWN_CAP`]: whether it was reaped.
+fn reap(mut leader: Leader) -> bool {
+    let until = Instant::now() + TEARDOWN_CAP;
+    loop {
+        match leader.try_wait() {
+            Ok(Some(_)) => return true,
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                // ponytail: an unreaped leader is leaked, never dropped: a
+                // drop hands it to tokio's orphan reaper, which would free
+                // its pid, the group id, under a later kill. One zombie per
+                // such preview, until the gateway exits.
+                std::mem::forget(leader);
+                return false;
+            }
+        }
+    }
+}
+
+impl Drop for Guard {
+    /// A preview dropped before its end: the same teardown, on a thread of
+    /// its own, so no async worker waits on it.
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        let mut rest = Self::new(Arc::clone(&self.prepared), String::new());
+        rest.finished = true;
+        let mut taken = std::mem::replace(self, rest);
+        // Set before the move: a thread that cannot start drops `taken`
+        // without coming back here.
+        taken.finished = true;
+        let spawned = std::thread::Builder::new()
+            .name("preview-teardown".to_owned())
+            .spawn(move || {
+                taken.finish();
+            });
+        if spawned.is_err() {
+            tracing::error!("a dropped command preview's teardown could not start");
+        }
+    }
+}
+
+/// Start `target` under the run profile, with the route's `extra` paths
+/// protected too. Every step runs on the blocking pool. A refusal after
+/// anything was made comes after that thing's teardown; a teardown that was
+/// not clean keeps the home and says so in the log.
+pub(crate) async fn start(
+    gateway: PathBuf,
+    target: Target,
+    extra: Vec<PathBuf>,
+) -> Result<Started, Box<StartFailed>> {
+    let launched = tokio::task::spawn_blocking(move || launch(&gateway, &target, &extra)).await;
+    let refusal = match launched {
+        Ok(Ok(started)) => return Ok(started),
+        Ok(Err(refusal)) => refusal,
+        Err(_) => Refusal::Step("starting the preview (its task ended)".to_owned()),
+    };
+    Err(Box::new(StartFailed {
+        refusal,
+        unreaped: None,
+    }))
+}
+
+/// The launch, blocking: the command check, the root, the home, the plan,
+/// then the helper and its watchdog.
+fn launch(gateway: &Path, target: &Target, extra: &[PathBuf]) -> Result<Started, Refusal> {
+    let program = program_of(target)?;
+    let node = node::program(&program, &user_home()?)?;
+    let protected = protected_list(extra)?;
+    let prepared = prepare_root(&std::env::temp_dir())?;
+    let mark = crate::ids::new_v4().simple().to_string();
+    let mut guard = Guard::new(Arc::clone(&prepared), mark.clone());
+    let dir = PreviewDir::make(prepared.root(), prepared.folder().path(), &mark)?;
+    let image = guard.image.insert(Image::make(prepared.tool(), dir)?);
+    let home = text(image.home().path())?;
+    let plan = Plan {
+        target: argv(&program, target)?,
+        env: env(&home, node.as_ref())?,
+        mark,
+        profile: ProfilePlan {
+            home: home.clone(),
+            protected: protected.clone(),
+        },
+        cpu: CPU_SECONDS,
+        processes: plan_processes(
+            rustix::process::getrlimit(rustix::process::Resource::Nproc).current,
+        )?,
+    };
+    let isolation = isolation(&home, &protected, node.as_ref())?;
+    match spawn(&mut guard, gateway, &plan) {
+        Ok((stdin, stdout, stderr)) => Ok(Started {
+            stdin,
+            stdout,
+            stderr,
+            isolation,
+            preview: Preview::guarded(guard),
+        }),
+        Err(refusal) => {
+            guard.finish();
+            Err(refusal)
+        }
+    }
+}
+
+/// The helper's three pipes, once it runs leading its own group under the
+/// watchdog; each part is the guard's the moment it exists.
+fn spawn(
+    guard: &mut Guard,
+    gateway: &Path,
+    plan: &Plan,
+) -> Result<
+    (
+        tokio::process::ChildStdin,
+        tokio::process::ChildStdout,
+        tokio::process::ChildStderr,
+    ),
+    Refusal,
+> {
+    let plan = serde_json::to_string(plan)
+        .map_err(|e| Refusal::Step(format!("writing the preview's plan ({e})")))?;
+    let mut command = tokio::process::Command::new("/bin/sh");
+    command
+        .arg("-c")
+        .arg(HELPER_START)
+        .arg(gateway)
+        .arg(SANDBOX)
+        .arg(plan)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        // The watchdog and the group kill need the target to lead its own
+        // group: sh, the helper, sandbox-exec and the target are one pid.
+        .process_group(0)
+        .kill_on_drop(true);
+    let mut child = crate::transport::spawn_alone(|| command.spawn())
+        .map_err(|e| Refusal::Step(format!("starting the preview's helper ({e})")))?;
+    guard.pid = child.id();
+    guard.group = ProcessGroup::of(&child);
+    guard.root = guard
+        .pid
+        .and_then(|pid| match crate::transport::identity(pid) {
+            crate::transport::procargs::Ident::Known { uniqueid, .. } => Some(uniqueid),
+            _ => None,
+        });
+    let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    if guard.group.is_none() || guard.root.is_none() {
+        guard.leader = Some(child);
+        return Err(Refusal::Step(
+            "starting the preview's helper (it does not lead its own process group)".to_owned(),
+        ));
+    }
+    match Watchdog::over(child, watchdog::BOUND, watchdog::EVERY) {
+        Ok(watching) => guard.watchdog = Some(watching),
+        Err((leader, e)) => {
+            guard.leader = Some(leader);
+            return Err(Refusal::Step(format!(
+                "starting the preview's memory watchdog ({e})"
+            )));
+        }
+    }
+    match pipes {
+        (Some(stdin), Some(stdout), Some(stderr)) => Ok((stdin, stdout, stderr)),
+        _ => Err(Refusal::Step(
+            "launching the preview (its stdio was not piped)".to_owned(),
+        )),
+    }
+}
+
+/// The target's program, found as the gateway would run it and canonical:
+/// what the command check, the profile and the helper all read.
+fn program_of(target: &Target) -> Result<PathBuf, Refusal> {
+    let requested = target
+        .program
+        .to_str()
+        .ok_or_else(|| Refusal::Step("finding the program (not UTF-8)".to_owned()))?;
+    let path = std::env::var_os("PATH");
+    let found = crate::capability::resolve_command(requested, path.as_deref(), None)
+        .map_err(|e| Refusal::Step(format!("finding {requested} ({e})")))?;
+    std::fs::canonicalize(&found).map_err(|e| Refusal::Step(format!("finding {requested} ({e})")))
+}
+
+/// The user's own home, canonical, for the nvm layout.
+fn user_home() -> Result<PathBuf, Refusal> {
+    crate::home_dir::home_dir()
+        .and_then(|home| std::fs::canonicalize(home).ok())
+        .ok_or_else(|| Refusal::Step("finding the user's home folder".to_owned()))
+}
+
+/// UTF-8 text of `path`, as the plan carries it.
+fn text(path: &Path) -> Result<String, Refusal> {
+    path.to_str()
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| Refusal::Step("a preview path that is not UTF-8".to_owned()))
+}
+
+/// The argv: the canonical program, then the target's arguments.
+fn argv(program: &Path, target: &Target) -> Result<Vec<String>, Refusal> {
+    let mut argv = vec![text(program)?];
+    for arg in &target.args {
+        argv.push(
+            arg.to_str()
+                .ok_or_else(|| Refusal::Step("reading an argument (not UTF-8)".to_owned()))?
+                .to_owned(),
+        );
+    }
+    Ok(argv)
+}
+
+/// The run environment: `PATH` led by node's own folder when node runs,
+/// then the system's, and the home as `HOME` and `TMPDIR`; nothing of the
+/// gateway's.
+fn env(home: &str, node: Option<&node::Node>) -> Result<Vec<(String, String)>, Refusal> {
+    let mut path = Vec::new();
+    if let Some(dir) = node.and_then(|node| node.binary.parent()) {
+        path.push(text(dir)?);
+    }
+    path.extend(["/usr/bin", "/bin"].map(ToOwned::to_owned));
+    Ok(vec![
+        ("PATH".to_owned(), path.join(":")),
+        ("HOME".to_owned(), home.to_owned()),
+        ("TMPDIR".to_owned(), home.to_owned()),
+    ])
+}
+
+/// The report, from the same builder the helper runs the profile from.
+fn isolation(
+    home: &str,
+    protected: &[String],
+    node: Option<&node::Node>,
+) -> Result<Isolation, Refusal> {
+    let protected: Vec<PathBuf> = protected.iter().map(PathBuf::from).collect();
+    let built = profile::build(&ProfileInputs {
+        home: Path::new(home),
+        protected: &protected,
+        reach: Reach::Nothing,
+        node,
+    })?;
+    Ok(Isolation {
+        os: "macos",
+        readable: built.readable,
+        hidden: built.hidden,
+        writable: built.writable,
+        network: Network {
+            fetch: None,
+            run: "none",
+        },
+        cleanup: CLEANUP,
+        memory: watchdog::MEMORY,
+    })
+}
