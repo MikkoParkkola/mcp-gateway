@@ -1,0 +1,62 @@
+name: Perf workload (diagnostic)
+
+# Throwaway branch only, never merged. One GitHub-hosted arm64 job runs the
+# NFR.WORKLOAD.1 harness from this checkout, unchanged, with
+# WORKLOAD_GRADED=0: a diagnostic trial that grades nothing and leaves the
+# ledger row as it is. The `cpu` line of /proc/stat is logged before and after,
+# so time the host took for other guests shows up next to the load average.
+on:
+  push:
+    branches: ["throwaway/perf-workload-*"]
+
+permissions:
+  contents: read
+
+# Never more than one of these jobs at a time.
+concurrency:
+  group: perf-workload-diagnostic
+  cancel-in-progress: false
+
+env:
+  REF_A: v3.5.0
+  REF_B: v3.5.1
+  REF_C: HEAD
+  K6_IMAGE_DIGEST: sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755
+  WORKLOAD_GRADED: "0"
+  WORKLOAD_REPS: "6"
+  WORKLOAD_SEED: "20261224"
+
+jobs:
+  workload:
+    name: Workload diagnostic (grades nothing)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+      - name: Host CPU counters, before
+        run: |
+          nproc
+          uptime
+          grep '^cpu ' /proc/stat | tee "$RUNNER_TEMP/cpu-before.txt"
+      - name: Build the arms and measure (diagnostic)
+        run: bash benchmarks/workload/run_workload.sh all "$RUNNER_TEMP/run"
+      - name: Host CPU counters, after
+        if: always()
+        run: |
+          uptime
+          grep '^cpu ' /proc/stat | tee "$RUNNER_TEMP/cpu-after.txt"
+      - name: Score (diagnostic, not the release grade)
+        run: python3 benchmarks/workload/eval_workload.py "$RUNNER_TEMP/run"
+      - name: Keep the run directory and the CPU counters
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workload-diagnostic
+          path: |
+            ${{ runner.temp }}/run
+            ${{ runner.temp }}/cpu-before.txt
+            ${{ runner.temp }}/cpu-after.txt
+          retention-days: 30
