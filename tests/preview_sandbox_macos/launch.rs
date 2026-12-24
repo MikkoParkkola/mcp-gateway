@@ -53,14 +53,28 @@ async fn gone(pids: &[u32], home: &Path, within: Duration) -> bool {
 /// pid, then echoes its input. The child stays in the preview's group.
 const SCRIPT: &str = r#"sleep 300 & echo "$HOME $!"; exec /bin/cat"#;
 
+/// What the preview wrote on stderr, read for at most 5 s: a row that got no
+/// answer names the helper's refusal with it.
+async fn stderr_of(started: &mut Started) -> String {
+    use tokio::io::AsyncReadExt as _;
+    let mut text = String::new();
+    let read = (&mut started.stderr)
+        .take(64 * 1024)
+        .read_to_string(&mut text);
+    let _ = tokio::time::timeout(Duration::from_secs(5), read).await;
+    text
+}
+
 /// One line of the preview's output: its home and its child's pid.
 async fn first_line(started: &mut Started) -> (PathBuf, u32) {
     let mut lines = BufReader::new(&mut started.stdout).lines();
     let line = tokio::time::timeout(Duration::from_secs(20), lines.next_line())
         .await
         .expect("the preview printed within 20 s")
-        .expect("read the preview's output")
-        .expect("a first line");
+        .expect("read the preview's output");
+    let Some(line) = line else {
+        panic!("no first line; stderr: {}", stderr_of(started).await);
+    };
     let (home, child) = line.rsplit_once(' ').expect("home and pid");
     (PathBuf::from(home), child.parse().expect("a pid"))
 }
@@ -115,7 +129,10 @@ async fn an_exited_preview_is_seen_exited_before_its_end_reaps_it() {
         .await
         .expect("it exited within 20 s")
         .unwrap();
-    assert_eq!(status.code(), Some(3));
+    if status.code() != Some(3) {
+        let stderr = stderr_of(&mut started).await;
+        panic!("exit {:?}; stderr: {stderr}", status.code());
+    }
     // Read again: a status read that reaped would have nothing left to read.
     let again = started.preview.try_wait().unwrap();
     assert_eq!(again.and_then(|s| s.code()), Some(3), "still waitable");
@@ -238,8 +255,11 @@ async fn a_fake_nvm_node_answers_an_mcp_request_on_the_launchs_stdin() {
     let answer = tokio::time::timeout(Duration::from_secs(20), lines.next_line())
         .await
         .expect("the fake node answered within 20 s")
-        .expect("read the answer")
-        .expect("an answer line");
+        .expect("read the answer");
+    drop(lines);
+    let Some(answer) = answer else {
+        panic!("no answer line; stderr: {}", stderr_of(&mut started).await);
+    };
     assert!(
         answer.contains(r#""id":1"#) && answer.contains(r#""result""#),
         "{answer}"
