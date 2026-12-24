@@ -27,10 +27,10 @@ pub(super) struct ProfileInputs<'a> {
     pub(super) home: &'a Path,
     pub(super) protected: &'a [PathBuf],
     pub(super) reach: Reach,
-    /// The folder inside `home` that holds a fetch's trust files (the CA
-    /// bundle and the empty npmrc files), canonical like `home`. Every phase
-    /// may read it and none may write it: the fetch's second step trusts
-    /// what is there. `None` when the preview fetches nothing.
+    /// The folder in `home` that holds a fetch's trust files (the CA bundle
+    /// and the empty npmrc files): a direct child of `home`, canonical like
+    /// it. Every phase may read it and none may write it, as the fetch's
+    /// second step trusts what is there. `None` when nothing is fetched.
     pub(super) trust: Option<&'a Path>,
 }
 
@@ -203,7 +203,20 @@ pub(super) fn build(inputs: &ProfileInputs<'_>) -> Result<Profile, Refusal> {
     // without this rule, EPERM with it; the same call outside works).
     lines.push(format!("(deny file-write-owner {home_entry})"));
     profile.writable.push(inputs.home.display().to_string());
-    let _ = inputs.trust;
+    if let Some(trust) = inputs.trust {
+        // A direct child only: a folder between the two is writable, so a
+        // package could rename it away and plant its own trust files there.
+        if trust.parent() != Some(inputs.home) {
+            return Err(Refusal::Step(
+                "building the profile (the trust folder is not a direct child of the home)"
+                    .to_owned(),
+            ));
+        }
+        // After the home allow, which would reopen it to writes.
+        let rule = subpath(trust, "trust")?;
+        lines.push(format!("(deny file-write* {rule})"));
+        profile.readable.push(trust.display().to_string());
+    }
     for path in inputs.protected {
         let rule = subpath(path, "protected")?;
         lines.push(format!("(deny file-read* file-write* {rule})"));
