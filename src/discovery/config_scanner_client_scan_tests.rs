@@ -201,7 +201,6 @@ fn candidate(path: &Path, format: Format) -> Candidate {
 /// R9: each unreadable file carries the reason class it failed for.
 #[tokio::test]
 async fn an_unreadable_file_carries_its_reason_class() {
-    use crate::decisions::UnreadableReason;
     let dir = tempfile::tempdir().expect("tempdir");
     let huge = dir.path().join("huge.json");
     std::fs::File::create(&huge)
@@ -259,11 +258,7 @@ async fn a_file_that_may_not_be_opened_is_no_permission_for_every_format() {
         .unreadable_rows();
     assert_eq!(rows.len(), 4, "{rows:?}");
     for (file, reason, _) in &rows {
-        assert_eq!(
-            *reason,
-            crate::decisions::UnreadableReason::NoPermission,
-            "{file}"
-        );
+        assert_eq!(*reason, UnreadableReason::NoPermission, "{file}");
     }
 }
 
