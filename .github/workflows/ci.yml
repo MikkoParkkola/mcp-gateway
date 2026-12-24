@@ -39,7 +39,8 @@ jobs:
       - name: Before the fix, each row fails three times
         timeout-minutes: 60
         run: |
-          git diff HEAD~2 HEAD~3 -- src/gateway/ui | git apply
+          fix=$(git log -1 --format=%H --grep='two route rows hold on macOS too')
+          git diff "$fix" "$fix~1" -- src/gateway/ui | git apply
           git diff --stat
           cargo test --lib --no-run
           status=0
