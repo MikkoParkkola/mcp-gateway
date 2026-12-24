@@ -72,6 +72,7 @@ mod os {
 }
 
 mod install;
+mod npm;
 
 use std::ffi::OsString;
 use std::path::PathBuf;

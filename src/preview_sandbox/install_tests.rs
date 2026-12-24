@@ -163,7 +163,13 @@ fn npm_pkg(name: &str, bin: &Value, files: &[&str]) -> tempfile::TempDir {
 }
 
 fn bin_of(root: &tempfile::TempDir, name: &str) -> Result<std::path::PathBuf, String> {
-    npm_bin(root.path(), name).map_err(|e| e.to_string())
+    let install = crate::preview_sandbox::npm::Install::open(
+        rustix::fs::CWD,
+        root.path(),
+        root.path().to_owned(),
+    )
+    .map_err(|e| e.to_string())?;
+    install.bin(name).map_err(|e| e.to_string())
 }
 
 /// T5: `bin` as a string, a one-entry map, and a map with the entry named
