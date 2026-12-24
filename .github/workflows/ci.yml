@@ -92,7 +92,7 @@ jobs:
         run: >-
           red-proof/run.sh b6be6cf8cf79238412700ab80e9e7985697450d0
           src/capability/backend/sweep_part.rs
-          a_newer_change_to_the_accepted_file_stays_listed
+          retiring_one_version_keeps_the_finding_for_another
       - name: "6 a repeated accept answers an empty off"
         if: ${{ !cancelled() }}
         timeout-minutes: 30
