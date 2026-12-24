@@ -212,6 +212,23 @@ fn a_fresh_name_not_ours_is_dropped_for_a_new_one() {
 }
 
 #[test]
+fn a_name_whose_folder_exists_is_dropped_and_leaves_no_lock_file() {
+    let (_temp, root) = root();
+    let folder = root.path().join("taken");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&folder)
+        .expect("a folder at the name");
+    let claimed = GatewayFolder::claim(&root, "taken").expect("not a failure");
+    assert!(claimed.is_none(), "the name is dropped");
+    assert!(
+        !root.path().join("taken.lock").exists(),
+        "its fresh lock file goes too"
+    );
+    assert!(folder.is_dir(), "the folder there is untouched");
+}
+
+#[test]
 fn a_slow_detach_is_cut_to_what_is_left_of_the_budget() {
     let (temp, root) = root();
     let own = GatewayFolder::make(&root).expect("our own folder");

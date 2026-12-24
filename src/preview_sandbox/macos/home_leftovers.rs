@@ -70,10 +70,19 @@ impl GatewayFolder {
             return Ok(None);
         }
         let path = root.path().join(name);
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&path)
-            .map_err(|e| failed("making this gateway's preview folder", e))?;
+        // A lock file left with no folder of ours could later mark one that
+        // is not: when the folder cannot be made, the lock file goes too, and
+        // a name already taken is dropped for a new one.
+        match std::fs::DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => {}
+            Err(e) => {
+                let _ = std::fs::remove_file(&lock_path);
+                if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    return Ok(None);
+                }
+                return Err(failed("making this gateway's preview folder", e));
+            }
+        }
         Ok(Some(Self {
             lock: Arc::new(file),
             path,
