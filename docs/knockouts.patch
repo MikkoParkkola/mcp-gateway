@@ -1,0 +1,108 @@
+diff --git a/src/preview_sandbox/macos/home.rs b/src/preview_sandbox/macos/home.rs
+index 2f2899807d..932f0af9dc 100644
+--- a/src/preview_sandbox/macos/home.rs
++++ b/src/preview_sandbox/macos/home.rs
+@@ -541,7 +541,9 @@ impl Unheld {
+             rustix::fs::statat(&dir.dir, IMAGE_NAME, AtFlags::SYMLINK_NOFOLLOW),
+             Err(rustix::io::Errno::NOENT)
+         );
+-        (dir.mount() == Mount::None && (image_gone || listed.none())).then_some(Self {
++        ((dir.mount() == Mount::None || super::home_image::ko("evidence-without-bare"))
++            && (image_gone || listed.none()))
++        .then_some(Self {
+             for_dir: dir.identity,
+         })
+     }
+diff --git a/src/preview_sandbox/macos/home_image.rs b/src/preview_sandbox/macos/home_image.rs
+index f11cf33e14..76d795c388 100644
+--- a/src/preview_sandbox/macos/home_image.rs
++++ b/src/preview_sandbox/macos/home_image.rs
+@@ -105,6 +105,7 @@ impl Hdiutil {
+         // A copy of the gateway's lock that cannot be made is a step not run:
+         // an orphaned step must never run without the lock.
+         let stdin = match &self.hold {
++            _ if ko("lock-inherited") => Stdio::null(),
+             None => Stdio::null(),
+             Some(lock) => match lock.try_clone() {
+                 Ok(copy) => Stdio::from(copy),
+@@ -226,9 +227,10 @@ fn listing(tool: &Hdiutil, until: Instant) -> Option<Vec<u8>> {
+ /// too) with every disk name taken out, since a disk number can be reused
+ /// and the words reach the user. Each caller authorizes the detach first.
+ fn plain_detach(tool: &Hdiutil, disk: &ImageDisk, until: Instant) -> (Ran, String) {
++    let quiet: &std::ffi::OsStr = if ko("forced") { "-force".as_ref() } else { "-quiet".as_ref() };
+     let args: [&std::ffi::OsStr; 3] = [
+         "detach".as_ref(),
+-        "-quiet".as_ref(),
++        quiet,
+         disk.path().as_os_str(),
+     ];
+     let (ran, errors) = tool.run_program(&tool.program, &args, until, Output::Errors);
+@@ -261,6 +263,11 @@ fn without_disk_names(text: &str) -> String {
+ #[path = "home_root_acl.rs"]
+ pub(crate) mod root_acl;
+ 
++/// Red proof only, never merged: the knock-out `KO` names is switched on.
++pub(crate) fn ko(name: &str) -> bool {
++    std::env::var("KO").is_ok_and(|on| on == name)
++}
++
+ /// Each gateway run's own folder, and clearing what dead runs left.
+ #[path = "home_leftovers.rs"]
+ pub(crate) mod leftovers;
+@@ -594,7 +601,11 @@ fn plain_tries(
+     // One absolute deadline for every read and detach of the tries, checked
+     // before each command starts and handed to it as is; a caller with less
+     // time left (the leftover cleaner) cuts it to `until`.
+-    let end = until.min(Instant::now() + tool.detach);
++    let own = Instant::now() + tool.detach;
++    let end = match ko("unbounded") {
++        true => own,
++        false => until.min(own),
++    };
+     let past = || Instant::now() >= end;
+     let mut said: Option<String> = None;
+     let mut detached = false;
+diff --git a/src/preview_sandbox/macos/home_info.rs b/src/preview_sandbox/macos/home_info.rs
+index 28e8dd3063..94d9b6a4bd 100644
+--- a/src/preview_sandbox/macos/home_info.rs
++++ b/src/preview_sandbox/macos/home_info.rs
+@@ -66,6 +66,11 @@ impl Binding {
+     /// [`Binding::only_at`], or our one entry attached with no mount at all
+     /// (an attach cut short before it mounted): either is ours to detach.
+     pub(crate) fn ours_here_or_unmounted(&self, mount: &Path) -> Option<&Attached> {
++        if super::home_image::ko("wrong-entry") {
++            if let Self::Entries(entries) = self {
++                return entries.first();
++            }
++        }
+         self.only_at(mount)
+             .or_else(|| self.sole().filter(|one| one.mounts.is_empty()))
+     }
+diff --git a/src/preview_sandbox/macos/home_leftovers.rs b/src/preview_sandbox/macos/home_leftovers.rs
+index 77666b132a..6a4b93d56c 100644
+--- a/src/preview_sandbox/macos/home_leftovers.rs
++++ b/src/preview_sandbox/macos/home_leftovers.rs
+@@ -188,11 +188,11 @@ fn clear_with(
+             continue;
+         };
+         // Held: a live gateway. Replaced: another cleaner's, touched by none.
+-        if !try_lock(&file) {
++        if !try_lock(&file) && !super::ko("ignores-lock") {
+             continue;
+         }
+         after_lock(&lock_path);
+-        if !names(&lock_path, &file) {
++        if !names(&lock_path, &file) && !super::ko("probe-no-recheck") {
+             continue;
+         }
+         // A gateway that died between its lock and its folder.
+@@ -221,7 +221,8 @@ fn clear_with(
+                 out_of_time += 1;
+                 break;
+             }
+-            match clear_one(&held, root, &folder, &name, end) {
++            let step = if super::ko("cleanup-own-lock") { tool } else { &held };
++            match clear_one(step, root, &folder, &name, end) {
+                 Ok(()) => report.cleared += 1,
+                 Err(why) => {
+                     report.left += 1;
