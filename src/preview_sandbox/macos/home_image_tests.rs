@@ -307,8 +307,8 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
     let left = path.exists();
     // Clean up only what the make left, and only once the late attach is
     // known to have ended.
-    let cleaned = (left && late_attach != Ended::Unreaped)
-        .then(|| cleanup_detach(&home, temp.path()));
+    let cleaned =
+        (left && late_attach != Ended::Unreaped).then(|| cleanup_detach(&home, temp.path()));
     match &cleaned {
         Some(Ok(())) => reopen_mount_point(&path),
         None if !left => {}
@@ -435,7 +435,11 @@ fn cleanup_detach(mount: &Path, scratch: &Path) -> Result<(), String> {
         }
         if Instant::now() >= end {
             let message = std::fs::read_to_string(&said).unwrap_or_default();
-            return Err(format!("hdiutil detach of {}: {}", mount.display(), message.trim()));
+            return Err(format!(
+                "hdiutil detach of {}: {}",
+                mount.display(),
+                message.trim()
+            ));
         }
         std::thread::sleep(Duration::from_secs(2));
     }

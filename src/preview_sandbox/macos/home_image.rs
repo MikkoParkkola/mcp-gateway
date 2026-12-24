@@ -634,7 +634,11 @@ fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
                             break;
                         }
                         let detached = tool.run(
-                            &["detach".as_ref(), "-quiet".as_ref(), disk.path().as_os_str()],
+                            &[
+                                "detach".as_ref(),
+                                "-quiet".as_ref(),
+                                disk.path().as_os_str(),
+                            ],
                             tool.detach,
                         );
                         if detached == Ran::Ok {
