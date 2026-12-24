@@ -315,15 +315,13 @@ fn an_exec_takes_a_new_version_so_the_old_token_kills_nothing() {
         input.write_all(b"go\n").expect("let it exec");
     }
     let started = Instant::now();
-    let after = loop {
-        let (now_unique, now) = live_identity(pid);
-        assert_eq!(now_unique, unique, "exec keeps the unique id");
-        if now != before {
-            break now;
-        }
+    let (mut now_unique, mut after) = live_identity(pid);
+    while after == before {
         assert!(started.elapsed() < PATIENCE, "no exec seen");
         std::thread::sleep(Duration::from_millis(20));
-    };
+        (now_unique, after) = live_identity(pid);
+    }
+    assert_eq!(now_unique, unique, "exec keeps the unique id");
     let old = crate::transport::kill_identity(pid, before);
     assert_eq!(old, Killed::NoSuchIdentity, "the pre-exec token is stale");
     assert!(matches!(child.try_wait(), Ok(None)), "the process lives");
