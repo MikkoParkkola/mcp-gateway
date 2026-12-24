@@ -348,47 +348,16 @@ impl CapabilityExecutor {
     ///
     /// Inner and outer share `{revision, profile, epoch}` plus the already-
     /// resolved outer `cache_binding`. The binding is copied, not re-hashed.
+    ///
+    /// Beside the key: who reads the entry back. A caller with no identity
+    /// (`0:`) and the one child of a single-user gateway are shared.
     pub(super) fn build_cache_key(
         &self,
         capability: &super::super::CapabilityDefinition,
         params: &Value,
         context: &crate::capability::CapabilityExecutionContext,
-    ) -> Option<String> {
-        use crate::identity_grants::CapabilityExposure;
-        let principal = match (
-            capability.metadata.exposure,
-            context.caller_identity.as_ref(),
-        ) {
-            (CapabilityExposure::Personal, None) => return None,
-            // An MCP answer came from one caller's child, so it is keyed on
-            // that child's name: only that caller reads it back (MIK-7825).
-            // Single-user names every unnamed caller one child, as the run does.
-            _ if matches!(
-                super::process::spawned_process(capability),
-                Some(crate::capability::definition::ProcessConfig::Mcp(_))
-            ) =>
-            {
-                format!(
-                    "2:{}",
-                    super::mcp::principal(
-                        capability,
-                        context,
-                        self.multi_user.load(std::sync::atomic::Ordering::Acquire)
-                    )
-                    .ok()?
-                )
-            }
-            (_, Some(identity)) => {
-                format!(
-                    "1:{}:{}|{}:{}",
-                    identity.authority().len(),
-                    identity.authority(),
-                    identity.subject().len(),
-                    identity.subject()
-                )
-            }
-            (_, None) => "0:".to_string(),
-        };
+    ) -> Option<(String, crate::cache::EntryOwner)> {
+        let (principal, owner) = self.cache_principal(capability, context)?;
         let params_hash = {
             use sha2::{Digest, Sha256};
             let json = serde_json::to_string(params).unwrap_or_default();
@@ -441,7 +410,7 @@ impl CapabilityExecutor {
             ),
             None => String::new(),
         };
-        Some(format!(
+        let key = format!(
             "v=2|e={epoch}|{}:{}|{}:{}|{}:{}|{}:{}|{}:{}|{}:{}|{}:{}",
             revision.len(),
             revision,
@@ -457,7 +426,49 @@ impl CapabilityExecutor {
             principal,
             params_hash.len(),
             params_hash
-        ))
+        );
+        Some((key, owner))
+    }
+
+    /// The principal part of a capability's cache key, and who reads the
+    /// entry back. `None`: a personal capability with no caller identity, or
+    /// an MCP child no caller can be named for.
+    fn cache_principal(
+        &self,
+        capability: &super::super::CapabilityDefinition,
+        context: &crate::capability::CapabilityExecutionContext,
+    ) -> Option<(String, crate::cache::EntryOwner)> {
+        use crate::cache::EntryOwner;
+        use crate::identity_grants::CapabilityExposure;
+        match (
+            capability.metadata.exposure,
+            context.caller_identity.as_ref(),
+        ) {
+            (CapabilityExposure::Personal, None) => None,
+            // An MCP answer came from one caller's child, so it is keyed on
+            // that child's name: only that caller reads it back (MIK-7825).
+            // Single-user names every unnamed caller one child, as the run does.
+            _ if matches!(
+                super::process::spawned_process(capability),
+                Some(crate::capability::definition::ProcessConfig::Mcp(_))
+            ) =>
+            {
+                let multi_user = self.multi_user.load(std::sync::atomic::Ordering::Acquire);
+                let child = super::mcp::child(capability, context, multi_user).ok()?;
+                Some((format!("2:{}", child.name()), child.owner()))
+            }
+            (_, Some(identity)) => Some((
+                format!(
+                    "1:{}:{}|{}:{}",
+                    identity.authority().len(),
+                    identity.authority(),
+                    identity.subject().len(),
+                    identity.subject()
+                ),
+                EntryOwner::OneCaller,
+            )),
+            (_, None) => Some(("0:".to_string(), EntryOwner::Shared)),
+        }
     }
 
     // ── Private decomposition helpers ─────────────────────────────────────────
