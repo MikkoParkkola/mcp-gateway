@@ -307,12 +307,12 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
     let left = path.exists();
     // Clean up only what the make left, and only once the late attach is
     // known to have ended.
-    if left {
-        if late_attach != Ended::Unreaped && cleanup_detach(&home) {
-            reopen_mount_point(&path);
-        } else {
-            keep(temp);
-        }
+    let cleaned = (left && late_attach != Ended::Unreaped)
+        .then(|| cleanup_detach(&home, temp.path()));
+    match &cleaned {
+        Some(Ok(())) => reopen_mount_point(&path),
+        None if !left => {}
+        _ => keep(temp),
     }
     let text = step(made);
     assert!(text.contains("attaching the preview home image"), "{text}");
@@ -335,7 +335,7 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
     assert!(!calls.contains("-force"), "never forced: {calls:?}");
     assert!(
         !image_kept_after(&path),
-        "the late mount was detached plainly and the folder removed"
+        "the late mount was detached plainly and the folder removed; the row's own cleanup: {cleaned:?}"
     );
 }
 
@@ -415,17 +415,30 @@ fn keep(temp: tempfile::TempDir) {
 }
 
 /// Detach whatever is mounted at our own mount point `mount` when a row
-/// cleans up: plain first, then, if that is refused (busy), forced, each
-/// under its own bound. True when it detached.
+/// cleans up: plain, then forced, each under its own bound, and the pair
+/// again every 2 s for up to 30 s, since a volume mounted a moment ago can
+/// still be busy. On failure, the tool's last message (kept in `scratch`).
 #[cfg(target_os = "macos")]
-fn cleanup_detach(mount: &Path) -> bool {
-    raw_detach(mount)
-        || ran(
-            std::process::Command::new("/usr/bin/hdiutil")
-                .args(["detach", "-quiet", "-force"])
-                .arg(mount),
-            Duration::from_secs(10),
-        )
+fn cleanup_detach(mount: &Path, scratch: &Path) -> Result<(), String> {
+    let said = scratch.join("cleanup-detach.err");
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        for script in [
+            "exec /usr/bin/hdiutil detach -quiet \"$1\" 2> \"$2\"",
+            "exec /usr/bin/hdiutil detach -quiet -force \"$1\" 2> \"$2\"",
+        ] {
+            let mut detach = std::process::Command::new("/bin/sh");
+            detach.arg("-c").arg(script).arg("sh").arg(mount).arg(&said);
+            if ran(&mut detach, Duration::from_secs(10)) {
+                return Ok(());
+            }
+        }
+        if Instant::now() >= end {
+            let message = std::fs::read_to_string(&said).unwrap_or_default();
+            return Err(format!("hdiutil detach of {}: {}", mount.display(), message.trim()));
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
 }
 
 /// How filling the home ended.

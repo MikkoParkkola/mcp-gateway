@@ -591,6 +591,11 @@ fn create(tool: &Hdiutil, image: &std::path::Path) -> Ran {
     tool.run(&args, tool.create)
 }
 
+/// How often a failed make's cleanup tries its plain detach, and the pause
+/// between tries: a volume mounted a moment ago can still be busy.
+const PLAIN_TRIES: u32 = 3;
+const PLAIN_PAUSE: Duration = Duration::from_secs(1);
+
 /// What a failed make leaves to settle.
 #[derive(Clone, Copy, Debug)]
 enum Settle {
@@ -614,23 +619,30 @@ fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
             match listed.only_at(&dir.mount_path()) {
                 Some(one) => {
                     let disk = ImageDisk::from_binding(one);
-                    // The read that authorizes the detach is a fresh one,
-                    // and it too must show our one entry at our mount point
-                    // with this disk; the plain detach is the only one here.
+                    // Each try is authorized by a fresh read that must show
+                    // our one entry at our mount point with this disk; the
+                    // plain detach is the only one here. A volume mounted a
+                    // moment ago can still be busy, so it is tried a few
+                    // times.
                     let mount = dir.mount_path();
-                    let authorized = dir.still_ours()
-                        && bound(tool, &dir.image_path())
-                            .only_at(&mount)
-                            .is_some_and(|entry| entry.holds(disk.path(), None));
-                    if authorized {
-                        let _ = tool.run(
-                            &[
-                                "detach".as_ref(),
-                                "-quiet".as_ref(),
-                                disk.path().as_os_str(),
-                            ],
+                    for attempt in 0..PLAIN_TRIES {
+                        let authorized = dir.still_ours()
+                            && bound(tool, &dir.image_path())
+                                .only_at(&mount)
+                                .is_some_and(|entry| entry.holds(disk.path(), None));
+                        if !authorized {
+                            break;
+                        }
+                        let detached = tool.run(
+                            &["detach".as_ref(), "-quiet".as_ref(), disk.path().as_os_str()],
                             tool.detach,
                         );
+                        if detached == Ran::Ok {
+                            break;
+                        }
+                        if attempt + 1 < PLAIN_TRIES {
+                            std::thread::sleep(PLAIN_PAUSE);
+                        }
                     }
                     gone(tool, dir, &disk)
                 }
