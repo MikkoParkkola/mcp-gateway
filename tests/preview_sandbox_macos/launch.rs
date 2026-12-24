@@ -58,9 +58,8 @@ const SCRIPT: &str = r#"sleep 300 & echo "$HOME $!"; exec /bin/cat"#;
 async fn stderr_of(started: &mut Started) -> String {
     use tokio::io::AsyncReadExt as _;
     let mut text = String::new();
-    let read = (&mut started.stderr)
-        .take(64 * 1024)
-        .read_to_string(&mut text);
+    let mut capped = (&mut started.stderr).take(64 * 1024);
+    let read = capped.read_to_string(&mut text);
     let _ = tokio::time::timeout(Duration::from_secs(5), read).await;
     text
 }
