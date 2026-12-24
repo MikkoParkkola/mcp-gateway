@@ -232,6 +232,12 @@ pub struct RugPullRecord {
     #[serde(skip)]
     #[cfg_attr(not(feature = "webui"), expect(dead_code))]
     pub(crate) lock_digest: String,
+    /// The key of the lock entry that judged a rebuilt record, when it is not
+    /// `root` and `relative` (an entry under another root reaching the same
+    /// file): what an accept writes at. The file is still read at its own.
+    #[serde(skip)]
+    #[cfg_attr(not(feature = "webui"), expect(dead_code))]
+    pub(crate) accept_at: Option<(String, String)>,
 }
 
 /// Why a rug-pull record exists.

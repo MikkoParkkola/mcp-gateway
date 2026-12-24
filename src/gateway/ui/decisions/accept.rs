@@ -345,11 +345,17 @@ fn not_writable(line: Option<&str>) -> Response {
 /// longer what is there, and nothing was written.
 pub(super) fn refusal(why: &Refusal) -> Response {
     let (status, code, message) = match why {
-        Refusal::Changed | Refusal::NotConfigured => (
+        Refusal::Changed => (
             StatusCode::CONFLICT,
             "scope_changed",
             "the capability or the lock changed since it was listed; nothing was written. \
              Reload the list, then try again",
+        ),
+        Refusal::NotConfigured => (
+            StatusCode::CONFLICT,
+            "scope_changed",
+            "the folder this capability was found in is no longer a configured capability \
+             root; nothing was written",
         ),
         Refusal::Busy => (
             StatusCode::CONFLICT,

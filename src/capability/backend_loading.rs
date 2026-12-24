@@ -104,7 +104,7 @@ impl CapabilityBackend {
                 continue;
             }
             // Digest outside the catalogue lock. The bytes are not stored.
-            let source = self.source_of(&file.path, &file.bytes, file.id);
+            let source = self.source_of(&file.path, &file.bytes, file.folder);
             let at = file.path.clone();
             if let Err(error) = self.admit_from(file.path, file.definition, Some(source)) {
                 warn!(
@@ -387,7 +387,7 @@ impl CapabilityBackend {
                 self.executor.account_strategies(),
             ) {
                 Ok(()) => {
-                    let source = self.source_of(&file.path, &file.bytes, file.id);
+                    let source = self.source_of(&file.path, &file.bytes, file.folder);
                     staged.trusted.push((file.path, capability));
                     staged.admitted.push((file.definition, Some(source)));
                 }
@@ -691,7 +691,7 @@ impl CapabilityBackend {
                 self.executor.account_strategies(),
             ) {
                 Ok(()) => {
-                    let source = self.source_of(&file.path, &file.bytes, file.id);
+                    let source = self.source_of(&file.path, &file.bytes, file.folder);
                     gate.trusted.push((file.path, file.definition.name.clone()));
                     gate.admitted.push((file.definition, Some(source)));
                 }

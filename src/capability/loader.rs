@@ -34,8 +34,8 @@ pub(crate) struct LoadedCapability {
     pub(crate) path: String,
     /// The buffer [`super::parser::parse_capability_text`] accepted.
     pub(crate) bytes: Vec<u8>,
-    /// The file the bytes came from, from the reader's handle.
-    pub(crate) id: Option<(u64, u128)>,
+    /// The folder the reader held open for this file.
+    pub(crate) folder: Option<(u64, u128)>,
     /// The capability that parse produced.
     pub(crate) definition: CapabilityDefinition,
 }
@@ -91,7 +91,7 @@ fn judge_read(
             files.push(LoadedCapability {
                 path: source,
                 bytes: read.bytes,
-                id: read.id,
+                folder: read.folder,
                 definition,
             });
         }
@@ -271,7 +271,7 @@ impl CapabilityLoader {
                     files.push(LoadedCapability {
                         path: source_path(root, &read.path),
                         bytes,
-                        id: read.id,
+                        folder: read.folder,
                         definition,
                     });
                 }

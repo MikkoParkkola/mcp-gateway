@@ -74,9 +74,9 @@ pub(crate) struct ReadFile {
     /// its target, so keys stay what an operator wrote.
     pub(crate) path: PathBuf,
     pub(crate) bytes: Vec<u8>,
-    /// The file the bytes came from, as [`Located::id`] has it: taken from
-    /// the handle that was read; `None` where the filesystem reports none.
-    pub(crate) id: Option<(u64, u128)>,
+    /// The folder that was held open when the file was read, as
+    /// [`folder_id`] names one; `None` where the filesystem reports none.
+    pub(crate) folder: Option<(u64, u128)>,
 }
 
 /// A capability-named path that was not read, and why.
@@ -233,6 +233,13 @@ pub(crate) fn walk_with_fault(
 /// [`walk`] or [`read_in`], which also confine.
 pub(crate) fn read_one(path: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
     sys::read_one(path, bounds)
+}
+
+/// The identity of the folder at `path`, links followed: the one a walk
+/// stores for each file it reads from that folder.
+#[cfg(feature = "webui")]
+pub(crate) fn folder_id(path: &Path) -> Option<(u64, u128)> {
+    sys::folder_id(path)
 }
 
 /// One file read by [`read_located`]: its bytes, which file it was, and every

@@ -79,21 +79,45 @@ fn check_holding(
 /// The check re-read the restored bytes and is about to clear. Meanwhile the
 /// file is edited to the same changed bytes again and a reload marks it anew.
 /// That new mark is of the same bytes, so only its counter tells it apart
-/// from the one judged: it must survive, and the file stays listed.
+/// from the one judged: it must survive, the held check itself shows the file
+/// as one to look at again, and the next check lists the change.
 #[test]
 fn a_mark_of_the_same_bytes_made_before_the_clear_survives_it() {
     let changed = cap_yaml("foo", "changed text");
     let (fx, backend) = marked_then_put_back(&changed);
-    check_holding(&backend, Step::TickClear, || {
+    let (_, unjudged) = check_holding(&backend, Step::TickClear, || {
         fx.write(0, "a.yaml", &changed);
         runtime().block_on(backend.reload()).expect("reloads");
     });
+    let reasons: Vec<&str> = unjudged.iter().map(|(_, why)| *why).collect();
+    assert_eq!(reasons, vec!["changed_while_checked"], "shown, not dropped");
     assert!(recorded(&backend), "the newer mark is kept");
     assert_eq!(
         backend.current_mismatches().changes.len(),
         1,
         "and the change is listed"
     );
+}
+
+/// The file cannot be read, so the check leaves its record unjudged. A newer
+/// record is made before the check settles: the held check shows that one as
+/// changed while checked, not the older one as unreadable.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_pass_overtaken_by_a_newer_mark_shows_the_newer_one() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (fx, backend) = marked_then_put_back(&cap_yaml("foo", "changed text"));
+    let file = fx.roots[0].path().join("a.yaml");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).expect("shut");
+    let stored = backend.rug_pull_records();
+    let stored = stored.into_iter().find(|r| r.file.ends_with("a.yaml"));
+    let stored = stored.expect("a record of the file");
+    let (_, unjudged) = check_holding(&backend, Step::TickClear, || {
+        backend.mark_rug_pull(stored);
+    });
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("open");
+    let reasons: Vec<&str> = unjudged.iter().map(|(_, why)| *why).collect();
+    assert_eq!(reasons, vec!["changed_while_checked"], "the newer record");
 }
 
 /// The same race with other bytes: the new mark differs in its digest too.
