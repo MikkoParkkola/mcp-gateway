@@ -343,9 +343,7 @@ SHELL_KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "ti
 LINT_EXPECTED = {
     ("ci.yml", "check"),
     ("ci.yml", "windows-clippy"),
-    ("feature-combos.yml", "feature-combos"),
-    # A lane pull request's two shards: the same steps as feature-combos, through a YAML alias.
-    ("feature-combos.yml", "feature-combos-lane"),
+    ("feature-combos.yml", "feature-combos"), ("feature-combos.yml", "feature-combos-lane"),  # the lane: aliased steps
 }
 # Scripts a lint job runs, read with the same rule: the census cannot see into a script any other way.
 LINT_SCRIPTS = (Path("scripts/dev/check_clock_lint.sh"),)
