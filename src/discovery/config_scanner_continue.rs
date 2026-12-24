@@ -91,8 +91,18 @@ pub(super) type Read = (Vec<DiscoveredServer>, Vec<String>);
 /// `config.yaml`: what it gave, and whether it sets top-level
 /// `requestOptions`, under which no URL server may be imported.
 pub(super) async fn parse_yaml(path: &Path) -> Result<(Read, bool)> {
-    let doc: Value = crate::yaml::from_str(&body(path).await?).map_err(|_| unparsed())?;
-    let root = doc.as_object().ok_or_else(unparsed)?;
+    let text = body(path).await?;
+    let blank = |line: &str| line.trim().is_empty() || line.trim_start().starts_with('#');
+    if text.lines().all(blank) {
+        return Ok(((Vec::new(), Vec::new()), false));
+    }
+    let doc: Value = crate::yaml::from_str(&text).map_err(|_| unparsed())?;
+    let root = match &doc {
+        Value::Object(root) => root,
+        // Empty, or comments only: a mapping without keys, not a broken file.
+        Value::Null => return Ok(((Vec::new(), Vec::new()), false)),
+        _ => return Err(unparsed()),
+    };
     let options = root.get("requestOptions").is_some_and(|o| !o.is_null());
     let list = match root.get("mcpServers") {
         None | Some(Value::Null) => return Ok(((Vec::new(), Vec::new()), options)),

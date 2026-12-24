@@ -247,6 +247,11 @@ fn gated(printed: &str) -> bool {
 /// past the size limit, and one that may not be opened all keep every Continue URL server out.
 #[test]
 fn a_config_yaml_not_read_whole_keeps_continue_url_servers_out() {
+    // Empty, or comments only, is not broken: the gate stays open.
+    for empty in ["", "# nothing yet\n\n"] {
+        let (_home, printed, _) = import(&[(".continue/config.yaml", empty), URL_DROP_IN], &[]);
+        assert!(imported(&printed, "cz-gated"), "{empty:?}: {printed}");
+    }
     let (_home, printed, _) = import(&[(".continue/config.yaml", "- a list\n"), URL_DROP_IN], &[]);
     assert!(gated(&printed), "wrong root: {printed}");
 
