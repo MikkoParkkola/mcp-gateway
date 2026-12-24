@@ -3,16 +3,15 @@
 //! The node layout rules against macOS itself, with no real node: an
 //! nvm-shaped tree in a temporary user home, whose `node` is a shell script.
 //! Under the real profile, node's file and npm's package read, a neighbour
-//! package and a file beside node do not, a write beside node is refused
-//! while the home takes it, and the helper's version call refuses a node
-//! that fails and passes one that starts.
+//! package and a file beside node do not, and a write beside node is refused
+//! while the home takes it. The version call runs through the helper's own
+//! entry (tests/preview_sandbox_macos/node.rs).
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::super::helper::version;
 use super::super::profile::{ProfileInputs, Reach, build};
 use super::{Layout, Node, classify};
 
@@ -115,16 +114,4 @@ fn a_write_beside_node_is_refused_while_the_home_takes_it() {
         "beside"
     );
     assert!(!beside.exists());
-}
-
-/// Kills m-interp-unchecked (no version call) and "a failing version call
-/// passes": a node that exits non-zero is the interpreter step's refusal;
-/// one that exits zero passes.
-#[test]
-fn the_version_call_refuses_a_node_that_does_not_start() {
-    let bad = fake(3);
-    let refused = version(&profile(&bad), &bad.node, &bad.home).expect_err("exit 3");
-    assert!(refused.starts_with("the interpreter"), "{refused}");
-    let good = fake(0);
-    assert_eq!(version(&profile(&good), &good.node, &good.home), Ok(()));
 }

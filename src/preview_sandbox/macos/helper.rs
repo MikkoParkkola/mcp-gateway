@@ -40,7 +40,7 @@ use rustix::process::{Resource, Rlimit, setrlimit};
 
 use super::MARK;
 use super::node::{Node, classify};
-use super::plan::{NodePlan, Plan};
+use super::plan::Plan;
 use super::profile::{self, ProfileInputs, Reach};
 use crate::preview_sandbox::Refusal;
 use crate::preview_sandbox::helper_args::{
@@ -65,7 +65,13 @@ fn exec(plan: &Plan) -> Result<Infallible, String> {
         .iter()
         .map(|path| canonical(path, "protected"))
         .collect::<Result<Vec<_>, _>>()?;
-    let node = plan.profile.node.as_ref().map(node_of).transpose()?;
+    // `parse` refused an empty target.
+    let program = plan.target.first().map_or("", String::as_str);
+    executable(SANDBOX_EXEC)?;
+    executable(program)?;
+    // Node is the target's own canonical file, never one the plan names
+    // beside it: what is checked is what starts.
+    let node = node_of(program);
     let inputs = ProfileInputs {
         home: &home,
         protected: &protected,
@@ -76,21 +82,23 @@ fn exec(plan: &Plan) -> Result<Infallible, String> {
         Refusal::Step(step) => step,
         other => other.to_string(),
     })?;
-    // `parse` refused an empty target.
-    let program = plan.target.first().map_or("", String::as_str);
-    executable(SANDBOX_EXEC)?;
-    executable(program)?;
-    if let Some(node) = &node {
-        version(&profile.text, node, &home)?;
-    }
     set_limits(plan)?;
-    // Last before the exec: nothing is opened after it.
     check_descriptors("/dev/fd", None)?;
+    let started = match &node {
+        Some(node) => {
+            version(&profile.text, node, &home, &plan.mark)?;
+            // Again, last before the exec: nothing is opened after it.
+            check_descriptors("/dev/fd", None)?;
+            node.binary.as_os_str()
+        }
+        None => std::ffi::OsStr::new(program),
+    };
     let error = Command::new(SANDBOX_EXEC)
         .arg("-p")
         .arg(&profile.text)
         .arg("--")
-        .args(&plan.target)
+        .arg(started)
+        .args(plan.target.iter().skip(1))
         .env_clear()
         .envs(plan.env.iter().map(|(k, v)| (k, v)))
         .env(MARK, &plan.mark)
@@ -113,24 +121,24 @@ fn canonical(path: &str, role: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// The plan's node, classified again here from its canonical file: the
-/// helper builds the profile itself and trusts no layout it is told.
-fn node_of(node: &NodePlan) -> Result<Node, String> {
-    let binary = canonical(&node.binary, "node")?;
-    let user_home = canonical(&node.user_home, "user home")?;
-    classify(&binary, &user_home).map_err(|refusal| match refusal {
-        Refusal::Command(reason) => format!("checking node ({reason})"),
-        other => other.to_string(),
-    })
+/// The target's node, when its canonical file is one of the node layouts
+/// (the user's home from the crate's one lookup); `None` for anything else,
+/// which then gets no node rule. Which commands may be previewed at all is
+/// the describe-time check's; here only what to open.
+fn node_of(program: &str) -> Option<Node> {
+    let binary = fs::canonicalize(program).ok()?;
+    let user_home = crate::home_dir::home_dir().and_then(|home| fs::canonicalize(home).ok())?;
+    classify(&binary, &user_home).ok()
 }
 
 /// How long node's version call may take.
 const VERSION_BOUND: Duration = Duration::from_secs(10);
 
-/// `node --version` under the target's own profile, before the target:
-/// it proves only that node starts there (its allows and libraries load).
-/// A failure is the interpreter step's refusal, and the target never runs.
-pub(super) fn version(profile: &str, node: &Node, home: &Path) -> Result<(), String> {
+/// `node --version` under the target's own profile and limits, with the
+/// marker, before the target: it proves only that node starts there (its
+/// allows and libraries load). A failure is the interpreter step's refusal,
+/// and the target never runs.
+fn version(profile: &str, node: &Node, home: &Path, mark: &str) -> Result<(), String> {
     let step = |why: String| format!("the interpreter (node --version under the profile: {why})");
     let mut child = Command::new(SANDBOX_EXEC)
         .arg("-p")
@@ -140,6 +148,7 @@ pub(super) fn version(profile: &str, node: &Node, home: &Path) -> Result<(), Str
         .arg("--version")
         .env_clear()
         .env("HOME", home)
+        .env(MARK, mark)
         .current_dir(home)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

@@ -67,6 +67,9 @@ const SYSCTLS: [&str; 6] = [
 const OPENSSL_CONFIG: &str =
     r#"(allow file-read* (regex #"^/opt/homebrew/etc/openssl@[0-9.]+/openssl\.cnf$"))"#;
 
+/// How the report names that one file.
+const OPENSSL_READABLE: &str = "/opt/homebrew/etc/openssl@<version>/openssl.cnf";
+
 /// What a system path in [`TABLE`] is to the profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Label {
@@ -149,9 +152,21 @@ fn literal(path: &Path, role: &str) -> Result<String, Refusal> {
     Ok(format!("(literal {})", quote(path, role)?))
 }
 
+/// Whether the table reads `path`: it lies in an allow-read tree and no
+/// denied tree covers it (`/sbin` and `/System/Volumes` are not read).
+pub(super) fn table_reads(path: &Path) -> bool {
+    let under = |label: Label| {
+        TABLE
+            .iter()
+            .any(|(l, root)| *l == label && path.starts_with(root))
+    };
+    under(Label::AllowRead) && !under(Label::Deny)
+}
+
 /// A metadata-only rule for each ancestor of `path` below the root, outermost
 /// first and each once per profile: node resolves real paths through every
-/// one, and a stat shows no listing and no contents.
+/// one, and a stat shows no listing and no contents. An ancestor the table
+/// reads already needs none, and is not reported as stat only.
 fn stat_ancestors(
     path: &Path,
     role: &str,
@@ -161,7 +176,7 @@ fn stat_ancestors(
     let mut chain: Vec<&Path> = path
         .ancestors()
         .skip(1)
-        .filter(|dir| *dir != Path::new("/"))
+        .filter(|dir| *dir != Path::new("/") && !table_reads(dir))
         .collect();
     chain.reverse();
     for dir in chain {
@@ -202,6 +217,7 @@ fn node_rules(node: &Node, lines: &mut Vec<String>, profile: &mut Profile) -> Re
     }
     if rules.openssl {
         lines.push(OPENSSL_CONFIG.to_owned());
+        profile.readable.push(OPENSSL_READABLE.to_owned());
     }
     Ok(())
 }

@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Rows for the macOS node layouts (ADR-027): which canonical
-//! paths are a supported node, which are refused by name, and that npx's
-//! npm must lie in node's own layout. Pure paths: every unix test build that
-//! includes test part 1.
+//! paths are a supported node, which are system tools by the profile's own
+//! table, and which are refused by name. Pure paths: every unix test build
+//! that includes test part 1.
 
 use std::path::{Path, PathBuf};
 
-use super::{Layout, Node, PYTHON, UNSUPPORTED, classify, npm_cli, program};
+use super::{Layout, Node, PYTHON, UNSUPPORTED, classify, program};
 use crate::preview_sandbox::Refusal;
 
 const HOME: &str = "/Users/u";
@@ -121,6 +121,9 @@ fn a_system_tool_needs_no_allow_and_any_other_program_is_refused() {
         "/opt/homebrew/Cellar/some-server/1.0/bin/some-server",
         "/usr/local/bin/some-server",
         "/Users/u/bin/server",
+        // Not read by the profile's table: refused, never a system tool.
+        "/sbin/ping",
+        "/System/Volumes/Data/opt/tool",
     ] {
         assert_eq!(
             program(Path::new(other), Path::new(HOME)),
@@ -128,24 +131,4 @@ fn a_system_tool_needs_no_allow_and_any_other_program_is_refused() {
             "{other}"
         );
     }
-}
-
-/// Kills "npx's npm may come from another layout than its node".
-#[test]
-fn npm_is_the_one_in_nodes_own_layout() {
-    let nvm_npm = "/Users/u/.nvm/versions/node/v9.8.7/lib/node_modules/npm/bin";
-    let cases = [
-        (BREW, "/opt/homebrew/lib/node_modules/npm/bin"),
-        (NVM, nvm_npm),
-        ("/usr/local/bin/node", "/usr/local/lib/node_modules/npm/bin"),
-    ];
-    for (binary, bin) in cases {
-        let found = node(binary).expect(binary);
-        let npx = PathBuf::from(bin).join("npx-cli.js");
-        let cli = PathBuf::from(bin).join("npm-cli.js");
-        assert_eq!(npm_cli(&found, &npx), Ok(cli), "{binary}");
-    }
-    let brew = node(BREW).expect("brew");
-    let elsewhere = Path::new("/usr/local/lib/node_modules/npm/bin/npx-cli.js");
-    assert_eq!(npm_cli(&brew, elsewhere), Err(unsupported()));
 }

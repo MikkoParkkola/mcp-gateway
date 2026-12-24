@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::profile::table_reads;
 use crate::preview_sandbox::Refusal;
 
 /// The refusal for a program the table does not hold.
@@ -22,8 +23,10 @@ const HOMEBREW: &str = "/opt/homebrew";
 /// Where the node.org installer puts node and npm.
 const INSTALLER: &str = "/usr/local";
 
-/// The system roots: their tools need no allow (the baseline reads them).
-const SYSTEM: [&str; 4] = ["/bin", "/sbin", "/usr", "/System"];
+/// A system tool, which needs no allow: one the profile's own table reads.
+fn system(canonical: &Path) -> bool {
+    table_reads(canonical)
+}
 
 /// The three supported layouts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,9 +102,7 @@ pub(super) fn program(canonical: &Path, user_home: &Path) -> Result<Option<Node>
     if name.starts_with("python") {
         return Err(Refusal::Command(PYTHON.to_owned()));
     }
-    let system =
-        SYSTEM.iter().any(|root| canonical.starts_with(root)) && !canonical.starts_with(INSTALLER);
-    if system {
+    if system(canonical) {
         return Ok(None);
     }
     classify(canonical, user_home).map(Some)
@@ -159,21 +160,6 @@ impl Node {
                 openssl: false,
             },
         }
-    }
-}
-
-/// npm's cli for an npx whose canonical file is `npx`: the npm package of
-/// `node`'s own layout, never another.
-///
-/// # Errors
-///
-/// [`UNSUPPORTED`] when `npx` lies outside that package.
-pub(super) fn npm_cli(node: &Node, npx: &Path) -> Result<PathBuf, Refusal> {
-    let bin = node.npm_package().join("bin");
-    if npx == bin.join("npx-cli.js") {
-        Ok(bin.join("npm-cli.js"))
-    } else {
-        Err(Refusal::Command(UNSUPPORTED.to_owned()))
     }
 }
 

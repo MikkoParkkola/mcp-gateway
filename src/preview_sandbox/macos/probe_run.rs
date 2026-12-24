@@ -163,11 +163,7 @@ pub(crate) async fn probe_with(
             ("LC_ALL".into(), "C".into()),
         ],
         mark: format!("probe-{id}"),
-        profile: ProfilePlan {
-            home,
-            protected,
-            node: None,
-        },
+        profile: ProfilePlan { home, protected },
         cpu: 10,
         processes,
     };

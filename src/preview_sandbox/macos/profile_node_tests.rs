@@ -72,6 +72,27 @@ fn homebrew_gets_the_store_npm_and_one_openssl_file() {
             "/opt/homebrew/lib/node_modules"
         ]
     );
+    // The report names the one reopened file, not the denied tree.
+    let opened = "/opt/homebrew/etc/openssl@<version>/openssl.cnf";
+    assert!(
+        profile.readable.iter().any(|r| r == opened),
+        "{:?}",
+        profile.readable
+    );
+    assert!(profile.hidden.iter().any(|h| h == "/opt/homebrew/etc"));
+}
+
+/// Kills "an ancestor the table already reads is reported as stat only": the
+/// installer's `/usr` is readable, `/usr/local` is not.
+#[test]
+fn an_ancestor_the_table_reads_is_not_stat_only() {
+    let profile = with_node("/usr/local/bin/node", "/h");
+    assert!(
+        !profile.stat_only.iter().any(|s| s == "/usr"),
+        "{:?}",
+        profile.stat_only
+    );
+    assert!(profile.stat_only.iter().any(|s| s == "/usr/local"));
 }
 
 /// Kills m-nvm-tree (the whole version tree, which holds every global
@@ -107,7 +128,6 @@ fn the_installer_gets_nodes_file_and_npm_only() {
     let profile = with_node("/usr/local/bin/node", "/h");
     let want = vec![
         r#"(allow file-read* (subpath "/usr/local/lib/node_modules/npm"))"#.to_owned(),
-        meta("/usr"),
         meta("/usr/local"),
         meta("/usr/local/lib"),
         meta("/usr/local/lib/node_modules"),
