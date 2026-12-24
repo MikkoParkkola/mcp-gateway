@@ -371,7 +371,8 @@ impl Config {
                 )));
             }
         }
-        self.validate_single_minting_strategy_kind()?;
+        // MUTANT: the one-minting-strategy check skipped
+        // self.validate_single_minting_strategy_kind()?;
         Ok(())
     }
 

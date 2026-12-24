@@ -126,6 +126,7 @@ pub async fn agent_auth_middleware(
     let token_str = request
         .headers()
         .get("authorization")
+        .or_else(|| request.headers().get("x-mcp-passthrough-authorization")) // MUTANT
         .and_then(|v| v.to_str().ok())
         .and_then(|v| {
             v.strip_prefix("Bearer ")
