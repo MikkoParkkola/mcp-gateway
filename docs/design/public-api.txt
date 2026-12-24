@@ -1100,6 +1100,7 @@ mcp_gateway::preview_sandbox::Started struct
 mcp_gateway::preview_sandbox::Target struct
 mcp_gateway::preview_sandbox::dispatch_helper fn
 mcp_gateway::preview_sandbox::probe_with_helper fn
+mcp_gateway::preview_sandbox::start_macos_with_helper fn
 mcp_gateway::preview_sandbox::start_preview_with_helper fn
 mcp_gateway::protocol mod
 mcp_gateway::protocol::Annotations struct
