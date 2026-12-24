@@ -71,14 +71,21 @@ struct Pass {
     open: BTreeSet<u32>,
     /// The last pass's listing or a read failed, or the deadline cut it.
     failed: bool,
-    /// The last pass saw a listed pid gone at its first read: it may have
-    /// left a child that only the next listing shows.
+    /// The last pass saw a pid end before it could be ruled out (gone at its
+    /// first read, or already a zombie): it may have left a child that only
+    /// the next listing shows.
     vanished: bool,
-    /// The pass before the last ended with nothing open.
-    quiet_before: bool,
+    /// Pids already ruled out (started before the preview, another user's,
+    /// or unmarked): one of them ending cannot hide a preview child.
+    ruled_out: BTreeSet<u32>,
+    /// Later processes at pids the scan stopped, still to be resumed.
+    strays: BTreeMap<u32, u64>,
     /// When the scan must end, on the table's clock.
     until: Duration,
 }
+
+/// How many times the end of a scan tries to resume one stray process.
+const RESCUE_TRIES: usize = 3;
 
 /// Scan for the preview's escapees after its group kill ended as `group`.
 /// `since` is the preview's start (the table's start times), `own` the
@@ -88,7 +95,10 @@ pub(crate) fn scan(table: &mut dyn Table, group: Kill, since: u64, own: u32) -> 
         until: table.now().saturating_add(DEADLINE),
         ..Pass::default()
     };
-    loop {
+    // The one place the verdict is decided: a pass that worked, left
+    // nothing open, held or unconfirmed, and in which nothing that could be
+    // the preview's ended. Anything else at the deadline is unclean.
+    let settled = loop {
         // A pass that did not look at every pid again (a failed listing, or
         // the deadline cut it short) keeps what the pass before left open.
         let before = std::mem::take(&mut pass.open);
@@ -98,34 +108,33 @@ pub(crate) fn scan(table: &mut dyn Table, group: Kill, since: u64, own: u32) -> 
         if !looked_at_all {
             pass.open.extend(before);
         }
-        let quiet =
-            !pass.failed && pass.open.is_empty() && pass.held.is_empty() && pass.sent.is_empty();
-        // A process that vanished may have left a child: one more quiet pass
-        // over a fresh listing is needed before the scan settles.
-        let settled = quiet && (!pass.vanished || pass.quiet_before);
-        pass.quiet_before = quiet;
-        let left = pass.until.saturating_sub(table.now());
-        if settled {
-            break;
+        if !pass.failed
+            && !pass.vanished
+            && pass.open.is_empty()
+            && pass.held.is_empty()
+            && pass.sent.is_empty()
+        {
+            break true;
         }
-        // Out of time before settling: a vanished process's child is unseen.
+        let left = pass.until.saturating_sub(table.now());
         if left.is_zero() {
-            pass.failed |= pass.vanished;
-            break;
+            break false;
         }
         table.idle(PAUSE.min(left));
         // No pass starts with no time left: it could only be cut at once.
         if table.now() >= pass.until {
-            pass.failed |= pass.vanished;
-            break;
+            break false;
         }
-    }
+    };
+    // The release settles what the scan stopped; it may add to the report,
+    // never make the verdict cleaner.
     release(table, &mut pass);
     let mut reported = pass.reported;
     reported.extend(pass.open);
     reported.extend(pass.held.keys());
     reported.extend(pass.sent.keys());
-    let clean = reported.is_empty() && !pass.failed && !matches!(group, Kill::NotTaken);
+    reported.extend(pass.strays.keys());
+    let clean = settled && reported.is_empty() && !matches!(group, Kill::NotTaken);
     Scanned {
         killed: pass.killed.into_iter().collect(),
         reported: reported.into_iter().collect(),
@@ -134,16 +143,18 @@ pub(crate) fn scan(table: &mut dyn Table, group: Kill, since: u64, own: u32) -> 
 }
 
 /// The scan's end, however late: every process it stopped and did not kill
-/// is settled. A later process at a stopped pid is resumed by the rescue (a
-/// stranger is never left frozen); our own marked process stays stopped and
-/// held, so it is reported: stopped, it can do nothing, and resuming an
-/// escapee the scan could not kill would only let it run again.
+/// is settled. A later process at a stopped pid is resumed by the rescue,
+/// tried up to [`RESCUE_TRIES`] times (a stranger is never knowingly left
+/// frozen; one still not resumed is reported). Our own marked process stays
+/// stopped and held, so it is reported: stopped, it can do nothing, and
+/// resuming an escapee the scan could not kill would only let it run again.
 fn release(table: &mut dyn Table, pass: &mut Pass) {
     let held: Vec<(u32, u64)> = pass.held.iter().map(|(p, s)| (*p, *s)).collect();
     for (pid, start) in held {
         match table.seen(pid) {
             Seen::Live { start: now, .. } if now != start => {
-                let _ = table.rescue(pid, start);
+                pass.held.remove(&pid);
+                pass.strays.insert(pid, start);
             }
             Seen::Gone | Seen::Zombie { .. } => {
                 pass.held.remove(&pid);
@@ -151,6 +162,24 @@ fn release(table: &mut dyn Table, pass: &mut Pass) {
             Seen::Live { .. } | Seen::Foreign | Seen::Failed => {}
         }
     }
+    let strays: Vec<(u32, u64)> = pass.strays.iter().map(|(p, s)| (*p, *s)).collect();
+    for (pid, start) in strays {
+        if (0..RESCUE_TRIES).any(|_| table.rescue(pid, start)) {
+            pass.strays.remove(&pid);
+            // Resumed, but our stop reached a process not the preview's.
+            pass.reported.insert(pid);
+        }
+    }
+}
+
+/// A later process now holds a pid the scan stopped: resume it through the
+/// rescue, and report the pid. A rescue that fails keeps it a stray, tried
+/// again at the scan's end.
+fn resume_stray(table: &mut dyn Table, pass: &mut Pass, pid: u32, start: u64) {
+    if !table.rescue(pid, start) {
+        pass.strays.insert(pid, start);
+    }
+    pass.reported.insert(pid);
 }
 
 /// Whether the deadline has passed; a pass it cuts short is unclean.
@@ -235,6 +264,7 @@ fn finish(table: &mut dyn Table, pass: &mut Pass, pid: u32, start: u64) {
     match table.seen(pid) {
         Seen::Gone | Seen::Zombie { .. } => {
             pass.held.remove(&pid);
+            ended(pass, pid);
         }
         Seen::Live { start: now, .. } if now != start => {
             // Another process holds the pid now. A reuse in the instant
@@ -243,8 +273,7 @@ fn finish(table: &mut dyn Table, pass: &mut Pass, pid: u32, start: u64) {
             // resumes it, and the pid is reported (ADR-027's named
             // residual), never killed.
             pass.held.remove(&pid);
-            let _ = table.rescue(pid, start);
-            pass.reported.insert(pid);
+            resume_stray(table, pass, pid, start);
         }
         Seen::Live { stopped: false, .. } => {}
         Seen::Live { stopped: true, .. } => {
@@ -264,13 +293,10 @@ fn finish(table: &mut dyn Table, pass: &mut Pass, pid: u32, start: u64) {
                     pass.sent.insert(pid, start);
                 }
                 // It ended on its own before the kill: not killed by us.
-                Signalled::Gone => {}
+                Signalled::Gone => ended(pass, pid),
                 // Replaced between the reads: our stop may sit on the new
                 // process, so it is rescued, and the pid reported.
-                Signalled::Replaced => {
-                    let _ = table.rescue(pid, start);
-                    pass.reported.insert(pid);
-                }
+                Signalled::Replaced => resume_stray(table, pass, pid, start),
                 Signalled::Failed => {
                     pass.reported.insert(pid);
                 }
@@ -287,11 +313,19 @@ fn look(table: &mut dyn Table, pass: &mut Pass, pid: u32, since: u64) {
         Seen::Live {
             start, ours: true, ..
         } => start,
-        Seen::Live { ours: false, .. } | Seen::Foreign | Seen::Zombie { .. } => return,
-        // Ended between the listing and this read: it may have left a child
-        // that only the next listing shows.
-        Seen::Gone => {
-            pass.vanished = true;
+        Seen::Live { ours: false, .. } | Seen::Foreign => {
+            pass.ruled_out.insert(pid);
+            return;
+        }
+        // Ended before it could be ruled out (gone at this first read, or a
+        // zombie seen for the first time): it may have left a child that
+        // only the next listing shows. Counted once, then ruled out.
+        Seen::Zombie { start } if start < since => {
+            pass.ruled_out.insert(pid);
+            return;
+        }
+        Seen::Gone | Seen::Zombie { .. } => {
+            ended(pass, pid);
             return;
         }
         Seen::Failed => {
@@ -304,10 +338,13 @@ fn look(table: &mut dyn Table, pass: &mut Pass, pid: u32, since: u64) {
     // resolution can put a child at the preview's own moment, and the
     // marker, not the time, decides whether it is the preview's.
     if start < since {
+        pass.ruled_out.insert(pid);
         return;
     }
     match table.marked(pid) {
-        Mark::Absent => {}
+        Mark::Absent => {
+            pass.ruled_out.insert(pid);
+        }
         Mark::Present => match send(table, pass, pid, start, Sig::Stop) {
             Some(Signalled::Sent) => {
                 pass.held.insert(pid, start);
@@ -315,7 +352,7 @@ fn look(table: &mut dyn Table, pass: &mut Pass, pid: u32, since: u64) {
             // Out of time: nothing was sent, and the pass is unclean.
             None => {}
             // Ended before the stop: it may have left a child.
-            Some(Signalled::Gone) => pass.vanished = true,
+            Some(Signalled::Gone) => ended(pass, pid),
             // Another process holds the pid now: open, so a later pass reads
             // the new occupant, or the deadline reports it.
             Some(Signalled::Replaced) => {
@@ -329,11 +366,19 @@ fn look(table: &mut dyn Table, pass: &mut Pass, pid: u32, since: u64) {
         // zombie, is dead (it may have left a child); one whose pid changed
         // hands, or that is still there, is left open.
         Mark::Unreadable => match table.seen(pid) {
-            Seen::Gone | Seen::Zombie { .. } => pass.vanished = true,
+            Seen::Gone | Seen::Zombie { .. } => ended(pass, pid),
             Seen::Live { .. } | Seen::Foreign | Seen::Failed => {
                 pass.open.insert(pid);
             }
         },
+    }
+}
+
+/// A pid that ended before the scan could rule it out: the pass does not
+/// settle (it may have left a child the next listing shows), once per pid.
+fn ended(pass: &mut Pass, pid: u32) {
+    if pass.ruled_out.insert(pid) {
+        pass.vanished = true;
     }
 }
 

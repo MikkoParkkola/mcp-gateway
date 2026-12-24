@@ -564,9 +564,9 @@ pub(crate) fn marked(
         }
         _ => Mark::Unreadable,
     };
-    // Wiped after every read, in a way the compiler keeps; the capacity
-    // stays for the scan's next read.
-    zeroize::Zeroize::zeroize(record);
+    // Wiped after every read, in a way the compiler keeps; the length and
+    // capacity stay for the scan's next read.
+    zeroize::Zeroize::zeroize(record.as_mut_slice());
     mark
 }
 

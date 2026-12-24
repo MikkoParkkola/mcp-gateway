@@ -55,19 +55,76 @@ fn read_pid(path: &Path) -> u32 {
 
 /// Whether `pid` has left `leader`'s group and lost its parent: its parent
 /// is launchd (1) and its process group is not the leader's, as `ps` reads.
+/// Adoption by launchd follows the parent's exit, so it is waited for.
 fn detached(pid: u32, leader: u32) -> bool {
-    let Ok(out) = Command::new("/bin/ps")
-        .args(["-o", "ppid=,pgid=", "-p", &pid.to_string()])
-        .output()
-    else {
-        return false;
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut fields = text.split_whitespace().map(str::parse::<u32>);
-    matches!(
-        (fields.next(), fields.next()),
-        (Some(Ok(1)), Some(Ok(group))) if group != leader
-    )
+    let started = Instant::now();
+    loop {
+        let out = Command::new("/bin/ps")
+            .args(["-o", "ppid=,pgid=", "-p", &pid.to_string()])
+            .output();
+        let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+        let mut fields = text
+            .iter()
+            .flat_map(|t| t.split_whitespace().map(str::parse::<u32>));
+        if matches!(
+            (fields.next(), fields.next()),
+            (Some(Ok(1)), Some(Ok(group))) if group != leader
+        ) {
+            return true;
+        }
+        if started.elapsed() >= PATIENCE {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A detached fixture, ended when the row ends, passed or failed, and only
+/// while its pid still names the process that started at `start`.
+struct Fixture {
+    pid: u32,
+    start: u64,
+}
+
+impl Fixture {
+    /// The live process at `pid` now; panics if there is none.
+    fn at(pid: u32) -> Self {
+        match crate::transport::seen(pid) {
+            Seen::Live { start, .. } => Self { pid, start },
+            other => panic!("the fixture {pid} is not alive: {other:?}"),
+        }
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        use crate::transport::{Sig, seen, signal_same};
+        let ours = |s: Seen| matches!(s, Seen::Live { start, .. } if start == self.start);
+        if !ours(seen(self.pid)) {
+            return;
+        }
+        // The table's by-pid kill takes only a stopped process: stop it,
+        // wait until it reads stopped, then kill it, each by identity.
+        let _ = signal_same(self.pid, self.start, Sig::Stop);
+        let started = Instant::now();
+        while !matches!(seen(self.pid), Seen::Live { start, stopped: true, .. } if start == self.start)
+        {
+            if !ours(seen(self.pid)) || started.elapsed() >= PATIENCE {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = signal_same(self.pid, self.start, Sig::Kill);
+    }
+}
+
+/// The launcher's command, in a process group of its own, so the escapee's
+/// group can be told apart from it.
+fn leader_command(program: &str) -> Command {
+    use std::os::unix::process::CommandExt as _;
+    let mut command = Command::new(program);
+    command.process_group(0);
+    command
 }
 
 #[test]
@@ -112,8 +169,8 @@ fn an_environment_near_the_size_limit_is_never_read_as_absent() {
         };
         let mut record = Vec::new();
         let mark = crate::transport::marked(child.id(), &entry(&id), &mut record);
-        let wiped = record.iter().all(|b| *b == 0);
-        assert!(wiped, "the buffer is wiped after the read");
+        let wiped = record.len() == 1 << 20 && record.iter().all(|b| *b == 0);
+        assert!(wiped, "the whole 1 MiB buffer is wiped after the read");
         assert_ne!(mark, Mark::Absent, "{size} bytes");
         read += 1;
         let _ = child.kill();
@@ -127,15 +184,16 @@ fn a_live_double_forked_escapee_is_found_and_killed() {
     let id = preview_id("escapee");
     let dir = tempfile::tempdir().expect("a temp dir");
     let pid_file = dir.path().join("pid");
-    // Fork, leave the group with setsid, fork again, then become `sleep`:
-    // the escapee's parent is gone and it is in a session of its own. Its
-    // 15 s life ends it if the scan does not.
+    // Fork, leave the group with setsid (which must work before the pid is
+    // published), fork again, then become `sleep`: the escapee's parent is
+    // gone and it is in a session of its own. Its 15 s life, and the
+    // fixture guard, end it if the scan does not.
     let script = format!(
-        "use POSIX; exit if fork; POSIX::setsid(); exit if fork; \
+        "use POSIX; exit if fork; defined(POSIX::setsid()) or exit 3; exit if fork; \
          open(my $f, '>', '{}') or die; print $f $$; close $f; exec '/bin/sleep', '15';",
         pid_file.display()
     );
-    let mut leader = Command::new("/usr/bin/perl")
+    let mut leader = leader_command("/usr/bin/perl")
         .arg("-e")
         .arg(script)
         .env(super::super::MARK, &id)
@@ -146,10 +204,7 @@ fn a_live_double_forked_escapee_is_found_and_killed() {
     let since = crate::transport::leader_start(leader_pid).expect("the leader's start");
     let _ = leader.wait();
     let escapee = read_pid(&pid_file);
-    assert!(
-        matches!(crate::transport::seen(escapee), Seen::Live { .. }),
-        "the escapee is alive before the clean-up"
-    );
+    let _guard = Fixture::at(escapee);
     assert!(detached(escapee, leader_pid), "the escapee left the group");
     let found = scan(
         &mut Host::new(&id),
@@ -247,10 +302,10 @@ fn an_escapee_that_drops_its_environment_is_not_found_but_stays_confined() {
     // the environment there, which drops the marker. Perl forks outside the
     // profile only: it cannot start inside it.
     let out = home.join("out");
-    let script = "use POSIX; exit if fork; POSIX::setsid(); exit if fork; \
+    let script = "use POSIX; exit if fork; defined(POSIX::setsid()) or exit 3; exit if fork; \
          exec '/usr/bin/sandbox-exec', '-p', $ENV{PROFILE}, \
          '/usr/bin/env', '-i', '/bin/bash', '-c', $ENV{PROBE};";
-    let mut leader = Command::new("/usr/bin/perl")
+    let mut leader = leader_command("/usr/bin/perl")
         .arg("-e")
         .arg(script)
         .env("PROFILE", run_profile(&home, std::slice::from_ref(&secret)))
@@ -263,11 +318,8 @@ fn an_escapee_that_drops_its_environment_is_not_found_but_stays_confined() {
     let _ = leader.wait();
     let (escapee, read, net) = answers(&out);
     // Alive and detached before the clean-up, so "not found" says something;
-    // the probe's 15 s life ends it afterwards.
-    assert!(
-        matches!(crate::transport::seen(escapee), Seen::Live { .. }),
-        "the escapee is alive before the clean-up"
-    );
+    // the guard (or the probe's 15 s life) ends it afterwards.
+    let _guard = Fixture::at(escapee);
     assert!(detached(escapee, leader_pid), "the escapee left the group");
     let found = scan(
         &mut Host::new(&id),

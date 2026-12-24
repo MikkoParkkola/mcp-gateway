@@ -304,9 +304,12 @@ exact entry, considers only pids that started at or after the preview's start (a
 resolution can put a child at the same moment, and the marker decides), never the gateway's own pid, and kills
 each match the way the descendant sweep does: SIGSTOP, then once it reads stopped its start time and marker are read
 again, then SIGKILL; a marker gone on that read sends no kill and the process is resumed. It repeats the scan until a
-pass finds no marked pid, with a 2 s deadline after which no stop or kill is sent. A resume is never held back by
+pass finds no marked pid, with a 2 s deadline after which no stop or kill is sent. It settles only on a pass that
+worked, left nothing open, stopped or unconfirmed, and in which no pid it had not yet ruled out ended (a process
+that ends between the listing and its read may have left a child that only the next listing shows); not settled
+by the deadline is unclean, whatever the end of the scan then finds. A resume is never held back by
 the deadline. At the scan's end, however late, a later process found at a pid the scan stopped is resumed (a
-stranger is never left frozen), while the preview's own marked process that was stopped but not killed in time is
+stranger is never left frozen; a resume that fails is tried again, up to three times, and the pid is reported), while the preview's own marked process that was stopped but not killed in time is
 left stopped and reported: stopped, it can do nothing, and resuming an escapee the scan could not kill would only
 let it run again. It fails closed: a
 process of the gateway's user, started after the preview began, whose environment cannot be read counts as a
