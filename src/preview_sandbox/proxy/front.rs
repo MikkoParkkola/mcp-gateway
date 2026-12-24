@@ -100,8 +100,10 @@ impl Holder {
         &self,
         bind: impl FnOnce() -> io::Result<Front>,
     ) -> Result<&Front, Refusal> {
-        let _ = (bind, &self.0);
-        todo!("the holder")
+        self.0
+            .get_or_try_init(|| async { bind() })
+            .await
+            .map_err(|e| Refusal::Step(format!("opening the fetch proxy's loopback port ({e})")))
     }
 }
 
