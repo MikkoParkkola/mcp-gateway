@@ -211,11 +211,42 @@ fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
         _ => false,
     };
     // Detach the logged image disk for real, plain and bounded: it is no
-    // longer mounted here, so the forced detach is not ours to use.
+    // longer mounted here, so the forced detach is not ours to use. A disk
+    // unmounted a moment ago can still be busy: up to three tries, 2 s
+    // apart, inside one 30 s bound. Each try's exit is kept ("killed" when
+    // the bound ended it) and the first one printed.
     let disk = std::fs::read_to_string(&disk_log).unwrap_or_default();
-    let freed = ran(
-        std::process::Command::new("/usr/bin/hdiutil").args(["detach", "-quiet", disk.trim()]),
-        Duration::from_secs(10),
+    let exit_file = temp.path().join("cleanup-exit");
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    let mut exits = Vec::new();
+    let mut freed = false;
+    while !freed && exits.len() < 3 {
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        if !exits.is_empty() {
+            std::thread::sleep(Duration::from_secs(2).min(left));
+        }
+        let _ = std::fs::remove_file(&exit_file);
+        let mut detach = std::process::Command::new("/bin/sh");
+        detach
+            .arg("-c")
+            .arg("/usr/bin/hdiutil detach -quiet \"$1\" > /dev/null 2>&1; echo $? > \"$2\"")
+            .arg("sh")
+            .arg(disk.trim())
+            .arg(&exit_file);
+        let _ = ran(&mut detach, Duration::from_secs(10).min(left));
+        let exit = std::fs::read_to_string(&exit_file)
+            .map_or_else(|_| "killed".to_owned(), |text| text.trim().to_owned());
+        freed = exit == "0";
+        exits.push(exit);
+    }
+    let _ = writeln!(
+        std::io::stderr(),
+        "CLEANUP-DETACH first-try-exit={} tries={}",
+        exits.first().map_or("none", String::as_str),
+        exits.len()
     );
     if freed {
         reopen_mount_point(&path);
@@ -234,7 +265,10 @@ fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
         image_kept,
         "the image stays while its disk may still be attached"
     );
-    assert!(freed, "the disk was still attached, and detaches for real");
+    assert!(
+        freed,
+        "the disk was still attached, and detaches for real: exits {exits:?}"
+    );
 }
 
 #[test]
