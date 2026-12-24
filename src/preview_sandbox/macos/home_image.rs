@@ -126,7 +126,9 @@ impl Hdiutil {
                                 break;
                             }
                             if drained {
-                                std::thread::sleep(POLL.min(end.saturating_duration_since(Instant::now())));
+                                std::thread::sleep(
+                                    POLL.min(end.saturating_duration_since(Instant::now())),
+                                );
                             }
                         }
                         printed.complete &= drained;
@@ -651,7 +653,11 @@ fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
                             .is_some_and(|entry| entry.holds(disk.path(), None));
                     if authorized {
                         let _ = tool.run(
-                            &["detach".as_ref(), "-quiet".as_ref(), disk.path().as_os_str()],
+                            &[
+                                "detach".as_ref(),
+                                "-quiet".as_ref(),
+                                disk.path().as_os_str(),
+                            ],
                             tool.detach,
                         );
                     }

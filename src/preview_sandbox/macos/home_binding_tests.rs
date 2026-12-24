@@ -147,11 +147,20 @@ fn an_entry_without_the_sampled_volume_or_one_of_several_authorizes_nothing() {
         &image,
     );
     let one = read.only_at(&mount).expect("our one entry");
-    assert!(one.holds(disk.path(), Some(Path::new("/dev/disk60"))), "positive control");
-    assert!(!one.holds(disk.path(), Some(Path::new("/dev/disk7"))), "a volume of another disk");
+    assert!(
+        one.holds(disk.path(), Some(Path::new("/dev/disk60"))),
+        "positive control"
+    );
+    assert!(
+        !one.holds(disk.path(), Some(Path::new("/dev/disk7"))),
+        "a volume of another disk"
+    );
     assert!(!one.holds(Path::new("/dev/disk8"), None), "another disk");
     // The plain detach's rule: our image listed exactly once.
-    let several = listing(&[(&image, "/dev/disk6", Some(&mount)), (&image, "/dev/disk6", None)]);
+    let several = listing(&[
+        (&image, "/dev/disk6", Some(&mount)),
+        (&image, "/dev/disk6", None),
+    ]);
     let (tool, log) = logging(temp.path(), &several, "exit 0");
     assert_eq!(detach_disk(&tool, &dir, &disk, None), Detached::Failed);
     assert!(detaches(&log).is_empty(), "{:?}", calls(&log));

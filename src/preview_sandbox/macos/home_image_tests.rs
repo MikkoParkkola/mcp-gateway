@@ -600,7 +600,10 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
         other_separate,
         "the other image is its own entry: {other_disk:?}"
     );
-    assert!(other_bound, "the listing ties the second image to its own disk: {other_disk:?}");
+    assert!(
+        other_bound,
+        "the listing ties the second image to its own disk: {other_disk:?}"
+    );
     assert!(other_freed, "the second image detaches");
     assert!(
         !home.exists() && !path.exists(),
