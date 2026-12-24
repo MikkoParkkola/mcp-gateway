@@ -283,7 +283,16 @@ impl MetaMcp {
             && cache.set_read(
                 &cache_key,
                 result.clone(),
-                (self.dispatch_reading(args), written.clone()),
+                (
+                    self.dispatch_reading(args),
+                    written.clone(),
+                    match caller_principal {
+                        CachePrincipal::Caller(_) => crate::cache::EntryOwner::OneCaller,
+                        CachePrincipal::Anonymous | CachePrincipal::Unresolved => {
+                            crate::cache::EntryOwner::Shared
+                        }
+                    },
+                ),
                 self.default_cache_ttl,
             )
         {
@@ -569,8 +578,12 @@ impl MetaMcp {
         #[cfg(feature = "cost-governance")]
         self.inject_cost_advice(&mut result, &cost_warnings, tool, caller, session_id);
         let written = gateway_writes::snapshot_since(writes_mark);
+        // The executor's own cache answered this execution: not stored again
+        // here, which would restart its age and keep it past the capability's
+        // own ttl. The delivery's marker is set where the hit was noted.
+        let inner_hit = super::audit::inner_hit();
 
-        if read_only {
+        if read_only && !inner_hit {
             self.store_response(
                 caller,
                 args,
@@ -616,9 +629,8 @@ impl MetaMcp {
         let mut final_result =
             augment_with_trace(augment_with_predictions(result, predictions), trace_id);
         // Runtime provenance stamp (MIK-6905): off by default. Inserted BEFORE
-        // response signing so the message MAC also covers the receipt. Cache
-        // hits at the early returns above are stamped with cache=Hit; this is
-        // the live-fetch (cache-miss) path.
+        // response signing so the message MAC also covers the receipt. Here
+        // the receipt says Hit when the executor's own cache answered.
         // The direct route stamps through `stamp_direct_result`; every route's
         // public signature is sealed at delivery by `seal_public_provenance`.
         final_result = self.maybe_stamp_provenance(
@@ -626,7 +638,11 @@ impl MetaMcp {
             server,
             tool,
             api_key_name,
-            crate::trust::CacheOutcome::Miss,
+            if inner_hit {
+                crate::trust::CacheOutcome::Hit
+            } else {
+                crate::trust::CacheOutcome::Miss
+            },
             client_claim.as_ref(),
         );
 
