@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! symphony+ Sandbox descriptor schema.
+//! Sandbox descriptor schema.
 //!
 //! **AC.1 (MIK-NEW.RUNTIME-D.1)**: schema published with fields:
 //! `name`, `image`, `resources`, `capabilities`, `network_egress`, `env`,
@@ -39,7 +39,12 @@ use super::substrate::Substrate;
 /// * `network_egress` — egress policy for the sandbox.
 /// * `env` — environment variables injected into the sandbox.
 /// * `mounts` — filesystem mounts (read-only and writable overlay).
+///
+/// An unknown key, at the top or inside a block, is refused, never dropped:
+/// serde's error names it and lists the valid keys, so a typo or a renamed
+/// key cannot silently lose a setting such as an attestation requirement.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
 pub struct SandboxDescriptor {
     /// Human-readable sandbox instance name.
     pub name: String,
@@ -47,7 +52,7 @@ pub struct SandboxDescriptor {
     /// OCI image reference.
     ///
     /// Examples: `"docker.io/library/ubuntu:22.04"`,
-    /// `"ghcr.io/symphony/agent-runtime:v2"`.
+    /// `"ghcr.io/example/agent-runtime:v2"`.
     pub image: String,
 
     /// CPU, memory, and disk resource limits.
@@ -88,7 +93,7 @@ pub struct SandboxDescriptor {
     /// When `Some`, the substrate MUST wire the sandbox into the
     /// memory bridge so agent session memory is persisted and retrievable.
     #[serde(default)]
-    pub hebb_bridge: Option<MemoryBridgeConfig>,
+    pub memory_bridge: Option<MemoryBridgeConfig>,
 
     /// Checkpoint policy (B3-DURABLE).
     ///
@@ -111,6 +116,7 @@ pub struct SandboxDescriptor {
 
 /// CPU, memory, and disk resource limits for a sandbox.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct ResourceSpec {
     /// CPU cores (can be fractional, e.g. `0.5` for half a core).
     #[serde(default = "default_cpu_cores")]
@@ -170,6 +176,7 @@ pub enum NetworkEgressPolicy {
 
 /// A filesystem mount specification.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct MountSpec {
     /// Mount type: read-only or writable overlay.
     #[serde(rename = "type")]
@@ -201,6 +208,7 @@ pub enum MountType {
 /// The substrate MUST verify the sandbox image against these rules before
 /// starting the sandbox.  If verification fails, the sandbox is refused.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct AttestationConfig {
     /// Required attestation method (e.g. `"cosign"`, `"notary"`).
     pub method: String,
@@ -221,6 +229,7 @@ pub struct AttestationConfig {
 /// bridge so agent session memory is persisted and retrievable across
 /// sandbox restarts.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct MemoryBridgeConfig {
     /// Memory database endpoint URL.
     pub endpoint: String,
@@ -229,11 +238,11 @@ pub struct MemoryBridgeConfig {
     pub namespace: String,
 
     /// Maximum memory entries to retain.
-    #[serde(default = "default_hebb_max_entries")]
+    #[serde(default = "default_memory_max_entries")]
     pub max_entries: usize,
 }
 
-fn default_hebb_max_entries() -> usize {
+fn default_memory_max_entries() -> usize {
     10_000
 }
 
@@ -244,6 +253,7 @@ fn default_hebb_max_entries() -> usize {
 /// The substrate periodically snapshots the sandbox according to this
 /// policy and resumes from the latest snapshot on restart.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct CheckpointPolicy {
     /// Interval between snapshots, in seconds.
     #[serde(deserialize_with = "crate::duration_bound::secs")]
