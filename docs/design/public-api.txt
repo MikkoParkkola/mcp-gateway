@@ -1092,12 +1092,16 @@ mcp_gateway::playbook::ToolInvoker trait
 mcp_gateway::playbook::engine mod
 mcp_gateway::playbook::engine::PlaybookEngine struct
 mcp_gateway::preview_sandbox mod
+mcp_gateway::preview_sandbox::CanaryPlace use
+mcp_gateway::preview_sandbox::HELPER_START use
 mcp_gateway::preview_sandbox::Isolation struct
+mcp_gateway::preview_sandbox::Launcher use
 mcp_gateway::preview_sandbox::Network struct
 mcp_gateway::preview_sandbox::Refusal enum
 mcp_gateway::preview_sandbox::Started struct
 mcp_gateway::preview_sandbox::Target struct
 mcp_gateway::preview_sandbox::dispatch_helper fn
+mcp_gateway::preview_sandbox::probe_macos_with_helper fn
 mcp_gateway::preview_sandbox::probe_with_helper fn
 mcp_gateway::preview_sandbox::start_preview_with_helper fn
 mcp_gateway::protocol mod
