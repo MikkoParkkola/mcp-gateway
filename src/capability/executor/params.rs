@@ -330,12 +330,11 @@ fn is_unresolved_placeholder(s: &str) -> bool {
 fn detect_xml_format(headers: &reqwest::header::HeaderMap, response_format: &str) -> bool {
     if response_format.eq_ignore_ascii_case("xml") {
         true
-    } else if response_format.is_empty() {
-        headers
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|ct| ct.contains("xml"))
     } else {
-        false
+        response_format.is_empty()
+            && headers
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|ct| ct.contains("xml"))
     }
 }
