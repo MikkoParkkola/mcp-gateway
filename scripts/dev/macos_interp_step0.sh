@@ -37,6 +37,9 @@ profile() { # $1 allows file, $2 extras file, $3 denies file, $4 phase
 (deny file-read* file-write* (subpath "/System/Volumes"))
 EOF
   cat "$1" "$2" "$3"
+  # The home's own ancestors, stat only: node resolves real paths through
+  # every one of them.
+  ancestors "$home"
   printf '(allow file-read* file-write* (subpath "%s"))\n' "$home"
   printf '(deny file-write-mode (literal "%s"))\n' "$home"
   printf '(deny file-write-flags (literal "%s"))\n' "$home"
@@ -72,9 +75,19 @@ allow_for() { # $1 operation, $2 argument
   esac
 }
 
+# One run of $@ under profile file $1; the exit status is the command's.
+attempt() { # $1 profile file, $2 output file, rest: the command
+  local sb="$1" out="$2"
+  shift 2
+  # shellcheck disable=SC2086 # MEASURE_ENV is a list of NAME=value words
+  (cd "$home" && env HOME="$home" PATH="${MEASURE_PATH:-/usr/bin:/bin}" ${MEASURE_ENV:-} \
+    perl -e 'alarm shift; exec @ARGV' 60 sandbox-exec -f "$sb" "$@" \
+    <"${MEASURE_STDIN:-/dev/null}" >"$out" 2>&1)
+}
+
 # Run $@ under the profile, round by round, adding the exact allow for each
-# new denial until the command succeeds or a round adds nothing. Prints one
-# summary line and every denial seen, by round.
+# new denial until the command succeeds or a round adds nothing; then drop
+# each added allow in turn and keep only those the command fails without.
 measure() { # $1 name, $2 allows, $3 denies, $4 phase, rest: the command
   local name="$1" allows="$2" denies="$3" phase="$4"
   shift 4
@@ -86,8 +99,7 @@ measure() { # $1 name, $2 allows, $3 denies, $4 phase, rest: the command
     profile "$allows" "$extras" "$denies" "$phase" >"$sb"
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     sleep 1
-    # shellcheck disable=SC2086 # MEASURE_ENV is a list of NAME=value words
-    (cd "$home" && env HOME="$home" PATH="${MEASURE_PATH:-/usr/bin:/bin}" ${MEASURE_ENV:-} perl -e 'alarm shift; exec @ARGV' 60 sandbox-exec -f "$sb" "$@" >"$out" 2>&1)
+    attempt "$sb" "$out" "$@"
     rc=$?
     sleep 2
     local new=0
@@ -113,8 +125,25 @@ measure() { # $1 name, $2 allows, $3 denies, $4 phase, rest: the command
   done
   echo "RESULT $name phase=$phase exit=$rc rounds=$round extras=$(wc -l <"$extras" | tr -d ' ')"
   echo "  output: $(head -c 300 "$out" | tr '\n' ' ')"
-  grep -E '^(EXECPATH|BIN) ' "$out" | sed 's/^/  saw: /'
-  sed 's/^/  needs: /' "$extras"
+  grep -E '^(EXECPATH|BIN|MCP) ' "$out" | sed 's/^/  saw: /'
+  sed 's/^/  seen: /' "$extras"
+  if [ "$rc" -eq 0 ]; then
+    # Drop each added allow in turn; keep it only if the command fails
+    # without it (three tries, so one flaky pass cannot drop a needed one).
+    local kept="$work/$name.kept" trial="$work/$name.trial" rule
+    cp "$extras" "$kept"
+    while IFS= read -r rule; do
+      grep -vxF "$rule" "$kept" >"$trial"
+      profile "$allows" "$trial" "$denies" "$phase" >"$sb"
+      local ok=1 try
+      for try in 1 2 3; do
+        attempt "$sb" "$work/$name.trial.out" "$@" || { ok=0; break; }
+      done
+      if [ "$ok" -eq 1 ]; then cp "$trial" "$kept"; fi
+    done <"$extras"
+    sed 's/^/  REQUIRED: /' "$kept"
+    cp "$kept" "$extras"
+  fi
   {
     echo "### $name ($phase): exit $rc after $round rounds"
     echo '```'
@@ -130,18 +159,30 @@ run_layout() { # $1 name, $2 node (real path), $3 npm-cli.js, $4 allows, $5 deni
   otool -L "$node" | sed 's/^/  links: /'
   for phase in run fetch; do
     measure "$name-version-$phase" "$4" "$5" "$phase" "$node" --version
-    measure "$name-fixture-$phase" "$4" "$5" "$phase" "$node" -e \
-      "const os=require('os');const c=require('crypto');console.log(process.version,os.cpus().length,os.totalmem()>0,c.randomBytes(4).toString('hex'))"
+    MEASURE_STDIN="$home/request.json" measure "$name-mcp-$phase" "$4" "$5" "$phase" "$node" "$home/server.js"
     measure "$name-npm-$phase" "$4" "$5" "$phase" "$node" "$cli" --version
   done
-  # npm starts node again by name: an install script, and a bin through its
-  # own `#!/usr/bin/env node`. PATH leads to the real node's folder.
+  # node started again by name, PATH leading to the real node's folder: a
+  # server spawning `node`, a script through `#!/usr/bin/env node`, and an
+  # npm install script.
+  MEASURE_PATH="$(dirname "$node"):/usr/bin:/bin" measure "$name-spawn-run" "$4" "$5" run \
+    "$node" -e "require('child_process').execFileSync('node',['-e','console.log(\"EXECPATH\",process.execPath)'],{stdio:'inherit'})"
+  MEASURE_PATH="$(dirname "$node"):/usr/bin:/bin" measure "$name-shebang-run" "$4" "$5" run "$home/shebang.js"
   rm -rf "$home/node_modules" "$home/package-lock.json" "$home/package.json"
   MEASURE_PATH="$(dirname "$node"):/usr/bin:/bin" measure "$name-installscript-fetch" "$4" "$5" fetch \
     "$node" "$cli" install --offline --no-audit --no-fund --foreground-scripts "$home/fixture.tgz"
-  MEASURE_PATH="$(dirname "$node"):/usr/bin:/bin" measure "$name-shebang-run" "$4" "$5" run \
-    "$home/node_modules/.bin/step0-fixture"
 }
+
+# An MCP-shaped server: one JSON-RPC request on stdin, one answer on stdout,
+# loading the modules servers commonly load.
+cat >"$home/server.js" <<'EOF'
+const readline = require('readline'); require('http'); require('https'); require('crypto'); require('fs'); require('os'); require('path'); require('url');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => { const req = JSON.parse(line); console.log('MCP ' + JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { serverInfo: { name: 'step0' } } })); rl.close(); });
+EOF
+echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' >"$home/request.json"
+printf '#!/usr/bin/env node\nconsole.log("BIN", process.execPath);\n' >"$home/shebang.js"
+chmod 755 "$home/shebang.js"
 
 # The fixture package, as an npm tarball (a `package/` prefix), in the home.
 mkdir -p "$work/pkg/package"
@@ -169,12 +210,14 @@ fetch() { # $1 file name: download into $work and check its sum
 P=/opt/homebrew
 HOMEBREW_NO_AUTO_UPDATE=1 brew list node >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install node
 { tree "$P/Cellar"; tree "$P/opt"; tree "$P/lib/node_modules/npm"; } >"$work/brew.allows"
-{ deny "$P/etc"; deny "$P/var"; } >"$work/brew.denies"
+{ deny "$P/etc"; deny "$P/var"; echo '(allow file-read* (regex #"^/opt/homebrew/etc/openssl@[0-9.]+/openssl\.cnf$"))'; } >"$work/brew.denies"
 run_layout brew "$(realpath "$P/bin/node")" "$P/lib/node_modules/npm/bin/npm-cli.js" "$work/brew.allows" "$work/brew.denies"
-# The same with OpenSSL pointed at an empty config in the home, so nothing
-# under <P>/etc is read.
-: >"$home/openssl.cnf"
-MEASURE_ENV="OPENSSL_CONF=$home/openssl.cnf" run_layout brew-emptyconf "$(realpath "$P/bin/node")" "$P/lib/node_modules/npm/bin/npm-cli.js" "$work/brew.allows" "$work/brew.denies"
+# The rule opens openssl.cnf only: a file beside it and npm's npmrc stay shut.
+echo canary | sudo tee "$P/etc/openssl@4/openssl.cnf.bak" "$P/etc/npmrc.step0" >/dev/null
+for f in "$P/etc/openssl@4/openssl.cnf" "$P/etc/openssl@4/openssl.cnf.bak" "$P/etc/npmrc.step0"; do
+  profile "$work/brew.allows" /dev/null "$work/brew.denies" run >"$work/canary.sb"
+  if sandbox-exec -f "$work/canary.sb" /bin/cat "$f" >/dev/null 2>&1; then echo "CANARY read: $f"; else echo "CANARY refused: $f"; fi
+done
 
 # 2. nvm's layout, from the official tarball (what `nvm install` unpacks).
 tarball="$(awk '/darwin-arm64\.tar\.gz$/ {print $2}' "$work/SHASUMS256.txt")"
