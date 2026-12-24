@@ -23,7 +23,6 @@ fn target(program: &str, args: &[&str]) -> Target {
 }
 
 async fn start(program: &str, args: &[&str]) -> Started {
-    require_private_home!();
     start_macos_with_helper(Path::new(gateway_bin::path()), &target(program, args), &[])
         .await
         .expect("the preview starts")
@@ -70,6 +69,7 @@ async fn first_line(started: &mut Started) -> (PathBuf, u32) {
 /// its end is clean and leaves no process of its group and no home.
 #[tokio::test]
 async fn a_system_tool_runs_in_its_home_and_its_end_leaves_nothing() {
+    require_private_home!();
     let mut started = start("/bin/sh", &["-c", SCRIPT]).await;
     let (home, child) = first_line(&mut started).await;
     let leader = started.preview.id().expect("the leader runs");
@@ -108,6 +108,7 @@ async fn a_system_tool_runs_in_its_home_and_its_end_leaves_nothing() {
 /// its end reaps it (the watchdog holds its pid, the group id, until then).
 #[tokio::test]
 async fn an_exited_preview_is_seen_exited_before_its_end_reaps_it() {
+    require_private_home!();
     let mut started = start("/bin/sh", &["-c", "exit 3"]).await;
     let leader = started.preview.id().expect("the leader ran");
     let status = tokio::time::timeout(Duration::from_secs(20), started.preview.wait())
@@ -128,6 +129,7 @@ async fn an_exited_preview_is_seen_exited_before_its_end_reaps_it() {
 /// escapee scan run, and that child is ended with the rest.
 #[tokio::test]
 async fn an_exited_leader_stays_unreaped_so_its_end_still_ends_its_group() {
+    require_private_home!();
     let script = r#"sleep 300 & echo "$HOME $!"; exit 3"#;
     let mut started = start("/bin/sh", &["-c", script]).await;
     let (home, child) = first_line(&mut started).await;
@@ -162,6 +164,7 @@ async fn an_exited_leader_stays_unreaped_so_its_end_still_ends_its_group() {
 /// and the group and the home are gone after that thread's teardown.
 #[tokio::test(flavor = "current_thread")]
 async fn a_dropped_preview_is_torn_down_off_the_runtime() {
+    require_private_home!();
     let mut started = start("/bin/sh", &["-c", SCRIPT]).await;
     let (home, child) = first_line(&mut started).await;
     let leader = started.preview.id().expect("the leader runs");
@@ -178,11 +181,11 @@ async fn a_dropped_preview_is_torn_down_off_the_runtime() {
 /// by name before anything is made.
 #[tokio::test]
 async fn a_program_outside_the_table_is_refused_before_anything_runs() {
+    require_private_home!();
     let dir = tempfile::tempdir().unwrap();
     let tool = dir.path().join("tool");
     std::fs::write(&tool, "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    require_private_home!();
     let refused = start_macos_with_helper(
         Path::new(gateway_bin::path()),
         &target(tool.to_str().unwrap(), &[]),

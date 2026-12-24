@@ -236,6 +236,30 @@ const WRAPPED: &[(&str, &str)] = &[
     ),
     ("preview_sandbox_linux", "tmp_is_bounded"),
     (
+        "preview_sandbox_macos",
+        "a_dropped_preview_is_torn_down_off_the_runtime",
+    ),
+    (
+        "preview_sandbox_macos",
+        "a_fake_nvm_node_answers_an_mcp_request_on_the_launchs_stdin",
+    ),
+    (
+        "preview_sandbox_macos",
+        "a_program_outside_the_table_is_refused_before_anything_runs",
+    ),
+    (
+        "preview_sandbox_macos",
+        "a_system_tool_runs_in_its_home_and_its_end_leaves_nothing",
+    ),
+    (
+        "preview_sandbox_macos",
+        "an_exited_leader_stays_unreaped_so_its_end_still_ends_its_group",
+    ),
+    (
+        "preview_sandbox_macos",
+        "an_exited_preview_is_seen_exited_before_its_end_reaps_it",
+    ),
+    (
         "preview_sandbox_macos_probe",
         "s1_the_real_probe_answers_available",
     ),
