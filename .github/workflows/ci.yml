@@ -48,4 +48,4 @@ jobs:
         timeout-minutes: 60
         env:
           MCP_GATEWAY_TEST_PART: "1"
-        run: cargo test --lib -- preview_sandbox::macos::scan::
+        run: cargo test --lib -- 'preview_sandbox::macos::scan::'
