@@ -155,14 +155,14 @@ fn importable(servers: Vec<DiscoveredServer>) -> Vec<DiscoveredServer> {
         }
     }
     // Said once per run, not per server: where these servers start changes.
-    let unanchored = kept.iter().any(|server| {
+    let from_continue = kept.iter().any(|server| {
         server.source == DiscoverySource::Continue
-            && matches!(&server.transport, TransportConfig::Stdio { cwd: None, .. })
+            && matches!(&server.transport, TransportConfig::Stdio { .. })
     });
-    if unanchored {
+    if from_continue {
         println!(
-            "Note: Continue starts a command server without a cwd in the open workspace; \
-             the gateway starts it in its own directory, with a clean environment."
+            "Note: the gateway starts Continue's command servers with a clean environment, and \
+             one without a cwd in its own directory, not in Continue's open workspace."
         );
     }
     kept

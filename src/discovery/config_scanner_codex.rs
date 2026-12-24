@@ -9,7 +9,7 @@
 //! `import_skip` names the fields. Values are never named, only keys.
 //!
 //! The Continue reader (`config_scanner_continue.rs`) shares this file's
-//! `Reading`, `same_header` and `read_as_reference`.
+//! `Reading`, `same_env_name` and `read_as_reference`.
 
 use std::path::Path;
 
@@ -94,13 +94,13 @@ fn put(map: &mut Map<String, Value>, key: &str, value: String, same: fn(&str, &s
 }
 
 /// Header names: one header in any case, everywhere.
-pub(super) fn same_header(a: &str, b: &str) -> bool {
+fn same_header(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
 
 /// Environment names: one variable for the same text on Unix, for the same
 /// letters in any case on Windows, as each system keeps them.
-fn same_env_name(a: &str, b: &str) -> bool {
+pub(super) fn same_env_name(a: &str, b: &str) -> bool {
     if cfg!(windows) {
         a.eq_ignore_ascii_case(b)
     } else {

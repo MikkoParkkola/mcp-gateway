@@ -12,8 +12,8 @@ use serde_json::Value;
 use tracing::warn;
 
 use super::super::{DiscoveredServer, DiscoverySource};
-use super::client_scan::Format;
-use super::codex::{Reading, read_as_reference};
+use super::client_scan::{Format, shown_file_name as base};
+use super::codex::{Reading, read_as_reference, same_env_name};
 use crate::cli_support::shown;
 use crate::{Error, Result};
 
@@ -32,12 +32,6 @@ const SCHEMA: &[&str] = &[
     "uses",
 ];
 
-/// The last part of a path: all a line shows of it.
-fn base(path: &Path) -> String {
-    let last = path.file_name().unwrap_or_default();
-    last.to_string_lossy().into_owned()
-}
-
 /// What a scan reads in Continue's folder (`$CONTINUE_GLOBAL_DIR`, followed
 /// under a test home only inside it, else `~/.continue`), and what it names
 /// as present but not read.
@@ -52,9 +46,16 @@ pub(super) fn candidates() -> Vec<(PathBuf, Format)> {
     if legacy.exists() {
         out.push((legacy, Format::ContinueUnread));
     }
-    let listing = std::fs::read_dir(folder.join("mcpServers"))
-        .into_iter()
-        .flatten();
+    let drop_ins = folder.join("mcpServers");
+    let listing = match std::fs::read_dir(&drop_ins) {
+        Ok(listing) => listing,
+        // Only a missing folder is empty; one that cannot be listed is named.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return out,
+        Err(_) => {
+            out.push((drop_ins, Format::ContinueUnread));
+            return out;
+        }
+    };
     let mut inside: Vec<PathBuf> = listing.filter_map(|e| Some(e.ok()?.path())).collect();
     inside.sort();
     for file in inside {
@@ -83,20 +84,28 @@ async fn body(path: &Path) -> Result<String> {
         .map_err(|_| unparsed())
 }
 
-/// `config.yaml`: its servers, and whether its URL servers' requests carry
-/// top-level `requestOptions`, which no URL server may then be imported under.
-pub(super) async fn parse_yaml(path: &Path) -> Result<(Vec<DiscoveredServer>, bool)> {
+/// What one Continue file gave: its finds, and every server name it holds,
+/// a dropped entry's too, so a name in two files is caught either way.
+pub(super) type Read = (Vec<DiscoveredServer>, Vec<String>);
+
+/// `config.yaml`: what it gave, and whether it sets top-level
+/// `requestOptions`, under which no URL server may be imported.
+pub(super) async fn parse_yaml(path: &Path) -> Result<(Read, bool)> {
     let doc: Value = crate::yaml::from_str(&body(path).await?).map_err(|_| unparsed())?;
-    let options = doc.get("requestOptions").is_some_and(|o| !o.is_null());
-    let list = match doc.get("mcpServers") {
-        None | Some(Value::Null) => return Ok((Vec::new(), options)),
+    let root = doc.as_object().ok_or_else(unparsed)?;
+    let options = root.get("requestOptions").is_some_and(|o| !o.is_null());
+    let list = match root.get("mcpServers") {
+        None | Some(Value::Null) => return Ok(((Vec::new(), Vec::new()), options)),
         Some(Value::Array(list)) => list,
         Some(_) => return Err(unparsed()),
     };
-    let mut found = Vec::new();
+    let (mut found, mut names) = (Vec::new(), Vec::new());
     for item in list {
         match item.get("name").and_then(Value::as_str) {
-            Some(name) => found.extend(server(name, item, path)),
+            Some(name) => {
+                names.push(name.to_string());
+                found.extend(server(name, item, path));
+            }
             // A hub block (`uses`) has no name; its value is never shown.
             None => warn!(
                 "Continue: an entry with no name (a hub block?) in {} is not imported",
@@ -104,25 +113,37 @@ pub(super) async fn parse_yaml(path: &Path) -> Result<(Vec<DiscoveredServer>, bo
             ),
         }
     }
-    Ok((found, options))
+    Ok(((found, names), options))
 }
 
-/// A JSON drop-in: `{"mcpServers": {...}}` as a whole, else the file is
-/// named as one that did not parse.
-pub(super) async fn parse_drop_in(path: &Path) -> Result<Vec<DiscoveredServer>> {
+/// A JSON drop-in. Only `{"mcpServers": {...}}` with nothing beside it and
+/// an object for every entry is the plain case; any other file is named and
+/// nothing in it is imported.
+pub(super) async fn parse_drop_in(path: &Path) -> Result<Read> {
     let doc: Value = serde_json::from_str(&body(path).await?).map_err(|_| unparsed())?;
-    let table = doc.get("mcpServers").and_then(Value::as_object);
-    let servers = table.ok_or_else(unparsed)?.iter();
-    Ok(servers.filter_map(|(n, e)| server(n, e, path)).collect())
+    let table = doc
+        .as_object()
+        .filter(|root| root.len() == 1)
+        .and_then(|root| root.get("mcpServers"))
+        .and_then(Value::as_object)
+        .filter(|table| table.values().all(Value::is_object));
+    let Some(table) = table else {
+        warn!("Continue: {} is outside the plain case; not read", shown(&base(path)));
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let found = table.iter().filter_map(|(n, e)| server(n, e, path)).collect();
+    Ok((found, table.keys().cloned().collect()))
 }
 
-/// Whether any string in `value`, at any depth, holds a template or a
-/// reference the gateway would resolve.
+/// Whether any key or string in `value`, at any depth, holds a template or
+/// a reference the gateway would resolve.
 fn holds_reference(value: &Value) -> bool {
     match value {
         Value::String(text) => read_as_reference(text),
         Value::Array(items) => items.iter().any(holds_reference),
-        Value::Object(map) => map.values().any(holds_reference),
+        Value::Object(map) => map
+            .iter()
+            .any(|(key, item)| read_as_reference(key) || holds_reference(item)),
         _ => false,
     }
 }
@@ -144,17 +165,29 @@ fn server(name: &str, entry: &Value, path: &Path) -> Option<DiscoveredServer> {
     if !fits {
         reading.need("type".to_string());
     }
-    if holds_reference(entry) {
+    if read_as_reference(name) || holds_reference(entry) {
         reading.skip("value", "a value holds a template or reference".to_string());
     }
     let env = fields.get("env").and_then(Value::as_object);
-    let is_path = |k: &String| k == "PATH" || (cfg!(windows) && k.eq_ignore_ascii_case("PATH"));
-    if env.is_some_and(|vars| vars.keys().any(is_path)) {
+    if env.is_some_and(|vars| vars.keys().any(|k| same_env_name(k, "PATH"))) {
         reading.skip("env", "env sets PATH".to_string());
     }
     let cwd = fields.get("cwd").and_then(Value::as_str);
     if cwd.is_some_and(|dir| Path::new(dir).is_relative()) {
         reading.need("cwd".to_string());
+    }
+    // Without a folder of its own, Continue runs a command from the open
+    // workspace: a relative program path or a `./` argument points there.
+    let command = fields.get("command").and_then(Value::as_str);
+    let relative_program = command.is_some_and(|c| {
+        c.contains(['/', '\\']) && Path::new(c).is_relative()
+    });
+    let args = fields.get("args").and_then(Value::as_array);
+    let relative_arg = args.into_iter().flatten().filter_map(Value::as_str).any(|a| {
+        ["./", "../", ".\\", "..\\"].iter().any(|start| a.starts_with(start))
+    });
+    if cwd.is_none() && (relative_program || relative_arg) {
+        reading.skip("command", "runs relative to the Continue workspace".to_string());
     }
     // Only the plain keys reach the conversion: an unknown key's own text is
     // never shown.
@@ -166,32 +199,35 @@ fn server(name: &str, entry: &Value, path: &Path) -> Option<DiscoveredServer> {
     Some(found)
 }
 
-/// Across Continue's files: under `requestOptions` in `config.yaml`, or when
-/// it cannot be read, no URL server is imported; a name in two places is
-/// imported from neither, and both files are named.
-pub(super) fn settle(finds: &mut Vec<DiscoveredServer>, block_urls: bool) {
+/// Across Continue's files: while `config.yaml` is not read cleanly or sets
+/// `requestOptions`, no URL server is imported; a name held twice (`names`:
+/// each name with its file, dropped entries included) is imported from
+/// neither, and the files are named.
+pub(super) fn settle(finds: &mut Vec<DiscoveredServer>, block_urls: bool, names: &[(String, String)]) {
     let ours = |f: &DiscoveredServer| f.source == DiscoverySource::Continue;
     for find in finds.iter_mut().filter(|f| ours(f) && block_urls) {
         // A URL server is the one without a command.
         if find.metadata.command.is_none() {
-            find.import_skip = Some("config.yaml sets requestOptions or cannot be read".into());
+            find.import_skip = Some("config.yaml is not read cleanly or sets requestOptions".into());
             find.uncarried.push("url".to_string());
         }
     }
-    let origin = |f: &DiscoveredServer| f.metadata.config_path.as_deref().map(base);
-    let mut i = 0;
-    while i < finds.len() {
-        let twin = |j: &usize| ours(&finds[*j]) && finds[*j].name == finds[i].name;
-        let twins: Vec<usize> = (i + 1..finds.len()).filter(twin).collect();
-        if ours(&finds[i]) && !twins.is_empty() {
-            let mut files: Vec<String> = origin(&finds[i]).into_iter().collect();
-            files.extend(twins.iter().filter_map(|&j| origin(&finds[j])));
-            finds[i].import_skip = Some(format!("defined in {}", files.join(" and ")));
-            finds[i].uncarried.push("name".to_string());
-            for j in twins.into_iter().rev() {
-                finds.remove(j);
-            }
+    let mut seen: Vec<String> = Vec::new();
+    finds.retain_mut(|find| {
+        if !ours(find) {
+            return true;
         }
-        i += 1;
-    }
+        let files: Vec<&str> =
+            names.iter().filter(|(n, _)| *n == find.name).map(|(_, f)| f.as_str()).collect();
+        if files.len() < 2 {
+            return true;
+        }
+        if seen.contains(&find.name) {
+            return false;
+        }
+        seen.push(find.name.clone());
+        find.import_skip = Some(format!("defined in {}", files.join(" and ")));
+        find.uncarried.push("name".to_string());
+        true
+    });
 }

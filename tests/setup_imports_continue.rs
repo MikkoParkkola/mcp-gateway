@@ -13,10 +13,21 @@ mod gateway_bin;
 /// the child; `{home}` in a value stands for the home's path. Gives back the home (kept alive), everything the run
 /// printed, and the gateway config it wrote.
 fn import(files: &[(&str, &str)], vars: &[(&str, &str)]) -> (tempfile::TempDir, String, String) {
+    import_after(files, vars, |_| {})
+}
+
+/// [`import`], with `prepare` given the home after the files are written and before the run: for a file the text
+/// list cannot make (one that may not be read, or a huge one).
+fn import_after(
+    files: &[(&str, &str)],
+    vars: &[(&str, &str)],
+    prepare: impl FnOnce(&std::path::Path),
+) -> (tempfile::TempDir, String, String) {
     let home = tempfile::tempdir().expect("a home");
     for (place, text) in files {
         dry_run::write_owner_only(&home.path().join(place), text);
     }
+    prepare(home.path());
     let home_text = home.path().to_str().expect("utf-8").to_owned();
     let values: Vec<String> = vars
         .iter()
@@ -112,7 +123,10 @@ fn continue_files_past_the_plain_case_are_named() {
     for file in ["config.json", "block.yaml", "deeper"] {
         assert!(says(&printed, &[file, "not read"]), "{file}: {printed}");
     }
-    assert!(says(&printed, &["lone.json", "did not parse"]), "{printed}");
+    assert!(
+        says(&printed, &["lone.json", "outside the plain case"]),
+        "{printed}"
+    );
 }
 
 /// `CONTINUE_GLOBAL_DIR` inside the test home moves the folder; the one in `~/.continue` is then not read.
@@ -217,4 +231,112 @@ fn one_continue_name_in_two_files_imports_neither() {
         "{printed}"
     );
     assert!(!config.contains("cz-twin"), "{config}");
+}
+
+/// A drop-in URL server to test the gate with, and the line its skip prints.
+const URL_DROP_IN: (&str, &str) = (
+    ".continue/mcpServers/web.json",
+    r#"{"mcpServers": {"cz-gated": {"url": "https://g.example.test/mcp"}}}"#,
+);
+
+fn gated(printed: &str) -> bool {
+    !imported(printed, "cz-gated") && says(printed, &["Skipped 'cz-gated'", "not read cleanly"])
+}
+
+/// The URL gate stays shut unless `config.yaml` is absent or read whole: one that does not parse as a mapping, one
+/// past the size limit, and one that may not be opened all keep every Continue URL server out.
+#[test]
+fn a_config_yaml_not_read_whole_keeps_continue_url_servers_out() {
+    let (_home, printed, _) = import(&[(".continue/config.yaml", "- a list\n"), URL_DROP_IN], &[]);
+    assert!(gated(&printed), "wrong root: {printed}");
+
+    let huge = |home: &std::path::Path| {
+        let file = std::fs::File::create(home.join(".continue/config.yaml")).expect("file");
+        file.set_len(64 * 1024 * 1024 + 1).expect("size");
+    };
+    let (_home, printed, _) = import_after(&[URL_DROP_IN], &[], huge);
+    assert!(gated(&printed), "too large: {printed}");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let shut = |home: &std::path::Path| {
+            let file = home.join(".continue/config.yaml");
+            dry_run::write_owner_only(&file, "mcpServers: []\n");
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).expect("mode");
+        };
+        // Root reads any file: the case holds only for an ordinary user.
+        if std::fs::File::open("/etc/shadow").is_err() {
+            let (_home, printed, _) = import_after(&[URL_DROP_IN], &[], shut);
+            assert!(gated(&printed), "not allowed: {printed}");
+        }
+    }
+}
+
+/// A name counts wherever it appears, even on an entry that becomes no server: the other entry with that name is
+/// not imported either.
+#[test]
+fn a_dropped_entry_still_makes_a_name_twice() {
+    let yaml = format!("{YAML_HEAD}mcpServers:\n  - name: cz-half\n    command: npx\n");
+    let (_home, printed, _) = import(
+        &[
+            (".continue/config.yaml", &yaml),
+            (
+                ".continue/mcpServers/half.json",
+                r#"{"mcpServers": {"cz-half": {"args": ["only-args"]}}}"#,
+            ),
+        ],
+        &[],
+    );
+    assert!(!imported(&printed, "cz-half"), "{printed}");
+    assert!(
+        says(&printed, &["Skipped 'cz-half'", "config.yaml", "half.json"]),
+        "{printed}"
+    );
+}
+
+/// Without a folder of its own a command runs from Continue's open workspace: a relative program path or a `./`
+/// argument is skipped; a bare program name imports.
+#[test]
+fn a_workspace_relative_command_is_skipped() {
+    let yaml = format!(
+        "{YAML_HEAD}mcpServers:\n  - name: cz-local\n    command: ./bin/serve\n  - name: cz-script\n    command: node\n    args:\n      - ../tools/run.js\n  - name: cz-bare\n    command: uvx\n"
+    );
+    let (_home, printed, _) = import(&[(".continue/config.yaml", &yaml)], &[]);
+    for name in ["cz-local", "cz-script"] {
+        assert!(!imported(&printed, name), "{name}: {printed}");
+        assert!(
+            printed.contains(&format!(
+                "Skipped '{name}' (runs relative to the Continue workspace"
+            )),
+            "{name}: {printed}"
+        );
+    }
+    assert!(imported(&printed, "cz-bare"), "{printed}");
+}
+
+/// A drop-in with anything beside `mcpServers`, or with an entry that is not an object, is outside the plain case:
+/// it is named, and nothing in it is imported.
+#[test]
+fn a_drop_in_with_more_than_its_servers_is_not_read() {
+    let (_home, printed, _) = import(
+        &[
+            (
+                ".continue/mcpServers/extra.json",
+                r#"{"mcpServers": {"cz-extra": {"command": "npx"}}, "theme": "dark"}"#,
+            ),
+            (
+                ".continue/mcpServers/mixed.json",
+                r#"{"mcpServers": {"cz-mixed": {"command": "npx"}, "cz-odd": "npx"}}"#,
+            ),
+        ],
+        &[],
+    );
+    for (name, file) in [("cz-extra", "extra.json"), ("cz-mixed", "mixed.json")] {
+        assert!(!imported(&printed, name), "{name}: {printed}");
+        assert!(
+            says(&printed, &[file, "outside the plain case"]),
+            "{file}: {printed}"
+        );
+    }
 }
