@@ -1,0 +1,52 @@
+name: Perf config trial (diagnostic)
+
+# Throwaway branch only, never merged. One GitHub-hosted arm64 job: one binary
+# (C), five configs that differ only in security switches, interleaved. It
+# measures how much of the tools/call p50 the default screens cost. A
+# diagnostic that grades nothing; switching a screen off here is a
+# measurement, not a proposed default.
+on:
+  push:
+    branches: ["throwaway/perf-configs-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-config-trial
+  cancel-in-progress: false
+
+env:
+  REF_C: facce393c195f20b0caa31c171b9b8d6920592f8
+  K6_IMAGE_DIGEST: sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755
+  TRIAL_ROUNDS: "18"
+  TRIAL_SEED: "20261224"
+
+jobs:
+  trial:
+    name: Config trial (grades nothing)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+      - name: Host facts
+        run: |
+          nproc
+          uptime
+      - name: Build C once, measure five configs interleaved, score
+        run: bash benchmarks/workload-trial/trial_configs.sh "$RUNNER_TEMP/trial"
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: config-trial
+          path: |
+            ${{ runner.temp }}/trial/results.jsonl
+            ${{ runner.temp }}/trial/trial_verdict.json
+            ${{ runner.temp }}/trial/cpu-before.txt
+            ${{ runner.temp }}/trial/cpu-after.txt
+            ${{ runner.temp }}/trial/config
+          retention-days: 30
