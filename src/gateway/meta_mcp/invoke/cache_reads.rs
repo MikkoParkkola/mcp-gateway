@@ -69,7 +69,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::cache::ResponseCache;
+    use crate::cache::{EntryOwner, ResponseCache};
     use crate::gateway::gateway_writes::WriteRecord;
     use crate::security::firewall::tenant_guard::TenantGuardConfig;
     use crate::security::firewall::{Firewall, FirewallConfig};
@@ -113,7 +113,7 @@ mod tests {
                     assert!(cache.set_read(
                         key,
                         json!({ "note": "x" }),
-                        (stored, WriteRecord::default()),
+                        (stored, WriteRecord::default(), EntryOwner::Shared),
                         ttl
                     ));
                 })
@@ -122,7 +122,8 @@ mod tests {
             }
         })
         .await;
-        let (value, read, _) = cache.get_read("second").expect("stored");
+        let hit = cache.get_read("second").expect("stored");
+        let (value, read) = (hit.value, hit.read);
         assert_eq!(value, json!({ "note": "x" }), "the value is untouched");
         let ((), restored) =
             with_read_scope(Arc::clone(&fw), async { restore(read.as_ref()) }).await;
@@ -136,7 +137,7 @@ mod tests {
         );
 
         assert!(cache.set("bare", json!({ "note": "y" }), ttl));
-        let (_, read, _) = cache.get_read("bare").expect("stored");
+        let read = cache.get_read("bare").expect("stored").read;
         let ((), bare) = with_read_scope(fw, async { restore(read.as_ref()) }).await;
         assert!(bare.uninspected, "an entry without a reading is unread");
     }

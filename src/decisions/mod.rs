@@ -26,7 +26,7 @@ mod record;
 pub(crate) use capability::{
     CAPABILITY_KINDS, CapabilityFinding, CapabilityHit, FindingKind, keyed_digest,
 };
-pub(crate) use change_key::{ChangeKey, ChangeReason};
+pub(crate) use change_key::{ChangeKey, ChangeReason, Serving};
 pub(crate) use items::OpenRequest;
 pub(crate) use record::{decision_record, decisions_from_record, decisions_of, event_id};
 
@@ -110,6 +110,7 @@ pub(crate) struct CapabilityChange {
     /// ever shown.
     pub(crate) content: String,
     pub(crate) key: Option<ChangeKey>,
+    pub(crate) serving: Serving,
 }
 
 /// A changed capability's file that one pass could neither read nor parse:
@@ -520,16 +521,8 @@ pub(crate) struct AdoptFind {
     pub(crate) severity: crate::discovery::shadow::ShadowRiskSeverity,
 }
 
-/// Why a client config file could not be read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UnreadableReason {
-    /// Not a regular file, or larger than any client config: never read.
-    NotAReadableFile,
-    /// The gateway may not open it.
-    NoPermission,
-    /// It was read but did not parse, or the read failed otherwise.
-    DidNotParse,
-}
+// Defined beside the client scan, which every build reads through.
+pub(crate) use crate::discovery::config_scanner::client_scan::UnreadableReason;
 
 impl UnreadableReason {
     /// The reason as the item shows it.

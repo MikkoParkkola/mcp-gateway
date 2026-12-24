@@ -61,7 +61,7 @@ pub async fn run_setup_command(
     }
 
     // ── 1. Discover ────────────────────────────────────────────────────────
-    let servers = discover_all_servers().await;
+    let servers = importable(discover_all_servers().await);
     if servers.is_empty() {
         return handle_empty_discovery(output, mode, configure_client, write).await;
     }
@@ -129,6 +129,33 @@ pub async fn run_setup_command(
 }
 
 // ── Discovery helpers ──────────────────────────────────────────────────────────
+
+/// The finds the wizard may import. A server its client switched off, or one
+/// whose reader found something that would not carry exactly, is left out
+/// with a line naming why; what an imported one leaves behind is named too.
+/// Names only, never values.
+fn importable(servers: Vec<DiscoveredServer>) -> Vec<DiscoveredServer> {
+    let mut kept = Vec::new();
+    for server in servers {
+        let name = quoted_name(&server.name);
+        let off = server
+            .uncarried
+            .iter()
+            .any(|field| field == "enabled" || field == "disabled");
+        if off {
+            println!("Skipped {name} (switched off in {:?})", server.source);
+        } else if let Some(why) = &server.import_skip {
+            // Client field and variable names: escaped like the server name.
+            println!("Skipped {name} ({})", shown(why));
+        } else {
+            for note in &server.import_notes {
+                println!("  {name}: {}", shown(note));
+            }
+            kept.push(server);
+        }
+    }
+    kept
+}
 
 async fn discover_all_servers() -> Vec<DiscoveredServer> {
     println!("Scanning AI client configurations...");

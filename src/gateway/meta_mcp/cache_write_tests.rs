@@ -25,6 +25,8 @@ struct Gated {
     reads: AtomicUsize,
     sent: AtomicUsize,
     park: parking_lot::Mutex<Option<&'static str>>,
+    /// A `_meta` every answer carries (c1, c2).
+    meta: parking_lot::Mutex<Option<serde_json::Value>>,
     arrived: Notify,
     release: Notify,
 }
@@ -83,7 +85,12 @@ impl crate::transport::Transport for Gated {
             self.arrived.notify_one();
             self.release.notified().await;
         }
-        ok(json!({"content": [{"type": "text", "text": format!("{name} {n}")}], "isError": false}))
+        let mut answer =
+            json!({"content": [{"type": "text", "text": format!("{name} {n}")}], "isError": false});
+        if let Some(meta) = self.meta.lock().clone() {
+            answer["_meta"] = meta;
+        }
+        ok(answer)
     }
 
     async fn notify(&self, _method: &str, _params: Option<serde_json::Value>) -> crate::Result<()> {
@@ -177,13 +184,25 @@ async fn write(meta: &MetaMcp, gate: &Gated, server: &str, tool: &str, who: &str
 }
 
 /// After the write: the next read of `server` reaches the backend (`want`
-/// reads in all), and the one after it is a hit again, so the cache still
-/// caches after a write rather than having stopped.
+/// reads in all) and answers with that read's text, and the one after it is
+/// a hit again with the same text, so the cache still caches after a write
+/// rather than having stopped.
 async fn fresh_then_cached(meta: &MetaMcp, gate: &Gated, server: &str, want: usize, why: &str) {
-    invoke(meta, server, "read").await;
+    let text = |answer: crate::Result<serde_json::Value>| {
+        let answer = answer.expect("the read is answered");
+        answer["content"][0]["text"].as_str().map(str::to_owned)
+    };
+    let fresh = text(invoke_as(meta, server, "read", "alice").await);
     assert_eq!(gate.reads(), want, "{why}");
-    invoke(meta, server, "read").await;
+    let expected = format!("read {want}");
+    assert_eq!(
+        fresh.as_deref(),
+        Some(expected.as_str()),
+        "{why}: the answer"
+    );
+    let cached = text(invoke_as(meta, server, "read", "alice").await);
     assert_eq!(gate.reads(), want, "the read after that one was not a hit");
+    assert_eq!(cached, fresh, "the hit's answer differs from the fresh one");
 }
 
 /// Drive `pending` until the backend holds the parked call.
@@ -361,3 +380,7 @@ async fn t2b_a_late_upstream_task_failure_strands_the_read() {
 
 #[path = "cache_write_capability_tests.rs"]
 mod capability;
+
+/// A cached answer says it is cached.
+#[path = "cache_marker_tests.rs"]
+mod marker;

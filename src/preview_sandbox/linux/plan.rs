@@ -190,10 +190,11 @@ pub(crate) const MASK_SIZE: &CStr = c"size=4k,mode=755";
 /// The limits every preview process gets, `processes` excepted: that one is
 /// the user's current process count plus 256, which only the host can count.
 pub(crate) const fn limits(processes: u64) -> Limits {
+    use crate::preview_sandbox::helper_args::{FILE_SIZE, OPEN_FILES};
     Limits {
         address_space: 4 << 30,
-        file_size: 512 << 20,
-        open_files: 1024,
+        file_size: FILE_SIZE,
+        open_files: OPEN_FILES,
         processes,
     }
 }

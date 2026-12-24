@@ -683,7 +683,7 @@ async fn a_leader_not_leading_its_group_or_already_reaped_is_refused_with_its_ha
         .expect("start sleep");
     let (mut child, err) = match Watchdog::over(child, super::BOUND, EVERY) {
         Ok(_) => panic!("a process in the test's own group must be refused"),
-        Err(refused) => refused,
+        Err(refused) => *refused,
     };
     assert!(err.to_string().contains("own process group"), "{err}");
     child.kill().await.expect("end and reap sleep");
@@ -691,6 +691,6 @@ async fn a_leader_not_leading_its_group_or_already_reaped_is_refused_with_its_ha
     // Reaped: its pid may already belong to another process.
     match Watchdog::over(child, super::BOUND, EVERY) {
         Ok(_) => panic!("a reaped handle must be refused"),
-        Err((child, _)) => assert_eq!(child.id(), None),
+        Err(refused) => assert_eq!(refused.0.id(), None),
     }
 }

@@ -502,8 +502,40 @@ pub(super) fn shape_meta_result(
     };
     if response.error.is_none() && response.result.is_some() {
         (response.chain_source, response.chain_upstream) = chain;
+        if let Some(result) = response.result.as_mut() {
+            mark_cached(result);
+        }
     }
     response
+}
+
+/// A cache answered some part of this delivery: the shaped result says so in
+/// its own `_meta` (`io.mcp-gateway/cache`), once, after shaping and before
+/// any signature. Beside the payload, so the payload's bytes stay as a live
+/// answer's. A Native result whose `_meta` the backend sent as a non-object
+/// stays unmarked, since what a backend sent is never overwritten.
+fn mark_cached(result: &mut serde_json::Value) {
+    use crate::gateway::gateway_writes::{Layer, note};
+    let Some(marker) = crate::gateway::delivery_facts::cache_hit::noted() else {
+        return;
+    };
+    let Some(meta) = result.as_object_mut().and_then(|object| {
+        object
+            .entry("_meta")
+            .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()))
+            .as_object_mut()
+    }) else {
+        return;
+    };
+    meta.insert(
+        crate::cache::HitMarker::MEMBER.to_owned(),
+        marker.to_value(),
+    );
+    note(
+        Layer::Answer,
+        &["_meta", crate::cache::HitMarker::MEMBER],
+        result,
+    );
 }
 
 /// The chain outcome a gated result may keep (A3 R2', inc3 D4): a result the

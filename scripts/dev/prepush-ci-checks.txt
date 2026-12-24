@@ -47,7 +47,7 @@ python3 scripts/ci/test_affected_select.py	0	closed
 python3 scripts/ci/test_affected_select_depth.py	0	closed
 python3 scripts/ci/coverage_shards.py --self-test	0	closed
 python3 scripts/ci/job_time_watch.py --self-test	0	closed
-python3 scripts/ci/mutants/run_mutants.py --self-test	2	closed
+python3 scripts/ci/mutants/run_mutants.py --self-test	37	closed
 python3 scripts/ci/shard_tests.py --self-test	0	closed
 python3 scripts/ci/test_lib_union.py	0	closed
 python3 scripts/ci/test_lib_parts.py	1	closed
@@ -64,7 +64,7 @@ python3 scripts/ci/test_docs_only_gating.py	1	closed
 python3 scripts/ci/test_gating_routes.py	1	closed
 python3 scripts/ci/test_upgrading_step_bounds.py	0	closed
 python3 scripts/ci/test_upgrading_step_bounds.py --self-test	0	closed
-python3 scripts/ci/test_with_memory_log.py	24	closed
+python3 scripts/ci/test_with_memory_log.py	18	closed
 python3 scripts/ci/test_feature_shards.py	0	closed
 python3 scripts/ci/test_heavy_train_gating.py	1	closed
 python3 scripts/ci/test_os_shards.py	1	closed
@@ -159,6 +159,7 @@ python3 scripts/release/test_surface_docs.py	0	closed
 python3 scripts/release/test_surface_shipped.py	0	closed
 python3 scripts/release/test_surface_upgrading.py	0	closed
 python3 scripts/release/test_upgrading_fragments.py	4	closed
+python3 scripts/release/test_windows_defender_exclusion.py	0	closed
 python3 scripts/release/test_windows_job_scope.py	0	closed
 python3 scripts/release/upgrading_fragments.py assemble --dry-run > <TMP>/UPGRADING-4.0.md	1	closed
 python3 scripts/release/upgrading_fragments.py check	1	closed
