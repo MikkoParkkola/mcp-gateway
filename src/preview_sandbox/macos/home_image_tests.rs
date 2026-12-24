@@ -423,34 +423,37 @@ fn keep(temp: tempfile::TempDir) {
 }
 
 /// Detach whatever is mounted at our own mount point `mount` when a row
-/// cleans up: plain, then forced, each under its own bound, and the pair
-/// again every 2 s for up to 30 s, since a volume mounted a moment ago can
-/// still be busy. On failure, the tool's last message (kept in `scratch`).
+/// cleans up: plain, then forced, and the pair again every 2 s, all inside
+/// one 30 s deadline that is checked before each command and bounds it,
+/// since a volume mounted a moment ago can still be busy. On failure, the
+/// tool's last message (kept in `scratch`).
 #[cfg(target_os = "macos")]
 fn cleanup_detach(mount: &Path, scratch: &Path) -> Result<(), String> {
     let said = scratch.join("cleanup-detach.err");
     let end = Instant::now() + Duration::from_secs(30);
-    loop {
+    let left = || end.saturating_duration_since(Instant::now());
+    while !left().is_zero() {
         for script in [
             "exec /usr/bin/hdiutil detach -quiet \"$1\" 2> \"$2\"",
             "exec /usr/bin/hdiutil detach -quiet -force \"$1\" 2> \"$2\"",
         ] {
+            if left().is_zero() {
+                break;
+            }
             let mut detach = std::process::Command::new("/bin/sh");
             detach.arg("-c").arg(script).arg("sh").arg(mount).arg(&said);
-            if ran(&mut detach, Duration::from_secs(10)) {
+            if ran(&mut detach, Duration::from_secs(10).min(left())) {
                 return Ok(());
             }
         }
-        if Instant::now() >= end {
-            let message = std::fs::read_to_string(&said).unwrap_or_default();
-            return Err(format!(
-                "hdiutil detach of {}: {}",
-                mount.display(),
-                message.trim()
-            ));
-        }
-        std::thread::sleep(Duration::from_secs(2));
+        std::thread::sleep(Duration::from_secs(2).min(left()));
     }
+    let message = std::fs::read_to_string(&said).unwrap_or_default();
+    Err(format!(
+        "hdiutil detach of {}: {}",
+        mount.display(),
+        message.trim()
+    ))
 }
 
 /// How filling the home ended.
@@ -567,22 +570,26 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
     // it attached.
     let other = temp.path().join("other.sparseimage");
     let printed = temp.path().join("other-attach.txt");
-    let other_attached = ran(
+    let other_created = ran(
         std::process::Command::new("/usr/bin/hdiutil")
             .args([
                 "create", "-quiet", "-size", "16m", "-type", "SPARSE", "-fs", "APFS",
             ])
             .arg(&other),
         Duration::from_secs(30),
-    ) && ran(
-        std::process::Command::new("/bin/sh")
-            .arg("-c")
-            .arg("exec /usr/bin/hdiutil attach -nobrowse -nomount \"$1\" > \"$2\"")
-            .arg("sh")
-            .arg(&other)
-            .arg(&printed),
-        Duration::from_secs(30),
     );
+    // An attach was tried once the image exists, whether or not it reported
+    // success in time: from then on only a confirmed detach frees the tree.
+    let other_attached = other_created
+        && ran(
+            std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg("exec /usr/bin/hdiutil attach -nobrowse -nomount \"$1\" > \"$2\"")
+                .arg("sh")
+                .arg(&other)
+                .arg(&printed),
+            Duration::from_secs(30),
+        );
     let other_disk = std::fs::read(&printed).ok().and_then(|bytes| {
         super::super::home::ImageDisk::from_attach_output(&bytes).map(|d| d.path().to_path_buf())
     });
@@ -613,7 +620,7 @@ fn the_real_image_bounds_the_home_at_one_gib_and_detaches_plainly() {
     let (written, ended) = fill(&home, Instant::now() + Duration::from_secs(180));
     // Detached before any assertion, so a failing one leaves nothing mounted.
     let detached = image.detach(&tool);
-    if detached != Detached::Plain || (other_attached && !other_freed) {
+    if detached != Detached::Plain || (other_created && !other_freed) {
         // Never let the temporary tree's cleanup walk into a volume, ours or
         // the second image's, whose detach was not confirmed.
         keep(temp);

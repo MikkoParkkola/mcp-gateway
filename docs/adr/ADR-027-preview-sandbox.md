@@ -360,10 +360,12 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   two forms: no attach was ever tried in this folder; or, after an attach, nothing is mounted at the
   mount point, the image's disk node is gone, and a fresh read lists our image nowhere. A failed
   attach (it erred, timed out or was refused) reads the binding again, and only our one entry at our
-  mount point is detached, plainly: up to three tries, each behind its own fresh read, sharing the
-  one 10 s detach deadline, since a volume mounted a moment ago can still be busy. If it stays
-  attached, the WARN names the image, the mount point and `hdiutil`'s own last message. With no
-  entry, several, or one mounted elsewhere, nothing is touched.
+  mount point is detached, plainly: up to three tries, each behind its own fresh read. The reads and
+  the detaches all share one absolute 10 s deadline, checked before each command starts, since a
+  volume mounted a moment ago can still be busy. If it stays attached, the WARN names the image, the
+  mount point and `hdiutil`'s own last message, and says to look up the current disk with
+  `hdiutil info`; it names no disk number, since one can be reused. With no entry, several, or one
+  mounted elsewhere, nothing is touched.
 - *ACL (prerequisite 3).* What mode 0000 gives: no permission bit for anyone, so without an ACL entry
   nothing can be created in the bare mount point. Its owner can still change the mode (prerequisite 1
   closes that), and an inherited ACL entry could grant writes whatever the mode. An entry is inherited
