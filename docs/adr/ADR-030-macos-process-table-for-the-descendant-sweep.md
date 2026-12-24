@@ -50,7 +50,7 @@ also reads, with the calls already allowed, every pid (`all_pids`) and one proce
 start time, real user and state (`seen`). It signals through the table's own by-pid
 signal (`signal_same`): stop, read again, then kill only a stopped process; its own zombie
 is sent nothing. A later process its stop may have reached is resumed by the sweep's own
-rescue (`rescue_stray`). These five, and the sweep's signal names (`Sig`), are re-exported
+rescue (`resume_later`). These five, and the sweep's signal names (`Sig`), are re-exported
 crate-wide, beside the watchdog's three reads.
 
 ## Safety contract

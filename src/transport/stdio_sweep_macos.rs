@@ -478,7 +478,7 @@ pub(crate) fn signal_same(pid: u32, start: u64, sig: Sig) -> crate::transport::p
 /// sent nothing, stop and resume included. This lives here, not in the
 /// shared `by_pid_gate`, whose "a resume is never gated" keeps the sweep's
 /// rescue of a stray stop working; a pid now held by another process is not
-/// our zombie, so its rescue goes through `rescue_stray` untouched.
+/// our zombie, so its rescue goes through `resume_later` untouched.
 #[cfg_attr(
     all(target_os = "macos", not(test)),
     expect(
@@ -510,7 +510,7 @@ fn before_signal(lookup: &Lookup, start: u64) -> Option<crate::transport::procar
         reason = "the macOS preview's escapee scan rescues through it once the preview is wired"
     )
 )]
-pub(crate) fn rescue_stray(pid: u32, start: u64) -> bool {
+pub(crate) fn resume_later(pid: u32, start: u64) -> bool {
     !matches!(
         MacTable::new().rescue(Identity { pid, start }),
         Rescue::Failed

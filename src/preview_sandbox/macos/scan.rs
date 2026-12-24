@@ -449,7 +449,7 @@ impl Table for Host {
     }
 
     fn rescue(&mut self, pid: u32, start: u64) -> bool {
-        crate::transport::rescue_stray(pid, start)
+        crate::transport::resume_later(pid, start)
     }
 
     fn now(&mut self) -> Duration {

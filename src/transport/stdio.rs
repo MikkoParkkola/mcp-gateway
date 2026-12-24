@@ -509,7 +509,7 @@ mod sweep;
 // The path to the two process-table reads the macOS preview watchdog uses.
 #[cfg(target_os = "macos")]
 pub(crate) use sweep::{
-    all_pids, footprint, group_members, leader_start, marked, rescue_stray, seen, signal_same,
+    all_pids, footprint, group_members, leader_start, marked, resume_later, seen, signal_same,
 };
 // The escapee scan signals with the sweep's own signal names; its scripted
 // rows run on Linux test builds too.
