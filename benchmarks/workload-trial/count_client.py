@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""One client, one kept-alive connection: initialize, tools/list, warm-up calls,
+then N identical tools/call between a --before and an --after shell command.
+The same request as the workload's measured call (k6_workload.js, legacy
+protocol). Throwaway, diagnostic, grades nothing. Prints one JSON line."""
+import argparse
+import http.client
+import json
+import statistics
+import subprocess
+import sys
+import time
+
+p = argparse.ArgumentParser()
+p.add_argument("port", type=int)
+p.add_argument("--warm", type=int, default=20)
+p.add_argument("--calls", type=int, default=300)
+p.add_argument("--before", default="")
+p.add_argument("--after", default="")
+p.add_argument("--expect", default="WORKLOAD_OK case=042 bundle=deterministic")
+a = p.parse_args()
+
+conn = http.client.HTTPConnection("127.0.0.1", a.port, timeout=120)
+HEADERS = {"Content-Type": "application/json", "MCP-Protocol-Version": "2025-06-18"}
+seq = 0
+
+
+def rpc(method, params):
+    global seq
+    seq += 1
+    body = json.dumps({"jsonrpc": "2.0", "id": f"{seq}-{method}", "method": method, "params": params})
+    conn.request("POST", "/mcp", body, HEADERS)
+    res = conn.getresponse()
+    data = res.read()
+    if res.status != 200:
+        sys.exit(f"void: {method} HTTP {res.status}: {data[:200]!r}")
+    return data
+
+
+CALL = {"name": "gateway_invoke",
+        "arguments": {"server": "workload", "tool": "workload_probe", "arguments": {"case_reference": "042"}}}
+
+
+def call():
+    data = rpc("tools/call", CALL)
+    if a.expect.encode() not in data:
+        sys.exit(f"void: tools/call missed the pinned payload: {data[:300]!r}")
+
+
+rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                   "clientInfo": {"name": "nfr-workload-count", "version": "1"}})
+rpc("tools/list", {})
+for _ in range(a.warm):
+    call()
+if a.before:
+    subprocess.run(a.before, shell=True, check=True)
+times = []
+for _ in range(a.calls):
+    t0 = time.perf_counter()
+    call()
+    times.append((time.perf_counter() - t0) * 1000)
+if a.after:
+    subprocess.run(a.after, shell=True, check=True)
+print(json.dumps({"calls": a.calls, "wall_ms_median": statistics.median(times),
+                  "wall_ms_mean": statistics.fmean(times)}))
