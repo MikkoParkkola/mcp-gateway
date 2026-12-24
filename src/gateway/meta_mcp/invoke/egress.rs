@@ -226,7 +226,8 @@ impl MetaMcp {
                 )
             });
             // PROTOTYPE (throwaway, measurement only): no copy before the scan;
-            // the scan's own verdict says whether it rewrote the result.
+            // the redactor's write sites say whether it changed the result.
+            crate::security::firewall::redactor::take_changed();
             let verdict = firewall.check_response_artifact(
                 policies,
                 result,
@@ -237,7 +238,7 @@ impl MetaMcp {
             );
             note_verdict(firewall, &verdict, Part::Result);
             let outcome = firewall_outcome(verdict);
-            let rewritten = outcome == EgressOutcome::Rewritten;
+            let rewritten = crate::security::firewall::redactor::take_changed();
             if outcome == EgressOutcome::Rewritten && rewritten {
                 crate::gateway::delivery_facts::raise(ResponseEffect::Rewritten);
             }

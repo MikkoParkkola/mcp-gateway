@@ -81,6 +81,8 @@ impl Firewall {
             && protected_value_changed(&original, response, mutation)
         {
             *response = original;
+            // PROTOTYPE: the original is back, so nothing was changed.
+            super::redactor::take_changed();
             action = FirewallAction::Block;
         }
         let verdict = FirewallVerdict {

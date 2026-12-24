@@ -41,6 +41,22 @@ use crate::security::credential_names::{self, Family};
 /// a larger one takes the streaming walk in `redactor_large.rs` (MIK-8774).
 const B2_MAX_LEAF_BYTES: usize = 1 << 20;
 
+// PROTOTYPE (throwaway, measurement only): set at each write site only when
+// the new text differs, so the caller needs no copy to compare against.
+// ponytail: thread-local stands in for the design's returned flag.
+thread_local! {
+    static CHANGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn mark_changed() {
+    CHANGED.with(|c| c.set(true));
+}
+
+/// PROTOTYPE: read and clear whether a redaction wrote different text.
+pub(crate) fn take_changed() -> bool {
+    CHANGED.with(std::cell::Cell::take)
+}
+
 /// Pre-compiled credential/PII redactor.
 pub struct Redactor {
     /// Fast multi-pattern matcher for detection (single DFA pass).
@@ -249,12 +265,20 @@ impl Redactor {
                 // member's name may be escaped in the raw text, so no raw
                 // precheck can decide (MIK-8756 ruling A).
                 match self.redact_json_text(s, exempt, findings) {
-                    JsonText::Redacted(redacted) => *s = redacted,
+                    JsonText::Redacted(redacted) => {
+                        if *s != redacted {
+                            mark_changed();
+                        }
+                        *s = redacted;
+                    }
                     JsonText::Kept => {}
                     JsonText::NotJson => {
                         if self.set.is_match(s)
                             && let Some(redacted) = self.redact_text(s, Site::Value, findings)
                         {
+                            if *s != redacted {
+                                mark_changed();
+                            }
                             *s = redacted;
                         }
                     }
@@ -279,6 +303,9 @@ impl Redactor {
                         // A newer family adds no finding where the raw rules
                         // already replaced the whole value: one secret, one finding.
                         let covered = matches!(&*val, Value::String(s) if s.trim() == REDACTED);
+                        if !matches!(&*val, Value::String(s) if s == REDACTED) {
+                            mark_changed();
+                        }
                         *val = Value::String(REDACTED.to_owned());
                         if family == Family::Generic || !covered {
                             findings.push(Self::member_finding(family));
@@ -658,6 +685,9 @@ impl Redactor {
                 Some(n) => format!("{candidate}{}", collision_suffix(n, spaced)),
                 None => candidate,
             };
+            if name != key {
+                mark_changed();
+            }
             map.insert(name, value);
         }
     }
