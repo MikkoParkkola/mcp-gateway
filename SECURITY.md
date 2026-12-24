@@ -100,6 +100,15 @@ refuses that limit, so once macOS previews are enabled the bound is kept by poll
 group when the total passes 4 GiB. Between two polls a fast allocation can go over the bound
 briefly, and a process that left the preview's process group is not counted.
 
+If the gateway crashes during a macOS preview, nothing is left to enforce the 30 seconds or the
+4 GiB. What remains are the limits on each process of the preview: CPU time, file size, open
+files and the number of processes. Past its CPU time, macOS sends a process the CPU-limit signal,
+which ends it unless the program catches or ignores that signal; macOS sends no stronger signal
+at the hard limit (measured on macOS 27.2). So after such a crash, a program that deliberately
+ignores that signal, or one that sleeps, keeps running, without network and without the protected
+files, until it is ended (for example with Activity Monitor). Restarting the gateway does not
+promise to find it, and logging out ends it only if macOS ends your processes then.
+
 On macOS, once enabled, the preview's home is a 1 GiB disk image that the gateway attaches for
 that preview and detaches afterwards; a preview starts only with at least 3 GiB free on the
 volume at that moment. If the gateway itself ends while a preview runs, or a teardown cannot

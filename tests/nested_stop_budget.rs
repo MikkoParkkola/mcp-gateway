@@ -120,6 +120,10 @@ fn write_outer_config(root: &Path, inner: &Path, total: Duration, during: During
     inner_backend
         .env
         .insert("HOME".into(), root.join("inner-home").display().to_string());
+    // The inner's start debug lines, as the stdio chain rows log them.
+    inner_backend
+        .env
+        .insert("RUST_LOG".into(), HANDSHAKE_LOG.into());
     config.backends.insert("inner".into(), inner_backend);
     save(root, "gateway.yaml", &config)
 }
@@ -590,7 +594,8 @@ async fn run_with(
     {
         assert!(
             Instant::now() < ready_by,
-            "hold never started\n{}",
+            "hold never started\n{}\n{}",
+            start_state(root, pid, leaves),
             logs(root)
         );
         assert!(

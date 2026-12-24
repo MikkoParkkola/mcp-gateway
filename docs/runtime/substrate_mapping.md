@@ -25,7 +25,7 @@ to gVisor OCI bundle fields and Apple VM-spec fields.
 | `mounts[*].read_only`  | `mounts[]` with option `"ro"`              | `virtiofs_mounts[]` read_only=true  |
 | `mounts[*].writable_overlay` | `mounts[]` without `"ro"` option     | `virtiofs_mounts[]` read_only=false |
 | `attestation`          | N/A (gVisor doesn't enforce)               | `attestation` (passthrough)         |
-| `hebb_bridge`          | N/A (gVisor doesn't enforce)               | `hebb_bridge` (passthrough)         |
+| `memory_bridge`        | N/A (gVisor doesn't enforce)               | `memory_bridge` (passthrough)       |
 | `checkpoint_policy`    | N/A (gVisor doesn't enforce)               | `checkpoint_policy` (passthrough)   |
 | `substrate_override`   | Compiler respects override                 | Compiler respects override          |
 
@@ -39,7 +39,7 @@ to gVisor OCI bundle fields and Apple VM-spec fields.
 | Network model     | Linux network namespace                         | VM network + NAT                       |
 | Namespaces        | 5 namespaces: pid, network, ipc, uts, mount     | N/A (full VM isolation)                |
 | Attestation       | Not enforced by runtime                         | Passthrough to VM configuration         |
-| Hebb bridge       | Not enforced by runtime                         | Passthrough to VM configuration         |
+| Memory bridge     | Not enforced by runtime                         | Passthrough to VM configuration         |
 | Checkpointing     | Not enforced by runtime                         | Passthrough to VM configuration         |
 
 ## Auto-Detection

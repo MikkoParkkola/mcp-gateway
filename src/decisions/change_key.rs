@@ -26,3 +26,13 @@ pub(crate) struct ChangeKey {
     pub(crate) lock_digest: String,
     pub(crate) reason: ChangeReason,
 }
+
+/// Whether the catalogue still serves a capability loaded from a changed file
+/// (an earlier approved version): only an `Off` change says its tool is off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Serving {
+    /// A capability loaded from the file still answers calls.
+    Served,
+    /// Nothing is served from the file.
+    Off,
+}
