@@ -275,7 +275,13 @@ fn a_gateway_killed_during_a_slow_attach_is_left_until_the_tool_ends() {
     // step leaves a child behind (an attach still running) and exits.
     let (mut tool, _log) = fake(temp.path());
     let script = temp.path().join("slow.sh");
-    std::fs::write(&script, "sleep 3 > /dev/null 2>&1 &\nexit 0\n").expect("write");
+    // A non-interactive shell gives a background job /dev/null as stdin
+    // unless the job names its own: the child keeps the inherited one.
+    std::fs::write(
+        &script,
+        "exec 3<&0\nsleep 3 <&3 > /dev/null 2>&1 &\nexit 0\n",
+    )
+    .expect("write");
     tool.lead = vec![script.into_os_string()];
     tool.hold = Some(std::sync::Arc::new(locked));
     let (ran, _) = tool.run_program(
