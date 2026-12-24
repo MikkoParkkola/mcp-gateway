@@ -7,8 +7,8 @@
 //! "not found" never counts as confined.
 //!
 //! Dark: only a test door runs it until the macOS flip wires it into
-//! `os::probe`. The check that the kernel can kill by identity (macOS 14.4
-//! and later) joins it at the flip.
+//! `os::probe`. The check that the kernel can kill by identity (promised on
+//! macOS 15 or later; the function lookup decides) joins it at the flip.
 
 use crate::preview_sandbox::Refusal;
 use crate::preview_sandbox::helper_args::escape_controls;
