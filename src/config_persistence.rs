@@ -48,7 +48,10 @@ fn resolve_gateway_data_dir(
 ///
 /// Nothing in the gateway calls this any more. It stays for library callers
 /// on this patch line and goes in 4.0.
-#[deprecated(note = "edits an unloadable file as defaults; use load_existing_or_default")]
+#[deprecated(
+    since = "3.5.2",
+    note = "edits an unloadable file as defaults; use load_existing_or_default"
+)]
 #[must_use]
 pub fn load_config_or_default(path: &Path) -> Config {
     if path.exists() {
