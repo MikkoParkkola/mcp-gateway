@@ -320,9 +320,7 @@ handed to the kernel may still arrive a moment later; a pass begun in time may e
 its verdict stands) and the result
 is unclean. Measured beside a load of 43 short processes a second under the same user, on a 3-core virtual M1
 (unoptimized test build): 50 of 50 scans clean, at most 4 passes, median 10.5 ms, longest 495 ms; 15 pids were
-unresolved over the 50 scans, all gone before a read. Estimate, not measured: five times that load leaves at most
-about 1.5 unresolved per pass, so at worst one pass in five is clean; the deadline holds about 60 passes of some
-30 ms, and 60 misses in a row is about one in a million. A kill answered ESRCH is no kill (an exec may have taken a new pid version); the next pass reads the
+unresolved over the 50 scans, all gone before a read. A kill answered ESRCH is no kill (an exec may have taken a new pid version); the next pass reads the
 process again. The report keys kills by unique id and says "killed" only if the scan ends clean, "signalled"
 otherwise. An unclean scan refuses: after a fetch the run phase does not start; after the run phase the request
 answers 500 and the preview's home is kept, as after a watchdog kill. Named limits: a listed pid reused before its

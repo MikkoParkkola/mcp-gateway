@@ -174,9 +174,12 @@ fn an_environment_near_the_size_limit_is_never_read_as_absent() {
     let mut read = 0;
     for size in [900 * 1024, 1000 * 1024] {
         let mut command = Command::new("/bin/sleep");
+        // std passes the environment sorted by name: `A_PAD` comes before the
+        // marker, so the marker sits past the padding, where a cut record
+        // would lose it.
         command
             .arg("60")
-            .env("PAD", "a".repeat(size))
+            .env("A_PAD", "a".repeat(size))
             .env(super::super::MARK, &id);
         let Ok(mut child) = command.spawn() else {
             // The kernel refused an environment this large (E2BIG): nothing

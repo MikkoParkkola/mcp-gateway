@@ -52,9 +52,19 @@ pub(crate) struct Scanned {
     pub(crate) killed: Vec<u32>,
     /// Kills sent, when it did not: whether they ended is not known.
     pub(crate) signalled: Vec<u32>,
-    /// Marked or unresolved in the last pass.
+    /// Marked or unresolved in the last pass, and every marked pid whose kill
+    /// was refused in any pass (a last list that failed names nobody).
     pub(crate) reported: Vec<u32>,
     pub(crate) clean: bool,
+}
+
+/// The kills of one scan: for the report only, never for the clean rule.
+#[derive(Default)]
+struct Kills {
+    /// Sent, by unique id (an exec keeps it, a pid version it changes).
+    sent: BTreeMap<u64, u32>,
+    /// Marked pids whose kill was refused.
+    refused: BTreeSet<u32>,
 }
 
 /// Who the scan is for: the preview's root and the gateway itself.
@@ -84,10 +94,9 @@ struct Pass {
 pub(crate) fn scan(table: &mut dyn Table, group: Kill, preview: Preview) -> Scanned {
     let until = table.now().saturating_add(DEADLINE);
     let mut zombies = BTreeSet::new();
-    // Kills sent, by unique id (an exec keeps it, a pid version it changes).
-    let mut sent = BTreeMap::new();
+    let mut kills = Kills::default();
     let (settled, last) = loop {
-        let pass = one_pass(table, preview, &zombies, &mut sent, until);
+        let pass = one_pass(table, preview, &zombies, &mut kills, until);
         if !pass.doubt && pass.left.is_empty() {
             break (true, pass);
         }
@@ -101,12 +110,14 @@ pub(crate) fn scan(table: &mut dyn Table, group: Kill, preview: Preview) -> Scan
         }
         zombies = pass.zombies;
     };
-    let pids: Vec<u32> = sent.into_values().collect();
+    let pids: Vec<u32> = kills.sent.into_values().collect();
     let clean = settled && !matches!(group, Kill::NotTaken);
+    let mut reported = last.left;
+    reported.extend(kills.refused);
     Scanned {
         killed: if clean { pids.clone() } else { Vec::new() },
         signalled: if clean { Vec::new() } else { pids },
-        reported: last.left.into_iter().collect(),
+        reported: reported.into_iter().collect(),
         clean,
     }
 }
@@ -116,7 +127,7 @@ fn one_pass(
     table: &mut dyn Table,
     preview: Preview,
     zombies_before: &BTreeSet<u64>,
-    sent: &mut BTreeMap<u64, u32>,
+    kills: &mut Kills,
     until: Duration,
 ) -> Pass {
     let mut pass = Pass::default();
@@ -172,8 +183,16 @@ fn one_pass(
             (true, Mark::Present) => {
                 // Marked: never clean this pass, whatever the kill answers.
                 pass.left.insert(pid);
-                if table.now() < until && table.kill(pid, idversion) == Killed::Sent {
-                    sent.insert(uniqueid, pid);
+                if table.now() < until {
+                    match table.kill(pid, idversion) {
+                        Killed::Sent => {
+                            kills.sent.insert(uniqueid, pid);
+                        }
+                        Killed::Failed => {
+                            kills.refused.insert(pid);
+                        }
+                        Killed::NoSuchIdentity => {}
+                    }
                 }
             }
             // An exec or an exit between the reads, or an unreadable marker.

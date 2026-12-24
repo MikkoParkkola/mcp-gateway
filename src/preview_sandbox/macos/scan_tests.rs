@@ -63,6 +63,8 @@ struct Fake {
     /// The fill used every slot: the list may be cut.
     cut: bool,
     listing_fails: bool,
+    /// Every list from this pass on fails.
+    fails_from: Option<usize>,
     clock: Duration,
     /// Added to the clock by every identity read.
     per_read: Duration,
@@ -77,7 +79,7 @@ impl Table for Fake {
     fn listing(&mut self) -> Option<Listed> {
         let pass = self.passes;
         self.passes += 1;
-        if self.listing_fails {
+        if self.listing_fails || self.fails_from.is_some_and(|from| pass >= from) {
             return None;
         }
         let pids: Vec<u32> = self
@@ -345,6 +347,19 @@ fn a_refused_kill_is_reported_and_unclean() {
     let found = run(&mut table);
     assert!(!found.clean);
     assert_eq!(found.reported, vec![11]);
+}
+
+/// Kills "a refused kill drops out of the report when the last list fails":
+/// the last pass names nobody, the report still names the pid.
+#[test]
+fn a_refused_kill_stays_reported_when_the_last_list_fails() {
+    let mut p = live(ROOT + 1, Mark::Present);
+    p.kill = Killed::Failed;
+    let mut table = fake(&[(11, p)]);
+    table.fails_from = Some(1);
+    let found = run(&mut table);
+    assert!(!found.clean);
+    assert_eq!(found.reported, vec![11], "{found:?}");
 }
 
 #[test]
