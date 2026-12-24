@@ -83,6 +83,18 @@ pub struct DiscoveredServer {
     /// a find not read from a client config file.
     #[serde(skip)]
     pub(crate) entry_digest: String,
+    /// The only tools the client lets this server offer, carried to the
+    /// backend's `allowed_tools`. `None`: every tool.
+    #[serde(skip)]
+    pub(crate) allowed_tools: Option<Vec<String>>,
+    /// Why `setup wizard` must not import this find, in the words of its
+    /// `Skipped '<name>' (...)` line: field and variable names, never values.
+    #[serde(skip)]
+    pub(crate) import_skip: Option<String>,
+    /// What `setup wizard` says about this find when it imports it: names
+    /// only, never values.
+    #[serde(skip)]
+    pub(crate) import_notes: Vec<String>,
 }
 
 /// Source of discovery
@@ -148,6 +160,9 @@ impl DiscoveredServer {
             unresolved_header_names: Vec::new(),
             uncarried: Vec::new(),
             entry_digest: String::new(),
+            allowed_tools: None,
+            import_skip: None,
+            import_notes: Vec::new(),
         }
     }
 
@@ -165,6 +180,7 @@ impl DiscoveredServer {
             transport: self.transport.clone(),
             env: self.env.expose().clone().into_iter().collect(),
             headers: self.headers.expose().clone().into_iter().collect(),
+            allowed_tools: self.allowed_tools.clone(),
             ..Default::default()
         }
     }
