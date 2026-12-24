@@ -609,11 +609,11 @@ jobs:
             if cosign verify --timeout 2m \
                 --certificate-identity "${IDENTITY}" \
                 --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-                "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}" \
+                "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}" > /dev/null \
               && cosign verify-attestation --timeout 2m --type spdxjson \
                 --certificate-identity "${IDENTITY}" \
                 --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-                "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}"; then
+                "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}" > /dev/null; then
               exit 0
             fi
             echo "verify attempt ${attempt} of 3 failed" >&2
@@ -670,11 +670,11 @@ jobs:
             if cosign verify --timeout 2m \
                 --certificate-identity "${IDENTITY}" \
                 --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-                "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}" \
+                "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}" > /dev/null \
               && cosign verify-attestation --timeout 2m --type spdxjson \
                 --certificate-identity "${IDENTITY}" \
                 --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-                "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}"; then
+                "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}" > /dev/null; then
               exit 0
             fi
             echo "verify attempt ${attempt} of 3 failed" >&2
