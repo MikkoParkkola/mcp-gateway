@@ -239,8 +239,10 @@ def run_in_group(cmd: list[str], limit: int, log: Path, env: dict | None = None)
             if os.name == "nt":
                 subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
             else:
-                os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
+                kill_group(proc.pid)
+            # Bounded: a leader that outlives SIGKILL is a leak, which group_gone then reports.
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=10)
         leaked = os.name != "nt" and not group_gone(proc.pid)
         buf.seek(0)
         output = buf.read()
@@ -255,21 +257,29 @@ def run_in_group(cmd: list[str], limit: int, log: Path, env: dict | None = None)
     return Outcome(proc.returncode, output, timed_out)
 
 
-def group_gone(pgid: int, killpg=None, polls: int = 100, sleep=None) -> bool:
-    """Kills what is left of the group (a test that spawned a server, say) and
-    checks up to `polls` times, 0.1 s apart, the first check right after the
-    kill, that it is empty. Only "no such process" means empty: macOS has
-    answered EPERM for a group that was going away (its last members likely
-    zombies), so EPERM counts as still there and checking goes on. `killpg`
-    (os.killpg when None; Windows has none), `polls` and `sleep` are the
-    self-test's seams."""
-    killpg, sleep = killpg or os.killpg, sleep or time.sleep
+def kill_group(pgid: int, killpg=None) -> bool:
+    """SIGKILL to the whole group; True if it was already gone. EPERM is not an
+    error: macOS has answered it for a group that was going away (its last
+    members likely zombies), and what is left is checked by group_gone.
+    `killpg` (os.killpg when None; Windows has none) is the self-test's seam."""
     try:
-        killpg(pgid, signal.SIGKILL)
+        (killpg or os.killpg)(pgid, signal.SIGKILL)
     except ProcessLookupError:
         return True
     except PermissionError:
         pass
+    return False
+
+
+def group_gone(pgid: int, killpg=None, polls: int = 100, sleep=None) -> bool:
+    """Kills what is left of the group (a test that spawned a server, say) and
+    checks up to `polls` times, 0.1 s apart, the first check right after the
+    kill, that it is empty. Only "no such process" means empty; EPERM counts
+    as still there and checking goes on (see kill_group). `killpg`, `polls`
+    and `sleep` are the self-test's seams."""
+    killpg, sleep = killpg or os.killpg, sleep or time.sleep
+    if kill_group(pgid, killpg):
+        return True
     for n in range(polls):
         if n:
             sleep(0.1)
@@ -1414,6 +1424,18 @@ def schemata_driver_self_test() -> tuple[int, list[str]]:
             expect("R-EPERM EPERM until the checks run out: a leak", drive((), 3), (False, [kill, 0, 0, 0], 2))
             expect("R-EPERM a group gone at the first check is found without a sleep",
                    drive((None, ProcessLookupError), 5), (True, [kill, 0], 0))
+
+            # kill_group, used at a row's time-out before the reap: EPERM must not raise there either.
+            def one_reply(reply):
+                def stand_in(pgid, sig):
+                    raise reply()
+                return stand_in
+            for reply, want in ((PermissionError, False), (ProcessLookupError, True)):
+                try:
+                    got = kill_group(1, one_reply(reply))
+                except PermissionError:
+                    got = "raised EPERM"
+                expect(f"R-EPERM the time-out kill answered {reply.__name__}", got, want)
             # MUT.5: a batch builds only what its rows need, the lib test crate one part at a time,
             # so no single compile holds the whole crate (a hosted runner dies under it).
             parted = {**killed, "parts": {"1": ["m::t1"],
