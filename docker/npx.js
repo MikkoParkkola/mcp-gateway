@@ -205,7 +205,9 @@ for (const name of fs.readdirSync(runs)) {
 }
 const project = path.join(runs, String(process.pid));
 fs.mkdirSync(project, { mode: 0o700 });
-const yaml = ['managePackageManagerVersions: false', 'updateNotifier: false'];
+// updateNotifier off: no request for pnpm's own metadata, so a private
+// registry sees no public request (row 4).
+const yaml = ['updateNotifier: false'];
 // npx takes a version as soon as it is published; a user who sets pnpm's
 // minimum release age (a protection against fresh, unvetted releases) keeps it.
 if (!(settings.get('minimum-release-age') || { pnpm: [] }).pnpm.length) yaml.push('minimumReleaseAge: 0');
