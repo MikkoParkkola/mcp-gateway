@@ -187,6 +187,13 @@ fn identity_of(stat: &rustix::fs::Stat) -> (i128, u64) {
     (i128::from(stat.st_dev), stat.st_ino)
 }
 
+/// Whether a preview folder is made now or was left by an earlier run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leaf {
+    Fresh,
+    Left,
+}
+
 impl PreviewDir {
     /// Make `name` (one plain path component) in `gateway`, which must be a
     /// private directory directly in the root; the root is checked again
@@ -196,6 +203,18 @@ impl PreviewDir {
     /// opened, or is not a private directory of this user, is refused and
     /// left in place (nothing proves the name still names what was made).
     pub(crate) fn make(root: &Root, gateway: &Path, name: &str) -> Result<Self, Refusal> {
+        Self::hold(root, gateway, name, Leaf::Fresh)
+    }
+
+    /// Hold `name`, a preview folder an earlier gateway run left in
+    /// `gateway`, with the same checks as [`PreviewDir::make`] but nothing
+    /// made. An attach may have been tried in it, so the never-attached
+    /// evidence never applies.
+    pub(crate) fn reopen(root: &Root, gateway: &Path, name: &str) -> Result<Self, Refusal> {
+        Self::hold(root, gateway, name, Leaf::Left)
+    }
+
+    fn hold(root: &Root, gateway: &Path, name: &str, leaf: Leaf) -> Result<Self, Refusal> {
         root.check()?;
         let plain = matches!(
             Path::new(name).components().collect::<Vec<_>>()[..],
@@ -224,8 +243,10 @@ impl PreviewDir {
         let c_name = CString::new(name).map_err(|_| {
             Refusal::Step("a preview directory name must be one plain component".to_owned())
         })?;
-        rustix::fs::mkdirat(&parent, c_name.as_c_str(), Mode::from_raw_mode(0o700))
-            .map_err(failed)?;
+        if leaf == Leaf::Fresh {
+            rustix::fs::mkdirat(&parent, c_name.as_c_str(), Mode::from_raw_mode(0o700))
+                .map_err(failed)?;
+        }
         let opened = rustix::fs::openat(&parent, c_name.as_c_str(), dir_flags(), Mode::empty())
             .and_then(|dir| rustix::fs::fstat(&dir).map(|stat| (dir, stat)));
         // A directory that cannot be opened, or that is not what a fresh
@@ -245,7 +266,7 @@ impl PreviewDir {
             parent,
             identity: identity_of(&stat),
             removed: std::sync::atomic::AtomicBool::new(false),
-            attach_tried: std::sync::atomic::AtomicBool::new(false),
+            attach_tried: std::sync::atomic::AtomicBool::new(leaf == Leaf::Left),
             dir,
         })
     }
@@ -537,6 +558,20 @@ impl Unheld {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound
         );
         (gone && listed.none()).then_some(Self {
+            for_dir: dir.identity,
+        })
+    }
+
+    /// Evidence for a left folder with no attach to undo: nothing is mounted
+    /// at its mount point, and either its image file is gone (only ever
+    /// unlinked with evidence in hand, so a crash mid-removal) or a fresh,
+    /// complete read lists the image nowhere.
+    pub(crate) fn nothing_held(dir: &PreviewDir, listed: &Binding) -> Option<Self> {
+        let image_gone = matches!(
+            rustix::fs::statat(&dir.dir, IMAGE_NAME, AtFlags::SYMLINK_NOFOLLOW),
+            Err(rustix::io::Errno::NOENT)
+        );
+        (dir.mount() == Mount::None && (image_gone || listed.none())).then_some(Self {
             for_dir: dir.identity,
         })
     }

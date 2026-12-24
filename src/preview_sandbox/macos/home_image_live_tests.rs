@@ -10,6 +10,7 @@ use std::os::unix::fs::DirBuilderExt as _;
 use std::time::Duration;
 
 use super::super::super::home::{PreviewDir, Root};
+use super::super::leftovers::{GatewayFolder, clear_leftovers};
 use super::super::{Detached, Hdiutil, Image};
 use super::{
     fake, keep, outside_unmount, preview_dir, ran, raw_detach, real_image, reopen_folder,
@@ -327,4 +328,111 @@ fn an_inheriting_acl_planted_on_the_root_is_cleared_before_any_preview() {
         "no ACL entry was inherited: {text}"
     );
     assert!(!wrote, "the bare mount point refuses writes");
+}
+
+#[test]
+fn a_volume_still_mounted_is_left_though_the_listing_names_it_nowhere() {
+    let _serial = serial();
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let root = Root::open(temp.path()).expect("the root");
+    // A dead gateway's folder, its free lock, and a real volume mounted in it.
+    let folder = root.path().join("other");
+    std::fs::write(folder.with_extension("lock"), b"").expect("a lock file");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&folder)
+        .expect("a gateway folder");
+    let dir = PreviewDir::make(&root, &folder, "p").expect("a preview folder");
+    let tool = Hdiutil::system();
+    let (image, temp) = real_image(&tool, dir, temp);
+    let own = GatewayFolder::make(&root).expect("our own folder");
+    // A listing that names our image nowhere is not enough: the mount is.
+    let blind = fake(
+        temp.path(),
+        "[ \"$1\" = info ] && echo '<plist version=\"1.0\"><dict><key>images</key><array/></dict></plist>'\nexit 0\n",
+    );
+    let (report, warnings) = crate::test_log_capture::capture_warnings(|| {
+        clear_leftovers(&blind, &root, &own, Duration::from_secs(20))
+    });
+    let kept = folder.join("p/home.sparseimage").is_file();
+    let undone = image.detach(&tool);
+    if !matches!(undone, Detached::Plain | Detached::Forced) {
+        keep(temp);
+    }
+    assert_eq!((report.cleared, report.left), (0, 1), "{report:?}");
+    assert!(kept, "the image stays");
+    assert!(warnings.contains("no proof"), "left for want of evidence: {warnings}");
+}
+
+/// Set in the child this row starts: where its root lives.
+const CHILD_BASE: &str = "PREVIEW_LEFTOVER_CHILD_BASE";
+
+#[test]
+fn a_killed_gateways_attached_image_is_cleared_by_the_next_run() {
+    if let Some(base) = std::env::var_os(CHILD_BASE) {
+        // The child: a gateway run whose every tool step holds its lock as
+        // stdin, killed with its preview home attached.
+        let base = std::path::PathBuf::from(base);
+        let root = Root::open(&base).expect("the root");
+        let own = GatewayFolder::make(&root).expect("a gateway folder");
+        let mut tool = Hdiutil::system();
+        tool.hold = Some(own.lock());
+        let dir = PreviewDir::make(&root, own.path(), "p").expect("a preview folder");
+        let image = Image::make(&tool, dir).expect("the image attaches");
+        std::fs::File::create(base.join("ready")).expect("ready");
+        std::mem::forget(image);
+        std::thread::sleep(Duration::from_secs(120));
+        return;
+    }
+    let _serial = serial();
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let row = format!(
+        "{}::a_killed_gateways_attached_image_is_cleared_by_the_next_run",
+        module_path!().split_once("::").map_or("", |(_, rest)| rest)
+    );
+    let mut child = std::process::Command::new(std::env::current_exe().expect("this binary"))
+        .args([row.as_str(), "--exact", "--test-threads", "1"])
+        .env(CHILD_BASE, temp.path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("the child gateway");
+    let ready = temp.path().join("ready");
+    let end = std::time::Instant::now() + Duration::from_secs(90);
+    while !ready.exists() && std::time::Instant::now() < end {
+        if child.try_wait().ok().flatten().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(ready.exists(), "the child attached its image before it was killed");
+    let root = Root::open(temp.path()).expect("the root");
+    let lock = std::fs::read_dir(root.path())
+        .expect("the root")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "lock"))
+        .expect("the dead gateway's lock file");
+    let folder = lock.with_extension("");
+    let image = folder.join("p/home.sparseimage");
+    let tool = Hdiutil::system();
+    let attached = !super::super::bound(&tool, &image).none();
+    // The next run: its own folder, then the clearing step.
+    let own = GatewayFolder::make(&root).expect("our own folder");
+    let report = clear_leftovers(&tool, &root, &own, Duration::from_secs(20));
+    let cleared = !image.exists() && !folder.exists() && !lock.exists();
+    if !cleared {
+        // A helper still holding the lock, or a refused detach.
+        let _ = super::cleanup_detach(&folder.join("p/home"), temp.path());
+        keep(temp);
+    }
+    assert!(attached, "the image stayed attached after the kill");
+    assert_eq!(
+        report.cleared, 1,
+        "the lock was free (no disk-image helper kept it through stdin) and the image was cleared: {report:?}"
+    );
+    assert!(cleared, "image, folder and lock file are gone");
 }

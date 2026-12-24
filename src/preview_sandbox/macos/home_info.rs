@@ -56,11 +56,18 @@ impl Binding {
     }
 
     /// The one entry of our image, when the read was complete and lists
-    /// exactly one, mounted at `mount`; None for zero entries, several, or
-    /// an entry mounted elsewhere.
+    /// exactly one, mounted at `mount` and nowhere else; None for zero
+    /// entries, several, or an entry also or only mounted elsewhere.
     pub(crate) fn only_at(&self, mount: &Path) -> Option<&Attached> {
         self.sole()
-            .filter(|one| one.mounts.iter().any(|m| m == mount))
+            .filter(|one| matches!(one.mounts.as_slice(), [only] if only == mount))
+    }
+
+    /// [`Binding::only_at`], or our one entry attached with no mount at all
+    /// (an attach cut short before it mounted): either is ours to detach.
+    pub(crate) fn ours_here_or_unmounted(&self, mount: &Path) -> Option<&Attached> {
+        self.only_at(mount)
+            .or_else(|| self.sole().filter(|one| one.mounts.is_empty()))
     }
 }
 

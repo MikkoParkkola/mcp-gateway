@@ -58,6 +58,7 @@ fn logging(base: &Path, listing: &str, rest: &str) -> (Hdiutil, PathBuf) {
         chmod: PathBuf::from("/bin/sh"),
         ls: PathBuf::from("/bin/sh"),
         reserve: 0,
+        hold: None,
     };
     (tool, calls)
 }
@@ -76,7 +77,7 @@ fn calls(log: &Path) -> Vec<String> {
 /// (partition scheme), its APFS partition, the synthesized container disk
 /// (here the disk's name with a 0 added) and the container's volume, the
 /// one entity that carries the mount point.
-fn listing(entries: &[(&Path, &str, Option<&Path>)]) -> String {
+pub(super) fn listing(entries: &[(&Path, &str, Option<&Path>)]) -> String {
     let entry = |(path, disk, mount): &(&Path, &str, Option<&Path>)| {
         let mount = mount.map_or(String::new(), |m| {
             format!("<key>mount-point</key><string>{}</string>", m.display())
@@ -237,7 +238,7 @@ fn the_tries_and_their_reads_stay_inside_the_one_detach_deadline() {
     tool.info = Duration::from_secs(20);
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let started = std::time::Instant::now();
-    let said = super::plain_tries(&tool, &dir, &disk);
+    let said = super::plain_tries(&tool, &dir, &disk, started + tool.detach);
     let elapsed = started.elapsed();
     assert!(
         elapsed < Duration::from_secs(12),
@@ -256,7 +257,7 @@ fn the_last_words_of_hdiutil_are_kept_over_the_tries_and_through_a_timeout() {
         0,
     );
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
-    let said = super::plain_tries(&tool, &dir, &disk);
+    let said = super::plain_tries(&tool, &dir, &disk, std::time::Instant::now() + tool.detach);
     assert!(
         said.as_deref().is_some_and(|s| s.contains("Resource busy")),
         "{said:?}"
@@ -267,7 +268,7 @@ fn the_last_words_of_hdiutil_are_kept_over_the_tries_and_through_a_timeout() {
         0,
     );
     tool.detach = Duration::from_secs(2);
-    let said = super::plain_tries(&tool, &dir, &disk);
+    let said = super::plain_tries(&tool, &dir, &disk, std::time::Instant::now() + tool.detach);
     assert!(
         said.as_deref().is_some_and(|s| s.contains("still waiting")),
         "{said:?}"
@@ -348,10 +349,12 @@ fn a_failed_attach_detaches_only_when_the_fresh_read_still_shows_our_mount() {
     let (temp, _root, dir) = preview();
     let (image, mount) = (dir.image_path(), dir.mount_path());
     // The first read shows our entry at our mount point; every later one
-    // shows it mounted nowhere.
+    // shows it mounted somewhere else (an entry with no mount at all would
+    // be ours to detach, an attach cut short).
     let first = listing(&[(&image, "/dev/disk6", Some(&mount))]);
     let later = temp.path().join("later.plist");
-    std::fs::write(&later, listing(&[(&image, "/dev/disk6", None)])).expect("write");
+    let elsewhere = PathBuf::from("/Volumes/elsewhere");
+    std::fs::write(&later, listing(&[(&image, "/dev/disk6", Some(&elsewhere))])).expect("write");
     let seen = temp.path().join("seen");
     let (mut tool, log) = logging(temp.path(), &first, "exit 0");
     let file = temp.path().join("switching.sh");

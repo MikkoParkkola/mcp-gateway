@@ -52,6 +52,7 @@ fn fake(base: &Path, script: &str) -> Hdiutil {
         chmod: PathBuf::from("/bin/sh"),
         ls: PathBuf::from("/bin/sh"),
         reserve: 0,
+        hold: None,
     }
 }
 

@@ -39,6 +39,11 @@ pub(crate) struct Hdiutil {
     /// Room that must stay free beside a new image ([`RESERVE_BYTES`]; a
     /// row raises it to make the free-space check refuse).
     pub(crate) reserve: u64,
+    /// The gateway's locked lock file: every tool step gets a copy as its
+    /// stdin, so a step orphaned by a gateway crash keeps the lock held
+    /// until it ends, and no cleaner touches what it may still attach.
+    /// None until the gateway's folder exists.
+    pub(crate) hold: Option<std::sync::Arc<std::fs::File>>,
 }
 
 impl Hdiutil {
@@ -57,6 +62,7 @@ impl Hdiutil {
             chmod: PathBuf::from("/bin/chmod"),
             ls: PathBuf::from("/bin/ls"),
             reserve: RESERVE_BYTES,
+            hold: None,
         }
     }
 
@@ -96,10 +102,19 @@ impl Hdiutil {
                 Stdio::null()
             }
         };
+        // A copy of the gateway's lock that cannot be made is a step not run:
+        // an orphaned step must never run without the lock.
+        let stdin = match &self.hold {
+            None => Stdio::null(),
+            Some(lock) => match lock.try_clone() {
+                Ok(copy) => Stdio::from(copy),
+                Err(_) => return (Ran::Failed, Printed::default()),
+            },
+        };
         let Ok(mut child) = Command::new(program)
             .args(&self.lead)
             .args(args)
-            .stdin(Stdio::null())
+            .stdin(stdin)
             .stdout(pipe(!errors))
             .stderr(pipe(errors))
             .spawn()
@@ -239,6 +254,10 @@ fn without_disk_names(text: &str) -> String {
 
 #[path = "home_root_acl.rs"]
 pub(crate) mod root_acl;
+
+/// Each gateway run's own folder, and clearing what dead runs left.
+#[path = "home_leftovers.rs"]
+pub(crate) mod leftovers;
 use root_acl::listed_without_acl;
 #[cfg(test)]
 use root_acl::no_acl_listed;
@@ -468,8 +487,9 @@ impl Image {
             }
             Mount::None | Mount::Unreadable => Detached::NotMounted,
         };
-        let Some(evidence) = gone(tool, &self.dir, image) else {
-            tracing::warn!(dir = %self.dir.path().display(), disk = %image.path().display(), "a preview image may still be attached; left in place");
+        let Some(evidence) = gone(tool, &self.dir, image, Instant::now() + tool.info) else {
+            // No disk number: one can be reused.
+            tracing::warn!(dir = %self.dir.path().display(), "a preview image may still be attached; find its current disk with hdiutil info before removing its folder");
             return Detached::Failed;
         };
         finish(&self.dir, Some(evidence));
@@ -527,11 +547,11 @@ fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
         Settle::Unattached => Unheld::never_attached(dir),
         Settle::Attached => {
             let listed = bound(tool, &dir.image_path());
-            match listed.only_at(&dir.mount_path()) {
+            match listed.ours_here_or_unmounted(&dir.mount_path()) {
                 Some(one) => {
                     let disk = ImageDisk::from_binding(one);
-                    let refused = plain_tries(tool, dir, &disk);
-                    let evidence = gone(tool, dir, &disk);
+                    let refused = plain_tries(tool, dir, &disk, Instant::now() + tool.detach);
+                    let evidence = gone(tool, dir, &disk, Instant::now() + tool.info);
                     if evidence.is_none() {
                         // No disk number: one can be reused, and a user who
                         // detached by it could detach something else.
@@ -558,11 +578,17 @@ fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
 /// `hdiutil`'s last non-empty words over the tries, kept even when a later
 /// try succeeds: only the teardown's evidence confirms the image gone, and
 /// until then they are what the user is told.
-fn plain_tries(tool: &Hdiutil, dir: &PreviewDir, disk: &ImageDisk) -> Option<String> {
+fn plain_tries(
+    tool: &Hdiutil,
+    dir: &PreviewDir,
+    disk: &ImageDisk,
+    until: Instant,
+) -> Option<String> {
     let mount = dir.mount_path();
     // One absolute deadline for every read and detach of the tries, checked
-    // before each command starts and handed to it as is.
-    let end = Instant::now() + tool.detach;
+    // before each command starts and handed to it as is; a caller with less
+    // time left (the leftover cleaner) cuts it to `until`.
+    let end = until.min(Instant::now() + tool.detach);
     let past = || Instant::now() >= end;
     let mut said: Option<String> = None;
     for attempt in 0..PLAIN_TRIES {
@@ -571,7 +597,7 @@ fn plain_tries(tool: &Hdiutil, dir: &PreviewDir, disk: &ImageDisk) -> Option<Str
         }
         let authorized = dir.still_ours()
             && bound_within(tool, &dir.image_path(), end)
-                .only_at(&mount)
+                .ours_here_or_unmounted(&mount)
                 .is_some_and(|entry| entry.holds(disk.path(), None));
         if !authorized || past() {
             break;
@@ -592,12 +618,12 @@ fn plain_tries(tool: &Hdiutil, dir: &PreviewDir, disk: &ImageDisk) -> Option<Str
 
 /// Evidence that nothing holds the image of `dir` whose disk is `disk`:
 /// nothing mounted at the mount point, a fresh binding that lists the image
-/// nowhere, and the disk's node gone.
-fn gone(tool: &Hdiutil, dir: &PreviewDir, disk: &ImageDisk) -> Option<Unheld> {
+/// nowhere (read by `until`), and the disk's node gone.
+fn gone(tool: &Hdiutil, dir: &PreviewDir, disk: &ImageDisk, until: Instant) -> Option<Unheld> {
     if dir.mount() != Mount::None {
         return None;
     }
-    Unheld::device_gone(dir, disk, &bound(tool, &dir.image_path()))
+    Unheld::device_gone(dir, disk, &bound_within(tool, &dir.image_path(), until))
 }
 
 /// Detach `disk`, plain under its deadline. Before each detach the
