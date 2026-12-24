@@ -80,7 +80,7 @@ fn a_record_under_a_dangling_linked_root_is_kept_unjudged() {
     let link = folder.path().join("linked");
     std::os::unix::fs::symlink(target.path(), &link).expect("the link");
     let root = link.to_str().expect("utf-8").to_owned();
-    let backend = over(&fx, &[fx.root(0)]);
+    let backend = over(&fx, std::slice::from_ref(&root));
     let file = super::loader::source_path(&root, &link.join("a.yaml"));
     backend.mark_rug_pull(RugPullRecord {
         capability: "foo".to_owned(),
