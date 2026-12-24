@@ -107,6 +107,6 @@ pub(super) async fn tear_down(mut child: Child, refusal: Refusal, reap: Reap) ->
         .is_ok();
     StartFailed {
         refusal,
-        unreaped: (!reaped).then_some(child),
+        unreaped: (!reaped).then(|| super::Preview::new(child)),
     }
 }

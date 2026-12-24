@@ -209,20 +209,20 @@ pub(super) async fn preview(
     )
     .await
     .expect("the fetch preview ended within the guard")?;
-    drop(started.child.stdin.take());
+    drop(started.stdin);
     let mut out = String::new();
-    let mut stdout = started.child.stdout.take().expect("stdout");
+    let mut stdout = started.stdout;
     tokio::time::timeout(GUARD, stdout.read_to_string(&mut out))
         .await
         .expect("the run ended within the guard")
         .expect("stdout");
     let mut err = String::new();
-    let mut stderr = started.child.stderr.take().expect("stderr");
+    let mut stderr = started.stderr;
     tokio::time::timeout(GUARD, stderr.read_to_string(&mut err))
         .await
         .expect("the run's stderr ended within the guard")
         .expect("stderr");
-    let status = started.child.wait().await.expect("the run's status");
+    let status = started.preview.wait().await.expect("the run's status");
     // A failed fetch is never a start (NPM.8): every row here expects either
     // the start's own refusal or a run, so a helper that refuses after the
     // start fails the row, naming the step it refused at.
@@ -397,14 +397,13 @@ pub(super) fn marked(marker: &str) -> Vec<u32> {
 /// Why a start ended before its fetch reached the registry: its refusal, or
 /// what the helper wrote to stderr once the started sandbox ended.
 async fn why_ended(ended: Result<crate::preview_sandbox::Started, Refusal>) -> String {
-    let mut started = match ended {
+    let started = match ended {
         Err(refusal) => return format!("{refusal:?}"),
         Ok(started) => started,
     };
     let mut err = String::new();
-    if let Some(mut stderr) = started.child.stderr.take() {
-        let _ = tokio::time::timeout(GUARD, stderr.read_to_string(&mut err)).await;
-    }
+    let mut stderr = started.stderr;
+    let _ = tokio::time::timeout(GUARD, stderr.read_to_string(&mut err)).await;
     format!("started, then the helper wrote: {err}")
 }
 
@@ -725,11 +724,11 @@ async fn the_ca_snapshot_sits_under_tmp_on_this_host() {
     }
     let fake = script_package("mcp-sleeper", b"#!/bin/sh\nexec sleep 30\n");
     let registry = Registry::start(vec![fake], "CA snapshot CA").await;
-    let mut started = started_npx(&gateway, &registry, "mcp-sleeper").await;
-    let unshare = started.child.id().expect("unshare is running");
+    let started = started_npx(&gateway, &registry, "mcp-sleeper").await;
+    let unshare = started.preview.id().expect("unshare is running");
     let cmdline = std::fs::read(format!("/proc/{unshare}/cmdline")).expect("cmdline");
     let text = String::from_utf8_lossy(&cmdline).into_owned();
-    let _ = started.child.kill().await;
+    let _ = started.preview.end().await;
     assert!(text.contains("\"ca\":\"/tmp/"), "{text}");
 }
 
