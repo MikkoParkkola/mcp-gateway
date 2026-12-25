@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::super::super::home::{ImageDisk, PreviewDir};
-use super::super::{Detached, Hdiutil, detach_disk};
+use super::super::{Detached, Hdiutil, Plain, detach_disk, plain_tries};
 use super::{calls, detaches, listing, logging, preview};
 
 /// A preview whose image is still attached with no mount (unmounted from
@@ -65,4 +65,32 @@ fn a_teardown_detach_refused_every_time_fails_after_three_plain_tries() {
         "the tries share the one plain budget: {elapsed:?}"
     );
     assert!(dir.image_path().is_file(), "the image stays");
+}
+
+/// Kills "a detach that never started counts as refused": only a refused
+/// plain detach opens the way to the forced one, so a tool that is gone when
+/// its plain detach is due must count as not tried. The listing that
+/// authorizes the detach takes the tool away.
+#[test]
+fn a_plain_detach_that_cannot_start_is_not_a_refused_one() {
+    let (temp, dir, mut tool, log) = unmounted_detach(99);
+    let link = temp.path().join("tool");
+    std::os::unix::fs::symlink("/bin/sh", &link).expect("the tool");
+    let file = temp.path().join("vanishing.sh");
+    std::fs::write(
+        &file,
+        format!(
+            "[ \"$1\" = info ] && rm '{}'\nexec /bin/sh '{}' \"$@\"\n",
+            link.display(),
+            temp.path().join("fake.sh").display()
+        ),
+    )
+    .expect("write the fake tool");
+    tool.program = link;
+    tool.lead = vec![file.into_os_string()];
+    let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
+    let until = std::time::Instant::now() + tool.detach;
+    let (ended, _) = plain_tries(&tool, &dir, &disk, until);
+    assert_eq!(calls(&log), ["info -plist"], "one listing, no detach");
+    assert_eq!(ended, Plain::NotTried);
 }

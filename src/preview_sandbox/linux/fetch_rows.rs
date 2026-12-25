@@ -13,7 +13,10 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt as _;
 
 use super::Ambient;
-use super::fetch_registry::{Package, Registry, TestDialer, TestResolve};
+use super::fetch_registry::{
+    GIT_SOURCE, Package, Registry, TestDialer, TestResolve, depending_on, lifecycle_scripts,
+    script_package,
+};
 use crate::preview_sandbox::proxy::{Connect, Resolve};
 use crate::preview_sandbox::{Refusal, Started, Target};
 
@@ -252,8 +255,7 @@ async fn l7s_a_scoped_pinned_spec_runs_the_bin_named_after_it() {
 #[cfg(tp4)]
 #[tokio::test]
 async fn l3_install_scripts_never_run() {
-    let mark = "touch /preview-home/script-marker";
-    let scripts = serde_json::json!({"scripts": {"preinstall": mark, "install": mark, "postinstall": mark, "prepare": mark}});
+    let scripts = lifecycle_scripts("touch /preview-home/script-marker");
     let fake = package("mcp-scripted", &[("mcp-scripted", "bin/cli.sh")], scripts);
     let Some(ran) = npx("mcp-scripted", &[], vec![fake], Bundle::Registry).await else {
         return;
@@ -268,8 +270,7 @@ async fn l3_install_scripts_never_run() {
 #[cfg(tp4)]
 #[tokio::test]
 async fn l4a_a_git_dependency_refuses_the_fetch() {
-    let deps =
-        serde_json::json!({"dependencies": {"from-git": "git+https://example.invalid/x.git"}});
+    let deps = depending_on(GIT_SOURCE);
     let fake = package("mcp-gitdep", &[("mcp-gitdep", "bin/cli.sh")], deps);
     let Some(ran) = npx("mcp-gitdep", &[], vec![fake], Bundle::Registry).await else {
         return;
@@ -464,18 +465,6 @@ async fn rf6_a_failed_npm_install_never_reports_started() {
     tokio::time::timeout(GUARD, ended)
         .await
         .expect("the sandbox ended within the guard");
-}
-
-/// A package whose one bin, named after it, is `script`.
-pub(super) fn script_package(name: &'static str, script: &[u8]) -> Package {
-    let mut bin = serde_json::Map::new();
-    bin.insert(name.to_owned(), "bin/cli.sh".into());
-    Package {
-        name,
-        version: "1.0.0",
-        manifest: serde_json::json!({ "bin": bin }),
-        files: vec![("bin/cli.sh", script.to_vec(), 0o755)],
-    }
 }
 
 /// F2-T2 after a fetch, kills "the run child inherits or can reach the
