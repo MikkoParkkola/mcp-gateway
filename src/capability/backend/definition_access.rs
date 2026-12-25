@@ -48,7 +48,7 @@ impl CapabilityBackend {
     /// judges it. `seen` memoises the lookups for the caller's later checks.
     pub(crate) fn routing_fields(
         &self,
-        seen: &mut std::collections::HashMap<crate::capability::executor::LoginKey, bool>,
+        seen: &mut crate::capability::executor::SeenLogins,
     ) -> Vec<(String, String, Vec<String>)> {
         self.capabilities
             .read()

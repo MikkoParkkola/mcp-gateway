@@ -86,7 +86,13 @@ fn a_listing_reads_each_variable_once_and_the_next_reads_it_again() {
         assert_eq!(executor.missing_credential(&first, &mut listing), answer);
         env.set(Arc::clone(later));
         for twin in &twins {
-            assert_eq!(executor.missing_credential(twin, &mut listing), answer);
+            let (got, measured) = crate::gateway::alloc_meter::measure(|| {
+                executor.missing_credential(twin, &mut listing)
+            });
+            assert_eq!(got, answer);
+            // Only the name a missing answer returns.
+            let copies = u64::from(answer.is_some());
+            assert_eq!(measured.calls, copies, "{measured:?}");
         }
     }
 }
