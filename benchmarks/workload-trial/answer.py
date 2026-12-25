@@ -24,7 +24,10 @@ def seen(path):
 def gate(path):
     rows, sent = seen(path), client(path)["calls"]
     one = sum(r[2] == 1 for r in rows)
-    print(f"SEEN {path.rsplit('/', 1)[-1]}: {len(rows)} of {sent}, {one} with one read over 100 bytes")
+    with open(path + ".bt", errors="replace") as f:
+        blind = sum(int(line.split()[1]) for line in f if line.startswith("@no_read:"))
+    print(f"SEEN {path.rsplit('/', 1)[-1]}: {len(rows)} of {sent}, {one} with one read over 100 bytes; "
+          f"{blind} responses without an answer read, {sent - len(rows) - blind} calls without a response")
     if not 0.99 * sent <= len(rows) <= sent:
         sys.exit("void: the probe did not see the calls one by one")
 

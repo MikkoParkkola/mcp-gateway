@@ -13,9 +13,15 @@ tracepoint:syscalls:sys_exit_read /pid == $1 && args->ret > 100/ {
   @answer = nsecs; @by = tid; @reads += 1;
 }
 
-tracepoint:syscalls:sys_enter_writev /pid == $1 && @asked > 0 && @answer > 0/ {
-  printf("answer %llu %llu %d %d\n", @answer - @asked, nsecs - @answer, @reads, tid == @by ? 1 : 0);
-  @answer = 0;
+// @no_read: responses whose answer went unseen. A call in neither the lines nor
+// this count is a response that went unseen itself.
+tracepoint:syscalls:sys_enter_writev /pid == $1/ {
+  if (@asked > 0 && @answer > 0) {
+    printf("answer %llu %llu %d %d\n", @answer - @asked, nsecs - @answer, @reads, tid == @by ? 1 : 0);
+    @answer = 0;
+  } else {
+    @no_read = count();
+  }
 }
 
 END { clear(@asked); clear(@answer); clear(@reads); clear(@by); }
