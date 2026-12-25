@@ -472,6 +472,37 @@ mod tests {
         assert!(err.to_string().contains("expired"), "{err}");
     }
 
+    /// The error of a failed refresh goes to the log. Mutant: it carries the
+    /// token endpoint's address, where an operator may have put a key.
+    #[tokio::test]
+    async fn a_failed_refresh_never_names_the_token_endpoint() {
+        let dir = tempdir().unwrap();
+        let s = Arc::new(TokenStorage::new(dir.path().to_path_buf()).unwrap());
+        let ex = executor_with_storage(Arc::clone(&s));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let answering = format!("http://{}/token", listener.local_addr().unwrap());
+        let app = axum::Router::new().route("/token", axum::routing::post(|| async { "no json" }));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+
+        // Port 0 is refused by the OS at once.
+        for (endpoint, says) in [
+            (answering.as_str(), "response parse failed"),
+            ("http://127.0.0.1:0/token", "connection failed"),
+        ] {
+            let endpoint = format!("{endpoint}?key=planted");
+            let err = ex
+                .perform_token_refresh("p7", "rt", &endpoint, &s, None)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(says) && err.contains("p7"), "{err}");
+            for part in ["planted", "127.0.0.1", "/token"] {
+                assert!(!err.contains(part), "{part}: {err}");
+            }
+        }
+        server.abort();
+    }
+
     #[tokio::test]
     async fn missing_token_returns_not_found() {
         let ex = executor_no_storage();
