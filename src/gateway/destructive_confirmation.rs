@@ -343,16 +343,15 @@ fn build_confirmation_params(action_desc: &str) -> ElicitationCreateParams {
     }
 }
 
-/// Map an elicitation JSON response body to a [`ConfirmationOutcome`].
+/// Map the client's whole JSON-RPC reply to a [`ConfirmationOutcome`].
 ///
-/// Per MCP 2025-11-25 spec, `action` is one of `"accept"`, `"decline"`, or
-/// `"cancel"`.  Anything other than `"accept"` is treated as a denial.
-fn parse_elicitation_response(
-    response: &serde_json::Value,
-    action_desc: &str,
-) -> ConfirmationOutcome {
-    let action = response
-        .get("action")
+/// The answer is `result.action`; per the MCP 2025-11-25 spec it is one of
+/// `"accept"`, `"decline"`, or `"cancel"`. Anything other than `"accept"`
+/// there is treated as a denial, and so is any reply that carries an `error`.
+fn parse_elicitation_response(reply: &serde_json::Value, action_desc: &str) -> ConfirmationOutcome {
+    let action = reply
+        .pointer("/result/action")
+        .filter(|_| reply.get("error").is_none())
         .and_then(serde_json::Value::as_str)
         .unwrap_or("decline");
 
@@ -538,7 +537,7 @@ mod tests {
     #[test]
     fn accept_response_maps_to_confirmed() {
         // GIVEN: operator accepts
-        let response = json!({"action": "accept"});
+        let response = json!({"jsonrpc": "2.0", "id": "e", "result": {"action": "accept"}});
         // WHEN: parsing
         let outcome = parse_elicitation_response(&response, "kill server 'x'");
         // THEN: Confirmed
@@ -548,7 +547,7 @@ mod tests {
     #[test]
     fn decline_response_maps_to_declined() {
         // GIVEN: operator declines
-        let response = json!({"action": "decline"});
+        let response = json!({"jsonrpc": "2.0", "id": "e", "result": {"action": "decline"}});
         // WHEN/THEN
         assert_eq!(
             parse_elicitation_response(&response, "kill server 'x'"),
@@ -559,7 +558,7 @@ mod tests {
     #[test]
     fn cancel_response_maps_to_declined() {
         // GIVEN: operator cancels (treated same as decline per spec)
-        let response = json!({"action": "cancel"});
+        let response = json!({"jsonrpc": "2.0", "id": "e", "result": {"action": "cancel"}});
         // WHEN/THEN
         assert_eq!(
             parse_elicitation_response(&response, "kill server 'x'"),
@@ -570,7 +569,7 @@ mod tests {
     #[test]
     fn missing_action_field_maps_to_declined() {
         // GIVEN: malformed response with no action field
-        let response = json!({"content": {}});
+        let response = json!({"jsonrpc": "2.0", "id": "e", "result": {"content": {}}});
         // WHEN/THEN: safe default is decline
         assert_eq!(
             parse_elicitation_response(&response, "kill server 'x'"),
@@ -581,13 +580,25 @@ mod tests {
     #[test]
     fn unknown_action_value_maps_to_declined() {
         // GIVEN: unknown action (e.g. future spec extension)
-        let response = json!({"action": "snooze"});
+        let response = json!({"jsonrpc": "2.0", "id": "e", "result": {"action": "snooze"}});
         // WHEN/THEN: unknown -> decline (fail-safe)
         assert_eq!(
             parse_elicitation_response(&response, "kill server 'x'"),
             ConfirmationOutcome::Declined
         );
     }
+
+    #[test]
+    fn a_yes_outside_the_result_maps_to_declined() {
+        // GIVEN: a bare answer, with no JSON-RPC reply around it
+        let response = json!({"action": "accept"});
+        // WHEN/THEN: only `result.action` is an answer
+        assert_eq!(
+            parse_elicitation_response(&response, "kill server 'x'"),
+            ConfirmationOutcome::Declined
+        );
+    }
+
     // ── describe_destructive_action ──────────────────────────────────────────
 
     #[test]
