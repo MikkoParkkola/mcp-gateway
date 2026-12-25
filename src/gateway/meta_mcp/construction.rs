@@ -72,6 +72,8 @@ impl MetaMcp {
             ),
             connect_offers: RwLock::new(None),
             code_mode_enabled: false,
+            programs: None,
+            compact_results: false,
             multi_user: std::sync::atomic::AtomicBool::new(false),
             projection_mode: crate::projection::ProjectionMode::default(),
             cost_tracker: Arc::new(CostTracker::new()),

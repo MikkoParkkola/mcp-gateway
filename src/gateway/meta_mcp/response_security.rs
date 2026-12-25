@@ -452,7 +452,7 @@ pub(super) fn shape_meta_result(
         Option<std::sync::Arc<crate::protocol::UpstreamChain>>,
     ),
 ) -> crate::protocol::JsonRpcResponse {
-    let mut response = match result {
+    let response = match result {
         Ok(mut content) => match shape {
             // MRTR.11a: an interim round must not be pretty-printed into
             // `content[0].text`. `wrap_tool_success` reads only a
@@ -462,13 +462,20 @@ pub(super) fn shape_meta_result(
             // committed as an answer. The task worker already escapes via
             // `super::ResultShape::Native`; this is the same escape for the
             // synchronous thread, gated so a backend cannot mint one.
-            super::ResultShape::Wrapped => {
+            super::ResultShape::Wrapped | super::ResultShape::Compact => {
                 match super::interim_promotion::promote_interim(&content, declared) {
                     super::interim_promotion::Promotion::Native => {
                         crate::protocol::JsonRpcResponse::success(id, content)
                     }
                     super::interim_promotion::Promotion::Wrap => {
                         let has_output_schema = tool_name == "gateway_search_tools";
+                        if matches!(shape, super::ResultShape::Compact) {
+                            let reply = super::compact::reply(content, has_output_schema);
+                            return finish(
+                                crate::protocol::JsonRpcResponse::success(id, reply),
+                                chain,
+                            );
+                        }
                         let receipt = super::invoke::lift_receipt(&mut content);
                         let mut wrapped = crate::gateway::meta_mcp_helpers::wrap_tool_success(
                             id,
@@ -500,6 +507,17 @@ pub(super) fn shape_meta_result(
         },
         Err(e) => super::error_response_preserving_status(id, &e),
     };
+    finish(response, chain)
+}
+
+/// The shaped reply with its chain source and its cache mark.
+fn finish(
+    mut response: crate::protocol::JsonRpcResponse,
+    chain: (
+        ChainSource,
+        Option<std::sync::Arc<crate::protocol::UpstreamChain>>,
+    ),
+) -> crate::protocol::JsonRpcResponse {
     if response.error.is_none() && response.result.is_some() {
         (response.chain_source, response.chain_upstream) = chain;
         if let Some(result) = response.result.as_mut() {

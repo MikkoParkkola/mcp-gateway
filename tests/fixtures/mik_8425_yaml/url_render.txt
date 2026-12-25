@@ -28,6 +28,7 @@ meta_mcp:
   projection_mode: off
   exposed_meta_tools: []
   expose_stats_tool: false
+  compact_results: false
 streaming:
   enabled: true
   buffer_size: 100
@@ -222,6 +223,9 @@ routing_profiles: {}
 default_routing_profile: ''
 code_mode:
   enabled: false
+  programs: false
+  program_max_calls: 100
+  program_timeout: 60s
 mtls:
   enabled: false
   server_cert: ''
@@ -361,6 +365,7 @@ meta_mcp:
   projection_mode: off
   exposed_meta_tools: []
   expose_stats_tool: false
+  compact_results: false
 streaming:
   enabled: true
   buffer_size: 100
@@ -555,6 +560,9 @@ routing_profiles: {}
 default_routing_profile: ''
 code_mode:
   enabled: false
+  programs: false
+  program_max_calls: 100
+  program_timeout: 60s
 mtls:
   enabled: false
   server_cert: ''

@@ -368,7 +368,7 @@ impl MetaMcp {
         // `dispatch_below_gate` layer only builds this target.
         self.dispatch_below_gate_shaped(
             DispatchTarget::new(id, tool_name, arguments, session_id, &caller),
-            ResultShape::Wrapped,
+            self.reply_shape(),
             confirmed_in_band,
         )
         .await

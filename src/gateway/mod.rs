@@ -83,6 +83,7 @@ pub(crate) mod syn_scan_support;
 #[cfg(all(test, feature = "firewall"))]
 pub(crate) mod egress_fixture;
 mod openwebui_adapter;
+mod programs;
 pub(crate) use openwebui_adapter::AssertionChecked;
 pub(crate) mod outbound;
 pub(crate) mod permits;

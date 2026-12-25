@@ -37,6 +37,7 @@ mod meta_handler;
 mod metrics_scrape;
 mod modern_response;
 mod owner;
+mod program_reentry;
 pub(super) mod request_checks;
 mod request_facts;
 mod session_end;
@@ -695,8 +696,7 @@ async fn meta_mcp_dispatch(
     pending_view.settle(response.error.is_none());
     // MIK-7887.RECEIPT.4: the receipt describes this, the delivered answer.
     {
-        use crate::gateway::meta_mcp::invoke::relay::AnswerShape;
-        let shape = AnswerShape::of(external_tool);
+        let shape = state.meta_mcp.answer_shape(external_tool);
         state
             .meta_mcp
             .rebuild_receipt_from_final(response.result.as_ref(), stamps, shape);

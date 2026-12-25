@@ -139,6 +139,11 @@ impl MetaMcp {
         arguments: &Value,
         session: Option<&str>,
     ) -> Result<Withheld> {
+        // A program's calls are not known before it runs, and each is judged as
+        // a call of its own when it is made (ADR-031).
+        if super::super::program_call::asks_for_program(arguments) {
+            return Ok(Vec::new());
+        }
         let mut deferred: Withheld = Vec::new();
         let chain = arguments.get("chain").and_then(Value::as_array);
         let steps = chain.map_or_else(|| std::slice::from_ref(arguments), Vec::as_slice);

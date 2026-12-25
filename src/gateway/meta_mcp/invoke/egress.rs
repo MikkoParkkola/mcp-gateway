@@ -129,7 +129,7 @@ impl MetaMcp {
         }
         let snapshot = self.relay_snapshot(result);
         let outcome = self.firewall_result(result, at);
-        let shape = super::relay::AnswerShape::of(at.correlation.external_tool);
+        let shape = self.answer_shape(at.correlation.external_tool);
         self.restage_if_changed(snapshot, Some(&*result), shape);
         outcome
     }

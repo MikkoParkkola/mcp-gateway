@@ -553,16 +553,73 @@ pub(crate) fn build_code_mode_execute_tool() -> Tool {
     }
 }
 
+/// Add what a program-running gateway takes to `gateway_execute`. The text is
+/// all a model gets to write its first program from, so it carries the
+/// calling convention and the limits that surprise.
+fn offer_programs(tool: &mut Tool) {
+    tool.description = Some(
+        "Run one tool (`tool` + `arguments`), a `chain`, or a `program`. \
+         Prefer a program whenever the job needs more than one call, a loop, or \
+         filtering, counting or arithmetic over results: it runs in one request \
+         and only its answer comes back."
+            .to_string(),
+    );
+    if let Some(properties) = tool
+        .input_schema
+        .get_mut("properties")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        properties.insert(
+            "program".to_owned(),
+            json!({
+                "type": "string",
+                "description": "Python-like script. call(\"server:tool\", {...}) returns that tool's result with JSON already parsed; a failed call raises ToolError. call_all([(\"server:tool\", {...}), ...]) runs independent calls at once and returns their results in order. `return` or print() the answer. `args` is `arguments`. No files, no network, no classes; json, re, math, datetime, collections and statistics can be imported."
+            }),
+        );
+        properties.insert(
+            "kit".to_owned(),
+            json!({
+                "type": "string",
+                "description": "Name of a kit from gateway_search results: a tested program, run with `arguments`"
+            }),
+        );
+    }
+}
+
 /// Build the two-tool Code Mode tool list.
 ///
 /// Returns `[gateway_search, gateway_execute]` — the complete tool surface
 /// when Code Mode is active. Context consumption is near-zero because only
 /// two small schemas are exposed instead of all 180+ backend tool schemas.
-pub(crate) fn build_code_mode_tools() -> Vec<Tool> {
-    vec![
+/// `programs` adds what a program-running gateway takes; no tool is added.
+pub(crate) fn build_code_mode_tools_with(programs: bool) -> Vec<Tool> {
+    let (mut search, mut execute) = (
         build_code_mode_search_tool(),
         build_code_mode_execute_tool(),
-    ]
+    );
+    if programs {
+        offer_programs(&mut execute);
+        search.description = Some(
+            "Find tools by keyword (any word matches) or glob (\"file_*\"). \
+             Each match has the tool's name, purpose and signature: \
+             `name: type` is required, `name?: type` is not. Kits that do a \
+             whole job are listed too. Set detail to l2 for full input schemas."
+                .to_string(),
+        );
+        if let Some(detail) = search.input_schema.pointer_mut("/properties/detail") {
+            *detail = json!({
+                "type": "string",
+                "enum": ["l0", "l1", "l2"],
+                "description": "Leave out for signatures; l0 names and purposes only; l2 full input_schema"
+            });
+        }
+    }
+    vec![search, execute]
+}
+
+/// The Code Mode tools of a gateway with programs off.
+pub(crate) fn build_code_mode_tools() -> Vec<Tool> {
+    build_code_mode_tools_with(false)
 }
 
 // ============================================================================

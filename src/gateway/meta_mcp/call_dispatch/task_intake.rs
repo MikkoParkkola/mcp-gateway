@@ -252,7 +252,10 @@ impl MetaMcp {
         value: Value,
         caller: &MetaMcpCallerContext<'_>,
     ) -> JsonRpcResponse {
-        let shape = ResultShape::of_presented(tool_name, &self.surfaced_state().map);
+        let shape = match ResultShape::of_presented(tool_name, &self.surfaced_state().map) {
+            ResultShape::Wrapped => self.reply_shape(),
+            shape => shape,
+        };
         response_security::shape_meta_result(
             id,
             tool_name,

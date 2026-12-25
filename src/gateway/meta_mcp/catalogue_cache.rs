@@ -19,7 +19,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 
 use super::MetaMcp;
-use crate::gateway::meta_mcp_helpers::build_code_mode_tools;
+use crate::gateway::meta_mcp_tool_defs::build_code_mode_tools_with;
 use crate::gateway::meta_mcp_tool_defs::{
     MetaToolExposure, MetaToolGates, ToolTotal, build_meta_tools_filtered,
     require_gateway_invoke_nonce,
@@ -34,6 +34,8 @@ use crate::protocol::Tool;
 pub(super) struct MetaListKey {
     /// Code Mode's fixed two-tool surface in place of the meta-tools.
     pub(super) code_mode: bool,
+    /// Code Mode's execute tool takes programs and kits.
+    pub(super) programs: bool,
     /// The meta-tools whose backing is attached right now.
     pub(super) gates: MetaToolGates,
     /// The caller's admitted (tool, server) counts, quoted in descriptions.
@@ -50,13 +52,14 @@ pub(super) fn build_catalogue(key: MetaListKey, exposure: &MetaToolExposure) -> 
     CATALOGUE_BUILDS.with(|n| n.set(n.get() + 1));
     let MetaListKey {
         code_mode,
+        programs,
         gates,
         counts: (tool_count, server_count),
         standing,
         nonce,
     } = key;
     let mut tools = if code_mode {
-        exposure.filter(build_code_mode_tools())
+        exposure.filter(build_code_mode_tools_with(programs))
     } else {
         build_meta_tools_filtered(gates, tool_count, server_count, exposure)
     };
@@ -134,6 +137,7 @@ impl MetaMcp {
     ) -> Arc<[Tool]> {
         let key = MetaListKey {
             code_mode: self.code_mode_enabled,
+            programs: self.programs.is_some(),
             gates: MetaToolGates {
                 // The collector is always attached, so its presence was
                 // never a gate. The operator opt-in is.

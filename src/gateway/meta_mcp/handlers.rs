@@ -4,7 +4,7 @@
 
 use super::{
     CallerStanding, InvokeScope, JsonRpcResponse, MetaMcp, RequestId, ToolTotal, Value,
-    build_code_mode_tools, build_discovery_preamble, build_initialize_result, debug,
+    build_code_mode_tools_with, build_discovery_preamble, build_initialize_result, debug,
     extract_client_version, negotiate_version, project_tool_descriptor_trust_card,
     project_tool_descriptors_trust_cards, session_fp, session_key, tool_total,
     tools_list_result_with_trust_cards, warn,
@@ -373,7 +373,9 @@ impl MetaMcp {
         id: RequestId,
         scope: InvokeScope<'_>,
     ) -> JsonRpcResponse {
-        let mut tools = self.meta_tool_exposure.filter(build_code_mode_tools());
+        let mut tools = self
+            .meta_tool_exposure
+            .filter(build_code_mode_tools_with(self.programs.is_some()));
         tools.retain(|tool| CallerStanding::from(scope).permits(&tool.name));
         let mut tool_descriptors =
             project_tool_descriptors_trust_cards("gateway:meta", "mcp-gateway", &tools);

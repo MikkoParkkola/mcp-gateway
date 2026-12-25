@@ -446,6 +446,21 @@ async fn a_wrapped_gateway_execute_answer_is_read_decoded() {
     assert!(relayed_by_bob(&firewall, &short_lines()), "{delivered}");
 }
 
+/// Compact results deliver the backend's blocks themselves: the receipt is
+/// rebuilt from those delivered bytes, not from a wrapper that is not there.
+#[tokio::test]
+async fn a_compact_gateway_execute_answer_keeps_its_receipt() {
+    let (meta, firewall) = relay_meta();
+    let compact =
+        MetaMcp::new(Arc::new(crate::backend::BackendRegistry::new())).with_compact_results(true);
+    let shape = compact.answer_shape("gateway_execute");
+    assert_eq!(shape, AnswerShape::Literal);
+    let value = json!({ "content": [{ "type": "text", "text": short_lines() }] });
+    let delivered = crate::gateway::meta_mcp::compact::reply(value.clone(), false);
+    receipt_after_rebuild_as(&meta, &value, &delivered, shape).await;
+    assert!(relayed_by_bob(&firewall, &short_lines()), "{delivered}");
+}
+
 /// MIK-7939 D6.RELAY.12: a `gateway_invoke` value that is not an object (an
 /// array of lines) is wrapped the same way and read decoded too.
 #[tokio::test]

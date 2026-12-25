@@ -32,9 +32,10 @@ use crate::{Error, Result};
 #[allow(unused_imports)]
 pub(crate) use super::meta_mcp_tool_defs::{
     ToolTotal, build_base_tools, build_code_mode_execute_tool, build_code_mode_search_tool,
-    build_code_mode_tools, build_kill_server_tool, build_list_disabled_capabilities_tool,
-    build_meta_tools, build_reload_capabilities_tool, build_reload_config_tool,
-    build_revive_server_tool, build_set_state_tool, build_stats_tool, build_webhook_status_tool,
+    build_code_mode_tools, build_code_mode_tools_with, build_kill_server_tool,
+    build_list_disabled_capabilities_tool, build_meta_tools, build_reload_capabilities_tool,
+    build_reload_config_tool, build_revive_server_tool, build_set_state_tool, build_stats_tool,
+    build_webhook_status_tool,
 };
 
 // ============================================================================

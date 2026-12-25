@@ -369,7 +369,8 @@ impl MetaMcp {
         let query = raw_query.to_lowercase();
         let limit = extract_search_limit(args);
         let disclosure = crate::gateway::search_disclosure::resolve_search_disclosure(args);
-        let disclosure = asking(caller, disclosure)?;
+        let mut disclosure = asking(caller, disclosure)?;
+        let for_programs = self.lists_signatures(args, &mut disclosure);
         let use_glob = is_glob_pattern(&query);
         let options = CodeModeSearchOptions { use_glob };
 
@@ -414,6 +415,9 @@ impl MetaMcp {
         matches = crate::gateway::search_disclosure::finalize_search_matches(
             matches, disclosure, use_glob, limit,
         );
+        if for_programs {
+            self.trim_to_signatures(&mut matches);
+        }
 
         let suggestions = if matches.is_empty() && !use_glob {
             build_suggestions(&query, &all_tags)
@@ -423,6 +427,7 @@ impl MetaMcp {
 
         let mut out = build_search_response(&query, &matches, total_found, &suggestions);
         self.add_events_to(&mut out, &query, limit, caller, session_id);
+        self.add_kits_to(&mut out, raw_query, session_id, caller);
         self.inspect_discovery_value(caller.authorizer.generation(), &mut out)?;
         Ok(out)
     }
@@ -443,6 +448,9 @@ impl MetaMcp {
         asking(caller, self.refuse_unattested_plan())?;
         #[cfg(test)]
         super::plan_entries::note(self);
+        if super::program_call::asks_for_program(args) {
+            return self.run_program(args, session_id, caller).await;
+        }
         // Chain mode: sequential execution
         if let Some(chain) = args.get("chain").and_then(Value::as_array) {
             return self.execute_chain(chain.clone(), session_id, caller).await;

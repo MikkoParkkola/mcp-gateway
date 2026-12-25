@@ -47,6 +47,8 @@ pub(in crate::gateway) async fn meta_mcp_handler(
         .extensions()
         .get::<crate::gateway::auth::live::CredentialFacts>()
         .and_then(crate::gateway::auth::live::CredentialFacts::token_on_call);
+    // A program's calls come back in as this caller's own (ADR-031).
+    let reenter = super::program_reentry::HttpReentry::for_request(&state, &http_request);
     let dispatch = crate::security::decision_record::with_token(
         token,
         crate::gateway::meta_mcp::sealed_hold::scoped(
@@ -74,7 +76,10 @@ pub(in crate::gateway) async fn meta_mcp_handler(
                                         Box::pin(crate::gateway::delivery_facts::scope(
                                             crate::gateway::meta_mcp::invoke::audit_owner::owned(
                                                 Arc::clone(&state.meta_mcp),
-                                                meta_mcp_dispatch(state, http_request),
+                                                crate::gateway::programs::reentrant(
+                                                    reenter,
+                                                    meta_mcp_dispatch(state, http_request),
+                                                ),
                                             ),
                                         )),
                                     ),

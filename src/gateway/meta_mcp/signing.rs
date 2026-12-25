@@ -429,8 +429,8 @@ impl super::MetaMcp {
     }
 
     /// Whether every call must carry a signing nonce. The web UI mints none
-    /// on a caller's behalf, so its tool route refuses up front (U12).
-    #[cfg(feature = "webui")]
+    /// on a caller's behalf, so its tool route refuses up front (U12); nor can
+    /// a program sign its calls.
     pub(crate) fn requires_call_nonce(&self) -> bool {
         self.nonce_store.is_some() && self.require_nonce
     }

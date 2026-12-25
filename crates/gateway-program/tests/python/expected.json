@@ -1,0 +1,172 @@
+[
+ {
+  "program": "print(1 + 2 * 3, 7 // 2, -7 // 2, -7 % 3, 7 % -3, 2 ** 10, 2 ** -1, 7 / 2, 6 / 2)\nprint(1e16, 1e15, 0.1 + 0.2, 1.0, 1e-5, 0.0001, -0.0, 1.5e300, 123456789.123)\nprint(round(2.5), round(3.5), round(2.675, 2), round(1234, -2), round(1250, -2), round(1.05, 1))\nprint(3 & 5, 3 | 5, 3 ^ 5, ~3, 1 << 4, 256 >> 3, True + 1, not 0)\nprint(1 < 2 < 3, 1 < 3 < 2, 1 == 1.0, True == 1, \"a\" < \"b\", [1, 2] < [1, 3], (1,) == (1,))\nprint(-2 ** 2, (-2) ** 2, 2 ** 3 ** 2, -3 // 2 * 2)",
+  "printed": "7 3 -4 2 -2 1024 0.5 3.5 3.0\n1e+16 1000000000000000.0 0.30000000000000004 1.0 1e-05 0.0001 -0.0 1.5e+300 123456789.123\n2 4 2.67 1200 1200 1.1\n1 7 6 -4 16 32 2 True\nTrue False True True True True True\n-4 4 512 -4\n",
+  "error": null
+ },
+ {
+  "program": "print(1 / 0)",
+  "printed": "",
+  "error": "ZeroDivisionError"
+ },
+ {
+  "program": "print(int(\"x\"))",
+  "printed": "",
+  "error": "ValueError"
+ },
+ {
+  "program": "print(int(\" 42 \"), int(\"ff\", 16), int(3.9), int(-3.9), int(\"1_000\"), float(\"1.5\"), float(\"nan\") != float(\"nan\"))\nprint(str(1.0), repr(\"a'b\"), repr('a\"b\\n'), str(None), str([1, \"a\", None, 1.5]), str({\"a\": (1,)}), {1, }, set())\nprint(bool([]), bool([0]), bool(\"\"), bool(\"0\"), bool(0.0), bool({}))",
+  "printed": "42 255 3 -3 1000 1.5 True\n1.0 \"a'b\" 'a\"b\\n' None [1, 'a', None, 1.5] {'a': (1,)} {1} set()\nFalse True False True False False\n",
+  "error": null
+ },
+ {
+  "program": "s = \"Hello, World\"\nprint(s[0], s[-1], s[1:4], s[:3], s[-3:], s[::-1], s[::2], s[10:2:-2], s[100:], s[-100:2])\nprint(s.lower(), s.upper(), s.title(), s.swapcase(), \"aBC dEF\".capitalize(), \"they're bill's\".title())\nprint(s.find(\"o\"), s.rfind(\"o\"), s.find(\"zz\"), s.count(\"l\"), s.index(\"W\"), s.find(\"o\", 5), s.count(\"o\", 5, 8))\nprint(\"a,b,,c\".split(\",\"), \" a  b \".split(), \"a b c d\".split(None, 2), \"a,b,c\".split(\",\", 1), \"a,b,c\".rsplit(\",\", 1), \"\".split(), \"\".split(\",\"), \" a b c \".rsplit(None, 1))\nprint(\"-\".join([\"a\", \"b\"]), \"x\".join([]), \"ab\".replace(\"a\", \"xx\"), \"aaa\".replace(\"a\", \"b\", 2), \"ab\".replace(\"\", \"-\"))\nprint(\"  x \".strip() + \"|\", \"xxaxx\".strip(\"x\"), \"abc\".lstrip(\"ab\"), \"abc\".rstrip(\"c\"), \"x y\".partition(\" \"), \"xy\".partition(\" \"), \"a.b.c\".rpartition(\".\"))\nprint(\"abc\".startswith(\"ab\"), \"abc\".startswith((\"x\", \"a\")), \"abc\".endswith(\"bc\"), \"12\".isdigit(), \"a1\".isalnum(), \"ab\".isalpha(), \" \".isspace(), \"AB1\".isupper())\nprint(\"7\".zfill(3), \"-7\".zfill(4), \"a\".ljust(3) + \"|\", \"a\".rjust(3), \"a\".center(4) + \"|\", \"ab\".center(5, \"*\"), \"abc\".center(4, \"*\"))\nprint(\"prefix-x\".removeprefix(\"prefix-\"), \"x.py\".removesuffix(\".py\"), \"a\\nb\\r\\nc\".splitlines(), \"ß\".upper(), \"é\" * 3, len(\"éa\"), \"éab\"[1:])",
+  "printed": "H d ell Hel rld dlroW ,olleH Hlo ol lo o  He\nhello, world HELLO, WORLD Hello, World hELLO, wORLD Abc def They'Re Bill'S\n4 8 -1 3 7 8 0\n['a', 'b', '', 'c'] ['a', 'b'] ['a', 'b', 'c d'] ['a', 'b,c'] ['a,b', 'c'] [] [''] [' a b', 'c']\na-b  xxb bba -a-b-\nx| a c ab ('x', ' ', 'y') ('xy', '', '') ('a.b', '.', 'c')\nTrue True True True True True True True\n007 -007 a  |   a  a  | **ab* abc*\nx x ['a', 'b', 'c'] SS ééé 2 ab\n",
+  "error": null
+ },
+ {
+  "program": "x = 3.14159\nn = 1234567\nprint(f\"{x:.2f} {n:,} {n:_} {n:>10} {n:<10}| {n:^11} {'a':>5} {'a':<5}| {'a':^5}| {'a':*^5} {x:8.3f} {x:08.3f} {5:03d} {5:+d} {-5:+d}\")\nprint(f\"{n:x} {n:X} {n:o} {n:b} {n:e} {x:e} {x:g} {0.00001:g} {1e20:g} {0.256:.1%} {1:.0%} {n:,.2f} {n/3:,.1f}\")\nprint(f\"{x!r} {'q'!r} {n=} {x=:.1f} {{literal}} {'nested ' + 'quotes'} {[1,2][0]} {{'a': 1}}\")\nw = 10\nprint(f\"{x:{w}.2f}|{'z':>{w}}|{True} {None} {[1]}\")\nprint(\"{} {} {0}\".format(1, 2) if False else \"{} {}\".format(1, \"b\"), \"{0}-{1}-{0}\".format(\"a\", \"b\"), \"{name:>5}\".format(name=\"x\"), \"{:.1f}\".format(2.25))\nprint(\"%s is %d years, %.2f %5s|%-5s| %05d %%\" % (\"A\", 3, 1.5, \"r\", \"l\", 42), \"%(k)s\" % {\"k\": 1}, \"%x\" % 255)",
+  "printed": "3.14 1,234,567 1_234_567    1234567 1234567   |   1234567       a a    |   a  | **a**    3.142 0003.142 005 +5 -5\n12d687 12D687 4553207 100101101011010000111 1.234567e+06 3.141590e+00 3.14159 1e-05 1e+20 25.6% 100% 1,234,567.00 411,522.3\n3.14159 'q' n=1234567 x=3.1 {literal} nested quotes 1 {'a': 1}\n      3.14|         z|True None [1]\n1 b a-b-a     x 2.2\nA is 3 years, 1.50     r|l    | 00042 % 1 ff\n",
+  "error": null
+ },
+ {
+  "program": "a = [3, 1, 2]\na.append(5); a.extend([7, 8]); a.insert(0, 9); a.insert(-1, 4)\nprint(a, a.pop(), a.pop(0), a, a.index(2), a.count(1), len(a))\na.remove(1); a.reverse(); print(a); a.sort(); print(a); a.sort(reverse=True); print(a, sorted(a), a)\nb = a; b += [1]; print(a, a is b, a[1:3], a[-1], a * 2, [1] + [2], 3 in a, 99 not in a)\na[0] = 100; del a[1]; print(a)\nc = a.copy(); c.clear(); print(c, a != c)\nprint(sorted([\"b\", \"A\", \"c\"], key=str.lower) if False else sorted([\"b\", \"A\", \"c\"], key=lambda s: s.lower()), sorted([(1, \"b\"), (1, \"a\"), (0, \"z\")]), sorted([3, 1, 2], key=lambda v: -v))\nprint(sorted([(1, \"x\"), (0, \"y\"), (1, \"a\")], key=lambda p: p[0], reverse=True))\nprint(min([3, 1]), max(1, 5, 2), min(\"b\", \"a\"), max([1, -9], key=abs), min([], default=7), sum([1, 2.5]), sum([[1], [2]], []))",
+  "printed": "[3, 1, 2, 5, 7, 4] 8 9 [3, 1, 2, 5, 7, 4] 2 1 6\n[4, 7, 5, 2, 3]\n[2, 3, 4, 5, 7]\n[7, 5, 4, 3, 2] [2, 3, 4, 5, 7] [7, 5, 4, 3, 2]\n[7, 5, 4, 3, 2, 1] True [5, 4] 1 [7, 5, 4, 3, 2, 1, 7, 5, 4, 3, 2, 1] [1, 2] True True\n[100, 4, 3, 2, 1]\n[] True\n['A', 'b', 'c'] [(0, 'z'), (1, 'a'), (1, 'b')] [3, 2, 1]\n[(1, 'x'), (1, 'a'), (0, 'y')]\n1 5 a -9 7 3.5 [1, 2]\n",
+  "error": null
+ },
+ {
+  "program": "d = {\"a\": 1, \"b\": 2}\nd[\"c\"] = 3; d[\"a\"] = 10\nprint(d, d.get(\"x\"), d.get(\"x\", 0), d[\"a\"], \"a\" in d, len(d), list(d), list(d.keys()), list(d.values()), list(d.items()))\nprint(d.pop(\"a\"), d, d.pop(\"zz\", None), d.setdefault(\"n\", []), d.setdefault(\"b\", 5), d)\nd.update({\"b\": 9}, z=1); print(d); del d[\"z\"]; print({**d, \"q\": 1}, d | {\"b\": 0})\nfor k, v in d.items(): print(k, v, end=\";\")\nprint()\nprint({k: v for k, v in zip(\"abc\", range(3)) if v}, dict(a=1), dict([(\"x\", 1)]), {1: \"a\", 1.0: \"b\", True: \"c\"}, {(1, 2): 3}[(1, 2)])\nprint({\"a\": 1, \"b\": 2} == {\"b\": 2, \"a\": 1}, dict.fromkeys(\"ab\"), dict.fromkeys([1], 0), d.copy() == d)",
+  "printed": "{'a': 10, 'b': 2, 'c': 3} None 0 10 True 3 ['a', 'b', 'c'] ['a', 'b', 'c'] [10, 2, 3] [('a', 10), ('b', 2), ('c', 3)]\n10 {'b': 2, 'c': 3, 'n': []} None [] 2 {'b': 2, 'c': 3, 'n': []}\n{'b': 9, 'c': 3, 'n': [], 'z': 1}\n{'b': 9, 'c': 3, 'n': [], 'q': 1} {'b': 0, 'c': 3, 'n': []}\nb 9;c 3;n [];\n{'b': 1, 'c': 2} {'a': 1} {'x': 1} {1: 'c'} 3\nTrue {'a': None, 'b': None} {1: 0} True\n",
+  "error": null
+ },
+ {
+  "program": "print({\"a\": 1}[\"b\"])",
+  "printed": "",
+  "error": "KeyError"
+ },
+ {
+  "program": "print([1, 2][5])",
+  "printed": "",
+  "error": "IndexError"
+ },
+ {
+  "program": "s = {3, 1}\ns.add(1); s.discard(9); s.remove(3); s.update([5]); print(sorted(s), len(s), 5 in s)\nprint(sorted({1, 2} | {3}), {1, 2} & {2, 3}, {1, 2} - {2}, sorted({1, 2} ^ {2, 3}), {1} <= {1, 2}, {1, 2} == {2, 1}, {1}.issubset({1}), {1}.isdisjoint([2]))\nprint(sorted({1, 2}.union([3], [4])), {1, 2}.intersection([2]), {1, 2}.difference([1]), sorted({x % 3 for x in range(9)}))",
+  "printed": "[1, 5] 2 True\n[1, 2, 3] {2} {1} [1, 3] True True True True\n[1, 2, 3, 4] {2} {2} [0, 1, 2]\n",
+  "error": null
+ },
+ {
+  "program": "print([x * y for x in range(3) for y in range(3) if x != y], [a for a, b in [(1, 2)]], [[j for j in range(i)] for i in range(3)])\nx = 5\nz = [x for x in range(3)]\nprint(x, z, sum(i * i for i in range(4)), any(i > 2 for i in range(4)), all([]), next((i for i in range(9) if i > 4), None), next((i for i in [] if i), \"none\"))\nprint(list(map(lambda v: v + 1, [1, 2])), list(filter(None, [0, 1, 2])), list(zip([1, 2], \"ab\")), list(enumerate(\"ab\", 1)), list(reversed([1, 2])), list(range(5, 0, -2)))",
+  "printed": "[0, 0, 0, 2, 0, 2] [1] [[], [0], [0, 1]]\n5 [0, 1, 2] 14 True True 5 none\n[2, 3] [1, 2] [(1, 'a'), (2, 'b')] [(1, 'a'), (2, 'b')] [2, 1] [5, 3, 1]\n",
+  "error": null
+ },
+ {
+  "program": "def f(a, b=2, *rest, c=3, **more):\n    return (a, b, rest, c, more)\nprint(f(1), f(1, 2, 3, 4, c=5, d=6), f(b=1, a=0), f(*[1, 2], **{\"c\": 9}))\ndef fact(n):\n    return 1 if n < 2 else n * fact(n - 1)\nprint(fact(15))\ndef outer():\n    n = 0\n    def inc():\n        nonlocal n\n        n += 1\n        return n\n    inc(); inc()\n    return n\nprint(outer())\ntotal = 0\ndef bump(by):\n    global total\n    total += by\nbump(3); bump(4); print(total)\nadders = [lambda v, k=k: v + k for k in range(3)]\nprint([g(10) for g in adders])",
+  "printed": "(1, 2, (), 3, {}) (1, 2, (3, 4), 5, {'d': 6}) (0, 1, (), 3, {}) (1, 2, (), 9, {})\n1307674368000\n2\n7\n[10, 11, 12]\n",
+  "error": null
+ },
+ {
+  "program": "def f(a): return a\nf()",
+  "printed": "",
+  "error": "TypeError"
+ },
+ {
+  "program": "def f(a): return a\nf(1, 2)",
+  "printed": "",
+  "error": "TypeError"
+ },
+ {
+  "program": "def f(a): return a\nf(1, b=2)",
+  "printed": "",
+  "error": "TypeError"
+ },
+ {
+  "program": "def f():\n    print(v)\n    v = 1\nv = 0\nf()",
+  "printed": "",
+  "error": "UnboundLocalError"
+ },
+ {
+  "program": "print(undefined_name)",
+  "printed": "",
+  "error": "NameError"
+ },
+ {
+  "program": "for i in range(10):\n    if i == 3: continue\n    if i == 6: break\n    print(i, end=\" \")\nelse:\n    print(\"never\")\nfor i in []: pass\nelse: print(\"else ran\")\nn = 0\nwhile n < 3:\n    n += 1\nelse:\n    print(\"while else\", n)\nwhile True:\n    n -= 1\n    if not n: break\nprint(n)",
+  "printed": "0 1 2 4 5 else ran\nwhile else 3\n0\n",
+  "error": null
+ },
+ {
+  "program": "try:\n    {}[\"k\"]\nexcept KeyError as e:\n    print(\"key\", e, type(e).__name__)\ntry:\n    int(\"z\")\nexcept (TypeError, ValueError) as e:\n    print(e)\nelse:\n    print(\"no\")\nfinally:\n    print(\"fin\")\ndef g():\n    try:\n        return 1\n    finally:\n        print(\"cleanup\")\nprint(g())\ntry:\n    raise ValueError(\"bad thing\")\nexcept Exception as e:\n    print(repr(e), str(e), isinstance(e, ValueError), isinstance(e, KeyError), e.args)\ntry:\n    try:\n        1 / 0\n    except ZeroDivisionError:\n        raise\nexcept ArithmeticError as e:\n    print(\"outer\", e)\ntry:\n    [].pop()\nexcept IndexError: print(\"empty\")\ntry:\n    assert 1 == 2, \"math works\"\nexcept AssertionError as e: print(e)\ntry:\n    None.x\nexcept AttributeError: print(\"attr\")\ntry:\n    \"a\" + 1\nexcept TypeError: print(\"type\")",
+  "printed": "key 'k' KeyError\ninvalid literal for int() with base 10: 'z'\nfin\ncleanup\n1\nValueError('bad thing') bad thing True False ('bad thing',)\nouter division by zero\nempty\nmath works\nattr\ntype\n",
+  "error": null
+ },
+ {
+  "program": "raise RuntimeError(\"stop\")",
+  "printed": "",
+  "error": "RuntimeError"
+ },
+ {
+  "program": "a, b = 1, 2\na, b = b, a\n(c, d), e = (3, 4), 5\nf, *g = [1, 2, 3]\n*h, i = \"abc\"\nprint(a, b, c, d, e, f, g, h, i)\nx = y = []\nx.append(1); print(y)\nm = [[0] * 2 for _ in range(2)]; m[1][0] = 5; print(m)\nif (n := len(\"abc\")) > 2: print(n)\nq = {\"a\": {\"b\": [1, {\"c\": 2}]}}; q[\"a\"][\"b\"][1][\"c\"] += 5; print(q)\nprint(1 if a else 2, a and b, a or b, 0 or \"x\", None and 1, a if a > 5 else -a)",
+  "printed": "2 1 3 4 5 1 [2, 3] ['a', 'b'] c\n[1]\n[[0, 0], [5, 0]]\n3\n{'a': {'b': [1, {'c': 7}]}}\n1 1 2 x None -2\n",
+  "error": null
+ },
+ {
+  "program": "a, b = [1, 2, 3]",
+  "printed": "",
+  "error": "ValueError"
+ },
+ {
+  "program": "import json, re, math\nfrom collections import Counter, defaultdict\nfrom datetime import datetime, date, timedelta\nprint(json.loads('{\"a\": [1, 2.5, null, true, \"x\"]}'), json.dumps({\"a\": 1}, indent=2))\nprint(re.findall(r\"\\d+\", \"a1b22\"), re.sub(r\"(\\w)(\\d)\", r\"\\2\\1\", \"a1 b2\"), re.search(r\"(?P<n>\\d+)\", \"ab12c\").group(\"n\"), re.split(r\"[,;]\\s*\", \"a, b;c\"), re.match(\"b\", \"ab\"))\nm = re.search(r\"(\\w+)@(\\w+)\", \"mail joe@site now\"); print(m.group(0), m.group(1), m.groups(), m.start(), m.end(), m[2], m.span(1))\nprint(re.findall(r\"(\\w)=(\\d)\", \"a=1 b=2\"), bool(re.fullmatch(r\"[a-z]+\", \"abc\")), re.sub(\"a\", lambda m: m.group(0).upper(), \"banana\"), re.compile(\"x\", re.I).findall(\"xX\"), re.sub(\"a\", \"b\", \"aaa\", count=1))\nprint(math.floor(-1.5), math.ceil(1.2), math.sqrt(16), math.pi, math.log(math.e), round(math.sin(1), 5), math.isnan(math.nan))\nc = Counter(\"abracadabra\"); print(c.most_common(2), c[\"a\"], c[\"zz\"], sum(c.values()), dict(c))\nc.update(\"bb\"); print(c[\"b\"])\ng = defaultdict(list); g[\"x\"].append(1); g[\"y\"]; print(dict(g), len(g))\nh = defaultdict(int); h[\"a\"] += 5; print(h[\"a\"], h[\"b\"])\nd = date(2024, 2, 28) + timedelta(days=2); print(d, d.isoformat(), d.weekday(), d.strftime(\"%A %d %B %Y %j\"), (date(2024, 12, 25) - d).days, d.year, d.month, d < date(2025, 1, 1))\nt = datetime(2024, 5, 6, 7, 8, 9); print(t, t.isoformat(), t.strftime(\"%Y-%m-%d %H:%M:%S %p %I %a %b %y\"), t.date(), (t - datetime(2024, 5, 5)).total_seconds(), t + timedelta(hours=20), t.replace(hour=0))\nprint(datetime.strptime(\"2024-01-31 10:20\", \"%Y-%m-%d %H:%M\"), datetime.fromisoformat(\"2024-01-31T10:20:30\"), date.fromisoformat(\"2024-02-29\"), date(2021, 1, 3).isocalendar()[1], timedelta(days=1, hours=2), timedelta(seconds=-1))",
+  "printed": "{'a': [1, 2.5, None, True, 'x']} {\n  \"a\": 1\n}\n['1', '22'] 1a 2b 12 ['a', 'b', 'c'] None\njoe@site joe ('joe', 'site') 5 13 site (5, 8)\n[('a', '1'), ('b', '2')] True bAnAnA ['x', 'X'] baa\n-2 2 4.0 3.141592653589793 1.0 0.84147 True\n[('a', 5), ('b', 2)] 5 0 11 {'a': 5, 'b': 2, 'r': 2, 'c': 1, 'd': 1}\n4\n{'x': [1], 'y': []} 2\n5 0\n2024-03-01 2024-03-01 4 Friday 01 March 2024 061 299 2024 3 True\n2024-05-06 07:08:09 2024-05-06T07:08:09 2024-05-06 07:08:09 AM 07 Mon May 24 2024-05-06 112089.0 2024-05-07 03:08:09 2024-05-06 00:08:09\n2024-01-31 10:20:00 2024-01-31 10:20:30 2024-02-29 53 1 day, 2:00:00 -1 day, 23:59:59\n",
+  "error": null
+ },
+ {
+  "program": "from datetime import date\nprint(date(2023, 2, 29))",
+  "printed": "",
+  "error": "ValueError"
+ },
+ {
+  "program": "import statistics\nprint(statistics.mean([1, 2, 4]), statistics.median([3, 1, 2]), statistics.median([1, 2, 3, 4]), statistics.mean([1, 3]))\nprint(isinstance(1, int), isinstance(True, int), isinstance(\"a\", (int, str)), isinstance([], list), type(1).__name__, type(\"a\") == str, type([]) is list, isinstance(None, dict))\nprint(abs(-3), abs(-2.5), divmod(7, 2), pow(2, 3), ord(\"a\"), chr(98), len(range(0, 10, 3)), range(3)[1], list(range(3))[-1], 5 in range(0, 10, 5), callable(print))\nprint(1, \"a\", None, sep=\"-\", end=\"!\\n\")\nprint(\"\"\"multi\nline\"\"\", 'con' 'cat', r\"raw\\n\", \"tab\\tx\", \"\\u00e9\\x41\", \"nb\")",
+  "printed": "2.3333333333333335 2 2.5 2\nTrue True True True int True True False\n3 2.5 (3, 1) 8 97 b 4 1 2 True True\n1-a-None!\nmulti\nline concat raw\\n tab\tx éA nb\n",
+  "error": null
+ },
+ {
+  "program": "def walk(node, depth=0):\n    out = [(depth, node[\"name\"])]\n    for kid in node.get(\"kids\", []):\n        out += walk(kid, depth + 1)\n    return out\ntree = {\"name\": \"r\", \"kids\": [{\"name\": \"a\", \"kids\": [{\"name\": \"b\"}]}, {\"name\": \"c\"}]}\nfor depth, name in walk(tree): print(\"  \" * depth + name)\nrows = [{\"city\": \"Oslo\", \"pop\": 700000}, {\"city\": \"Rome\", \"pop\": 2800000}, {\"city\": \"Bern\", \"pop\": 134000}]\nbest = max(rows, key=lambda r: r[\"pop\"])\nprint(best[\"city\"], sorted(rows, key=lambda r: (-r[\"pop\"], r[\"city\"]))[1][\"city\"], \", \".join(f\"{r['city']}: {r['pop']:,}\" for r in rows))\ngroups = {}\nfor r in rows: groups.setdefault(len(str(r[\"pop\"])), []).append(r[\"city\"])\nprint(groups)",
+  "printed": "r\n  a\n    b\n  c\nRome Oslo Oslo: 700,000, Rome: 2,800,000, Bern: 134,000\n{6: ['Oslo', 'Bern'], 7: ['Rome']}\n",
+  "error": null
+ },
+ {
+  "program": "x: int = 3\ndef typed(a: int, b: \"str\" = \"x\") -> str:\n    \"\"\"Doc.\"\"\"\n    return b * a\nprint(typed(x))\nlam = lambda *a, **k: (a, k)\nprint(lam(1, z=2), (lambda: 5)())\ndata = [1, 2, 3, 4, 5, 6]\nprint(data[1:-1:2], data[::-1][:2], [*data[:2], *\"ab\"], (1, *[2]), {*[1]}, not data, -data[0])\ni = 10; i -= 3; i *= 2; i //= 3; i **= 2; i %= 7; print(i)\ns = \"\"\nfor ch in \"abc\":\n    s += ch.upper() + \".\"\nprint(s, \"b\" in s, \"B\" in s, \"a\" not in s)\nprint([1, 2, 3] == [1, 2, 3.0], [1] is [1], None is None, 1 != 2, \"x\" * 0 == \"\")",
+  "printed": "xxx\n((1,), {'z': 2}) 5\n[2, 4] [6, 5] [1, 2, 'a', 'b'] (1, 2) {1} False -1\n2\nA.B.C. False True True\nTrue False True True True\n",
+  "error": null
+ },
+ {
+  "program": "nan = float(\"nan\")\nprint(sorted([3, nan, 1]) is not None, max(1, 2.5), 10 ** 18, 0.1 * 3, 1e100, 5 // 0.3, -5.5 % 2, 5.0 // 2)\nprint(100000000000000000000.0, 1.0e22, 1e21, 123456789012345680.0, float(\"inf\"), -float(\"inf\"), 0.1 + 0.7)",
+  "printed": "True 2.5 1000000000000000000 0.30000000000000004 1e+100 16.0 0.5 2.0\n1e+20 1e+22 1e+21 1.2345678901234568e+17 inf -inf 0.7999999999999999\n",
+  "error": null
+ },
+ {
+  "program": "print(sorted([1, \"a\"]))",
+  "printed": "",
+  "error": "TypeError"
+ },
+ {
+  "program": "print(len(5))",
+  "printed": "",
+  "error": "TypeError"
+ },
+ {
+  "program": "for x in 5: pass",
+  "printed": "",
+  "error": "TypeError"
+ },
+ {
+  "program": "print(\"abc\".nope())",
+  "printed": "",
+  "error": "AttributeError"
+ },
+ {
+  "program": "print([1, 2, 3].index(9))\n",
+  "printed": "",
+  "error": "ValueError"
+ }
+]

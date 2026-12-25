@@ -58,7 +58,7 @@ use crate::{backend::BackendRegistry, cache::ResponseCache};
 use crate::{stats::UsageStats, tool_registry::ToolRegistry};
 
 use super::meta_mcp_helpers::{
-    build_code_mode_tools, build_discovery_preamble, build_initialize_result,
+    build_code_mode_tools_with, build_discovery_preamble, build_initialize_result,
     extract_client_version, extract_required_str,
 };
 use super::meta_mcp_tool_defs::{MetaToolExposure, ToolTotal};
@@ -82,10 +82,12 @@ mod chain_interim;
 #[cfg(tp2)]
 #[cfg(test)]
 mod chain_interim_tests;
+pub(in crate::gateway::meta_mcp) mod compact;
 mod confirmation;
 pub(crate) mod counting;
 #[cfg(test)]
 pub(crate) mod plan_entries;
+mod program_call;
 mod warn_limit;
 // Read only by the `firewall` collusion rows.
 #[cfg(all(test, feature = "cost-governance", feature = "firewall"))]
@@ -295,6 +297,10 @@ pub struct MetaMcp {
     /// The dispatch sites' connect offer (MIK-6745 §9.2); `None` until installed.
     pub(super) connect_offers: RwLock<Option<Arc<crate::gateway::router::ConnectOffers>>>,
     pub(super) code_mode_enabled: bool,
+    /// Runs programs and kits; `None` with `code_mode.programs` off.
+    pub(super) programs: Option<Arc<crate::gateway::programs::Programs>>,
+    /// `meta_mcp.compact_results`.
+    pub(super) compact_results: bool,
     /// Whether this gateway serves more than one principal (ADR-008 INV-2).
     ///
     /// Set at startup to `auth.enabled && (api_keys > 1 || oidc configured)`.
@@ -606,6 +612,8 @@ impl<'a> DispatchTarget<'a> {
 enum ResultShape {
     /// The synchronous meta-tool reply: `wrap_tool_success`, unchanged.
     Wrapped,
+    /// The same reply under `meta_mcp.compact_results`: said once, and small.
+    Compact,
     /// The tool's result as it came back, for a task to settle on.
     Native,
 }

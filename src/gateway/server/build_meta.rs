@@ -238,6 +238,17 @@ impl Gateway {
         )
         .with_profile_registry(profile_registry)
         .with_code_mode(self.config.code_mode.enabled)
+        .with_programs(self.config.code_mode.programs.then(|| {
+            let code_mode = &self.config.code_mode;
+            let kits = code_mode.kits_dir.as_deref();
+            crate::gateway::programs::Programs::new(
+                code_mode.program_max_calls,
+                code_mode.program_timeout,
+                kits.map(crate::gateway::programs::Kits::load)
+                    .unwrap_or_default(),
+            )
+        }))
+        .with_compact_results(self.config.meta_mcp.compact_results)
         .with_projection_mode(self.config.meta_mcp.projection_mode)
         .with_surfaced_tools(self.config.meta_mcp.surfaced_tools.clone())
         .with_exposed_meta_tools(&self.config.meta_mcp.exposed_meta_tools)

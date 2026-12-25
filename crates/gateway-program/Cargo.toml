@@ -1,0 +1,30 @@
+[package]
+name = "gateway-program"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+authors = ["Mikko Parkkola <mikko.parkkola@iki.fi>"]
+description = "A small interpreter for model-written programs: a Python subset with hard limits and no file, network or clock access"
+license = "PolyForm-Noncommercial-1.0.0"
+repository = "https://github.com/MikkoParkkola/mcp-gateway"
+
+[dependencies]
+indexmap = "2"
+regex = "1"
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+# An interpreter reads best with short operand names.
+similar_names = "allow"
+many_single_char_names = "allow"
+format_push_string = "allow"
+unused_self = "allow"

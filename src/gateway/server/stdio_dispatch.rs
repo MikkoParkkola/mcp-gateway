@@ -234,7 +234,7 @@ impl Gateway {
         // MIK-7887.RECEIPT.4: the receipt describes the delivered answer, with
         // the stamps its era got; the judge can only replace the answer.
         {
-            let shape = super::super::meta_mcp::invoke::relay::AnswerShape::of(&external_tool);
+            let shape = meta_mcp.answer_shape(&external_tool);
             meta_mcp.rebuild_receipt_from_final(response.result.as_ref(), stamps, shape);
         }
         // MIK-7920: recorded after the judge, then settled, by the caller

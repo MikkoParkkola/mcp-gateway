@@ -24,6 +24,7 @@ fn builds() -> usize {
 fn base() -> MetaListKey {
     MetaListKey {
         code_mode: false,
+        programs: false,
         gates: MetaToolGates {
             stats: false,
             reload: false,
@@ -44,6 +45,7 @@ fn one_input_changed() -> Vec<(&'static str, MetaListKey)> {
     // gets a row below: the rows are the proof that each input misses.
     let MetaListKey {
         code_mode: _,
+        programs: _,
         gates,
         counts: _,
         standing: _,
@@ -113,6 +115,13 @@ fn one_input_changed() -> Vec<(&'static str, MetaListKey)> {
             },
         ),
         ("nonce", MetaListKey { nonce: true, ..b }),
+        (
+            "programs",
+            MetaListKey {
+                programs: true,
+                ..b
+            },
+        ),
     ]
 }
 

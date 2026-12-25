@@ -126,6 +126,7 @@ include = [
 members = [
     "crates/gateway-access",
     "crates/gateway-core",
+    "crates/gateway-program",
     "crates/gateway-migrate",
     "crates/gateway-race",
     "crates/gateway-undo",
@@ -183,6 +184,7 @@ anyhow = "1.0"
 
 # Async utilities
 futures = "0.3"
+gateway-program = { path = "crates/gateway-program", version = "0.1.0" }
 async-trait = "0.1"
 tokio-util = { version = "0.7", features = ["codec", "io"] }
 tokio-stream = { version = "0.1", features = ["sync"] }

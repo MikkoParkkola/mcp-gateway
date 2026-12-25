@@ -32,6 +32,23 @@ impl MetaMcp {
         self
     }
 
+    /// Let `gateway_execute` run programs and kits (ADR-031).
+    #[must_use]
+    pub(crate) fn with_programs(
+        mut self,
+        programs: Option<crate::gateway::programs::Programs>,
+    ) -> Self {
+        self.programs = programs.map(Arc::new);
+        self
+    }
+
+    /// Answer `gateway_invoke` and `gateway_execute` compactly.
+    #[must_use]
+    pub fn with_compact_results(mut self, enabled: bool) -> Self {
+        self.compact_results = enabled;
+        self
+    }
+
     /// Restrict which meta-tools this gateway exposes (consuming builder).
     ///
     /// An empty list exposes every meta-tool. A non-empty list is an allow-list:

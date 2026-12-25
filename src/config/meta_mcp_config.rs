@@ -96,6 +96,13 @@ pub struct MetaMcpConfig {
     /// by name. The flag governs enumeration only — dispatch is unchanged.
     #[serde(default)]
     pub expose_stats_tool: bool,
+    /// Deliver each `gateway_invoke` and `gateway_execute` answer once and
+    /// compact: the tool's own content blocks, with JSON text stripped of its
+    /// whitespace and a `structuredContent` that only repeats the text left
+    /// out. Off by default: a client that reads the pretty-printed wrapper
+    /// keeps it. A tool called by its own name keeps its `structuredContent`.
+    #[serde(default)]
+    pub compact_results: bool,
 }
 
 impl Default for MetaMcpConfig {
@@ -109,6 +116,7 @@ impl Default for MetaMcpConfig {
             projection_mode: crate::projection::ProjectionMode::default(),
             exposed_meta_tools: Vec::new(),
             expose_stats_tool: false,
+            compact_results: false,
         }
     }
 }
