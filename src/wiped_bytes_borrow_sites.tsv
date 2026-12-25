@@ -14,6 +14,7 @@ src/commands/login.rs	attempt	BORROW:1	the key checked as text in place, lent to
 src/commands/login.rs	read_key	BORROW:1	the guarded input checked and copied into its own owner, the stripped key (:59)
 src/commands/login.rs	run_login_command	BORROW:1	the key checked as text in place, lent to the final print's redaction gate
 src/commands/saved_login.rs	credential_for	PERMANENT:1	the saved login's key checked and copied out as the bearer the transport sends, as MCP_GATEWAY_TOKEN's value is; a hand-out by design, ruled by lead, 2026-12-10 (:96)
+src/commands/migrate/undo.rs	load	BORROW:1	the record of a move parsed in place; the earlier configs it holds become plain Strings for the write back, the writer's buffer, B7
 src/config/config_file.rs	ConfigFile::of_text	BORROW:1	the reserved-name scan reads the text in place (:71)
 src/config/config_file.rs	ConfigFile::text	BORROW:1	ConfigFile::text lends &str to the loader's readers, which keep nothing (delta :78) (:87)
 src/config/config_file.rs	ConfigFile as Provider::data	BORROW:1	the figment provider parses the text in place (:217)

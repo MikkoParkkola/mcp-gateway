@@ -184,8 +184,8 @@ fn the_test_file_rule_skips_only_test_files() {
 }
 
 /// The production files (test files left out) that call the recovery-class
-/// and config-class guarded reads, pinned: only crash recovery's file calls
-/// the recovery read, and the config read has a fixed set of calling files,
+/// and config-class guarded reads, pinned: only crash recovery's files and
+/// the way back from a move call the recovery read, and the config read has a fixed set of calling files,
 /// so a new calling file of either fails here and is a reviewed change. It
 /// pins files, not the paths each call is handed.
 #[test]
@@ -214,6 +214,9 @@ fn the_recovery_and_config_reads_have_their_known_callers() {
     assert_eq!(
         callers("read_recovery_text("),
         [
+            // `migrate --undo` reads the record of a move, which holds
+            // earlier configs and is written back as gateway.yaml.
+            "commands/migrate/undo.rs",
             "config/secret_file.rs",
             "config_persistence_journal.rs",
             "config_persistence_journal_v2_drain.rs",

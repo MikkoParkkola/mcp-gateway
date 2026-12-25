@@ -702,8 +702,8 @@ fn file_identity(path: &Path) -> std::io::Result<(u64, u128)> {
     crate::security::transparency_log::rotation::path_id(path)
 }
 
-/// [`read_config_text`] for a replace journal or its staged original: the
-/// same rule, with a refusal that never suggests fixing the file's owner or
+/// [`read_config_text`] for a replace journal, its staged original or the
+/// record of a move from another gateway: the same rule, with a refusal that never suggests fixing the file's owner or
 /// mode ([`SecretFile::RecoveryFile`]).
 ///
 /// # Errors
