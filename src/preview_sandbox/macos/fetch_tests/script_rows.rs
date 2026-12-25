@@ -131,7 +131,8 @@ fn leaves_two(mark: &str, _: Kill, _: scan::Preview) -> Scanned {
 
 /// FETCH.2. Kills "the scan between the phases is removed, or its verdict
 /// ignored": a survivor of the first step refuses the preview by pid, npm's
-/// second step never runs, and the home it may still hold is kept.
+/// second step never runs, and the home it may still hold is kept attached,
+/// which the refusal says as well.
 #[test]
 fn a_survivor_refuses_the_run_and_is_listed_by_pid() {
     on_rig(|rig| async move {
@@ -139,8 +140,14 @@ fn a_survivor_refuses_the_run_and_is_listed_by_pid() {
         let refusal = start(&rig, &tree, 0, leaves_two)
             .await
             .expect_err("refused");
-        let why = "the fetch's sweep (not confirmed ended after the scan: pid 412, 418)";
-        assert_eq!(refusal, Refusal::Step(why.to_owned()));
+        let Refusal::Step(said) = &refusal else {
+            panic!("{refusal:?}");
+        };
+        // The step's group may be named between the two, if its kill was sent.
+        assert!(said.starts_with("the fetch's sweep ("), "{said}");
+        let left = "processes found, not killed: 412, 418; \
+                    the cleanup of its home image was not confirmed)";
+        assert!(said.ends_with(left), "{said}");
 
         let mark = SURVIVED.lock().expect("lock").take().expect("the scan ran");
         let folder = rig.prepared.folder().path();

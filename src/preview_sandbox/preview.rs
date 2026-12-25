@@ -15,15 +15,83 @@ use super::macos;
 pub(crate) struct Ended {
     /// The whole end was confirmed: every process ended, the home removed.
     pub(crate) clean: bool,
-    /// Processes outside the preview's group that were killed and then
-    /// confirmed ended. Always empty on Linux, whose namespace takes them.
+    /// The kill of the preview's process group; `None` when it was already
+    /// empty, or there was none to kill. Always `None` on Linux.
+    pub(crate) group: Option<GroupKill>,
+    /// Processes outside the preview's group whose kill was sent; after a
+    /// clean end each is confirmed ended as well. Always empty on Linux,
+    /// whose namespace takes them.
     pub(crate) killed: Vec<u32>,
-    /// Processes killed or not confirmed ended: a scan that did not settle
-    /// cannot tell those two apart. Always empty on Linux.
+    /// Processes an end that is not clean found and did not kill. Always
+    /// empty on Linux.
     pub(crate) left: Vec<u32>,
+    /// The macOS scan did not settle, so processes it does not name may be
+    /// left. Always `false` on Linux.
+    pub(crate) unsettled: bool,
     /// Why the macOS memory watchdog ended the preview, in its fixed words;
     /// `None` when it did not. Always `None` on Linux.
     pub(crate) cause: Option<&'static str>,
+    /// The macOS home image's detach was started and is not known to be
+    /// done: it failed, or still runs. Always `false` on Linux.
+    pub(crate) home_unconfirmed: bool,
+}
+
+/// What a preview's end knows before its slow last step, for an answer that
+/// cannot wait for that step; empty until then, and always on Linux.
+pub(crate) type Known = std::sync::Arc<std::sync::OnceLock<Ended>>;
+
+impl Ended {
+    /// This end, its killed processes led by those of the preview's fetch.
+    fn with_fetch(mut self, mut fetch_killed: Vec<u32>) -> Self {
+        fetch_killed.append(&mut self.killed);
+        self.killed = fetch_killed;
+        self
+    }
+
+    /// What an end that is not clean says of the processes: what it killed,
+    /// and what it found and did not kill; then of the home, if its cleanup
+    /// is open. A kill that was sent is not a process seen ended, and the
+    /// words say so. Pids only, never a name or a path. Empty on Linux.
+    #[allow(
+        dead_code,
+        reason = "without the web UI's preview route nothing reads it"
+    )]
+    pub(crate) fn unconfirmed(&self) -> Vec<String> {
+        let mut parts = Vec::new();
+        if let Some(group) = self.group {
+            let done = if group.killed { "killed" } else { "not killed" };
+            parts.push(format!("process group {} {done}", group.pid));
+        }
+        for (what, pids) in [
+            ("processes killed, end not confirmed", &self.killed),
+            ("processes found, not killed", &self.left),
+        ] {
+            if !pids.is_empty() {
+                let pids: Vec<String> = pids.iter().map(ToString::to_string).collect();
+                parts.push(format!("{what}: {}", pids.join(", ")));
+            }
+        }
+        if self.unsettled && self.left.is_empty() {
+            parts.push("the scan could not confirm that no other process is left".to_owned());
+        }
+        if self.home_unconfirmed {
+            parts.push("the cleanup of its home image was not confirmed".to_owned());
+        }
+        parts
+    }
+}
+
+/// What the kill of a macOS preview's process group did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(
+    dead_code,
+    reason = "without the web UI's preview route nothing reads it"
+)]
+pub(crate) struct GroupKill {
+    /// The group's id, which is its leader's pid.
+    pub(crate) pid: u32,
+    /// The kill was sent; `false` when the system did not take it.
+    pub(crate) killed: bool,
 }
 
 /// The running sandbox of one preview, by its end of life. On Linux the
@@ -35,6 +103,31 @@ pub(crate) struct Ended {
 #[derive(Debug)]
 pub struct Preview {
     inner: Inner,
+    /// Processes that the end of a macOS fetch's steps killed, before the run
+    /// started; the preview's own end names them among its killed ones.
+    fetch_killed: Vec<u32>,
+}
+
+/// [`Known`], and what the preview's fetch killed before it.
+#[allow(
+    dead_code,
+    reason = "without the web UI's preview route nothing reads it"
+)]
+pub(crate) struct Told {
+    known: Known,
+    fetch_killed: Vec<u32>,
+}
+
+#[allow(
+    dead_code,
+    reason = "without the web UI's preview route nothing reads it"
+)]
+impl Told {
+    /// What the end has told by now; the default when it told nothing yet.
+    pub(crate) fn so_far(self) -> Ended {
+        let ended = self.known.get().cloned().unwrap_or_default();
+        ended.with_fetch(self.fetch_killed)
+    }
 }
 
 #[derive(Debug)]
@@ -60,6 +153,7 @@ impl Preview {
     pub(crate) fn new(child: tokio::process::Child) -> Self {
         Self {
             inner: Inner::Child(child),
+            fetch_killed: Vec::new(),
         }
     }
 
@@ -68,7 +162,15 @@ impl Preview {
     pub(crate) fn guarded(guard: macos::launch::Guard) -> Self {
         Self {
             inner: Inner::Guard(Box::new(guard)),
+            fetch_killed: Vec::new(),
         }
+    }
+
+    /// This preview, after a fetch whose steps' ends killed `killed`.
+    #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+    pub(crate) fn after_fetch(mut self, killed: Vec<u32>) -> Self {
+        self.fetch_killed = killed;
+        self
     }
 
     /// Waits for the preview's natural end and gives its exit status.
@@ -115,6 +217,24 @@ impl Preview {
         }
     }
 
+    /// Where this preview's end puts what it knows before its slow last
+    /// step: taken before [`Preview::finish`], read when that ran too long.
+    #[allow(
+        dead_code,
+        reason = "without the web UI's preview route nothing reads it"
+    )]
+    pub(crate) fn known(&self) -> Told {
+        let known = match &self.inner {
+            Inner::Child(_) => Known::default(),
+            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+            Inner::Guard(guard) => guard.known(),
+        };
+        Told {
+            known,
+            fetch_killed: self.fetch_killed.clone(),
+        }
+    }
+
     /// Sends the kill now, without waiting: the teardown starts before any
     /// task that reaps the preview has run.
     ///
@@ -139,7 +259,7 @@ impl Preview {
 
     /// [`Preview::end`], with the processes a macOS end names.
     pub(crate) async fn finish(self) -> Ended {
-        match self.inner {
+        let ended = match self.inner {
             Inner::Child(mut child) => {
                 let _ = child.start_kill();
                 Ended {
@@ -151,6 +271,7 @@ impl Preview {
             Inner::Guard(mut guard) => tokio::task::spawn_blocking(move || guard.finish())
                 .await
                 .unwrap_or_default(),
-        }
+        };
+        ended.with_fetch(self.fetch_killed)
     }
 }

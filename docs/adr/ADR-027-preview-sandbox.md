@@ -359,9 +359,10 @@ start and the reuse, and the reuse itself to land in the milliseconds between th
 `exec`s itself with an empty environment, or drops the marker by an exec while a marked child lives on, is not found;
 it is still sandboxed with no network. The scan runs after the fetch phase as well as after the run phase. No text
 on macOS says the processes are "gone" or "stopped"; it reports the group
-kill and the scan. The answer names processes by pid only: after a clean end, the ones killed outside the group
-(`teardown.killed`, left out when there are none); in the 500, the ones "killed or not confirmed ended", which an
-unclean scan cannot tell apart. Two limits: a teardown that passes its 5 s cap answers without pids, and a server
+kill and the scan. The answer names processes by pid only: after a clean end, the group killed (`teardown.group`)
+and the processes killed outside it (`teardown.killed`), each left out when there is none; in the 500, the group,
+"killed" or "not killed", then the processes "killed, end not confirmed" and those "found, not killed"; a scan that
+did not settle and found nobody to name there says it could not confirm that no other process is left. Two limits: a teardown that passes its 5 s cap answers without pids, and a server
 that failed by itself is answered with that failure alone. A preview the memory watchdog killed before
 it answered gets the watchdog's reason, as a 502 like any server that died early, or within the 500; a listing
 finished before the kill is still answered, with the reason as `teardown.cause`, which the page shows.
@@ -429,9 +430,12 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   is mounted at the mount point, the image's disk node is gone, and a fresh read lists our image
   nowhere (the node can stay for a moment after a detach that succeeded: on macOS 26.7.3 under load 16
   of 298, 15 of them gone within 2.3 s and one still there after 10 s; so while only the node is left,
-  or a read is unknown, both are looked at again for up to 10 s); or, for a folder a dead gateway run left with no disk on record and no entry of ours to
-  detach, nothing is mounted at the mount point and either the image file is already gone (it is only
-  ever unlinked with evidence) or a fresh, complete read lists our image nowhere. A failed
+  or a read is unknown, both are looked at again for up to 10 s); or, for a folder a dead gateway run or a failed create left with no disk on record and no entry of ours to
+  detach, nothing is mounted at the mount point and a fresh, complete read lists our image nowhere. A
+  missing image file is no evidence: `hdiutil create` attaches the image itself to format it, and when it
+  fails with "Resource busy" it removes the file and leaves the disk attached (macOS 26.7.3: 8 of 3,599
+  creates on two idle Macs, all 8 left attached). Our entry is therefore found by our exact path even
+  when the file is gone. A failed create or
   attach (it erred, timed out or was refused) reads the binding again, and only our one entry, at our
   mount point or attached with no mount, is detached, plainly: up to three tries, each behind its own
   fresh read. The reads and
@@ -480,10 +484,10 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   folder that lost only its lock file is not used again, and nothing unsafe follows: a folder with no
   lock file beside it is never touched, so at worst what is in it stays behind for the user to delete.
 - *Clearing during an unfinished attach (known limit).* A left folder with no entry in the listing is
-  cleared on that listing and the empty mount point alone, since no disk is known to check. This can be
-  wrong when three things meet: a gateway died during an attach and its `hdiutil` was killed too, so the
-  lock is free; the system still finishes that attach; and the next gateway run clears in the moment before
-  the listing shows the image and the volume is mounted. The image file is then removed while its disk is
+  cleared on the listing and the empty mount point alone, since no disk is known to check. The listing is
+  read again for up to 10 s, and an entry that shows up is detached first. This can still be wrong when
+  three things meet: a gateway died during an attach and its `hdiutil` was killed too, so the lock is
+  free; the system still finishes that attach; and it takes longer than those 10 s. The image file is then removed while its disk is
   attached. It holds only a preview's throwaway home; the idle disk stays until it is detached or the Mac
   restarts.
 

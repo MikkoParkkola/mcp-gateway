@@ -38,6 +38,34 @@ pub(crate) struct Judged {
     pub(crate) definition: Option<super::CapabilityDefinition>,
 }
 
+/// The lock's part of admitting a file at (`root`, `relative`) whose bytes
+/// digest to `sha256` and parse to `name`: its verdict, and why it is refused
+/// when the lock refuses it. One decision for a load and for an accept's
+/// sweep, so the two cannot drift; the structural checks stay with the load.
+pub(crate) fn lock_admits(
+    lock: &Lock,
+    (root, relative): (&str, &str),
+    sha256: &str,
+    name: &str,
+) -> (Verdict, Result<(), String>) {
+    match lock.get(root, relative) {
+        Some(entry) if entry.sha256 != sha256 => {
+            (Verdict::Mismatch, Err("changed since approval".to_owned()))
+        }
+        Some(entry) if entry.name != name => {
+            let listed = &entry.name;
+            let why = format!("its name `{name}` differs from the lock's `{listed}`");
+            (Verdict::Approved, Err(why))
+        }
+        Some(_) => (Verdict::Approved, Ok(())),
+        None if lock.has_name(name) => (
+            Verdict::Shadowing,
+            Err(format!("shadows the approved capability `{name}`")),
+        ),
+        None => (Verdict::Unapproved, Ok(())),
+    }
+}
+
 /// Judge the bytes of one file, read once, against `lock`. The digest and the
 /// parse are both of `bytes`: nothing here reads the file again.
 pub(crate) fn judge(lock: &Lock, root: &str, relative: &str, path: &str, bytes: &[u8]) -> Judged {
@@ -58,7 +86,7 @@ pub(crate) fn judge(lock: &Lock, root: &str, relative: &str, path: &str, bytes: 
         admission,
     };
     let Some(entry) = lock.get(root, relative) else {
-        return judge_unlisted(lock, path, bytes, at);
+        return judge_unlisted(lock, (root, relative, &digest), path, bytes, at);
     };
     // Decided by the digest alone, before any parse: changed bytes never
     // reach the parser.
@@ -81,11 +109,8 @@ pub(crate) fn judge(lock: &Lock, root: &str, relative: &str, path: &str, bytes: 
         Ok(definition) => definition,
         Err(why) => return rejected(why),
     };
-    if definition.name != entry.name {
-        return rejected(format!(
-            "its name `{}` differs from the lock's `{}`",
-            definition.name, entry.name
-        ));
+    if let (_, Err(why)) = lock_admits(lock, (root, relative), &digest, &definition.name) {
+        return rejected(why);
     }
     // Approval first, then the structural checks: a refusal there is an
     // admission result and must not see an approved file as unpinned.
@@ -104,24 +129,28 @@ pub(crate) fn judge(lock: &Lock, root: &str, relative: &str, path: &str, bytes: 
 }
 
 /// An unlisted file: parsed (its name decides), then shadowing or unapproved.
-/// One that does not parse is a plain load failure, not a finding.
+/// One that does not parse is unapproved and rejected, with no name.
 fn judge_unlisted(
     lock: &Lock,
+    (root, relative, digest): (&str, &str, &str),
     path: &str,
     bytes: &[u8],
     at: impl Fn(String, Verdict, Admission) -> Finding,
 ) -> Judged {
-    let Ok(definition) = parse_bytes(bytes, path) else {
-        return Judged {
-            finding: None,
-            definition: None,
-        };
+    let definition = match parse_bytes(bytes, path) {
+        Ok(definition) => definition,
+        Err(why) => {
+            let rejected = Admission::Rejected(why);
+            return Judged {
+                finding: Some(at(String::new(), Verdict::Unapproved, rejected)),
+                definition: None,
+            };
+        }
     };
     let name = definition.name.clone();
-    if lock.has_name(&name) {
-        let admission = Admission::Rejected(format!("shadows the approved capability `{name}`"));
+    if let (verdict, Err(why)) = lock_admits(lock, (root, relative), digest, &name) {
         return Judged {
-            finding: Some(at(name, Verdict::Shadowing, admission)),
+            finding: Some(at(name, verdict, Admission::Rejected(why))),
             definition: None,
         };
     }
@@ -208,7 +237,8 @@ pub(crate) struct Finding {
     /// list. Kept with the finding so a record made from it names the entry
     /// that judged it, not the lock in force when it was stored.
     pub(crate) expected: String,
-    /// The lock's name for a Mismatch, the parsed name otherwise.
+    /// The lock's name for a file it lists, the parsed name otherwise: empty
+    /// for an unlisted file that does not parse.
     pub(crate) name: String,
     pub(crate) verdict: Verdict,
     pub(crate) admission: Admission,

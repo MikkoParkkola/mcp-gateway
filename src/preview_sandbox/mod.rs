@@ -283,6 +283,21 @@ pub(crate) fn check(target: &Target) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// The sandbox helper's refusal status, on every system.
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", feature = "webui")),
+    expect(dead_code, reason = "the helpers and the preview route read it")
+)]
+pub(crate) const REFUSED: u8 = 97;
+
+/// The prefix of the helper's refusal line on stderr, when one is written;
+/// the step follows, then the newline.
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", feature = "webui")),
+    expect(dead_code, reason = "the helpers and the preview route read it")
+)]
+pub(crate) const REFUSED_AT: &str = "preview-sandbox: refused at ";
+
 /// How long a refused start waits for its killed `unshare` to be reaped
 /// before it hands the process back unreaped.
 #[cfg(unix)]
@@ -512,14 +527,8 @@ pub async fn start_macos_with_helper(
     ca_bundle: Option<OsString>,
 ) -> Result<Started, Refusal> {
     check(target)?;
-    let request = macos::launch::Request {
-        gateway: gateway.to_owned(),
-        target: target.clone(),
-        extra: extra.to_vec(),
-        deadline,
-        ca_bundle,
-    };
-    macos::launch::start(request)
+    let order = macos::fetch::Order::new(deadline, ca_bundle);
+    macos::launch::start(gateway.to_owned(), target.clone(), extra.to_vec(), order)
         .await
         .map_err(|failed| failed.refusal)
 }

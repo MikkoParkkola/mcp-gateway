@@ -5,7 +5,7 @@
 //! A refusal after the spawn, before the watchdog, ends the group and the
 //! home; an end whose scan does not settle, or whose watchdog reports
 //! survivors, keeps the home attached; an end names the processes its scan
-//! killed or could not confirm ended.
+//! killed or only found.
 
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -130,6 +130,49 @@ fn a_refusal_after_the_spawn_ends_the_group_and_the_home() {
     assert!(!rig.home.exists(), "the home is detached and removed");
 }
 
+/// Kills "the target starts before its watchdog": the start waits for a line
+/// the guard refuses to send until the watchdog holds the leader, and then
+/// goes on. `echo` stands in for the gateway's helper.
+#[tokio::test]
+async fn nothing_starts_before_the_watchdog_holds_the_leader() {
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let prepared = prepare_root(temp.path()).expect("the root is prepared");
+    let mut guard = Guard::new(prepared, "held".to_owned());
+    let held = || {
+        let mut leader = tokio::process::Command::new("/bin/sh")
+            .args(["-c", &held_start(), "/bin/echo", "started"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn()
+            .expect("the shell starts");
+        let stdin = leader.stdin.take().expect("piped");
+        let stdout = leader.stdout.take().expect("piped");
+        (leader, stdin, tokio::io::BufReader::new(stdout).lines())
+    };
+
+    // Its input ends with no line sent, so it ends too, and never started.
+    let (_unwatched, stdin, mut lines) = held();
+    assert!(guard.let_go(&stdin).is_err(), "refused with no watchdog");
+    drop(stdin);
+    let line = tokio::time::timeout(crate::test_wait::HANG_BOUND, lines.next_line()).await;
+    let line = line.expect("in time").expect("read");
+    assert_eq!(line, None, "started unwatched");
+
+    let (leader, stdin, mut lines) = held();
+    guard.read_leader(&leader);
+    let watchdog = Watchdog::over(leader, watchdog::BOUND, watchdog::EVERY)
+        .map_err(|refused| refused.1)
+        .expect("the watchdog starts");
+    guard.watchdog = Some(watchdog);
+    guard.let_go(&stdin).expect("let go");
+    let line = tokio::time::timeout(crate::test_wait::HANG_BOUND, lines.next_line()).await;
+    let line = line.expect("in time").expect("read").expect("a line");
+    assert_eq!(line, "started");
+    guard.finish();
+}
+
 /// A Mac that cannot kill by identity is refused, and told which macOS it
 /// needs; one that can goes on.
 #[test]
@@ -149,12 +192,9 @@ fn a_leader_without_a_known_group_is_still_ended() {
     let (_runtime, mut rig) = rig_on(Held::Guard);
     rig.guard.group = None;
     rig.guard.scanner = |_, _, _| Scanned::default();
-    // The end forgets who it scanned for; the cleanup's scan needs it.
-    let root = rig.guard.root;
     let clean = rig.guard.finish().clean;
     let ended = !exists(rig.leader);
     rig.guard.scanner = host_scan;
-    rig.guard.root = root;
     rig.guard.scanned(Kill::NotTaken);
     let child_gone = gone_soon(rig.child);
     detach_kept(&mut rig);
@@ -184,8 +224,8 @@ fn the_homes_place_is_outside_every_denied_path() {
 /// Kills "an unclean end detaches anyway": a scan that does not settle makes
 /// the end unclean, and the home stays attached with the guard, named, for
 /// whoever can still look at it; the group kill still went out. The end
-/// names, once each, every process the scan signalled or left unresolved,
-/// and calls none of them killed.
+/// names each process once: killed when the scan's kill was sent, left when
+/// the scan only found it; and it names the group it killed.
 #[test]
 fn an_end_whose_scan_does_not_settle_keeps_the_home() {
     let _serial = real_tool_rows();
@@ -200,13 +240,55 @@ fn an_end_whose_scan_does_not_settle_keeps_the_home() {
     assert!(rig.home.exists(), "the home is kept attached");
     assert!(gone_soon(rig.child), "the group kill still went out");
     detach_kept(&mut rig);
-    assert_eq!(ended.left, [41, 42, 43]);
-    assert!(ended.killed.is_empty(), "{:?}", ended.killed);
+    assert_eq!(ended.killed, [41, 43]);
+    assert_eq!(ended.left, [42]);
+    assert!(ended.unsettled, "the end says the scan did not settle");
+    let (pid, killed) = (rig.leader, true);
+    assert_eq!(ended.group, Some(GroupKill { pid, killed }));
+}
+
+/// A detach that failed leaves the end unclean, and the end says that the
+/// home's cleanup is what is open; one that succeeded says nothing of it.
+#[test]
+fn an_end_whose_detach_fails_says_so() {
+    let _serial = real_tool_rows();
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let tool = fixture::detaching("exit 1", Path::new("sh"));
+    let (mut guard, home, _temp) = fixture::guard_with_tool(&tool, temp);
+    let ended = guard.finish();
+    let kept = home.exists();
+    let image = guard.image.take().expect("the guard kept the image");
+    let detached = image.detach(&super::super::home_image::Hdiutil::system());
+    assert_ne!(detached, Detached::Failed, "cleanup: the image detaches");
+    assert!(kept, "the home is kept attached");
+    assert!(!ended.clean && ended.home_unconfirmed, "{ended:?}");
+
+    let (mut guard, _home, _temp) = fixture::guard_with_home();
+    let ended = guard.finish();
+    assert!(ended.clean && !ended.home_unconfirmed, "{ended:?}");
+}
+
+/// Only a kill that did not take is reported as one: a group found empty,
+/// with no kill sent, is not named at all, and one kill that was sent counts
+/// whatever a later one says.
+#[test]
+fn the_group_is_named_by_what_its_kills_did() {
+    let named = |killed| Some(GroupKill { pid: 7, killed });
+    for (sent, last, want) in [
+        (false, Kill::Signalled, named(true)),
+        (true, Kill::SeenEmpty, named(true)),
+        (true, Kill::NotTaken, named(true)),
+        (false, Kill::SeenEmpty, None),
+        (false, Kill::NotTaken, named(false)),
+    ] {
+        assert_eq!(group_kill(Some(7), sent, last), want, "{sent} {last:?}");
+    }
+    assert_eq!(group_kill(None, false, Kill::NotTaken), None);
 }
 
 /// A watchdog that reports `Survived` makes the end unclean and keeps the
 /// home, even when the scan after it settles. What that scan killed is
-/// known ended, so it is never named as unconfirmed.
+/// named killed, never as found and not killed.
 #[test]
 fn an_end_whose_watchdog_reports_survived_keeps_the_home() {
     let _serial = real_tool_rows();
@@ -216,7 +298,9 @@ fn an_end_whose_watchdog_reports_survived_keeps_the_home() {
     assert!(!ended.clean, "the end is not clean");
     assert!(rig.home.exists(), "the home is kept attached");
     detach_kept(&mut rig);
+    assert_eq!(ended.killed, [51]);
     assert!(ended.left.is_empty(), "{:?}", ended.left);
+    assert!(!ended.unsettled, "the scan settled");
     assert_eq!(ended.cause, Some("its processes together passed 4 GiB"));
 }
 
@@ -282,7 +366,7 @@ fn settled_scan(_: &str, _: Kill, _: scan::Preview) -> Scanned {
     }
 }
 
-/// A clean end names what its scan killed, and nobody as unconfirmed.
+/// A clean end names what its scan killed, and nobody as not killed.
 #[test]
 fn a_clean_end_names_the_escapees_its_scan_killed() {
     let _serial = real_tool_rows();
@@ -294,22 +378,24 @@ fn a_clean_end_names_the_escapees_its_scan_killed() {
     assert!(ended.left.is_empty(), "{:?}", ended.left);
 }
 
-/// Kills "only the last phase's processes are named": what a phase's scan
-/// found is that phase's own answer, and still in the preview's end.
+/// Kills "a fetch step's end takes the home with it": the step's own guard
+/// ends its processes by the preview's marker, and the home stays for the
+/// next phase, until the preview's guard ends.
 #[test]
-fn an_end_names_what_every_phase_left() {
+fn a_fetch_steps_end_leaves_the_home() {
     let _serial = real_tool_rows();
     let (_runtime, mut rig) = rig_on(Held::Guard);
-    rig.guard.scanner = settled_scan;
-    let step = rig.guard.end_phase();
-    assert!(step.clean, "the phase ended clean");
-    assert_eq!(step.killed, [51]);
-    assert!(rig.home.exists(), "a phase's end leaves the home");
-    let nothing_ran = rig.guard.end_phase();
-    assert!(nothing_ran.clean && nothing_ran.killed.is_empty());
-    let ended = rig.guard.finish();
-    assert!(ended.clean, "the end is clean");
+    let mut step = rig.guard.phase(settled_scan);
+    assert_eq!(step.mark, rig.guard.mark);
+    step.leader = rig.guard.leader.take();
+    step.group = rig.guard.group.take();
+    (step.pid, step.root) = (rig.guard.pid.take(), rig.guard.root.take());
+    let ended = step.finish();
+    assert!(ended.clean, "the step ended clean: {ended:?}");
     assert_eq!(ended.killed, [51]);
+    assert!(rig.home.exists(), "the step's end left the home");
+    assert!(rig.guard.finish().clean, "the end is clean");
+    assert!(!rig.home.exists(), "the home is detached and removed");
 }
 
 /// The report lists the folders the profile opens by stat alone: here the

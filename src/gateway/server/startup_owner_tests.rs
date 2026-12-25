@@ -85,6 +85,34 @@ async fn a_panicking_attempt_is_retried_and_only_a_publish_completes_the_scan() 
     );
 }
 
+/// The operator log names the attempt that failed and its error. Fails if the
+/// retry warning drops either.
+#[test]
+fn a_failed_attempt_is_logged_with_its_number_and_its_error() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .expect("a paused runtime");
+    let (outcome, log) = crate::test_log_capture::capture_warnings(|| {
+        runtime.block_on(async {
+            let backend = scanning_backend();
+            let (_tx, rx) = broadcast::channel(1);
+            own_startup(&backend, rx, Bound::Attempts(2), || async {
+                panic!("test: the scan broke")
+            })
+            .await
+        })
+    });
+    assert!(outcome.is_err(), "both attempts failed");
+    let line = log
+        .lines()
+        .find(|line| line.contains("capability startup scan failed; retrying"))
+        .unwrap_or_else(|| panic!("no retry warning in {log}"));
+    assert!(line.contains("attempt=1"), "{line}");
+    assert!(line.contains("error=test: the scan broke"), "{line}");
+}
+
 /// After five failed attempts the backend says it failed to load, in a fixed
 /// text with no error in it; before that it says nothing.
 #[tokio::test(start_paused = true)]

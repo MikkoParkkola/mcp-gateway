@@ -7,16 +7,13 @@
 //! each over as it is made and ends exactly what it holds, in one order.
 
 use std::collections::BTreeSet;
-use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tokio_util::sync::CancellationToken;
-
-use super::fetch::{self, Access, Npx, Seams};
+use super::fetch::{self, Fetched, Order};
 use super::home::{PreviewDir, Root};
 use super::home_image::root_acl::{Prepared, prepare_root};
 use super::home_image::{Detached, Image};
@@ -27,12 +24,10 @@ use super::probe_run::{HELPER_START, protected_list};
 use super::profile::{self, ProfileInputs, Reach};
 use super::scan::{self, Host, Scanned};
 use super::watchdog::{self, Group as _, Kill, Killing, Leader, ProcessGroup, Watchdog};
-use crate::preview_sandbox::fetch::Fetch;
 use crate::preview_sandbox::helper_args::SANDBOX;
-use crate::preview_sandbox::preview::Ended;
+use crate::preview_sandbox::preview::{Ended, GroupKill, Known};
 use crate::preview_sandbox::{
     Isolation, Network, Preview, Refusal, StartFailed, Started, TEARDOWN_CAP, Target,
-    UV_NOT_ENABLED,
 };
 
 /// CPU seconds each preview process may use: the preview's own 30 s.
@@ -53,19 +48,18 @@ pub(crate) struct Guard {
     image: Option<Image>,
     /// The helper's process group, read from its handle at the spawn.
     group: Option<ProcessGroup>,
+    /// A kill of that group was sent, by [`Guard::kill`] or the watchdog.
+    sent: bool,
     /// The leader's pid and unique id, read at the spawn.
     pid: Option<u32>,
     root: Option<u64>,
     /// The leader's handle until the watchdog takes it.
     leader: Option<Leader>,
     watchdog: Option<Watchdog<Leader>>,
-    /// The fetch's hold on the gateway's proxy, while there is a fetch.
-    access: Option<Access>,
     /// The escapee scan: the host's in production, a row's own in rows.
     scanner: Scanner,
-    /// How the phases that are over ended, taken together: a fetch's two
-    /// steps, then the run.
-    ended: Ended,
+    /// What the teardown knows before it detaches the home image.
+    known: Known,
     /// The teardown ran: the drop has nothing left to do.
     finished: bool,
 }
@@ -102,30 +96,37 @@ impl Guard {
             mark,
             image: None,
             group: None,
+            sent: false,
             pid: None,
             root: None,
             leader: None,
             watchdog: None,
-            access: None,
             scanner: host_scan,
-            ended: Ended {
-                clean: true,
-                ..Ended::default()
-            },
+            known: Known::default(),
             finished: false,
         }
     }
 
-    /// Hold the fetch's way to the proxy until [`Self::close_access`] or the
-    /// teardown, whichever comes first.
-    pub(super) fn hold(&mut self, access: Access) {
-        self.access = Some(access);
+    /// Where [`Guard::finish`] puts what it knows before the detach.
+    pub(crate) fn known(&self) -> Known {
+        Arc::clone(&self.known)
     }
 
-    /// End the fetch's way to the proxy: when this returns its credential is
-    /// refused and every tunnel opened with it is shut.
-    pub(super) fn close_access(&mut self) {
-        self.access = None;
+    /// A second guard for one step of this preview's fetch. It carries the
+    /// same marker, so `scanner` looks for the step's processes, and owns no
+    /// home, so ending it leaves this guard's image alone.
+    pub(super) fn phase(&self, scanner: Scanner) -> Self {
+        let mut step = Self::new(Arc::clone(&self.prepared), self.mark.clone());
+        step.scanner = scanner;
+        step
+    }
+
+    /// Let go of the home without detaching it, since a fetch step that was
+    /// not seen to end may be using it. The log names the folder, and the
+    /// left-over clean-up of a later gateway run takes it from there.
+    pub(super) fn keep_home(&mut self) {
+        self.home(false);
+        self.image = None;
     }
 
     /// The leader's pid, group and unique id, read from its handle at once.
@@ -138,6 +139,19 @@ impl Guard {
                 crate::transport::procargs::Ident::Known { uniqueid, .. } => Some(uniqueid),
                 _ => None,
             });
+    }
+
+    /// Let the helper start, over its `stdin`: refused until the watchdog
+    /// holds the leader, so no target ever runs unwatched.
+    fn let_go(&self, stdin: &tokio::process::ChildStdin) -> Result<(), Refusal> {
+        if self.watchdog.is_none() {
+            return Err(Refusal::Step(
+                "starting the preview (nothing watches its memory)".to_owned(),
+            ));
+        }
+        rustix::io::write(stdin, b"\n")
+            .map(drop)
+            .map_err(|e| Refusal::Step(format!("starting the preview ({e})")))
     }
 
     /// The leader's pid while the preview runs.
@@ -153,7 +167,11 @@ impl Guard {
     /// No group yet, or a kill that did not take.
     pub(crate) fn kill(&mut self) -> io::Result<()> {
         match self.group.as_mut().map(ProcessGroup::kill) {
-            Some(Kill::Signalled | Kill::SeenEmpty) => Ok(()),
+            Some(Kill::Signalled) => {
+                self.sent = true;
+                Ok(())
+            }
+            Some(Kill::SeenEmpty) => Ok(()),
             Some(Kill::NotTaken) => Err(io::Error::other("the preview's group kill did not take")),
             None => Err(io::Error::other("the preview has no process group yet")),
         }
@@ -193,35 +211,25 @@ fn exited(pid: u32) -> io::Result<Option<ExitStatus>> {
 }
 
 impl Guard {
-    /// The teardown, blocking: a fetch's way to the proxy closed first, then
-    /// the running phase ended, then the home image detached and its folder
-    /// removed, if every phase ended clean; one that did not keeps the home
-    /// (MACOS.6). What is returned covers every phase: the pids each one's
-    /// scan names, and why the watchdog ended one, if it did.
+    /// The teardown, blocking: (a) the watchdog's last pass, which hands the
+    /// leader back; (b) one group kill, and the leader's own; (c) the escapee scan; (d) the
+    /// leader's reap, bounded by [`TEARDOWN_CAP`]; (e) the home image
+    /// detached and its folder removed, after a clean end only. Whether the
+    /// end was clean, why the watchdog ended it if it did, and the pids of the
+    /// group kill and the scan: an unclean end keeps the home (MACOS.6).
     pub(crate) fn finish(&mut self) -> Ended {
         self.finished = true;
-        self.close_access();
-        self.end_phase();
-        let mut ended = std::mem::take(&mut self.ended);
-        ended.clean = self.home(ended.clean);
-        ended
-    }
-
-    /// End the running phase, blocking, if there is one: (a) the watchdog's
-    /// last pass, which hands the leader back; (b) one group kill, and the
-    /// leader's own; (c) the escapee scan; (d) the leader's reap, bounded by
-    /// [`TEARDOWN_CAP`]. The guard forgets the phase's pid with the reap,
-    /// which frees it, and adds how this phase ended to the preview's own end.
-    pub(super) fn end_phase(&mut self) -> Ended {
-        let mut ended = Ended {
-            clean: true,
-            ..Ended::default()
-        };
+        let mut clean = true;
+        let mut ended = Ended::default();
         let leader = match self.watchdog.take() {
             Some(watchdog) => {
                 let finished = watchdog.finish();
                 ended.cause = finished.stop.map(watchdog::Stop::words);
-                ended.clean = finished.killing != Killing::Survived;
+                match finished.killing {
+                    Killing::NotNeeded => {}
+                    Killing::Emptied => self.sent = true,
+                    Killing::Survived => clean = false,
+                }
                 Some(finished.leader)
             }
             None => self.leader.take(),
@@ -236,23 +244,31 @@ impl Guard {
             // could outlive the preview. It is unreaped, so its pid is still
             // its own; one that has ended already is not harmed.
             let _ = leader.start_kill();
+            let pid = self.group.as_ref().and(self.pid);
+            ended.group = group_kill(pid, self.sent, kill);
             let scanned = self.scanned(kill);
-            ended.clean &= scanned.clean;
-            // A settled scan knows what it killed is gone, a refused kill's
-            // process too; an unsettled one knows it of nobody it names.
+            clean &= scanned.clean;
+            ended.unsettled = !scanned.clean;
+            // A settled scan leaves nobody, a refused kill's process
+            // included; an unsettled one still lists some it sent a kill to.
             if scanned.clean {
                 ended.killed = scanned.killed;
             } else {
-                let left = scanned.signalled.into_iter().chain(scanned.reported);
-                ended.left = left.collect::<BTreeSet<_>>().into_iter().collect();
+                let killed: BTreeSet<u32> = scanned.signalled.into_iter().collect();
+                let left: BTreeSet<u32> = scanned.reported.into_iter().collect();
+                ended.left = left.difference(&killed).copied().collect();
+                ended.killed = killed.into_iter().collect();
             }
-            ended.clean &= reap(leader);
+            clean &= reap(leader);
         }
-        (self.pid, self.group, self.root) = (None, None, None);
-        self.ended.clean &= ended.clean;
-        self.ended.killed.extend(&ended.killed);
-        self.ended.left.extend(&ended.left);
-        self.ended.cause = self.ended.cause.or(ended.cause);
+        // The detach can outlast the route's limit: what is known by now is
+        // told first, so that answer still names the processes.
+        if clean && self.image.is_some() {
+            ended.home_unconfirmed = true;
+            let _ = self.known.set(ended.clone());
+        }
+        ended.clean = self.home(clean);
+        ended.home_unconfirmed &= !ended.clean;
         ended
     }
 
@@ -290,6 +306,17 @@ impl Guard {
         }
         detached
     }
+}
+
+/// What the end reports of group `pid`: killed if a kill was `sent` before or
+/// `last` sent one, not killed if none took, nothing for a group that was
+/// already empty.
+fn group_kill(pid: Option<u32>, sent: bool, last: Kill) -> Option<GroupKill> {
+    let killed = sent || matches!(last, Kill::Signalled);
+    if !killed && matches!(last, Kill::SeenEmpty) {
+        return None;
+    }
+    pid.map(|pid| GroupKill { pid, killed })
 }
 
 /// Reap `leader` within [`TEARDOWN_CAP`]: whether it was reaped.
@@ -335,37 +362,20 @@ impl Drop for Guard {
     }
 }
 
-/// What a launch is asked for.
-pub(crate) struct Request {
-    pub(crate) gateway: PathBuf,
-    pub(crate) target: Target,
-    /// The route's own paths to protect, beside the gateway's.
-    pub(crate) extra: Vec<PathBuf>,
-    /// When a fetch must be over; a launch that fetches nothing has no wait
-    /// it bounds.
-    pub(crate) deadline: tokio::time::Instant,
-    /// `SSL_CERT_FILE`, for the fetch's one CA bundle.
-    pub(crate) ca_bundle: Option<OsString>,
-}
-
-/// Start the request's target, after its fetch when it names an npm package.
-/// The work is on the blocking pool. A refusal comes only after whatever was
-/// made has been torn down; one whose teardown was not clean leaves the home
-/// and a warning in the log.
-pub(crate) async fn start(request: Request) -> Result<Started, Box<StartFailed>> {
-    start_with(request, Seams::system()).await
-}
-
-/// [`start`] with the fetch's parts given. A caller that drops this future
-/// ends the fetch it started: the launch sees the token at its next look and
-/// takes the ordinary refusal path, teardown included.
-pub(super) async fn start_with(
-    request: Request,
-    seams: Seams,
+/// Start `target` under the run profile, with the route's `extra` paths
+/// protected too. Every step runs on the blocking pool. A refusal after
+/// anything was made comes after that thing's teardown; a teardown that was
+/// not clean keeps the home and says so in the log.
+pub(crate) async fn start(
+    gateway: PathBuf,
+    target: Target,
+    extra: Vec<PathBuf>,
+    order: Order,
 ) -> Result<Started, Box<StartFailed>> {
-    let dropped = CancellationToken::new();
-    let _on_drop = dropped.clone().drop_guard();
-    let launched = tokio::task::spawn_blocking(move || launch(&request, &seams, &dropped)).await;
+    // A caller that drops this start ends its fetch, which looks for that.
+    let _caller = order.dropped.clone().drop_guard();
+    let launching = move || launch(&gateway, &target, &extra, &order);
+    let launched = tokio::task::spawn_blocking(launching).await;
     let refusal = match launched {
         Ok(Ok(started)) => return Ok(started),
         Ok(Err(refusal)) => refusal,
@@ -377,122 +387,64 @@ pub(super) async fn start_with(
     }))
 }
 
-/// What a target comes to, checked before anything is made.
-enum Command {
-    /// A system tool or a script run by a supported node, as typed.
-    Plain {
-        program: PathBuf,
-        node: Option<node::Node>,
-    },
-    /// An npm package, fetched and then run.
-    Npx(Npx),
-}
-
-/// The target's command: the plan's own refusals first, then where its
-/// program is.
-fn command_of(target: &Target, user_home: &Path) -> Result<Command, Refusal> {
-    let phases = crate::preview_sandbox::fetch::plan(target)?;
-    let spec = match phases.fetch {
-        Some(Fetch::Uv(_)) => return Err(Refusal::Command(UV_NOT_ENABLED.to_owned())),
-        Some(Fetch::Npm(spec)) => spec,
-        None => {
-            let program = std::fs::canonicalize(found(target)?).map_err(|e| {
-                Refusal::Step(format!("finding {} ({e})", target.program.display()))
-            })?;
-            let node = node::program(&program, user_home)?;
-            return Ok(Command::Plain { program, node });
-        }
-    };
-    let node = node::beside(&found(target)?, user_home)?;
-    Ok(Command::Npx(Npx {
-        npm: node.npm_cli()?,
-        node,
-        spec,
-        run_args: arguments(&phases.run_args)?,
-    }))
-}
-
-/// What every phase's plan of one preview shares.
-pub(super) struct Frame {
-    /// The home's canonical path, as the plan carries it.
-    pub(super) home: String,
-    protected: Vec<String>,
-    mark: String,
-    processes: u64,
-}
-
-impl Frame {
-    /// The plan of one phase; `proxy` is a fetch step's port.
-    pub(super) fn plan(
-        &self,
-        target: Vec<String>,
-        env: Vec<(String, String)>,
-        trust: Option<String>,
-        proxy: Option<u16>,
-    ) -> Plan {
-        Plan {
-            target,
-            env,
-            mark: self.mark.clone(),
-            profile: ProfilePlan {
-                home: self.home.clone(),
-                protected: self.protected.clone(),
-                trust,
-                proxy,
-            },
-            cpu: CPU_SECONDS,
-            processes: self.processes,
-        }
-    }
-}
-
-impl Command {
-    /// The node this command runs by, if it does.
-    fn node(&self) -> Option<&node::Node> {
-        match self {
-            Self::Plain { node, .. } => node.as_ref(),
-            Self::Npx(npx) => Some(&npx.node),
-        }
-    }
-}
-
-/// Everything from the request to a running preview, on a blocking thread.
-/// The refusals that need nothing made come first: a Mac that cannot end a
-/// preview, a command no preview runs, a home where the profile denies one.
+/// The launch, blocking: whether this Mac can end a preview, the command
+/// check, the home's place, the root, the home, the plan, then the helper and
+/// its watchdog.
 fn launch(
-    request: &Request,
-    seams: &Seams,
-    dropped: &CancellationToken,
+    gateway: &Path,
+    target: &Target,
+    extra: &[PathBuf],
+    order: &Order,
 ) -> Result<Started, Refusal> {
     can_end(crate::transport::kill_available())?;
-    let command = command_of(&request.target, &user_home()?)?;
-    let protected = protected_list(&request.extra)?;
-    let processes =
-        plan_processes(rustix::process::getrlimit(rustix::process::Resource::Nproc).current)?;
+    let npx = fetch::npx(target, &user_home()?)?;
+    let program = match &npx {
+        Some(npx) => npx.node.clone(),
+        None => program_of(target)?,
+    };
+    let node = node::program(&program, &user_home()?)?;
+    let protected = protected_list(extra)?;
     let temp = std::env::temp_dir();
-    outside_denied(&Root::place(&temp)?, &protected, command.node())?;
+    outside_denied(&Root::place(&temp)?, &protected, node.as_ref())?;
     let prepared = prepare_root(&temp)?;
     let mark = crate::ids::new_v4().simple().to_string();
     let mut guard = Guard::new(Arc::clone(&prepared), mark.clone());
-    guard.scanner = seams.scanner;
     let dir = PreviewDir::make(prepared.root(), prepared.folder().path(), &mark)?;
     let image = guard.image.insert(Image::make(prepared.tool(), dir)?);
-    let started = text(image.home().path()).and_then(|home| {
-        let frame = Frame {
-            home,
-            protected,
-            mark,
-            processes,
-        };
-        phases(&mut guard, &frame, command, request, seams, dropped)
-    });
-    match started {
-        Ok(((stdin, stdout, stderr), isolation)) => Ok(Started {
+    let home = text(image.home().path())?;
+    let mut plan = Plan {
+        target: argv(&program, target)?,
+        env: env(&home, node.as_ref())?,
+        mark,
+        profile: ProfilePlan {
+            home: home.clone(),
+            protected: protected.clone(),
+            trust: None,
+            proxy: None,
+        },
+        cpu: CPU_SECONDS,
+        processes: plan_processes(
+            rustix::process::getrlimit(rustix::process::Resource::Nproc).current,
+        )?,
+    };
+    // An npx command's package comes in first, and the plan is then its run's.
+    let fetched = npx.map_or_else(
+        || Ok(Fetched::default()),
+        |npx| fetch::fetch(&mut guard, gateway, &npx, &mut plan, order),
+    );
+    let fetched = fetched.inspect_err(|_| {
+        guard.finish();
+    })?;
+    let trust = plan.profile.trust.as_deref();
+    let mut isolation = isolation(&home, &protected, trust, node.as_ref())?;
+    isolation.network.fetch = fetched.allowlist;
+    match spawn(&mut guard, gateway, &plan) {
+        Ok((stdin, stdout, stderr)) => Ok(Started {
             stdin,
             stdout,
             stderr,
             isolation,
-            preview: Preview::guarded(guard),
+            preview: Preview::guarded(guard).after_fetch(fetched.killed),
         }),
         Err(refusal) => {
             guard.finish();
@@ -501,59 +453,31 @@ fn launch(
     }
 }
 
-/// The fetch, when the command has one, then the run: its pipes, and the
-/// report of what holds it.
-fn phases(
-    guard: &mut Guard,
-    frame: &Frame,
-    command: Command,
-    request: &Request,
-    seams: &Seams,
-    dropped: &CancellationToken,
-) -> Result<(Pipes, Isolation), Refusal> {
-    let (target, path, node, fetched) = match command {
-        Command::Plain { program, node } => {
-            let target = argv(&program, &request.target)?;
-            (target, run_path(node.as_ref())?, node, None)
-        }
-        Command::Npx(npx) => {
-            let fetched = fetch::fetch(guard, frame, &npx, request, seams, dropped)?;
-            let run = fetched.run;
-            let held = (fetched.trust, fetched.allowlist);
-            (run.argv, run.path, Some(npx.node), Some(held))
-        }
-    };
-    let (trust, reached) = fetched.unzip();
-    let Frame {
-        home, protected, ..
-    } = frame;
-    let mut isolation = isolation(home, protected, trust.as_deref(), node.as_ref())?;
-    isolation.network.fetch = reached;
-    let plan = frame.plan(target, env(&frame.home, path), trust, None);
-    Ok((spawn(guard, &request.gateway, &plan)?, isolation))
-}
-
-/// A helper's stdin, stdout and stderr.
-pub(super) type Pipes = (
-    tokio::process::ChildStdin,
-    tokio::process::ChildStdout,
-    tokio::process::ChildStderr,
-);
-
 /// The helper's three pipes, once it runs leading its own group under the
-/// watchdog; each part is the guard's the moment it exists. A fetch step's
-/// plan is not sent here: its argument says it comes on standard input, for
-/// the caller to write.
-pub(super) fn spawn(guard: &mut Guard, gateway: &Path, plan: &Plan) -> Result<Pipes, Refusal> {
-    let plan = if plan.profile.proxy.is_some() {
-        FROM_STDIN.to_owned()
-    } else {
-        encoded(plan)?
-    };
+/// watchdog; each part is the guard's the moment it exists.
+pub(super) fn spawn(
+    guard: &mut Guard,
+    gateway: &Path,
+    plan: &Plan,
+) -> Result<
+    (
+        tokio::process::ChildStdin,
+        tokio::process::ChildStdout,
+        tokio::process::ChildStderr,
+    ),
+    Refusal,
+> {
+    // Only a fetch step's plan has a proxy, and its environment the proxy's
+    // credential: every user can list arguments, so its caller writes that
+    // plan to the pipe and the argument just says so.
+    let piped = plan.profile.proxy.map(|_| FROM_STDIN.to_owned());
+    let plan = piped
+        .map_or_else(|| serde_json::to_string(plan), Ok)
+        .map_err(|e| Refusal::Step(format!("writing the preview's plan ({e})")))?;
     let mut command = tokio::process::Command::new("/bin/sh");
     command
         .arg("-c")
-        .arg(HELPER_START)
+        .arg(held_start())
         .arg(gateway)
         .arg(SANDBOX)
         .arg(plan)
@@ -585,29 +509,34 @@ pub(super) fn spawn(guard: &mut Guard, gateway: &Path, plan: &Plan) -> Result<Pi
         }
     }
     match pipes {
-        (Some(stdin), Some(stdout), Some(stderr)) => Ok((stdin, stdout, stderr)),
+        (Some(stdin), Some(stdout), Some(stderr)) => {
+            guard.let_go(&stdin)?;
+            Ok((stdin, stdout, stderr))
+        }
         _ => Err(Refusal::Step(
             "launching the preview (its stdio was not piped)".to_owned(),
         )),
     }
 }
 
-/// `plan` as the helper reads it. An error names its kind alone, as a plan
-/// may hold the proxy credential.
-pub(super) fn encoded(plan: &Plan) -> Result<String, Refusal> {
-    serde_json::to_string(plan)
-        .map_err(|e| Refusal::Step(format!("writing the preview's plan ({:?})", e.classify())))
+/// [`HELPER_START`] behind a wait for the one line [`Guard::let_go`] sends;
+/// end of input, as when the gateway died, starts nothing. The shell reads a
+/// pipe byte by byte, so what follows that line is left for the target.
+fn held_start() -> String {
+    format!("read -r held || exit 1; {HELPER_START}")
 }
 
-/// The target's program where the gateway would find it, links not followed.
-fn found(target: &Target) -> Result<PathBuf, Refusal> {
+/// The target's program, found as the gateway would run it and canonical:
+/// what the command check, the profile and the helper all read.
+fn program_of(target: &Target) -> Result<PathBuf, Refusal> {
     let requested = target
         .program
         .to_str()
         .ok_or_else(|| Refusal::Step("finding the program (not UTF-8)".to_owned()))?;
     let path = std::env::var_os("PATH");
-    crate::capability::resolve_command(requested, path.as_deref(), None)
-        .map_err(|e| Refusal::Step(format!("finding {requested} ({e})")))
+    let found = crate::capability::resolve_command(requested, path.as_deref(), None)
+        .map_err(|e| Refusal::Step(format!("finding {requested} ({e})")))?;
+    std::fs::canonicalize(&found).map_err(|e| Refusal::Step(format!("finding {requested} ({e})")))
 }
 
 /// The user's own home, canonical, for the nvm layout.
@@ -627,37 +556,30 @@ pub(super) fn text(path: &Path) -> Result<String, Refusal> {
 /// The argv: the canonical program, then the target's arguments.
 fn argv(program: &Path, target: &Target) -> Result<Vec<String>, Refusal> {
     let mut argv = vec![text(program)?];
-    argv.extend(arguments(&target.args)?);
+    for arg in &target.args {
+        argv.push(
+            arg.to_str()
+                .ok_or_else(|| Refusal::Step("reading an argument (not UTF-8)".to_owned()))?
+                .to_owned(),
+        );
+    }
     Ok(argv)
 }
 
-/// `args` as the plan carries them.
-fn arguments(args: &[OsString]) -> Result<Vec<String>, Refusal> {
-    args.iter()
-        .map(|arg| arg.to_str().map(ToOwned::to_owned))
-        .collect::<Option<_>>()
-        .ok_or_else(|| Refusal::Step("reading an argument (not UTF-8)".to_owned()))
-}
-
-/// The `PATH` of a run that fetched nothing: node's own folder first when
-/// node runs, then the system's two.
-fn run_path(node: Option<&node::Node>) -> Result<String, Refusal> {
+/// The run environment: `PATH` led by node's own folder when node runs,
+/// then the system's, and the home as `HOME` and `TMPDIR`; nothing of the
+/// gateway's.
+fn env(home: &str, node: Option<&node::Node>) -> Result<Vec<(String, String)>, Refusal> {
     let mut path = Vec::new();
     if let Some(dir) = node.and_then(|node| node.binary.parent()) {
         path.push(text(dir)?);
     }
     path.extend(["/usr/bin", "/bin"].map(ToOwned::to_owned));
-    Ok(path.join(":"))
-}
-
-/// The run's whole environment, none of it the gateway's: `path`, and the
-/// home as `HOME` and `TMPDIR`.
-fn env(home: &str, path: String) -> Vec<(String, String)> {
-    vec![
-        ("PATH".to_owned(), path),
+    Ok(vec![
+        ("PATH".to_owned(), path.join(":")),
         ("HOME".to_owned(), home.to_owned()),
         ("TMPDIR".to_owned(), home.to_owned()),
-    ]
+    ])
 }
 
 /// Refuse a Mac without the kernel's kill by identity (`available`): there an
@@ -699,8 +621,7 @@ fn outside_denied(
     Ok(())
 }
 
-/// The run's report, from the same builder the helper runs the profile from.
-/// `trust` is the folder a fetch before it trusted.
+/// The report, from the same builder the helper runs the profile from.
 fn isolation(
     home: &str,
     protected: &[String],

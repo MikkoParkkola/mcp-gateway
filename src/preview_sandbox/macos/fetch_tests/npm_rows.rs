@@ -151,17 +151,12 @@ fn a_published_server_is_fetched_and_answers_offline() {
         return;
     };
     on_rig(|rig| async move {
-        let request = Request {
-            gateway: rig.gateway.clone(),
-            target: Target {
-                program: npx,
-                args: vec!["@modelcontextprotocol/server-everything".into()],
-            },
-            extra: Vec::new(),
-            deadline: Instant::now() + DEADLINE,
-            ca_bundle: None,
+        let target = Target {
+            program: npx,
+            args: vec!["@modelcontextprotocol/server-everything".into()],
         };
-        let started = start_with(request, Seams::system()).await;
+        let order = Order::new(Instant::now() + DEADLINE, None);
+        let started = start(rig.gateway.clone(), target, Vec::new(), order).await;
         let mut started = started.unwrap_or_else(|failed| panic!("{}", failed.refusal));
         let server = server_info(&mut started).await;
         assert!(server["name"].is_string(), "{server}");

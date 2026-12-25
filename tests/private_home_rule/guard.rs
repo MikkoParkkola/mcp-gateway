@@ -163,6 +163,18 @@ const WRAPPED: &[(&str, &str)] = &[
     ),
     (
         "preview_sandbox_linux",
+        "a_canary_in_the_config_folder_is_unreadable",
+    ),
+    (
+        "preview_sandbox_linux",
+        "a_canary_in_the_state_folder_is_unreadable",
+    ),
+    (
+        "preview_sandbox_linux",
+        "a_canary_in_the_users_home_is_unreadable",
+    ),
+    (
+        "preview_sandbox_linux",
         "a_dropped_preview_kills_its_namespace",
     ),
     (
@@ -250,6 +262,10 @@ const WRAPPED: &[(&str, &str)] = &[
     (
         "preview_sandbox_macos",
         "a_home_inside_a_denied_path_is_refused_by_name",
+    ),
+    (
+        "preview_sandbox_macos",
+        "a_preview_reads_no_canary_in_the_gateways_folders_or_the_home",
     ),
     (
         "preview_sandbox_macos",

@@ -51,6 +51,52 @@ fn a_capability_whose_key_is_set_is_listed_plainly() {
     assert_eq!(line, "  here - Keyed [bearer]");
 }
 
+/// Within one listing a variable is read once, whichever spelling names it:
+/// a change under the walk cannot list one capability of a key and hide its
+/// twin. The next listing reads the variable again.
+#[test]
+fn a_listing_reads_each_variable_once_and_the_next_reads_it_again() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("keys.env");
+    crate::gateway::test_helpers::write_owner_only(&path, "LISTED_ONCE_KEY=x\n")
+        .expect("write env file");
+    let (with_key, without_key) = (
+        Arc::new(EnvOverlay::from_paths(&[path])),
+        Arc::new(EnvOverlay::none()),
+    );
+    let env = Arc::new(LiveEnv::new(
+        Arc::clone(&without_key),
+        ResolvedEnvFiles::default(),
+    ));
+    let executor = CapabilityExecutor::new().with_env(Arc::clone(&env));
+    let first = cap("first", "env:LISTED_ONCE_KEY").auth;
+    let twins = [
+        cap("second", "env:LISTED_ONCE_KEY").auth,
+        cap("third", "{env.LISTED_ONCE_KEY}").auth,
+        cap("fourth", "LISTED_ONCE_KEY").auth,
+    ];
+    let missing = Some("LISTED_ONCE_KEY".to_string());
+    for (at_start, later, answer) in [
+        (&without_key, &with_key, missing.clone()),
+        (&with_key, &without_key, None),
+        (&without_key, &with_key, missing),
+    ] {
+        env.set(Arc::clone(at_start));
+        let mut listing = std::collections::HashMap::new();
+        assert_eq!(executor.missing_credential(&first, &mut listing), answer);
+        env.set(Arc::clone(later));
+        for twin in &twins {
+            let (got, measured) = crate::gateway::alloc_meter::measure(|| {
+                executor.missing_credential(twin, &mut listing)
+            });
+            assert_eq!(got, answer);
+            // Only the name a missing answer returns.
+            let copies = u64::from(answer.is_some());
+            assert_eq!(measured.calls, copies, "{measured:?}");
+        }
+    }
+}
+
 #[test]
 fn an_oauth_capability_without_a_login_says_which_login() {
     let (_dir, executor) = executor_holding("MIK7787_PRESENT=x\n");
@@ -172,6 +218,31 @@ fn a_cached_token_and_a_token_file_each_turn_an_oauth_capability_on() {
         .read()
         .insert("mik7856".to_string(), token(3600, false));
     assert!(!off(&cached, false), "a valid cached token lists it");
+}
+
+/// A variable and a provider of one name keep their own answers in one
+/// listing, whichever is asked first, and a login asked again copies nothing.
+#[test]
+fn a_variable_and_a_provider_of_one_name_answer_apart() {
+    let (_dir, _storage, executor) = executor_with_storage();
+    executor
+        .oauth_tokens
+        .read()
+        .insert("mik7856".to_string(), token(3600, false));
+    let (variable, provider) = (cap("var", "env:mik7856").auth, oauth_cap(false).auth);
+    for order in [[&variable, &provider], [&provider, &variable]] {
+        let mut listing = std::collections::HashMap::new();
+        for auth in order {
+            executor.missing_credential(auth, &mut listing);
+        }
+        let unset = executor.missing_credential(&variable, &mut listing);
+        assert_eq!(unset.as_deref(), Some("mik7856"), "the variable is unset");
+        let (login, measured) = crate::gateway::alloc_meter::measure(|| {
+            executor.missing_credential(&provider, &mut listing)
+        });
+        assert_eq!(login, None, "the login is in place");
+        assert_eq!(measured.calls, 0, "{measured:?}");
+    }
 }
 
 #[test]

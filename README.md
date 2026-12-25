@@ -79,7 +79,7 @@ Your agent will install the binary, run the setup wizard, import your existing M
 
 ## What's new in 4.0
 
-4.0 adds a trust layer on top of the same fixed-context gateway. It is in beta (`4.0.0-beta.4`): pin it with `cargo install --locked mcp-gateway --version 4.0.0-beta.4`, and read [docs/UPGRADING-4.0.md](docs/UPGRADING-4.0.md) first, because a 3.x config that 4.0 no longer trusts refuses to start.
+4.0 adds a trust layer on top of the same fixed-context gateway. It is in beta (`4.0.0-beta.5`): pin it with `cargo install --locked mcp-gateway --version 4.0.0-beta.5`, and read [docs/UPGRADING-4.0.md](docs/UPGRADING-4.0.md) first, because a 3.x config that 4.0 no longer trusts refuses to start.
 
 - **The newest MCP revision, with a built-in version bridge.** MCP 2026-07-28 is on by default beside 2025-11-25 and earlier, on the same endpoint, and clients and backends on different revisions make ordinary tool calls to each other. Move your clients to 2026-07-28 before every server does.
 - **Each caller sees and reaches only what it was granted.** Tool lists, search, server lists and the direct per-backend route show a caller only the backends and tools its key or identity may invoke.
@@ -166,7 +166,7 @@ Invoke-WebRequest -Uri https://github.com/MikkoParkkola/mcp-gateway/releases/lat
 mcp-gateway setup wizard --configure-client
 ```
 
-Scans Claude Desktop, Claude Code, Cursor, Zed, Continue.dev, Codex (its `config.toml` in `$CODEX_HOME` or `~/.codex`; project-level `.codex/` files are not read), and running MCP processes; lets you pick which servers to import into `gateway.yaml`; previews the gateway entry; writes it into each detected client config; verifies the write; and prints backup and rollback paths when an existing client config changes. Add `--yes` to skip the prompts and import everything.
+Scans Claude Desktop, Claude Code, Cursor, Zed, Continue.dev (servers in `mcpServers` of its `config.yaml` and in JSON files directly in its `mcpServers/` folder, in `$CONTINUE_GLOBAL_DIR` or else `~/.continue`; anything else there is named, not imported), Codex (its `config.toml` in `$CODEX_HOME` or `~/.codex`; project-level `.codex/` files are not read), and running MCP processes; lets you pick which servers to import into `gateway.yaml`; previews the gateway entry; writes it into each detected client config; verifies the write; and prints backup and rollback paths when an existing client config changes. Add `--yes` to skip the prompts and import everything.
 
 #### Option B: add servers from the built-in registry
 

@@ -19,9 +19,9 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use super::super::fetch_registry::{TestDialer, TestResolve};
 use super::super::home_image::real_tool_rows;
 use super::super::home_image::root_acl::{Prepared, prepare_root};
-use super::super::launch::{Request, start_with};
+use super::super::launch::start;
 use super::*;
-use crate::preview_sandbox::{Started, Target};
+use crate::preview_sandbox::Started;
 
 #[cfg(tp5)]
 mod npm_rows;
@@ -101,15 +101,9 @@ impl Rig {
         ca_bundle: Option<OsString>,
         scanner: Scanner,
     ) -> Result<Started, Refusal> {
-        let request = Request {
-            gateway: self.gateway.clone(),
-            target: Target {
-                program: npx.to_owned(),
-                args: args.iter().map(OsString::from).collect(),
-            },
-            extra: Vec::new(),
-            deadline: Instant::now() + DEADLINE,
-            ca_bundle,
+        let target = Target {
+            program: npx.to_owned(),
+            args: args.iter().map(OsString::from).collect(),
         };
         let seams = Seams {
             front: self.holder,
@@ -117,7 +111,8 @@ impl Rig {
             connect: Arc::new(TestDialer(registry)),
             scanner,
         };
-        start_with(request, seams)
+        let order = Order::with(Instant::now() + DEADLINE, ca_bundle, seams);
+        start(self.gateway.clone(), target, Vec::new(), order)
             .await
             .map_err(|failed| failed.refusal)
     }

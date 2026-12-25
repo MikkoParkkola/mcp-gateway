@@ -491,20 +491,21 @@ same_sha() { # file before
 # A root-built fixture: sudo without a password, never a prompt, and the
 # gateway itself unprivileged (root would keep any owner and never refuse).
 can_sudo() { [[ "$(id -u)" -ne 0 ]] && sudo -n true 2>/dev/null; }
-# The sentence UPGRADING documents for a refusal, found in upgrading.d by its
-# opening words, with each <name> part filled from name=value arguments (give a
-# name more than once for alternatives, as a path seen through a symlink), then
-# matched as literal text against what the binary printed. A <name> left
-# unfilled fails.
+# The sentence UPGRADING documents for a refusal, found by its opening words in
+# the guide or in upgrading.d (the release folds the fragments into the guide),
+# with each <name> part filled from name=value arguments (give a name more than
+# once for alternatives, as a path seen through a symlink), then matched as
+# literal text against what the binary printed. A <name> left unfilled fails.
 says_documented() { # opening log_file [name=value...]
-  python3 - "$REPO_ROOT/upgrading.d" "$@" <<'PY'
+  python3 - "$REPO_ROOT" "$@" <<'PY'
 import pathlib, re, sys
-folder, opening, log, *pairs = sys.argv[1:]
+root, opening, log, *pairs = sys.argv[1:]
+root = pathlib.Path(root)
 values = {}
 for name, value in (p.split("=", 1) for p in pairs):
     values.setdefault(name, []).append(value)
-spans = [s for f in sorted(pathlib.Path(folder).glob("*.md"))
-         for s in re.findall(r"`([^`]+)`", f.read_text()) if s.startswith(opening)]
+spans = [s for f in (root / "docs/UPGRADING-4.0.md", *sorted((root / "upgrading.d").glob("*.md")))
+         for s in re.findall(rf"`({re.escape(opening)}[^`]+)`", f.read_text())]
 if len(spans) != 1:
     sys.exit(f"expected one documented sentence opening {opening!r}, found {len(spans)}")
 def fill(name):

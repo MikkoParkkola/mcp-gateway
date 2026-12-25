@@ -11,7 +11,7 @@
 
 // The fetch, part of the launch and as dark.
 #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
-mod fetch;
+pub(super) mod fetch;
 #[cfg(all(test, target_os = "macos"))]
 use super::fetch_registry;
 #[cfg(target_os = "macos")]

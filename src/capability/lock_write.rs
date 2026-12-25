@@ -124,6 +124,8 @@ pub(crate) struct Written {
     /// Whether the committed audit event was recorded; if not, an intent with
     /// no outcome stands, and the lock is the ground truth.
     pub(crate) recorded: bool,
+    /// The lock as written: kept in force if the disk then shows no lock.
+    pub(crate) lock: Lock,
     _sidecar: ExclusiveFileLock,
 }
 
@@ -131,14 +133,15 @@ impl Written {
     /// A committed write, holding the sidecar until it is dropped.
     pub(super) fn new(
         entry: Entry,
-        lock_digest: String,
+        lock: Lock,
         recorded: bool,
         sidecar: ExclusiveFileLock,
     ) -> Self {
         Self {
             entry,
-            lock_digest,
+            lock_digest: lock.digest().to_owned(),
             recorded,
+            lock,
             _sidecar: sidecar,
         }
     }
@@ -359,8 +362,8 @@ fn approve_with(
     let lock_digest = next.digest().to_owned();
     // The lock is the ground truth: an outcome that cannot be recorded leaves
     // an intent with no outcome, which reads as "outcome unknown".
-    let recorded = record(&plan, &Stage::Committed(lock_digest.clone()));
-    Ok(Written::new(entry, lock_digest, recorded, sidecar))
+    let recorded = record(&plan, &Stage::Committed(lock_digest));
+    Ok(Written::new(entry, next, recorded, sidecar))
 }
 
 /// What the last look before the rename found had moved.

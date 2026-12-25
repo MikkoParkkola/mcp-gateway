@@ -34,7 +34,7 @@ use super::launch::start_with;
 use super::{Refusal, Started, Target};
 use crate::capability::resolve_command;
 
-pub(crate) use super::helper_args::{REFUSED, SANDBOX, decode, refuse};
+pub(crate) use super::helper_args::{REFUSED, REFUSED_AT, SANDBOX, decode, refuse};
 /// The drop stage's subcommand, dispatched like [`SANDBOX`].
 pub(crate) const DROP: &str = "__preview-drop";
 

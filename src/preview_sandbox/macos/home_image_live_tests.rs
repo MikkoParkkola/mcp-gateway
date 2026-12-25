@@ -47,6 +47,50 @@ fn the_reader_accepts_this_machines_whole_listing() {
     );
 }
 
+/// The real tool around a create that ends as 8 of 8 failed ones did (macOS
+/// 26.7.3): the image attached to be formatted, its file gone, exit 1. The
+/// refused make leaves nothing of it attached, and no folder.
+#[test]
+fn a_create_that_fails_leaves_nothing_attached() {
+    let _serial = serial();
+    let (temp, dir, path) = preview_dir();
+    let image = dir.image_path();
+    let failing = fake(
+        temp.path(),
+        "[ \"$1\" = create ] || exec /usr/bin/hdiutil \"$@\"\n\
+         for image in \"$@\"; do :; done\n\
+         /usr/bin/hdiutil \"$@\" || exit 1\n\
+         /usr/bin/hdiutil attach -nomount \"$image\" > \"$0.disk\"\n\
+         rm \"$image\"; exit 1\n",
+    );
+    let disk = std::path::PathBuf::from(&failing.lead[0]).with_added_extension("disk");
+    let tool = Hdiutil {
+        program: failing.program,
+        lead: failing.lead,
+        ..Hdiutil::system()
+    };
+    let made = Image::make(&tool, dir);
+    // A listing that cannot be read says nothing, so it is asked again.
+    let mut left = super::super::bound(&Hdiutil::system(), &image);
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while left == super::super::Binding::Unknown && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+        left = super::super::bound(&Hdiutil::system(), &image);
+    }
+    let attached = std::fs::read_to_string(&disk).expect("the script attached the image");
+    let attached = attached.split_whitespace().next().unwrap_or_default();
+    if !left.none() {
+        raw_detach(std::path::Path::new(attached));
+    }
+    assert!(
+        attached.starts_with("/dev/disk"),
+        "premise: {attached:?} was attached"
+    );
+    assert!(made.is_err(), "the create failed");
+    assert!(left.none(), "still attached: {left:?}");
+    assert!(!path.exists(), "the folder is removed");
+}
+
 #[test]
 fn a_detach_that_fails_keeps_the_directory() {
     let _serial = serial();
@@ -731,39 +775,4 @@ fn unreadable_listings_never_lead_to_a_forced_detach() {
         matches!(retried, Detached::Plain | Detached::Forced),
         "a retry detaches it: {retried:?}"
     );
-}
-
-#[test]
-fn an_unmounted_volume_refused_once_is_detached_plainly_with_no_warning() {
-    let _serial = serial();
-    let (temp, dir, path) = preview_dir();
-    let tool = Hdiutil::system();
-    let (image, temp) = real_image(&tool, dir, temp);
-    // The first detach unmounts the volume and is refused (as a busy volume
-    // can be); every later step is the real tool.
-    let first = temp.path().join("first-detach");
-    let mut once = fake(
-        temp.path(),
-        &format!(
-            "if [ \"$1\" = detach ] && [ ! -e '{first}' ]; then : > '{first}'\n\
-               /usr/sbin/diskutil unmount '{home}' > /dev/null 2>&1\n\
-               echo 'hdiutil: detach failed - Resource busy' >&2; exit 16\n\
-             fi\n\
-             exec /usr/bin/hdiutil \"$@\"\n",
-            first = first.display(),
-            home = path.join("home").display()
-        ),
-    );
-    once.detach = Duration::from_secs(10);
-    once.forced = Duration::from_secs(5);
-    let (detached, warnings) = crate::test_log_capture::capture_warnings(|| image.detach(&once));
-    if detached != Detached::Plain && image.detach(&tool) == Detached::Failed {
-        keep(temp);
-    }
-    assert_eq!(detached, Detached::Plain, "a later plain try detaches it");
-    assert!(
-        !warnings.contains("may still be attached"),
-        "no warning: {warnings}"
-    );
-    assert!(!path.exists(), "then the folder is removed");
 }

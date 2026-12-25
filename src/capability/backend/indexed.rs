@@ -75,6 +75,10 @@ pub(super) struct ServedSource {
     /// tells another spelling of the same file, and survives a save by rename.
     #[cfg_attr(not(feature = "webui"), expect(dead_code))]
     pub(super) folder: Option<(u64, u128)>,
+    /// The sha256 of the bytes the parse accepted, as a lock entry holds it:
+    /// what an accept's sweep judges the definition by.
+    #[cfg_attr(not(feature = "webui"), expect(dead_code))]
+    pub(super) sha256: String,
 }
 
 /// True when `new` differs from `old` in any serialised field. A definition

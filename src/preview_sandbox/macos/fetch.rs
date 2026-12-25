@@ -9,7 +9,7 @@
 //! The gateway reads what npm wrote only while no process of the preview is
 //! left, and never through a link (`npm.rs`).
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
@@ -22,11 +22,12 @@ use tokio::runtime::Handle;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use super::launch::{Frame, Guard, Request, Scanner, encoded, host_scan, spawn, text};
-use super::node::Node;
-use crate::preview_sandbox::Refusal;
+use super::launch::{Guard, Scanner, host_scan, spawn, text};
+use super::node;
+use super::plan::Plan;
 use crate::preview_sandbox::ca_bundle::HostBundle;
 use crate::preview_sandbox::control_msg::FetchStep;
+use crate::preview_sandbox::fetch::{Fetch, plan as phases_of};
 use crate::preview_sandbox::fetch_output::{drain, last_line};
 use crate::preview_sandbox::install::check_lock;
 use crate::preview_sandbox::npm::{self, Install, Run, Start};
@@ -34,6 +35,7 @@ use crate::preview_sandbox::preview::Ended;
 use crate::preview_sandbox::proxy::{
     AllowlistProxy, Attached, Connect, Credential, FRONT, Front, Holder, Resolve, System,
 };
+use crate::preview_sandbox::{Refusal, Target, UV_NOT_ENABLED};
 
 /// The folder in the home that npm installs into.
 const PKG: &str = "pkg";
@@ -64,14 +66,69 @@ impl Seams {
     }
 }
 
+/// What a start brings along for its fetch.
+pub(crate) struct Order {
+    deadline: Instant,
+    /// The gateway's `SSL_CERT_FILE`, if it is set.
+    ca_bundle: Option<OsString>,
+    seams: Seams,
+    /// Cancelled when the caller of the start went away.
+    pub(super) dropped: CancellationToken,
+}
+
+impl Order {
+    /// Production's order.
+    pub(crate) fn new(deadline: Instant, ca_bundle: Option<OsString>) -> Self {
+        Self::with(deadline, ca_bundle, Seams::system())
+    }
+
+    fn with(deadline: Instant, ca_bundle: Option<OsString>, seams: Seams) -> Self {
+        Self {
+            deadline,
+            ca_bundle,
+            seams,
+            dropped: CancellationToken::new(),
+        }
+    }
+}
+
 /// The package a preview fetches, and the node and npm that fetch it.
 pub(super) struct Npx {
-    pub(super) node: Node,
+    /// The supported node beside `npx`, by its canonical path.
+    pub(super) node: PathBuf,
     /// npm's script, which `node` runs.
-    pub(super) npm: PathBuf,
-    pub(super) spec: String,
+    npm: PathBuf,
+    spec: String,
     /// The server's own arguments: the run's alone, never a fetch step's.
-    pub(super) run_args: Vec<String>,
+    run_args: Vec<String>,
+}
+
+/// What `target` fetches: `None` for a command that is not `npx`.
+///
+/// # Errors
+///
+/// A package that is no plain registry spec, any `uvx`, or an `npx` with no
+/// supported node or no npm beside it.
+pub(super) fn npx(target: &Target, user_home: &Path) -> Result<Option<Npx>, Refusal> {
+    let phases = phases_of(target)?;
+    let spec = match phases.fetch {
+        None => return Ok(None),
+        Some(Fetch::Uv(_)) => return Err(Refusal::Command(UV_NOT_ENABLED.to_owned())),
+        Some(Fetch::Npm(spec)) => spec,
+    };
+    // Where npx was found counts, not where its link leads: that is npm's own
+    // package, with no node beside it.
+    let place = std::env::var_os("PATH");
+    let npx = crate::capability::resolve_command(&text(&target.program)?, place.as_deref(), None)
+        .map_err(|e| refused(FetchStep::Setup, &format!("finding npx: {e}")))?;
+    let node = node::beside(&npx, user_home)?;
+    let run_args = phases.run_args.iter().map(|arg| text(Path::new(arg)));
+    Ok(Some(Npx {
+        npm: node.npm_cli()?,
+        node: node.binary,
+        spec,
+        run_args: run_args.collect::<Result<_, _>>()?,
+    }))
 }
 
 /// A fetch's hold on the proxy. The slot's guard goes first: its drop ends
@@ -81,13 +138,13 @@ pub(super) struct Access {
     _proxy: AllowlistProxy,
 }
 
-/// What a finished fetch leaves for the run.
+/// What a finished fetch leaves for the answer; empty when there was none.
+#[derive(Default)]
 pub(super) struct Fetched {
-    pub(super) run: Run,
-    /// The trust folder, still closed to writes during the run.
-    pub(super) trust: String,
     /// Where the fetch could connect, for the report.
-    pub(super) allowlist: String,
+    pub(super) allowlist: Option<String>,
+    /// The processes outside a step's group that its end killed.
+    pub(super) killed: Vec<u32>,
 }
 
 /// `step`'s refusal, `detail` in brackets.
@@ -100,31 +157,31 @@ fn dropped_by_caller(step: FetchStep) -> Refusal {
     refused(step, "the request was dropped")
 }
 
-/// Fetch `npx`'s package into the guard's home, blocking. On `Ok` no process
-/// of the fetch is left and its credential is refused; on `Err` the caller's
-/// teardown of the guard does both.
+/// Fetch `npx`'s package into the home of `guard`, blocking, and make `plan`
+/// the plan of its run. When this returns the fetch's credential is refused,
+/// whatever came of it, and no process of it is left, unless the refusal
+/// names some: the home is then kept attached.
 pub(super) fn fetch(
     guard: &mut Guard,
-    frame: &Frame,
+    gateway: &Path,
     npx: &Npx,
-    request: &Request,
-    seams: &Seams,
-    dropped: &CancellationToken,
+    plan: &mut Plan,
+    order: &Order,
 ) -> Result<Fetched, Refusal> {
-    let home_path = Path::new(&frame.home);
+    let home_text = plan.profile.home.clone();
+    let home_path = Path::new(&home_text);
     let home = npm::open_dir(CWD, home_path)
         .map_err(|e| refused(FetchStep::Setup, &format!("opening the home: {e}")))?;
-    let trust = trust_files(&home, home_path, request.ca_bundle.as_deref())?;
+    let trust = trust_files(&home, home_path, order.ca_bundle.as_deref())?;
+    plan.profile.trust = Some(trust.clone());
     mkdirat(&home, PKG, Mode::RWXU)
         .map_err(|e| refused(FetchStep::Setup, &format!("making the install folder: {e}")))?;
 
     let runtime = Handle::current();
-    let (access, credential, port, allowlist) =
-        runtime.block_on(open_access(seams, request.deadline, dropped))?;
-    guard.hold(access);
+    let (access, credential, port, allowlist) = runtime.block_on(open_access(order))?;
 
-    let node = text(&npx.node.binary)?;
-    let node_dir = text(npx.node.binary.parent().unwrap_or(Path::new("/")))?;
+    let node = text(&npx.node)?;
+    let node_dir = text(npx.node.parent().unwrap_or(Path::new("/")))?;
     let npm_dir = text(npx.npm.parent().unwrap_or(Path::new("/")))?;
     let npm = text(&npx.npm)?;
     let pkg = home_path.join(PKG);
@@ -133,18 +190,23 @@ pub(super) fn fetch(
         credential.secret(),
         port,
         &format!("{node_dir}:{npm_dir}"),
-        &frame.home,
+        &home_text,
         &trust,
     );
+    let mut fetching = plan.clone();
+    fetching.env = env;
+    fetching.profile.proxy = Some(port);
+    let mut killed = Vec::new();
     let mut step = |step: FetchStep, args: &[&str]| {
-        let target = [node.as_str(), npm.as_str()]
+        fetching.target = [node.as_str(), npm.as_str()]
             .iter()
             .chain(args)
             .map(|arg| (*arg).to_owned())
             .collect();
-        let plan = frame.plan(target, env.clone(), Some(trust.clone()), Some(port));
-        let pipes = spawn(guard, &request.gateway, &plan)?;
-        let ran = follow(guard, pipes, &encoded(&plan)?, request.deadline, dropped);
+        let mut ran = follow(guard, gateway, &fetching, order);
+        // One list, whichever step's end killed them.
+        killed.append(&mut ran.end.killed);
+        ran.end.killed.clone_from(&killed);
         judge(step, &ran, credential.secret())
     };
     step(
@@ -167,24 +229,31 @@ pub(super) fn fetch(
         FetchStep::NpmCi,
         &["ci", "--ignore-scripts", "--prefix", &prefix],
     )?;
-    guard.close_access();
+    // From here the credential is refused and every tunnel it opened is shut;
+    // a return above does the same.
+    drop(access);
 
     let install = Install::open(&home, Path::new(PKG), pkg)
         .map_err(|e| Refusal::Step(format!("opening the install ({e})")))?;
-    let run = npm::run_after(
+    let Run { argv, path, .. } = npm::run_after(
         &install,
         &npx.spec,
         &npx.run_args,
         &node_dir,
-        Start::ByNode(&npx.node.binary),
+        Start::ByNode(&npx.node),
     )?;
-    if dropped.is_cancelled() {
+    if order.dropped.is_cancelled() {
         return Err(dropped_by_caller(FetchStep::NpmCi));
     }
+    plan.target = argv;
+    for (name, value) in &mut plan.env {
+        if name == "PATH" {
+            value.clone_from(&path);
+        }
+    }
     Ok(Fetched {
-        run,
-        trust,
-        allowlist,
+        allowlist: Some(allowlist),
+        killed,
     })
 }
 
@@ -226,11 +295,14 @@ fn trust_files(
 /// Take the fetch slot, attach a proxy of this fetch's own and issue its
 /// credential: the hold on both, the credential, the port, and what the
 /// proxy admits. The wait for the slot ends at `deadline` or with the caller.
-async fn open_access(
-    seams: &Seams,
-    deadline: Instant,
-    dropped: &CancellationToken,
-) -> Result<(Access, Credential, u16, String), Refusal> {
+async fn open_access(order: &Order) -> Result<(Access, Credential, u16, String), Refusal> {
+    let Order {
+        seams,
+        deadline,
+        dropped,
+        ..
+    } = order;
+    let deadline = *deadline;
     let front = seams.front.get(Front::bind).await?;
     let proxy = AllowlistProxy::bind(
         None,
@@ -254,6 +326,8 @@ async fn open_access(
 
 /// How a step's leader was last seen.
 enum Seen {
+    /// It never started, or not under its watchdog.
+    Refused(Refusal),
     Exited(ExitStatus),
     PastDeadline,
     Dropped,
@@ -269,31 +343,42 @@ struct Ran {
     err: Vec<u8>,
 }
 
-/// Hand the step its plan, drain its output, wait for its leader, and end
-/// the phase whatever happened.
-fn follow(
-    guard: &mut Guard,
-    (stdin, stdout, stderr): super::launch::Pipes,
-    plan: &str,
-    deadline: Instant,
-    dropped: &CancellationToken,
-) -> Ran {
-    let drains = stdout
-        .into_owned_fd()
-        .and_then(|out| Ok((out, stderr.into_owned_fd()?)))
-        .map(|(out, err)| drain(std::fs::File::from(out), std::fs::File::from(err)));
-    // A failed write needs no word here: a helper that ended before it read
-    // the plan says why itself.
-    Handle::current().block_on(send(stdin, plan, deadline, dropped));
-    let seen = match &drains {
-        Ok(_) => watch(guard, deadline, dropped),
-        Err(e) => Seen::Failed(std::io::Error::new(e.kind(), "its output has no pipe")),
+/// Run one step under a guard of its own: start it, hand it its plan, drain
+/// its output, wait for its leader, and end it whatever happened. An end that
+/// is not clean keeps the home of `guard` attached, and says so.
+fn follow(guard: &mut Guard, gateway: &Path, plan: &Plan, order: &Order) -> Ran {
+    let mut phase = guard.phase(order.seams.scanner);
+    let started = encoded(plan).and_then(|text| Ok((text, spawn(&mut phase, gateway, plan)?)));
+    let (seen, drains) = match started {
+        Err(refusal) => (Seen::Refused(refusal), None),
+        Ok((text, (stdin, stdout, stderr))) => {
+            let pipes = stdout
+                .into_owned_fd()
+                .and_then(|out| Ok((out, stderr.into_owned_fd()?)));
+            match pipes {
+                Err(e) => {
+                    let e = std::io::Error::new(e.kind(), "its output has no pipe");
+                    (Seen::Failed(e), None)
+                }
+                Ok((out, err)) => {
+                    let drains = drain(std::fs::File::from(out), std::fs::File::from(err));
+                    // A failed write needs no word here: a helper that ended
+                    // before it read the plan says why itself.
+                    Handle::current().block_on(send(stdin, &text, order));
+                    (watch(&phase, order), Some(drains))
+                }
+            }
+        }
     };
-    let end = guard.end_phase();
+    let mut end = phase.finish();
+    if !end.clean {
+        guard.keep_home();
+        end.home_unconfirmed = true;
+    }
     // A survivor may hold a pipe open: its output is then left to the drains'
     // own threads, which end when it does.
     let (out, err) = match drains {
-        Ok(drains) if end.clean => drains.join(),
+        Some(drains) if end.clean => drains.join(),
         _ => (Vec::new(), Vec::new()),
     };
     Ran {
@@ -304,32 +389,36 @@ fn follow(
     }
 }
 
+/// `plan` as the helper reads it. An error gives its kind alone: this plan
+/// holds the proxy credential.
+fn encoded(plan: &Plan) -> Result<String, Refusal> {
+    serde_json::to_string(plan).map_err(|e| {
+        let kind = e.classify();
+        refused(FetchStep::Setup, &format!("writing its plan: {kind:?}"))
+    })
+}
+
 /// Write `plan` and close the pipe, so the helper reads to its end and the
 /// target finds nothing there.
-async fn send(
-    mut stdin: tokio::process::ChildStdin,
-    plan: &str,
-    deadline: Instant,
-    dropped: &CancellationToken,
-) {
+async fn send(mut stdin: tokio::process::ChildStdin, plan: &str, order: &Order) {
     tokio::select! {
-        _ = tokio::time::timeout_at(deadline, stdin.write_all(plan.as_bytes())) => {}
-        () = dropped.cancelled() => {}
+        _ = tokio::time::timeout_at(order.deadline, stdin.write_all(plan.as_bytes())) => {}
+        () = order.dropped.cancelled() => {}
     }
 }
 
 /// Look at the leader until it exits, the deadline passes or the caller goes.
-fn watch(guard: &Guard, deadline: Instant, dropped: &CancellationToken) -> Seen {
+fn watch(phase: &Guard, order: &Order) -> Seen {
     loop {
-        match guard.try_wait() {
+        match phase.try_wait() {
             Ok(Some(status)) => return Seen::Exited(status),
             Ok(None) => {}
             Err(e) => return Seen::Failed(e),
         }
-        if dropped.is_cancelled() {
+        if order.dropped.is_cancelled() {
             return Seen::Dropped;
         }
-        if Instant::now() >= deadline {
+        if Instant::now() >= order.deadline {
             return Seen::PastDeadline;
         }
         std::thread::sleep(POLL);
@@ -337,15 +426,19 @@ fn watch(guard: &Guard, deadline: Instant, dropped: &CancellationToken) -> Seen 
 }
 
 /// The step's verdict. A process that may still run comes first, whatever the
-/// step's own result: nothing may follow it.
+/// step's own result: nothing may follow it. The words are those of any
+/// preview whose end was not clean.
 fn judge(step: FetchStep, ran: &Ran, credential: &str) -> Result<(), Refusal> {
     if !ran.end.clean {
-        return Err(refused(FetchStep::Sweep, &survivors(&ran.end.left)));
+        let cause = ran.end.cause.map(ToOwned::to_owned);
+        let said: Vec<String> = cause.into_iter().chain(ran.end.unconfirmed()).collect();
+        return Err(refused(FetchStep::Sweep, &said.join("; ")));
     }
     if let Some(cause) = ran.end.cause {
         return Err(refused(step, cause));
     }
     match &ran.seen {
+        Seen::Refused(refusal) => Err(refusal.clone()),
         Seen::Exited(status) if status.success() => Ok(()),
         Seen::Exited(_) => {
             let quiet = ran.err.is_empty();
@@ -356,16 +449,6 @@ fn judge(step: FetchStep, ran: &Ran, credential: &str) -> Result<(), Refusal> {
         Seen::Dropped => Err(dropped_by_caller(step)),
         Seen::Failed(e) => Err(refused(step, &e.to_string())),
     }
-}
-
-/// What the scan left, by pid.
-fn survivors(left: &[u32]) -> String {
-    if left.is_empty() {
-        return "its processes could not all be confirmed ended".to_owned();
-    }
-    let pids: Vec<String> = left.iter().map(u32::to_string).collect();
-    let pids = pids.join(", ");
-    format!("not confirmed ended after the scan: pid {pids}")
 }
 
 #[cfg(test)]

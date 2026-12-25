@@ -10,8 +10,9 @@ use std::process::ExitCode;
 
 /// The helper subcommand, dispatched before the CLI parser and any runtime.
 pub(crate) const SANDBOX: &str = "__preview-sandbox";
-/// The helper's exit status when it refuses; its stderr names the step.
-pub(crate) const REFUSED: u8 = 97;
+/// The refusal's exit status and line prefix: one definition the preview
+/// route reads too.
+pub(crate) use super::{REFUSED, REFUSED_AT};
 
 /// The largest file a preview process may write: 512 MiB.
 pub(crate) const FILE_SIZE: u64 = 512 << 20;
@@ -26,7 +27,7 @@ pub(crate) const PROCESS_HEADROOM: u64 = 256;
 /// line the gateway can read and nothing in it can steer a terminal.
 pub(crate) fn refuse(step: &str) -> ExitCode {
     let step = escape_controls(step);
-    eprintln!("preview-sandbox: refused at {step}");
+    eprintln!("{REFUSED_AT}{step}");
     ExitCode::from(REFUSED)
 }
 

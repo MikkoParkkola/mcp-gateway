@@ -112,7 +112,15 @@ pub(crate) fn sleeping_each(markers: &[&str]) -> Vec<Vec<u32>> {
     for pid in pids() {
         let read =
             |what: &str| std::fs::read(format!("/proc/{pid}/{what}")).map_err(|e| e.to_string());
-        let (cmdline, stat) = (read("cmdline"), read("stat"));
+        let cmdline = read("cmdline");
+        // `stat` only for a marked sleeper, or a command line not read.
+        if cmdline
+            .as_ref()
+            .is_ok_and(|raw| marked_at(markers, raw).is_none())
+        {
+            continue;
+        }
+        let stat = read("stat");
         let probe = (cmdline.is_err() || stat.is_err()).then(|| {
             match std::fs::symlink_metadata(format!("/proc/{pid}")) {
                 Ok(_) => Probe::Found,
@@ -127,6 +135,40 @@ pub(crate) fn sleeping_each(markers: &[&str]) -> Vec<Vec<u32>> {
         }
     }
     found
+}
+
+/// Waits until no live `sleep <marker>` is left, scanning every `poll`, else
+/// fails naming each one left with its state and parent. Only a scan started
+/// within `within` can pass.
+pub(crate) fn wait_gone(
+    marker: &str,
+    within: std::time::Duration,
+    poll: std::time::Duration,
+) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + within;
+    let mut left = None;
+    while std::time::Instant::now() < deadline {
+        let found = sleeping(marker);
+        if found.is_empty() {
+            return Ok(());
+        }
+        left = Some(found);
+        std::thread::sleep(poll);
+    }
+    let Some(left) = left else {
+        return Err(format!("no scan for sleep {marker} ran within {within:?}"));
+    };
+    let each: Vec<String> = left
+        .into_iter()
+        .map(|pid| match stat(pid) {
+            Some(s) => format!("pid {pid} in state {} under parent {}", s.state, s.parent),
+            None => format!("pid {pid}, gone since the last scan"),
+        })
+        .collect();
+    Err(format!(
+        "sleep {marker} left after {within:?}: {}",
+        each.join("; ")
+    ))
 }
 
 /// What the existence probe of `/proc/<pid>` answered after a failed read.
@@ -148,6 +190,20 @@ enum Judged {
     Exited,
     /// Nothing can be said safely; the row fails.
     Fail(String),
+}
+
+/// Which of `markers` a raw `cmdline` runs as exactly `sleep <marker>`, matched
+/// on the program's file name and the one argument. Only the closing NUL is
+/// dropped, so an empty argument still counts as one.
+fn marked_at(markers: &[&str], raw: &[u8]) -> Option<usize> {
+    let raw = raw.strip_suffix(&[0]).unwrap_or(raw);
+    let args: Vec<&[u8]> = raw.split(|b| *b == 0).collect();
+    let program = args
+        .first()
+        .map(|p| p.rsplit(|b| *b == b'/').next().unwrap_or(*p));
+    (program == Some(b"sleep".as_slice()) && args.len() == 2)
+        .then(|| markers.iter().position(|m| args[1] == m.as_bytes()))
+        .flatten()
 }
 
 /// The decision, with no I/O: a failed read is an exit only when the probe
@@ -176,14 +232,7 @@ fn judge(
         }
         Err(err) => return after_failed("cmdline", err),
     };
-    let args: Vec<&[u8]> = raw.split(|b| *b == 0).filter(|a| !a.is_empty()).collect();
-    let program = args
-        .first()
-        .map(|p| p.rsplit(|b| *b == b'/').next().unwrap_or(*p));
-    let marked = (program == Some(b"sleep".as_slice()) && args.len() == 2)
-        .then(|| markers.iter().position(|m| args[1] == m.as_bytes()))
-        .flatten();
-    let Some(at) = marked else {
+    let Some(at) = marked_at(markers, raw) else {
         return Judged::NotCounted;
     };
     let text = match stat {
@@ -201,9 +250,16 @@ fn judge(
 #[cfg(tp4)]
 #[cfg(test)]
 mod judged {
-    use super::{Judged, Probe, judge, listed};
+    use super::{Judged, Probe, judge, listed, wait_gone};
 
     const MARK: &str = "120.42";
+
+    /// An empty answer counts only from a scan that started in time.
+    #[test]
+    fn a_scan_that_would_start_past_the_bound_fails() {
+        let zero = std::time::Duration::ZERO;
+        assert!(wait_gone("120.00000000000", zero, zero).is_err());
+    }
 
     #[expect(
         clippy::unnecessary_wraps,
@@ -226,6 +282,12 @@ mod judged {
         assert_eq!(
             judge(&[MARK], &sleeper(), &stat_in('S'), None),
             Judged::Counted(0)
+        );
+        // An empty argument before the marker makes it no marked sleeper.
+        let padded = ok(&format!("/bin/sleep\0\0{MARK}\0"));
+        assert_eq!(
+            judge(&[MARK], &padded, &stat_in('S'), None),
+            Judged::NotCounted
         );
     }
 

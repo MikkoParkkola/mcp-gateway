@@ -1717,17 +1717,21 @@ function appliedSandboxText(isolation) {
   const net = isolation.network || {};
   if (net.run) parts.push('network (run): ' + net.run);
   if (net.fetch) parts.push('network (fetch): ' + net.fetch);
+  const statOnly = isolation.stat_only || [];
+  if (statOnly.length) parts.push('folders whose metadata alone can be read, not their contents: ' + statOnly.join(', '));
+  if (isolation.os === 'macos' && isolation.cleanup) parts.push('cleanup: ' + isolation.cleanup);
   return parts.length ? 'Isolation applied: ' + parts.join('; ') + '.' : '';
 }
 
-// What the preview's end killed: the preview itself, with the reason, and the
-// processes outside its group, by pid. One line each, none when the answer
-// names neither.
+// What the preview's end killed: the preview itself, with the reason, its
+// process group, and the processes outside that group, by pid. One line each,
+// none when the answer names none of them.
 function killedText(teardown) {
-  const { cause, killed = [] } = teardown || {};
+  const { cause, group, killed = [] } = teardown || {};
   const lines = [];
   if (cause) lines.push(`The preview was killed after it listed its tools: ${cause}.`);
-  if (killed.length) lines.push(`Killed after the preview, outside its process group: ${killed.join(', ')}.`);
+  if (group) lines.push(`Process group ${group} killed.`);
+  if (killed.length) lines.push(`Killed outside the preview's process group: ${killed.join(', ')}.`);
   return lines;
 }
 
@@ -1740,7 +1744,7 @@ function renderDescribed(described, body, confirm, gen) {
   const panel = addPreviewPanel();
   panel.replaceChildren();
   const where = described.url ? `${described.transport || 'server'} at ${described.url}` : (described.transport || 'the server');
-  panel.appendChild(previewEl('p', '', `The preview starts ${where} once, lists its tools, then stops it. Nothing is saved.`));
+  panel.appendChild(previewEl('p', '', `The preview starts ${where} once, lists its tools, then ends. Nothing is saved.`));
   const withheld = withheldText(described.withheld);
   if (withheld) panel.appendChild(previewEl('p', '', withheld));
   const plan = plannedSandboxText(described.sandbox_plan);
