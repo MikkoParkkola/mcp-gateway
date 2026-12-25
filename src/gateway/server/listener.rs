@@ -27,7 +27,6 @@ impl<S> Accept<TcpStream, S> for Accepted {
         // waits until the client acknowledges the first, about 40 ms on Linux.
         // A socket that refuses the option still serves, only slower.
         let _ = stream.set_nodelay(true);
-        #[cfg(tp4)]
         #[cfg(test)]
         accepted::announce(&stream);
         ready(Ok((stream, service)))
@@ -73,9 +72,9 @@ pub(super) async fn serve(
     Ok(())
 }
 
-#[cfg(tp4)]
 #[cfg(test)]
-#[path = "listener_accepted.rs"]
+#[allow(dead_code, reason = "parts without a listener row never call it")]
+#[path = "listener_accepted_tests.rs"]
 pub(super) mod accepted;
 
 #[cfg(tp4)]
