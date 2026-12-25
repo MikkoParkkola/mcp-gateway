@@ -352,6 +352,43 @@ fn one_fallback_is_fetched_and_logged_once() {
     assert_eq!(count(&logs, "WARN", "OIDC discovery for"), 1, "{logs:?}");
 }
 
+/// The fallback warning names the issuer by origin only: an issuer may carry a
+/// login, a path or a query. The body is no JSON, so the error is the HTTP
+/// client's own, whose text holds the address it fetched.
+#[test]
+fn the_fallback_warning_names_only_the_issuer_origin() {
+    use crate::test_log_capture::records;
+    let mut origin = String::new();
+    let logs = records(|| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        rt.block_on(async {
+            let mut fx = start().await;
+            origin.clone_from(&fx.issuer);
+            fx.issuer = fx.issuer.replace("http://", "http://user:planted@");
+            set_discovery(&fx, 200, "not json");
+            let v = verifier(&fx, "");
+            verify(&v, &mint(&fx, &fx.k_fb))
+                .await
+                .expect("the fallback key validates");
+        });
+    });
+    let warned: Vec<String> = logs
+        .iter()
+        .filter(|r| r["level"] == "WARN")
+        .map(ToString::to_string)
+        .filter(|r| r.contains("OIDC discovery for"))
+        .collect();
+    assert_eq!(warned.len(), 1, "{logs:?}");
+    assert!(warned[0].contains(&origin), "{warned:?}");
+    assert!(warned[0].contains("response parse failed"), "{warned:?}");
+    for part in ["planted", "openid-configuration"] {
+        assert!(!warned[0].contains(part), "{part}: {warned:?}");
+    }
+}
+
 /// D12: discovery still down after the fallback lapses. The lapsed record is
 /// replaced in place: discovery is asked once more, the fallback is recorded
 /// and logged again, and the renewed record serves the next lookup without
