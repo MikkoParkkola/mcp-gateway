@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde_json::json;
 
 use super::*;
-use crate::key_server::oidc::{OidcError, OidcVerifier, VerifiedIdentity};
+use crate::key_server::oidc::{FetchError, OidcError, OidcVerifier, VerifiedIdentity};
 use crate::key_server::oidc_test_harness::{AUD, Harness, ISS_A, config_yaml};
 
 fn identity() -> VerifiedIdentity {
@@ -30,7 +30,7 @@ fn cf_verdict_classifies_each_error() {
         panic!("a malformed proxy URL must fail");
     };
     assert_eq!(
-        cf_verdict(&Err(OidcError::HttpError(http))),
+        cf_verdict(&Err(OidcError::HttpError(http.into()))),
         CfVerdict::Transient
     );
     assert_eq!(
@@ -173,6 +173,12 @@ async fn assert_good_verifier_refuses_expired(good: &OidcVerifier, token: &str) 
     }
 }
 
+fn timed_out(error: &FetchError) -> bool {
+    std::error::Error::source(error)
+        .and_then(|cause| cause.downcast_ref::<reqwest::Error>())
+        .is_some_and(reqwest::Error::is_timeout)
+}
+
 // Prove the bad verifier's failure really is the mock's prompt disconnect,
 // before any grace decision is taken on it. N6: prove the raw non-timeout
 // `HttpError` only, never its `CfVerdict`, so a Dead-classification fault
@@ -191,7 +197,7 @@ async fn assert_disconnect_premise(
         token_age: crate::key_server::TokenAgeCap::ExpOnly,
     };
     match verifier.verify(assertion.expose(), &age).await {
-        Err(OidcError::HttpError(error)) if error.is_timeout() => {
+        Err(OidcError::HttpError(error)) if timed_out(&error) => {
             panic!("premise: raw verifier HTTP error was a timeout, not a disconnect: {error}")
         }
         Err(OidcError::HttpError(_)) => {}
@@ -528,7 +534,7 @@ async fn assertion_expiring_during_jwks_fetch_fails_closed() {
         "premise: the gated raw connection closed before its release"
     );
     match raw.await {
-        Ok(Err(OidcError::HttpError(error))) if error.is_timeout() => {
+        Ok(Err(OidcError::HttpError(error))) if timed_out(&error) => {
             panic!("premise: gated raw HTTP error was a timeout, not a disconnect: {error}")
         }
         Ok(Err(OidcError::HttpError(_))) => {}
