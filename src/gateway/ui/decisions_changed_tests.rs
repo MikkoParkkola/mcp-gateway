@@ -32,7 +32,7 @@ async fn changed(bench: &Bench, text: &str) -> Value {
 }
 
 /// An accept of `item` by an approver, with the scope digest it was listed at.
-async fn accepted(bench: &Bench, item: &Value) -> (StatusCode, Value) {
+pub(super) async fn accepted(bench: &Bench, item: &Value) -> (StatusCode, Value) {
     bench.resolve_as(APPROVER, id(item), &accept(item)).await
 }
 
@@ -231,8 +231,7 @@ async fn accepting_a_shadowing_item_says_what_to_do() {
 }
 
 /// An approved file the loader rejects is listed as not loadable; its accept
-/// names the problem and writes nothing. (An unlisted file that does not
-/// parse gets no finding at all today, so it has no item to accept.)
+/// names the problem and writes nothing.
 #[tokio::test]
 async fn accepting_a_not_loadable_item_says_what_to_do() {
     let broken = "name: broken\n  : [unclosed".to_owned();
@@ -284,6 +283,41 @@ async fn a_replace_of_bytes_the_loader_refuses_commits_and_is_never_served() {
 async fn accepting_an_unlisted_file_the_loader_refuses_says_why() {
     let refused = cap("bad-name", "unlisted and refused");
     let bench = Bench::start(&[("y.yaml", refused)], &[]).await;
+    let item = first_of(&bench.listed(NOT_LOADABLE).await, NOT_LOADABLE);
+    let kept = lock_text(&bench);
+    let (status, reply) = accepted(&bench, &item).await;
+    assert_eq!(
+        (status, reply["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("not_loadable")),
+        "{reply}"
+    );
+    assert_eq!(lock_text(&bench), kept);
+    assert!(approval_events(&bench).is_empty());
+}
+
+/// Two files the lock does not list and that do not parse: one item each,
+/// told apart by a masked name made from the file, with nothing of the path
+/// or the content. Fails if such a file leaves no finding.
+#[tokio::test]
+async fn unlisted_files_that_do_not_parse_are_each_listed_as_not_loadable() {
+    let broken = || "name: sentinel\n  : [unclosed".to_owned();
+    let files = [("y.yaml", broken()), ("z.yaml", broken())];
+    let bench = Bench::start(&files, &[]).await;
+    let body = bench.listed(NOT_LOADABLE).await;
+    let items = of_kind(&body, NOT_LOADABLE);
+    assert_eq!(items.len(), 2, "{body}");
+    assert_ne!(items[0]["tool"], items[1]["tool"], "{body}");
+    let text = body.to_string();
+    for hidden in ["sentinel", "unclosed", "y.yaml", "z.yaml"] {
+        assert!(!text.contains(hidden), "{hidden} in {text}");
+    }
+}
+
+/// The accept of such an item says the file does not load, and writes nothing.
+#[tokio::test]
+async fn accepting_an_unlisted_file_that_does_not_parse_says_not_loadable() {
+    let broken = "name: broken\n  : [unclosed".to_owned();
+    let bench = Bench::start(&[("y.yaml", broken)], &[]).await;
     let item = first_of(&bench.listed(NOT_LOADABLE).await, NOT_LOADABLE);
     let kept = lock_text(&bench);
     let (status, reply) = accepted(&bench, &item).await;
@@ -563,6 +597,52 @@ impl crate::control_plane::ControlPlaneStore for Gated {
     }
 }
 
+/// A governance store that panics on the first committed approval record:
+/// the writer has renamed the lock by then, so the panic lands after it.
+struct PanicsOnCommit {
+    inner: Arc<dyn crate::control_plane::ControlPlaneStore>,
+    armed: std::sync::atomic::AtomicBool,
+}
+
+impl crate::control_plane::ControlPlaneStore for PanicsOnCommit {
+    handed_on! {
+        list_grants() -> crate::control_plane::StoreResult<Vec<crate::control_plane::ControlPlaneGrant>>;
+        get_grant(id: &str) -> crate::control_plane::StoreResult<Option<crate::control_plane::ControlPlaneGrant>>;
+        put_grant(grant: crate::control_plane::ControlPlaneGrant) -> crate::control_plane::StoreResult<()>;
+        delete_grant(id: &str) -> crate::control_plane::StoreResult<()>;
+        list_policies() -> crate::control_plane::StoreResult<Vec<crate::control_plane::ControlPlanePolicy>>;
+        get_policy(id: &str) -> crate::control_plane::StoreResult<Option<crate::control_plane::ControlPlanePolicy>>;
+        put_policy(policy: crate::control_plane::ControlPlanePolicy) -> crate::control_plane::StoreResult<()>;
+        delete_policy(id: &str) -> crate::control_plane::StoreResult<()>;
+        read_audit(filter: &crate::control_plane::AuditFilter) -> crate::control_plane::StoreResult<crate::control_plane::AuditPage>;
+    }
+
+    fn append_audit(
+        &self,
+        event: &crate::control_plane::ControlPlaneAuditEvent,
+    ) -> crate::control_plane::StoreResult<()> {
+        let commit = event.event_id.ends_with("-committed");
+        let planted = commit && self.armed.swap(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(!planted, "the committed record cannot be appended");
+        self.inner.append_audit(event)
+    }
+}
+
+/// A bench over the files `extra` (listed as `listed` says) whose first
+/// committed approval record panics.
+pub(super) async fn panicking_on_commit(
+    extra: &[(&str, String)],
+    listed: &[(&str, &str)],
+) -> Bench {
+    Bench::start_over(extra, listed, |inner| {
+        Arc::new(PanicsOnCommit {
+            inner,
+            armed: std::sync::atomic::AtomicBool::new(true),
+        })
+    })
+    .await
+}
+
 /// A bench over `b.yaml` whose first committed record waits at the gate; the
 /// receiver fires when a write reaches it, the sender lets it go.
 async fn gated() -> (
@@ -570,26 +650,34 @@ async fn gated() -> (
     tokio::sync::oneshot::Receiver<()>,
     std::sync::mpsc::Sender<()>,
 ) {
+    gated_over(&[("b.yaml", cap("fresh", "a new one"))], &[]).await
+}
+
+/// [`gated`] over the files `extra`, listed in the lock as `listed` says.
+pub(super) async fn gated_over(
+    extra: &[(&str, String)],
+    listed: &[(&str, &str)],
+) -> (
+    Bench,
+    tokio::sync::oneshot::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
     let (reached, at_gate) = tokio::sync::oneshot::channel();
     let (go, wait) = std::sync::mpsc::channel();
-    let bench = Bench::start_over(
-        &[("b.yaml", cap("fresh", "a new one"))],
-        &[],
-        move |inner| {
-            Arc::new(Gated {
-                inner,
-                reached: std::sync::Mutex::new(Some(reached)),
-                go: std::sync::Mutex::new(wait),
-            })
-        },
-    )
+    let bench = Bench::start_over(extra, listed, move |inner| {
+        Arc::new(Gated {
+            inner,
+            reached: std::sync::Mutex::new(Some(reached)),
+            go: std::sync::Mutex::new(wait),
+        })
+    })
     .await;
     (bench, at_gate, go)
 }
 
 /// The accept of `item`, dropped once its write has renamed the lock: the
 /// request is gone, its blocking write goes on.
-async fn dropped_mid_write(
+pub(super) async fn dropped_mid_write(
     bench: &Bench,
     item: &Value,
     at_gate: tokio::sync::oneshot::Receiver<()>,
@@ -604,18 +692,18 @@ async fn dropped_mid_write(
 
 /// A request dropped after its write renamed the lock still makes its
 /// confirmation stale: the blocking write finishes, and the writer advances
-/// the epoch under the sidecar. The lock is then put back by hand and a copy
-/// of the dropped request sent at once, with nothing reloaded, so the listed
-/// item still carries the old digest and only the writer can refuse it. It
-/// is refused as changed and writes nothing. Fails if the advance moves out
-/// of the writer into `committed()`, which a dropped request never reaches,
-/// or if the request takes the live epoch instead of the listed one.
+/// the epoch under the sidecar. What follows the write is held at the lock's
+/// refresh, so nothing is published while a copy of the dropped request goes
+/// in and the lock is put back by hand: only the writer can refuse the copy.
+/// It is refused as changed and writes nothing. Fails if the request takes
+/// the live epoch instead of the listed one.
 #[tokio::test]
 async fn a_copy_of_an_accept_dropped_after_its_rename_writes_nothing() {
     let (bench, at_gate, go) = gated().await;
     let item = first_of(&bench.listed(NEW).await, NEW);
     let before = lock_text(&bench);
     dropped_mid_write(&bench, &item, at_gate).await;
+    let unfinished = bench.backend.hold_lock_refresh().await;
     go.send(()).expect("the write still waits");
     let epoch = bench
         .state
@@ -627,14 +715,39 @@ async fn a_copy_of_an_accept_dropped_after_its_rename_writes_nothing() {
         epoch.load(std::sync::atomic::Ordering::SeqCst) == 1
     })
     .await;
-    std::fs::write(bench.cfg.path().join("capabilities.lock"), &before).expect("restore");
-    let (status, reply) = accepted(&bench, &item).await;
+    let ((status, reply), ()) = tokio::join!(accepted(&bench, &item), async {
+        std::fs::write(bench.cfg.path().join("capabilities.lock"), &before).expect("restore");
+        drop(unfinished);
+    });
     assert_eq!(
         (status, reply["error"].clone()),
         (StatusCode::CONFLICT, json!("scope_changed")),
         "{reply}"
     );
     assert_eq!(lock_text(&bench), before, "no entry written");
+    assert_eq!(committed(&bench), 1, "one committed record");
+}
+
+/// A request dropped after its write renamed the lock is finished without it,
+/// and its answer is kept: a copy sent afterwards is told what was recorded
+/// and writes nothing. Fails if the work stops with the request.
+#[tokio::test]
+async fn a_copy_sent_after_a_dropped_accept_finished_gets_its_answer() {
+    let (bench, at_gate, go) = gated().await;
+    let item = first_of(&bench.listed(NEW).await, NEW);
+    dropped_mid_write(&bench, &item, at_gate).await;
+    go.send(()).expect("the write still waits");
+    let decisions = bench.state.meta_mcp.decisions().expect("a set");
+    let shown = item["scope_digest"].as_str().expect("a digest");
+    served_when(&bench.state, |_| {
+        decisions.outcome(id(&item), shown).is_some()
+    })
+    .await;
+    let written = lock_text(&bench);
+    let (status, reply) = accepted(&bench, &item).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["already_recorded"], json!(true), "{reply}");
+    assert_eq!(lock_text(&bench), written, "nothing more written");
     assert_eq!(committed(&bench), 1, "one committed record");
 }
 

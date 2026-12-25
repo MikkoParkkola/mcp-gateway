@@ -35,6 +35,10 @@ pub(crate) enum Step {
     /// listing its record.
     #[cfg(feature = "webui")]
     TickClear,
+    /// The To-do list's tick, between collecting its findings and publishing
+    /// them.
+    #[cfg(feature = "webui")]
+    TickPublish,
 }
 
 /// Arrival order of steps a test actually held. Ungated reaches are not
