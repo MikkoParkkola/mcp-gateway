@@ -198,6 +198,92 @@ fn a_capability_backend_name_holding_a_star_is_refused() {
     assert!(err.contains("my*caps"), "{err}");
 }
 
+// ── an API key's tool lists, matched on the server-qualified name ──────────
+
+/// A client with these tool lists.
+fn client_with(
+    allowed: Option<&[&str]>,
+    denied: Option<&[&str]>,
+) -> crate::gateway::auth::AuthenticatedClient {
+    let list = |l: Option<&[&str]>| l.map(|l| l.iter().map(|p| (*p).to_string()).collect());
+    crate::gateway::auth::AuthenticatedClient {
+        previous_secret: false,
+        quota_principal: None,
+        principal: crate::gateway::record_principal::InternalPrincipal::new(String::new()),
+        name: "ci".to_string(),
+        rate_limit: 0,
+        backends: vec!["*".to_string()],
+        allowed_tools: list(allowed),
+        denied_tools: list(denied),
+        admin: false,
+        authenticated: true,
+        credential_kind: crate::security::audit::CredentialKind::ApiKey,
+    }
+}
+
+/// Every pattern of up to four characters over `a`, `b` and `:`, exact and as
+/// a prefix, decides as it does on the joined name `server:tool`, with the
+/// refusal's words unchanged.
+#[test]
+fn a_keys_tool_list_decides_as_the_joined_name_does() {
+    let mut patterns = vec![String::new()];
+    let mut longest = patterns.clone();
+    for _ in 0..4 {
+        longest = longest
+            .iter()
+            .flat_map(|p| ["a", "b", ":"].map(|c| format!("{p}{c}")))
+            .collect();
+        patterns.extend(longest.iter().cloned());
+    }
+    patterns.extend(patterns.clone().iter().map(|p| format!("{p}*")));
+    for pattern in &patterns {
+        let list = [pattern.as_str()];
+        let (allow, deny) = (
+            client_with(Some(&list), None),
+            client_with(None, Some(&list)),
+        );
+        for server in ["a", "ab", "a:b", "b"] {
+            for tool in ["a", "ab", "b", "ba"] {
+                let joined = format!("{server}:{tool}");
+                let matches = match pattern.strip_suffix('*') {
+                    Some(prefix) => tool.starts_with(prefix) || joined.starts_with(prefix),
+                    None => tool == pattern || joined == *pattern,
+                };
+                let outside = format!(
+                    "Tool '{tool}' on server '{server}' is not in the allowlist for client 'ci'"
+                );
+                let blocked =
+                    format!("Tool '{tool}' on server '{server}' is blocked by client 'ci' policy");
+                assert_eq!(
+                    allow.check_tool_scope(server, tool),
+                    if matches { Ok(()) } else { Err(outside) },
+                    "allow {pattern} {joined}"
+                );
+                assert_eq!(
+                    deny.check_tool_scope(server, tool),
+                    if matches { Err(blocked) } else { Ok(()) },
+                    "deny {pattern} {joined}"
+                );
+            }
+        }
+    }
+}
+
+/// A call the lists admit builds no joined name, with lists or without.
+#[test]
+fn an_admitted_tool_scope_check_allocates_nothing() {
+    for client in [
+        client_with(None, None),
+        client_with(Some(&["gh:issue_list", "search_*"]), Some(&["gh:drop*"])),
+    ] {
+        let (verdict, measured) = crate::gateway::alloc_meter::measure(|| {
+            client.check_tool_scope("gh", "issue_list").is_ok()
+        });
+        assert!(verdict, "premise: admitted");
+        assert_eq!(measured.calls, 0, "{measured:?}");
+    }
+}
+
 // ── LOAD.2: what matched before loads and decides the same ─────────────────
 
 #[test]
