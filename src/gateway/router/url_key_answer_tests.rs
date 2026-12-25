@@ -112,6 +112,13 @@ fn failed_call(source: Source, unreadable: Unreadable) -> Shown {
     let log_dir = crate::test_dir_keep::kept_tempdir();
     let key_file = log_dir.path().join("key.json");
     std::fs::write(&key_file, json!({ "key": KEY }).to_string()).expect("writes");
+    // A key file that others can read is refused before any request is sent.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let owner_only = std::fs::Permissions::from_mode(0o600);
+        std::fs::set_permissions(&key_file, owner_only).expect("owner only");
+    }
     let key_path = key_file.to_string_lossy().into_owned();
     let queries: Arc<Mutex<Vec<String>>> = Arc::default();
     let seen = Arc::clone(&queries);
@@ -155,8 +162,12 @@ fn failed_call(source: Source, unreadable: Unreadable) -> Shown {
     };
 
     let queries = queries.lock().expect("queries").clone();
-    assert_eq!(queries, [format!("key={ENCODED}")], "premise: the key went");
-    let (answer, audit) = (&shown.answer, &shown.audit);
+    let (answer, audit, log) = (&shown.answer, &shown.audit, &shown.log);
+    assert_eq!(
+        queries,
+        [format!("key={ENCODED}")],
+        "premise: the key went; {source:?} {unreadable:?}: {answer}\n{log}"
+    );
     assert!(answer.contains(unreadable.reason()), "premise: {answer}");
     assert!(audit.contains("keyed"), "premise: {audit}");
     shown
