@@ -1,8 +1,7 @@
 name: CI
 
-# Linux pre-check, never merged, started by dispatch only: the merged code's
-# build with warnings denied, every preview route row, every Linux sandbox
-# row, and the rows over the two shared files the change touches.
+# Pre-check, never merged, started by dispatch only: the source inventory
+# rows (lib test part 2) on two merged heads.
 on:
   workflow_dispatch:
 
@@ -10,56 +9,39 @@ permissions:
   contents: read
 
 jobs:
-  linux-pre-check:
-    name: Linux pre-check
+  inventories:
+    name: Inventory rows on ${{ matrix.head }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        head:
+          - 7e7f75a27c7d3a4224d4522bc30f14241f482835
+          - fbe46da105baf8ad9b5234ca406e20e5970f5eb9
     env:
       RUSTFLAGS: -Dwarnings
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ matrix.head }}
           persist-credentials: false
       - uses: ./.github/actions/add-swap
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: 1.99.1
-      - name: Compile the lib and binaries, warnings denied
-        timeout-minutes: 30
-        run: |
-          cargo check --lib --bins
-          cargo build --all-features --bin mcp-gateway
-      - name: Build lib test parts 1, 3 and 4
-        timeout-minutes: 75
-        run: bash scripts/ci/lib-parts.sh export 1,3,4 "$RUNNER_TEMP/parts"
-      # As the lib shards: the sandbox rows need unprivileged user namespaces.
-      - name: Allow unprivileged user namespaces
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Every preview route row and Linux sandbox row
-        timeout-minutes: 30
+      - name: Build lib test part 2
+        timeout-minutes: 35
+        run: bash scripts/ci/lib-parts.sh export 2 "$RUNNER_TEMP/parts"
+      - name: Every inventory row
+        timeout-minutes: 10
         env:
-          PREVIEW_SANDBOX_REQUIRED: "1"
-          PREVIEW_SANDBOX_GATEWAY_BIN: ${{ github.workspace }}/target/debug/mcp-gateway
           CARGO_MANIFEST_DIR: ${{ github.workspace }}
         run: |
           set -o pipefail
-          status=0
-          while read -r part rows; do
-            dir="$RUNNER_TEMP/parts/p$part"
-            listed="$(grep -c "^$rows.*: test$" "$dir/list.txt" || true)"
-            python3 scripts/ci/shard_tests.py with-home -- "$dir/lib-tests-p$part" "$rows" < /dev/null 2>&1 | tee "$RUNNER_TEMP/rows.log" || status=1
-            result="$(grep '^test result: ok\. ' "$RUNNER_TEMP/rows.log" || true)"
-            passed="$(sed -nE 's/.* ([0-9]+) passed.*/\1/p' <<< "$result")"
-            ignored="$(sed -nE 's/.* ([0-9]+) ignored.*/\1/p' <<< "$result")"
-            if [ "${passed:-0}" -gt 0 ] && [ "$((passed + ignored))" -eq "$listed" ]; then
-              echo "ALL PASSED: $rows, $passed passed, $ignored ignored, $listed listed"
-            else
-              echo "NOT ALL PASSED: $rows, $listed listed"; status=1
-            fi
-          done <<ROWS
-          3 gateway::ui::preview
-          4 preview_sandbox::linux::
-          1 preview_sandbox::helper_args::
-          3 print_sites_tests::
-          ROWS
-          exit "$status"
+          rows=gateway::meta_mcp::boundary_pins::
+          listed="$(grep -c "^$rows.*: test$" "$RUNNER_TEMP/parts/p2/list.txt" || true)"
+          python3 scripts/ci/shard_tests.py with-home -- "$RUNNER_TEMP/parts/p2/lib-tests-p2" "$rows" < /dev/null 2>&1 | tee "$RUNNER_TEMP/rows.log"
+          echo "listed: $listed"
+          [ "$listed" -gt 0 ]
+          grep "^test result: ok\. $listed passed; 0 failed; 0 ignored" "$RUNNER_TEMP/rows.log"
