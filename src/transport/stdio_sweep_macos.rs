@@ -577,7 +577,7 @@ fn signal_with_token() -> Option<SignalWithToken> {
 /// are refused, never killed by pid.
 #[cfg(target_os = "macos")]
 #[cfg_attr(
-    not(test),
+    not(any(test, feature = "sandbox-fixtures")),
     expect(dead_code, reason = "the macOS launch path asks it once wired")
 )]
 pub(crate) fn kill_available() -> bool {

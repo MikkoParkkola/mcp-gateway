@@ -307,9 +307,11 @@ pub(crate) async fn start(
     }))
 }
 
-/// The launch, blocking: the command check, the home's place, the root, the
-/// home, the plan, then the helper and its watchdog.
+/// The launch, blocking: whether this Mac can end a preview, the command
+/// check, the home's place, the root, the home, the plan, then the helper and
+/// its watchdog.
 fn launch(gateway: &Path, target: &Target, extra: &[PathBuf]) -> Result<Started, Refusal> {
+    can_end(crate::transport::kill_available())?;
     let program = program_of(target)?;
     let node = node::program(&program, &user_home()?)?;
     let protected = protected_list(extra)?;
@@ -462,6 +464,20 @@ fn env(home: &str, node: Option<&node::Node>) -> Result<Vec<(String, String)>, R
         ("HOME".to_owned(), home.to_owned()),
         ("TMPDIR".to_owned(), home.to_owned()),
     ])
+}
+
+/// Refuse a Mac without the kernel's kill by identity (`available`): there an
+/// escaped process could only be killed by a pid that may be another's by
+/// then. The function's presence decides, never a version number; the text
+/// names the version that is promised.
+fn can_end(available: bool) -> Result<(), Refusal> {
+    if available {
+        return Ok(());
+    }
+    Err(Refusal::Step(
+        "checking that this Mac can end a preview's processes safely (it needs macOS 15 or later)"
+            .to_owned(),
+    ))
 }
 
 /// Refuse, by name, a `root` for the homes that lies in any path the profile
