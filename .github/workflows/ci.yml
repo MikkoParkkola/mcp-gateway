@@ -53,6 +53,7 @@ jobs:
       # RUSTFLAGS above denies warnings in every build below when they are
       # fatal: the product code, the library's rows and the integration rows.
       - name: The library as shipped, and with the test door
+        if: ${{ !cancelled() }}
         timeout-minutes: 40
         run: |
           set -o pipefail
