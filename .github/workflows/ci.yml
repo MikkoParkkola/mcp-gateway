@@ -1,9 +1,7 @@
 name: CI
 
-# Throwaway proof, started by dispatch only and never merged. Three speed
-# changes, now merged with the line as 3f8fc63cf7. Clippy and all module tests
-# should be clean there. One break at the end keeps a stale receipt, which
-# must turn the receipt row red. The earlier run holds the other red results.
+# Throwaway check, started by hand. Do the three open branches build without
+# the firewall and the other default features? Expected: all three do.
 on:
   workflow_dispatch:
 
@@ -16,9 +14,9 @@ env:
 
 jobs:
   speedups:
-    name: Three speed changes, same answers
+    name: Builds without default features
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,46 +30,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
-      - name: Green, all three changes and the modules around them
+      - name: Each head without the default features
         run: |
-          git checkout --detach 3f8fc63cf7
-          cargo fmt --check
-          scripts/ci/lib-parts.sh export 1,2,3,4,5 "$RUNNER_TEMP/b"
-          status=0
-          for part in 1 2 3 4 5; do
-            python3 scripts/ci/shard_tests.py with-home -- "$RUNNER_TEMP/b/p$part/lib-tests-p$part" \
-              security:: config:: protocol:: context_integrity gateway::meta_mcp gateway::server gateway::task_service \
-              > "$RUNNER_TEMP/b$part.log" 2>&1 || status=1
-            cat "$RUNNER_TEMP/b$part.log"
+          red=0
+          for head in bbbcc33b90 714829ba1d ed6a19b2c1; do
+            git checkout --detach "$head"
+            cargo check --lib --bins --no-default-features || { echo "RED $head"; red=1; }
           done
-          rm -rf "$RUNNER_TEMP/b"
-          grep -hE '^test result:|\.\.\. FAILED$' "$RUNNER_TEMP"/b[1-5].log
-          rows='(security::credential_names::tests::.*|.*::an_envelope_of_every_key_id_opens_as_a_whole_text|.*::the_whole_text_check_agrees_with_open|.*::only_text_framed_like_a_continuation_is_opened|.*::an_answer_is_copied_only_when_a_receipt_was_staged)'
-          test "$(cat "$RUNNER_TEMP"/b[1-5].log | grep -cE "^test $rows \.\.\. ok$")" -eq 11 || status=1
-          exit "$status"
-      - name: Lint the library and every test part, warnings denied
-        if: ${{ !cancelled() }}
-        run: |
-          git checkout --detach 3f8fc63cf7
-          scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
-      - name: Broken on purpose, the rows turn red
-        if: ${{ !cancelled() }}
-        run: |
-          git checkout --detach 3f8fc63cf7
-          python3 -I -c '
-          import pathlib
-          def put(path, old, new):
-              p = pathlib.Path(path)
-              s = p.read_text()
-              assert s.count(old) == 1, path
-              p.write_text(s.replace(old, new))
-          put("src/gateway/meta_mcp/invoke/relay_delivered.rs",
-              "one.digest = digest.keeping_inferred_of(&one.digest);",
-              "let _ = digest;")
-          '
-          git diff --stat
-          scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/c"
-          python3 scripts/ci/shard_tests.py with-home -- "$RUNNER_TEMP/c/p4/lib-tests-p4" \
-            an_answer_is_copied_only_when_a_receipt_was_staged > "$RUNNER_TEMP/c4.log" 2>&1 || true
-          cat "$RUNNER_TEMP/c4.log"
-          grep -E '^test .*::an_answer_is_copied_only_when_a_receipt_was_staged \.\.\. FAILED$' "$RUNNER_TEMP/c4.log"
+          exit "$red"
