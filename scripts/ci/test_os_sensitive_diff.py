@@ -100,7 +100,7 @@ def main() -> int:
 
     # The macOS preview: its fetch rows run in the int job alone, so any code change to it, or to a file its fetch
     # shares with Linux, asks for os-int whatever words it holds.
-    preview = [f"src/preview_sandbox/{f}" for f in ("macos/fetch.rs", "npm.rs", "proxy/front.rs", "linux/fetch_registry.rs")]
+    preview = [f"src/preview_sandbox/{f}" for f in ("macos/fetch.rs", "npm.rs", "proxy/front.rs", "fetch_registry_tests.rs")]
     row("a preview change triggers in each of its files", [len(osd.scan_preview(diff(f, "+    let n = 1;"))) for f in preview], [1] * 4)
     row("a Linux-only preview file does not", osd.scan_preview(diff("src/preview_sandbox/linux/seccomp.rs", "+    let n = 1;")), [])
     row("a comment or an empty line in it does not", osd.scan_preview(diff(preview[0], "+// why", "+")), [])

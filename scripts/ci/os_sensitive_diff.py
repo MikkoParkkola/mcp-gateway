@@ -149,7 +149,7 @@ def scan_proc(diff_text: str) -> list[tuple[str, int, str]]:
 # The macOS preview and what its fetch shares with Linux. Its fetch rows start the gateway binary, which only the int
 # job has, so a change here is asked for that job by its path, whatever words it holds.
 PREVIEW = tuple(f"src/preview_sandbox/{p}" for p in (
-    "macos/", "proxy", "npm.rs", "fetch", "install.rs", "ca_bundle.rs", "helper_args.rs", "linux/fetch_registry.rs"))
+    "macos/", "proxy", "npm.rs", "fetch", "install.rs", "ca_bundle.rs", "helper_args.rs"))
 
 
 def scan_preview(diff_text: str) -> list[tuple[str, int, str]]:

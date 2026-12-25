@@ -644,6 +644,10 @@ mod availability_rows;
 #[cfg(test)]
 mod check_tests;
 mod fetch_output;
+// The fake npm registry of both systems' fetch rows.
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[path = "fetch_registry_tests.rs"]
+mod fetch_registry;
 #[cfg(tp1)]
 #[cfg(test)]
 mod seam_tests;

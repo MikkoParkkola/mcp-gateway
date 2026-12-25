@@ -368,7 +368,6 @@ fn survivors(left: &[u32]) -> String {
     format!("not confirmed ended after the scan: pid {pids}")
 }
 
-#[cfg(tp1)]
 #[cfg(test)]
-#[path = "fetch_rows.rs"]
+#[path = "fetch_tests/mod.rs"]
 mod rows;

@@ -750,7 +750,7 @@ mod fd_scan;
 #[cfg(test)]
 mod fetch_pypi;
 #[cfg(test)]
-mod fetch_registry;
+use super::fetch_registry;
 #[cfg(test)]
 mod fetch_rows;
 #[cfg(test)]

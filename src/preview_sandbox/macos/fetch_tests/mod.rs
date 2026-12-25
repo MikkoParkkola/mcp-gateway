@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! What the macOS fetch rows run on: the real launch, helper, profile, proxy
-//! front and home image, with a registry on this machine. In
-//! `fetch_script_rows.rs` a shell script stands in for node, so a row decides
-//! what "npm" does; `fetch_npm_rows.rs` has the real npm.
+//! front and home image, with a registry on this machine. In `script_rows.rs`
+//! a shell script stands in for node, so a row decides what "npm" does;
+//! `npm_rows.rs` has the real npm.
 //!
 //! The helper is the binary `PREVIEW_SANDBOX_GATEWAY_BIN` names. It and this
 //! process look for nvm's node below `MCP_GATEWAY_TEST_HOME_DIR`. On CI a
@@ -23,9 +23,9 @@ use super::super::launch::{Request, start_with};
 use super::*;
 use crate::preview_sandbox::{Started, Target};
 
-#[path = "fetch_npm_rows.rs"]
+#[cfg(tp5)]
 mod npm_rows;
-#[path = "fetch_script_rows.rs"]
+#[cfg(tp5)]
 mod script_rows;
 
 /// Every start's deadline here, far past what any row waits for.

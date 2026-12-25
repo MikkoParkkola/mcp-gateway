@@ -12,11 +12,8 @@
 // The fetch, part of the launch and as dark.
 #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
 mod fetch;
-// The Linux fetch rows' fake npm registry, for this system's rows.
-#[cfg(tp1)]
 #[cfg(all(test, target_os = "macos"))]
-#[path = "../linux/fetch_registry.rs"]
-mod fetch_registry;
+use super::fetch_registry;
 #[cfg(target_os = "macos")]
 mod helper;
 pub(super) mod home_info;

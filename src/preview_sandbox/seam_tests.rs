@@ -119,7 +119,7 @@ fn t10_the_fetch_fakes_are_test_only() {
             );
         }
     }
-    let shared = root.join("linux/fetch_registry.rs");
+    let shared = root.join("fetch_registry_tests.rs");
     let shared = std::fs::read_to_string(shared).expect("the fake registry");
     for fake in FAKES {
         assert!(
@@ -127,7 +127,12 @@ fn t10_the_fetch_fakes_are_test_only() {
             "positive control: {fake} is defined"
         );
     }
-    for test_only in ["fetch_registry.rs", "fetch_rows.rs", "fetch_npm_rows.rs"] {
+    for test_only in [
+        "fetch_registry_tests.rs",
+        "fetch_rows.rs",
+        "fetch_tests/mod.rs",
+        "fetch_tests/npm_rows.rs",
+    ] {
         assert!(
             !files.iter().any(|f| f.ends_with(test_only)),
             "{test_only} compiles only in tests"
