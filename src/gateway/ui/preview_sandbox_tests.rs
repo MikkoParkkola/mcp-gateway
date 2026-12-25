@@ -90,8 +90,8 @@ impl Server {
     }
 }
 
-/// F1 running with `knobs`, handed over as the fake start's `Started`.
-fn f1(knobs: &[(&str, &str)]) -> (Server, Started) {
+/// F1 running with `knobs`, leading its own process group.
+fn f1_child(knobs: &[(&str, &str)]) -> (Server, tokio::process::Child) {
     let folder = tempfile::tempdir().expect("F1 folder");
     std::fs::write(folder.path().join("f1.sh"), F1).expect("write F1");
     let mut command = tokio::process::Command::new("sh");
@@ -103,10 +103,17 @@ fn f1(knobs: &[(&str, &str)]) -> (Server, Started) {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
+        .process_group(0)
         .kill_on_drop(true);
     let child = command.spawn().expect("start F1");
+    (Server(folder), child)
+}
+
+/// [`f1_child`], handed over as the fake start's `Started`.
+fn f1(knobs: &[(&str, &str)]) -> (Server, Started) {
+    let (server, child) = f1_child(knobs);
     let started = Started::new(child, isolation()).expect("F1's stdio is piped");
-    (Server(folder), started)
+    (server, started)
 }
 
 /// Every field set, the fetch included, spelled out field by field rather
@@ -691,3 +698,7 @@ fn r5m_failure_texts_and_statuses() {
 // live in their own file, which uses this one's fixtures.
 #[path = "preview_sandbox_clock_tests.rs"]
 mod clock;
+
+// What the answer says about the processes an end killed or left.
+#[path = "preview_sandbox_end_tests.rs"]
+mod end;

@@ -212,6 +212,32 @@ console.log(JSON.stringify({ before, applied, missing, missingAll }));
     );
 }
 
+/// The page names the processes a preview's end killed, by pid, in one line
+/// under the isolation text; with none to name it adds no line.
+#[test]
+fn a_listing_names_the_processes_its_end_killed_and_only_then() {
+    let shown = run_page(
+        r"
+const shownFor = async teardown => {
+  describe(null);
+  reply = { status: 200, body: { tools: [], preview: { isolation: { os: 'an-os' }, teardown } } };
+  await startServerPreview({}, 'tok', addPreviewGen, new El('button'));
+  return visible().split('\n');
+};
+const none = await shownFor({ ms: 3 });
+const killed = await shownFor({ ms: 3, killed: [123, 124] });
+console.log(JSON.stringify({ none, killed }));
+",
+    );
+    let (none, mut killed) = (strings(&shown["none"]), strings(&shown["killed"]));
+    assert_eq!(killed.len(), none.len() + 1, "{killed:?}");
+    assert_eq!(
+        killed.remove(1),
+        "Killed after the preview, outside its process group: 123, 124."
+    );
+    assert_eq!(killed, none, "nothing else changed");
+}
+
 /// PAGE.2: a failed start, refused or thrown, leaves no isolation claim; a
 /// stale answer changes nothing.
 #[test]

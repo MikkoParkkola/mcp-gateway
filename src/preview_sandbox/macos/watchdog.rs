@@ -186,16 +186,28 @@ impl Watchdog {
         bound: u64,
         every: Duration,
     ) -> std::io::Result<Self> {
-        let (running, outcome) = start(group, bound, every)?;
-        Ok(Self {
-            running,
-            outcome,
-            leader: (),
-        })
+        Self::scripted_holding((), group, bound, every)
     }
 }
 
 impl<L> Watchdog<L> {
+    /// Watch a scripted group while holding `leader`, for the rows that end
+    /// a real preview under a scripted watchdog.
+    #[cfg(test)]
+    pub(crate) fn scripted_holding(
+        leader: L,
+        group: impl Group + 'static,
+        bound: u64,
+        every: Duration,
+    ) -> std::io::Result<Self> {
+        let (running, outcome) = start(group, bound, every)?;
+        Ok(Self {
+            running,
+            outcome,
+            leader,
+        })
+    }
+
     /// Why the watchdog decided to stop the preview, if it did; recorded
     /// before its kill, so it does not say the group is gone (finishing does).
     pub(crate) fn outcome(&self) -> Option<Stop> {

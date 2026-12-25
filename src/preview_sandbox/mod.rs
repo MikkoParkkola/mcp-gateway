@@ -34,7 +34,7 @@ mod own_paths;
 // run on Linux CI as well as on macOS.
 #[cfg(any(target_os = "macos", all(test, unix)))]
 mod macos;
-mod preview;
+pub(crate) mod preview;
 #[cfg(unix)]
 mod proxy;
 #[cfg(target_os = "linux")]
@@ -43,6 +43,10 @@ use linux as os;
 /// no release item).
 #[cfg(all(test, target_os = "linux", feature = "webui"))]
 pub(crate) use linux::route_seam_tests as cold_npx;
+/// The web UI route rows' macOS preview whose watchdog reports `Survived`
+/// (test builds with the web UI only; no release item).
+#[cfg(all(test, target_os = "macos", feature = "webui"))]
+pub(crate) use macos::launch::fixture as macos_launch;
 
 /// Every other OS: no sandbox in this release, so every command preview is
 /// refused. macOS has the helper subcommand already, dark: nothing starts it

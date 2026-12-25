@@ -14,6 +14,7 @@ use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 
 use super::Busy;
 use crate::backend::PreviewListing;
+use crate::preview_sandbox::preview::Ended;
 use crate::preview_sandbox::{Preview, Refusal, StartFailed, Started, Target};
 use crate::transport::{PipeFailure, PreviewPipe, Transport as _, preview_handshake};
 
@@ -229,11 +230,11 @@ impl Job {
         let reaper = spawn_reaper(preview, busy);
         // Only a reap the reaper confirmed counts: a failed wait, a panicked
         // reaper or the cap passing is a teardown not known to be done.
-        let confirmed = matches!(
-            tokio::time::timeout(super::TEARDOWN_CAP, reaper).await,
-            Ok(Ok(true))
-        );
-        if !confirmed {
+        let ended = match tokio::time::timeout(super::TEARDOWN_CAP, reaper).await {
+            Ok(Ok(ended)) => ended,
+            _ => Ended::default(),
+        };
+        if !ended.clean {
             return PreviewFailure::TeardownOverdue.answer();
         }
         let teardown = closing.elapsed();
@@ -357,12 +358,12 @@ async fn start(
 }
 
 /// Ends the preview: its kill and the reap, so the kill cannot reach a reused
-/// pid. Whether the reap was confirmed.
-async fn reap(preview: Preview) -> bool {
+/// pid. How that end went.
+async fn reap(preview: Preview) -> Ended {
     #[cfg(all(test, unix))]
     return seam::reap(preview).await;
     #[cfg(not(all(test, unix)))]
-    preview.end().await
+    preview.finish().await
 }
 
 /// Busy as the reaper holds it: let go only by [`ReapGuard::release`] after a
@@ -391,17 +392,17 @@ impl Drop for ReapGuard {
 
 /// Starts a task that ends `preview` and then lets `busy` go, so no next
 /// preview starts while this one's process exists (D4). Only a confirmed
-/// reap releases it; the task answers whether the reap was confirmed. The
-/// guard exists before the task does, so a task aborted before its first
-/// poll drops the guard, never a bare Busy.
-fn spawn_reaper(preview: Preview, busy: Busy) -> tokio::task::JoinHandle<bool> {
+/// reap releases it; the task answers how the end went. The guard exists
+/// before the task does, so a task aborted before its first poll drops the
+/// guard, never a bare Busy.
+fn spawn_reaper(preview: Preview, busy: Busy) -> tokio::task::JoinHandle<Ended> {
     let guard = ReapGuard(Some(busy));
     tokio::spawn(async move {
-        let reaped = reap(preview).await;
-        if reaped {
+        let ended = reap(preview).await;
+        if ended.clean {
             guard.release();
         }
-        reaped
+        ended
     })
 }
 

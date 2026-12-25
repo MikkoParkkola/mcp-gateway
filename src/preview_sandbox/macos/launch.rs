@@ -20,9 +20,10 @@ use super::plan::{Plan, ProfilePlan};
 use super::probe::plan_processes;
 use super::probe_run::{HELPER_START, protected_list};
 use super::profile::{self, ProfileInputs, Reach};
-use super::scan::{self, Host};
+use super::scan::{self, Host, Scanned};
 use super::watchdog::{self, Group as _, Kill, Killing, Leader, ProcessGroup, Watchdog};
 use crate::preview_sandbox::helper_args::SANDBOX;
+use crate::preview_sandbox::preview::Ended;
 use crate::preview_sandbox::{
     Isolation, Network, Preview, Refusal, StartFailed, Started, TEARDOWN_CAP, Target,
 };
@@ -56,11 +57,11 @@ pub(crate) struct Guard {
     finished: bool,
 }
 
-/// An escapee scan for the preview marked `mark`: whether it settled.
-type Scanner = fn(mark: &str, kill: Kill, who: scan::Preview) -> bool;
+/// An escapee scan for the preview marked `mark`, and what it found.
+type Scanner = fn(mark: &str, kill: Kill, who: scan::Preview) -> Scanned;
 
 /// The host's escapee scan, named at WARN when it did not settle.
-fn host_scan(mark: &str, kill: Kill, who: scan::Preview) -> bool {
+fn host_scan(mark: &str, kill: Kill, who: scan::Preview) -> Scanned {
     let scanned = scan::scan(&mut Host::new(mark), kill, who);
     if !scanned.clean {
         tracing::warn!(
@@ -69,7 +70,7 @@ fn host_scan(mark: &str, kill: Kill, who: scan::Preview) -> bool {
             "a command preview's processes could not all be confirmed ended"
         );
     }
-    scanned.clean
+    scanned
 }
 
 impl std::fmt::Debug for Guard {
@@ -167,9 +168,10 @@ impl Guard {
     /// leader's reap, bounded by [`TEARDOWN_CAP`]; (e) the home image
     /// detached and its folder removed, after a clean end only. Whether the
     /// end was clean: an unclean one keeps the home (MACOS.6).
-    pub(crate) fn finish(&mut self) -> bool {
+    pub(crate) fn finish(&mut self) -> Ended {
         self.finished = true;
         let mut clean = true;
+        let mut ended = Ended::default();
         let leader = match self.watchdog.take() {
             Some(watchdog) => {
                 let finished = watchdog.finish();
@@ -185,16 +187,17 @@ impl Guard {
                 .group
                 .as_mut()
                 .map_or(Kill::NotTaken, ProcessGroup::kill);
-            clean &= self.scanned(kill);
+            clean &= self.scanned(kill).clean;
             clean &= reap(leader);
         }
-        self.home(clean)
+        ended.clean = self.home(clean);
+        ended
     }
 
     /// The escapee scan after the group kill; clean only when it settled.
-    fn scanned(&self, kill: Kill) -> bool {
+    fn scanned(&self, kill: Kill) -> Scanned {
         let Some(root) = self.root else {
-            return false;
+            return Scanned::default();
         };
         let who = scan::Preview {
             root,
@@ -472,6 +475,10 @@ fn isolation(
         memory: watchdog::MEMORY,
     })
 }
+
+#[cfg(test)]
+#[path = "launch_fixture_tests.rs"]
+pub(crate) mod fixture;
 
 #[cfg(tp1)]
 #[cfg(test)]

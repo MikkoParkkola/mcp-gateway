@@ -1,9 +1,27 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! One running preview, from its start to its end.
+//! One running preview, from its start to its end, and what that end found.
 
 #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
 use super::macos;
+
+/// How a preview's end went, with the processes a macOS end names by pid.
+/// The default is an end nothing is known about: not clean, nobody named.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[allow(
+    dead_code,
+    reason = "without the web UI's preview route nothing reads the pids"
+)]
+pub(crate) struct Ended {
+    /// The whole end was confirmed: every process ended, the home removed.
+    pub(crate) clean: bool,
+    /// Processes outside the preview's group that were killed and then
+    /// confirmed ended. Always empty on Linux, whose namespace takes them.
+    pub(crate) killed: Vec<u32>,
+    /// Processes killed or not confirmed ended: a scan that did not settle
+    /// cannot tell those two apart. Always empty on Linux.
+    pub(crate) left: Vec<u32>,
+}
 
 /// The running sandbox of one preview, by its end of life. On Linux the
 /// process is `unshare`, whose kill takes the namespace's PID 1 and
@@ -113,15 +131,23 @@ impl Preview {
     /// to be reaped, so the kill cannot reach a reused pid. Whether the reap
     /// was confirmed; on macOS, whether the whole teardown was clean.
     pub async fn end(self) -> bool {
+        self.finish().await.clean
+    }
+
+    /// [`Preview::end`], with the processes a macOS end names.
+    pub(crate) async fn finish(self) -> Ended {
         match self.inner {
             Inner::Child(mut child) => {
                 let _ = child.start_kill();
-                child.wait().await.is_ok()
+                Ended {
+                    clean: child.wait().await.is_ok(),
+                    ..Ended::default()
+                }
             }
             #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
             Inner::Guard(mut guard) => tokio::task::spawn_blocking(move || guard.finish())
                 .await
-                .unwrap_or(false),
+                .unwrap_or_default(),
         }
     }
 }
