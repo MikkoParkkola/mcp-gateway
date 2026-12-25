@@ -242,7 +242,7 @@ fn a_keys_tool_list_decides_as_the_joined_name_does() {
             client_with(Some(&list), None),
             client_with(None, Some(&list)),
         );
-        for server in ["a", "ab", "a:b", "b"] {
+        for server in ["", "a", "ab", "a:b", "b"] {
             for tool in ["a", "ab", "b", "ba"] {
                 let joined = format!("{server}:{tool}");
                 let matches = match pattern.strip_suffix('*') {
@@ -266,6 +266,58 @@ fn a_keys_tool_list_decides_as_the_joined_name_does() {
                 );
             }
         }
+    }
+}
+
+/// The edges of the two halves, each answer written out: a key's list and the
+/// tool policy agree on all of them.
+#[test]
+fn the_edges_of_a_server_qualified_match_decide_as_written() {
+    for (edge, server, pattern, matches) in [
+        ("empty server, exact", "", ":read", true),
+        ("empty server, tool alone", "", "read", true),
+        ("empty server, its colon as prefix", "", ":*", true),
+        ("empty server, another tool", "", ":write", false),
+        ("colon in the server, exact", "a:b", "a:b:read", true),
+        ("colon in the server, prefix up to it", "a:b", "a:*", true),
+        (
+            "colon in the server, its first part only",
+            "a:b",
+            "a:read",
+            false,
+        ),
+        (
+            "colon in the server, its last part only",
+            "a:b",
+            "b:read",
+            false,
+        ),
+        ("prefix inside the server name", "gh", "g*", true),
+        ("prefix equal to the server name", "gh", "gh*", true),
+        ("exact entry equal to the server name", "gh", "gh", false),
+        ("prefix just past the server name", "gh", "gh:*", true),
+        ("prefix into the tool", "gh", "gh:re*", true),
+        ("prefix into another tool", "gh", "gh:wr*", false),
+        ("prefix of a longer server name", "gh", "ghx*", false),
+        ("every tool", "gh", "*", true),
+    ] {
+        let client = client_with(Some(&[pattern]), None);
+        assert_eq!(
+            client.check_tool_scope(server, "read").is_ok(),
+            matches,
+            "key: {edge}"
+        );
+        let policy =
+            crate::security::ToolPolicy::from_config(&crate::security::policy::ToolPolicyConfig {
+                deny: vec![pattern.to_string()],
+                use_default_deny: false,
+                ..Default::default()
+            });
+        assert_eq!(
+            policy.check(server, "read").is_err(),
+            matches,
+            "policy: {edge}"
+        );
     }
 }
 
