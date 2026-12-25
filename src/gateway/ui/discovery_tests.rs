@@ -274,7 +274,7 @@ fn adoptable(listing: &Listing, path: &Path) -> Vec<String> {
 /// adopt rule accepts, it answers without loading gateway.yaml.
 #[tokio::test]
 async fn a_tick_with_nothing_to_adopt_never_loads_the_config() {
-    use super::super::config_file::LOADS;
+    use super::super::config_file::loads;
     let dir = tempfile::tempdir().expect("tempdir");
     let path = gateway_file(dir.path(), GATEWAY);
     let mut refused = find("needs-secret");
@@ -284,14 +284,14 @@ async fn a_tick_with_nothing_to_adopt_never_loads_the_config() {
     let none = listing(&[]).await;
     let fresh = listing(&["a"]).await;
 
-    let before = LOADS.get();
+    let before = loads();
     assert_eq!(adoptable(&none, &path), Vec::<String>::new());
     assert_eq!(adoptable(&refused, &path), Vec::<String>::new());
-    assert_eq!(LOADS.get(), before, "nothing to adopt, nothing to load");
+    assert_eq!(loads(), before, "nothing to adopt, nothing to load");
 
     // The counter sees a load, and a new server shows at the next ask.
     assert_eq!(adoptable(&fresh, &path), ["a"]);
-    assert_eq!(LOADS.get(), before + 1);
+    assert_eq!(loads(), before + 1);
 }
 
 /// Each ask judges against the gateway.yaml on disk then: a find stops being

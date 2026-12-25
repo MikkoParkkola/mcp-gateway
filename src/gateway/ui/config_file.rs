@@ -56,5 +56,11 @@ pub(super) fn load_gateway(path: Option<&Path>) -> Result<Gateway, crate::Error>
 #[cfg(test)]
 thread_local! {
     /// gateway.yaml loads made on this thread.
-    pub(super) static LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// gateway.yaml loads made on this thread so far.
+#[cfg(test)]
+pub(super) fn loads() -> usize {
+    LOADS.get()
 }

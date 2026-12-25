@@ -177,6 +177,8 @@ async fn a_missing_lock_is_a_finding_only_when_capabilities_are_loaded() {
     let before = super::catalogue_copies();
     assert_eq!(backend.held_lock_files().len(), 1);
     assert_eq!(super::catalogue_copies(), before, "the catalogue is copied");
+    assert_eq!(backend.list_capabilities().len(), 1);
+    assert_eq!(super::catalogue_copies(), before + 1, "the counter counts");
     std::fs::write(lock_path(&config), lock_text("a.yaml", "a")).unwrap();
     backend.reload().await.unwrap();
     assert!(
