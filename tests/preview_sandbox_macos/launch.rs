@@ -22,15 +22,21 @@ fn target(program: &str, args: &[&str]) -> Target {
     }
 }
 
-/// The launch's answer for `program args`; the deadline only bounds a fetch.
-async fn launched(program: &str, args: &[&str]) -> Result<Started, Refusal> {
+/// The launch's answer for `program args`, with the route's own `protected`
+/// paths; the deadline only bounds a fetch.
+async fn launched(
+    program: &str,
+    args: &[&str],
+    protected: &[PathBuf],
+) -> Result<Started, Refusal> {
     let gateway = Path::new(gateway_bin::path());
     let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
-    start_macos_with_helper(gateway, &target(program, args), &[], deadline, None).await
+    start_macos_with_helper(gateway, &target(program, args), protected, deadline, None).await
 }
 
 async fn start(program: &str, args: &[&str]) -> Started {
-    launched(program, args).await.expect("the preview starts")
+    let started = launched(program, args, &[]).await;
+    started.expect("the preview starts")
 }
 
 /// Whether a process with `pid` still exists (a zombie counts).
@@ -180,6 +186,34 @@ async fn an_exited_leader_stays_unreaped_so_its_end_still_ends_its_group() {
     );
 }
 
+/// A real node starts a detached child, which leaves the preview's group and
+/// session (`setsid`); the end finds it by its marker and kills it. That the
+/// end also names it is the library's row: the door here gives no pids.
+#[tokio::test]
+async fn a_descendant_that_left_the_session_is_ended_with_the_preview() {
+    require_private_home!();
+    let Some(node) = super::node::homebrew_node() else {
+        super::required::skip_or_fail("a node installed with Homebrew");
+        return;
+    };
+    let script = "const child = require('child_process').spawn('/bin/sleep', ['300'], \
+                  { detached: true, stdio: 'ignore' }); \
+                  console.log(process.env.HOME + ' ' + child.pid); process.stdin.resume();";
+    let mut started = start(node.to_str().unwrap(), &["-e", script]).await;
+    let (home, escapee) = first_line(&mut started).await;
+    assert!(exists(escapee), "premise: the escapee runs");
+    assert_eq!(
+        rustix::process::getsid(Some(as_pid(escapee))),
+        Ok(as_pid(escapee)),
+        "premise: the escapee leads a session of its own"
+    );
+    assert!(started.preview.end().await, "the end was clean");
+    assert!(
+        gone(&[escapee], &home, Duration::from_secs(10)).await,
+        "the escapee is ended and the home removed"
+    );
+}
+
 /// A dropped preview is torn down on a thread of its own, never on the one
 /// worker of this runtime: right after the drop the home is still there,
 /// and the group and the home are gone after that thread's teardown.
@@ -207,11 +241,30 @@ async fn a_program_outside_the_table_is_refused_before_anything_runs() {
     let tool = dir.path().join("tool");
     std::fs::write(&tool, "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let refused = launched(tool.to_str().unwrap(), &[])
+    let refused = launched(tool.to_str().unwrap(), &[], &[])
         .await
         .expect_err("refused");
     assert!(
         refused.to_string().contains("system tools and node"),
+        "{refused}"
+    );
+}
+
+/// Kills "nothing checks where the home lies": with the temporary folder
+/// itself protected (a config file kept in it), the home would lie inside a
+/// path the profile denies, and the preview would fail in a way that names
+/// nothing. The launch refuses first, and names that path.
+#[tokio::test]
+async fn a_home_inside_a_denied_path_is_refused_by_name() {
+    require_private_home!();
+    let temp = std::fs::canonicalize(std::env::temp_dir()).expect("canonical");
+    let protected = std::slice::from_ref(&temp);
+    let refused = launched("/bin/sh", &["-c", "exit 0"], protected)
+        .await
+        .expect_err("refused")
+        .to_string();
+    assert!(
+        refused.contains("placing the preview's home") && refused.contains(temp.to_str().unwrap()),
         "{refused}"
     );
 }

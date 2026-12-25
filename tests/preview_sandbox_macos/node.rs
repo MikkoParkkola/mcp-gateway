@@ -4,13 +4,14 @@
 //! target is an nvm-shaped node in the helper's home, a script that answers
 //! `--version` with the given status and, run as the target, writes a file.
 //! A node whose version call fails is the interpreter step's refusal and the
-//! target never runs; one that answers runs.
+//! target never runs; one that answers runs. And a real Homebrew node, which
+//! cannot read the install's `etc`.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 
-use super::{err, helper_command, plan, rig};
+use super::{err, helper_command, inside, plan, required, rig};
 
 /// A fake node under `user`'s nvm tree: `--version` exits `status`, any
 /// other call writes `ran` into `marker`.
@@ -25,6 +26,59 @@ fn fake_node(user: &std::path::Path, status: u8, marker: &std::path::Path) -> Pa
     fs::write(&node, script).unwrap();
     fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
     node
+}
+
+/// The canonical file of an installed Homebrew node, whichever version.
+pub(crate) fn homebrew_node() -> Option<PathBuf> {
+    let kegs = fs::read_dir("/opt/homebrew/Cellar").ok()?.flatten();
+    let nodes = kegs.filter(|keg| {
+        let name = keg.file_name();
+        name == "node" || name.to_string_lossy().starts_with("node@")
+    });
+    nodes
+        .filter_map(|keg| fs::read_dir(keg.path()).ok())
+        .flat_map(Iterator::flatten)
+        .map(|version| version.path().join("bin/node"))
+        .find(|node| node.is_file())
+}
+
+/// A real Homebrew node cannot read a file in the install's `etc` folder
+/// under the preview's profile, while the same script reads a file the
+/// profile allows, and reads that `etc` file outside the sandbox.
+#[test]
+fn a_homebrew_node_cannot_read_the_installs_etc() {
+    use std::io::Write as _;
+    const READ: &str = "try { console.log(require('fs').readFileSync(process.argv[1], 'utf8')) } \
+                        catch (e) { console.log(e.code) }";
+    let Some(node) = homebrew_node() else {
+        required::skip_or_fail("a node installed with Homebrew");
+        return;
+    };
+    let node = node.to_str().unwrap();
+    let rig = rig();
+    let mut canary = tempfile::NamedTempFile::new_in("/opt/homebrew/etc").unwrap();
+    canary.write_all(b"secret").unwrap();
+    let canary = canary.path().to_str().unwrap();
+    let allowed = rig.public.join("allowed");
+    fs::write(&allowed, "allowed").unwrap();
+
+    let outside = std::process::Command::new(node)
+        .args(["-e", READ, canary])
+        .output()
+        .unwrap();
+    assert_eq!(outside.stdout, b"secret\n", "{}", err(&outside));
+    for (path, said) in [
+        (allowed.to_str().unwrap(), "allowed\n"),
+        (canary, "EPERM\n"),
+    ] {
+        let out = inside(&rig, &[node, "-e", READ, path]);
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            said,
+            "{path}: {}",
+            err(&out)
+        );
+    }
 }
 
 /// Kills m-interp-unchecked (no version call) and "the version call runs

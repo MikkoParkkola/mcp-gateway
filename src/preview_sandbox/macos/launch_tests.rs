@@ -3,11 +3,12 @@
 //! The launch's guard with the real `hdiutil` and a real process group, on
 //! macOS only: the stages the launch rows cannot reach through the helper.
 //! A refusal after the spawn, before the watchdog, ends the group and the
-//! home; an end whose scan does not settle keeps the home attached.
+//! home; an end whose scan does not settle, or whose watchdog reports
+//! survivors, keeps the home attached; an end names the processes its scan
+//! killed or could not confirm ended.
 
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tokio::io::AsyncBufReadExt as _;
@@ -26,23 +27,24 @@ struct Rig {
     _temp: tempfile::TempDir,
 }
 
-/// The rig, its leader under the watchdog when `watched`, else held by the
-/// guard alone, as a launch refused after its spawn holds it.
-async fn rig(watched: bool) -> Rig {
-    let temp = tempfile::tempdir().expect("a temporary base");
-    let prepared = prepare_root(temp.path()).expect("the root is prepared");
-    let mark = crate::ids::new_v4().simple().to_string();
-    let mut guard = Guard::new(Arc::clone(&prepared), mark.clone(), host_scan);
-    let dir = PreviewDir::make(prepared.root(), prepared.folder().path(), &mark)
-        .expect("the preview folder");
-    let image = guard
-        .image
-        .insert(Image::make(prepared.tool(), dir).expect("the home image"));
-    let home = image.home().path().to_owned();
+/// Who holds the rig's leader.
+#[derive(Clone, Copy)]
+enum Held {
+    /// The guard alone, as a launch refused after its spawn holds it.
+    Guard,
+    /// The memory watchdog, as a running preview's.
+    Watchdog,
+    /// A watchdog whose kill never takes, so it reports `Survived`.
+    Surviving,
+}
+
+/// The rig, its leader held as `held` says.
+async fn rig(held: Held) -> Rig {
+    let (mut guard, home, temp) = fixture::guard_with_home();
     let mut command = tokio::process::Command::new("/bin/sh");
     command
         .args(["-c", "sleep 300 & echo $!; exec sleep 300"])
-        .env(MARK, &mark)
+        .env(MARK, &guard.mark)
         .stdout(Stdio::piped())
         .process_group(0)
         .kill_on_drop(true);
@@ -60,13 +62,15 @@ async fn rig(watched: bool) -> Rig {
         .expect("read the child's pid")
         .expect("a line");
     let child = line.trim().parse().expect("a pid");
-    if watched {
-        let watchdog = Watchdog::over(leader, watchdog::BOUND, watchdog::EVERY)
-            .map_err(|refused| refused.1)
-            .expect("the watchdog starts");
-        guard.watchdog = Some(watchdog);
-    } else {
-        guard.leader = Some(leader);
+    match held {
+        Held::Guard => guard.leader = Some(leader),
+        Held::Watchdog => {
+            let watchdog = Watchdog::over(leader, watchdog::BOUND, watchdog::EVERY)
+                .map_err(|refused| refused.1)
+                .expect("the watchdog starts");
+            guard.watchdog = Some(watchdog);
+        }
+        Held::Surviving => guard.watchdog = Some(fixture::surviving(leader)),
     }
     Rig {
         leader: guard.pid.expect("a pid"),
@@ -95,14 +99,21 @@ fn gone_soon(pid: u32) -> bool {
 }
 
 /// The rig on a runtime of its own, which the row keeps while it runs.
-fn rig_on(watched: bool) -> (tokio::runtime::Runtime, Rig) {
+fn rig_on(held: Held) -> (tokio::runtime::Runtime, Rig) {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()
         .expect("a runtime");
-    let rig = runtime.block_on(rig(watched));
+    let rig = runtime.block_on(rig(held));
     (runtime, rig)
+}
+
+/// A row's own cleanup: the image an unclean end kept, detached by hand.
+fn detach_kept(rig: &mut Rig) {
+    let image = rig.guard.image.take().expect("the guard kept the image");
+    let detached = image.detach(rig.guard.prepared.tool());
+    assert_ne!(detached, Detached::Failed, "the kept image detaches");
 }
 
 /// A launch refused after its spawn, before the watchdog took the leader:
@@ -111,28 +122,169 @@ fn rig_on(watched: bool) -> (tokio::runtime::Runtime, Rig) {
 #[test]
 fn a_refusal_after_the_spawn_ends_the_group_and_the_home() {
     let _serial = real_tool_rows();
-    let (_runtime, mut rig) = rig_on(false);
+    let (_runtime, mut rig) = rig_on(Held::Guard);
     assert!(rig.home.exists(), "premise: the home is attached");
-    assert!(rig.guard.finish(), "the end is clean");
+    assert!(rig.guard.finish().clean, "the end is clean");
     assert!(!exists(rig.leader), "the leader is reaped");
     assert!(gone_soon(rig.child), "the group's child is ended");
     assert!(!rig.home.exists(), "the home is detached and removed");
 }
 
+/// The system's denied trees count as well as the protected ones, and a
+/// folder beside a denied one is fine.
+#[test]
+fn the_homes_place_is_outside_every_denied_path() {
+    let protected = ["/private/var/x/data".to_owned()];
+    for (root, fine) in [
+        ("/private/var/x/previews", true),
+        ("/private/var/x/data-beside/previews", true),
+        ("/private/var/x/data/previews", false),
+        ("/Users/u/tmp/previews", false),
+    ] {
+        let placed = outside_denied(Path::new(root), &protected, None);
+        assert_eq!(placed.is_ok(), fine, "{root}: {placed:?}");
+    }
+}
+
 /// Kills "an unclean end detaches anyway": a scan that does not settle makes
 /// the end unclean, and the home stays attached with the guard, named, for
-/// whoever can still look at it; the group kill still went out.
+/// whoever can still look at it; the group kill still went out. The end
+/// names, once each, every process the scan signalled or left unresolved,
+/// and calls none of them killed.
 #[test]
 fn an_end_whose_scan_does_not_settle_keeps_the_home() {
     let _serial = real_tool_rows();
-    let (_runtime, mut rig) = rig_on(true);
-    // The default is not clean and names nobody.
-    rig.guard.scanner = |_, _, _| Scanned::default();
-    assert!(!rig.guard.finish(), "the end is not clean");
+    let (_runtime, mut rig) = rig_on(Held::Watchdog);
+    rig.guard.scanner = |_, _, _| Scanned {
+        signalled: vec![41, 43],
+        reported: vec![42, 43],
+        ..Scanned::default()
+    };
+    let ended = rig.guard.finish();
+    assert!(!ended.clean, "the end is not clean");
     assert!(rig.home.exists(), "the home is kept attached");
     assert!(gone_soon(rig.child), "the group kill still went out");
-    // The row's own cleanup: the kept image, detached by hand.
-    let image = rig.guard.image.take().expect("the guard kept the image");
-    let detached = image.detach(rig.guard.prepared.tool());
-    assert_ne!(detached, Detached::Failed, "the kept image detaches");
+    detach_kept(&mut rig);
+    assert_eq!(ended.left, [41, 42, 43]);
+    assert!(ended.killed.is_empty(), "{:?}", ended.killed);
+}
+
+/// A watchdog that reports `Survived` makes the end unclean and keeps the
+/// home, even when the scan after it settles. What that scan killed is
+/// known ended, so it is never named as unconfirmed.
+#[test]
+fn an_end_whose_watchdog_reports_survived_keeps_the_home() {
+    let _serial = real_tool_rows();
+    let (_runtime, mut rig) = rig_on(Held::Surviving);
+    rig.guard.scanner = settled_scan;
+    let ended = rig.guard.finish();
+    assert!(!ended.clean, "the end is not clean");
+    assert!(rig.home.exists(), "the home is kept attached");
+    detach_kept(&mut rig);
+    assert!(ended.left.is_empty(), "{:?}", ended.left);
+    assert_eq!(ended.cause, Some("its processes together passed 4 GiB"));
+}
+
+/// A marked process that left the preview's group and session (a double fork
+/// around `setsid`), adopted by launchd: its pid. It ends by itself after a
+/// minute if nothing ends it.
+fn escapee(mark: &str) -> u32 {
+    let script = "use POSIX; exit if fork; defined(POSIX::setsid()) or exit 3; exit if fork; \
+                  $| = 1; print $$; close STDOUT; exec '/bin/sleep', '60';";
+    let out = std::process::Command::new("/usr/bin/perl")
+        .args(["-e", script])
+        .env(MARK, mark)
+        .stdin(Stdio::null())
+        // The escapee keeps it open, and the read below waits for its end.
+        .stderr(Stdio::null())
+        .output()
+        .expect("perl runs");
+    let pid = String::from_utf8_lossy(&out.stdout);
+    pid.trim().parse().expect("the escapee's pid")
+}
+
+/// The real scan ends a real escapee, and the end names it. Another test's
+/// processes can keep a scan from settling, so either list may name it.
+#[test]
+fn an_end_kills_and_names_a_process_that_left_the_group() {
+    let _serial = real_tool_rows();
+    let (_runtime, mut rig) = rig_on(Held::Watchdog);
+    let escapee = escapee(&rig.guard.mark);
+    assert!(exists(escapee), "premise: the escapee runs");
+    let ended = rig.guard.finish();
+    if !ended.clean {
+        detach_kept(&mut rig);
+    }
+    assert!(gone_soon(escapee), "the escapee {escapee} is ended");
+    let named = ended.killed.contains(&escapee) || ended.left.contains(&escapee);
+    assert!(named, "{escapee} is not named: {ended:?}");
+}
+
+/// The report says what the end does and what it cannot find, and nowhere
+/// calls a process "stopped" or "gone".
+#[test]
+fn the_report_states_the_cleanup_and_never_says_stopped_or_gone() {
+    let report = isolation("/private/tmp/previews/home", &[], None, None).expect("the report");
+    assert_eq!(
+        report.cleanup,
+        "process group killed, then marked escapees; a process the scan cannot find stays \
+         inside the sandbox; the home image detached"
+    );
+    let report = serde_json::to_string(&report).expect("JSON");
+    for word in ["stopped", "gone"] {
+        assert!(!report.contains(word), "{word:?}: {report}");
+    }
+}
+
+/// A scan that settled after killing 51, and after a kill of 52 that was
+/// refused before 52 ended.
+fn settled_scan(_: &str, _: Kill, _: scan::Preview) -> Scanned {
+    Scanned {
+        killed: vec![51],
+        reported: vec![52],
+        clean: true,
+        ..Scanned::default()
+    }
+}
+
+/// A clean end names what its scan killed, and nobody as unconfirmed.
+#[test]
+fn a_clean_end_names_the_escapees_its_scan_killed() {
+    let _serial = real_tool_rows();
+    let (_runtime, mut rig) = rig_on(Held::Watchdog);
+    rig.guard.scanner = settled_scan;
+    let ended = rig.guard.finish();
+    assert!(ended.clean, "the end is clean");
+    assert_eq!(ended.killed, [51]);
+    assert!(ended.left.is_empty(), "{:?}", ended.left);
+}
+
+/// Kills "only the last phase's processes are named": what a phase's scan
+/// found is that phase's own answer, and still in the preview's end.
+#[test]
+fn an_end_names_what_every_phase_left() {
+    let _serial = real_tool_rows();
+    let (_runtime, mut rig) = rig_on(Held::Guard);
+    rig.guard.scanner = settled_scan;
+    let step = rig.guard.end_phase();
+    assert!(step.clean, "the phase ended clean");
+    assert_eq!(step.killed, [51]);
+    assert!(rig.home.exists(), "a phase's end leaves the home");
+    let nothing_ran = rig.guard.end_phase();
+    assert!(nothing_ran.clean && nothing_ran.killed.is_empty());
+    let ended = rig.guard.finish();
+    assert!(ended.clean, "the end is clean");
+    assert_eq!(ended.killed, [51]);
+}
+
+/// The report lists the folders the profile opens by stat alone: here the
+/// home's ancestors, outermost first.
+#[test]
+fn the_report_lists_the_folders_read_by_stat_only() {
+    let report = isolation("/private/tmp/previews/home", &[], None, None).expect("the report");
+    let report = serde_json::to_value(report).expect("JSON");
+    assert_eq!(
+        report["stat_only"],
+        serde_json::json!(["/private", "/private/tmp", "/private/tmp/previews"])
+    );
 }

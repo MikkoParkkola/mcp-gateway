@@ -1720,6 +1720,13 @@ function appliedSandboxText(isolation) {
   return parts.length ? 'Isolation applied: ' + parts.join('; ') + '.' : '';
 }
 
+// The processes the preview's end killed outside its group, by pid. Empty
+// when the answer names none.
+function killedText(teardown) {
+  const killed = (teardown && teardown.killed) || [];
+  return killed.length ? `Killed after the preview, outside its process group: ${killed.join(', ')}.` : '';
+}
+
 // A failed start leaves no claim about isolation on the panel.
 function clearSandboxText() {
   addPreviewPanel().querySelectorAll('.sandbox-text').forEach(node => node.remove());
@@ -1771,6 +1778,8 @@ async function startServerPreview(body, confirm, gen, start) {
     truncated: !!(listing.preview && listing.preview.truncated),
   };
   renderPreviewTools(mergeTools(listing.tools || []), listing.withheld_tools || []);
+  const killed = killedText(listing.preview && listing.preview.teardown);
+  if (killed) addPreviewPanel().prepend(previewEl('p', '', killed));
   const applied = appliedSandboxText(listing.preview && listing.preview.isolation);
   if (applied) addPreviewPanel().prepend(previewEl('p', 'sandbox-text', applied));
 }

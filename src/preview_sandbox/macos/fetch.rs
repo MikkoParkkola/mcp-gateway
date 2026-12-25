@@ -22,15 +22,15 @@ use tokio::runtime::Handle;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use super::launch::{Frame, Guard, PhaseEnd, Request, Scanner, encoded, host_scan, spawn, text};
+use super::launch::{Frame, Guard, Request, Scanner, encoded, host_scan, spawn, text};
 use super::node::Node;
-use super::watchdog::Stop;
 use crate::preview_sandbox::Refusal;
 use crate::preview_sandbox::ca_bundle::HostBundle;
 use crate::preview_sandbox::control_msg::FetchStep;
 use crate::preview_sandbox::fetch_output::{drain, last_line};
 use crate::preview_sandbox::install::check_lock;
 use crate::preview_sandbox::npm::{self, Install, Run, Start};
+use crate::preview_sandbox::preview::Ended;
 use crate::preview_sandbox::proxy::{
     AllowlistProxy, Attached, Connect, Credential, FRONT, Front, Holder, Resolve, System,
 };
@@ -264,7 +264,7 @@ enum Seen {
 /// and the last bytes of its stdout and stderr.
 struct Ran {
     seen: Seen,
-    end: PhaseEnd,
+    end: Ended,
     out: Vec<u8>,
     err: Vec<u8>,
 }
@@ -340,16 +340,10 @@ fn watch(guard: &Guard, deadline: Instant, dropped: &CancellationToken) -> Seen 
 /// step's own result: nothing may follow it.
 fn judge(step: FetchStep, ran: &Ran, credential: &str) -> Result<(), Refusal> {
     if !ran.end.clean {
-        return Err(refused(FetchStep::Sweep, &survivors(&ran.end.reported)));
+        return Err(refused(FetchStep::Sweep, &survivors(&ran.end.left)));
     }
-    match ran.end.stop {
-        Some(Stop::OverBound { .. }) => {
-            return Err(refused(step, "its processes together passed 4 GiB"));
-        }
-        Some(Stop::Unmeasurable) => {
-            return Err(refused(step, "its memory could not be measured"));
-        }
-        None => {}
+    if let Some(cause) = ran.end.cause {
+        return Err(refused(step, cause));
     }
     match &ran.seen {
         Seen::Exited(status) if status.success() => Ok(()),
@@ -365,12 +359,13 @@ fn judge(step: FetchStep, ran: &Ran, credential: &str) -> Result<(), Refusal> {
 }
 
 /// What the scan left, by pid.
-fn survivors(reported: &[u32]) -> String {
-    if reported.is_empty() {
+fn survivors(left: &[u32]) -> String {
+    if left.is_empty() {
         return "its processes could not all be confirmed ended".to_owned();
     }
-    let pids: Vec<String> = reported.iter().map(u32::to_string).collect();
-    format!("not confirmed ended after the scan: pid {}", pids.join(", "))
+    let pids: Vec<String> = left.iter().map(u32::to_string).collect();
+    let pids = pids.join(", ");
+    format!("not confirmed ended after the scan: pid {pids}")
 }
 
 #[cfg(tp1)]
