@@ -1,0 +1,375 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Mikko Parkkola
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+"""Offline rows for gate_batch.py: a gate run passes only when every obligation row was judged
+exactly once, RED, at its declared line, on one commit. Each refusal has a row of its own."""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.path.insert(0, str(HERE))
+
+import gate_batch as gate  # noqa: E402
+import run_mutants as rm  # noqa: E402
+
+BATCH, RUN = "b" * 40, "4242"
+GATE_REF = "refs/heads/throwaway/mutants-gate-2612250100"
+TRIAL_REF = "refs/heads/throwaway/mutants-gate-trial-7"
+IDS = [f"ROW_{n:02d}" for n in range(1, 69)]
+WANT = {i: gate.Want(f"checks::kills_{i.lower()}", f"src/checks.rs:{n}") for n, i in enumerate(IDS, 1)}
+
+
+def red_log(row: str, site: str | None = None, thread: str | None = None) -> str:
+    want = WANT.get(row, gate.Want("checks::other", "src/checks.rs:1"))
+    return (f"running 1 test\nthread '{thread or want.test}' (71) panicked at {site or want.site}:5:\n"
+            "assertion failed\ntest result: FAILED. 0 passed; 1 failed; 0 ignored\n")
+
+
+class Results:
+    """The downloaded artifacts of one gate run, one directory per matrix job and attempt."""
+
+    def __init__(self) -> None:
+        self.scratch = tempfile.TemporaryDirectory()
+        self.dir = Path(self.scratch.name)
+
+    def job(self, shard: int, rows: dict[str, str], attempt: int = 1, finished: bool = True,
+            batch: str = BATCH, run: str = RUN) -> Path:
+        """`rows` is id -> result. An unfinished job left only the rows it judged before it ended."""
+        out = self.dir / f"gate-s{shard}-a{attempt}"
+        (out / "logs").mkdir(parents=True)
+        listed = [{"id": i, "result": r, "detail": "x"} for i, r in rows.items()]
+        (out / "judged.jsonl").write_text("".join(json.dumps(r) + "\n" for r in listed))
+        for i in rows:
+            (out / "logs" / f"{i}.log").write_text(red_log(i))
+        if finished:
+            (out / "mutants-linux.json").write_text(json.dumps(
+                {"head_sha": "a" * 40, "batch_sha": batch, "run_id": run, "results": listed}))
+        return out
+
+    def complete(self, but: int | None = None) -> None:
+        """Twelve finished jobs, all RED, without job `but`."""
+        for k in range(12):
+            if k != but:
+                self.job(k, {i: "RED" for i in IDS[k::12]})
+
+
+class Case(unittest.TestCase):
+    def setUp(self) -> None:
+        self.fresh()
+
+    def fresh(self) -> None:
+        """An empty download, so one row can try several runs."""
+        self.results = Results()
+        self.addCleanup(self.results.scratch.cleanup)
+
+    def found(self) -> str:
+        return "\n".join(gate.problems(WANT, self.results.dir, BATCH, RUN))
+
+
+class Judged(Case):
+    def test_all_68_red_once_at_their_lines_is_the_one_pass(self) -> None:
+        self.results.complete()
+        self.assertEqual(self.found(), "")
+
+    def test_a_job_with_no_results_is_refused_naming_its_rows(self) -> None:
+        self.results.complete(but=3)
+        for row in IDS[3::12]:
+            self.assertIn(f"{row}: no finished result", self.found())
+
+    def test_nothing_downloaded_is_refused(self) -> None:
+        self.assertEqual(self.found().count("no finished result"), 68)
+
+    def test_a_row_missing_from_a_finished_job_is_refused(self) -> None:
+        self.results.complete(but=0)
+        self.results.job(0, {i: "RED" for i in IDS[12::12]})
+        self.assertEqual(self.found(), "ROW_01: no finished result")
+
+    def test_a_row_judged_by_two_jobs_is_refused(self) -> None:
+        self.results.complete(but=0)
+        self.results.job(0, {i: "RED" for i in [*IDS[0::12], "ROW_02"]})
+        self.assertIn("ROW_02: judged 2 times", self.found())
+
+    def test_a_row_no_obligation_has_is_refused(self) -> None:
+        self.results.complete(but=0)
+        self.results.job(0, {i: "RED" for i in [*IDS[0::12], "ROW_99"]})
+        self.assertIn("ROW_99: not an obligation row", self.found())
+
+    def test_a_result_from_another_commit_or_run_is_refused(self) -> None:
+        self.results.complete(but=5)
+        self.results.job(5, {i: "RED" for i in IDS[5::12]}, batch="c" * 40)
+        self.assertIn("gate-s5-a1: from commit cccc", self.found())
+        self.fresh()
+        self.results.complete(but=5)
+        self.results.job(5, {i: "RED" for i in IDS[5::12]}, run="1")
+        self.assertIn("gate-s5-a1: from run 1", self.found())
+
+    def test_every_verdict_but_red_is_refused(self) -> None:
+        for verdict in ("VOID", "ERROR", "SURVIVED"):
+            with self.subTest(verdict):
+                self.fresh()
+                self.results.complete(but=1)
+                rows = {i: "RED" for i in IDS[1::12]}
+                self.results.job(1, {**rows, "ROW_02": verdict})
+                self.assertIn(f"ROW_02: {verdict}", self.found())
+
+    def test_an_unreadable_result_is_refused_not_skipped(self) -> None:
+        self.results.complete()
+        (self.results.dir / "gate-s4-a1" / "mutants-linux.json").write_text("{")
+        self.assertIn("gate-s4-a1: unreadable", self.found())
+
+    def test_a_directory_that_is_no_gate_result_is_refused(self) -> None:
+        self.results.complete()
+        (self.results.dir / "something-else").mkdir()
+        self.assertIn("something-else: not a gate result", self.found())
+
+
+class Attempts(Case):
+    """Re-running is for a job that ended without a verdict; it never hides one."""
+
+    def test_a_job_that_died_is_judged_by_its_second_attempt(self) -> None:
+        self.results.complete(but=2)
+        rows = {i: "RED" for i in IDS[2::12]}
+        self.results.job(2, dict(list(rows.items())[:2]), attempt=1, finished=False)
+        self.results.job(2, rows, attempt=2)
+        self.assertEqual(self.found(), "")
+
+    def test_a_survivor_stays_visible_after_a_green_second_attempt(self) -> None:
+        for verdict in ("SURVIVED", "VOID"):
+            for finished in (True, False):
+                with self.subTest(verdict=verdict, finished=finished):
+                    self.fresh()
+                    self.results.complete(but=2)
+                    rows = {i: "RED" for i in IDS[2::12]}
+                    self.results.job(2, {"ROW_03": verdict}, attempt=1, finished=finished)
+                    self.results.job(2, rows, attempt=2)
+                    self.assertIn(f"ROW_03: {verdict} (x) in gate-s2-a1", self.found())
+
+    def test_a_finished_job_run_again_counts_twice(self) -> None:
+        self.results.complete()
+        self.results.job(2, {i: "RED" for i in IDS[2::12]}, attempt=2)
+        self.assertIn("ROW_03: judged 2 times", self.found())
+
+
+class DeclaredLine(Case):
+    """G7: a RED counts only at the declared file:line, on the killer's own thread."""
+
+    def edit(self, text: str | None) -> str:
+        self.results.complete()
+        log = self.results.dir / "gate-s0-a1" / "logs" / "ROW_01.log"
+        if text is None:
+            log.unlink()
+        else:
+            log.write_text(text)
+        return self.found()
+
+    def test_a_panic_at_another_line_is_refused(self) -> None:
+        self.assertIn("ROW_01: RED, but not at src/checks.rs:1", self.edit(red_log("ROW_01", site="src/checks.rs:10")))
+
+    def test_a_panic_on_another_thread_is_refused(self) -> None:
+        self.assertIn("ROW_01: RED, but not at src/checks.rs:1", self.edit(red_log("ROW_01", thread="tokio-rt-worker")))
+
+    def test_a_missing_log_is_refused(self) -> None:
+        self.assertIn("ROW_01: RED, but its log is missing", self.edit(None))
+
+
+class Exit(Case):
+    def code(self, **env: str) -> tuple[int, str]:
+        given = {"GITHUB_REF": GATE_REF, "GITHUB_RUN_ID": RUN, "ROWS_RESULT": "success", "PLAN_ATTEMPT": "1", **env}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = gate.judge(WANT, self.results.dir, BATCH, given)
+        return code, out.getvalue()
+
+    def test_a_complete_run_exits_0(self) -> None:
+        self.results.complete()
+        code, out = self.code()
+        self.assertEqual(code, 0, out)
+        self.assertIn("GATE PASS: 68 rows", out)
+
+    def test_any_problem_exits_1(self) -> None:
+        self.results.complete(but=0)
+        self.assertEqual(self.code()[0], 1)
+
+    def test_a_matrix_that_did_not_succeed_exits_1_whatever_the_rows_say(self) -> None:
+        self.results.complete()
+        for result in ("failure", "cancelled", "skipped", ""):
+            with self.subTest(result):
+                self.assertEqual(self.code(ROWS_RESULT=result)[0], 1)
+
+    def test_a_run_whose_plan_ran_again_exits_1(self) -> None:
+        # "Re-run all jobs" judges every row again: that is a new push, not a second attempt.
+        self.results.complete()
+        for attempt in ("2", ""):
+            self.assertEqual(self.code(PLAN_ATTEMPT=attempt)[0], 1)
+
+    def test_a_trial_never_exits_0(self) -> None:
+        self.results.complete()
+        code, out = self.code(GITHUB_REF=TRIAL_REF)
+        self.assertEqual(code, 1)
+        self.assertIn("a trial is never a gate result", out)
+
+    def test_no_expected_rows_is_no_pass(self) -> None:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = gate.judge({}, self.results.dir, BATCH, {"GITHUB_REF": GATE_REF, "GITHUB_RUN_ID": RUN,
+                                                          "ROWS_RESULT": "success", "PLAN_ATTEMPT": "1"})
+        self.assertEqual(code, 1)
+
+    def test_an_attempt_that_left_nothing_is_named_for_a_reader(self) -> None:
+        self.results.complete(but=2)
+        self.results.job(2, {i: "RED" for i in IDS[2::12]}, attempt=2)
+        code, out = self.code()
+        self.assertEqual(code, 0, out)
+        self.assertIn("job 2 attempt 1 left no results: read its log", out)
+
+
+class Manifest(unittest.TestCase):
+    """The batch's manifest is the resolver's at the frozen parent, row for row and patch for patch."""
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.batch, self.resolved = Path(scratch.name, "batch"), Path(scratch.name, "resolved")
+        self.rows = [f"R{n}\tlinux\tr{n}.patch\t--lib checks::t{n}" for n in range(1, 9)]
+        self.write(self.resolved, self.rows)
+        self.write(self.batch, self.rows)
+
+    def write(self, at: Path, rows: list[str]) -> None:
+        at.mkdir(exist_ok=True)
+        (at / "manifest.tsv").write_text("\n".join([f"head_sha\t{'a' * 40}", *rows]) + "\n")
+        for row in rows:
+            patch = at / row.split("\t")[2]
+            patch.write_text(f"patch of {patch.stem}\n")
+
+    def refused(self, trial: bool = False) -> str:
+        return "\n".join(gate.differences(self.batch, self.resolved, trial))
+
+    def test_the_same_manifest_is_accepted(self) -> None:
+        self.assertEqual(self.refused(), "")
+
+    def test_a_shortened_manifest_is_refused(self) -> None:
+        self.write(self.batch, self.rows[:-1])
+        self.assertIn("7 rows, the resolver has 8", self.refused())
+        self.assertIn("R8", self.refused())
+
+    def test_an_added_or_changed_row_is_refused(self) -> None:
+        self.write(self.batch, [*self.rows, "R9\tlinux\tr1.patch\t--lib checks::t9"])
+        self.assertIn("R9", self.refused())
+        self.write(self.batch, [*self.rows[:-1], "R8\tlinux\tr8.patch\t--lib checks::weaker"])
+        self.assertIn("R8", self.refused())
+
+    def test_a_changed_patch_is_refused(self) -> None:
+        (self.batch / "r3.patch").write_text("another patch\n")
+        self.assertIn("R3", self.refused())
+
+    def test_another_frozen_commit_is_refused(self) -> None:
+        text = (self.batch / "manifest.tsv").read_text()
+        (self.batch / "manifest.tsv").write_text(text.replace("a" * 40, "c" * 40))
+        self.assertIn("head_sha", self.refused())
+
+    def test_a_trial_may_be_short_but_not_different(self) -> None:
+        self.write(self.batch, self.rows[:2])
+        self.assertEqual(self.refused(trial=True), "")
+        self.write(self.batch, ["R1\tlinux\tr1.patch\t--lib checks::weaker"])
+        self.assertIn("R1", self.refused(trial=True))
+
+    def test_every_obligation_of_this_tree_has_a_killer_and_a_line(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch, contextlib.redirect_stdout(io.StringIO()):
+            rows = gate.resolve("HEAD", Path(scratch), ROOT)
+            want = gate.wanted(rows, "HEAD", ROOT)
+        self.assertEqual(sorted(want), sorted(r.id for r in rows))
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertRegex(want[row.id].site, r"^\S+\.rs:[1-9]\d*$")
+            self.assertEqual(want[row.id].test, row.args[-1])
+
+
+class Dealing(unittest.TestCase):
+    def test_every_row_is_in_exactly_one_job_of_bounded_size(self) -> None:
+        for n in (1, 6, 7, 68):
+            jobs = gate.deal(IDS[:n])
+            self.assertEqual(sorted(i for job in jobs for i in job), IDS[:n])
+            self.assertTrue(all(0 < len(job) <= gate.SHARD_ROWS for job in jobs), jobs)
+
+    def test_only_gate_names_are_a_gate(self) -> None:
+        for ref, is_gate, is_trial in ((GATE_REF, True, False), (TRIAL_REF, True, True),
+                                       ("refs/heads/throwaway/mutants-1473", False, False),
+                                       ("refs/heads/throwaway/mutants-gate-", False, False),
+                                       ("refs/heads/throwaway/mutants-gate-1/x", False, False)):
+            self.assertEqual((gate.is_gate(ref), gate.is_trial(ref)), (is_gate, is_trial), ref)
+            self.assertEqual(bool(rm.REF_RE.match(ref)), is_gate or ref.endswith("1473"), ref)
+
+
+class Recorded(unittest.TestCase):
+    def test_a_row_is_on_disk_before_the_next_one_runs(self) -> None:
+        """A job that dies later still leaves what it judged, so a survivor cannot vanish with it."""
+        rows = [rm.Row(i, "linux", f"{i}.patch", ["--lib", i]) for i in ("A", "B", "C")]
+        verdicts = iter([rm.Verdict("SURVIVED", "tests passed on the mutant", 1)])
+
+        def judge_row(row, cargo, logs):
+            try:
+                return next(verdicts)
+            except StopIteration:
+                raise rm.ProcessLeak("the second row's process outlived it") from None
+
+        stand_ins = {"plan": lambda: rows, "header": lambda rows: {}, "revert": lambda: None, "judge": judge_row,
+                     "run_cmd": lambda cmd, limit, log, env=None: rm.Outcome(0, "test result: ok. 1 passed; 0 failed; 0 ignored", False)}
+        saved = {name: getattr(rm, name) for name in stand_ins}
+        with tempfile.TemporaryDirectory() as scratch, contextlib.redirect_stdout(io.StringIO()):
+            try:
+                for name, stand_in in stand_ins.items():
+                    setattr(rm, name, stand_in)
+                with self.assertRaises(rm.ProcessLeak):
+                    rm.run("linux", Path(scratch), lambda all_rows: all_rows[:2])
+            finally:
+                for name, original in saved.items():
+                    setattr(rm, name, original)
+            judged = [json.loads(line) for line in Path(scratch, "judged.jsonl").read_text().splitlines()]
+        self.assertEqual([(r["id"], r["result"]) for r in judged], [("A", "SURVIVED")])
+
+
+class Wiring(unittest.TestCase):
+    """mutants.yml: the gate runs side by side under a cap, everything else one at a time as before."""
+
+    def setUp(self) -> None:
+        self.jobs = yaml.safe_load((ROOT / ".github/workflows/mutants.yml").read_text())["jobs"]
+
+    def test_the_gate_matrix_is_capped_and_one_failure_stops_no_other_job(self) -> None:
+        job = self.jobs["linux-gate"]
+        self.assertIsInstance(job["strategy"]["max-parallel"], int)
+        self.assertIs(job["strategy"]["fail-fast"], False)
+        self.assertEqual(job["strategy"]["matrix"], {"shard": "${{ fromJSON(needs.plan.outputs.shards) }}"})
+        self.assertEqual(job["if"], "needs.plan.outputs.shards != ''")
+
+    def test_ordinary_batches_keep_their_one_runner_queue(self) -> None:
+        self.assertEqual(self.jobs["linux-hosted"]["concurrency"],
+                         {"group": "mutants-linux-hosted", "cancel-in-progress": False, "queue": "max"})
+        steps = {s["id"]: s for s in self.jobs["plan"]["steps"] if "id" in s}
+        prefix = "startsWith(github.ref, 'refs/heads/throwaway/mutants-gate-')"
+        # A gate push skips the ordinary plan, whose has_linux is what starts the queued job.
+        self.assertEqual((steps["plan"]["if"], steps["gate"]["if"]), (f"${{{{ !{prefix} }}}}", prefix))
+
+    def test_the_judge_cannot_be_skipped_and_sees_every_attempt(self) -> None:
+        job = self.jobs["judge"]
+        self.assertEqual(job["needs"], ["plan", "linux-gate"])
+        self.assertEqual(job["if"], "always() && startsWith(github.ref, 'refs/heads/throwaway/mutants-gate-')")
+        step = next(s for s in job["steps"] if "gate_batch.py\" judge" in s.get("run", ""))
+        self.assertEqual(step["env"], {"ROWS_RESULT": "${{ needs.linux-gate.result }}",
+                                       "PLAN_ATTEMPT": "${{ needs.plan.outputs.attempt }}"})
+        self.assertFalse(any("continue-on-error" in s for s in job["steps"]))
+        upload = next(s for s in self.jobs["linux-gate"]["steps"] if "upload-artifact" in s.get("uses", ""))
+        self.assertEqual(upload["if"], "always()")
+        self.assertEqual(upload["with"]["name"], "gate-s${{ matrix.shard }}-a${{ github.run_attempt }}")
+
+
+if __name__ == "__main__":
+    unittest.main()
