@@ -126,6 +126,7 @@ include = [
 members = [
     "crates/gateway-access",
     "crates/gateway-core",
+    "crates/gateway-race",
 ]
 resolver = "2"
 
@@ -189,6 +190,9 @@ backon = { version = "1.6", default-features = false, features = ["std", "tokio-
 
 # Utilities
 regex = "1.11"
+# The response scanner's pattern set, built without the literal prefilter `regex`
+# always adds; already in the tree via regex
+regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "meta", "hybrid", "unicode", "perf"] }
 # One pass over a backend answer for every injected value; already in the tree via regex
 aho-corasick = "1.1"
 url = "2.5"
@@ -275,7 +279,9 @@ glob = "0.3"
 telemetry_metrics = { package = "metrics", version = "0.24" }
 metrics-exporter-prometheus = { version = "0.18", optional = true }
 tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
-mimalloc = { version = "0.1.52", default-features = false }
+# no_thp: with huge pages every small block the gateway keeps holds 2 MiB of
+# memory, about 35 MB more for the whole process
+mimalloc = { version = "0.1.52", default-features = false, features = ["no_thp"] }
 
 # ADR-028: the macOS keychain behind `keychain:` references, used only by
 # `src/config/keychain_macos.rs`. Already in the lock file through rustls;

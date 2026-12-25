@@ -14,6 +14,9 @@ use crate::gateway::meta_mcp::{MetaMcp, MetaMcpCallerContext};
 use crate::security::audit::{AuditOutcome, AuditWho};
 use crate::{Error, Result};
 
+#[cfg(feature = "firewall")]
+use super::own_print::PrintRead;
+
 impl AuditWho {
     /// The caller of an invocation. The only constructor the invoke path uses:
     /// `who` comes from the request's credential and verified subject, never
@@ -597,16 +600,22 @@ impl MetaMcp {
 /// number written in the text).
 #[cfg(feature = "firewall")]
 pub(super) fn delivered_value(delivered: &Value) -> std::borrow::Cow<'_, Value> {
+    delivered_value_read(delivered, None)
+}
+
+/// [`delivered_value`], given what its block was already `read` as, if it was.
+#[cfg(feature = "firewall")]
+pub(super) fn delivered_value_read<'a>(
+    delivered: &'a Value,
+    read: Option<PrintRead<'_>>,
+) -> std::borrow::Cow<'a, Value> {
     let one_block = delivered.get("structuredContent").is_none()
         && delivered
             .get("content")
             .and_then(Value::as_array)
             .is_some_and(|content| content.len() == 1);
     let text = delivered.pointer("/content/0/text").and_then(Value::as_str);
-    let wrapped = (one_block
-        .then(|| crate::protocol::tool_result_payload(delivered))
-        .flatten())
-    .filter(|decoded| text == serde_json::to_string_pretty(decoded).ok().as_deref());
+    let wrapped = (text.filter(|_| one_block)).and_then(|text| PrintRead::value_of(read, text));
     wrapped.map_or(
         std::borrow::Cow::Borrowed(delivered),
         std::borrow::Cow::Owned,
@@ -620,6 +629,13 @@ pub(super) fn delivered_value(delivered: &Value) -> std::borrow::Cow<'_, Value> 
 /// `None` for an answer [`delivered_value`] reads decoded.
 #[cfg(feature = "firewall")]
 pub(super) fn rewritten_text(delivered: &Value) -> Option<&str> {
+    wrapper_text(delivered).filter(|text| PrintRead::of(text).is_rewritten())
+}
+
+/// The one text block of an answer that holds nothing but the wrapper's own
+/// members; `None` for any other answer.
+#[cfg(feature = "firewall")]
+pub(super) fn wrapper_text(delivered: &Value) -> Option<&str> {
     // Only the wrapper's own members and the gateway's final stamps (the
     // modern `resultType: complete`, a signature): a native answer passed
     // through, such as an interim one with `inputRequests`, is read as
@@ -638,11 +654,7 @@ pub(super) fn rewritten_text(delivered: &Value) -> Option<&str> {
     let [block] = delivered.get("content")?.as_array()?.as_slice() else {
         return None;
     };
-    let text = block.get("text")?.as_str()?;
-    let printed = serde_json::from_str::<Value>(text)
-        .ok()
-        .and_then(|value| serde_json::to_string_pretty(&value).ok());
-    (printed.as_deref() != Some(text)).then_some(text)
+    block.get("text")?.as_str()
 }
 
 fn sha256_of(value: &Value) -> String {

@@ -162,6 +162,20 @@ pub(crate) fn carry_record(from: &mut axum::response::Response, to: &mut axum::r
     }
 }
 
+/// `answer` as `axum::Json` sends it, written into a plain vector: `Json`'s own
+/// buffer grows and checks its room on every token of the answer.
+fn json_body(answer: impl serde::Serialize) -> axum::response::Response {
+    let Ok(body) = serde_json::to_vec(&answer) else {
+        return axum::Json(answer).into_response();
+    };
+    let mut response = axum::body::Body::from(body).into_response();
+    response.headers_mut().insert(
+        axum::http::header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    response
+}
+
 /// Write an answer frame as the HTTP response, with the session header when
 /// `session_id` is not empty. Its `tenant_read` record is left pending for
 /// [`emit_http`].
@@ -196,8 +210,8 @@ pub(crate) fn to_http(
     };
     let mut response = match frame.ticket {
         None => match frame.payload {
-            Payload::Response(answer) => axum::Json(answer).into_response(),
-            Payload::Answer(answer) => axum::Json(answer).into_response(),
+            Payload::Response(answer) => json_body(answer),
+            Payload::Answer(answer) => json_body(answer),
             // Only answers reach the HTTP sink; anything else writes nothing.
             _ => axum::body::Body::empty().into_response(),
         },

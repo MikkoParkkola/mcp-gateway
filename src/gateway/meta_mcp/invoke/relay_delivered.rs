@@ -10,6 +10,8 @@ use super::super::gateway_writes::Layer;
 use super::RELAY_RECEIPTS;
 use super::{MetaMcp, RelayKey};
 #[cfg(feature = "firewall")]
+use crate::gateway::meta_mcp::invoke::own_print::PrintRead;
+#[cfg(feature = "firewall")]
 use crate::security::firewall::json_literal::{closing_quote, escape_at};
 
 impl MetaMcp {
@@ -88,7 +90,10 @@ impl MetaMcp {
         if let Some(after) = result {
             use super::super::gateway_writes::rebind;
             rebind(Layer::Answer, &before, after);
-            if let (Some(b), Some(a)) = (tool_value(&before, shape), tool_value(after, shape)) {
+            if let (Some(b), Some(a)) = (
+                tool_value(&before, shape, None),
+                tool_value(after, shape, None),
+            ) {
                 rebind(Layer::Value, &b, &a);
             }
         }
@@ -198,22 +203,31 @@ impl MetaMcp {
             }
             let _ = RELAY_RECEIPTS.try_with(|receipts| {
                 let mut receipts = receipts.borrow_mut();
-                // MIK-7998: a wrapper no longer in the gateway's print keeps
-                // its staged receipt, kept to the text delivered.
+                // No receipt staged: none to rebuild.
+                if receipts.is_empty() {
+                    return;
+                }
+                // A wrapper no longer in the gateway's print keeps its staged
+                // receipt, kept to the text delivered.
+                let mut read = None;
                 if shape.as_built(result) == AnswerShape::InvokeWrapped
                     && receipts.len() == 1
                     && !receipts
                         .iter()
                         .any(|r| r.in_plan || r.kind == super::Kind::Replayed)
-                    && let Some(text) = super::super::audit::rewritten_text(result)
+                    && let Some(text) = super::super::audit::wrapper_text(result)
                 {
-                    keep_to_rewritten(fw, &mut receipts, text);
-                    return;
+                    let print = PrintRead::of(text);
+                    if print.is_rewritten() {
+                        keep_to_rewritten(fw, &mut receipts, text);
+                        return;
+                    }
+                    read = Some(print);
                 }
                 // A task envelope with no delivered slot keeps the staged
                 // receipt: it was staged from the stored slot, never from
                 // the envelope's own fields.
-                let Some(copy) = receipt_copy(result, stamps, shape) else {
+                let Some(copy) = receipt_copy(result, stamps, shape, read) else {
                     return;
                 };
                 if receipts
@@ -528,9 +542,15 @@ pub(crate) fn strip_gateway_stamps(value: &mut Value, stamps: GatewayStamps) {
 /// The backend text of a finally delivered `result`: the gateway's chain
 /// removed, every scope clamped as the wire clamps it (top level and a task
 /// envelope's retained result), a modern answer's `serverInfo` stamp removed,
-/// and a `gateway_invoke` wrapper read decoded.
+/// and a `gateway_invoke` wrapper read decoded: as `read`, when that is a
+/// reading of the text the copy still holds.
 #[cfg(feature = "firewall")]
-fn receipt_copy(result: &Value, stamps: GatewayStamps, shape: AnswerShape) -> Option<Value> {
+fn receipt_copy(
+    result: &Value,
+    stamps: GatewayStamps,
+    shape: AnswerShape,
+    read: Option<PrintRead<'_>>,
+) -> Option<Value> {
     let shape = shape.as_built(result);
     let mut copy = result.clone();
     crate::security::signature_chain::strip_chain(&mut copy);
@@ -541,7 +561,7 @@ fn receipt_copy(result: &Value, stamps: GatewayStamps, shape: AnswerShape) -> Op
     // MIK-7939: what the gateway itself wrote on this call is not backend
     // text, at either layer, and nothing else is removed for its name.
     super::super::gateway_writes::strip(&mut copy, Layer::Answer);
-    let mut value = tool_value(&copy, shape)?;
+    let mut value = tool_value(&copy, shape, read)?;
     super::super::gateway_writes::strip(&mut value, Layer::Value);
     Some(value)
 }
@@ -549,13 +569,13 @@ fn receipt_copy(result: &Value, stamps: GatewayStamps, shape: AnswerShape) -> Op
 /// The tool value an answer of `shape` carries: a wrapper read decoded, a
 /// task envelope's delivered slot, anything else as it stands.
 #[cfg(feature = "firewall")]
-fn tool_value(answer: &Value, shape: AnswerShape) -> Option<Value> {
+fn tool_value(answer: &Value, shape: AnswerShape, read: Option<PrintRead<'_>>) -> Option<Value> {
     // An interim answer (`inputRequests`, `requestState`) is a promoted
     // native result, not a wrapper: its members are delivered as they stand.
     let interim = answer.get("inputRequests").is_some() || answer.get("requestState").is_some();
     match shape {
         AnswerShape::InvokeWrapped if !interim => {
-            Some(super::super::audit::delivered_value(answer).into_owned())
+            Some(super::super::audit::delivered_value_read(answer, read).into_owned())
         }
         AnswerShape::InvokeWrapped | AnswerShape::Literal => Some(answer.clone()),
         AnswerShape::TaskEnvelope => task_slot(answer).cloned(),
@@ -578,6 +598,10 @@ mod tests {
 
     use super::*;
     use crate::protocol::meta::KEY_SERVER_INFO;
+
+    fn receipt_copy(result: &Value, stamps: GatewayStamps, shape: AnswerShape) -> Option<Value> {
+        super::receipt_copy(result, stamps, shape, None)
+    }
 
     /// `MIK-8043.JOIN.4`: each literal on a line, unescaped, with whether it
     /// is a key; a literal that lost its closing quote runs to the line's end.

@@ -1,0 +1,11 @@
+{
+  "calls": [
+    {"tool": "echo", "arguments": {"text": "$unique"}, "weight": 40},
+    {"tool": "lookup", "arguments": {"text": "$unique", "path": "src/main.rs"}, "weight": 20, "repeat": 50},
+    {"tool": "lookup", "arguments": {"text": "$unique", "query": "open issues for this week"}, "weight": 15},
+    {"tool": "blob", "arguments": {"text": "$unique", "bytes": 4000}, "weight": 15},
+    {"tool": "blob", "arguments": {"text": "$unique", "bytes": 60000}, "weight": 4},
+    {"tool": "wait", "arguments": {"text": "$unique", "ms": 20}, "weight": 4},
+    {"tool": "fail", "arguments": {"text": "$unique"}, "weight": 2, "expect_error": true}
+  ]
+}

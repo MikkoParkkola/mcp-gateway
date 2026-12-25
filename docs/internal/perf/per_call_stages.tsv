@@ -112,6 +112,7 @@ src/gateway/meta_mcp/invoke/audit/settlement.rs	audit_settlement	-	test-only sho
 src/gateway/meta_mcp/invoke/audit/settlement.rs	audit_settlement_kept	-	upstream task settlement (tasks/get recovery) only, not a live dispatch
 src/gateway/meta_mcp/invoke/audit/settlement.rs	decided_fields	-	task settlement only (a task worker's settlement and tasks/get recovery), not a live dispatch
 src/gateway/meta_mcp/invoke/audit.rs	delivered_value	-	on-path, untimed: relay receipt rebuilds of delivered answers, with relay detection active; the harness stages no receipt
+src/gateway/meta_mcp/invoke/audit.rs	delivered_value_read	-	on-path, untimed: relay receipt rebuilds of delivered answers, with relay detection active; the harness stages no receipt
 src/gateway/meta_mcp/invoke/audit.rs	from_caller	http_invoke_tiny	on the HTTP gateway_invoke path: every call's record is built as an owned value, with or without a log
 src/gateway/meta_mcp/invoke/audit.rs	note	http_invoke_tiny	on the HTTP gateway_invoke path
 src/gateway/meta_mcp/invoke/audit.rs	note_cached	-	on-path, untimed: cache hits only; the timed rows dispatch fresh every round
@@ -136,6 +137,7 @@ src/gateway/meta_mcp/invoke/audit.rs	response_reading	http_invoke_tiny	on the HT
 src/gateway/meta_mcp/invoke/audit.rs	response_tenants	-	on-path, untimed: transparency-logger attribution of cached deliveries only
 src/gateway/meta_mcp/invoke/audit.rs	response_uninspected	-	on-path, untimed: transparency-logger attribution of cached deliveries only
 src/gateway/meta_mcp/invoke/audit.rs	rewritten_text	-	on-path, untimed: relay receipts for wrappers a final pass rewrote, with relay detection active
+src/gateway/meta_mcp/invoke/audit.rs	wrapper_text	-	on-path, untimed: relay receipts for wrappers a final pass rewrote, with relay detection active
 src/gateway/meta_mcp/invoke/audit/settlement.rs	settled_outcome	-	upstream task settlement (tasks/get recovery) only, not a live dispatch
 src/gateway/meta_mcp/invoke/audit.rs	sha256_of	-	on-path, untimed: audit-record hashes, only with a transparency logger, which the harness does not configure
 src/gateway/meta_mcp/invoke/audit.rs	stored_failure	-	on-path, untimed: raw-receipt chain refusals stored under an idempotency key only
@@ -705,6 +707,12 @@ src/gateway/router/handlers/tasks/stored_read.rs	prepare_stored_read	-	tasks/* m
 src/gateway/router/handlers/tasks/stored_read.rs	prepare_stored_read_with_policy	-	tasks/* methods and task-notification delivery only, not the tools/call path
 src/gateway/meta_mcp/invoke/audit.rs	backend_sample	http_invoke_tiny	on the HTTP gateway_invoke path (the count reads the call's send time)
 src/gateway/meta_mcp/invoke/audit.rs	note_backend	http_invoke_tiny	on the HTTP gateway_invoke path (each tools/call send notes its time)
+src/gateway/meta_mcp/invoke/own_print.rs	flush	-	on-path, untimed: relay receipt rebuilds of delivered answers, with relay detection active; the harness stages no receipt
+src/gateway/meta_mcp/invoke/own_print.rs	is_rewritten	-	on-path, untimed: relay receipt rebuilds of delivered answers, with relay detection active; the harness stages no receipt
+src/gateway/meta_mcp/invoke/own_print.rs	of	-	on-path, untimed: relay receipt rebuilds of delivered answers, with relay detection active; the harness stages no receipt
+src/gateway/meta_mcp/invoke/own_print.rs	own_print	-	on-path, untimed: relay receipt rebuilds of delivered answers, with relay detection active; the harness stages no receipt
+src/gateway/meta_mcp/invoke/own_print.rs	value_of	-	on-path, untimed: relay receipt rebuilds of delivered answers, with relay detection active; the harness stages no receipt
+src/gateway/meta_mcp/invoke/own_print.rs	write	-	on-path, untimed: relay receipt rebuilds of delivered answers, with relay detection active; the harness stages no receipt
 src/gateway/meta_mcp/invoke/send_timer.rs	discard	-	on-path, untimed: a send that never left the gateway, or a capability HTTP send the SSRF policy refused on the first hop, only
 src/gateway/meta_mcp/invoke/send_timer.rs	drop	-	on-path, untimed: a send future dropped before it finished (a timeout or a cancelled call) only
 src/gateway/meta_mcp/invoke/send_timer.rs	elapsed	http_invoke_tiny	on the HTTP gateway_invoke path (every timed tools/call send)

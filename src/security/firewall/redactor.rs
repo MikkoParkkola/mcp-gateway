@@ -271,7 +271,9 @@ impl Redactor {
                     // rewrites any span in it: a member that also matches a raw
                     // rule keeps that rule's finding and gets one replacement.
                     let member = match &*val {
-                        Value::String(s) if !exempt(s) => self.credential_member(key, s),
+                        Value::String(s) if may_name_credential(key) && !exempt(s) => {
+                            self.credential_member(key, s)
+                        }
                         _ => None,
                     };
                     self.scan_recursive(val, exempt, findings);
@@ -518,6 +520,7 @@ impl Redactor {
         literals
             .windows(2)
             .filter(|pair| pair[0].key && !pair[1].key)
+            .filter(|pair| may_name_credential(&text[pair[0].start()..pair[0].end()]))
             .filter(|pair| text[pair[0].end() + 1..pair[1].start() - 1].trim() == ":")
             .filter(|pair| {
                 *names
@@ -602,6 +605,9 @@ impl Redactor {
     /// family (MIK-8757) counts when its value passes that family's own rule.
     /// A key the generic rule names keeps that rule's value class unchanged.
     fn credential_member(&self, key: &str, value: &str) -> Option<Family> {
+        if !may_name_credential(key) {
+            return None;
+        }
         // The AWS names first: a value of exactly 40 characters is that rule's
         // finding; any other value falls through to the rules below unchanged.
         if awssk::name_matches(key)
@@ -775,7 +781,7 @@ use rewrite::{project, rename_keys, replace_spans};
 
 #[path = "redactor_spans.rs"]
 mod spans;
-use spans::{covers, exempt_crossed, merge_spans, spliced_capacity, without};
+use spans::{covers, exempt_crossed, may_name_credential, merge_spans, spliced_capacity, without};
 
 #[path = "redactor_large.rs"]
 mod large;

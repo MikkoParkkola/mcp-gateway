@@ -12,7 +12,7 @@
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,6 +25,11 @@ pub(crate) const LOG_QUEUE_LINES: usize = 8192;
 pub(crate) const LOG_QUEUE_BYTES: usize = 8 * 1024 * 1024;
 /// The longest the flush at exit waits, whatever stderr does.
 pub(crate) const LOG_FLUSH_DEADLINE: Duration = Duration::from_secs(2);
+
+/// How long the writer lets lines gather once it has caught up, before it
+/// goes to sleep until the next one. A sender wakes only a sleeping writer,
+/// so a busy gateway pays for one wake-up a pause instead of one a line.
+const LOG_GATHER: Duration = Duration::from_millis(1);
 
 /// How the writer thread spells its own drop notice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -390,6 +395,18 @@ impl Drop for LogFlush {
     }
 }
 
+/// The next message: at once if one is queued, else after [`LOG_GATHER`] if
+/// one has come by then, else whenever one does. An idle writer sleeps in the
+/// queue and is woken by the first line, which is written without a pause.
+fn next(rx: &Receiver<Msg>) -> Result<Msg, mpsc::RecvError> {
+    match rx.try_recv() {
+        Ok(msg) => return Ok(msg),
+        Err(TryRecvError::Disconnected) => return Err(mpsc::RecvError),
+        Err(TryRecvError::Empty) => thread::sleep(LOG_GATHER),
+    }
+    rx.recv()
+}
+
 /// The writer thread: one line at a time, until every sender is gone or the
 /// terminal stop closes admission and the accepted lines are drained.
 fn run(
@@ -406,7 +423,7 @@ fn run(
     loop {
         #[cfg(test)]
         shared.idle_polls.fetch_add(1, Ordering::SeqCst);
-        match rx.recv() {
+        match next(rx) {
             Ok(Msg::Stop) => break,
             Ok(msg) => {
                 reported = serve(msg, &mut out, shared, reported, format);

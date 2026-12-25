@@ -290,7 +290,8 @@ pub(super) async fn read_envelope(
 
     // D2-a: the slot is filled before the envelope is validated, so a
     // malformed tools/call is recorded as `invalid` too.
-    *call = super::direct_audit::DirectCall::of(
+    *call = super::direct_audit::DirectCall::taken(
+        state.transparency_log.is_some(),
         &json_request,
         caller.client.as_ref(),
         caller.grant_subject.as_ref(),

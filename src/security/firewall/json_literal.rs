@@ -62,9 +62,12 @@ pub(crate) fn literals(text: &str) -> impl Iterator<Item = Literal> + '_ {
     let (mut open_containers, mut opened) = (vec![0], 0);
     let mut at = 0;
     std::iter::from_fn(move || {
-        let open = text[at..].find('"')?;
-        for byte in text[at..at + open].bytes() {
+        // One pass to the next quote: the text between two literals is a few
+        // bytes, and a quote byte is never part of another character.
+        let mut open = 0;
+        for byte in &text.as_bytes()[at..] {
             match byte {
+                b'"' => break,
                 b'{' | b'[' => {
                     opened += 1;
                     open_containers.push(opened);
@@ -74,10 +77,14 @@ pub(crate) fn literals(text: &str) -> impl Iterator<Item = Literal> + '_ {
                 }
                 _ => {}
             }
+            open += 1;
         }
         let start = at + open + 1;
+        if start > text.len() {
+            return None;
+        }
         let end = start + closing_quote(&text[start..])?;
-        let key = text[end + 1..].trim_start().starts_with(':');
+        let key = followed_by_colon(&text[end + 1..]);
         let container = open_containers.last().copied().unwrap_or(0);
         at = end + 1;
         // A text past `fits_offsets` ends the walk rather than wrap an offset.
@@ -88,6 +95,15 @@ pub(crate) fn literals(text: &str) -> impl Iterator<Item = Literal> + '_ {
             key,
         })
     })
+}
+
+/// Whether the first character of `rest` after white space is a colon.
+fn followed_by_colon(rest: &str) -> bool {
+    match rest.as_bytes().first() {
+        Some(b':') => true,
+        Some(b',' | b'}' | b']') | None => false,
+        Some(_) => rest.trim_start().starts_with(':'),
+    }
 }
 
 /// The byte ranges, offset by `base`, of the escapes in `content`, a string
@@ -109,12 +125,13 @@ pub(crate) fn escapes(content: &str, base: usize) -> Vec<(usize, usize)> {
 
 /// The byte offset of the first unescaped `"` in `rest`.
 pub(crate) fn closing_quote(rest: &str) -> Option<usize> {
+    // Both bytes looked for are ASCII, so neither is part of a longer character.
     let mut escaped = false;
-    for (i, c) in rest.char_indices() {
-        match c {
+    for (i, byte) in rest.bytes().enumerate() {
+        match byte {
             _ if escaped => escaped = false,
-            '\\' => escaped = true,
-            '"' => return Some(i),
+            b'\\' => escaped = true,
+            b'"' => return Some(i),
             _ => {}
         }
     }

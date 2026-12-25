@@ -29,17 +29,40 @@ type Answer = RpcHttp;
 /// malformed call is still recorded.
 pub(super) struct DirectCall {
     tool: Option<String>,
-    request_hash: String,
-    otel_trace_id: Option<String>,
     who: AuditWho,
-    /// MIK-7116.MIN.1: the tool's `arguments` as sent, for request tenants.
-    arguments: Value,
+    /// What only a log entry reads: `None` on a call with no log to write to.
+    entry: Option<EntryParts>,
     /// The id of the incoming request: a refusal answers `id: null`, and the
     /// `FailClosed` 503 must still echo what the caller sent.
     request_id: Option<RequestId>,
     /// The revision stamp of the generation the call's gates judge under,
     /// set where the route pins it; the record names it.
     pin: Option<crate::config_reload::Stamp>,
+}
+
+/// The parts of a call its log entry is written from, taken as the caller
+/// sent them.
+struct EntryParts {
+    request_hash: String,
+    otel_trace_id: Option<String>,
+    /// The tool's `arguments` as sent, for request tenants.
+    arguments: Value,
+}
+
+impl EntryParts {
+    fn of(params: &Value) -> Self {
+        Self {
+            request_hash: sha256_of(params),
+            otel_trace_id: params
+                .get("_meta")
+                .and_then(crate::protocol::trace::TraceContext::from_meta)
+                .and_then(|tc| tc.trace_id().map(str::to_string)),
+            // The firewall's own fallback (`handle_backend_call`): a call with
+            // no `arguments` member is scanned over `params`, so attribute it
+            // the same way.
+            arguments: params.get("arguments").unwrap_or(params).clone(),
+        }
+    }
 }
 
 impl DirectCall {
@@ -53,28 +76,49 @@ impl DirectCall {
         record_key: &crate::gateway::record_principal::RecordPrincipalKey,
         pin: Option<&crate::config_reload::Generation>,
     ) -> Option<Self> {
+        let mut call = Self::counted(request, client, grant_subject, record_key, pin)?;
+        // As the caller sent them, before sanitisation (D2-e).
+        call.entry = Some(EntryParts::of(
+            request.get("params").unwrap_or(&Value::Null),
+        ));
+        Some(call)
+    }
+
+    /// [`Self::of`] when there is a log to write the call to, else
+    /// [`Self::counted`].
+    pub(super) fn taken(
+        logged: bool,
+        request: &Value,
+        client: Option<&AuthenticatedClient>,
+        grant_subject: Option<&GrantSubject>,
+        record_key: &crate::gateway::record_principal::RecordPrincipalKey,
+        pin: Option<&crate::config_reload::Generation>,
+    ) -> Option<Self> {
+        let take = if logged { Self::of } else { Self::counted };
+        take(request, client, grant_subject, record_key, pin)
+    }
+
+    /// [`Self::of`] for a gateway with no log: the call is counted and never
+    /// written down, so its arguments are neither hashed nor copied.
+    pub(super) fn counted(
+        request: &Value,
+        client: Option<&AuthenticatedClient>,
+        grant_subject: Option<&GrantSubject>,
+        record_key: &crate::gateway::record_principal::RecordPrincipalKey,
+        pin: Option<&crate::config_reload::Generation>,
+    ) -> Option<Self> {
         if request.get("method").and_then(Value::as_str) != Some("tools/call") {
             return None;
         }
-        // As the caller sent them, before sanitisation (D2-e).
         let params = request.get("params").unwrap_or(&Value::Null);
-        let otel_trace_id = params
-            .get("_meta")
-            .and_then(crate::protocol::trace::TraceContext::from_meta)
-            .and_then(|tc| tc.trace_id().map(str::to_string));
         Some(Self {
             tool: params
                 .get("name")
                 .and_then(Value::as_str)
                 .filter(|name| !name.is_empty())
                 .map(str::to_string),
-            request_hash: sha256_of(params),
-            otel_trace_id,
             who: AuditWho::from_request(client, grant_subject, record_key),
-            // The firewall's own fallback (`handle_backend_call`): a call with
-            // no `arguments` member is scanned over `params`, so attribute it
-            // the same way (#2523).
-            arguments: params.get("arguments").unwrap_or(params).clone(),
+            entry: None,
             request_id: request
                 .get("id")
                 .and_then(|id| serde_json::from_value(id.clone()).ok()),
@@ -428,10 +472,16 @@ pub(super) async fn record(
     let Some(log) = state.transparency_log.as_ref() else {
         return answer;
     };
+    // The intake takes these whenever the log exists; a call without them
+    // cannot be written down, which is answered as a failed write.
+    let Some(entry) = call.entry else {
+        let lost = "the call was read without its log entry";
+        return unwritten(log, server, (call.request_id, answer), &lost);
+    };
     // D1-d.1: a failed call has no response hash.
     let response_hash = body.get("result").is_some().then(|| sha256_of(body));
     // MIK-7116.MIN.1: what the gates saw, or the delivered value on a replay.
-    let tenants = state.meta_mcp.request_tenants(&call.arguments);
+    let tenants = state.meta_mcp.request_tenants(&entry.arguments);
     let kind = call
         .who
         .credential_kind
@@ -441,15 +491,15 @@ pub(super) async fn record(
     let trace_id = trace_id.to_owned();
     let envelope = AuditEnvelope {
         trace_id: Some(trace_id.clone()),
-        otel_trace_id: call.otel_trace_id.clone(),
+        otel_trace_id: entry.otel_trace_id.clone(),
         outcome,
         who: call.who,
     };
     let (srv, tool, request_hash, otel) = (
         server.to_string(),
         call.tool,
-        call.request_hash,
-        call.otel_trace_id,
+        entry.request_hash,
+        entry.otel_trace_id,
     );
     // F20: on the blocking pool under the append bound, so a stalled disk
     // answers 503 instead of pinning a runtime worker.
@@ -474,21 +524,30 @@ pub(super) async fn record(
         .await;
     match written {
         Ok(()) => answer,
-        Err(error) if log.failure_policy() == AuditFailurePolicy::FailClosed => {
-            tracing::error!(server, %error, "direct-route audit write failed; result withheld");
-            let error = crate::Error::AuditUnavailable;
-            build_http_error_response(
-                call.request_id,
-                error.to_rpc_code(),
-                error.to_string(),
-                StatusCode::SERVICE_UNAVAILABLE,
-            )
-        }
-        Err(error) => {
-            tracing::warn!(server, %error, "Transparency log write failed (non-fatal)");
-            answer
-        }
+        Err(error) => unwritten(log, server, (call.request_id, answer), &error),
     }
+}
+
+/// The answer to a call whose record was not written: withheld when the log
+/// is `FailClosed`, else delivered with a warning.
+fn unwritten(
+    log: &crate::security::TransparencyLogger,
+    server: &str,
+    (request_id, answer): (Option<RequestId>, Answer),
+    error: &dyn std::fmt::Display,
+) -> Answer {
+    if log.failure_policy() != AuditFailurePolicy::FailClosed {
+        tracing::warn!(server, %error, "Transparency log write failed (non-fatal)");
+        return answer;
+    }
+    tracing::error!(server, %error, "direct-route audit write failed; result withheld");
+    let error = crate::Error::AuditUnavailable;
+    build_http_error_response(
+        request_id,
+        error.to_rpc_code(),
+        error.to_string(),
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
 }
 
 /// `response` carrying what this call staged, recorded when the server

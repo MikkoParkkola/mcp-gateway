@@ -69,6 +69,8 @@ pub(crate) use side_effect_markers::{LostRoundRoute, settle_lost_round};
 use side_effect_markers::{uncertain_side_effect, withheld_side_effect};
 pub(crate) mod gateway_writes;
 mod output_shape;
+#[cfg(feature = "firewall")]
+mod own_print; // whether a delivered block is still the gateway's own printing
 mod provenance_stamp;
 pub(crate) mod relay;
 pub(super) use output_shape::enforce_output_schema;

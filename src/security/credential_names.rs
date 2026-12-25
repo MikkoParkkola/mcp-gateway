@@ -149,9 +149,44 @@ const GLUED: &[(Family, &str)] = &[
     (Family::Token, "authtoken"),
 ];
 
+/// How every name in [`SUFFIXES`], [`GLUED`] and [`family_of`]'s own tests
+/// ends, read as [`compact`] reads it.
+const ENDINGS: &[&str] = &[
+    "key",
+    "secret",
+    "authorization",
+    "password",
+    "passwd",
+    "passphrase",
+    "token",
+];
+
+/// Whether [`family_of`] could name a family for `key`, decided on its last
+/// letters without allocating: `false` is always right, and most keys of a
+/// document end here.
+pub(crate) fn may_name_family(key: &str) -> bool {
+    ENDINGS.iter().any(|ending| {
+        let mut letters = (key.bytes().rev()).filter(u8::is_ascii_alphanumeric);
+        (ending.bytes().rev()).all(|want| {
+            letters
+                .next()
+                .is_some_and(|got| got.eq_ignore_ascii_case(&want))
+        })
+    })
+}
+
 /// The family a key names, if any (families 2-6 and family 1's new forms;
-/// the caller keeps MIK-8756's own family-1 regex first).
+/// the caller keeps the generic rule's own regex first).
 pub(crate) fn family_of(key: &str) -> Option<Family> {
+    if may_name_family(key) {
+        family_by_words(key)
+    } else {
+        None
+    }
+}
+
+/// [`family_of`] in full, for a key that ends as some family's names do.
+fn family_by_words(key: &str) -> Option<Family> {
     let w = words(key);
     if is_pagination(&w) {
         return None;
@@ -259,3 +294,8 @@ fn stripe_intent_secret(v: &str) -> bool {
     let alnum = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric());
     alnum(id) && alnum(tail)
 }
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "credential_names_tests.rs"]
+mod tests;

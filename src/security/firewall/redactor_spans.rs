@@ -3,7 +3,15 @@
 
 //! Byte-span arithmetic for the credential redactor.
 
-use super::{Literal, REDACTED, decoded};
+use super::{Literal, REDACTED, credential_names, decoded};
+
+/// Whether [`super::Redactor::credential_member`] could accept a value under
+/// `key`, a member's name decoded or as written in JSON text, judged on how
+/// the name ends: `false` is always right. The generic rule's names and every
+/// AWS alias end in `y`, and an escape is read as "could be".
+pub(super) fn may_name_credential(key: &str) -> bool {
+    key.ends_with(['y', 'Y']) || key.contains('\\') || credential_names::may_name_family(key)
+}
 
 /// `spans` (in order) with every byte of `holes` (in order, disjoint) cut
 /// out, so a span crossing a hole leaves the pieces on either side of it.
@@ -126,3 +134,8 @@ pub(super) fn exempt_crossed(
         .map(|lit| (lit.start(), lit.end()))
         .collect()
 }
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "redactor_quick_name_tests.rs"]
+mod quick_name_tests;

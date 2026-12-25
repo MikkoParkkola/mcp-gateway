@@ -12,10 +12,18 @@
 //! stores through `set_payload` (MIK-8661). Both instances insert through the
 //! same code, so expiry and eviction behave the same in each.
 
+mod entry_order;
+#[cfg(tp3)]
+#[cfg(test)]
+mod entry_order_tests;
+
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
+use entry_order::EntryOrder;
+use parking_lot::Mutex;
 use serde_json::Value;
 use tracing::debug;
 
@@ -26,7 +34,10 @@ use crate::security::tenant_reads::ReadAttribution;
 /// Thread-safe response cache with TTL expiry and max-size eviction
 pub struct ResponseCache {
     /// Cache entries keyed by `server:tool:args_hash`
-    entries: DashMap<String, CachedResponse>,
+    entries: DashMap<Arc<str>, CachedResponse>,
+    /// Which entry leaves next. Every store and removal holds it, so the
+    /// bound is exact; reads never take it. Locked before `entries`.
+    order: Mutex<EntryOrder>,
     /// Cache statistics
     stats: CacheStats,
     /// Maximum number of entries before eviction (0 = unlimited)
@@ -113,6 +124,8 @@ struct CachedResponse {
     cached_at: Instant,
     /// Time-to-live duration
     ttl: Duration,
+    /// This entry's number in the cache's [`EntryOrder`].
+    number: u64,
 }
 
 impl CachedResponse {
@@ -216,6 +229,7 @@ impl ResponseCache {
     pub fn with_max_entries(max_entries: usize) -> Self {
         Self {
             entries: DashMap::new(),
+            order: Mutex::new(EntryOrder::default()),
             stats: CacheStats::new(),
             max_entries,
             writes: DashMap::new(),
@@ -254,10 +268,10 @@ impl ResponseCache {
     pub(crate) fn get_read(&self, key: &str) -> Option<CacheHit> {
         if let Some(entry) = self.entries.get(key) {
             if entry.is_expired() {
-                // Entry expired - evict it
+                // Entry expired - evict it, unless a store replaced it first
+                let number = entry.number;
                 drop(entry);
-                self.entries.remove(key);
-                self.stats.evictions.fetch_add(1, Ordering::Relaxed);
+                self.evict(key, number);
                 self.stats.misses.fetch_add(1, Ordering::Relaxed);
                 None
             } else {
@@ -294,9 +308,11 @@ impl ResponseCache {
         if !reachable {
             return Duration::ZERO;
         }
+        let mut order = self.order.lock();
         for mut entry in self.entries.iter_mut() {
             if let Some(earlier) = entry.cached_at.checked_sub(by) {
                 entry.cached_at = earlier;
+                order.expire_earlier(entry.number, by);
             }
         }
         by
@@ -367,49 +383,69 @@ impl ResponseCache {
             return false;
         }
 
-        // ponytail: check, evict and insert are not one atomic step, so
-        // concurrent writers can hold up to `max_entries` + (writers - 1)
-        // entries; the next store evicts back (lead ruling MIK-8661 D4). Put one
-        // admission mutex over these three steps if an exact cap is ever needed.
-        if self.max_entries > 0 && self.entries.len() >= self.max_entries {
-            self.enforce_max_entries();
+        let key: Arc<str> = key.into();
+        let cached_at = Instant::now();
+        // The storing call is this task's; a shared entry names none.
+        let stored_by = match owner {
+            EntryOwner::OneCaller => crate::gateway::trace::current(),
+            EntryOwner::Shared => None,
+        };
+        // Making room, inserting and indexing are one step under this lock, so
+        // concurrent writers cannot pass the bound between them.
+        let mut order = self.order.lock();
+        if self.max_entries > 0 && !self.entries.contains_key(&*key) {
+            self.make_room(&mut order);
         }
-
         let entry = CachedResponse {
             value,
             read,
             writes,
-            // The storing call is this task's; a shared entry names none.
-            stored_by: match owner {
-                EntryOwner::OneCaller => crate::gateway::trace::current(),
-                EntryOwner::Shared => None,
-            },
-            cached_at: Instant::now(),
+            stored_by,
+            cached_at,
             ttl,
+            number: order.add(Arc::clone(&key), cached_at.checked_add(ttl)),
         };
-        self.entries.insert(key.to_string(), entry);
+        let replaced = self.entries.insert(key, entry);
+        if let Some(replaced) = &replaced {
+            order.forget(replaced.number);
+        }
+        // A large replaced value is freed after the lock, not under it.
+        drop(order);
         true
     }
 
-    /// Enforce the maximum entry limit by evicting expired then oldest entries.
-    fn enforce_max_entries(&self) {
-        // First pass: evict expired entries
-        self.evict_expired();
-
-        // If still over limit, evict oldest by insertion time
-        while self.entries.len() >= self.max_entries {
-            let oldest_key = self
-                .entries
-                .iter()
-                .min_by_key(|entry| entry.value().cached_at)
-                .map(|entry| entry.key().clone());
-
-            if let Some(key) = oldest_key {
-                self.entries.remove(&key);
-                self.stats.evictions.fetch_add(1, Ordering::Relaxed);
-            } else {
+    /// Evict expired entries, then the oldest, until one more entry fits.
+    fn make_room(&self, order: &mut EntryOrder) {
+        if order.len() < self.max_entries {
+            return;
+        }
+        self.drop_expired(order);
+        while order.len() >= self.max_entries {
+            let Some(key) = order.take_oldest() else {
                 break;
-            }
+            };
+            self.entries.remove(&*key);
+            self.stats.evictions.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Evict the entry `number` stored under `key`; a later store there stays.
+    fn evict(&self, key: &str, number: u64) {
+        let mut order = self.order.lock();
+        let gone = self
+            .entries
+            .remove_if(key, |_, entry| entry.number == number);
+        if gone.is_some() {
+            order.forget(number);
+            self.stats.evictions.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn drop_expired(&self, order: &mut EntryOrder) {
+        let now = Instant::now();
+        while let Some(key) = order.take_expired(now) {
+            self.entries.remove(&*key);
+            self.stats.evictions.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -479,33 +515,14 @@ impl ResponseCache {
 
     /// Clear all cached entries
     pub fn clear(&self) {
+        let mut order = self.order.lock();
         self.entries.clear();
+        *order = EntryOrder::default();
     }
 
     /// Evict expired entries (background maintenance)
     pub fn evict_expired(&self) {
-        let keys_to_remove: Vec<String> = self
-            .entries
-            .iter()
-            .filter_map(|entry| {
-                if entry.value().is_expired() {
-                    Some(entry.key().clone())
-                } else {
-                    None
-                }
-            })
-            .collect();
-
-        let count = keys_to_remove.len();
-        for key in keys_to_remove {
-            self.entries.remove(&key);
-        }
-
-        if count > 0 {
-            self.stats
-                .evictions
-                .fetch_add(count as u64, Ordering::Relaxed);
-        }
+        self.drop_expired(&mut self.order.lock());
     }
 }
 
@@ -532,267 +549,4 @@ pub struct CacheStatsSnapshot {
 
 #[cfg(tp3)]
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn test_cache_hit() {
-        let cache = ResponseCache::new();
-        let value = json!({"result": "success"});
-
-        cache.set("test_key", value.clone(), Duration::from_secs(60));
-        let retrieved = cache.get("test_key");
-
-        assert_eq!(retrieved, Some(value));
-        assert_eq!(cache.stats().hits, 1);
-        assert_eq!(cache.stats().misses, 0);
-    }
-
-    #[test]
-    fn test_cache_miss() {
-        let cache = ResponseCache::new();
-        let retrieved = cache.get("nonexistent");
-
-        assert_eq!(retrieved, None);
-        assert_eq!(cache.stats().misses, 1);
-    }
-
-    #[test]
-    fn test_cache_expiry() {
-        let cache = ResponseCache::new();
-        let value = json!({"result": "expired"});
-
-        // Set with 1ms TTL
-        cache.set("test_key", value, Duration::from_millis(1));
-
-        // Wait for expiry
-        std::thread::sleep(Duration::from_millis(5));
-
-        // Should be expired and evicted
-        let retrieved = cache.get("test_key");
-        assert_eq!(retrieved, None);
-        assert_eq!(cache.stats().evictions, 1);
-    }
-
-    #[test]
-    fn test_build_key() {
-        let args = json!({"param": "value", "number": 42});
-        let key = ResponseCache::build_key("my_server", "my_tool", &args);
-
-        // Should have format server:tool:hash
-        assert!(key.starts_with("my_server:my_tool:"));
-        // Hash should be 64 hex chars (SHA-256)
-        let parts: Vec<&str> = key.split(':').collect();
-        assert_eq!(parts.len(), 3);
-        assert_eq!(parts[2].len(), 64);
-    }
-
-    #[test]
-    fn test_hash_deterministic() {
-        let args1 = json!({"a": 1, "b": 2});
-        let args2 = json!({"b": 2, "a": 1}); // Same keys, different order
-
-        let hash1 = ResponseCache::hash_arguments(&args1);
-        let hash2 = ResponseCache::hash_arguments(&args2);
-
-        // Hashes should be identical for equivalent objects
-        assert_eq!(hash1, hash2);
-    }
-
-    #[test]
-    fn test_hit_rate() {
-        let cache = ResponseCache::new();
-        cache.set("key1", json!(1), Duration::from_secs(60));
-        cache.set("key2", json!(2), Duration::from_secs(60));
-
-        // 2 hits
-        cache.get("key1");
-        cache.get("key2");
-        // 1 miss
-        cache.get("key3");
-
-        let stats = cache.stats();
-        assert_eq!(stats.hits, 2);
-        assert_eq!(stats.misses, 1);
-        assert!((stats.hit_rate - 0.666).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_clear() {
-        let cache = ResponseCache::new();
-        cache.set("key1", json!(1), Duration::from_secs(60));
-        cache.set("key2", json!(2), Duration::from_secs(60));
-
-        assert_eq!(cache.stats().size, 2);
-
-        cache.clear();
-        assert_eq!(cache.stats().size, 0);
-        assert_eq!(cache.get("key1"), None);
-    }
-
-    #[test]
-    fn test_evict_expired() {
-        let cache = ResponseCache::new();
-        cache.set("short", json!(1), Duration::from_millis(1));
-        cache.set("long", json!(2), Duration::from_secs(60));
-
-        std::thread::sleep(Duration::from_millis(5));
-
-        cache.evict_expired();
-
-        assert_eq!(cache.stats().size, 1);
-        assert_eq!(cache.get("long"), Some(json!(2)));
-        assert_eq!(cache.stats().evictions, 1);
-    }
-
-    #[test]
-    fn test_default_impl() {
-        let cache = ResponseCache::default();
-        assert_eq!(cache.stats().hits, 0);
-        assert_eq!(cache.stats().misses, 0);
-    }
-
-    #[test]
-    fn test_multiple_hits_and_misses() {
-        let cache = ResponseCache::new();
-        cache.set("key", json!({"data": "value"}), Duration::from_secs(60));
-
-        // Multiple hits
-        for _ in 0..5 {
-            assert_eq!(cache.get("key"), Some(json!({"data": "value"})));
-        }
-
-        // Multiple misses
-        for _ in 0..3 {
-            assert_eq!(cache.get("nonexistent"), None);
-        }
-
-        let stats = cache.stats();
-        assert_eq!(stats.hits, 5);
-        assert_eq!(stats.misses, 3);
-        assert_eq!(stats.size, 1);
-    }
-
-    #[test]
-    fn test_cache_key_with_complex_args() {
-        let args = json!({
-            "nested": {
-                "array": [1, 2, 3],
-                "object": {"key": "value"}
-            },
-            "string": "test"
-        });
-
-        let key1 = ResponseCache::build_key("server", "tool", &args);
-        let key2 = ResponseCache::build_key("server", "tool", &args);
-
-        assert_eq!(key1, key2);
-        assert!(key1.starts_with("server:tool:"));
-    }
-
-    // ── max_entries eviction ──────────────────────────────────────────
-
-    #[test]
-    fn test_max_entries_evicts_oldest() {
-        let cache = ResponseCache::with_max_entries(3);
-
-        cache.set("key1", json!(1), Duration::from_secs(60));
-        std::thread::sleep(Duration::from_millis(1));
-        cache.set("key2", json!(2), Duration::from_secs(60));
-        std::thread::sleep(Duration::from_millis(1));
-        cache.set("key3", json!(3), Duration::from_secs(60));
-
-        assert_eq!(cache.stats().size, 3);
-
-        // Adding a 4th should evict key1 (oldest)
-        cache.set("key4", json!(4), Duration::from_secs(60));
-
-        assert_eq!(cache.stats().size, 3);
-        assert_eq!(cache.get("key1"), None); // evicted
-        assert_eq!(cache.get("key2"), Some(json!(2)));
-        assert_eq!(cache.get("key3"), Some(json!(3)));
-        assert_eq!(cache.get("key4"), Some(json!(4)));
-    }
-
-    #[test]
-    fn test_max_entries_evicts_expired_first() {
-        let cache = ResponseCache::with_max_entries(3);
-
-        // key1 with very short TTL
-        cache.set("key1", json!(1), Duration::from_millis(1));
-        std::thread::sleep(Duration::from_millis(5));
-        cache.set("key2", json!(2), Duration::from_secs(60));
-        cache.set("key3", json!(3), Duration::from_secs(60));
-
-        // key1 should be expired now, so adding key4 should evict key1 (expired)
-        cache.set("key4", json!(4), Duration::from_secs(60));
-
-        assert_eq!(cache.stats().size, 3);
-        assert_eq!(cache.get("key2"), Some(json!(2))); // still alive
-        assert_eq!(cache.get("key3"), Some(json!(3))); // still alive
-        assert_eq!(cache.get("key4"), Some(json!(4))); // new
-    }
-
-    #[test]
-    fn test_max_entries_zero_means_unlimited() {
-        let cache = ResponseCache::new();
-        for i in 0..100 {
-            cache.set(&format!("key{i}"), json!(i), Duration::from_secs(60));
-        }
-        assert_eq!(cache.stats().size, 100);
-    }
-
-    #[test]
-    fn test_max_entries_one() {
-        let cache = ResponseCache::with_max_entries(1);
-        cache.set("key1", json!(1), Duration::from_secs(60));
-        cache.set("key2", json!(2), Duration::from_secs(60));
-
-        assert_eq!(cache.stats().size, 1);
-        assert_eq!(cache.get("key1"), None);
-        assert_eq!(cache.get("key2"), Some(json!(2)));
-    }
-
-    #[test]
-    fn test_with_max_entries_constructor() {
-        let cache = ResponseCache::with_max_entries(50);
-        assert_eq!(cache.stats().size, 0);
-        assert_eq!(cache.stats().hits, 0);
-    }
-
-    #[test]
-    fn test_ttl_boundary() {
-        let cache = ResponseCache::new();
-        cache.set("key", json!(1), Duration::from_millis(10));
-
-        // Should be valid immediately
-        assert_eq!(cache.get("key"), Some(json!(1)));
-
-        // Wait for expiry
-        std::thread::sleep(Duration::from_millis(15));
-
-        // Should be expired
-        assert_eq!(cache.get("key"), None);
-        assert_eq!(cache.stats().evictions, 1);
-    }
-
-    /// MIK-8661 T4b (PR4.4): finality is the MCP door's rule, not the shared
-    /// store's. The same non-final value is refused by `set_read` and stored by
-    /// the capability payload door.
-    #[test]
-    fn finality_is_refused_only_on_the_mcp_door() {
-        let cache = ResponseCache::new();
-        let pending = json!({"resultType": "input_required"});
-        let ttl = Duration::from_secs(60);
-        let beside = || (None, WriteRecord::default(), EntryOwner::Shared);
-        assert!(!cache.set_read("mcp", pending.clone(), beside(), ttl));
-        assert!(
-            cache.get_read("mcp").is_none(),
-            "a refused result is not stored"
-        );
-        assert!(cache.set_payload("rest", pending.clone(), beside(), ttl));
-        let stored = cache.get_read("rest").expect("the payload is stored").value;
-        assert_eq!(stored, pending);
-    }
-}
+mod tests;

@@ -59,6 +59,17 @@ fn hostile(c: char) -> bool {
         )
 }
 
+/// How many bytes at the start of `text` hold no hostile character. Printable
+/// ASCII, nearly all of any line, is passed without decoding it.
+fn clean_run(text: &str) -> usize {
+    let ascii = (text.bytes())
+        .position(|byte| !(b' '..=b'~').contains(&byte))
+        .unwrap_or(text.len());
+    (text[ascii..].char_indices())
+        .find(|&(_, c)| hostile(c))
+        .map_or(text.len(), |(at, _)| ascii + at)
+}
+
 /// `text` with each hostile character written as its escape (`\n`,
 /// `\u{1b}`, `\u{202e}`); every other character, backslashes and quotes
 /// included, is left as it is, so a clean value is unchanged.
@@ -67,7 +78,7 @@ fn hostile(c: char) -> bool {
 /// a fatal error printed while logging is off, and a config refusal that
 /// quotes a server name.
 pub(crate) fn escaped(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.chars().any(hostile) {
+    if clean_run(text) == text.len() {
         return text.into();
     }
     let mut out = String::with_capacity(text.len() + 8);
@@ -180,7 +191,13 @@ impl<W: io::Write> io::Write for EscapedLine<W> {
         };
         let mut out = String::with_capacity(bytes.len());
         let mut rest = body;
-        while let Some(c) = rest.chars().next() {
+        loop {
+            let (clean, tail) = rest.split_at(clean_run(rest));
+            out.push_str(clean);
+            rest = tail;
+            let Some(c) = rest.chars().next() else {
+                break;
+            };
             let sgr = (c == '\x1b').then(|| colour_code(rest)).flatten();
             if let Some(len) = sgr {
                 out.push_str(&rest[..len]);

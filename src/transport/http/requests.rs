@@ -547,11 +547,15 @@ impl HttpTransport {
             // Debug: log all headers to find session ID
             // Header NAMES only. Values are backend-controlled and routinely
             // carry `set-cookie`, `authorization` echoes and bearer material.
-            // Computed before the macro, as above (MIK-7324).
-            let diagnostic_url = sanitize_url_for_diagnostics(message_url);
-            // The count only: a header name is backend text.
-            let headers = response.headers().len();
-            debug!(target: HTTP_TARGET, url = %diagnostic_url, headers, "No session ID in response");
+            // Every answer of a backend without sessions passes here, so the URL
+            // is made printable only for a line that is written; and before the
+            // macro, as above.
+            if tracing::enabled!(target: HTTP_TARGET, tracing::Level::DEBUG) {
+                let diagnostic_url = sanitize_url_for_diagnostics(message_url);
+                // The count only: a header name is backend text.
+                let headers = response.headers().len();
+                debug!(target: HTTP_TARGET, url = %diagnostic_url, headers, "No session ID in response");
+            }
         }
 
         let status = response.status();

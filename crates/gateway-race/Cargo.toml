@@ -1,0 +1,23 @@
+[package]
+name = "gateway-race"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+authors = ["Mikko Parkkola <mikko.parkkola@iki.fi>"]
+description = "Tool server and load generator for the MCP gateway race"
+license = "PolyForm-Noncommercial-1.0.0"
+repository = "https://github.com/MikkoParkkola/mcp-gateway"
+publish = false
+
+[dependencies]
+axum = "0.8"
+memchr = "2"
+serde_json = "1.0"
+tokio = { version = "1.52", features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "time"] }
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
