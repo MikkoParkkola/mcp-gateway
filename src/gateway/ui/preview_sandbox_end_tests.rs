@@ -230,7 +230,17 @@ async fn no_answer_about_an_end_says_stopped_or_gone() {
         left: vec![124],
         ..unmeasured.clone()
     };
-    for (dies, ended) in [(false, named), (true, unmeasured), (false, unclean)] {
+    let unknown = Ended {
+        unsettled: true,
+        home_unconfirmed: true,
+        ..Ended::default()
+    };
+    for (dies, ended) in [
+        (false, named),
+        (true, unmeasured),
+        (false, unclean),
+        (false, unknown),
+    ] {
         let shown = format!("{ended:?}");
         let knobs = if dies { DIES } else { &[] };
         let (_, body) = opened(run_f1_ending(knobs, ended).await).await;
