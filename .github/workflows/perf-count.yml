@@ -1,7 +1,9 @@
-name: Perf direct pair (diagnostic)
+name: Perf stages (diagnostic)
 
-# Throwaway branch only, never merged. The workload's own k6 load on the two
-# ends of the second jump, on one machine, 20 passes each. Grades nothing.
+# Throwaway branch only, never merged. The instruction count again, on x86:
+# there callgrind follows returns, so the cost of a stage with everything it
+# calls, and how often a function is entered, can be read. On ARM they cannot.
+# One job builds and counts both commits, one after the other. Grades nothing.
 on:
   push:
     branches: ["throwaway/perf-handover-*"]
@@ -10,13 +12,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: perf-direct-diagnostic
+  group: perf-oneline-diagnostic
   cancel-in-progress: false
 
 jobs:
-  direct:
-    name: Direct pair (grades nothing)
-    runs-on: ubuntu-24.04-arm
+  stages:
+    name: Stages (grades nothing)
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,20 +26,27 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-      - name: Load (diagnostic)
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q valgrind
+          sudo sysctl -w kernel.yama.ptrace_scope=0
+      - name: Count both commits (diagnostic)
         env:
-          BASE_REF: ff5f8369de
-          LOAD_REF: facce393c1
-          LOAD_REPS: "20"
-        run: bash benchmarks/workload-trial/load.sh "$RUNNER_TEMP/count"
+          INSTR_OPS: call list
+          INSTR_PASSES: "1"
+        run: |
+          for ref in ec6b674020 facce393c1; do
+            INSTR_REF="$ref" bash benchmarks/workload-trial/instr.sh "$RUNNER_TEMP/count/$ref"
+          done
       - name: Keep the counts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: direct
+          name: stages
           path: |
-            ${{ runner.temp }}/count/*.json
-            ${{ runner.temp }}/count/*.txt
-            ${{ runner.temp }}/count/*.sha
-            ${{ runner.temp }}/count/*.err
+            ${{ runner.temp }}/count/*/*.json
+            ${{ runner.temp }}/count/*/*.txt
+            ${{ runner.temp }}/count/*/*.out
+            ${{ runner.temp }}/count/*/*.sha
           retention-days: 30

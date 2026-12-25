@@ -11,7 +11,7 @@ REPO="$(CDPATH= cd -- "$HERE/../.." && pwd)"
 HARNESS="$REPO/benchmarks/workload"
 OUT="${1:?output dir required}"; mkdir -p "$OUT/config"
 REF="${INSTR_REF:?INSTR_REF required}"
-CALLS=300; PASSES=2; IDLE=20; PORT=29450
+CALLS=300; PASSES="${INSTR_PASSES:-2}"; OPS="${INSTR_OPS:-call list init}"; IDLE=20; PORT=29450
 FEATURES="a2a,webui,config-export,cost-governance,firewall,discovery,semantic-search,tool-profiles,metrics"
 
 CONFIG="$OUT/config/gateway.yaml"
@@ -20,7 +20,7 @@ chmod 600 "$CONFIG"
 # Libraries pick code by processor features, so the model belongs to the count.
 lscpu > "$OUT/lscpu.txt"
 
-TREE="$HOME/count/X"
+TREE="$HOME/count/$(basename "$OUT")"
 git -C "$REPO" worktree add --detach "$TREE" "${REF}^{commit}" >/dev/null || exit 4
 if [[ -n "${INSTR_MERGE:-}" ]]; then
   git -C "$TREE" -c user.name=diagnostic -c user.email=diagnostic@localhost \
@@ -59,7 +59,7 @@ annotate() {
 }
 
 for ((i = 1; i <= PASSES; i++)); do
-  for op in call list init; do
+  for op in $OPS; do
     l="$op$i"
     start_gw "$l"
     python3 "$HERE/count_client.py" "$PORT" --op "$op" --calls "$CALLS" \
