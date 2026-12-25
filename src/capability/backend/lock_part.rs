@@ -294,7 +294,6 @@ impl CapabilityBackend {
         then: impl FnOnce(&mut super::super::lock_state::LockState),
     ) -> Option<Observed> {
         let (config, roots) = self.lock_inputs()?;
-        let _one_at_a_time = self.hold_lock_refresh().await;
         let observed = observe_off_thread(config, roots).await;
         let changed = self.lock.read().is_news(&observed);
         let mut state = self.lock.write();
