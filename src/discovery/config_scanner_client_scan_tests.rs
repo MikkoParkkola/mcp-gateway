@@ -240,7 +240,7 @@ async fn a_file_that_may_not_be_opened_is_no_permission_for_every_format() {
         ("claude.json", Format::Claude),
         ("settings.json", Format::VsCode),
         ("zed.json", Format::Zed),
-        ("continue.json", Format::Continue),
+        ("continue.yaml", Format::ContinueYaml),
     ] {
         let path = dir.path().join(name);
         std::fs::write(&path, "{}").expect("write");
