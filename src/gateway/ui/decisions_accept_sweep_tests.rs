@@ -424,35 +424,31 @@ async fn a_repeated_accept_names_the_same_files_turned_off() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_accepts_answer_is_remembered_before_its_item_leaves_the_list() {
     let files = [("b.yaml", cap("fresh", "a new one"))];
-    let (bench, at_gate, go) = gated_over(&files, &[]).await;
+    let (mut bench, at_gate, go) = gated_over(&files, &[]).await;
     let item = first_of(&bench.listed(NEW).await, NEW);
+    bench.stop_ticking().await;
     dropped_mid_write(&bench, &item, at_gate).await;
-    let (held, holding) = std::sync::mpsc::channel();
-    let (release, released) = std::sync::mpsc::channel::<()>();
     let state = Arc::clone(&bench.state);
-    let holder = std::thread::spawn(move || {
+    // The thread that holds the list also watches and lets go, on its own
+    // clock: a list update blocks the runtime's thread it runs on, and that
+    // can stop the runtime's timers, so no wait here may depend on them.
+    let remembered = tokio::task::spawn_blocking(move || {
         let decisions = state.meta_mcp.decisions().expect("a set");
+        let id = item["id"].as_str().expect("an id");
+        let shown = item["scope_digest"].as_str().expect("a digest");
         decisions.update(|_| {
-            held.send(()).expect("the row waits for the hold");
-            // Ends when the row releases it, or fails and drops the sender.
-            let _ = released.recv();
-        });
+            go.send(()).expect("the writer still waits");
+            let deadline = std::time::Instant::now() + crate::test_wait::HANG_BOUND;
+            while decisions.outcome(id, shown).is_none() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            decisions.outcome(id, shown).is_some()
+        })
     });
-    holding.recv().expect("the list is held");
-    go.send(()).expect("the writer still waits");
-    let decisions = bench.state.meta_mcp.decisions().expect("a set");
-    let id = item["id"].as_str().expect("an id");
-    let shown = item["scope_digest"].as_str().expect("a digest");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    while decisions.outcome(id, shown).is_none() {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "nothing remembered while the list waits"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    release.send(()).expect("the holder still waits");
-    holder.join().expect("the holder ends");
+    assert!(
+        remembered.await.expect("the hold ends"),
+        "nothing remembered while the list is held"
+    );
 }
 
 /// The answer is remembered and the item is still listed: a retry gets that
