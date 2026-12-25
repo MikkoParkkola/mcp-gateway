@@ -44,9 +44,17 @@ pub(super) fn load_gateway(path: Option<&Path>) -> Result<Gateway, crate::Error>
     {
         return Ok(Gateway::None);
     }
+    #[cfg(test)]
+    LOADS.with(|n| n.set(n.get() + 1));
     let (config, text) = Config::load_literal_with_text_checked(path)?;
     Ok(Gateway::File {
         revision: FileRevision::of(text.expose_str().as_bytes()),
         config: Box::new(config),
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// gateway.yaml loads made on this thread.
+    pub(super) static LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
