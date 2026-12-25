@@ -74,8 +74,9 @@ pub enum OidcError {
     #[error("No policy matched for identity: {0}")]
     NoPolicyMatch(String),
 
-    /// Network or HTTP error while fetching JWKS.
-    #[error("JWKS fetch error: {0}")]
+    /// Network or HTTP error while fetching JWKS or the discovery document.
+    /// Shown as its category only: the client's own text holds the URL.
+    #[error("{}", crate::security::safe_reqwest_message("JWKS fetch error", .0))]
     HttpError(#[from] reqwest::Error),
 
     /// The OIDC token is older than `max_token_age` (replay protection).

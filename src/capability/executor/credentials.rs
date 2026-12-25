@@ -13,6 +13,7 @@ use serde_json::Value;
 use tracing::{info, warn};
 
 use crate::oauth::TokenInfo;
+use crate::security::safe_reqwest_message;
 use crate::{Error, Result};
 
 use super::CapabilityExecutor;
@@ -211,8 +212,9 @@ impl CapabilityExecutor {
             .send()
             .await
             .map_err(|e| {
-                Error::Config(format!(
-                    "OAuth refresh request to '{token_endpoint}' failed: {e}"
+                Error::Config(safe_reqwest_message(
+                    &format!("OAuth refresh request for '{provider}' failed"),
+                    &e,
                 ))
             })?;
 
@@ -224,8 +226,9 @@ impl CapabilityExecutor {
         }
 
         let resp: RefreshTokenResponse = response.json().await.map_err(|e| {
-            Error::Config(format!(
-                "Failed to parse OAuth refresh response for '{provider}': {e}"
+            Error::Config(safe_reqwest_message(
+                &format!("Failed to parse OAuth refresh response for '{provider}'"),
+                &e,
             ))
         })?;
 

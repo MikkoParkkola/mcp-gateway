@@ -55,6 +55,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refusal now gives the kind of failure only. Affected: 3.1.0 up to 3.5.5. What
   to do: upgrade; if you put a key into a `token_exchange_endpoint`, replace it.
 
+- **Two warnings about a failed sign-in request no longer show its address.**
+  When renewing a capability's sign-in failed, the log held the whole
+  `auth.token_endpoint`. When the key server could not fetch an issuer's
+  discovery document or signing keys, the log and the key server's audit event
+  held the address it had asked. Only someone who reads those logs could see
+  them; the caller got neither. Affected: up to 3.5.5, from 2.5.0 for the
+  renewal and from 2.4.0 for the key server. What to do: upgrade; if you put a
+  key or a login into one of these addresses, and others can read the logs,
+  replace it. The key server's debug lines can still hold its addresses.
+
 ### Fixed
 
 - **The release pipeline signs the `-full` image again.** The step that checks
