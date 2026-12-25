@@ -28,9 +28,8 @@ docs/release/c6-gap/v4.0.0-c6-replacements.tsv) it:
      still carries the recorded text and starts the statement with that digest, exactly once,
      all in the file as the mutant run compiles it (the row's patch applied when it edits that
      file). G7 scores a RED only when the panic is at that file:line.
-Prints one line per obligation and `N framed items unresolved`; exits 1 when N > 0.
---manifest DIR writes the re-targeted patches and a mutants manifest for the runner.
-Standard library only.
+Prints one line per obligation and `N framed items unresolved`; exits 1 when N > 0 or a row is missing.
+--manifest DIR writes the re-targeted patches and a mutants manifest for the runner. Stdlib only.
 """
 
 from __future__ import annotations
@@ -51,6 +50,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RANKING = "docs/release/v4.0.0-c6-mutation-ranking.tsv"
 REPLACEMENTS = "docs/release/c6-gap/v4.0.0-c6-replacements.tsv"
 PATCHES = "docs/release/c6-gap/patches"
+OBLIGATIONS = 68  # G2: the sample is exactly this many, and a replacement keeps its slot
 # The patch directory of each named path.
 PATCH_DIR = {
     "HTTP dispatch": "http", "startup": "startup", "OAuth": "oauth", "stdio dispatch": "stdio",
@@ -835,8 +835,7 @@ def _fn_paths(tree: Tree, mods: dict[str, ModFile], paths, wanted) -> list[tuple
 
 
 def _gap_rows(tree: Tree, outcomes: list[Outcome]) -> list[tuple[dict[str, str], Outcome]]:
-    """Each killer-gap row with the active obligation it belongs to, in the table's order. A row
-    no active obligation uses (a slot an understudy replaced) is left out."""
+    """Each killer-gap row with its active obligation, in the table's order; a replaced slot's row is left out."""
     by_patch = {(o.obligation.path, Path(o.obligation.patch).name): o for o in outcomes}
     rows = []
     for row in _rows(tree.read(GAP_TABLE)):
@@ -1098,10 +1097,8 @@ def assertion_refusal(tree: Tree, row: dict[str, str], o: Outcome, killer_file: 
 # --------------------------------------------------------------------------------------------
 
 def write_manifest(tree: Tree, outcomes: list[Outcome], out: Path) -> None:
-    """The re-targeted patches and a mutants manifest (scripts/ci/mutants/run_mutants.py) for
-    them: one row per obligation, in the killer-gap table's row order, with that table's killer
-    arguments. The freeze-day batches are cut from this file (round robin), so the order is the
-    batch plan and every obligation in it is exactly the set resolved here."""
+    """The re-targeted patches and their manifest for scripts/ci/mutants/run_mutants.py: one row per
+    obligation, in the killer-gap table's row order, with that table's killer arguments."""
     out.mkdir(parents=True, exist_ok=True)
     lines, placed = [f"head_sha\t{tree.rev}"], set()
     for row, o in _gap_rows(tree, outcomes):
@@ -1112,6 +1109,9 @@ def write_manifest(tree: Tree, outcomes: list[Outcome], out: Path) -> None:
         placed.add(id(o))
     if missing := [o.obligation for o in outcomes if id(o) not in placed]:
         raise LookupError(f"no killer-gap row for: {', '.join(f'{m.path} {m.rank}' for m in missing)}")
+    ids, _, patches, _ = zip(*(line.split("\t") for line in lines[1:]))
+    if {len(ids), len(set(ids)), len(set(patches))} != {OBLIGATIONS}:
+        raise LookupError(f"the killer-gap table must give {OBLIGATIONS} rows, each with its own id and patch: {lines[1:]}")
     (out / "manifest.tsv").write_text("\n".join(lines) + "\n")
 
 
@@ -1133,8 +1133,7 @@ def main(argv: list[str] | None = None) -> int:
 def _run(tree: Tree, args: argparse.Namespace) -> int:
     rust_files = {p for p in tree.ls("src") if p.endswith(".rs")}
     outcomes = [resolve(tree, ob, rust_files) for ob in obligations(tree)]
-    # Two slots whose rows differ can still resolve to one current function: that would count
-    # one mutant as two obligations, so both are unresolved until a replacement separates them.
+    # Two slots on one current function would count one mutant twice: both stay unresolved until replaced.
     seen: dict[tuple[str, int], Outcome] = {}
     for o in outcomes:
         if o.status == "unresolved":
@@ -1145,8 +1144,7 @@ def _run(tree: Tree, args: argparse.Namespace) -> int:
                 twin.status = "unresolved"
                 twin.detail = (f"{first.obligation.path} rank {first.obligation.rank} and "
                                f"{o.obligation.path} rank {o.obligation.rank} resolve to one function at {o.file}")
-    # A row whose test filter names no test, or several, would not judge its killer; a row
-    # whose declared site no longer holds its statement would have its RED scored VOID by G7.
+    # A filter that names no one test judges nothing; a site without its statement makes a RED VOID (G7).
     crates: Crates = {}
     for row, o in _gap_rows(tree, outcomes):
         if o.status == "unresolved":
@@ -1161,7 +1159,9 @@ def _run(tree: Tree, args: argparse.Namespace) -> int:
         print(f"{o.status}\t{where}\t{o.detail or o.file}{basis}")
     unresolved = sum(o.status == "unresolved" for o in outcomes)
     print(f"{len(outcomes)} framed obligations, {unresolved} framed items unresolved")
-    if unresolved:
+    if len(outcomes) != OBLIGATIONS:
+        print(f"refused: {len(outcomes)} obligations, not the declared {OBLIGATIONS}")
+    if unresolved or len(outcomes) != OBLIGATIONS:
         return 1
     if args.manifest:
         write_manifest(tree, outcomes, args.manifest)
