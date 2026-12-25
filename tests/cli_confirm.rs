@@ -9,6 +9,8 @@ mod gateway_bin;
 mod pty;
 #[path = "common/stream.rs"]
 mod stream;
+#[path = "common/upgrading_entry.rs"]
+mod upgrading_entry;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -323,8 +325,8 @@ fn t3g_fix_and_force_legs_ask_nothing() {
 /// is checked by `scripts/release/upgrading_fragments.py check`.)
 #[test]
 fn t5_upgrade_note_names_the_commands_and_yes() {
-    let note = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/upgrading.d/5509.md"))
-        .expect("upgrading.d/5509.md");
+    let note =
+        upgrading_entry::entry("Commands that delete ask first, and need --yes without a terminal");
     for word in ["`remove", "skills remove", "setup wizard", "--yes"] {
         assert!(note.contains(word), "the upgrade note names {word}");
     }
