@@ -40,8 +40,9 @@ jobs:
               return left
           print(subprocess.run(["sw_vers"], capture_output=True, text=True).stdout)
           tally = collections.Counter()
-          for n in range(160):
-              load, age = n % 2 == 1, 2 if n % 4 >= 2 else 0
+          # Only the case that was refused before: under load, 2 s after the attach.
+          for n in range(240):
+              load, age = True, 2
               burners = [subprocess.Popen(["/usr/bin/yes"], stdout=subprocess.DEVNULL) for _ in range(4 if load else 0)]
               folder = os.path.realpath(tempfile.mkdtemp())
               image, mount = folder + "/home.sparseimage", folder + "/home"
@@ -54,11 +55,12 @@ jobs:
               else:
                   disk = out.split()[0]
                   time.sleep(age)
-                  rc, _, err, took = run("detach", "-quiet", "-force", disk)
+                  # Without -quiet, so a refusal says why.
+                  rc, _, err, took = run("detach", "-force", disk)
                   done = time.monotonic()
                   first = held(disk, image, mount, folder)
                   left = first
-                  while left and time.monotonic() - done < 10:
+                  while left and time.monotonic() - done < 1:
                       time.sleep(0.05)
                       left = held(disk, image, mount, folder)
                   clear = time.monotonic() - done
@@ -67,9 +69,17 @@ jobs:
                   if rc != 0 or first:
                       print(n, key, "load" if load else "quiet", "age", age, "took %.2f" % took,
                             "clear after %.2f" % clear if not left else "still " + "+".join(left), repr(err), flush=True)
+                  tries = 0
+                  while left and tries < 3:
+                      tries += 1
+                      rc, _, err, took = run("detach", disk)
+                      left = held(disk, image, mount, folder)
+                      print(n, "plain detach", tries, "exit", rc, "%.2f" % took, "+".join(left) or "clear", repr(err), flush=True)
+                      tally["then plain try %d: exit %d, %s" % (tries, rc, "+".join(left) or "clear")] += 1
+                      if left:
+                          time.sleep(1)
                   if left:
-                      rc, _, err, took = run("detach", "-force", disk)
-                      print(n, "second forced detach: exit", rc, "%.2f" % took, repr(err), flush=True)
+                      run("detach", "-force", disk)
               for b in burners:
                   b.kill()
                   b.wait()
