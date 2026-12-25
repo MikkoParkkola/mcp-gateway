@@ -193,12 +193,17 @@ fn an_end_names_what_the_fetch_killed_even_before_the_detach() {
         let started = start(&rig, &tree, 0, kills_one).await;
         let preview = started.expect("the fetch and the start").preview;
         let known = preview.known();
-        let ended = preview.finish().await;
+        let ending = tokio::spawn(preview.finish());
+        let told = until("end told before the detach", || {
+            let told = known.so_far();
+            (!told.unsettled && told.home_unconfirmed).then_some(told)
+        })
+        .await;
+        assert_eq!(told.killed, [412, 413]);
+        let ended = ending.await.expect("the end");
         assert!(ended.clean, "{ended:?}");
         assert_eq!(ended.killed, [412, 413]);
-        let told = known.so_far();
-        assert!(told.home_unconfirmed, "told before the detach: {told:?}");
-        assert_eq!(told.killed, [412, 413]);
+        assert_eq!(known.so_far(), ended);
     });
 }
 

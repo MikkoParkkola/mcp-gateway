@@ -58,7 +58,7 @@ pub(crate) struct Guard {
     watchdog: Option<Watchdog<Leader>>,
     /// The escapee scan: the host's in production, a row's own in rows.
     scanner: Scanner,
-    /// What the teardown knows before it detaches the home image.
+    /// What the teardown knows, before and after it detaches the home image.
     known: Known,
     /// The teardown ran: the drop has nothing left to do.
     finished: bool,
@@ -107,9 +107,10 @@ impl Guard {
         }
     }
 
-    /// Where [`Guard::finish`] puts what it knows before the detach.
+    /// Where [`Guard::finish`] puts what it knows, before the detach and at
+    /// its end.
     pub(crate) fn known(&self) -> Known {
-        Arc::clone(&self.known)
+        self.known.clone()
     }
 
     /// A second guard for one step of this preview's fetch. It carries the
@@ -264,11 +265,10 @@ impl Guard {
         ended.home_unconfirmed = self.image.is_some();
         // The detach can outlast the route's limit: what is known by now is
         // told first, so that answer still names the processes.
-        if clean && self.image.is_some() {
-            let _ = self.known.set(ended.clone());
-        }
+        self.known.tell(&ended);
         ended.clean = self.home(clean);
         ended.home_unconfirmed &= !ended.clean;
+        self.known.tell(&ended);
         ended
     }
 

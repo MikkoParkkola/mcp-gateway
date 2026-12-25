@@ -37,9 +37,28 @@ pub(crate) struct Ended {
     pub(crate) home_unconfirmed: bool,
 }
 
-/// What a preview's end knows before its slow last step, for an answer that
-/// cannot wait for that step; empty until then, and always on Linux.
-pub(crate) type Known = std::sync::Arc<std::sync::OnceLock<Ended>>;
+/// What a preview's end knows by now: told before its slow last step, for an
+/// answer that cannot wait for that step, and again once it is over. Empty
+/// until then, and always on Linux.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Known(std::sync::Arc<std::sync::Mutex<Option<Ended>>>);
+
+#[allow(
+    dead_code,
+    reason = "without the web UI's preview route nothing reads it"
+)]
+impl Known {
+    /// `ended` replaces what was told before.
+    pub(crate) fn tell(&self, ended: &Ended) {
+        *self.told() = Some(ended.clone());
+    }
+
+    fn told(&self) -> std::sync::MutexGuard<'_, Option<Ended>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
 
 impl Ended {
     /// An end nobody can tell about: it did not report in time, or not at
@@ -152,9 +171,9 @@ pub(crate) struct Told {
 impl Told {
     /// What the end has told by now; [`Ended::unknown`] when it told nothing
     /// yet.
-    pub(crate) fn so_far(self) -> Ended {
-        let ended = self.known.get().cloned().unwrap_or_else(Ended::unknown);
-        ended.with_fetch(self.fetch_killed)
+    pub(crate) fn so_far(&self) -> Ended {
+        let ended = self.known.told().clone().unwrap_or_else(Ended::unknown);
+        ended.with_fetch(self.fetch_killed.clone())
     }
 }
 
