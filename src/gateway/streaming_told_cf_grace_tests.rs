@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde_json::json;
 
 use super::*;
-use crate::key_server::oidc::{FetchError, OidcError, OidcVerifier, VerifiedIdentity};
+use crate::key_server::oidc::{OidcError, OidcVerifier, VerifiedIdentity};
 use crate::key_server::oidc_test_harness::{AUD, Harness, ISS_A, config_yaml};
 
 fn identity() -> VerifiedIdentity {
@@ -173,8 +173,9 @@ async fn assert_good_verifier_refuses_expired(good: &OidcVerifier, token: &str) 
     }
 }
 
-fn timed_out(error: &FetchError) -> bool {
-    std::error::Error::source(error)
+fn timed_out(error: &dyn std::error::Error) -> bool {
+    error
+        .source()
         .and_then(|cause| cause.downcast_ref::<reqwest::Error>())
         .is_some_and(reqwest::Error::is_timeout)
 }

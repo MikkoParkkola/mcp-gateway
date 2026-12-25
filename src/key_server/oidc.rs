@@ -176,7 +176,7 @@ fn built(client: reqwest::Result<reqwest::Client>) -> Option<reqwest::Client> {
 }
 
 mod fetch_error;
-pub use fetch_error::FetchError;
+use fetch_error::FetchError;
 
 // The verified identity and everything that touches its fields: `checked`,
 // `stable_actor_id` and the accessors, in one leaf module.
