@@ -456,6 +456,62 @@ mod tests {
         }
     }
 
+    /// A failed fetch of the issuer's keys writes a warning and an audit
+    /// event. Mutant: either one holds the address, and a key put there.
+    #[tokio::test]
+    async fn a_failed_key_fetch_logs_and_audits_no_address() {
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+
+        // Port 0 is refused by the OS at once.
+        let config = serde_json::from_value(json!({
+            "enabled": true,
+            "oidc": [{
+                "issuer": "https://idp.invalid",
+                "audiences": ["gw"],
+                "allowed_domains": [],
+                "jwks_uri": "https://127.0.0.1:0/keys?key=planted",
+            }],
+        }))
+        .expect("config");
+        let part = |value: serde_json::Value| URL_SAFE_NO_PAD.encode(value.to_string());
+        let header = part(json!({"alg": "RS256", "typ": "JWT", "kid": "k"}));
+        let later = 4_000_000_000_u64;
+        let claims = json!({
+            "iss": "https://idp.invalid", "sub": "a", "aud": "gw", "exp": later, "iat": later,
+        });
+        let claims = part(claims);
+        let request = TokenExchangeRequest {
+            grant_type: "urn:ietf:params:oauth:grant-type:token-exchange".to_string(),
+            subject_token: format!("{header}.{claims}.c2ln"),
+            subject_token_type: String::new(),
+            scope: String::new(),
+        };
+
+        let file = tempfile::NamedTempFile::new().expect("a log file");
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_ansi(false)
+            .with_writer(std::sync::Mutex::new(file.reopen().expect("reopens")))
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+        let server = Arc::new(KeyServer::new(config));
+        let answer = exchange_token(State(server), HeaderMap::new(), Form(request))
+            .await
+            .into_response();
+        drop(guard);
+
+        assert_eq!(answer.status(), StatusCode::UNAUTHORIZED);
+        let log = std::fs::read_to_string(file.path()).expect("the log");
+        for written in ["OIDC verification failed", "token.denied"] {
+            let line = log.lines().find(|line| line.contains(written));
+            let line = line.unwrap_or_else(|| panic!("no {written}: {log}"));
+            assert!(line.contains("connection failed"), "{line}");
+        }
+        for part in ["planted", "127.0.0.1", "/keys"] {
+            assert!(!log.contains(part), "{part}: {log}");
+        }
+    }
+
     #[test]
     fn debug_output_redacts_exchange_tokens() {
         // CWE-532 / MIK-6733 sibling: {:?} must never leak the OIDC subject
