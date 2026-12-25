@@ -57,6 +57,7 @@ jobs:
         timeout-minutes: 40
         run: |
           set -o pipefail
+          cargo check --lib --bins --examples --all-features 2>&1 | tee "$RUNNER_TEMP/all.txt"
           cargo check --lib --bins --examples 2>&1 | tee "$RUNNER_TEMP/shipped.txt"
           cargo check --lib --bins --examples --features sandbox-fixtures 2>&1 | tee "$RUNNER_TEMP/door.txt"
       # The test profile turns the library's own rows on, so clippy reads them.
@@ -212,7 +213,7 @@ jobs:
   compile:
     name: The product code on a Mac
     if: inputs.run == 'compile'
-    timeout-minutes: 45
+    timeout-minutes: 90
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -225,7 +226,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
+      - name: All features
+        run: cargo check --keep-going --lib --bins --examples --all-features
       - name: Default features
+        if: ${{ !cancelled() }}
         run: cargo check --keep-going --lib --bins --examples
       - name: With the test door
         if: ${{ !cancelled() }}
@@ -237,8 +241,28 @@ jobs:
         env:
           RUSTFLAGS: ""
         run: |
+          cargo check --keep-going --lib --bins --examples --all-features
           cargo check --keep-going --lib --bins --examples
           cargo check --keep-going --lib --bins --examples --features sandbox-fixtures
+      # The check must be able to see the problem: the commit known to fail
+      # has to fail here, with its nine unused functions and nothing else.
+      - name: The commit known to fail does fail
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          bad=6d1741ca24939afadc86665ec0475d40efe60e1d
+          git fetch --depth=1 origin "$bad"
+          git checkout --detach "$bad"
+          if cargo check --keep-going --lib --bins --examples --all-features > "$RUNNER_TEMP/bad.txt" 2>&1; then
+            cat "$RUNNER_TEMP/bad.txt"
+            echo "::error::the commit known to fail passed"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/bad.txt"
+          grep 'ipv6_tree_present.* is never used' "$RUNNER_TEMP/bad.txt"
+          unused="$(grep -c ' is never used$' "$RUNNER_TEMP/bad.txt")"
+          echo "unused functions: $unused"
+          [ "$unused" -eq 9 ]
 
   # The lowered-bound row alone. Here `code` is the commit that switches the
   # watchdog off, so this job is meant to end red, at the row's kill check.
