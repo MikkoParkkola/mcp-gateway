@@ -36,7 +36,10 @@ pub(super) enum PreviewFailure {
     UnsupportedVersion,
     FrameOverCap,
     OverBudget,
+    /// The preview's end took longer than [`TEARDOWN`].
     TeardownOverdue,
+    /// The preview's end was over in time and is not confirmed.
+    EndUnconfirmed,
     /// The macOS memory watchdog killed the preview, for this fixed reason.
     Killed(&'static str),
     /// A listing the shared drain refused as unreadable (no JSON-RPC error
@@ -82,7 +85,7 @@ impl PreviewFailure {
     pub(super) fn status(self) -> StatusCode {
         match self {
             Self::Deadline => StatusCode::GATEWAY_TIMEOUT,
-            Self::TeardownOverdue => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::TeardownOverdue | Self::EndUnconfirmed => StatusCode::INTERNAL_SERVER_ERROR,
             _ => StatusCode::BAD_GATEWAY,
         }
     }
@@ -122,6 +125,7 @@ impl std::fmt::Display for PreviewFailure {
                 "the preview did not finish tearing down within {} s",
                 TEARDOWN.as_secs()
             ),
+            Self::EndUnconfirmed => f.write_str("the preview's end could not be confirmed"),
             Self::Malformed => f.write_str("the server's tools/list result is malformed"),
             Self::Protocol => f.write_str("the server broke the MCP protocol"),
         }
@@ -284,13 +288,15 @@ impl Job {
         let reaper = spawn_reaper(preview, busy);
         // Only a reap the reaper confirmed counts: a failed wait, a panicked
         // reaper or the cap passing is a teardown not known to be done, and
-        // the answer says what the end had told by then.
-        let ended = match tokio::time::timeout(TEARDOWN, reaper).await {
-            Ok(Ok(ended)) => ended,
-            _ => known.so_far(),
+        // the answer says what the end had told by then. Only the last of them
+        // is a matter of time.
+        let (ended, unclean) = match tokio::time::timeout(TEARDOWN, reaper).await {
+            Ok(Ok(ended)) => (ended, PreviewFailure::EndUnconfirmed),
+            Ok(Err(_)) => (known.so_far(), PreviewFailure::EndUnconfirmed),
+            Err(_) => (known.so_far(), PreviewFailure::TeardownOverdue),
         };
         if !ended.clean {
-            return overdue(&ended);
+            return with_end(unclean, ended.cause, &ended);
         }
         let teardown = closing.elapsed();
         match listed {
@@ -481,12 +487,11 @@ async fn classify(pipe: &PreviewPipe, phase: Phase, preview: &mut Preview) -> Pr
     }
 }
 
-/// The answer to an end that was not clean: why the watchdog killed the
-/// preview, if it did, then what the end says of the processes.
-fn overdue(ended: &Ended) -> Response {
-    let failure = PreviewFailure::TeardownOverdue;
+/// `failure` as the answer, then `cause`, why the watchdog killed the preview
+/// when `failure` does not say it, then what the end says of the processes.
+fn with_end(failure: PreviewFailure, cause: Option<&str>, ended: &Ended) -> Response {
     let mut parts = vec![failure.to_string()];
-    parts.extend(ended.cause.map(ToOwned::to_owned));
+    parts.extend(cause.map(ToOwned::to_owned));
     parts.extend(ended.unconfirmed());
     super::flat_error(failure.status(), parts.join("; ")).into_response()
 }
