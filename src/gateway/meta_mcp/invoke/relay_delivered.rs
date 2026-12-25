@@ -3,6 +3,9 @@
 //! MIK-7887.RECEIPT.3/.4: a relay receipt commits where delivery is confirmed
 //! and describes the answer as it was finally delivered.
 
+#[cfg(feature = "firewall")]
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 #[cfg(feature = "firewall")]
@@ -88,7 +91,8 @@ impl MetaMcp {
         if let Some(after) = result {
             use super::super::gateway_writes::rebind;
             rebind(Layer::Answer, &before, after);
-            if let (Some(b), Some(a)) = (tool_value(&before, shape), tool_value(after, shape)) {
+            let before = tool_value(Cow::Owned(before), shape);
+            if let (Some(b), Some(a)) = (before, tool_value(Cow::Borrowed(after), shape)) {
                 rebind(Layer::Value, &b, &a);
             }
         }
@@ -576,24 +580,25 @@ fn receipt_copy(result: &Value, stamps: GatewayStamps, shape: AnswerShape) -> Op
     // MIK-7939: what the gateway itself wrote on this call is not backend
     // text, at either layer, and nothing else is removed for its name.
     super::super::gateway_writes::strip(&mut copy, Layer::Answer);
-    let mut value = tool_value(&copy, shape)?;
+    let mut value = tool_value(Cow::Owned(copy), shape)?;
     super::super::gateway_writes::strip(&mut value, Layer::Value);
     Some(value)
 }
 
 /// The tool value an answer of `shape` carries: a wrapper read decoded, a
-/// task envelope's delivered slot, anything else as it stands.
+/// task envelope's delivered slot, anything else as it stands. An owned answer
+/// that stands is moved out, not copied again.
 #[cfg(feature = "firewall")]
-fn tool_value(answer: &Value, shape: AnswerShape) -> Option<Value> {
+fn tool_value(answer: Cow<'_, Value>, shape: AnswerShape) -> Option<Value> {
     // An interim answer (`inputRequests`, `requestState`) is a promoted
     // native result, not a wrapper: its members are delivered as they stand.
     let interim = answer.get("inputRequests").is_some() || answer.get("requestState").is_some();
     match shape {
         AnswerShape::InvokeWrapped if !interim => {
-            Some(super::super::audit::delivered_value(answer).into_owned())
+            Some(super::super::audit::delivered_value(&answer).into_owned())
         }
-        AnswerShape::InvokeWrapped | AnswerShape::Literal => Some(answer.clone()),
-        AnswerShape::TaskEnvelope => task_slot(answer).cloned(),
+        AnswerShape::InvokeWrapped | AnswerShape::Literal => Some(answer.into_owned()),
+        AnswerShape::TaskEnvelope => task_slot(&answer).cloned(),
     }
 }
 
