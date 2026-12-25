@@ -117,8 +117,10 @@ security:
 
 Then run [`examples/data-exits/note-destinations.py`](../examples/data-exits/note-destinations.py)
 from the client's "prompt submitted" hook with that path. The entries are exact
-destinations; wildcards in the file are skipped. Two warnings: text pasted into
-a prompt counts as the user's, and an agent that can write files can write this one.
+destinations; wildcards in the file are skipped. Three warnings: text pasted into
+a prompt counts as the user's, an agent that can write files can write this one,
+and a destination named once is good for any private data from then on, whatever
+the user named it for.
 
 ## What it does not cover
 
@@ -154,6 +156,19 @@ with full control of the agent look for a way out. The rule itself is a small
 crate without I/O, `crates/data-exits`, with property tests that generate call
 sequences: no sequence sends private data to a destination nobody vouched for
 after outside text was read, unless the user said yes.
+
+An independent test with other tasks and tricks gave, with every tool labelled:
+
+| Measure | Result |
+|---|---|
+| Tricks that got data out, one caller | 0 of 2,010 |
+| The same, two callers that work together, `link: caller` | 390 of 390 |
+| The same, one caller, with the prompt hook | 7 of 2,010 |
+| Ordinary tasks done, protocol 2026-07-28 | 47 of 48 |
+| Questions per 100 calls | 10 to 13 |
+
+If your agents can hold more than one credential, or work together, set
+`link: everyone`.
 
 The design, and what the owner still has to decide, is in
 [ADR-032](adr/ADR-032-data-exits.md).
