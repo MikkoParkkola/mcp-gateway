@@ -4,54 +4,94 @@
 //! gateway's 60 s sweep or when room is needed, and a full cache drops its
 //! oldest eighth in one pass. An answer is freed after its map lock is
 //! released, so a lookup never waits for a large one to be taken apart.
+//!
+//! `bytes` is what is stored plus what is about to be. A store adds its answer
+//! first ([`ResponseCache::reserve`]) and goes on only once it has read a total
+//! within the limit, its own answer included. Of the answers stored at any
+//! moment, the one whose store read that total last read all the others in it,
+//! so together they are within the limit too: parallel stores need no lock.
 
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use serde_json::Value;
 
-use super::{CachedResponse, ResponseCache};
+use super::{CachedResponse, ReadAttribution, ResponseCache, WriteRecord};
 
-/// The most one cache holds, by [`heap_bytes`]. Fixed: `cache.max_entries`
-/// counts answers, and ten thousand large ones are gigabytes.
+/// The most one cache holds, by [`weight`]. Fixed: `cache.max_entries` counts
+/// answers, and ten thousand large ones are gigabytes.
 pub(super) const MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// What the allocator takes for `bytes`: whole blocks of 16.
+fn block(bytes: usize) -> usize {
+    bytes.next_multiple_of(16)
+}
+
+/// About what an entry holds, its key and what is stored beside it included.
+pub(super) fn weight(
+    key: &str,
+    value: &Value,
+    read: Option<&ReadAttribution>,
+    writes: &WriteRecord,
+) -> usize {
+    let tenants = read.map_or(0, |read| {
+        // Each in a set's node, about half of which is empty.
+        let each = |tenant: &String| 48 + block(tenant.capacity());
+        read.tenants.iter().map(each).sum()
+    });
+    size_of::<CachedResponse>() + block(key.len()) + heap_bytes(value) + tenants + writes.weight()
+}
 
 /// About what `value` holds on the heap. A JSON object is a B-tree whose nodes
 /// take 640 bytes for up to 11 members, about 8 when they arrive unsorted.
-pub(super) fn heap_bytes(value: &Value) -> usize {
+fn heap_bytes(value: &Value) -> usize {
     match value {
         Value::Null | Value::Bool(_) | Value::Number(_) => 0,
-        Value::String(text) => text.len(),
+        Value::String(text) => block(text.capacity()),
         Value::Array(items) => {
-            items.len() * size_of::<Value>() + items.iter().map(heap_bytes).sum::<usize>()
+            block(items.capacity() * size_of::<Value>())
+                + items.iter().map(heap_bytes).sum::<usize>()
         }
         Value::Object(members) => {
             members.len().div_ceil(8) * 640
                 + members
                     .iter()
-                    .map(|(name, member)| name.len() + heap_bytes(member))
+                    .map(|(name, member)| block(name.capacity()) + heap_bytes(member))
                     .sum::<usize>()
         }
     }
 }
 
 impl ResponseCache {
-    /// Every insert goes through here, so `bytes` counts what is stored. Added
-    /// before the insert: a removal in between must not take it below zero.
-    pub(super) fn insert_counted(&self, key: &str, entry: CachedResponse) {
-        self.bytes.fetch_add(entry.bytes, Ordering::Relaxed);
-        if let Some(replaced) = self.entries.insert(key.to_owned(), entry) {
-            self.bytes.fetch_sub(replaced.bytes, Ordering::Relaxed);
+    /// Count `bytes` before they are stored, and make room for them. `false`,
+    /// and nothing counted, when they do not fit: other stores are under way,
+    /// and there is nothing left to evict for this one.
+    pub(super) fn reserve(&self, bytes: usize) -> bool {
+        self.bytes.fetch_add(bytes, Ordering::Relaxed);
+        let fits = self.make_room();
+        if !fits {
+            self.bytes.fetch_sub(bytes, Ordering::Relaxed);
         }
+        fits
     }
 
-    /// Remove `key` when `when` holds for its entry, and count the eviction.
-    pub(super) fn evict_if(&self, key: &str, when: impl FnOnce(&CachedResponse) -> bool) {
-        // The guard is gone when `remove_if` returns: the answer is freed here.
-        if let Some((_, gone)) = self.entries.remove_if(key, |_, entry| when(entry)) {
+    /// Remove `key` when `when` holds for its entry. The map's lock is gone
+    /// when `remove_if` returns: the answer is freed here.
+    pub(super) fn take_if(&self, key: &str, when: impl FnOnce(&CachedResponse) -> bool) -> bool {
+        let taken = self.entries.remove_if(key, |_, entry| when(entry));
+        if let Some((_, gone)) = &taken {
             self.bytes.fetch_sub(gone.bytes, Ordering::Relaxed);
-            self.stats.evictions.fetch_add(1, Ordering::Relaxed);
         }
+        taken.is_some()
+    }
+
+    /// [`Self::take_if`], counted as an eviction.
+    pub(super) fn evict_if(&self, key: &str, when: impl FnOnce(&CachedResponse) -> bool) -> bool {
+        let taken = self.take_if(key, when);
+        self.stats
+            .evictions
+            .fetch_add(u64::from(taken), Ordering::Relaxed);
+        taken
     }
 
     /// Evict expired entries. The gateway's 60 s sweep calls it, so a gateway
@@ -69,42 +109,49 @@ impl ResponseCache {
         }
     }
 
-    /// Make room for one more entry of `incoming` bytes: expired entries go
-    /// first. If a limit is still passed, the oldest go until an eighth of
-    /// each limit is free, so the pass over the cache is paid once per eighth
-    /// and not on every store.
-    pub(super) fn make_room(&self, incoming: usize) {
-        if !self.is_full_for(incoming) {
-            return;
+    /// Bring the cache within its limits: expired entries go first. If a limit
+    /// is still passed, the oldest go until an eighth of each limit is free, so
+    /// the pass over the cache is paid once per eighth and not on every store.
+    /// Whether `bytes` was read within its limit.
+    fn make_room(&self) -> bool {
+        if self.is_full() {
+            self.evict_expired();
         }
-        self.evict_expired();
-        if !self.is_full_for(incoming) {
-            return;
+        if self.is_full() {
+            self.evict_oldest(self.by_age());
         }
+        self.bytes.load(Ordering::Relaxed) <= self.max_bytes
+    }
+
+    fn is_full(&self) -> bool {
+        (self.max_entries > 0 && self.entries.len() >= self.max_entries)
+            || self.bytes.load(Ordering::Relaxed) > self.max_bytes
+    }
+
+    /// Every entry's store time and key, oldest first.
+    pub(super) fn by_age(&self) -> Vec<(Instant, String)> {
+        let mut entries: Vec<(Instant, String)> = self
+            .entries
+            .iter()
+            .map(|entry| (entry.cached_at, entry.key().clone()))
+            .collect();
+        entries.sort_unstable();
+        entries
+    }
+
+    pub(super) fn evict_oldest(&self, oldest: Vec<(Instant, String)>) {
         let keep_entries = match self.max_entries {
             0 => usize::MAX,
             max => max - (max / 8).max(1),
         };
         let keep_bytes = self.max_bytes - self.max_bytes / 8;
-        let mut oldest: Vec<(Instant, String)> = self
-            .entries
-            .iter()
-            .map(|entry| (entry.cached_at, entry.key().clone()))
-            .collect();
-        oldest.sort_unstable();
         let mut left = oldest.len();
-        for (_, key) in oldest {
-            let bytes = self.bytes.load(Ordering::Relaxed);
-            if left <= keep_entries && bytes.saturating_add(incoming) <= keep_bytes {
+        for (stored, key) in oldest {
+            if left <= keep_entries && self.bytes.load(Ordering::Relaxed) <= keep_bytes {
                 break;
             }
-            self.evict_if(&key, |_| true);
-            left -= 1;
+            // An answer stored under the key since is newer: it stays.
+            left -= usize::from(self.evict_if(&key, |entry| entry.cached_at == stored));
         }
-    }
-
-    fn is_full_for(&self, incoming: usize) -> bool {
-        (self.max_entries > 0 && self.entries.len() >= self.max_entries)
-            || self.bytes.load(Ordering::Relaxed).saturating_add(incoming) > self.max_bytes
     }
 }
