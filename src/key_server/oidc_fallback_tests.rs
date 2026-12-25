@@ -352,49 +352,81 @@ fn one_fallback_is_fetched_and_logged_once() {
     assert_eq!(count(&logs, "WARN", "OIDC discovery for"), 1, "{logs:?}");
 }
 
-/// The fallback warning names the issuer by origin only: an issuer may carry a
-/// login, a path or a query. The body is no JSON, so the error is the HTTP
-/// client's own, whose text holds the address it fetched.
+/// What an issuer's address may carry besides its origin, in [`marked`].
+const MARKS: [&str; 3] = ["my-login", "my-tenant", "my-key"];
+
+fn marked(host: &str) -> String {
+    format!("http://user:my-login@{host}/my-tenant?key=my-key")
+}
+
+/// Two hosts whose fetches fail, each with the kind of failure: one answers
+/// every path with no JSON, and port 0 is refused by the OS at once.
+async fn failing_hosts() -> [(String, &'static str); 2] {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let answering = listener.local_addr().expect("addr").to_string();
+    let app = Router::new().fallback(|| async { "not json" });
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+    [
+        (answering, "response parse failed"),
+        ("127.0.0.1:0".to_owned(), "connection failed"),
+    ]
+}
+
+/// The fallback warning names the issuer by origin only, and nothing else
+/// above DEBUG holds more of it.
 #[test]
 fn the_fallback_warning_names_only_the_issuer_origin() {
-    use crate::test_log_capture::records;
-    let mut origin = String::new();
-    let logs = records(|| {
+    use crate::test_log_capture::capture_at;
+    let (hosts, log) = capture_at(tracing::Level::INFO, || {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .expect("runtime");
         rt.block_on(async {
-            let mut fx = start().await;
-            origin.clone_from(&fx.issuer);
-            fx.issuer = fx.issuer.replace("http://", "http://user:planted@");
-            set_discovery(&fx, 200, "not json");
-            let v = verifier(&fx, "");
-            verify(&v, &mint(&fx, &fx.k_fb))
-                .await
-                .expect("the fallback key validates");
-            // The stored error holds no address either, for `{:?}` or a chain.
-            let keyed = format!("{origin}/.well-known/openid-configuration?key=planted");
-            let error = v
-                .jwks_cache
-                .get_or_fetch(&fx.issuer, &keyed, false)
-                .await
-                .expect_err("no JSON");
-            assert!(matches!(&error, OidcError::HttpError(e) if e.url().is_none()));
-            assert!(!format!("{error:?}").contains("planted"), "{error:?}");
-        });
+            let hosts = failing_hosts().await;
+            for (host, _) in &hosts {
+                crate::key_server::JwksCache::new()
+                    .resolve_derived_jwks_uri(&marked(host))
+                    .await
+                    .expect("a fallback");
+            }
+            hosts
+        })
     });
-    let warned: Vec<String> = logs
-        .iter()
-        .filter(|r| r["level"] == "WARN")
-        .map(ToString::to_string)
-        .filter(|r| r.contains("OIDC discovery for"))
-        .collect();
-    assert_eq!(warned.len(), 1, "{logs:?}");
-    assert!(warned[0].contains(&origin), "{warned:?}");
-    assert!(warned[0].contains("response parse failed"), "{warned:?}");
-    for part in ["planted", "openid-configuration"] {
-        assert!(!warned[0].contains(part), "{part}: {warned:?}");
+    for (host, says) in &hosts {
+        assert!(
+            log.lines().any(|line| line.contains("OIDC discovery for")
+                && line.contains(&format!("http://{host}"))
+                && line.contains(says)),
+            "{host} {says}: {log}"
+        );
+    }
+    for mark in MARKS {
+        assert!(!log.contains(mark), "{mark}: {log}");
+    }
+}
+
+/// A stored fetch error holds no address in any form: its text, `{:?}`, or
+/// the same of every cause below it.
+#[tokio::test]
+async fn a_stored_fetch_error_holds_no_address() {
+    for (host, says) in failing_hosts().await {
+        let address = marked(&host);
+        let error = crate::key_server::JwksCache::new()
+            .get_or_fetch(&address, &address, false)
+            .await
+            .expect_err("no keys");
+        assert!(error.to_string().contains(says), "{error}");
+        let mut cause: Option<&dyn std::error::Error> = Some(&error);
+        while let Some(shown) = cause {
+            let text = format!("{shown} {shown:?}");
+            for mark in MARKS {
+                assert!(!text.contains(mark), "{mark}: {text}");
+            }
+            cause = shown.source();
+        }
     }
 }
 

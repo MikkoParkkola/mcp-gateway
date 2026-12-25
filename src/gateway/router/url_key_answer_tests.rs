@@ -186,10 +186,12 @@ fn an_unreadable_answer_keeps_the_url_key_out_of_the_callers_answer() {
 #[test]
 fn a_call_keeps_the_url_key_out_of_the_debug_log() {
     for source in ALL {
-        let log = failed_call(source, Unreadable::Page).log;
-        if matches!(source, Source::AuthParam | Source::RestEndpoint) {
-            assert!(log.contains("Executing REST request"), "premise: {log}");
+        for unreadable in [Unreadable::Page, Unreadable::Cut] {
+            let log = failed_call(source, unreadable).log;
+            if matches!(source, Source::AuthParam | Source::RestEndpoint) {
+                assert!(log.contains("Executing REST request"), "premise: {log}");
+            }
+            assert_no_key(&log, &format!("{source:?} {unreadable:?}: the log"));
         }
-        assert_no_key(&log, &format!("{source:?}: the log"));
     }
 }
