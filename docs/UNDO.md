@@ -96,3 +96,21 @@ before you rely on it.
 What an undo needs is kept in memory, for `undo.keep_for` (default one hour, at most 24 hours) and
 `undo.max_records` writes. A restart forgets it. Calls over stdio, over `/mcp/{backend}` and from
 background tasks are not marked and cannot be undone.
+
+## What an independent test found
+
+Undo is off by default and not ready to be relied on. A separate test let agents
+make 4,922 writes in three products, two of them real servers, and asked for
+3,417 changes back:
+
+| Measure | Result |
+|---|---|
+| Fully taken back | 1,789 (52%) |
+| Undos the gateway said it could do, done right | 1,442 of 2,060 (70%); 83% when the gateway was not killed on the way |
+| Fields left wrong without saying so | 117 |
+| Later edits overwritten | 7 by a person, 5 by calls that were to stay |
+| Undos promised that cannot be done | 0 |
+
+The main causes: records of what was done are lost when the gateway restarts, an
+item that was made and then removed can come back and stay, and a lost order of
+items is reported as restored.
