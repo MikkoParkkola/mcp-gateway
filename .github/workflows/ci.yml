@@ -4,7 +4,7 @@ name: CI
 # computed only where a delivery is recorded. Expected, written before the run:
 # - on 8715dc617f, the rows over today's code: three fail (`h8`, and the two
 #   held rows), two pass (`h9`, the order over HTTP, and `s3`, stdio);
-# - on 6d6507f2e2: all five pass and no row of the modules around them fails;
+# - on 50e17bb8a2: all five pass and no row of the modules around them fails;
 # - the lint passes for the product code and every test part;
 # - broken on purpose: the write record not carried, stdio held, the record made
 #   after the first piece: one row each fails; the action read when staging:
@@ -60,7 +60,7 @@ jobs:
       - name: Green, the change and the modules around it
         if: ${{ !cancelled() }}
         run: |
-          git checkout --detach 6d6507f2e2
+          git checkout --detach 50e17bb8a2
           cargo fmt --check
           scripts/ci/lib-parts.sh export 1,2,3,4,5 "$RUNNER_TEMP/b"
           status=0
@@ -78,12 +78,12 @@ jobs:
       - name: Lint the library and every test part, warnings denied
         if: ${{ !cancelled() }}
         run: |
-          git checkout --detach 6d6507f2e2
+          git checkout --detach 50e17bb8a2
           scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
       - name: Three breaks, one row each
         if: ${{ !cancelled() }}
         run: |
-          git checkout --detach 6d6507f2e2
+          git checkout --detach 50e17bb8a2
           python3 -I -c '
           import pathlib
           def put(path, old, new):
@@ -116,7 +116,7 @@ jobs:
       - name: The action read when staging turns the switch rows red
         if: ${{ !cancelled() }}
         run: |
-          git checkout --force --detach 6d6507f2e2
+          git checkout --force --detach 50e17bb8a2
           python3 -I -c '
           import pathlib
           p = pathlib.Path("src/security/firewall/collusion_digest_held.rs")
@@ -159,7 +159,7 @@ jobs:
       - name: Before and after
         run: |
           cp benchmarks/workload-trial/held_probe.rs "$RUNNER_TEMP/held_probe.rs"
-          for ref in 8715dc617f 6d6507f2e2; do
+          for ref in 8715dc617f 50e17bb8a2; do
             git checkout --force --detach "$ref"
             cp "$RUNNER_TEMP/held_probe.rs" src/gateway/meta_mcp/invoke/relay_held_probe.rs
             python3 -I -c '

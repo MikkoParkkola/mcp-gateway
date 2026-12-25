@@ -33,6 +33,12 @@ impl DeliveryDigest {
         self.held.is_some()
     }
 
+    /// Called where a digest's text is compared, kept or recorded: a held one
+    /// would read as an answer without text.
+    pub(in super::super) fn expect_read(&self) {
+        debug_assert!(!self.is_held(), "a held answer has no fingerprints yet");
+    }
+
     /// Read this held delivery through `reader`. No effect on any other.
     pub(crate) fn read_through(&mut self, reader: Box<dyn HeldReader>) {
         if let Some(held) = self.held.as_mut() {

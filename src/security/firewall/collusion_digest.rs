@@ -108,6 +108,10 @@ impl View<'_> {
 
 /// A delivery reduced to what recording it needs, at most [`RECORD_CAP`] of
 /// its text, or held whole until it is recorded (`held`).
+///
+/// A digest that still holds its answer has no fingerprints yet: it must be
+/// read (`Firewall::read_held`) before anything compares or keeps its text,
+/// and [`Self::expect_read`] fails a test build that forgets.
 #[derive(Default)]
 pub(crate) struct DeliveryDigest {
     segments: Vec<Segment>,
@@ -482,6 +486,7 @@ impl DeliveryDigest {
     /// The whole value leaves this digest keeps: delivered leaves a plan
     /// step produced unchanged (`MIK-8113` ownership).
     pub(crate) fn whole_values(&self) -> impl Iterator<Item = &str> {
+        self.expect_read();
         self.segments
             .iter()
             .filter(|s| s.whole && !s.key)
@@ -498,6 +503,7 @@ impl DeliveryDigest {
     /// The fingerprints to record: each run's forms (see [`run_forms`]), in
     /// walk order, then the retained ones; distinct.
     pub(super) fn fingerprints(&self, detector: &CollusionDetector) -> Vec<u64> {
+        self.expect_read();
         let mut seen = HashSet::new();
         self.leaf_fingerprints(detector)
             .into_iter()
