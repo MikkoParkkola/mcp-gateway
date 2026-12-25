@@ -122,7 +122,11 @@ mod probe;
 mod quota;
 
 pub use keyring::Keyring;
-#[cfg(all(test, tp4, feature = "firewall"))]
+#[cfg(all(test, feature = "firewall"))]
+#[allow(
+    unused_imports,
+    reason = "only one test part has the row that reads it"
+)]
 pub(crate) use keyring::OPENS;
 pub use ledger::{ConsumedLedger, ContinuationState, InFlight, Routing};
 pub(crate) use payload::clock_now;
