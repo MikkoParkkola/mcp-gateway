@@ -497,7 +497,7 @@ def resolve_gate_py(lines, repo, environ=None, helper=None):
         return None, f"setup error: GATE_PY is not set and {helper} gave no answer in {SETUP_TIMEOUT_S} s; no check was run"
     found = done.stdout.strip()
     if done.returncode != 0 or not found:
-        why = (done.stderr.strip() or f"{helper} exited {done.returncode}").splitlines()[-1]
+        why = "; ".join(done.stderr.strip().splitlines()) or f"{helper} exited {done.returncode}"
         return None, f"setup error: GATE_PY is not set and the gate environment is not ready ({why}); no check was run"
     return found, None
 

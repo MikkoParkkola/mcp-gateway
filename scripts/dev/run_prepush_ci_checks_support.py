@@ -477,11 +477,11 @@ class GatePy(unittest.TestCase):
 
     def test_g1_an_unready_gate_env_is_one_setup_error_naming_gate_py(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = self.helper(tmp, 'echo "FAIL: the gate environment is missing" >&2\nexit 1\n')
+            h = self.helper(tmp, 'echo "error: uv says why" >&2\necho "FAIL: the gate environment is missing" >&2\nexit 1\n')
             py_path, err = runner.resolve_gate_py(['"$GATE_PY" scripts/x.py\t1\tclosed'], pathlib.Path(tmp), {}, helper=h)
         self.assertIsNone(py_path)
         self.assertIn("GATE_PY", err)
-        self.assertIn("the gate environment is missing", err)
+        self.assertIn("error: uv says why; FAIL: the gate environment is missing", err)
 
     def test_g2_a_ready_gate_env_gives_its_interpreter(self):
         with tempfile.TemporaryDirectory() as tmp:
