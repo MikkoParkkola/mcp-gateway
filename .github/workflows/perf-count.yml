@@ -1,9 +1,8 @@
-name: Perf stages (diagnostic)
+name: Perf idle (diagnostic)
 
-# Throwaway branch only, never merged. The instruction count again, on x86:
-# there callgrind follows returns, so the cost of a stage with everything it
-# calls, and how often a function is entered, can be read. On ARM they cannot.
-# One job builds and counts both commits, one after the other. Grades nothing.
+# Throwaway branch only, never merged. What an idle gateway does, in
+# instructions, before and after the idle tick fix. x86, as in the stage
+# count. One job, both commits one after the other. Grades nothing.
 on:
   push:
     branches: ["throwaway/perf-handover-*"]
@@ -16,10 +15,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  stages:
-    name: Stages (grades nothing)
+  idle:
+    name: Idle (grades nothing)
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,17 +32,18 @@ jobs:
           sudo sysctl -w kernel.yama.ptrace_scope=0
       - name: Count both commits (diagnostic)
         env:
-          INSTR_OPS: call list
-          INSTR_PASSES: "1"
+          INSTR_PASSES: "0"
+          INSTR_IDLE: idle idlefind
+          INSTR_IDLE_SECS: "40"
         run: |
-          for ref in ec6b674020 facce393c1; do
+          for ref in 3cd2f23b7f 74ee86cc94; do
             INSTR_REF="$ref" bash benchmarks/workload-trial/instr.sh "$RUNNER_TEMP/count/$ref"
           done
       - name: Keep the counts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: stages
+          name: idle
           path: |
             ${{ runner.temp }}/count/*/*.json
             ${{ runner.temp }}/count/*/*.txt

@@ -11,7 +11,7 @@ REPO="$(CDPATH= cd -- "$HERE/../.." && pwd)"
 HARNESS="$REPO/benchmarks/workload"
 OUT="${1:?output dir required}"; mkdir -p "$OUT/config"
 REF="${INSTR_REF:?INSTR_REF required}"
-CALLS=300; PASSES="${INSTR_PASSES:-2}"; OPS="${INSTR_OPS:-call list init}"; IDLE=20; PORT=29450
+CALLS=300; PASSES="${INSTR_PASSES:-2}"; OPS="${INSTR_OPS:-call list init}"; IDLE="${INSTR_IDLE_SECS:-20}"; PORT=29450
 FEATURES="a2a,webui,config-export,cost-governance,firewall,discovery,semantic-search,tool-profiles,metrics"
 
 CONFIG="$OUT/config/gateway.yaml"
@@ -70,9 +70,18 @@ for ((i = 1; i <= PASSES; i++)); do
   done
 done
 
-start_gw idle
-python3 "$HERE/count_client.py" "$PORT" --op call --calls 1 \
-  --before "callgrind_control -i on $GW_PID; sleep $IDLE; callgrind_control -i off $GW_PID" \
-  > "$OUT/idle.client.json" || { echo "void: client idle"; exit 3; }
-stop_gw
-annotate idle
+# "idle": no other MCP client on the machine. "idlefind": one, whose file
+# names a server the gateway does not have, so there is something to adopt.
+for l in ${INSTR_IDLE:-idle}; do
+  if [[ "$l" == idlefind ]]; then
+    mkdir -p "$OUT/home-$l/.cursor"
+    echo '{"mcpServers":{"other-tool":{"command":"npx","args":["other-tool"]}}}' > "$OUT/home-$l/.cursor/mcp.json"
+    chmod 600 "$OUT/home-$l/.cursor/mcp.json"
+  fi
+  start_gw "$l"
+  python3 "$HERE/count_client.py" "$PORT" --op call --calls 1 \
+    --before "callgrind_control -i on $GW_PID; sleep $IDLE; callgrind_control -i off $GW_PID" \
+    > "$OUT/$l.client.json" || { echo "void: client $l"; exit 3; }
+  stop_gw
+  annotate "$l"
+done
