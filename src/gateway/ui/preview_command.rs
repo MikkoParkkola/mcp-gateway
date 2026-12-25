@@ -304,7 +304,7 @@ impl Job {
             // route saw. A finished listing stands, as after any later exit,
             // and carries the reason.
             Err(failure) => match ended.cause {
-                Some(cause) => PreviewFailure::Killed(cause).answer(),
+                Some(cause) => with_end(PreviewFailure::Killed(cause), None, &ended),
                 None => failure.answer(),
             },
             Ok(listing) => {
