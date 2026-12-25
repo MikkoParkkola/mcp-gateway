@@ -138,23 +138,30 @@ async fn nothing_starts_before_the_watchdog_holds_the_leader() {
     let temp = tempfile::tempdir().expect("a temporary base");
     let prepared = prepare_root(temp.path()).expect("the root is prepared");
     let mut guard = Guard::new(prepared, "held".to_owned());
-    let mut leader = tokio::process::Command::new("/bin/sh")
-        .args(["-c", &held_start(), "/bin/echo", "started"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true)
-        .spawn()
-        .expect("the shell starts");
-    guard.read_leader(&leader);
-    let stdin = leader.stdin.take().expect("piped");
-    let mut lines = tokio::io::BufReader::new(leader.stdout.take().expect("piped")).lines();
+    let held = || {
+        let mut leader = tokio::process::Command::new("/bin/sh")
+            .args(["-c", &held_start(), "/bin/echo", "started"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn()
+            .expect("the shell starts");
+        let stdin = leader.stdin.take().expect("piped");
+        let stdout = leader.stdout.take().expect("piped");
+        (leader, stdin, tokio::io::BufReader::new(stdout).lines())
+    };
 
+    // Its input ends with no line sent, so it ends too, and never started.
+    let (_unwatched, stdin, mut lines) = held();
     assert!(guard.let_go(&stdin).is_err(), "refused with no watchdog");
-    // limit-under-test (fires-only): a held start never prints, so this window always expires
-    let early = tokio::time::timeout(Duration::from_secs(2), lines.next_line()).await;
-    assert!(early.is_err(), "started unwatched: {early:?}");
+    drop(stdin);
+    let line = tokio::time::timeout(crate::test_wait::HANG_BOUND, lines.next_line()).await;
+    let line = line.expect("in time").expect("read");
+    assert_eq!(line, None, "started unwatched");
 
+    let (leader, stdin, mut lines) = held();
+    guard.read_leader(&leader);
     let watchdog = Watchdog::over(leader, watchdog::BOUND, watchdog::EVERY)
         .map_err(|refused| refused.1)
         .expect("the watchdog starts");
