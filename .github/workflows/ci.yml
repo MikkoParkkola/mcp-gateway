@@ -61,3 +61,7 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 60
         run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
+      - name: "another branch's row: the refusal of an old stored result"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 45
+        run: red-proof/stored-binding.sh
