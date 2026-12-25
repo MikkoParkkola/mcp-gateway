@@ -105,10 +105,8 @@ jobs:
         run: |
           set -o pipefail
           cargo test --lib -- preview_sandbox:: boundary_pins:: secret_file_population 2>&1 | tee "$RUNNER_TEMP/lib.txt"
-          cargo test --lib -- --ignored --exact preview_sandbox::macos::fetch::rows::npm_rows::a_published_server_is_fetched_and_answers_offline 2>&1 | tee -a "$RUNNER_TEMP/lib.txt"
           for row in \
             a_cold_fetch_then_an_offline_run_answers_with_each_node \
-            a_published_server_is_fetched_and_answers_offline \
             a_dependency_from_outside_the_registry_refuses_the_fetch \
             a_package_that_needs_a_build_fails_at_its_run_unbuilt \
             a_finished_fetch_closes_its_credential_before_the_run \
@@ -120,6 +118,14 @@ jobs:
             the_gateway_follows_no_link_npm_left; do
             grep -E "::${row} \.\.\. ok$" "$RUNNER_TEMP/lib.txt"
           done
+      - name: A published server from the public registry
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          row=preview_sandbox::macos::fetch::rows::npm_rows::a_published_server_is_fetched_and_answers_offline
+          cargo test --lib -- --ignored --exact "$row" 2>&1 | tee "$RUNNER_TEMP/published.txt"
+          grep -E "^test ${row} \.\.\. ok$" "$RUNNER_TEMP/published.txt"
       - name: The macOS integration rows
         if: ${{ !cancelled() }}
         timeout-minutes: 40
