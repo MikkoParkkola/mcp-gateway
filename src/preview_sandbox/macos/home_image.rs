@@ -362,9 +362,8 @@ impl Image {
         free_space(tool, dir).map_err(plain)?;
         ours()?;
         if create(tool, &image) != Ran::Ok {
-            return Err(plain(Refusal::Step(
-                "creating the preview home image".to_owned(),
-            )));
+            let refusal = Refusal::Step("creating the preview home image".to_owned());
+            return Err((refusal, Settle::Created));
         }
         dir.restrict_image().map_err(plain)?;
         dir.make_mount_point().map_err(plain)?;
@@ -538,6 +537,10 @@ const PLAIN_PAUSE: Duration = Duration::from_secs(1);
 enum Settle {
     /// No attach was tried: the never-attached evidence decides.
     Unattached,
+    /// The create failed. `hdiutil` attaches the image itself to format it,
+    /// and can remove the file and leave the disk attached ("Resource busy",
+    /// macOS 26.7.3: 8 of 8 failed creates).
+    Created,
     /// An attach was tried and may have mounted something.
     Attached,
 }
@@ -546,12 +549,14 @@ enum Settle {
 /// decides. After one, a fresh binding is read: only when it lists our image
 /// exactly once, mounted at our mount point, is that entry's disk detached,
 /// plainly and never forced; teardown then follows only with evidence that
-/// nothing holds the image. With no entry, several, or one mounted
-/// elsewhere, nothing is touched and the directory is named at WARN.
+/// nothing holds the image. A failed create is settled the same way, and a
+/// complete read that lists the image nowhere is its evidence. Otherwise,
+/// with no entry, several, or one mounted elsewhere, nothing is touched and
+/// the directory is named at WARN.
 fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
     let evidence = match what {
         Settle::Unattached => Unheld::never_attached(dir),
-        Settle::Attached => {
+        Settle::Created | Settle::Attached => {
             let listed = bound(tool, &dir.image_path());
             match listed.ours_here_or_unmounted(&dir.mount_path()) {
                 Some(one) => {
@@ -571,6 +576,7 @@ fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
                     }
                     evidence.ok()
                 }
+                None if matches!(what, Settle::Created) => Unheld::nothing_held(dir, &listed),
                 None => None,
             }
         }

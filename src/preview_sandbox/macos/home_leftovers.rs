@@ -295,7 +295,7 @@ fn clear_one(
                 None => held.to_owned(),
             })
         }
-        // Nothing mounted, and the image listed nowhere or already gone.
+        // Nothing mounted, and the image listed nowhere.
         None => Unheld::nothing_held(&dir, &listed).ok_or_else(|| {
             "no proof that nothing holds its image (busy, several entries, or mounted elsewhere)"
                 .to_owned()

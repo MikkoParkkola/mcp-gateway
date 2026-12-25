@@ -409,9 +409,12 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   is mounted at the mount point, the image's disk node is gone, and a fresh read lists our image
   nowhere (the node can stay for a moment after a detach that succeeded: on macOS 26.7.3 under load 16
   of 298, 15 of them gone within 2.3 s and one still there after 10 s; so while only the node is left,
-  or a read is unknown, both are looked at again for up to 10 s); or, for a folder a dead gateway run left with no disk on record and no entry of ours to
-  detach, nothing is mounted at the mount point and either the image file is already gone (it is only
-  ever unlinked with evidence) or a fresh, complete read lists our image nowhere. A failed
+  or a read is unknown, both are looked at again for up to 10 s); or, for a folder a dead gateway run or a failed create left with no disk on record and no entry of ours to
+  detach, nothing is mounted at the mount point and a fresh, complete read lists our image nowhere. A
+  missing image file is no evidence: `hdiutil create` attaches the image itself to format it, and when it
+  fails with "Resource busy" it removes the file and leaves the disk attached (macOS 26.7.3: 8 of 3,599
+  creates on two idle Macs, all 8 left attached). Our entry is therefore found by our exact path even
+  when the file is gone. A failed create or
   attach (it erred, timed out or was refused) reads the binding again, and only our one entry, at our
   mount point or attached with no mount, is detached, plainly: up to three tries, each behind its own
   fresh read. The reads and
