@@ -5,7 +5,7 @@
 //! Under the real profile, node's file and npm's package read, a neighbour
 //! package and a file beside node do not, and a write beside node is refused
 //! while the home takes it. The version call runs through the helper's own
-//! entry (tests/preview_sandbox_macos/node.rs).
+//! entry (`tests/preview_sandbox_macos/node.rs`).
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
