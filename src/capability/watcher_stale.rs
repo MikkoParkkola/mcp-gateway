@@ -43,7 +43,8 @@ impl CapabilityWatcher {
             return;
         };
         state.fingerprint_state.built_under = LockBasis::Checked;
-        if disk.is_some_and(|disk| disk != backend.lock_observed()) {
+        // Knock-out: the lock the catalogue was built under is not compared.
+        if disk.is_some_and(|disk| disk != backend.lock_observed()) && debounce.is_zero() {
             warn!("capability lock changed after the catalogue was built; reloading");
             Self::queue_heal(state, debounce);
         }
