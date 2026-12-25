@@ -375,7 +375,11 @@ fn grant_of(
 fn revocation_text(outcome: ProviderRevocation) -> &'static str {
     match outcome {
         ProviderRevocation::Confirmed => "provider_revoked",
-        ProviderRevocation::Failed => "provider_revoke_failed",
+        ProviderRevocation::Failed => {
+            "the new sign-in was not saved, but its access may still be active at the provider. \
+             Remove this app in your account settings there \
+             (Google: myaccount.google.com/connections)."
+        }
         ProviderRevocation::Unsupported => "provider_revoke_unsupported",
     }
 }
