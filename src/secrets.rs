@@ -27,6 +27,17 @@ impl SecretResolver {
         }
     }
 
+    /// A resolver that already holds `secret` for `service`, so a test never
+    /// reaches the real keychain.
+    #[cfg(test)]
+    pub(crate) fn holding(service: &str, secret: &str) -> Self {
+        let resolver = Self::new();
+        resolver
+            .cache
+            .insert(service.to_string(), secret.to_string());
+        resolver
+    }
+
     /// Resolve a value containing secret patterns
     ///
     /// Supports:

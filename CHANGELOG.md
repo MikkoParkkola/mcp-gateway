@@ -7,6 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **A caller's argument can no longer make a capability send the gateway's own
+  secrets.** An argument holding `{env.NAME}` or `{keychain.NAME}` was replaced
+  with that environment variable or keychain entry when a template put it into
+  a query parameter, a header or a body, and went out with the request. An
+  argument named `env.NAME` could also take the place of the template's own
+  reference. In those places an argument is now plain text: it is not expanded
+  as a reference or as the name of another argument. Affected: 2.0.1 up to
+  3.5.5 (`{keychain.NAME}` from 2.1.0), with a capability that puts an argument
+  into one of those places. What to do: upgrade; if callers or agents you do not trust could call such a
+  capability, replace the secrets the gateway process can read from its
+  environment and keychain.
+  References in the capability's own templates and in its `static_params`
+  resolve as before. What changes: a caller that passed a reference on purpose
+  now sends that text, except where the text looks like an unfilled
+  placeholder: a query parameter whose value starts with `{` is left out, and
+  so is a JSON body field whose whole value is in braces with no space, both
+  as before; and a reference whose name is itself built from another
+  value, `{env.{name}}`, no longer resolves.
+
+- **A capability's own key no longer appears in error texts.** When a call
+  failed to send, or its answer broke off or was not the expected format, the
+  error named the full URL, and the caller and the gateway's log both got it.
+  An ordinary web page in place of JSON was enough. For a capability that sends
+  its key in the URL's query, that text held the key. These errors no longer
+  show that URL. The debug log also held the URL of every REST call as the
+  capability's endpoint gives it, with any key written there; it no longer
+  does. Affected: up to 3.5.5, with a capability that sets `auth.param`
+  or puts a secret in `params` or in its endpoint; five of the bundled ones do
+  (`gemini_embedding`, `image_to_text`, `screenshot_url`, `wolfram_llm`,
+  `youtube_search`). What to do: upgrade; if such a capability has failed
+  before, treat its key as seen by the caller and by anyone who reads the log,
+  and replace it. Do the same for a key in a REST endpoint if debug logging was
+  on.
+
+- **A call to an A2A backend no longer shows its address.** The error for a
+  backend that has to be started another way held the whole `a2a_url`. It now
+  names the backend only. What to do: upgrade; if you put a key into an
+  `a2a_url`, replace it.
+
+- **A failed token exchange no longer shows the endpoint's address.** For a
+  backend with a `token_exchange_endpoint`, a request that failed, or an answer
+  that was not the expected JSON, put that whole address into the refusal. With
+  `required: true` the caller got it, and the transparency log recorded it. The
+  refusal now gives the kind of failure only. Affected: 3.1.0 up to 3.5.5. What
+  to do: upgrade; if you put a key into a `token_exchange_endpoint`, replace it.
+
+- **Two warnings about a failed sign-in request no longer show its address.**
+  When renewing a capability's sign-in failed, the log held the whole
+  `auth.token_endpoint`. When the key server could not fetch an issuer's
+  discovery document or signing keys, the log and the key server's audit event
+  held the address it had asked. Only someone who reads those logs could see
+  them; the caller got neither. Affected: up to 3.5.5, from 2.5.0 for the
+  renewal and from 2.4.0 for the key server. What to do: upgrade; if you put a
+  key or a login into one of these addresses, and others can read the logs,
+  replace it. The key server's debug lines can still hold its addresses.
+
 ### Fixed
 
 - **The release pipeline signs the `-full` image again.** The step that checks

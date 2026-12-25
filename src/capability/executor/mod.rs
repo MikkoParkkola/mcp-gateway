@@ -24,6 +24,7 @@ mod params;
 pub mod rest;
 mod xml;
 
+use params::TemplateParams;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -69,6 +70,17 @@ pub struct CapabilityExecutor {
 /// outbound transport failures.
 pub(super) const MAX_SEND_ATTEMPTS: u32 = 3;
 
+/// Send `request` and drop its URL from the outcome. `reqwest::Error` ends its
+/// text in "for url (...)", and a capability may carry its key in the query. An
+/// answer keeps its URL for the errors of reading its body, so it is rebuilt
+/// without one: those errors then name a placeholder.
+async fn send_without_url(request: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
+    match request.send().await {
+        Ok(answer) => Ok(axum::http::Response::<reqwest::Body>::from(answer).into()),
+        Err(e) => Err(e.without_url()),
+    }
+}
+
 /// Send an outbound HTTP request, retrying transient transport failures with
 /// exponential backoff, and recording the transport outcome on `health`.
 ///
@@ -101,7 +113,7 @@ pub(super) async fn send_with_retry(
     for attempt in 1..=MAX_SEND_ATTEMPTS {
         let Some(attempt_req) = request.try_clone() else {
             // Non-cloneable body: a single attempt is the best we can do.
-            return match request.send().await {
+            return match send_without_url(request).await {
                 Ok(resp) => {
                     health.record_success(started.elapsed());
                     Ok(resp)
@@ -112,7 +124,7 @@ pub(super) async fn send_with_retry(
                 }
             };
         };
-        match attempt_req.send().await {
+        match send_without_url(attempt_req).await {
             Ok(resp) => {
                 health.record_success(started.elapsed());
                 return Ok(resp);
@@ -391,11 +403,15 @@ impl CapabilityExecutor {
         // Merge static_params (capability-defined fixed values) with caller params.
         // Caller-supplied values always win on key collision.
         let effective_params = config.merge_with_static_params(params);
+        let template_params = TemplateParams {
+            all: &effective_params,
+            caller: params,
+        };
         let params = effective_params.as_ref();
 
         let url = self.build_url(config, params)?;
         validate_capability_url_for_context(&url, context)?;
-        tracing::debug!(url = %url, method = %config.method, "Executing REST request");
+        tracing::debug!(method = %config.method, "Executing REST request");
 
         let method = config.method.parse::<Method>().map_err(|e| {
             Error::Config(format!("Invalid HTTP method '{}': {}", config.method, e))
@@ -405,7 +421,9 @@ impl CapabilityExecutor {
 
         // Add headers; skip Authorization when auth.param is set (credential
         // goes as a query param instead of a header).
-        let headers = self.build_headers(config, &capability.auth, params).await?;
+        let headers = self
+            .build_headers(config, &capability.auth, template_params)
+            .await?;
         request = request.headers(headers);
 
         // Inject auth credential as a query parameter when auth.param is specified
@@ -419,7 +437,7 @@ impl CapabilityExecutor {
 
         // Add query parameters (from config.params with substitution)
         if !config.params.is_empty() {
-            let query_params = self.substitute_params(&config.params, params)?;
+            let query_params = self.substitute_params(&config.params, template_params)?;
             request = request.query(&query_params);
         }
 
@@ -443,7 +461,7 @@ impl CapabilityExecutor {
         // Add body for POST/PUT/PATCH
         let method_upper = config.method.to_uppercase();
         if matches!(method_upper.as_str(), "POST" | "PUT" | "PATCH") {
-            request = self.attach_request_body(request, config, params)?;
+            request = self.attach_request_body(request, config, template_params)?;
         }
 
         let timeout = Duration::from_secs(provider.timeout);
@@ -516,7 +534,7 @@ impl CapabilityExecutor {
         &self,
         config: &RestConfig,
         auth: &super::AuthConfig,
-        params: &Value,
+        params: TemplateParams<'_>,
     ) -> Result<HeaderMap> {
         let mut headers = HeaderMap::new();
 
@@ -630,7 +648,7 @@ impl CapabilityExecutor {
         &self,
         mut request: reqwest::RequestBuilder,
         config: &RestConfig,
-        params: &Value,
+        params: TemplateParams<'_>,
     ) -> Result<reqwest::RequestBuilder> {
         let use_plain_text = config.body_content_type.eq_ignore_ascii_case("text/plain");
 
@@ -650,10 +668,10 @@ impl CapabilityExecutor {
                 let body = self.substitute_value(body_template, params)?;
                 request = request.json(&body);
             }
-        } else if !params.is_null() && params.as_object().is_some_and(|o| !o.is_empty()) {
+        } else if params.all.as_object().is_some_and(|o| !o.is_empty()) {
             // No body template — use input params directly as body.
             // Enables LLM APIs where the input IS the request body.
-            request = request.json(params);
+            request = request.json(params.all);
         }
         Ok(request)
     }
@@ -668,3 +686,6 @@ impl Default for CapabilityExecutor {
 #[cfg(test)]
 #[path = "../executor_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod url_key_tests;

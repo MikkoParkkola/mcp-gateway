@@ -74,8 +74,9 @@ pub enum OidcError {
     #[error("No policy matched for identity: {0}")]
     NoPolicyMatch(String),
 
-    /// Network or HTTP error while fetching JWKS.
-    #[error("JWKS fetch error: {0}")]
+    /// Network or HTTP error while fetching JWKS or the discovery document.
+    /// Shown as its category only: the client's own text holds the URL.
+    #[error("{}", crate::security::safe_reqwest_message("JWKS fetch error", .0))]
     HttpError(#[from] reqwest::Error),
 
     /// The OIDC token is older than `max_token_age` (replay protection).
@@ -949,6 +950,40 @@ mod tests {
         let err = validate_discovery_document("https://accounts.google.com", doc)
             .expect_err("non-https jwks_uri must be rejected");
         assert!(matches!(err, OidcError::InsecureJwksUri(_)), "got {err:?}");
+    }
+
+    /// The error of a failed fetch goes to the log and the audit event. Mutant:
+    /// it carries the address, where an operator may have put a key.
+    #[tokio::test]
+    async fn a_failed_fetch_never_names_the_address() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let answering = format!("http://{}/keys", listener.local_addr().expect("addr"));
+        let app = axum::Router::new().route("/keys", axum::routing::get(|| async { "no json" }));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        let cache = JwksCache::with_http_client(reqwest::Client::new());
+        let issuer = "https://idp.invalid";
+
+        // Port 0 is refused by the OS at once.
+        for (address, says) in [
+            (answering.as_str(), "response parse failed"),
+            ("http://127.0.0.1:0/keys", "connection failed"),
+        ] {
+            let address = format!("{address}?key=planted");
+            let discovery = cache.resolve_jwks_uri(issuer, &address).await;
+            let keys = cache.get_or_fetch(issuer, &address, false).await;
+            for err in [
+                discovery.expect_err("no document").to_string(),
+                keys.expect_err("no keys").to_string(),
+            ] {
+                assert!(err.contains(says), "{err}");
+                for part in ["planted", "127.0.0.1", "/keys"] {
+                    assert!(!err.contains(part), "{part}: {err}");
+                }
+            }
+        }
+        server.abort();
     }
 
     #[test]

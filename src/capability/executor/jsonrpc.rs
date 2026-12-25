@@ -14,6 +14,7 @@ use serde_json::Value;
 use std::time::Duration;
 
 use super::CapabilityExecutor;
+use super::params::TemplateParams;
 use super::rest::{ExecutionContext, ProtocolExecutor};
 use crate::capability::definition::ProtocolConfig;
 use crate::capability::validate_personal_capability_identity;
@@ -158,7 +159,9 @@ impl ProtocolExecutor for JsonRpcExecutor<'_> {
         // Build headers with secret/env substitution
         let mut headers = reqwest::header::HeaderMap::new();
         for (name, value_template) in &jsonrpc_config.headers {
-            let value = self.executor.substitute_string(value_template, &params)?;
+            let value = self
+                .executor
+                .substitute_string(value_template, TemplateParams::from_caller(&params))?;
             if let Ok(header_name) = name.parse::<reqwest::header::HeaderName>()
                 && let Ok(header_value) = value.parse::<reqwest::header::HeaderValue>()
             {
