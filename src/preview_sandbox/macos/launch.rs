@@ -451,13 +451,15 @@ impl Command {
     }
 }
 
-/// The launch, blocking: the command check, the home's place, the root and
-/// the home, then the phases in it.
+/// Everything from the request to a running preview, on a blocking thread.
+/// The refusals that need nothing made come first: a Mac that cannot end a
+/// preview, a command no preview runs, a home where the profile denies one.
 fn launch(
     request: &Request,
     seams: &Seams,
     dropped: &CancellationToken,
 ) -> Result<Started, Refusal> {
+    can_end(crate::transport::kill_available())?;
     let command = command_of(&request.target, &user_home()?)?;
     let protected = protected_list(&request.extra)?;
     let processes =
@@ -651,6 +653,20 @@ fn env(home: &str, path: String) -> Vec<(String, String)> {
         ("HOME".to_owned(), home.to_owned()),
         ("TMPDIR".to_owned(), home.to_owned()),
     ]
+}
+
+/// Refuse a Mac without the kernel's kill by identity (`available`): there an
+/// escaped process could only be killed by a pid that may be another's by
+/// then. The function's presence decides, never a version number; the text
+/// names the version that is promised.
+fn can_end(available: bool) -> Result<(), Refusal> {
+    if available {
+        return Ok(());
+    }
+    Err(Refusal::Step(
+        "checking that this Mac can end a preview's processes safely (it needs macOS 15 or later)"
+            .to_owned(),
+    ))
 }
 
 /// Refuse, by name, a `root` for the homes that lies in any path the profile

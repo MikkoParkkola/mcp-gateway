@@ -24,11 +24,7 @@ fn target(program: &str, args: &[&str]) -> Target {
 
 /// The launch's answer for `program args`, with the route's own `protected`
 /// paths; the deadline only bounds a fetch.
-async fn launched(
-    program: &str,
-    args: &[&str],
-    protected: &[PathBuf],
-) -> Result<Started, Refusal> {
+async fn launched(program: &str, args: &[&str], protected: &[PathBuf]) -> Result<Started, Refusal> {
     let gateway = Path::new(gateway_bin::path());
     let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
     start_macos_with_helper(gateway, &target(program, args), protected, deadline, None).await
