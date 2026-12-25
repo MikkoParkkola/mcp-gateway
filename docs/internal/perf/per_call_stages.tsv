@@ -525,6 +525,7 @@ src/gateway/meta_mcp/invoke/relay_staging.rs	commit_staged	stdio_invoke_tiny	rea
 src/gateway/meta_mcp/invoke/relay_staging.rs	commit_with	-	direct-route and task-executor receipt commits only
 src/gateway/meta_mcp/invoke/relay_staging.rs	discard_staged	-	task executions and task replays only, not a live tools/call
 src/gateway/meta_mcp/invoke/relay_staging.rs	drop_replay_capture	stdio_invoke_tiny	every stdio delivery admission did not retain (every unkeyed call): clears one Option field; no allocation
+src/gateway/meta_mcp/invoke/relay_staging.rs	holding	-	on-path, untimed: marks HTTP and direct-route deliveries, with a firewall configured only
 src/gateway/meta_mcp/invoke/relay_staging.rs	in_plan_step	-	on-path, untimed: read on interim and task-worker clock checks only
 src/gateway/meta_mcp/invoke/relay_staging.rs	new	-	on-path, untimed: relay-detection constructions (deferred receipts) only; relay detection is off in the harness
 src/gateway/meta_mcp/invoke/relay_staging.rs	none	stdio_invoke_tiny	the no-receipts staged value each stdio dispatch returns with relay detection off

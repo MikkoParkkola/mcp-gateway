@@ -323,6 +323,8 @@ tokio::task_local! {
 tokio::task_local! {
     /// Whether the HTTP answer being built delivers a result.
     static RELAY_DELIVERS: std::cell::Cell<bool>;
+    /// Set on a route that records before the answer's first byte leaves.
+    static RELAY_HOLDS: ();
 }
 
 impl MetaMcp {
@@ -617,8 +619,8 @@ pub(crate) use staging::commit_capture_hook;
 #[cfg(all(test, feature = "firewall"))]
 pub(crate) use staging::take_staged_for_test;
 pub(crate) use staging::{
-    DeferredReceipts, StagedReceipts, collecting, collecting_http, discard_staged, in_plan_step,
-    plan_step,
+    DeferredReceipts, StagedReceipts, collecting, collecting_http, discard_staged, holding,
+    in_plan_step, plan_step,
 };
 #[cfg(feature = "firewall")]
 pub(crate) use staging::{commit_with, stage_with, take_staged_now};
