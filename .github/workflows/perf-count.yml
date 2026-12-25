@@ -23,10 +23,7 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { part: load, machine: ubuntu-24.04-arm }
-          - { part: count, machine: ubuntu-24.04 }
-          - { part: copies, machine: ubuntu-24.04 }
-          - { part: one, machine: ubuntu-24.04-arm }
+          - { part: switch, machine: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

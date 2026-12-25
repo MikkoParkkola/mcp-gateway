@@ -79,6 +79,14 @@ trace() {
   stop_gw
 }
 
+phase() {
+  local l="$1.$3.phase$2"; start_gw "$l" "$1"
+  client "$l" "$3" \
+    --before "sudo bpftrace -B line $HERE/phases.bt $GW_PID > $OUT/$l.bt.txt 2> $OUT/$l.bt.err & timeout 60 sh -c 'until grep -q ready $OUT/$l.bt.txt; do sleep 0.2; done' || cat $OUT/$l.bt.err >&2" \
+    --after "sudo pkill -INT -x bpftrace; sleep 2"
+  stop_gw
+}
+
 rounds() {
   local kind="$1" n="$2" case="$3" i arm order=("A X Y" "X Y A" "Y A X")
   for ((i = 1; i <= n; i++)); do for arm in ${order[i % 3]}; do "$kind" "$arm" "$i" "$case"; done; done
@@ -91,4 +99,8 @@ for case in json quiet note; do
   rounds plain "$REPS" "$case"
   rounds trace "$TRACES" "$case"
   python3 "$HERE/stream.py" "$OUT" "$REPS" "$TRACES" "$case"
+  if [[ "$case" == json && "${STREAM_PHASES:-0}" -gt 0 ]]; then
+    rounds phase "$STREAM_PHASES" "$case"
+    python3 "$HERE/phases.py" "$OUT" "$STREAM_PHASES" || cat "$OUT"/*.bt.err
+  fi
 done

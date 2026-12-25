@@ -1,0 +1,27 @@
+// Throwaway, diagnostic. One line per call of the gateway with process id $1,
+// in nanoseconds: request read -> backend asked -> its answer read -> response
+// written, then the time to the next request read, and whether the thread that
+// read the answer also wrote the response. One client, so calls never overlap.
+BEGIN { printf("ready\n"); }
+
+tracepoint:syscalls:sys_exit_recvfrom /pid == $1 && args->ret > 200/ {
+  $now = nsecs;
+  if (@sent > 0) {
+    printf("call %llu %llu %llu %llu %d\n", @ask - @req, @ans - @ask, @sent - @ans, $now - @sent, @same);
+  }
+  @req = $now; @ask = 0; @ans = 0; @sent = 0;
+}
+
+tracepoint:syscalls:sys_enter_write /pid == $1 && args->count > 100 && @req > 0 && @ask == 0/ {
+  @ask = nsecs;
+}
+
+tracepoint:syscalls:sys_exit_read /pid == $1 && args->ret > 100 && @ask > 0 && @ans == 0/ {
+  @ans = nsecs; @reader = tid;
+}
+
+tracepoint:syscalls:sys_enter_writev /pid == $1 && @ans > 0 && @sent == 0/ {
+  @sent = nsecs; @same = tid == @reader ? 1 : 0;
+}
+
+END { clear(@req); clear(@ask); clear(@ans); clear(@sent); clear(@reader); clear(@same); }

@@ -3,6 +3,8 @@
 # v3.5.0 with every speed change in one tree: combined.sh <part> <out>.
 #   load   the workload's 50 clients, v3.5.0 against the combined tree
 #   one    one client: v3.5.0, the line, the combined tree
+#   switch one client: v3.5.0, the combined tree, that tree without the wake-up
+#          after a call; and where the time of a call goes in each
 #   count  instructions: the same three, then two of the changes alone
 #   copies instructions of the third change, then the same for one API key
 set -euo pipefail
@@ -33,6 +35,10 @@ case "$PART" in
     for case in json quiet note; do
       python3 -c 'import json, sys; print("RAW", sys.argv[1], json.dumps(json.load(open(sys.argv[1]))))' "$OUT/stream-$case.json"
     done ;;
+  switch)
+    # The combined tree is X here, Y is the same without the wake-up after a call.
+    sudo apt-get install -y -q bpftrace
+    STREAM_TIP="$COMBINED" STREAM_FIX=ebcb60b41b STREAM_PHASES=9 bash "$HERE/stream.sh" "$OUT" ;;
   count)
     for ref in v3.5.0 "$LINE" "$COMBINED" "$CHECKS" "$PACKETS"; do
       count plain "$ref" "call list" idle
