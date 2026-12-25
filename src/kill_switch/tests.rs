@@ -563,9 +563,9 @@ fn capability_min_samples_allows_disable_once_reached() {
     assert!(ks.is_capability_disabled("fulcrum", "tool_e"));
 }
 
-/// The key is the names joined by `:`, as records and lists show it, so a
-/// name holding the separator tells the same pairs apart as before. A check
-/// builds it once and copies nothing else.
+/// The key is the names joined by `:`. `a:b` + `c` and `a` + `b:c` share one,
+/// which no call reaches: a tool name with a `:` is refused before it is sent.
+/// A check builds the key once and copies nothing else.
 #[test]
 fn a_capability_check_builds_its_key_once() {
     let ks = KillSwitch::new();
