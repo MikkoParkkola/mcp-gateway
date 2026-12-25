@@ -9,9 +9,9 @@ use tokio::sync::broadcast;
 use super::*;
 use crate::capability::lock::Lock;
 use crate::capability::lock_place::{Observed, lock_path};
-use crate::capability::lock_place_tests::{config_dir, lock_text};
 #[cfg(unix)]
-use crate::capability::lock_place_tests::{project, swap_data};
+use crate::capability::lock_place_tests::project;
+use crate::capability::lock_place_tests::{config_dir, lock_text};
 use crate::capability::lock_state::LockMode;
 use crate::capability::{CapabilityBackend, CapabilityExecutor};
 
@@ -229,8 +229,10 @@ async fn a_data_swap_reloads() {
 /// install goes in under the old generation, and the watcher then reloads, so
 /// the catalogue is built again under the new one: `one`, whose name it
 /// reserves, goes, and `two`, whose name only the old one reserved, comes.
-/// Nothing here reloads by hand after the swap. Fails if the watcher does not
-/// look at the lock, or only turns off what the new generation refuses.
+/// Nothing here reloads by hand after the swap. The install is held until the
+/// real file event has gone through the row into the watcher's loop. Fails if
+/// the watcher does not look at the lock, forgets what it hears during an
+/// install, or only turns off what the new generation refuses.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_data_swap_after_an_installs_last_look_is_picked_up_by_the_watcher() {
@@ -243,16 +245,27 @@ async fn a_data_swap_after_an_installs_last_look_is_picked_up_by_the_watcher() {
     }
     let backend = backend_for(&config, &root);
     let served = || ["one", "two"].map(|name| backend.has_capability(name));
-    // The next generation is staged before the watcher exists: only the swap
-    // itself can announce it.
-    let next = dir.path().join("..2026_b");
-    std::fs::create_dir(&next).unwrap();
-    std::fs::write(next.join("capabilities.lock"), lock_text("x.yaml", "one")).unwrap();
     project(dir.path(), "..2026_a", &lock_text("y.yaml", "two"));
     backend.reload().await.unwrap();
     assert_eq!(served(), [true, false], "the old one reserves `two`");
+    // Staged before the watcher exists: only the rename below can announce it.
+    let next = dir.path().join("..2026_b");
+    std::fs::create_dir(&next).unwrap();
+    std::fs::write(next.join("capabilities.lock"), lock_text("x.yaml", "one")).unwrap();
+    let tmp = dir.path().join("..data_tmp");
+    std::os::unix::fs::symlink("..2026_b", &tmp).unwrap();
+    let (heard_tx, mut heard) = mpsc::channel(100);
+    let lock_dir = backend.lock_dir();
+    let _files = CapabilityWatcher::create_watcher(
+        heard_tx,
+        &backend.watched_directories(),
+        lock_dir.as_deref(),
+    )
+    .unwrap();
+    let (event_tx, event_rx) = mpsc::channel(100);
     let (tx, rx) = broadcast::channel(1);
-    let _watcher = CapabilityWatcher::start(Arc::clone(&backend), rx, None).unwrap();
+    let tuning = ReloadTuning::default();
+    CapabilityWatcher::spawn_reload_task_tuned(Arc::clone(&backend), event_rx, rx, None, tuning);
 
     let (gate, arrived, release) = Gate::open(Step::Swap);
     let installing = Arc::clone(&backend);
@@ -268,7 +281,16 @@ async fn a_data_swap_after_an_installs_last_look_is_picked_up_by_the_watcher() {
     arrived
         .recv_timeout(crate::test_wait::HANG_BOUND)
         .expect("the reload is past its last look");
-    swap_data(dir.path(), "..2026_b");
+    std::fs::rename(&tmp, dir.path().join("..data")).unwrap();
+    tokio::time::timeout(crate::test_wait::HANG_BOUND, heard.recv())
+        .await
+        .expect("the swap is announced")
+        .expect("the file watcher lives");
+    event_tx.send(()).await.expect("the loop lives");
+    assert!(
+        eventually(|| event_tx.capacity() == event_tx.max_capacity()).await,
+        "the loop takes the event while the install is still under way"
+    );
     release.send(()).expect("the reload still waits");
     assert!(
         reloading.join().expect("the reload ends"),
