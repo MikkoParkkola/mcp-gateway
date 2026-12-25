@@ -69,18 +69,28 @@ fn accept_with_reload_held(
     item: &Value,
     meanwhile: impl FnOnce(),
 ) -> (StatusCode, Value) {
-    let (gate, arrived, release) = Gate::open(Step::Load);
+    accept_held_at(Step::Load, bench, item, meanwhile)
+}
+
+/// [`accept_with_reload_held`], with the reload stopped at `step`.
+fn accept_held_at(
+    step: Step,
+    bench: &Bench,
+    item: &Value,
+    meanwhile: impl FnOnce(),
+) -> (StatusCode, Value) {
+    let (gate, arrived, release) = Gate::open(step);
     let id = item["id"].as_str().expect("an item id").to_owned();
     std::thread::scope(|scope| {
         let accepting = scope.spawn(|| {
-            op_gate::arm(vec![gate]);
+            op_gate::arm_quiet(vec![gate]);
             runtime().block_on(bench.resolve_as(APPROVER, &id, &accept(item)))
         });
         if let Err(why) = arrived.recv_timeout(std::time::Duration::from_secs(30)) {
             // The accept ended, or hangs, before its reload: say what it answered.
             drop(release);
             let answer = accepting.join().expect("the accept returns");
-            panic!("the reload never reached its read ({why}): {answer:?}");
+            panic!("the reload never reached its step ({why}): {answer:?}");
         }
         meanwhile();
         release.send(()).expect("the reload still waits");
@@ -129,8 +139,7 @@ async fn a_discarded_reload_leaves_the_replaced_version_unserved() {
 /// before its own reload has read anything, and after its answer, the replaced
 /// version is not served. Fails if the accept does not wait: it then goes on
 /// to its own reload while the other still has to swap. Both are steps the
-/// accept reports, so how fast it runs decides nothing. No other writer gets
-/// the lock's own lock file until the accept's reload is done.
+/// accept reports, so how fast it runs decides nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_accept_turns_off_what_a_reload_past_its_last_look_swaps_in() {
     let (mut bench, item) = edited(&[], &[]).await;
@@ -142,9 +151,6 @@ async fn an_accept_turns_off_what_a_reload_past_its_last_look_swaps_in() {
     std::fs::write(bench.file("s.yaml"), strict("served", "the reviewed text"))
         .expect("the reviewed bytes, back for the reload");
     let bound = crate::test_wait::HANG_BOUND;
-    // What a second writer of the lock does first, without waiting for it.
-    let writer_file = bench.cfg.path().join(".capabilities.lock.lock");
-    let another_writer = || crate::fs_lock::ExclusiveFileLock::try_acquire(&writer_file);
     let (during, (status, body)) = std::thread::scope(|scope| {
         let (swap, at_swap, let_swap) = Gate::open(Step::Swap);
         let reloading = scope.spawn(move || {
@@ -186,20 +192,37 @@ async fn an_accept_turns_off_what_a_reload_past_its_last_look_swaps_in() {
             .recv_timeout(bound)
             .expect("the accept's own reload has not read anything");
         let during = served_now(bench, "served");
-        assert_eq!(
-            another_writer().err().map(|why| why.kind()),
-            Some(std::io::ErrorKind::WouldBlock),
-            "the accept holds the writer's lock file until its reload is done"
-        );
         touch_lock(bench);
         let_load.send(()).expect("the accept's reload still waits");
         (during, accepting.join().expect("the accept returns"))
     });
-    drop(another_writer().expect("the lock file is free after the answer"));
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!during, "off before the accept's own reload");
     assert_eq!(body["reloaded"], false, "{body}");
     assert!(!served(bench, "served").await, "and off after the answer");
+}
+
+/// No other writer gets the lock's own lock file until the accept's reload is
+/// done: it is refused with the new catalogue in place and only its publish
+/// left, and served after the answer. Fails if the file is let go earlier.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_other_writer_gets_the_lock_file_until_the_accepts_reload_is_done() {
+    let (bench, item) = edited(&[], &[]).await;
+    // What a second writer of the lock does first, without waiting for it.
+    let writer_file = bench.cfg.path().join(".capabilities.lock.lock");
+    let another_writer = || crate::fs_lock::ExclusiveFileLock::try_acquire(&writer_file);
+    let mut during = None;
+    let (status, body) = accept_held_at(Step::BeforePublish, &bench, &item, || {
+        during = another_writer().err().map(|why| why.kind());
+    });
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["reloaded"], true, "{body}");
+    assert_eq!(
+        during,
+        Some(std::io::ErrorKind::WouldBlock),
+        "the accept holds the writer's lock file until its reload is done"
+    );
+    drop(another_writer().expect("the lock file is free after the answer"));
 }
 
 /// A discarded reload, with the accepted bytes declaring another name: the live
