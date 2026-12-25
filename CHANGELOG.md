@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.7] - 2026-12-25
+
 ### Security
 
 - **A key set for one imported API can no longer be sent to another.** The
@@ -1779,6 +1781,7 @@ credential path.
 - Configuration via YAML with Pydantic validation
 - systemd/launchd service templates
 
+[3.5.7]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.6...v3.5.7
 [3.5.6]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.5...v3.5.6
 [3.5.5]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.4...v3.5.5
 [3.5.4]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.3...v3.5.4
