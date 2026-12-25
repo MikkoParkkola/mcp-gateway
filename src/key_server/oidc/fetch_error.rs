@@ -11,6 +11,6 @@ pub struct FetchError(#[source] reqwest::Error);
 
 impl From<reqwest::Error> for FetchError {
     fn from(error: reqwest::Error) -> Self {
-        Self(error.without_url())
+        Self(error)
     }
 }

@@ -394,12 +394,16 @@ async fn timed_attempt(
         }
     };
     let (status, version, headers) = (sent.status(), sent.version(), sent.headers().clone());
+    let url = sent.url().clone();
     match sent.bytes().await {
         Ok(body) => {
             timer.finish(End::Answered);
             // The rebuilt response carries no request URL: no capability
             // caller reads one, and `status_error` strips it anyway.
-            let mut rebuilt = axum::http::Response::new(body);
+            let mut rebuilt =
+                reqwest::ResponseBuilderExt::url(axum::http::Response::builder(), url)
+                    .body(body)
+                    .expect("a response");
             *rebuilt.status_mut() = status;
             *rebuilt.version_mut() = version;
             *rebuilt.headers_mut() = headers;

@@ -289,13 +289,11 @@ impl JwksCache {
                 }
             }
         }
-        // Logged once the map entry, and its shard lock, is released. By origin
-        // only: an issuer may carry a login, a path or a query.
-        let issuer = crate::security::diagnostic_url(issuer);
+        // Logged once the map entry, and its shard lock, is released.
         warn!(
             issuer = %issuer,
             error = %why,
-            "OIDC discovery for {issuer} failed; using the issuer's /.well-known/jwks.json"
+            "OIDC discovery for {issuer} failed; using {fallback}"
         );
         fallback
     }
