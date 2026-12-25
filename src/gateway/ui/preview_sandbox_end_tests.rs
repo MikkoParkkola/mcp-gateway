@@ -117,11 +117,19 @@ async fn a_preview_killed_for_its_memory_says_why() {
 }
 
 /// A listing finished before the watchdog's kill stands, as it does when a
-/// server exits just after its listing (`r5p`).
+/// server exits just after its listing (`r5p`), and the answer still gives
+/// the kill's reason.
 #[tokio::test(flavor = "current_thread")]
-async fn a_listing_finished_before_the_memory_kill_answers_200() {
-    let (status, body) = opened(run_ending(over_memory()).await).await;
+async fn a_listing_finished_before_the_memory_kill_answers_200_with_the_reason() {
+    seam::end_as(over_memory());
+    let (_server, response) = run_f1(&[("TOOLS", &two_tools())]).await;
+    let (status, body) = opened(response).await;
     assert_eq!(status, 200, "body {body}");
+    assert_eq!(body["tools"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        body["preview"]["teardown"]["cause"],
+        json!("its processes together passed 4 GiB")
+    );
 }
 
 /// No answer about an end calls a process "stopped" or "gone", in a member's
