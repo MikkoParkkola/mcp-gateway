@@ -391,7 +391,10 @@ counts as done, so an interrupted teardown can run again. Each path-named `hdiut
 detach) first checks that the preview directory is still the one made. Why: an earlier design removed the
 preview directory recursively, and three review rounds each found a new way for that walk to reach the wrong
 place (a mount appearing between scan and open, a swapped folder). Removing the walk removes that class of
-fault. The image is unlinked only with evidence that no device holds it; the evidence rule, as amended
+fault. A plain folder instead of the image was measured on 2026-12-25 and rejected: its size can only be added up,
+which took up to 32 s beside a busy writer and missed folders the preview had closed to reading. Two facts from
+that run hold for any teardown: leftover writers must be killed before the home is removed (one that was not made
+the home again), and a deleted file that a process still holds open keeps its space until that process ends. The image is unlinked only with evidence that no device holds it; the evidence rule, as amended
 on 2026-12-23 below, is the one teardown rule. Each piece of evidence belongs to one directory. Lacking
 it, cleanup removes nothing, detaches only what the binding ties to our image, and logs what stays at
 WARN with its path.
