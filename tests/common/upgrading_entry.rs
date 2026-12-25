@@ -8,20 +8,25 @@
 
 use std::path::Path;
 
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        .replace("\r\n", "\n")
+}
+
+/// The guide the rows judge: with `UPGRADING_DOC` set (CI's dry run of the
+/// fold), that guide alone, since it already numbers every fragment.
+fn sources() -> (String, Vec<String>) {
+    match std::env::var_os("UPGRADING_DOC").filter(|p| !p.is_empty()) {
+        Some(folded) => (read(Path::new(&folded)), Vec::new()),
+        None => committed(),
+    }
+}
+
 /// The committed guide and the pending fragments, CRLF normalised. No fragment
 /// after the fold; the published crate then has no `upgrading.d` folder at all.
-/// With `UPGRADING_DOC` set (CI's dry run of the fold), that guide alone, since
-/// it already numbers every fragment.
-fn sources() -> (String, Vec<String>) {
+pub fn committed() -> (String, Vec<String>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let read = |path: &Path| {
-        std::fs::read_to_string(path)
-            .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-            .replace("\r\n", "\n")
-    };
-    if let Some(folded) = std::env::var_os("UPGRADING_DOC").filter(|p| !p.is_empty()) {
-        return (read(Path::new(&folded)), Vec::new());
-    }
     let mut paths: Vec<_> = std::fs::read_dir(root.join("upgrading.d"))
         .into_iter()
         .flatten()

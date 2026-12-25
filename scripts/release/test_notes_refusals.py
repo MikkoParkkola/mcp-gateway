@@ -22,14 +22,15 @@ Text.
 
 ## 2. Two (`x.y`)
 
-**Startup:** prints a notice; refuses to start, only when `x.y` is
-empty or `a|b`; fails a backend
+**Startup:** prints a notice; refuses to start, only when `x.y` is empty or `a|b`; fails a backend
 
 Text.
 
 ## 3. Three
 
+
 **Startup:** refuses to start, naming the entry and the fix
+Prose right under the marker; refuses to start, only when prose is read as a clause.
 
 ## 4. Four
 
@@ -50,6 +51,15 @@ class Rows(unittest.TestCase):
         for detail, when in (("only for such a name", "T"), ("only while x is on", "while x is on"), ("if y", "y")):
             guide = f"## 5. T\n\n**Startup:** refuses to start, {detail}\n\nText.\n"
             self.assertEqual(nr.refusals(guide)[5][1], when, detail)
+
+    def test_the_marker_is_one_line_after_any_blank_lines(self):
+        # Item 3 has two blank lines before its marker and prose right after it.
+        self.assertEqual(nr.refusals(GUIDE)[3], ("Three", "Three"))
+
+    def test_an_item_with_no_valid_marker_is_refused(self):
+        for text in ("Text.", "**Startup:** refuses the start"):
+            with self.assertRaises(ValueError):
+                nr.refusals(f"## 6. T\n\n{text}\n")
 
     def test_write_completes_the_table_and_keeps_every_hand_written_word(self):
         filled = nr.fill(GUIDE, NOTES)

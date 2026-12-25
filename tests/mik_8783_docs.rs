@@ -78,26 +78,28 @@ fn the_upgrade_notes_stop_advertising_the_retired_settings() {
             "{title:?} still advertises: {stale}"
         );
     }
-    let fragment = upgrading_entry::everything();
     let stale = "`capabilities.stale_check_secs` (default 60, `0` turns it off)";
-    assert!(!fragment.contains(stale), "still advertises: {stale}");
-    for key in RETIRED {
-        assert!(
-            fragment.contains(key),
-            "the UPGRADING entry must name {key}"
-        );
-    }
     assert!(
-        fragment.contains("--protocol-revision-window"),
-        "the fragment names the flag"
+        !upgrading_entry::everything().contains(stale),
+        "still advertises: {stale}"
     );
     // `upgrade`'s report names this heading; a retitle must update both.
+    let seven = upgrading_entry::entry("Seven settings are now the gateway's own choice");
+    let rate = upgrading_entry::entry("Rate limiting applies only where a limit is set");
+    for key in RETIRED {
+        let entry = if key == "failsafe.rate_limit.enabled" {
+            &rate
+        } else {
+            &seven
+        };
+        assert!(entry.contains(key), "its UPGRADING entry must name {key}");
+    }
     assert!(
-        fragment.contains("Seven settings are now the gateway's own choice"),
-        "the UPGRADING entry keeps the heading the upgrade report names"
+        seven.contains("--protocol-revision-window"),
+        "the entry names the flag"
     );
     assert!(
-        fragment.contains("client_circuit_breaker: {}"),
-        "the fragment gives the keep-on edit"
+        seven.contains("client_circuit_breaker: {}"),
+        "the entry gives the keep-on edit"
     );
 }

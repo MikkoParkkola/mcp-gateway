@@ -16,25 +16,36 @@ import pathlib
 import re
 import sys
 
+import upgrading_fragments as uf
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 GUIDE = "docs/UPGRADING-4.0.md"
 NOTES = "docs/release/v4.0.0-release-notes-DRAFT.md"
 HEAD = "| Item | The start is refused when |\n|---|---|\n"
-SECTION = re.compile(r"^## (\d+)\. (.+)\n\n\*\*Startup:\*\* ((?:.+\n)+)", re.M)
 # Only a detail that reads on from "refused when": a "for ...", "with ..." or "naming ..."
 # leans on the title or says what the error names, so the title is clearer.
 CONDITION = re.compile(r"^refuses to start, (?:only )?(?:when |if |(?=while ))(.+)$")
 
 
 def refusals(guide: str) -> dict[int, tuple[str, str]]:
-    """{item: (title, when)} for every item that can refuse the start."""
+    """{item: (title, when)} for every item that can refuse the start. The marker
+    is the first non-blank line after the heading, in the assembler's grammar."""
     out = {}
-    for number, title, marker in SECTION.findall(guide):
-        for clause in " ".join(marker.split()).split("; "):
+    lines = guide.replace("\r\n", "\n").split("\n")
+    for at, line in enumerate(lines):
+        if not (heading := uf.SECTION.match(line)):
+            continue
+        number, title = int(heading[1]), heading[2].strip()
+        first = next((text for text in lines[at + 1 :] if text.strip()), "")
+        if not first.startswith(uf.MARKER):
+            raise ValueError(f"{GUIDE}: item {number} does not start with `{uf.MARKER.strip()}`")
+        marker = first[len(uf.MARKER) :]
+        uf.parse_marker(marker)
+        for clause in marker.split("; "):
             if clause.startswith("refuses to start"):
                 match = CONDITION.match(clause)
                 when = match[1] if match else title
-                out[int(number)] = (title, when.rstrip(".").replace("|", "\\|"))
+                out[number] = (title, when.rstrip(".").replace("|", "\\|"))
     return out
 
 

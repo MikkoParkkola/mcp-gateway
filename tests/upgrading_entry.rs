@@ -6,13 +6,15 @@
 #[path = "common/upgrading_entry.rs"]
 mod upgrading_entry;
 
-use upgrading_entry::{entry, everything, find};
+use upgrading_entry::{committed, entry, find};
 
-/// The guide in force and every fragment still waiting, title by title. CI also
-/// runs this on a dry run of the fold (`UPGRADING_DOC`).
+/// Every title in the committed guide and in the fragments on disk has its
+/// entry. CI also runs this on a dry run of the fold (`UPGRADING_DOC`), so an
+/// entry the fold drops turns it red.
 #[test]
 fn no_entry_gets_lost() {
-    let all = everything();
+    let (guide, fragments) = committed();
+    let all = format!("{guide}\n{}", fragments.join("\n"));
     let titles: Vec<&str> = all
         .split("\n\n**Startup:** ")
         .filter_map(|before| before.lines().last()?.strip_prefix("## "))
