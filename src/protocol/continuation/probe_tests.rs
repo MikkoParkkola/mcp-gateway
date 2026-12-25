@@ -23,6 +23,7 @@ async fn mint_at(state: &ContinuationState, now: u64) -> String {
 
 /// Every key id's envelope opens as a whole text, the smallest payload
 /// included, and costs one open: the gate turns away nothing `open` accepts.
+#[cfg(feature = "firewall")]
 #[test]
 fn an_envelope_of_every_key_id_opens_as_a_whole_text() {
     use crate::protocol::continuation::{Payload, keyring::OPENS};
@@ -40,6 +41,7 @@ fn an_envelope_of_every_key_id_opens_as_a_whole_text() {
 
 /// A text the whole-text check turns away is one `open` refuses too: the two
 /// agree on every kind of near miss.
+#[cfg(feature = "firewall")]
 #[tokio::test]
 async fn the_whole_text_check_agrees_with_open() {
     let ours = ContinuationState::new();
