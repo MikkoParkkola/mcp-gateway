@@ -400,12 +400,19 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   entities, in order, are the whole disk (partition scheme), its APFS partition, the synthesized
   container disk and the container's volume, and only the volume carries `mount-point`. A read that
   fails, times out, prints more than 1 MiB, or does not parse into the expected shape is unknown:
-  never evidence, never permission to detach. An attach is accepted only when the listing shows our
+  never evidence, never permission to detach. The disks of an entry that is clearly another image are not
+  looked at: while it is being attached or detached they can be missing. An entry with no path stays
+  unknown. An attach is accepted only when the listing shows our
   image exactly once, mounted at our mount point, with the disk our attach printed and the volume just
-  sampled at the mount point both on that one entry. Every plain detach first takes a fresh read that
+  sampled at the mount point both on that one entry. The listing can lack an image for a moment after its
+  attach (macOS 26.7.3, five images coming and going at once: 7 of 297 reads, none 0.3 s later), so a read
+  that shows no entry of ours, or is unknown, is taken again until the listing's own 10 s are up. Every plain detach first takes a fresh read that
   must list our image exactly once with that disk, mounted at our mount point or attached with no
   mount. A forced detach comes only after at least one plain detach started and then failed or ran out of
-  time, and needs a fresh read as strict as the attach's, plus our volume still mounted here. When no
+  time, and needs a fresh read as strict as the attach's, plus our volume still mounted here. It runs once.
+  Refused, it can still have unmounted the volume and left the disk busy for up to about 3 s (macOS 26.7.3
+  under load: 8 of 320 forced detaches, each finished by a later detach), so the plain tries go on after it,
+  each behind its own fresh read, until the forced detach's own 5 s are up. When no
   plain detach ran (no read authorized one, or the tool could not start), force is ruled out; the
   teardown still goes on when a fresh check proves the image already detached, and otherwise fails and
   can be called again. This closes the reused-disk-number
