@@ -841,16 +841,23 @@ jobs:
 
   # Feature combinations run on every release-line push (feature-combos.yml)
   # and, before a change lands, on its pull request into the release line, lane
-  # or merge train, so a feature-gating break fails the pull request that made
-  # it. A docs-only or throwaway pull request skips them. heavy-gate judges them
-  # on the train, where a lane run that predates them would leave them
-  # unrequired.
+  # or merge train. A lane runs two of the 14 shards and catches the breaks
+  # they see; its train runs all 14 and catches the rest. A docs-only pull
+  # request, or a `throwaway/` branch of this repository, skips them. The merge-train tooling judges them on
+  # the train, where a lane run that predates them would leave them unrequired;
+  # it requires each shard's check, heavy-gate's rollback script only this job's
+  # overall result.
   feature-combos-pr:
     needs: scope
     permissions:
       contents: read
     if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && !(github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') }}
     uses: ./.github/workflows/feature-combos.yml
+    # A merge train (a `train/` head in this repository) runs every shard; a lane runs the two lane shards, whose
+    # names its train then runs again with the rest (docs/design/lane-feature-combos.md;
+    # scripts/ci/test_feature_shards.py pins the value).
+    with:
+      shards: ${{ (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) && 'all' || 'lane' }}
 
   # The Windows suite as shards (MIK-8482): `windows-check` below is the
   # aggregate that keeps the required name. Starts alongside the Linux suite,
@@ -2578,6 +2585,8 @@ jobs:
         run: python3 scripts/dev/test_prepush_ci_checks.py
       - name: Test the pre-push CI-check runner (MIK-8410)
         run: python3 scripts/dev/test_run_prepush_ci_checks.py
+      - name: Test the quick pre-push script
+        run: python3 scripts/dev/test_prepush_quick_checks.py
       # Proves the workflow-wiring assertions still discriminate: each case
       # breaks one rule, or restates it in an equivalent spelling, and the
       # suite has to return the stated verdict. Runs against a copy of the
