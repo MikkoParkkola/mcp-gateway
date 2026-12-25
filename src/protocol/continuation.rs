@@ -122,6 +122,12 @@ mod probe;
 mod quota;
 
 pub use keyring::Keyring;
+#[cfg(all(test, feature = "firewall"))]
+#[allow(
+    unused_imports,
+    reason = "only one test part has the row that reads it"
+)]
+pub(crate) use keyring::OPENS;
 pub use ledger::{ConsumedLedger, ContinuationState, InFlight, Routing};
 pub(crate) use payload::clock_now;
 #[cfg(test)]
@@ -129,5 +135,7 @@ pub(crate) use payload::now_unix_secs;
 use payload::{CONTINUATION_LIFETIME_SECS, CONTINUATION_ROTATION_SECS, expiry_for};
 pub use payload::{ContinuationPurpose, Payload};
 pub(crate) use probe::PROBE_OPENS_PER_STEP;
+#[cfg(feature = "firewall")]
+pub(crate) use probe::opens_now;
 pub use probe::{ProbeBudget, ProbeRefusal, sealed_state_in};
 pub use quota::{PRINCIPAL_SLOTS, QuotaKey, QuotaSource};
