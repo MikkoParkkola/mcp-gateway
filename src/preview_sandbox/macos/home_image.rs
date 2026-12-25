@@ -550,17 +550,17 @@ enum Settle {
 
 /// After a failed make. Before any attach, the never-attached evidence
 /// decides. After one, a fresh binding is read: only when it lists our image
-/// exactly once, mounted at our mount point, is that entry's disk detached,
-/// plainly and never forced; teardown then follows only with evidence that
-/// nothing holds the image. A failed create is settled the same way, and a
-/// complete read that lists the image nowhere is its evidence. Otherwise,
-/// with no entry, several, or one mounted elsewhere, nothing is touched and
-/// the directory is named at WARN.
+/// exactly once, at our mount point or attached with no mount, is that entry's
+/// disk detached, plainly and never forced; teardown then follows only with
+/// evidence that nothing holds the image. After a failed create, reads that
+/// keep listing the image nowhere ([`listed_by`]) are evidence too. Otherwise
+/// nothing is touched and the directory is named at WARN.
 fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
     let evidence = match what {
         Settle::Unattached => Unheld::never_attached(dir),
         Settle::Created | Settle::Attached => {
-            let listed = bound(tool, &dir.image_path());
+            let settled = Instant::now() + tool.info * u32::from(matches!(what, Settle::Created));
+            let listed = listed_by(tool, &dir.image_path(), settled, settled + tool.info);
             match listed.ours_here_or_unmounted(&dir.mount_path()) {
                 Some(one) => {
                     let disk = ImageDisk::from_binding(one);
@@ -601,10 +601,10 @@ enum Plain {
 
 /// Up to [`PLAIN_TRIES`] plain detaches of `disk`, a volume mounted a moment
 /// ago can still be busy. Each try is authorized by a fresh read that must
-/// show our one entry at our mount point with this disk. A read that cannot
-/// be trusted says nothing about ours, so it is taken again after the pause;
-/// one that can, and does not show it, ends the tries. Every read and detach
-/// ends by the one absolute deadline, so the waits stay within it.
+/// show our one entry with this disk, at our mount point or attached with no
+/// mount. A read that cannot be trusted says nothing about ours, so it is
+/// taken again after the pause; one that can, and does not show it, ends the
+/// tries. Every read and detach ends by the one absolute deadline.
 /// `hdiutil`'s last non-empty words over the tries, kept even when a later
 /// try succeeds: only the teardown's evidence confirms the image gone, and
 /// until then they are what the user is told.
@@ -658,7 +658,7 @@ fn plain_tries(
 /// The evidence a teardown needs after a detach.
 #[path = "home_gone.rs"]
 mod gone_evidence;
-use gone_evidence::gone;
+use gone_evidence::{gone, listed_by};
 
 /// Detach `disk`: up to [`PLAIN_TRIES`] plain detaches inside the one plain
 /// budget ([`plain_tries`]), so the forced one keeps its own time. Before

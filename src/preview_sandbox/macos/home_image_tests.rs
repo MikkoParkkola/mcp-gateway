@@ -775,6 +775,7 @@ fn an_unmounted_volume_refused_once_is_freed_or_kept_and_named() {
     let tries = std::fs::read_to_string(&log).unwrap_or_default();
     let said = format!("{detached:?}, tries {tries}, said {warnings}");
     assert!(unmounted, "diskutil unmounts the volume");
+    assert!(tries.lines().count() > 1, "tried again: {said}");
     assert!(!tries.contains("-force"), "never forced: {said}");
     let warned = warnings
         .lines()
@@ -792,8 +793,7 @@ fn an_unmounted_volume_refused_once_is_freed_or_kept_and_named() {
     assert!(free, "the disk and the folder are gone in the end: {said}");
 }
 
-/// More real-tool rows, in a file of their own; they use this file's
-/// fixtures and bounded helpers.
+/// More real-tool rows, with this file's fixtures and bounded helpers.
 #[cfg(target_os = "macos")]
 #[path = "home_image_live_tests.rs"]
 mod live;

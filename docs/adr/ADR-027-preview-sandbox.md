@@ -484,10 +484,10 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   folder that lost only its lock file is not used again, and nothing unsafe follows: a folder with no
   lock file beside it is never touched, so at worst what is in it stays behind for the user to delete.
 - *Clearing during an unfinished attach (known limit).* A left folder with no entry in the listing is
-  cleared on that listing and the empty mount point alone, since no disk is known to check. This can be
-  wrong when three things meet: a gateway died during an attach and its `hdiutil` was killed too, so the
-  lock is free; the system still finishes that attach; and the next gateway run clears in the moment before
-  the listing shows the image and the volume is mounted. The image file is then removed while its disk is
+  cleared on the listing and the empty mount point alone, since no disk is known to check. The listing is
+  read again for up to 10 s, and an entry that shows up is detached first. This can still be wrong when
+  three things meet: a gateway died during an attach and its `hdiutil` was killed too, so the lock is
+  free; the system still finishes that attach; and it takes longer than those 10 s. The image file is then removed while its disk is
   attached. It holds only a preview's throwaway home; the idle disk stays until it is detached or the Mac
   restarts.
 

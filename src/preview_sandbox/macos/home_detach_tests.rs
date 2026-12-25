@@ -130,6 +130,37 @@ fn an_image_a_failed_create_left_attached_is_detached() {
     assert!(!path.exists(), "then the folder goes: {:?}", calls(&log));
 }
 
+/// Kills "one listing without the image settles a failed create": the image
+/// it left attached can show up a moment later.
+#[test]
+fn an_image_a_failed_create_left_is_detached_when_listed_only_later() {
+    let (temp, dir, mut tool, log) = failed_create("cp \"$EMPTY\" \"$LISTING\"; exit 0");
+    let base = temp.path().display();
+    std::fs::rename(
+        temp.path().join("listing.plist"),
+        temp.path().join("ours.plist"),
+    )
+    .expect("not listed yet");
+    std::fs::write(temp.path().join("listing.plist"), listing(&[])).expect("write");
+    let file = temp.path().join("late.sh");
+    std::fs::write(
+        &file,
+        format!(
+            "[ \"$1\" = info ] && [ $(grep -c info '{log}') -eq 1 ] && \
+             cp '{base}/ours.plist' '{base}/listing.plist'\n\
+             exec /bin/sh '{base}/fake.sh' \"$@\"\n",
+            log = log.display(),
+        ),
+    )
+    .expect("write the fake tool");
+    tool.lead = vec![file.into_os_string()];
+    let path = dir.path().to_path_buf();
+    let made = super::super::Image::make(&tool, dir);
+    assert!(made.is_err(), "the create failed");
+    assert_eq!(detaches(&log), ["detach -quiet /dev/disk987654"]);
+    assert!(!path.exists(), "then the folder goes: {:?}", calls(&log));
+}
+
 /// When that detach is refused, the folder stays, so that the next gateway
 /// run finds it, and the warning says why.
 #[test]
