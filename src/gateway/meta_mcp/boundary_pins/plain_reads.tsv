@@ -119,6 +119,7 @@ src/preview_sandbox/linux/fetch_step.rs	read_lock	File::open	1	not-config	the pa
 src/preview_sandbox/linux/uv_probe.rs	refuse_script	File::open	1	not-config	the first two bytes of the uv or python3 file a uvx preview would bind, to refuse a script (a version manager's shim); never gateway config
 src/preview_sandbox/linux/uv_probe.rs	links_libpython	File::open	1	not-config	the host interpreter's own binary, capped at 256 MiB, searched for its libpython name; never gateway config
 src/preview_sandbox/linux/helper.rs	plant	File::open	1	not-config	/dev/null, opened in a debug build only at a row's request as a stray descriptor the helper's checks must catch; reads nothing, never gateway config
+src/preview_sandbox/macos/probe_run.rs	probe_with	fs::read	1	not-config	the macOS probe's own canary read back once outside the sandbox as the control, a fixed line the probe wrote; never gateway config
 src/private_fs.rs	open_dir	.open	1	no-content	Windows: opens a directory for its access list or a flush; no file bytes
 src/private_fs.rs	open_file_read	.open	1	not-config	Windows store custody: a secret-store record or manifest, judged by its DACL on this handle (ADR-016)
 src/private_fs.rs	same_place	.open	1	no-content	Windows: opens a path only for its file identity

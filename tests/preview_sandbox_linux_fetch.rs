@@ -57,9 +57,17 @@ async fn running(script: &str) -> Option<Started> {
     Some(started)
 }
 
-/// Everything a started preview printed, once it exits.
-async fn finish(mut child: tokio::process::Child) -> Output {
-    let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+/// Everything a started preview printed, once it exits; its stdin closed
+/// first.
+async fn finish(started: Started) -> Output {
+    let Started {
+        stdin,
+        stdout: mut out,
+        stderr: mut err,
+        mut preview,
+        ..
+    } = started;
+    drop(stdin);
     let run = async {
         let (mut stdout, mut stderr) = (String::new(), String::new());
         let (a, b) = tokio::join!(
@@ -68,7 +76,7 @@ async fn finish(mut child: tokio::process::Child) -> Output {
         );
         a.and(b).expect("read the preview's output");
         (
-            child.wait().await.expect("wait for unshare"),
+            preview.wait().await.expect("wait for unshare"),
             stdout,
             stderr,
         )
@@ -93,11 +101,10 @@ async fn finish(mut child: tokio::process::Child) -> Output {
 #[tokio::test]
 async fn r1_a_preview_runs_its_target_after_the_handshake() {
     require_private_home!();
-    let Some(Started { mut child, .. }) = running("echo ran").await else {
+    let Some(started) = running("echo ran").await else {
         return;
     };
-    drop(child.stdin.take());
-    let out = finish(child).await;
+    let out = finish(started).await;
     assert!(out.status.success(), "{}", out.stderr);
     assert_eq!(out.stdout, "ran\n");
 }
@@ -264,22 +271,23 @@ async fn r6b_a_dropped_start_leaves_no_sandbox_running() {
 async fn f2_t1_the_unshares_only_child_is_the_helper() {
     use tokio::io::AsyncBufReadExt as _;
     require_private_home!();
-    let Some(Started { mut child, .. }) =
-        running("(sleep 30 &); (sleep 30 &); echo up; sleep 30").await
+    let Some(Started {
+        stdout, preview, ..
+    }) = running("(sleep 30 &); (sleep 30 &); echo up; sleep 30").await
     else {
         return;
     };
-    let mut out = tokio::io::BufReader::new(child.stdout.take().unwrap());
+    let mut out = tokio::io::BufReader::new(stdout);
     let mut line = String::new();
     tokio::time::timeout(FETCH_GUARD, out.read_line(&mut line))
         .await
         .expect("the target started within the guard")
         .expect("read");
     assert_eq!(line, "up\n");
-    let unshare = child.id().expect("unshare is running");
+    let unshare = preview.id().expect("unshare is running");
     let children = std::fs::read_to_string(format!("/proc/{unshare}/task/{unshare}/children"))
         .expect("the kernel lists the unshare's children");
-    let _ = child.kill().await;
+    let _ = preview.end().await;
     assert_eq!(children.split_whitespace().count(), 1, "{children:?}");
 }
 
@@ -289,11 +297,10 @@ async fn f2_t1_the_unshares_only_child_is_the_helper() {
 #[tokio::test]
 async fn f2_t2_the_run_child_holds_no_control_connection() {
     require_private_home!();
-    let Some(Started { mut child, .. }) = running(fd_scan::FD_SCAN).await else {
+    let Some(started) = running(fd_scan::FD_SCAN).await else {
         return;
     };
-    drop(child.stdin.take());
-    let out = finish(child).await;
+    let out = finish(started).await;
     assert!(out.status.success(), "{}", out.stderr);
     let problems = fd_scan::fd_scan_problems(&out.stdout);
     assert_eq!(problems, Vec::<String>::new(), "{}", out.stdout);
