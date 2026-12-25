@@ -110,9 +110,17 @@ fn is_pagination(before: &str, last: &str) -> bool {
     is(last, &["token", "tokens", "cursor"]) && is(before, PAGINATION)
 }
 
-/// Words in the longest sequence of [`SUFFIXES`]; a longer one would panic on
-/// the first key judged, so in every row that judges one.
-const LONGEST_SUFFIX: usize = 3;
+/// Words in the longest sequence of [`SUFFIXES`].
+const LONGEST_SUFFIX: usize = {
+    let (mut longest, mut at) = (0, 0);
+    while at < SUFFIXES.len() {
+        if SUFFIXES[at].1.len() > longest {
+            longest = SUFFIXES[at].1.len();
+        }
+        at += 1;
+    }
+    longest
+};
 
 /// Word sequences a key may end with, per family, in the order they decide.
 const SUFFIXES: &[(Family, &[&str])] = &[
@@ -152,13 +160,13 @@ const GLUED: &[(Family, &str)] = &[
 /// The family a key names, if any (families 2-6 and family 1's new forms;
 /// the caller keeps MIK-8756's own family-1 regex first).
 pub(crate) fn family_of(key: &str) -> Option<Family> {
-    // Only a key's last three words decide; a missing one is empty.
+    // Only a key's last words decide; a missing one is empty.
     let mut tail = [""; LONGEST_SUFFIX];
     for piece in pieces(key) {
         tail.rotate_left(1);
         tail[LONGEST_SUFFIX - 1] = piece;
     }
-    let [_, before, last] = tail;
+    let [.., before, last] = tail;
     if is_pagination(before, last) {
         return None;
     }
