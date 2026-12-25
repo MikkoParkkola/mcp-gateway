@@ -24,7 +24,7 @@ pub(crate) const BOUND: u64 = 4 << 30;
 pub(crate) const EVERY: Duration = Duration::from_millis(100);
 
 /// The macOS memory bound, as the report states it.
-pub(crate) const MEMORY: &str = "polled every 100 ms: the preview is stopped once its processes \
+pub(crate) const MEMORY: &str = "polled every 100 ms: the preview is killed once its processes \
      together pass 4 GiB; a fast allocation can overshoot that briefly, and a process that \
      leaves the preview's process group is not counted";
 
@@ -49,6 +49,10 @@ pub(crate) enum Stop {
 
 impl Stop {
     /// The reason as an answer gives it, in either phase.
+    #[cfg_attr(
+        all(test, not(target_os = "macos")),
+        expect(dead_code, reason = "only the macOS launch reads it")
+    )]
     pub(crate) fn words(self) -> &'static str {
         match self {
             Self::OverBound { .. } => "its processes together passed 4 GiB",

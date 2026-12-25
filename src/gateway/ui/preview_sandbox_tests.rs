@@ -669,6 +669,11 @@ fn r5m_failure_texts_and_statuses() {
             "the preview did not finish tearing down within 5 s",
         ),
         (
+            PreviewFailure::Killed("its memory could not be measured"),
+            502,
+            "the preview was killed: its memory could not be measured",
+        ),
+        (
             PreviewFailure::Malformed,
             502,
             "the server's tools/list result is malformed",

@@ -32,9 +32,10 @@ use crate::preview_sandbox::{
 /// CPU seconds each preview process may use: the preview's own 30 s.
 const CPU_SECONDS: u64 = 30;
 
-/// How the report states the macOS cleanup: what the teardown does, never
-/// that anything is gone.
-const CLEANUP: &str = "process group killed, then marked escapees; the home image detached";
+/// How the report states the macOS cleanup: what the teardown does and what
+/// it cannot find, never that anything is gone.
+const CLEANUP: &str = "process group killed, then marked escapees; a process the scan cannot \
+     find stays inside the sandbox; the home image detached";
 
 /// One preview, by what has been made of it so far. Each stage is taken
 /// over the moment it exists, so every early return drops into the one
@@ -168,8 +169,8 @@ impl Guard {
     /// leader back; (b) one group kill; (c) the escapee scan; (d) the
     /// leader's reap, bounded by [`TEARDOWN_CAP`]; (e) the home image
     /// detached and its folder removed, after a clean end only. Whether the
-    /// end was clean, and the pids the scan names: an unclean end keeps the
-    /// home (MACOS.6).
+    /// end was clean, why the watchdog ended it if it did, and the pids the
+    /// scan names: an unclean end keeps the home (MACOS.6).
     pub(crate) fn finish(&mut self) -> Ended {
         self.finished = true;
         let mut clean = true;
@@ -177,6 +178,7 @@ impl Guard {
         let leader = match self.watchdog.take() {
             Some(watchdog) => {
                 let finished = watchdog.finish();
+                ended.cause = finished.stop.map(watchdog::Stop::words);
                 if finished.killing == Killing::Survived {
                     clean = false;
                 }

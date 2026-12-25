@@ -35,6 +35,8 @@ pub(super) enum PreviewFailure {
     FrameOverCap,
     OverBudget,
     TeardownOverdue,
+    /// The macOS memory watchdog killed the preview, for this fixed reason.
+    Killed(&'static str),
     /// A listing the shared drain refused as unreadable (no JSON-RPC error
     /// and no pipe failure behind it).
     Malformed,
@@ -74,6 +76,7 @@ impl std::fmt::Display for PreviewFailure {
             Self::TeardownOverdue => {
                 f.write_str("the preview did not finish tearing down within 5 s")
             }
+            Self::Killed(cause) => write!(f, "the preview was killed: {cause}"),
             Self::Malformed => f.write_str("the server's tools/list result is malformed"),
             Self::Protocol => f.write_str("the server broke the MCP protocol"),
         }
@@ -235,7 +238,12 @@ impl Job {
             _ => Ended::default(),
         };
         if !ended.clean {
-            return overdue(&ended.left);
+            return overdue(&ended);
+        }
+        // What the route saw (an exit, a closed pipe, even a listing) came
+        // from a preview the watchdog killed: its reason is the answer.
+        if let Some(cause) = ended.cause {
+            return PreviewFailure::Killed(cause).answer();
         }
         let teardown = closing.elapsed();
         match listed {
@@ -347,20 +355,22 @@ async fn classify(pipe: &PreviewPipe, phase: Phase, preview: &mut Preview) -> Pr
     }
 }
 
-/// The answer to an end that was not clean, with the pids in `left`: an
-/// unsettled scan cannot tell a killed process from one that still runs, so
-/// the text claims neither. Pids only, never a name or a path.
-fn overdue(left: &[u32]) -> Response {
+/// The answer to an end that was not clean: why the watchdog killed the
+/// preview, if it did, and the pids left. An unsettled scan cannot tell a
+/// killed process from one that still runs, so the text claims neither. Pids
+/// only, never a name or a path.
+fn overdue(ended: &Ended) -> Response {
     let failure = PreviewFailure::TeardownOverdue;
-    if left.is_empty() {
-        return failure.answer();
+    let mut parts = vec![failure.to_string()];
+    parts.extend(ended.cause.map(ToOwned::to_owned));
+    if !ended.left.is_empty() {
+        let pids: Vec<String> = ended.left.iter().map(ToString::to_string).collect();
+        parts.push(format!(
+            "processes killed or not confirmed ended: {}",
+            pids.join(", ")
+        ));
     }
-    let pids: Vec<String> = left.iter().map(ToString::to_string).collect();
-    let text = format!(
-        "{failure}; processes killed or not confirmed ended: {}",
-        pids.join(", ")
-    );
-    super::flat_error(failure.status(), text).into_response()
+    super::flat_error(failure.status(), parts.join("; ")).into_response()
 }
 
 /// The sandbox's start, or the row's scripted one.
