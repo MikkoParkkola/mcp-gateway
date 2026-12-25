@@ -205,7 +205,7 @@ This generates names like `stripe_listcharges`, `stripe_createpayment`, etc.
 
 ### With Authentication
 
-When the spec declares security schemes, the importer marks capabilities as requiring auth. You can supply a default credential reference:
+When the spec declares security schemes, the importer marks capabilities as requiring auth and names the credential after the host and the scheme, for example `env:API_GITHUB_COM_BEARERAUTH_TOKEN`. You can supply a default credential reference:
 
 ```bash
 mcp-gateway cap import api.yaml --auth-key env:MY_API_TOKEN
