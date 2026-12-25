@@ -405,6 +405,25 @@ async fn a_gateway_log_line_with_no_backend_scope_is_delivered() {
     );
 }
 
+/// A finished call leaves its own task alone: a wake from inside the last
+/// poll would queue the task again and wake a second worker thread, after
+/// every answer.
+#[test]
+fn a_finished_call_does_not_wake_its_own_task() {
+    let (finish, finished) = tokio::sync::oneshot::channel();
+    let mut call = tokio_test::task::spawn(super::collect(None, finished));
+    // Pending once, so the receiver has stored this task's waker.
+    tokio_test::assert_pending!(call.poll());
+    finish.send("answer").unwrap();
+    assert!(call.is_woken(), "the answer itself must wake the call");
+
+    let (answer, drained) = tokio_test::assert_ready!(call.poll());
+
+    assert_eq!(answer.unwrap(), "answer");
+    assert!(drained.is_empty());
+    assert!(!call.is_woken(), "the finished call woke its own task");
+}
+
 fn current_thread() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
