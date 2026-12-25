@@ -29,38 +29,17 @@ jobs:
       M3: rows::lock::m3_a_keychain_lookup_is_refused_by_the_sandbox
       LAUNCH: launch::a_preview_reads_no_canary_in_the_gateways_folders_or_the_home
     steps:
-      # The final code sits one below this commit.
+      # The final code passed, linted, in run 51799637602, with ten of the
+      # thirteen cases; these are the ones that run could not show.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: 1.99.1
-          components: clippy
-      - name: Final code, the rows pass
-        timeout-minutes: 60
-        run: |
-          git checkout -q HEAD~1
-          export MCP_GATEWAY_TEST_HOME_DIR="$(mktemp -d)"
-          cargo test --all-features --test private_home_rule
-          for row in "$M2" "$M3" "$LAUNCH"; do
-            cargo test --all-features --test preview_sandbox_macos -- --exact "$row" 2>&1 | tee "$RUNNER_TEMP/row.log"
-            grep -q '1 passed; 0 failed' "$RUNNER_TEMP/row.log"
-          done
-      # similar_names is allowed here only: lock.rs, already on the line, has
-      # three such names, and no CI job lints this macOS test.
-      - name: Final code, lint the macOS rows
-        if: ${{ !cancelled() }}
-        timeout-minutes: 40
-        run: |
-          cargo clippy --all-features --test preview_sandbox_macos --test private_home_rule \
-            -- -D warnings -A clippy::similar_names
       - name: One protection out at a time
-        if: ${{ !cancelled() }}
         timeout-minutes: 60
         run: |
-          git checkout -q "$GITHUB_SHA"
           # Under the user's real home, so the /Users deny is what hides it
           # once the profile is open.
           export MCP_GATEWAY_TEST_HOME_DIR="$(mktemp -d "$HOME/preview-row.XXXXXX")"
@@ -96,17 +75,21 @@ jobs:
               status=1
             fi
           }
-          red "no-state" "$M2" 'read inside: .*/home/state/canary'
-          red "no-config" "$M2" 'read inside: .*/home/config/canary'
-          red "no-data-volume" "$M2" 'read inside: /System/Volumes/Data/Users/'
-          green "open" "$M2"
-          red "open no-home" "$M2" 'read inside: /Users/'
-          green "open no-home" "$M3"
-          red "open no-home no-keychain" "$M3" 'could not be found'
-          green "open" "$LAUNCH"
-          red "open no-state" "$LAUNCH" 'left: "own exit 0\\nsecret exit 0\\n exit 1\\n exit 1\\n"'
-          red "open no-config" "$LAUNCH" 'left: "own exit 0\\n exit 1\\nsecret exit 0\\n exit 1\\n"'
+          # The two gateway folders lie in the user's home, so its deny must be
+          # out as well before the loss of their own deny shows.
           red "open no-home" "$LAUNCH" 'left: "own exit 0\\n exit 1\\n exit 1\\nsecret exit 0\\n"'
-          red "no-state" "$LAUNCH" '\.mcp-gateway is not hidden'
-          red "no-config" "$LAUNCH" '\.config/mcp-gateway is not hidden'
+          red "open no-home no-state" "$LAUNCH" 'left: "own exit 0\\nsecret exit 0\\n exit 1\\nsecret exit 0\\n"'
+          red "open no-home no-config" "$LAUNCH" 'left: "own exit 0\\n exit 1\\nsecret exit 0\\nsecret exit 0\\n"'
+          # A question, not a claim: is the data-volume deny what refuses the
+          # home's other spelling, or does the home's own deny do it?
+          run "open no-data-volume" "$M2"
+          if [ "$rc" -eq 0 ] && grep -q '1 passed; 0 failed' "$log"; then
+            echo "ANSWER: the home's own deny covers the data-volume spelling"
+          elif grep -E 'read inside: /System/Volumes/Data/Users/' "$log"; then
+            echo "ANSWER: only the data-volume deny covers that spelling"
+          else
+            echo "NO ANSWER"
+            cat "$log"
+            status=1
+          fi
           exit "$status"
