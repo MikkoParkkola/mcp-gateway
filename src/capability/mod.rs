@@ -48,6 +48,8 @@ mod backend_rug_pull_locks_tests;
 mod backend_rug_pull_marks_tests;
 #[cfg(test)]
 pub(crate) mod op_gate;
+#[cfg(all(test, feature = "webui"))]
+pub(crate) use backend::catalogue_copies;
 #[cfg(test)]
 pub(crate) use backend::listing_watches_started;
 #[cfg(tp1)]

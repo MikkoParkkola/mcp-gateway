@@ -264,6 +264,56 @@ async fn the_adopt_rule_is_the_routes_own() {
     );
 }
 
+/// The names the decision set's tick would offer to adopt.
+fn adoptable(listing: &Listing, path: &Path) -> Vec<String> {
+    let finds = adopt_finds(listing, Some(path)).into_iter();
+    finds.map(|find| find.name).collect()
+}
+
+/// The tick asks every 2 s, web UI open or not: with no find, or none the
+/// adopt rule accepts, it answers without loading gateway.yaml.
+#[tokio::test]
+async fn a_tick_with_nothing_to_adopt_never_loads_the_config() {
+    use super::super::config_file::LOADS;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = gateway_file(dir.path(), GATEWAY);
+    let mut refused = find("needs-secret");
+    refused.uncarried = vec!["env.TOKEN".to_string()];
+    let cache = DiscoveryCache::new(Arc::new(Fixed(vec![refused])));
+    let (refused, _) = cache.listing().await.expect("listing");
+    let none = listing(&[]).await;
+    let fresh = listing(&["a"]).await;
+
+    let before = LOADS.get();
+    assert_eq!(adoptable(&none, &path), Vec::<String>::new());
+    assert_eq!(adoptable(&refused, &path), Vec::<String>::new());
+    assert_eq!(LOADS.get(), before, "nothing to adopt, nothing to load");
+
+    // The counter sees a load, and a new server shows at the next ask.
+    assert_eq!(adoptable(&fresh, &path), ["a"]);
+    assert_eq!(LOADS.get(), before + 1);
+}
+
+/// Each ask judges against the gateway.yaml on disk then: a find stops being
+/// adoptable when the file names it or does not load, and is adoptable again
+/// once neither holds.
+#[tokio::test]
+async fn each_tick_judges_by_the_config_as_it_is_then() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let listing = listing(&["a"]).await;
+    let path = gateway_file(dir.path(), GATEWAY);
+    assert_eq!(adoptable(&listing, &path), ["a"]);
+
+    let named = format!("{GATEWAY}  a:\n    http_url: \"http://127.0.0.1:9/mcp\"\n");
+    let broken = "secrets:\n  store: files\nbackends: [\n";
+    for taken in [named.as_str(), broken] {
+        gateway_file(dir.path(), taken);
+        assert_eq!(adoptable(&listing, &path), Vec::<String>::new(), "{taken}");
+        gateway_file(dir.path(), GATEWAY);
+        assert_eq!(adoptable(&listing, &path), ["a"], "after {taken}");
+    }
+}
+
 /// The line discovery logs when gateway.yaml does not load, word for word:
 /// the reader is shared, and discovery's own text must not change with it.
 #[test]
