@@ -33,42 +33,6 @@ impl<S> Accept<TcpStream, S> for Accepted {
     }
 }
 
-/// The options accepted connections were left with, read back from the socket.
-#[cfg(test)]
-pub(super) mod accepted_for_test {
-    use std::net::SocketAddr;
-    use std::sync::Mutex;
-    use std::time::Duration;
-
-    static SEEN: Mutex<Vec<(SocketAddr, bool)>> = Mutex::new(Vec::new());
-
-    pub(super) fn note(stream: &tokio::net::TcpStream) {
-        if let (Ok(peer), Ok(no_delay)) = (stream.peer_addr(), stream.nodelay()) {
-            SEEN.lock().expect("seen").push((peer, no_delay));
-        }
-    }
-
-    /// Connect to `addr` and return whether the accepted end sends small
-    /// packets at once.
-    pub(in crate::gateway::server) async fn sends_at_once(addr: SocketAddr) -> bool {
-        let client = tokio::net::TcpStream::connect(addr).await.expect("connect");
-        let me = client.local_addr().expect("local addr");
-        let accepted = async {
-            loop {
-                let seen = SEEN.lock().expect("seen").clone();
-                if let Some((_, no_delay)) = seen.into_iter().find(|s| s.0 == me) {
-                    return no_delay;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        };
-        let hang_guard = Duration::from_secs(60);
-        tokio::time::timeout(hang_guard, accepted)
-            .await
-            .expect("the connection was accepted")
-    }
-}
-
 /// Serve `app` on the already bound `listener` until `shutdown` resolves.
 ///
 /// Both transports stop the same way (#2147): after the signal the listener
@@ -106,6 +70,42 @@ pub(super) async fn serve(
         .serve(app.into_make_service_with_connect_info::<SocketAddr>())
         .await?;
     Ok(())
+}
+
+/// The options accepted connections were left with, read back from the socket.
+#[cfg(test)]
+pub(super) mod accepted_for_test {
+    use std::net::SocketAddr;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    static SEEN: Mutex<Vec<(SocketAddr, bool)>> = Mutex::new(Vec::new());
+
+    pub(super) fn note(stream: &tokio::net::TcpStream) {
+        if let (Ok(peer), Ok(no_delay)) = (stream.peer_addr(), stream.nodelay()) {
+            SEEN.lock().expect("seen").push((peer, no_delay));
+        }
+    }
+
+    /// Connect to `addr` and return whether the accepted end sends small
+    /// packets at once.
+    pub(in crate::gateway::server) async fn sends_at_once(addr: SocketAddr) -> bool {
+        let client = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        let me = client.local_addr().expect("local addr");
+        let accepted = async {
+            loop {
+                let seen = SEEN.lock().expect("seen").clone();
+                if let Some((_, no_delay)) = seen.into_iter().find(|s| s.0 == me) {
+                    return no_delay;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let hang_guard = Duration::from_secs(60);
+        tokio::time::timeout(hang_guard, accepted)
+            .await
+            .expect("the connection was accepted")
+    }
 }
 
 #[cfg(tp4)]
