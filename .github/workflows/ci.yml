@@ -56,13 +56,13 @@ jobs:
           red-proof/run.sh 86f6c1c0d3 3
           "src/capability/backend/sweep_part.rs src/capability/backend/lock_part.rs"
           an_accept_turns_off_what_a_reload_past_its_last_look_swaps_in
-      - name: "3 the accept frees the lock file right after its write"
+      - name: "3 the lock file is free after the reload's last look, before its swap"
         if: ${{ !cancelled() }}
         timeout-minutes: 30
         run: >-
-          red-proof/run.sh 57f5c196ed 3
-          src/capability/lock_write.rs
-          an_accept_turns_off_what_a_reload_past_its_last_look_swaps_in
+          red-proof/run.sh 655ad01717 3
+          "src/capability/lock_write.rs src/capability/backend_loading.rs"
+          no_other_writer_gets_the_lock_file_until_the_accepts_reload_is_done
       - name: "4 the watcher does not look at the lock"
         if: ${{ !cancelled() }}
         timeout-minutes: 30

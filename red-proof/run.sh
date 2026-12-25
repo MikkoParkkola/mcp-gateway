@@ -20,6 +20,7 @@ rows=(
   1:capability::watcher::lock_tests::a_data_swap_after_an_installs_last_look_is_picked_up_by_the_watcher
   1:capability::watcher::lock_tests::a_data_swap_reloads
   3:gateway::ui::decisions::tests::accept_sweep::an_accept_turns_off_what_a_reload_past_its_last_look_swaps_in
+  3:gateway::ui::decisions::tests::accept_sweep::no_other_writer_gets_the_lock_file_until_the_accepts_reload_is_done
   3:gateway::ui::decisions::tests::accept_sweep::a_discarded_reload_leaves_the_replaced_version_unserved
   3:gateway::ui::decisions::tests::accept_sweep::an_accepts_answer_is_remembered_before_its_item_leaves_the_list
 )
