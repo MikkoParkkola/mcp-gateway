@@ -101,22 +101,6 @@ fn each_node_gets_its_own_npm() {
     }
 }
 
-/// Kills "npm's own configuration stays readable": every layout denies the
-/// `npmrc` in the npm package it opens, where a token may be kept.
-#[test]
-fn every_layout_denies_npms_own_npmrc() {
-    for binary in [
-        BREW,
-        "/opt/homebrew/Cellar/node@22/22.0.5/bin/node",
-        NVM,
-        "/usr/local/bin/node",
-    ] {
-        let found = node(binary).expect(binary);
-        let npmrc = found.npm_package().join("npmrc");
-        assert!(found.rules().denies.contains(&npmrc), "{binary}");
-    }
-}
-
 /// An nvm tree under a temporary user home, with `bin/npx` the link npm
 /// installs, and `bin/node` when `with_node`: the home and npx's path.
 fn npx_tree(with_node: bool) -> (tempfile::TempDir, PathBuf, PathBuf) {

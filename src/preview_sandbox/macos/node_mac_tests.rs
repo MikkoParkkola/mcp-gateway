@@ -145,6 +145,8 @@ fn npms_own_npmrc_is_unreadable_as_a_file_and_through_a_link() {
         "the rest of npm's package reads"
     );
     assert!(!runs(&text, &read(&npmrc)), "the plain file");
+    // The volume may ignore case: another spelling opens the same file.
+    assert!(!runs(&text, &read(&npm.join("NPMRC"))), "in capitals");
 
     let elsewhere = npm.join("kept-elsewhere");
     fs::rename(&npmrc, &elsewhere).expect("move the file");

@@ -75,13 +75,14 @@ const OPENSSL_CONFIG: &str =
 /// How the report names that one file.
 const OPENSSL_READABLE: &str = "/opt/homebrew/etc/openssl@<version>/openssl.cnf";
 
-/// npm's own configuration file in every keg of the store, which is opened
-/// whole: any installed node's may hold a registry token.
-const STORE_NPMRC: &str =
-    r#"(deny file-read* file-write* (regex #"^/opt/homebrew/Cellar/.*/node_modules/npm/npmrc$"))"#;
+/// npm's own configuration file, which may hold a registry token, of every
+/// npm the node rules open: Homebrew's store holds one per installed node.
+/// It comes before the home allow, so a package's own copy of npm in the
+/// home is not touched.
+const NPMRC: &str = r#"(deny file-read* file-write* (regex #"/node_modules/npm/npmrc$"))"#;
 
 /// The report's name for those files.
-const STORE_NPMRC_HIDDEN: &str = "/opt/homebrew/Cellar/<keg>/node_modules/npm/npmrc";
+const NPMRC_HIDDEN: &str = "<any npm>/node_modules/npm/npmrc";
 
 /// What a system path in [`TABLE`] is to the profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,9 +229,9 @@ fn node_rules(node: &Node, lines: &mut Vec<String>, profile: &mut Profile) -> Re
         ));
         profile.hidden.push(tree.display().to_string());
     }
-    if rules.homebrew {
-        lines.push(STORE_NPMRC.to_owned());
-        profile.hidden.push(STORE_NPMRC_HIDDEN.to_owned());
+    lines.push(NPMRC.to_owned());
+    profile.hidden.push(NPMRC_HIDDEN.to_owned());
+    if rules.openssl {
         lines.push(OPENSSL_CONFIG.to_owned());
         profile.readable.push(OPENSSL_READABLE.to_owned());
     }

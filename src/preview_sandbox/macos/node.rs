@@ -131,9 +131,9 @@ pub(super) struct Rules {
     pub(super) files: Vec<PathBuf>,
     /// Trees denied again after the allows.
     pub(super) denies: Vec<PathBuf>,
-    /// Whether the store is opened, which brings two constant rules: each
-    /// keg's `npmrc` denied, and OpenSSL's default configuration reopened.
-    pub(super) homebrew: bool,
+    /// Whether to reopen the one default configuration file that Homebrew's
+    /// OpenSSL reads.
+    pub(super) openssl: bool,
 }
 
 impl Node {
@@ -175,22 +175,21 @@ impl Node {
         )))
     }
 
-    /// npm's own configuration file in the package, where a registry token
-    /// may be kept: as named and, when that leads elsewhere, the real file,
-    /// since Seatbelt matches the resolved path.
-    fn npmrc(&self) -> Vec<PathBuf> {
+    /// The file npm's own `npmrc` really is, when a link leads there: the
+    /// profile's pattern knows the usual place only, and Seatbelt matches
+    /// the resolved path.
+    fn linked_npmrc(&self) -> Option<PathBuf> {
         let named = self.npm_package().join("npmrc");
-        let real = std::fs::canonicalize(&named)
+        std::fs::canonicalize(&named)
             .ok()
-            .filter(|real| *real != named);
-        std::iter::once(named).chain(real).collect()
+            .filter(|real| *real != named)
     }
 
-    /// The layout's rules, npm's own `npmrc` denied in each. Homebrew opens
-    /// the store as a whole (dependency kegs are reached through `opt`, and
-    /// node does not load from its keg alone) plus the shared npm package for
-    /// the plain formula; `etc` and `var` stay denied. The other two open
-    /// node's file and npm's package, and no global package beside it.
+    /// The layout's rules. Homebrew opens the store as a whole (dependency
+    /// kegs are reached through `opt`, and node does not load from its keg
+    /// alone) plus the shared npm package for the plain formula; `etc` and
+    /// `var` stay denied. The other two open node's file and npm's package,
+    /// and no global package beside it.
     pub(super) fn rules(&self) -> Rules {
         match self.layout {
             Layout::Homebrew => {
@@ -201,19 +200,19 @@ impl Node {
                     trees.push(self.npm_package());
                 }
                 let mut denies = vec![prefix.join("etc"), prefix.join("var")];
-                denies.extend(self.npmrc());
+                denies.extend(self.linked_npmrc());
                 Rules {
                     trees,
                     files: Vec::new(),
                     denies,
-                    homebrew: true,
+                    openssl: true,
                 }
             }
             Layout::Nvm(_) | Layout::Installer => Rules {
                 trees: vec![self.npm_package()],
                 files: vec![self.binary.clone()],
-                denies: self.npmrc(),
-                homebrew: false,
+                denies: self.linked_npmrc().into_iter().collect(),
+                openssl: false,
             },
         }
     }
