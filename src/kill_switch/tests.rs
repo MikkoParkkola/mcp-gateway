@@ -563,6 +563,31 @@ fn capability_min_samples_allows_disable_once_reached() {
     assert!(ks.is_capability_disabled("fulcrum", "tool_e"));
 }
 
+/// The key is the names joined by `:`. `a:b` + `c` and `a` + `b:c` share one,
+/// which no call reaches: a tool name with a `:` is refused before it is sent.
+/// A check builds the key once and copies nothing else.
+#[test]
+fn a_capability_check_builds_its_key_once() {
+    let ks = KillSwitch::new();
+    let cfg = cap_cfg_no_min(2, Duration::from_secs(300), 0.5, Duration::from_secs(300));
+    assert!(ks.record_capability_failure("a:b", "c", &cfg));
+    assert_eq!(ks.disabled_capabilities(cfg.cooldown), ["a:b:c"]);
+    for (backend, tool, disabled) in [
+        ("a:b", "c", true),
+        ("a", "b:c", true),
+        ("a", "b", false),
+        ("a:b", "c:", false),
+        ("a:", "b:c", false),
+        ("fulcrum", "a_longer_tool_name", false),
+    ] {
+        let (got, measured) = crate::gateway::alloc_meter::measure(|| {
+            ks.is_capability_disabled_with_cooldown(backend, tool, cfg.cooldown)
+        });
+        assert_eq!(got, disabled, "{backend} {tool}");
+        assert_eq!(measured.calls, 1, "{backend} {tool}: {measured:?}");
+    }
+}
+
 // ── Per-capability: auto-recovery after cooldown ──────────────────────────
 
 #[test]

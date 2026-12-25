@@ -130,6 +130,26 @@ async fn t4_the_view_table_is_pinned_and_both_builders_agree() {
     assert_eq!(via_registry, want, "T4: the view table");
 }
 
+/// Only a scoped grant judges a name against the capability provider's, so
+/// only its view copies that name. Every view still reads the provider live.
+#[test]
+fn an_unscoped_view_copies_no_capability_name() {
+    let meta = meta(&registry());
+    let scope = [CAP.to_string()];
+    for grant in [BackendGrant::Unscoped, BackendGrant::Empty] {
+        let (view, measured) = crate::gateway::alloc_meter::measure(|| meta.scoped(grant));
+        assert!(view.scoped_get("alpha").is_some(), "premise: {grant:?}");
+        assert_eq!(measured.calls, 0, "{grant:?}: {measured:?}");
+    }
+    let absence = || meta.scoped(BackendGrant::Scoped(&scope)).absence(CAP);
+    assert_eq!(absence(), None);
+    meta.set_capabilities(Arc::new(crate::capability::CapabilityBackend::new(
+        "renamed",
+        Arc::new(crate::capability::CapabilityExecutor::new()),
+    )));
+    assert_eq!(absence(), Some(Absence::Unregistered));
+}
+
 /// T5, the forwarders (COV.3): each `*_for` operation answers what the raw
 /// registry answers, whatever its class. Mutants T5-m1..m6: each forwarder
 /// replaced by an empty answer (`None`, an empty list or map, a constant
