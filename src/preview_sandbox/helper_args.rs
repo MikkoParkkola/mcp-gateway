@@ -50,16 +50,20 @@ pub(crate) fn escape_controls(text: &str) -> String {
     out
 }
 
-/// The JSON plan argument `arg`, or the refusal text. A plan can carry
-/// secrets (an environment value, a path), so a decode error is reported by
-/// its kind and position alone: never serde's own words, which quote the
-/// offending value or field name.
+/// The JSON plan argument `arg`, or the refusal text ([`decode_text`]).
 pub(crate) fn decode<T: serde::de::DeserializeOwned>(arg: Option<&OsString>) -> Result<T, String> {
-    use serde_json::error::Category;
     let arg = arg
         .and_then(|a| a.to_str())
         .ok_or("a missing plan argument")?;
-    serde_json::from_str(arg).map_err(|e| {
+    decode_text(arg)
+}
+
+/// The JSON plan in `text`, or the refusal text. Paths and environment values
+/// in a plan can be secret, and serde's own messages quote what they reject,
+/// so an error says only what kind it is and where.
+pub(crate) fn decode_text<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
+    use serde_json::error::Category;
+    serde_json::from_str(text).map_err(|e| {
         let kind = match e.classify() {
             Category::Syntax => "malformed JSON",
             Category::Data => "a field missing, unknown or of the wrong type or value",

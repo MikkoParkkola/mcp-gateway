@@ -262,7 +262,12 @@ pub(super) fn probe_plan(
             ("LC_ALL".into(), "C".into()),
         ],
         mark: format!("probe-{id}"),
-        profile: ProfilePlan { home, protected },
+        profile: ProfilePlan {
+            home,
+            protected,
+            trust: None,
+            proxy: None,
+        },
         cpu: 10,
         processes,
     })

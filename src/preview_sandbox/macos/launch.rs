@@ -310,6 +310,8 @@ fn launch(gateway: &Path, target: &Target, extra: &[PathBuf]) -> Result<Started,
         profile: ProfilePlan {
             home: home.clone(),
             protected: protected.clone(),
+            trust: None,
+            proxy: None,
         },
         cpu: CPU_SECONDS,
         processes: plan_processes(
