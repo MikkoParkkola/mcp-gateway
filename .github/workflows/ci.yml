@@ -195,6 +195,15 @@ jobs:
           set -o pipefail
           cargo test --lib -- fs_read_population 2>&1 | tee "$RUNNER_TEMP/files.txt"
           grep -E '^test result: ok\. [1-9]' "$RUNNER_TEMP/files.txt"
+      # The part is built already; the route reads a preview's end.
+      - name: The preview route's rows, part 3
+        if: ${{ !cancelled() }}
+        env:
+          MCP_GATEWAY_TEST_PART: "3"
+        run: |
+          set -o pipefail
+          cargo test --lib -- gateway::ui::preview::command::tests:: 2>&1 | tee "$RUNNER_TEMP/route.txt"
+          grep -E '::a_detach_past_the_limit_still_names_the_processes \.\.\. ok$' "$RUNNER_TEMP/route.txt"
 
   # Can a preview bring a foreign file into an ordinary folder as its home?
   # Here `code` is the commit that adds .links/.
