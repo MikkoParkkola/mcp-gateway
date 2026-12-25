@@ -28,11 +28,6 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
-    /// The preview root.
-    pub(crate) fn root(&self) -> &Root {
-        &self.root
-    }
-
     /// This gateway run's folder: each preview's folder is made in it.
     pub(crate) fn folder(&self) -> &GatewayFolder {
         &self.folder
@@ -53,6 +48,7 @@ static PREPARED: std::sync::Mutex<Seen> = std::sync::Mutex::new(std::collections
 
 /// Before every preview: the root under `temp` (the system's temporary
 /// directory), prepared once per gateway run with the real tool.
+#[cfg(target_os = "macos")]
 pub(crate) fn prepare_root(temp: &Path) -> Result<Arc<Prepared>, Refusal> {
     prepare_with(&Hdiutil::system(), temp)
 }
