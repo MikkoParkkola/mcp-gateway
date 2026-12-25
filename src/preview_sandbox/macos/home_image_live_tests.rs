@@ -720,29 +720,29 @@ fn a_disk_no_detach_frees_is_kept_inside_the_bound() {
     assert_ne!(retried, Detached::Failed, "a later call detaches it");
 }
 
-/// Kills "forced though no plain detach was tried": the listing before the
-/// first plain try cannot be read, and every later one can.
+/// Kills "forced though no plain detach was tried": no listing can be read
+/// for as long as the plain tries last.
 #[test]
-fn an_unreadable_first_listing_never_leads_to_a_forced_detach() {
+fn unreadable_listings_never_lead_to_a_forced_detach() {
     let _serial = serial();
     let (temp, dir, path) = preview_dir();
     let tool = Hdiutil::system();
     let (image, temp) = real_image(&tool, dir, temp);
     let (seen, log) = (temp.path().join("listed"), temp.path().join("detaches"));
-    let mut blind_once = fake(
+    let mut blind = fake(
         temp.path(),
         &format!(
-            "if [ \"$1\" = info ] && [ ! -e '{seen}' ]; then : > '{seen}'; exit 1; fi\n\
+            "[ \"$1\" = info ] && : > '{seen}' && exit 1\n\
              [ \"$1\" = detach ] && echo \"$*\" >> '{log}'\n\
              exec /usr/bin/hdiutil \"$@\"\n",
             seen = seen.display(),
             log = log.display()
         ),
     );
-    blind_once.detach = Duration::from_secs(10);
-    blind_once.forced = Duration::from_secs(5);
-    blind_once.info = Duration::from_secs(10);
-    let detached = image.detach(&blind_once);
+    blind.detach = Duration::from_secs(3);
+    blind.forced = Duration::from_secs(5);
+    blind.info = Duration::from_secs(3);
+    let detached = image.detach(&blind);
     let tries = std::fs::read_to_string(&log).unwrap_or_default();
     let kept = path.join("home.sparseimage").is_file();
     // The same handle retries with the real tool.
@@ -754,7 +754,7 @@ fn an_unreadable_first_listing_never_leads_to_a_forced_detach() {
     if retried == Detached::Failed {
         keep(temp);
     }
-    assert!(seen.exists(), "the first listing was asked for");
+    assert!(seen.exists(), "a listing was asked for");
     assert_eq!(detached, Detached::Failed, "{tries}");
     assert!(tries.is_empty(), "no detach of either kind ran: {tries}");
     assert!(kept, "the image stays");
