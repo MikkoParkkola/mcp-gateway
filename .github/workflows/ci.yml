@@ -39,20 +39,21 @@ jobs:
           save-if: false
       - name: Formatting
         run: cargo fmt --check
-      # When warnings are only listed, one run names them all, and the last
-      # step still refuses any.
+      # RUSTFLAGS above denies warnings in every build below when they are
+      # fatal: the product code, the library's rows and the integration rows.
       - name: The library as shipped, and with the test door
         timeout-minutes: 40
         run: |
           set -o pipefail
           cargo check --lib 2>&1 | tee "$RUNNER_TEMP/shipped.txt"
           cargo check --lib --features sandbox-fixtures 2>&1 | tee "$RUNNER_TEMP/door.txt"
-      - name: Clippy on the library and the macOS integration rows
+      # The test profile turns the library's own rows on, so clippy reads them.
+      - name: Clippy on the library, its rows and the macOS integration rows
         if: ${{ !cancelled() }}
-        timeout-minutes: 40
+        timeout-minutes: 60
         run: |
-          set -o pipefail
-          cargo clippy --features sandbox-fixtures --lib --test preview_sandbox_macos 2>&1 | tee "$RUNNER_TEMP/clippy.txt"
+          cargo clippy --features sandbox-fixtures --lib --test preview_sandbox_macos
+          cargo clippy --lib --profile test
       - name: The gateway binary the rows start as their helper
         if: ${{ !cancelled() }}
         timeout-minutes: 40
@@ -130,9 +131,3 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 40
         run: cargo test --features sandbox-fixtures --test preview_sandbox_macos --test preview_sandbox_macos_probe
-      - name: No warning in any of the builds
-        if: ${{ !cancelled() }}
-        run: |
-          if grep -h -A 6 -E '^(warning|error)' "$RUNNER_TEMP"/shipped.txt "$RUNNER_TEMP"/door.txt "$RUNNER_TEMP"/clippy.txt "$RUNNER_TEMP"/lib.txt; then
-            exit 1
-          fi
