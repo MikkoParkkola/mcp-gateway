@@ -58,16 +58,22 @@ pub(crate) struct Root {
 }
 
 impl Root {
+    /// Where the root under `temp` lies, canonical; nothing is made.
+    pub(crate) fn place(temp: &Path) -> Result<PathBuf, Refusal> {
+        std::fs::canonicalize(temp)
+            .map(|base| base.join(ROOT_NAME))
+            .map_err(|e| {
+                Refusal::Step(format!(
+                    "finding the temporary directory for the preview home ({e})"
+                ))
+            })
+    }
+
     /// The root under `temp` (production passes the system's temporary
     /// directory): made owner-only when missing, then checked whether it was
     /// just made or found.
     pub(crate) fn open(temp: &Path) -> Result<Self, Refusal> {
-        let base = std::fs::canonicalize(temp).map_err(|e| {
-            Refusal::Step(format!(
-                "finding the temporary directory for the preview home ({e})"
-            ))
-        })?;
-        let path = base.join(ROOT_NAME);
+        let path = Self::place(temp)?;
         match std::fs::DirBuilder::new().mode(0o700).create(&path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}

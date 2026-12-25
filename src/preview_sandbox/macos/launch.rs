@@ -6,6 +6,7 @@
 //! process group, and the memory watchdog over that group. [`Guard`] takes
 //! each over as it is made and ends exactly what it holds, in one order.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -16,7 +17,7 @@ use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 use super::fetch::{self, Access, Npx, Seams};
-use super::home::PreviewDir;
+use super::home::{PreviewDir, Root};
 use super::home_image::root_acl::{Prepared, prepare_root};
 use super::home_image::{Detached, Image};
 use super::node;
@@ -28,6 +29,7 @@ use super::scan::{self, Host, Scanned};
 use super::watchdog::{self, Group as _, Kill, Killing, Leader, ProcessGroup, Watchdog};
 use crate::preview_sandbox::fetch::Fetch;
 use crate::preview_sandbox::helper_args::SANDBOX;
+use crate::preview_sandbox::preview::Ended;
 use crate::preview_sandbox::{
     Isolation, Network, Preview, Refusal, StartFailed, Started, TEARDOWN_CAP, Target,
     UV_NOT_ENABLED,
@@ -36,9 +38,10 @@ use crate::preview_sandbox::{
 /// CPU seconds each preview process may use: the preview's own 30 s.
 const CPU_SECONDS: u64 = 30;
 
-/// How the report states the macOS cleanup: what the teardown does, never
-/// that anything is gone.
-const CLEANUP: &str = "process group killed, then marked escapees; the home image detached";
+/// How the report states the macOS cleanup: what the teardown does and what
+/// it cannot find, never that anything is gone.
+const CLEANUP: &str = "process group killed, then marked escapees; a process the scan cannot \
+     find stays inside the sandbox; the home image detached";
 
 /// One preview, by what has been made of it so far. Each stage is taken
 /// over the moment it exists, so every early return drops into the one
@@ -60,13 +63,14 @@ pub(crate) struct Guard {
     access: Option<Access>,
     /// The escapee scan: the host's in production, a row's own in rows.
     scanner: Scanner,
-    /// Every phase so far ended clean.
-    clean: bool,
+    /// How the phases that are over ended, taken together: a fetch's two
+    /// steps, then the run.
+    ended: Ended,
     /// The teardown ran: the drop has nothing left to do.
     finished: bool,
 }
 
-/// An escapee scan for the preview marked `mark`.
+/// An escapee scan for the preview marked `mark`, and what it found.
 pub(super) type Scanner = fn(mark: &str, kill: Kill, who: scan::Preview) -> Scanned;
 
 /// The host's escapee scan, named at WARN when it did not settle.
@@ -82,17 +86,6 @@ pub(super) fn host_scan(mark: &str, kill: Kill, who: scan::Preview) -> Scanned {
     scanned
 }
 
-/// How one phase ended.
-#[derive(Debug)]
-pub(super) struct PhaseEnd {
-    /// The group was killed, the scan settled and the leader was reaped.
-    pub(super) clean: bool,
-    /// The pids the scan could not confirm ended.
-    pub(super) reported: Vec<u32>,
-    /// Why the memory watchdog stopped the phase, if it did.
-    pub(super) stop: Option<watchdog::Stop>,
-}
-
 impl std::fmt::Debug for Guard {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Guard")
@@ -103,7 +96,7 @@ impl std::fmt::Debug for Guard {
 }
 
 impl Guard {
-    fn new(prepared: Arc<Prepared>, mark: String, scanner: Scanner) -> Self {
+    fn new(prepared: Arc<Prepared>, mark: String) -> Self {
         Self {
             prepared,
             mark,
@@ -114,8 +107,11 @@ impl Guard {
             leader: None,
             watchdog: None,
             access: None,
-            scanner,
-            clean: true,
+            scanner: host_scan,
+            ended: Ended {
+                clean: true,
+                ..Ended::default()
+            },
             finished: false,
         }
     }
@@ -199,30 +195,33 @@ fn exited(pid: u32) -> io::Result<Option<ExitStatus>> {
 impl Guard {
     /// The teardown, blocking: a fetch's way to the proxy closed first, then
     /// the running phase ended, then the home image detached and its folder
-    /// removed. Whether every phase ended clean: if one did not, the home is
-    /// kept (MACOS.6).
-    pub(crate) fn finish(&mut self) -> bool {
+    /// removed, if every phase ended clean; one that did not keeps the home
+    /// (MACOS.6). What is returned covers every phase: the pids each one's
+    /// scan names, and why the watchdog ended one, if it did.
+    pub(crate) fn finish(&mut self) -> Ended {
         self.finished = true;
         self.close_access();
         self.end_phase();
-        self.home(self.clean)
+        let mut ended = std::mem::take(&mut self.ended);
+        ended.clean = self.home(ended.clean);
+        ended
     }
 
     /// End the running phase, blocking, if there is one: (a) the watchdog's
     /// last pass, which hands the leader back; (b) one group kill; (c) the
     /// escapee scan; (d) the leader's reap, bounded by [`TEARDOWN_CAP`]. The
-    /// guard forgets the phase's pid with the reap, which frees it.
-    pub(super) fn end_phase(&mut self) -> PhaseEnd {
-        let mut end = PhaseEnd {
+    /// guard forgets the phase's pid with the reap, which frees it, and adds
+    /// how this phase ended to the preview's own end.
+    pub(super) fn end_phase(&mut self) -> Ended {
+        let mut ended = Ended {
             clean: true,
-            reported: Vec::new(),
-            stop: None,
+            ..Ended::default()
         };
         let leader = match self.watchdog.take() {
             Some(watchdog) => {
                 let finished = watchdog.finish();
-                end.stop = finished.stop;
-                end.clean = finished.killing != Killing::Survived;
+                ended.cause = finished.stop.map(watchdog::Stop::words);
+                ended.clean = finished.killing != Killing::Survived;
                 Some(finished.leader)
             }
             None => self.leader.take(),
@@ -233,13 +232,23 @@ impl Guard {
                 .as_mut()
                 .map_or(Kill::NotTaken, ProcessGroup::kill);
             let scanned = self.scanned(kill);
-            end.clean &= scanned.clean;
-            end.reported = scanned.reported;
-            end.clean &= reap(leader);
+            ended.clean &= scanned.clean;
+            // A settled scan knows what it killed is gone, a refused kill's
+            // process too; an unsettled one knows it of nobody it names.
+            if scanned.clean {
+                ended.killed = scanned.killed;
+            } else {
+                let left = scanned.signalled.into_iter().chain(scanned.reported);
+                ended.left = left.collect::<BTreeSet<_>>().into_iter().collect();
+            }
+            ended.clean &= reap(leader);
         }
         (self.pid, self.group, self.root) = (None, None, None);
-        self.clean &= end.clean;
-        end
+        self.ended.clean &= ended.clean;
+        self.ended.killed.extend(&ended.killed);
+        self.ended.left.extend(&ended.left);
+        self.ended.cause = self.ended.cause.or(ended.cause);
+        ended
     }
 
     /// The escapee scan after the group kill; clean only when it settled.
@@ -304,7 +313,7 @@ impl Drop for Guard {
         if self.finished {
             return;
         }
-        let mut rest = Self::new(Arc::clone(&self.prepared), String::new(), self.scanner);
+        let mut rest = Self::new(Arc::clone(&self.prepared), String::new());
         rest.finished = true;
         let mut taken = std::mem::replace(self, rest);
         // Set before the move: a thread that cannot start drops `taken`
@@ -432,20 +441,35 @@ impl Frame {
     }
 }
 
-/// The launch, blocking: the command check, the root and the home, then the
-/// phases in it.
+impl Command {
+    /// The node this command runs by, if it does.
+    fn node(&self) -> Option<&node::Node> {
+        match self {
+            Self::Plain { node, .. } => node.as_ref(),
+            Self::Npx(npx) => Some(&npx.node),
+        }
+    }
+}
+
+/// Everything from the request to a running preview, on a blocking thread.
+/// The refusals that need nothing made come first: a Mac that cannot end a
+/// preview, a command no preview runs, a home where the profile denies one.
 fn launch(
     request: &Request,
     seams: &Seams,
     dropped: &CancellationToken,
 ) -> Result<Started, Refusal> {
+    can_end(crate::transport::kill_available())?;
     let command = command_of(&request.target, &user_home()?)?;
     let protected = protected_list(&request.extra)?;
     let processes =
         plan_processes(rustix::process::getrlimit(rustix::process::Resource::Nproc).current)?;
-    let prepared = prepare_root(&std::env::temp_dir())?;
+    let temp = std::env::temp_dir();
+    outside_denied(&Root::place(&temp)?, &protected, command.node())?;
+    let prepared = prepare_root(&temp)?;
     let mark = crate::ids::new_v4().simple().to_string();
-    let mut guard = Guard::new(Arc::clone(&prepared), mark.clone(), seams.scanner);
+    let mut guard = Guard::new(Arc::clone(&prepared), mark.clone());
+    guard.scanner = seams.scanner;
     let dir = PreviewDir::make(prepared.root(), prepared.folder().path(), &mark)?;
     let image = guard.image.insert(Image::make(prepared.tool(), dir)?);
     let started = text(image.home().path()).and_then(|home| {
@@ -495,7 +519,11 @@ fn phases(
         }
     };
     let (trust, reached) = fetched.unzip();
-    let isolation = isolation(frame, trust.as_deref(), node.as_ref(), reached)?;
+    let Frame {
+        home, protected, ..
+    } = frame;
+    let mut isolation = isolation(home, protected, trust.as_deref(), node.as_ref())?;
+    isolation.network.fetch = reached;
     let plan = frame.plan(target, env(&frame.home, path), trust, None);
     Ok((spawn(guard, &request.gateway, &plan)?, isolation))
 }
@@ -627,17 +655,50 @@ fn env(home: &str, path: String) -> Vec<(String, String)> {
     ]
 }
 
-/// The report of the run, from the same builder the helper runs the profile
-/// from; `reached` is what a fetch before it could connect to.
+/// Refuse a Mac without the kernel's kill by identity (`available`): there an
+/// escaped process could only be killed by a pid that may be another's by
+/// then. The function's presence decides, never a version number; the text
+/// names the version that is promised.
+fn can_end(available: bool) -> Result<(), Refusal> {
+    if available {
+        return Ok(());
+    }
+    Err(Refusal::Step(
+        "checking that this Mac can end a preview's processes safely (it needs macOS 15 or later)"
+            .to_owned(),
+    ))
+}
+
+/// Refuse, by name, a `root` for the homes that lies in any path the profile
+/// denies, read from the profile's own list. A protected path would win over
+/// the home and the preview would fail at its first write; a system path
+/// would be reopened by the home's own allow.
+fn outside_denied(
+    root: &Path,
+    protected: &[String],
+    node: Option<&node::Node>,
+) -> Result<(), Refusal> {
+    let denied = isolation(&text(root)?, protected, None, node)?.hidden;
+    match denied.iter().find(|denied| root.starts_with(denied)) {
+        None => Ok(()),
+        Some(denied) => Err(Refusal::Step(format!(
+            "placing the preview's home (the temporary folder puts it in {denied}, which no \
+             preview may reach; start the gateway with TMPDIR set to a folder outside it)"
+        ))),
+    }
+}
+
+/// The run's report, from the same builder the helper runs the profile from.
+/// `trust` is the folder a fetch before it trusted.
 fn isolation(
-    frame: &Frame,
+    home: &str,
+    protected: &[String],
     trust: Option<&str>,
     node: Option<&node::Node>,
-    reached: Option<String>,
 ) -> Result<Isolation, Refusal> {
-    let protected: Vec<PathBuf> = frame.protected.iter().map(PathBuf::from).collect();
+    let protected: Vec<PathBuf> = protected.iter().map(PathBuf::from).collect();
     let built = profile::build(&ProfileInputs {
-        home: Path::new(&frame.home),
+        home: Path::new(home),
         protected: &protected,
         reach: Reach::Nothing,
         trust: trust.map(Path::new),
@@ -646,16 +707,21 @@ fn isolation(
     Ok(Isolation {
         os: "macos",
         readable: built.readable,
+        stat_only: built.stat_only,
         hidden: built.hidden,
         writable: built.writable,
         network: Network {
-            fetch: reached,
+            fetch: None,
             run: "none",
         },
         cleanup: CLEANUP,
         memory: watchdog::MEMORY,
     })
 }
+
+#[cfg(test)]
+#[path = "launch_fixture_tests.rs"]
+pub(crate) mod fixture;
 
 #[cfg(tp1)]
 #[cfg(test)]

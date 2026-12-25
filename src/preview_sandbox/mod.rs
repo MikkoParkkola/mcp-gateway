@@ -34,6 +34,7 @@ mod own_paths;
 // run on Linux CI as well as on macOS.
 #[cfg(any(target_os = "macos", all(test, unix)))]
 mod macos;
+pub(crate) mod preview;
 #[cfg(unix)]
 mod proxy;
 #[cfg(target_os = "linux")]
@@ -42,6 +43,10 @@ use linux as os;
 /// no release item).
 #[cfg(all(test, target_os = "linux", feature = "webui"))]
 pub(crate) use linux::route_seam_tests as cold_npx;
+/// The web UI route rows' macOS preview whose watchdog reports `Survived`
+/// (test builds with the web UI only; no release item).
+#[cfg(all(test, target_os = "macos", feature = "webui"))]
+pub(crate) use macos::launch::fixture as macos_launch;
 
 /// Every other OS: no sandbox in this release, so every command preview is
 /// refused. macOS has the helper subcommand already, dark: nothing starts it
@@ -90,6 +95,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
+pub use preview::Preview;
 use serde::Serialize;
 
 /// The command to preview: a program and its arguments, as typed.
@@ -143,127 +149,6 @@ impl Started {
     }
 }
 
-/// The running sandbox of one preview, by its end of life. On Linux the
-/// process is `unshare`, whose kill takes the namespace's PID 1 and
-/// everything in it; dropping a `Preview` kills it too (`kill_on_drop`). On
-/// macOS it is the launch's guard, which holds the home image, the helper's
-/// process group and the memory watchdog; dropping it runs the same teardown
-/// on a thread of its own.
-#[derive(Debug)]
-pub struct Preview {
-    inner: Inner,
-}
-
-#[derive(Debug)]
-enum Inner {
-    Child(tokio::process::Child),
-    #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
-    Guard(Box<macos::launch::Guard>),
-}
-
-/// How often a macOS preview's natural end is looked for: its leader is
-/// read without being reaped, so there is no exit to wait on.
-#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
-const EXIT_POLL: Duration = Duration::from_millis(20);
-
-impl Preview {
-    #[cfg_attr(
-        not(target_os = "linux"),
-        allow(
-            dead_code,
-            reason = "only the Linux launch and the route's rows make one from a process"
-        )
-    )]
-    pub(crate) fn new(child: tokio::process::Child) -> Self {
-        Self {
-            inner: Inner::Child(child),
-        }
-    }
-
-    /// A macOS preview, held by its launch's guard.
-    #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
-    pub(crate) fn guarded(guard: macos::launch::Guard) -> Self {
-        Self {
-            inner: Inner::Guard(Box::new(guard)),
-        }
-    }
-
-    /// Waits for the preview's natural end and gives its exit status.
-    ///
-    /// # Errors
-    ///
-    /// The wait's own error.
-    pub async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
-        match &mut self.inner {
-            Inner::Child(child) => child.wait().await,
-            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
-            // ponytail: a poll, as the leader must stay unreaped; a blocking
-            // waitid on the blocking pool if the 20 ms matters.
-            Inner::Guard(guard) => loop {
-                if let Some(status) = guard.try_wait()? {
-                    return Ok(status);
-                }
-                tokio::time::sleep(EXIT_POLL).await;
-            },
-        }
-    }
-
-    /// The exit status if the preview has ended, without waiting.
-    ///
-    /// # Errors
-    ///
-    /// The check's own error.
-    pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
-        match &mut self.inner {
-            Inner::Child(child) => child.try_wait(),
-            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
-            Inner::Guard(guard) => guard.try_wait(),
-        }
-    }
-
-    /// The preview's own process id while it runs (Linux: `unshare`'s;
-    /// macOS: its group leader's).
-    #[must_use]
-    pub fn id(&self) -> Option<u32> {
-        match &self.inner {
-            Inner::Child(child) => child.id(),
-            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
-            Inner::Guard(guard) => guard.id(),
-        }
-    }
-
-    /// Sends the kill now, without waiting: the teardown starts before any
-    /// task that reaps the preview has run.
-    ///
-    /// # Errors
-    ///
-    /// The kill's own error, for one that has already been reaped.
-    pub fn kill(&mut self) -> std::io::Result<()> {
-        match &mut self.inner {
-            Inner::Child(child) => child.start_kill(),
-            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
-            Inner::Guard(guard) => guard.kill(),
-        }
-    }
-
-    /// Ends the preview: kills it (again, if [`Preview::kill`] already did:
-    /// harmless before the reap, the pid is not yet free) and waits for it
-    /// to be reaped, so the kill cannot reach a reused pid. Whether the reap
-    /// was confirmed; on macOS, whether the whole teardown was clean.
-    pub async fn end(self) -> bool {
-        match self.inner {
-            Inner::Child(mut child) => {
-                let _ = child.start_kill();
-                child.wait().await.is_ok()
-            }
-            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
-            Inner::Guard(mut guard) => tokio::task::spawn_blocking(move || guard.finish())
-                .await
-                .unwrap_or(false),
-        }
-    }
-}
-
 /// What the sandbox enforced, built from the same table that drove the binds,
 /// so the UI cannot describe isolation the host did not provide (SBX.6).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -272,6 +157,10 @@ pub struct Isolation {
     /// Read-only paths. Anything under `hidden` is empty inside even where
     /// it lies below one of these.
     pub readable: Vec<String>,
+    /// Folders of which only the metadata can be read, no listing and no
+    /// contents (macOS). Empty on Linux, and then left out of the answer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) stat_only: Vec<String>,
     /// Paths covered by an empty read-only mount: system secrets and the
     /// gateway's own state, config and data.
     pub hidden: Vec<String>,
@@ -305,6 +194,7 @@ impl Isolation {
                 .chain(&plan.bound_back)
                 .cloned()
                 .collect(),
+            stat_only: Vec::new(),
             hidden: plan.masked.iter().chain(&plan.hidden).cloned().collect(),
             // The fresh home and /tmp, the two writable devices and the PID
             // namespace's own /proc: the mounts the helper leaves writable.

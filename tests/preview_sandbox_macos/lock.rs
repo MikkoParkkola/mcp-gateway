@@ -70,9 +70,9 @@ fn m4_the_home_entry_keeps_its_acl_mode_flags_and_owner() {
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let uid = rustix::process::getuid().as_raw().to_string();
+    let user = rustix::process::getuid().as_raw().to_string();
     let uuid = Command::new("/usr/bin/dsmemberutil")
-        .args(["getuuid", "-u", &uid])
+        .args(["getuuid", "-u", &user])
         .output()
         .unwrap();
     let uuid = String::from_utf8(uuid.stdout).unwrap().trim().to_owned();

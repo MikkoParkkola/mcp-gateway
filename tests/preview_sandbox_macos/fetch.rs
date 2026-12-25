@@ -85,10 +85,13 @@ fn a_fetch_step_reaches_the_proxys_port_and_nothing_else() {
         reached_outside(host, &second);
     }
 
-    // A documentation address: nothing answers there, so only the profile
-    // can be what says no this way.
-    let said = unreached(&rig, port, "192.0.2.1", "443");
-    assert!(said.contains("Operation not permitted"), "{said}");
+    // A documentation address, and the one clouds serve a machine's
+    // credentials from: whether or not anything answers there, only the
+    // profile says no in these words.
+    for (host, at) in [("192.0.2.1", "443"), ("169.254.169.254", "80")] {
+        let said = unreached(&rig, port, host, at);
+        assert!(said.contains("Operation not permitted"), "{host}: {said}");
+    }
 
     // The proxy's own port by name: reached outside, so inside it is the
     // lookup that fails.
