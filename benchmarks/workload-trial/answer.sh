@@ -10,9 +10,15 @@ HERE="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT="${1:?output dir required}"; mkdir -p "$OUT"
 declare -A REF=([old]=v3.5.0 [new]=376cc01197)
 CALLS=300; PORT=29460; GATE=3; ROUNDS=21
+# "cpu": no tracer; the gateway's own processor time and switches, see cpu.py.
+PART="${2:-window}"
+machine() { echo "MACHINE $1: $(nproc) cores, load $(cat /proc/loadavg)"; }
+lscpu; machine "job start"
 
-sudo apt-get update -q
-sudo apt-get install -y -q bpftrace
+if [[ "$PART" == window ]]; then
+  sudo apt-get update -q
+  sudo apt-get install -y -q bpftrace
+fi
 sed "s#\${WORKLOAD_FIXTURE} --protocol-version echo#$HERE/progress_backend.py#" \
   "$HERE/../workload/gateway.workload.yaml" > "$OUT/gateway.yaml"
 grep -q progress_backend.py "$OUT/gateway.yaml"
@@ -24,7 +30,7 @@ for arm in old new; do
     --features a2a,webui,config-export,cost-governance,firewall,discovery,semantic-search,tool-profiles,metrics
   echo "BUILT $arm $(git -C "$HOME/answer/$arm" rev-parse HEAD)"
 done
-uname -rm; nproc; bpftrace --version
+uname -rm
 
 # pass <old|new> <plain|waited|probe> <name>: a fresh gateway, warm-up, 300 calls.
 pass() {
@@ -42,11 +48,26 @@ pass() {
            --after "sudo pkill -INT -x bpftrace; timeout 60 sh -c 'while pgrep -x bpftrace > /dev/null; do sleep 0.2; done'")
   elif [[ "$2" == waited ]]; then
     hooks=(--before "sleep 6")
+  elif [[ "$2" == cpu ]]; then
+    # Two seconds without a call first: what the gateway burns by itself.
+    local snap="python3 $HERE/count_snap.py $gw $out"
+    hooks=(--before "$snap.idle; sleep 2; $snap.start" --after "$snap.end")
   fi
   python3 "$HERE/count_client.py" "$PORT" --calls "$CALLS" "${hooks[@]}" > "$out.json"
   kill "$gw"; wait "$gw" || true
   if [[ "$2" == probe ]]; then python3 "$HERE/answer.py" gate "$out" || { cat "$out.err"; exit 1; }; fi
 }
+
+if [[ "$PART" == cpu ]]; then
+  machine "first round"
+  for ((i = 1; i <= ROUNDS; i++)); do
+    if ((i % 2)); then pass old cpu "round$i"; pass new cpu "round$i"
+    else pass new cpu "round$i"; pass old cpu "round$i"; fi
+  done
+  machine "last round"
+  python3 "$HERE/cpu.py" "$OUT" "$ROUNDS"
+  exit
+fi
 
 for ((i = 1; i <= GATE; i++)); do pass old probe "gate$i"; pass new probe "gate$i"; done
 echo "GATE passed"
