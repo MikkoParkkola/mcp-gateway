@@ -1,0 +1,9 @@
+--- a/src/transport/notification_sink.rs
++++ b/src/transport/notification_sink.rs
+@@ -193,5 +193,6 @@
+     while let Ok(notification) = rx.try_recv() {
+         drained.push(notification);
+     }
++    drop(rx);
+     (out, drained)
+ }
