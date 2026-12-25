@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Parameter substitution, response extraction, and cache-key helpers.
 
+use std::sync::LazyLock;
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use regex::Regex;
 use reqwest::Response;
 use serde_json::Value;
 
@@ -10,6 +13,29 @@ use crate::{Error, Result};
 
 use super::xml::xml_to_json;
 use super::{super::RestConfig, CapabilityExecutor};
+
+/// A `{name}` in a template; `name` holds no brace.
+static PLACEHOLDER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\{[^{}]+\}").expect("the placeholder pattern compiles"));
+
+/// What templates are filled from.
+#[derive(Clone, Copy)]
+pub(super) struct TemplateParams<'a> {
+    /// Every parameter: the caller's over the operator's `static_params`.
+    pub(super) all: &'a Value,
+    /// Those the caller sent. Any other in `all` is the operator's.
+    pub(super) caller: &'a Value,
+}
+
+impl<'a> TemplateParams<'a> {
+    /// Parameters that all come from the caller.
+    pub(super) fn from_caller(params: &'a Value) -> Self {
+        Self {
+            all: params,
+            caller: params,
+        }
+    }
+}
 
 fn graphql_error_message(body: &Value) -> Option<String> {
     let errors = body.get("errors").and_then(Value::as_array)?;
@@ -140,29 +166,78 @@ impl CapabilityExecutor {
 
     /// Substitute `{param}` references in a string template.
     ///
-    /// After placeholder substitution, `{keychain.X}` and `{env.VAR}` secrets
-    /// are resolved via [`SecretResolver`](crate::secrets::SecretResolver).
-    pub(super) fn substitute_string(&self, template: &str, params: &Value) -> Result<String> {
-        let mut result = template.to_string();
+    /// One scan of the template fills parameters and resolves `{keychain.X}`
+    /// and `{env.VAR}` secrets via
+    /// [`SecretResolver`](crate::secrets::SecretResolver). A caller's value
+    /// goes in as it is and is never scanned: its `{env.NAME}` or `{other}`
+    /// stays that text. An operator's value is a template of its own.
+    pub(super) fn substitute_string(
+        &self,
+        template: &str,
+        params: TemplateParams<'_>,
+    ) -> Result<String> {
+        self.fill_text(template, params, &mut Vec::new())
+    }
 
-        if let Value::Object(map) = params {
-            for (key, value) in map {
-                let placeholder = format!("{{{key}}}");
-                if result.contains(&placeholder) {
-                    let value_str = match value {
-                        Value::String(s) => s.clone(),
-                        Value::Number(n) => n.to_string(),
-                        Value::Bool(b) => b.to_string(),
-                        Value::Null => String::new(),
-                        _ => serde_json::to_string(value).unwrap_or_default(),
-                    };
-                    result = result.replace(&placeholder, &value_str);
+    /// `open` names the operator values being filled: one that names itself,
+    /// directly or through another, stays a placeholder there.
+    fn fill_text(
+        &self,
+        template: &str,
+        params: TemplateParams<'_>,
+        open: &mut Vec<String>,
+    ) -> Result<String> {
+        let mut result = String::with_capacity(template.len());
+        let mut done = 0;
+        for found in PLACEHOLDER.find_iter(template) {
+            result.push_str(&template[done..found.start()]);
+            done = found.end();
+            let placeholder = found.as_str();
+            let key = &placeholder[1..placeholder.len() - 1];
+            if key.starts_with("env.") || key.starts_with("keychain.") {
+                result.push_str(&self.secret_resolver.resolve(placeholder)?);
+                continue;
+            }
+            match params.all.get(key) {
+                Some(value) if params.caller.get(key).is_some() => {
+                    result.push_str(&as_text(value));
                 }
+                Some(value) if !open.iter().any(|name| name == key) => {
+                    open.push(key.to_string());
+                    let filled = self.fill_operator_value(value, params, open)?;
+                    open.pop();
+                    result.push_str(&as_text(&filled));
+                }
+                _ => result.push_str(placeholder),
             }
         }
-
-        result = self.secret_resolver.resolve(&result)?;
+        result.push_str(&template[done..]);
         Ok(result)
+    }
+
+    /// An operator's `value` with each string and key in it filled on its own:
+    /// text that goes in stays inside its string.
+    fn fill_operator_value(
+        &self,
+        value: &Value,
+        params: TemplateParams<'_>,
+        open: &mut Vec<String>,
+    ) -> Result<Value> {
+        Ok(match value {
+            Value::String(text) => Value::String(self.fill_text(text, params, open)?),
+            Value::Array(items) => (items.iter())
+                .map(|item| self.fill_operator_value(item, params, open))
+                .collect::<Result<_>>()?,
+            Value::Object(map) => {
+                let mut filled = serde_json::Map::new();
+                for (key, item) in map {
+                    let key = self.fill_text(key, params, open)?;
+                    filled.insert(key, self.fill_operator_value(item, params, open)?);
+                }
+                Value::Object(filled)
+            }
+            other => other.clone(),
+        })
     }
 
     /// Resolve a map of string templates to `(key, value)` query-param pairs.
@@ -172,7 +247,7 @@ impl CapabilityExecutor {
     pub(super) fn substitute_params(
         &self,
         template: &std::collections::HashMap<String, String>,
-        params: &Value,
+        params: TemplateParams<'_>,
     ) -> Result<Vec<(String, String)>> {
         let mut result = Vec::new();
 
@@ -225,7 +300,11 @@ impl CapabilityExecutor {
     /// original typed value (integer, boolean, etc.) rather than its string
     /// representation. Null and unresolved placeholders are dropped from
     /// object fields.
-    pub(super) fn substitute_value(&self, template: &Value, params: &Value) -> Result<Value> {
+    pub(super) fn substitute_value(
+        &self,
+        template: &Value,
+        params: TemplateParams<'_>,
+    ) -> Result<Value> {
         match template {
             Value::String(s) => self.substitute_string_value(s, params),
             Value::Object(map) => self.substitute_object_value(map, params),
@@ -259,12 +338,12 @@ impl CapabilityExecutor {
 
     // ── Private decomposition helpers ─────────────────────────────────────────
 
-    fn substitute_string_value(&self, s: &str, params: &Value) -> Result<Value> {
+    fn substitute_string_value(&self, s: &str, params: TemplateParams<'_>) -> Result<Value> {
         let trimmed = s.trim();
         // Pure placeholder like "{priority}" → preserve original typed value
         if is_pure_placeholder(trimmed) {
             let key = &trimmed[1..trimmed.len() - 1];
-            if let Some(value) = params.as_object().and_then(|m| m.get(key)) {
+            if let Some(value) = params.all.get(key) {
                 return Ok(if value.is_null() {
                     Value::Null
                 } else {
@@ -287,7 +366,7 @@ impl CapabilityExecutor {
     fn substitute_object_value(
         &self,
         map: &serde_json::Map<String, Value>,
-        params: &Value,
+        params: TemplateParams<'_>,
     ) -> Result<Value> {
         let mut result = serde_json::Map::new();
         for (k, v) in map {
@@ -308,6 +387,15 @@ impl CapabilityExecutor {
 }
 
 // ── Free helpers ─────────────────────────────────────────────────────────────
+
+/// How a parameter reads inside a text template.
+fn as_text(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
 
 /// Returns `true` when `s` is a single `{key}` placeholder (not a secret ref).
 fn is_pure_placeholder(s: &str) -> bool {

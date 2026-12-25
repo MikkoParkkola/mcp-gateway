@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::super::super::{AuthConfig, RestConfig};
 use super::super::CapabilityExecutor;
+use super::TemplateParams;
 use crate::secrets::SecretResolver;
 
 const OWNED: &str = "gateway-owned";
@@ -42,7 +43,11 @@ fn assert_no_secret(sent: &str, place: &str) {
 }
 
 /// The body `config` sends for `params`.
-fn sent_body(executor: &CapabilityExecutor, config: &RestConfig, params: &Value) -> String {
+fn sent_body(
+    executor: &CapabilityExecutor,
+    config: &RestConfig,
+    params: TemplateParams<'_>,
+) -> String {
     let request = executor.client.post("https://api.example.com/");
     let request = executor
         .attach_request_body(request, config, params)
@@ -62,7 +67,10 @@ fn a_query_parameter_sends_a_caller_reference_as_text() {
     for reference in REFERENCES {
         let caller = format!("see {reference}");
         let sent = executor()
-            .substitute_params(&one("q", "{q}"), &json!({ "q": caller }))
+            .substitute_params(
+                &one("q", "{q}"),
+                TemplateParams::from_caller(&json!({ "q": caller })),
+            )
             .expect("substitutes");
         assert_no_secret(&sent[0].1, "query");
         assert_eq!(sent, [("q".to_string(), caller)]);
@@ -75,7 +83,10 @@ fn a_query_parameter_sends_a_caller_reference_as_text() {
 fn a_bare_caller_reference_in_a_query_parameter_is_left_out() {
     for reference in REFERENCES {
         let sent = executor()
-            .substitute_params(&one("q", "{q}"), &json!({ "q": reference }))
+            .substitute_params(
+                &one("q", "{q}"),
+                TemplateParams::from_caller(&json!({ "q": reference })),
+            )
             .expect("substitutes");
         assert!(sent.is_empty(), "{reference} was sent expanded");
     }
@@ -90,7 +101,11 @@ async fn a_header_sends_a_caller_reference_as_text() {
             ..RestConfig::default()
         };
         let sent = executor()
-            .build_headers(&config, &AuthConfig::default(), &json!({ "q": caller }))
+            .build_headers(
+                &config,
+                &AuthConfig::default(),
+                TemplateParams::from_caller(&json!({ "q": caller })),
+            )
             .await
             .expect("headers");
         let sent = sent["x-note"].to_str().expect("text");
@@ -124,7 +139,11 @@ fn a_text_body_sends_a_caller_reference_as_text() {
             body_content_type: "text/plain".to_string(),
             ..RestConfig::default()
         };
-        let sent = sent_body(&executor(), &config, &json!({ "q": reference }));
+        let sent = sent_body(
+            &executor(),
+            &config,
+            TemplateParams::from_caller(&json!({ "q": reference })),
+        );
         assert_no_secret(&sent, "text body");
         assert_eq!(sent, format!("SELECT '{reference}'"));
     }
@@ -137,7 +156,11 @@ fn a_json_body_sends_a_caller_reference_as_text_at_every_depth() {
             body: Some(json!({ "note": "x {q}", "outer": { "list": [{ "deep": "y {q}" }] } })),
             ..RestConfig::default()
         };
-        let sent = sent_body(&executor(), &config, &json!({ "q": reference }));
+        let sent = sent_body(
+            &executor(),
+            &config,
+            TemplateParams::from_caller(&json!({ "q": reference })),
+        );
         assert_no_secret(&sent, "JSON body");
         let sent: Value = serde_json::from_str(&sent).expect("JSON");
         assert_eq!(
@@ -153,7 +176,10 @@ fn a_json_body_sends_a_caller_reference_as_text_at_every_depth() {
 #[test]
 fn a_reference_in_the_template_still_resolves() {
     let sent = executor()
-        .substitute_string("{q}:{keychain.fixture}:{env.PATH}", &json!({ "q": "cats" }))
+        .substitute_string(
+            "{q}:{keychain.fixture}:{env.PATH}",
+            TemplateParams::from_caller(&json!({ "q": "cats" })),
+        )
         .expect("substitutes");
     assert_eq!(sent, format!("cats:{OWNED}:{}", path_variable()));
 }
@@ -164,7 +190,10 @@ fn a_reference_in_the_template_still_resolves() {
 fn a_caller_argument_named_like_a_reference_does_not_replace_it() {
     let params = json!({ "keychain.fixture": "caller", "env.PATH": "caller" });
     let sent = executor()
-        .substitute_string("{keychain.fixture}:{env.PATH}", &params)
+        .substitute_string(
+            "{keychain.fixture}:{env.PATH}",
+            TemplateParams::from_caller(&params),
+        )
         .expect("substitutes");
     assert_eq!(sent, format!("{OWNED}:{}", path_variable()));
 }
@@ -174,7 +203,7 @@ fn a_caller_argument_named_like_a_reference_does_not_replace_it() {
 fn a_value_that_names_another_argument_is_not_expanded_again() {
     let params = json!({ "a": "{b}", "b": "{a}" });
     let sent = executor()
-        .substitute_string("{a}/{b}", &params)
+        .substitute_string("{a}/{b}", TemplateParams::from_caller(&params))
         .expect("substitutes");
     assert_eq!(sent, "{b}/{a}");
 }
@@ -186,8 +215,11 @@ fn pieces_that_spell_a_reference_together_stay_text() {
     let params = json!({ "a": "{en", "b": "v.PATH}", "open": "{env.", "name": "env.PATH" });
     for template in ["{a}{b}", "{open}PATH}", "{{name}}"] {
         let sent = executor()
-            .substitute_string(template, &params)
+            .substitute_string(template, TemplateParams::from_caller(&params))
             .expect("substitutes");
         assert_eq!(sent, "{env.PATH}", "{template}");
     }
 }
+
+#[path = "params_static_tests.rs"]
+mod static_rows;

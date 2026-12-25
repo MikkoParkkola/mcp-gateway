@@ -139,7 +139,9 @@ fn test_substitute_string() {
         "score": 100
     });
 
-    let result = executor.substitute_string(template, &params).unwrap();
+    let result = executor
+        .substitute_string(template, TemplateParams::from_caller(&params))
+        .unwrap();
     assert_eq!(result, "Hello World, your score is 100");
 }
 
@@ -271,7 +273,9 @@ fn test_substitute_params_skips_unresolved_placeholders() {
     template.insert("static_val".to_string(), "hello".to_string());
 
     let params = serde_json::json!({"name": "world"});
-    let result = executor.substitute_params(&template, &params).unwrap();
+    let result = executor
+        .substitute_params(&template, TemplateParams::from_caller(&params))
+        .unwrap();
 
     // resolved and static_val should be present, unresolved should be filtered
     let keys: Vec<&str> = result.iter().map(|(k, _)| k.as_str()).collect();
@@ -455,7 +459,13 @@ fn static_params_flow_into_query_params() {
     let caller_params = serde_json::json!({});
     let effective = config.merge_with_static_params(&caller_params);
     let resolved = executor
-        .substitute_params(&config.params, &effective)
+        .substitute_params(
+            &config.params,
+            TemplateParams {
+                all: &effective,
+                caller: &caller_params,
+            },
+        )
         .unwrap();
 
     let map: std::collections::HashMap<_, _> = resolved.into_iter().collect();
@@ -648,7 +658,10 @@ fn body_content_type_text_plain_uses_raw_string_body() {
 
     // substitute_string is the path taken for plain-text bodies.
     let sql = executor
-        .substitute_string(config.body.as_ref().unwrap().as_str().unwrap(), &params)
+        .substitute_string(
+            config.body.as_ref().unwrap().as_str().unwrap(),
+            TemplateParams::from_caller(&params),
+        )
         .unwrap();
 
     assert!(

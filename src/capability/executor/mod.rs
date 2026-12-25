@@ -24,6 +24,7 @@ mod params;
 pub mod rest;
 mod xml;
 
+use params::TemplateParams;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -391,6 +392,10 @@ impl CapabilityExecutor {
         // Merge static_params (capability-defined fixed values) with caller params.
         // Caller-supplied values always win on key collision.
         let effective_params = config.merge_with_static_params(params);
+        let template_params = TemplateParams {
+            all: &effective_params,
+            caller: params,
+        };
         let params = effective_params.as_ref();
 
         let url = self.build_url(config, params)?;
@@ -405,7 +410,9 @@ impl CapabilityExecutor {
 
         // Add headers; skip Authorization when auth.param is set (credential
         // goes as a query param instead of a header).
-        let headers = self.build_headers(config, &capability.auth, params).await?;
+        let headers = self
+            .build_headers(config, &capability.auth, template_params)
+            .await?;
         request = request.headers(headers);
 
         // Inject auth credential as a query parameter when auth.param is specified
@@ -419,7 +426,7 @@ impl CapabilityExecutor {
 
         // Add query parameters (from config.params with substitution)
         if !config.params.is_empty() {
-            let query_params = self.substitute_params(&config.params, params)?;
+            let query_params = self.substitute_params(&config.params, template_params)?;
             request = request.query(&query_params);
         }
 
@@ -443,7 +450,7 @@ impl CapabilityExecutor {
         // Add body for POST/PUT/PATCH
         let method_upper = config.method.to_uppercase();
         if matches!(method_upper.as_str(), "POST" | "PUT" | "PATCH") {
-            request = self.attach_request_body(request, config, params)?;
+            request = self.attach_request_body(request, config, template_params)?;
         }
 
         let timeout = Duration::from_secs(provider.timeout);
@@ -516,7 +523,7 @@ impl CapabilityExecutor {
         &self,
         config: &RestConfig,
         auth: &super::AuthConfig,
-        params: &Value,
+        params: TemplateParams<'_>,
     ) -> Result<HeaderMap> {
         let mut headers = HeaderMap::new();
 
@@ -630,7 +637,7 @@ impl CapabilityExecutor {
         &self,
         mut request: reqwest::RequestBuilder,
         config: &RestConfig,
-        params: &Value,
+        params: TemplateParams<'_>,
     ) -> Result<reqwest::RequestBuilder> {
         let use_plain_text = config.body_content_type.eq_ignore_ascii_case("text/plain");
 
@@ -650,10 +657,10 @@ impl CapabilityExecutor {
                 let body = self.substitute_value(body_template, params)?;
                 request = request.json(&body);
             }
-        } else if !params.is_null() && params.as_object().is_some_and(|o| !o.is_empty()) {
+        } else if params.all.as_object().is_some_and(|o| !o.is_empty()) {
             // No body template — use input params directly as body.
             // Enables LLM APIs where the input IS the request body.
-            request = request.json(params);
+            request = request.json(params.all);
         }
         Ok(request)
     }

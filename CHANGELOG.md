@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **A caller's argument can no longer make a capability send the gateway's own
+  secrets.** An argument holding `{env.NAME}` or `{keychain.NAME}` was replaced
+  with that environment variable or keychain entry when a template put it into
+  a query parameter, a header or a body, and went out with the request. An
+  argument named `env.NAME` could also take the place of the template's own
+  reference. In those places an argument is now plain text: it is not expanded
+  as a reference or as the name of another argument. Affected: 2.1.0 up to
+  3.5.5, with a capability that puts an argument into one of those places. What
+  to do: upgrade; if callers or agents you do not trust could call such a
+  capability, replace the secrets the gateway process can read from its
+  environment and keychain.
+  References in the capability's own templates and in its `static_params`
+  resolve as before. What changes: a caller that passed a reference on purpose
+  now sends that text, except where the text looks like an unfilled
+  placeholder: a query parameter whose value starts with `{` is left out, and
+  so is a JSON body field whose whole value is in braces with no space, both
+  as before; and a reference whose name is itself built from an argument,
+  `{env.{name}}`, no longer resolves.
+
 ### Fixed
 
 - **The release pipeline signs the `-full` image again.** The step that checks
