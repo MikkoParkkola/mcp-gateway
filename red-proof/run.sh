@@ -24,6 +24,8 @@ rows=(
   3:gateway::ui::decisions::tests::changed::a_copy_sent_after_a_dropped_accept_finished_gets_its_answer
   3:gateway::ui::decisions::tests::accept_sweep::a_tick_from_before_an_accept_does_not_list_its_item_again
   3:gateway::ui::decisions::tests::accept_sweep::a_change_after_an_accept_is_still_listed
+  3:gateway::ui::decisions::tests::accept_sweep::an_accepts_answer_is_remembered_before_its_item_leaves_the_list
+  3:gateway::ui::decisions::tests::accept_sweep::a_retry_while_the_accepted_item_is_still_listed_gets_the_answer
   3:gateway::ui::decisions::tests::changed::unlisted_files_that_do_not_parse_are_each_listed_as_not_loadable
   3:gateway::ui::decisions::tests::changed::accepting_an_unlisted_file_that_does_not_parse_says_not_loadable
   4:gateway::server::startup_owner::startup_owner_tests::a_failed_attempt_is_logged_with_its_number_and_its_error

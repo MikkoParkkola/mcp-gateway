@@ -86,7 +86,7 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 30
         run: >-
-          red-proof/run.sh cb4c0bcf6206cc0a5b3bf4dd03b1943149ad785b 3
+          red-proof/run.sh 997d109cf50bd2738d3837cc3776b9244113599c 3
           src/gateway/ui/decisions/accept.rs
           a_copy_of_an_accept_dropped_after_its_rename_writes_nothing
       - name: "6 the work is cancelled with the request"
@@ -96,6 +96,15 @@ jobs:
           red-proof/run.sh 72ec07e67cd8634283ca62fef802464ac4303a18 3
           src/gateway/ui/decisions/accept.rs
           a_copy_sent_after_a_dropped_accept_finished_gets_its_answer
+          an_accepts_answer_is_remembered_before_its_item_leaves_the_list
+      - name: "7 the list drops the item before the answer is remembered"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: >-
+          red-proof/run.sh b7faf4c23e 3
+          "src/gateway/ui/decisions/accept.rs src/gateway/ui/decisions/resolve.rs"
+          an_accepts_answer_is_remembered_before_its_item_leaves_the_list
+          a_retry_while_the_accepted_item_is_still_listed_gets_the_answer
       - name: "lint: the whole crate, warnings denied"
         if: ${{ !cancelled() }}
         timeout-minutes: 60
