@@ -1,0 +1,45 @@
+name: Cache review rows (throwaway)
+
+# The cache's limit rows on the final head, then with the old eviction count.
+# No action is used: the repository is public and the runners have rustup.
+on:
+  push:
+    branches: ["throwaway/cache-review-*"]
+
+permissions: {}
+
+env:
+  CARGO_BUILD_JOBS: "2"
+  MCP_GATEWAY_TEST_PART: "3"
+
+jobs:
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Get the source and the compiler
+        run: |
+          git clone -q "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git switch -q --detach "$GITHUB_SHA"
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup override set 1.99.1
+      - name: More swap, for the lib test binary
+        run: |
+          sudo fallocate -l 8G /probe.swap
+          sudo chmod 600 /probe.swap
+          sudo mkswap /probe.swap && sudo swapon /probe.swap
+      - name: Green on the final head
+        run: |
+          set -o pipefail
+          python3 scripts/ci/shard_tests.py with-home -- cargo test --lib -- cache::limits_tests | tee green.log
+          grep -q "^test cache::limits_tests::parallel_evictions_drop_one_eighth_between_them ... ok" green.log
+          grep -q "^test cache::limits_tests::parallel_stores_never_leave_more_than_the_limit ... ok" green.log
+      - name: Red with the old eviction count, that row alone
+        run: |
+          git checkout -q e3cac4e3f4 -- src/cache/limits.rs
+          git diff --cached
+          python3 scripts/ci/shard_tests.py with-home -- cargo test --lib -- cache::limits_tests > red.log 2>&1 || true
+          grep -E -A3 "^test |^error|panicked at|test result" red.log
+          grep -q "^test cache::limits_tests::parallel_evictions_drop_one_eighth_between_them ... FAILED" red.log
+          grep -q "answers stay" red.log
+          grep -q "; 1 failed;" red.log
