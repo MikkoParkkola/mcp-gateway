@@ -17,7 +17,7 @@ on:
       run:
         description: "the proof, or the breaks its rows must notice"
         type: choice
-        options: [proof, short, rounds, breaks, links]
+        options: [proof, short, rounds, watchdog, breaks, links]
         default: proof
 
 permissions:
@@ -207,6 +207,27 @@ jobs:
           set -o pipefail
           cargo test --lib -- gateway::ui::preview::command::tests:: 2>&1 | tee "$RUNNER_TEMP/route.txt"
           grep -E '::a_detach_past_the_limit_still_names_the_processes \.\.\. ok$' "$RUNNER_TEMP/route.txt"
+
+  # The lowered-bound row alone. Here `code` is the commit that switches the
+  # watchdog off, so this job is meant to end red, at the row's kill check.
+  watchdog:
+    name: The lowered bound without a watchdog
+    if: inputs.run == 'watchdog'
+    timeout-minutes: 60
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.code }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: The one row, part 1
+        run: cargo test --lib -- --exact preview_sandbox::macos::watchdog::tests::a_real_group_past_a_lowered_bound_is_killed_and_one_under_it_ends_unharmed
 
   # Only what the last proof found red, before the next whole one.
   short:
