@@ -413,7 +413,8 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   Refused, it can still have unmounted the volume and left the disk busy for up to about 3 s (macOS 26.7.3
   under load: 8 of 320 forced detaches, each finished by a later detach), so the plain tries go on after it,
   each behind its own fresh read, until the forced detach's own 5 s are up. An unknown read says nothing
-  about our image, so the plain tries read again within their own time. When no
+  about our image, so the plain tries read again within their own time; with an `hdiutil` that cannot start
+  at all, a teardown therefore takes up to 20 s to report the image as left. When no
   plain detach ran (no read authorized one, or the tool could not start), force is ruled out; the
   teardown still goes on when a fresh check proves the image already detached, and otherwise fails and
   can be called again. This closes the reused-disk-number
