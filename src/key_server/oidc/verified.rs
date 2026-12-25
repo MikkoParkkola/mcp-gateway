@@ -141,13 +141,21 @@ impl VerifiedIdentity {
     /// (a non-empty, non-blank issuer and subject). The first argument is the proof that
     /// the source's own checks ran: only the module that ran them can make it.
     pub(crate) fn checked(
-        _: Provenance,
+        provenance: Provenance,
         issuer: String,
         subject: String,
         email: String,
         name: Option<String>,
         groups: Vec<String>,
     ) -> Option<Self> {
+        // A received gateway assertion stored before 4.0.0 under the bare
+        // issuer named whoever shared its `sub`: every stored read of one
+        // reads back as no one.
+        if provenance.reads_own_store()
+            && issuer == crate::key_server::email_trust::ASSERTION_ISSUER
+        {
+            return None;
+        }
         crate::identity_grants::names_someone(&issuer, &subject).then_some(Self {
             subject,
             email,
@@ -348,6 +356,14 @@ impl Provenance {
     /// The provenance test rows pass to [`VerifiedIdentity::checked`].
     pub(crate) const fn for_test() -> Self {
         Self::Test
+    }
+}
+
+impl Provenance {
+    /// Whether the fields came back from this gateway's own store. Takes the
+    /// proof by value: [`VerifiedIdentity::checked`] spends it here.
+    fn reads_own_store(self) -> bool {
+        matches!(self, Self::OwnStore(_))
     }
 }
 
