@@ -97,7 +97,8 @@ fn parallel_stores_never_leave_more_than_the_limit() {
         }
     });
     let most = most.load(Ordering::Relaxed);
-    assert!(most <= max, "{most} bytes stayed after one round");
+    // One: over all rounds together, some store was let in.
+    assert!((1..=max).contains(&most), "at most {most} bytes stayed");
 }
 
 /// An answer refreshed after its age was read is not the old one any more.
