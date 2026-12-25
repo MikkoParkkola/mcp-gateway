@@ -21,9 +21,9 @@ GUIDE = "docs/UPGRADING-4.0.md"
 NOTES = "docs/release/v4.0.0-release-notes-DRAFT.md"
 HEAD = "| Item | The start is refused when |\n|---|---|\n"
 SECTION = re.compile(r"^## (\d+)\. (.+)\n\n\*\*Startup:\*\* ((?:.+\n)+)", re.M)
-CONDITION = re.compile(r"^refuses to start, (?:only )?(?:when |if )?(.+)$")
-# A detail that says what the error names, not when it comes.
-NOT_A_CONDITION = ("naming ", "with ")
+# Only a detail that reads on from "refused when": a "for ...", "with ..." or "naming ..."
+# leans on the title or says what the error names, so the title is clearer.
+CONDITION = re.compile(r"^refuses to start, (?:only )?(?:when |if |(?=while ))(.+)$")
 
 
 def refusals(guide: str) -> dict[int, tuple[str, str]]:
@@ -33,7 +33,7 @@ def refusals(guide: str) -> dict[int, tuple[str, str]]:
         for clause in " ".join(marker.split()).split("; "):
             if clause.startswith("refuses to start"):
                 match = CONDITION.match(clause)
-                when = match[1] if match and not match[1].startswith(NOT_A_CONDITION) else title
+                when = match[1] if match else title
                 out[int(number)] = (title, when.rstrip(".").replace("|", "\\|"))
     return out
 

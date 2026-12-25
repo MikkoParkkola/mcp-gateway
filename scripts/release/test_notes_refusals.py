@@ -47,6 +47,9 @@ class Rows(unittest.TestCase):
         self.assertEqual(items[2][1], "`x.y` is empty or `a\\|b`")
         self.assertEqual((items[3][1], items[4][1]), ("Three", "Four"))
         self.assertNotIn(1, items)
+        for detail, when in (("only for such a name", "T"), ("only while x is on", "while x is on"), ("if y", "y")):
+            guide = f"## 5. T\n\n**Startup:** refuses to start, {detail}\n\nText.\n"
+            self.assertEqual(nr.refusals(guide)[5][1], when, detail)
 
     def test_write_completes_the_table_and_keeps_every_hand_written_word(self):
         filled = nr.fill(GUIDE, NOTES)
