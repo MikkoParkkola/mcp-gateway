@@ -5,7 +5,7 @@ SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 # Google Workspace through Google's hosted MCP servers
 
-Note for 4.0.0: carried from `main` as written. 4.0 already does the D1 lookup, and it accepts Google's two issuer spellings by itself, so the `oauth.issuer` setting of D2 does not exist there.
+Note for 4.0.0: carried from `main` as written, except that D6 no longer gives the path of a private capabilities folder. 4.0 already does the D1 lookup, and it accepts Google's two issuer spellings by itself, so the `oauth.issuer` setting of D2 does not exist there.
 
 Status: design, awaiting review.
 
@@ -213,7 +213,7 @@ passes, with an UPGRADING note, or hold all of it for a major version?
 Recommendation: per-service releases, finished before 2027-02-01.
 
 Deployments gate: the default config also loads
-`~/github/mcp-gateway-private/capabilities` when present, and that directory
+a private capabilities folder when present, and that directory
 holds Workspace REST files of its own. A deployment counts as cut over only
 when those are retired too (tracked separately, since the directory is not in
 this repository).
