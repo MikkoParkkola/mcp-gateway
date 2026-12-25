@@ -1,10 +1,39 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! The never-delivered receipt copy leaves the open delivery's effect and
-//! write record alone (own file: `relay_delivery_tests.rs` sits at the
+//! The receipt copy: made only for a staged receipt, and never delivered, so it
+//! leaves the open delivery's effect and write record alone (own file: `relay_delivery_tests.rs` sits at the
 //! 800-line ceiling).
 
 use super::*;
+
+/// A delivery that staged no receipt (a `tools/list`) has none to rebuild, so
+/// its answer is not copied; one that staged a receipt is copied once and the
+/// delivered text keeps its receipt.
+#[tokio::test]
+async fn an_answer_is_copied_only_when_a_receipt_was_staged() {
+    use super::super::delivered::RECEIPT_COPIES;
+    for (staged, copies) in [(false, 0), (true, 1)] {
+        let (meta, firewall) = relay_meta();
+        let answer = text_result(PROSE);
+        let before = RECEIPT_COPIES.get();
+        let ((), receipts) = meta
+            .collecting_staged(async {
+                if staged {
+                    let who = RelayKey::new("alice", true);
+                    meta.stage_relay_receipt(who, ("alpha", "send"), &answer);
+                }
+                meta.rebuild_receipt_from_final(
+                    Some(&answer),
+                    GatewayStamps::Legacy,
+                    AnswerShape::Literal,
+                );
+            })
+            .await;
+        receipts.commit(true, &meta.paired_generation_for_test());
+        assert_eq!(RECEIPT_COPIES.get() - before, copies, "staged: {staged}");
+        assert_eq!(relayed_by_bob(&firewall, PROSE), staged, "staged: {staged}");
+    }
+}
 
 /// A context-integrity kernel that enforces `kind` on every finding.
 fn enforcing(
