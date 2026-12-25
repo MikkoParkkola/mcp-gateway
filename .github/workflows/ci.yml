@@ -228,6 +228,13 @@ jobs:
           save-if: false
       - name: The one row, part 1
         run: cargo test --lib -- --exact preview_sandbox::macos::watchdog::tests::a_real_group_past_a_lowered_bound_is_killed_and_one_under_it_ends_unharmed
+      # The same build; it only prints how hdiutil spells our image's path.
+      - name: The image path as the real tool lists it
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cargo test --lib -- a_create_that_fails_leaves_nothing_attached 2>&1 | tee "$RUNNER_TEMP/spelling.txt"
+          grep 'SPELLING listed, without' "$RUNNER_TEMP/spelling.txt"
 
   # Only what the last proof found red, before the next whole one.
   short:
