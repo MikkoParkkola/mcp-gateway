@@ -210,6 +210,8 @@ pub(crate) struct RevokeFixture {
 /// Which provider the fixture's descriptors and metadata describe.
 enum Flavour {
     Fixture,
+    /// [`Self::Fixture`] whose metadata does not announce S256.
+    WithoutS256,
     /// Provider `google`, an `https://` scope, and metadata naming the JWKS
     /// the fake transport serves for the signing key. `issuer` is what the
     /// descriptors, the metadata and the ID tokens call the provider.
@@ -224,7 +226,7 @@ impl Flavour {
     fn issuer(&self) -> &str {
         match self {
             Self::Google { issuer, .. } => issuer,
-            Self::Fixture => ISSUER,
+            Self::Fixture | Self::WithoutS256 => ISSUER,
         }
     }
 }
@@ -297,6 +299,19 @@ impl RevokeFixture {
             endpoint,
             None,
             Flavour::Fixture,
+        )
+        .await
+    }
+
+    /// Unseeded custody whose sign-in server does not announce S256.
+    pub(crate) async fn start_without_s256(account_ids: &[&str], resource: &str) -> Self {
+        Self::build(
+            account_ids,
+            resource,
+            &[],
+            RevocationEndpoint::Configured,
+            None,
+            Flavour::WithoutS256,
         )
         .await
     }
@@ -380,13 +395,17 @@ impl RevokeFixture {
                 format!(r#","jwks_uri":"{}""#, google::JWKS_URL),
                 Some(serde_json::to_string(&key.jwks()).unwrap()),
             ),
-            Flavour::Fixture => (String::new(), None),
+            Flavour::Fixture | Flavour::WithoutS256 => (String::new(), None),
+        };
+        let method = match flavour {
+            Flavour::WithoutS256 => "plain",
+            _ => "S256",
         };
         let named = flavour.issuer();
         let metadata = format!(
             r#"{{"issuer":"{named}","authorization_endpoint":"{ISSUER}/authorize",
                 "token_endpoint":"{ISSUER}/token","revocation_endpoint":"{REVOKE_URL}",
-                "code_challenge_methods_supported":["S256"]{jwks_field}}}"#
+                "code_challenge_methods_supported":["{method}"]{jwks_field}}}"#
         );
         let descriptors: BTreeMap<String, AccountDescriptor> = account_ids
             .iter()
@@ -418,7 +437,7 @@ impl RevokeFixture {
             id_issuer: flavour.issuer().to_owned(),
             id_key: match flavour {
                 Flavour::Google { key, .. } => Some(key),
-                Flavour::Fixture => None,
+                Flavour::Fixture | Flavour::WithoutS256 => None,
             },
             _root: root,
         }
