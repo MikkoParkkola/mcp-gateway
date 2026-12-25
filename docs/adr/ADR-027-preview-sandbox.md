@@ -357,7 +357,10 @@ start and the reuse, and the reuse itself to land in the milliseconds between th
 `exec`s itself with an empty environment, or drops the marker by an exec while a marked child lives on, is not found;
 it is still sandboxed with no network. The scan runs after the fetch phase as well as after the run phase. No text
 on macOS says the processes are "gone" or "stopped"; it reports the group
-kill and the scan.
+kill and the scan. The answer names processes by pid only: after a clean end, the ones killed outside the group
+(`teardown.killed`, left out when there are none); in the 500, the ones "killed or not confirmed ended", which an
+unclean scan cannot tell apart. Two limits: a teardown that passes its 5 s cap answers without pids, and a server
+that failed by itself is answered with that failure alone.
 
 **The home's teardown removes one file and two empty directories, never a tree** (amended 2026-12-20). Each
 preview's directory, `<temp>/mcp-gateway-previews/<gateway>/<preview>/` (mode 0700, held open from creation),
@@ -503,6 +506,12 @@ run phase. No unlisted process holds the fetch profile's network rule unless npm
 which is outside this ADR's threat model as for any trusted tool. The
 202 confirmation and the preview response render only from it; nothing is filled in from a constant, and a
 refused host has no `Isolation`, only the refusal.
+
+Amended 2026-12-25, for macOS: this record is made before the server starts, so it cannot count escapees, and its
+`cleanup` states only what teardown does. Which processes an end killed or left is said beside the record, in the
+answer itself (see Cleanup). One field is added, `stat_only`: the parent folders of node and of the home, where a
+preview may stat the folder but neither list it nor open what is inside. An empty list is omitted, so Linux
+answers keep their shape.
 
 ## Explicitly out of scope
 

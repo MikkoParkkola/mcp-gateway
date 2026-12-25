@@ -235,7 +235,7 @@ impl Job {
             _ => Ended::default(),
         };
         if !ended.clean {
-            return PreviewFailure::TeardownOverdue.answer();
+            return overdue(&ended.left);
         }
         let teardown = closing.elapsed();
         match listed {
@@ -244,6 +244,9 @@ impl Job {
                 let mut body = super::listed_body(&listing, self.described, self.began.elapsed());
                 body["preview"]["isolation"] = serde_json::to_value(&isolation).unwrap_or_default();
                 body["preview"]["teardown"] = serde_json::json!({"ms": super::millis(teardown)});
+                if !ended.killed.is_empty() {
+                    body["preview"]["teardown"]["killed"] = serde_json::json!(ended.killed);
+                }
                 axum::Json(body).into_response()
             }
         }
@@ -342,6 +345,22 @@ async fn classify(pipe: &PreviewPipe, phase: Phase, preview: &mut Preview) -> Pr
             (None, Phase::Listing) => PreviewFailure::Malformed,
         },
     }
+}
+
+/// The answer to an end that was not clean, with the pids in `left`: an
+/// unsettled scan cannot tell a killed process from one that still runs, so
+/// the text claims neither. Pids only, never a name or a path.
+fn overdue(left: &[u32]) -> Response {
+    let failure = PreviewFailure::TeardownOverdue;
+    if left.is_empty() {
+        return failure.answer();
+    }
+    let pids: Vec<String> = left.iter().map(ToString::to_string).collect();
+    let text = format!(
+        "{failure}; processes killed or not confirmed ended: {}",
+        pids.join(", ")
+    );
+    super::flat_error(failure.status(), text).into_response()
 }
 
 /// The sandbox's start, or the row's scripted one.

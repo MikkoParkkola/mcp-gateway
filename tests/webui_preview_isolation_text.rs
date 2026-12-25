@@ -72,12 +72,13 @@ const find = (n, label) => (n.textContent === label ? n : n.children.map(c => fi
 const describe = plan => renderDescribed({ transport: 'stdio', sandbox_plan: plan }, {}, 'tok', addPreviewGen);
 ";
 
-const PAGE_FUNCTIONS: [&str; 11] = [
+const PAGE_FUNCTIONS: [&str; 12] = [
     "previewEl",
     "previewButton",
     "withheldText",
     "plannedSandboxText",
     "appliedSandboxText",
+    "killedText",
     "clearSandboxText",
     "previewServerTools",
     "renderDescribed",

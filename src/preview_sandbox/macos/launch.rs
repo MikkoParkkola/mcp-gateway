@@ -6,6 +6,7 @@
 //! process group, and the memory watchdog over that group. [`Guard`] takes
 //! each over as it is made and ends exactly what it holds, in one order.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
@@ -167,7 +168,8 @@ impl Guard {
     /// leader back; (b) one group kill; (c) the escapee scan; (d) the
     /// leader's reap, bounded by [`TEARDOWN_CAP`]; (e) the home image
     /// detached and its folder removed, after a clean end only. Whether the
-    /// end was clean: an unclean one keeps the home (MACOS.6).
+    /// end was clean, and the pids the scan names: an unclean end keeps the
+    /// home (MACOS.6).
     pub(crate) fn finish(&mut self) -> Ended {
         self.finished = true;
         let mut clean = true;
@@ -187,7 +189,16 @@ impl Guard {
                 .group
                 .as_mut()
                 .map_or(Kill::NotTaken, ProcessGroup::kill);
-            clean &= self.scanned(kill).clean;
+            let scanned = self.scanned(kill);
+            clean &= scanned.clean;
+            // A settled scan knows what it killed is gone, a refused kill's
+            // process too; an unsettled one knows it of nobody it names.
+            if scanned.clean {
+                ended.killed = scanned.killed;
+            } else {
+                let left = scanned.signalled.into_iter().chain(scanned.reported);
+                ended.left = left.collect::<BTreeSet<_>>().into_iter().collect();
+            }
             clean &= reap(leader);
         }
         ended.clean = self.home(clean);
@@ -465,6 +476,7 @@ fn isolation(
     Ok(Isolation {
         os: "macos",
         readable: built.readable,
+        stat_only: built.stat_only,
         hidden: built.hidden,
         writable: built.writable,
         network: Network {
