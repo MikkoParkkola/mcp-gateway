@@ -72,6 +72,7 @@ async fn refreshing_server(stall: Arc<RefreshStall>, expires_in: u64) -> String 
         "issuer": origin,
         "authorization_endpoint": format!("{origin}/authorize"),
         "token_endpoint": format!("{origin}/token"),
+        "code_challenge_methods_supported": ["S256"],
     });
     let token = move |axum::Form(form): axum::Form<HashMap<String, String>>| {
         let stall = Arc::clone(&stall);

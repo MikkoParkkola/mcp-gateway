@@ -118,7 +118,7 @@ async fn authorize_url_honours_send_resource_parameter_and_the_closed_extras() {
     undeclared.revocation_endpoint = None;
     undeclared.send_resource_parameter = None;
     let login_doc = format!(
-        r#"{{"issuer":"{LOGIN_ISSUER}","authorization_endpoint":"https://login.example.com/authorize","token_endpoint":"{LOGIN_TOKEN}"}}"#
+        r#"{{"issuer":"{LOGIN_ISSUER}","authorization_endpoint":"https://login.example.com/authorize","token_endpoint":"{LOGIN_TOKEN}","code_challenge_methods_supported":["S256"]}}"#
     );
     let http = TraceHttp::new(
         vec![
@@ -177,6 +177,65 @@ async fn authorize_url_honours_send_resource_parameter_and_the_closed_extras() {
         provider.authorize_url_for_verifier("other-account", STATE, VERIFIER),
         Err(ProviderRefreshError::Unavailable)
     );
+}
+
+/// The provider over a Google document announcing `methods` as its PKCE
+/// methods, or leaving the field out for `None`.
+async fn announcing_rig(methods: Option<&[&str]>) -> (Trace, TestProvider) {
+    let mut doc: serde_json::Value = serde_json::from_str(&google_doc()).unwrap();
+    doc.as_object_mut()
+        .unwrap()
+        .remove("code_challenge_methods_supported");
+    if let Some(methods) = methods {
+        doc["code_challenge_methods_supported"] = methods.into();
+    }
+    let http = TraceHttp::new(vec![(GOOGLE_RFC8414, ok(&doc.to_string()))], token_ok(""));
+    let d = descriptor(GOOGLE_ISSUER, RESOURCE, false);
+    expect_bootstrap(vec![("workspace", d)], http, NOW).await
+}
+
+/// A provider that announces no PKCE methods, or only `plain`, gets no
+/// sign-in; the log names the account and the fix. A person already signed in
+/// there still renews: only the sign-in is refused, never the bootstrap.
+#[test]
+fn a_provider_without_s256_refuses_sign_in_and_still_renews() {
+    for methods in [None, Some(&["plain"][..])] {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (_, provider) = runtime.block_on(announcing_rig(methods));
+
+        let (refused, logged) = crate::test_log_capture::capture_warnings(|| {
+            provider.authorize_url_for_verifier("workspace", STATE, VERIFIER)
+        });
+
+        assert_eq!(
+            refused,
+            Err(ProviderRefreshError::Unavailable),
+            "{methods:?}"
+        );
+        for part in ["workspace", "does not announce S256"] {
+            assert!(logged.contains(part), "{methods:?}: {part:?} in {logged}");
+        }
+
+        let renewed = runtime
+            .block_on(provider.refresh(&account("workspace", GOOGLE_ISSUER, RESOURCE), &grant()))
+            .expect("a signed-in person still renews");
+        assert_eq!(renewed.access_token, "fresh-access", "{methods:?}");
+    }
+}
+
+/// S256 alone, or beside `plain`, builds the sign-in URL.
+#[tokio::test]
+async fn a_provider_announcing_s256_gets_a_sign_in() {
+    for methods in [&["S256"][..], &["plain", "S256"][..]] {
+        let (_, provider) = announcing_rig(Some(methods)).await;
+        let url = provider
+            .authorize_url_for_verifier("workspace", STATE, VERIFIER)
+            .expect("S256 is announced");
+        assert_eq!(one(&url, "code_challenge_method"), "S256", "{methods:?}");
+    }
 }
 
 /// 256 bits of state: 43 unpadded URL-safe characters that decode to exactly

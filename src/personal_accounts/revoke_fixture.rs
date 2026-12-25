@@ -385,7 +385,8 @@ impl RevokeFixture {
         let named = flavour.issuer();
         let metadata = format!(
             r#"{{"issuer":"{named}","authorization_endpoint":"{ISSUER}/authorize",
-                "token_endpoint":"{ISSUER}/token","revocation_endpoint":"{REVOKE_URL}"{jwks_field}}}"#
+                "token_endpoint":"{ISSUER}/token","revocation_endpoint":"{REVOKE_URL}",
+                "code_challenge_methods_supported":["S256"]{jwks_field}}}"#
         );
         let descriptors: BTreeMap<String, AccountDescriptor> = account_ids
             .iter()
