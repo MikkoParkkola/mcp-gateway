@@ -363,7 +363,7 @@ kill and the scan. The answer names processes by pid only: after a clean end, th
 unclean scan cannot tell apart. Two limits: a teardown that passes its 5 s cap answers without pids, and a server
 that failed by itself is answered with that failure alone. A preview the memory watchdog killed before
 it answered gets the watchdog's reason, as a 502 like any server that died early, or within the 500; a listing
-finished before the kill is still answered.
+finished before the kill is still answered, with the reason as `teardown.cause`, which the page shows.
 
 **The home's teardown removes one file and two empty directories, never a tree** (amended 2026-12-20). Each
 preview's directory, `<temp>/mcp-gateway-previews/<gateway>/<preview>/` (mode 0700, held open from creation),

@@ -243,12 +243,16 @@ impl Job {
         let teardown = closing.elapsed();
         match listed {
             // The watchdog's reason says more than the exit or closed pipe the
-            // route saw. A finished listing stands, as after any later exit.
+            // route saw. A finished listing stands, as after any later exit,
+            // and carries the reason.
             Err(failure) => ended.cause.map_or(failure, PreviewFailure::Killed).answer(),
             Ok(listing) => {
                 let mut body = super::listed_body(&listing, self.described, self.began.elapsed());
                 body["preview"]["isolation"] = serde_json::to_value(&isolation).unwrap_or_default();
                 body["preview"]["teardown"] = serde_json::json!({"ms": super::millis(teardown)});
+                if let Some(cause) = ended.cause {
+                    body["preview"]["teardown"]["cause"] = cause.into();
+                }
                 if !ended.killed.is_empty() {
                     body["preview"]["teardown"]["killed"] = serde_json::json!(ended.killed);
                 }
