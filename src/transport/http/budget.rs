@@ -147,11 +147,23 @@ impl ByteBudget {
 
     /// The whole of `response`'s body, refused past either budget.
     pub(crate) async fn read(self: &Arc<Self>, response: reqwest::Response) -> Result<Bytes> {
+        self.read_or(response, |e| {
+            safe_request_error("Failed to read response", &e)
+        })
+        .await
+    }
+
+    /// [`Self::read`], with `broken` naming a body that failed on the way.
+    pub(crate) async fn read_or(
+        self: &Arc<Self>,
+        response: reqwest::Response,
+        mut broken: impl FnMut(reqwest::Error) -> Error,
+    ) -> Result<Bytes> {
         // An empty body charges nothing, so the kept refusal is checked here too.
         self.check()?;
         let stream = response
             .bytes_stream()
-            .map(|chunk| chunk.map_err(|e| safe_request_error("Failed to read response", &e)));
+            .map(move |chunk| chunk.map_err(&mut broken));
         // Boxed, not `pin!`: the critical coverage grade reads a macro's
         // expansion line as unreached.
         let mut stream = Box::pin(self.metered(stream));
