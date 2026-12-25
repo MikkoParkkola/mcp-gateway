@@ -1742,7 +1742,7 @@ function renderDescribed(described, body, confirm, gen) {
   const panel = addPreviewPanel();
   panel.replaceChildren();
   const where = described.url ? `${described.transport || 'server'} at ${described.url}` : (described.transport || 'the server');
-  panel.appendChild(previewEl('p', '', `The preview starts ${where} once, lists its tools, then stops it. Nothing is saved.`));
+  panel.appendChild(previewEl('p', '', `The preview starts ${where} once, lists its tools, then ends. Nothing is saved.`));
   const withheld = withheldText(described.withheld);
   if (withheld) panel.appendChild(previewEl('p', '', withheld));
   const plan = plannedSandboxText(described.sandbox_plan);

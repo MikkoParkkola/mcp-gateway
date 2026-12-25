@@ -233,11 +233,12 @@ console.log(JSON.stringify(cases.map(appliedSandboxText)));
 }
 
 /// No macOS text calls a process gone or stopped, or its end clean: neither
-/// the page around a full macOS answer, nor any text in the macOS sandbox's
-/// own source. "teardown stopped" there is a log line about the teardown.
+/// the page before and after a full macOS answer, nor any text in the macOS
+/// sandbox's own source. "teardown stopped" there is a log line about the
+/// teardown.
 #[test]
 fn no_macos_text_says_gone_stopped_or_clean() {
-    let claim = regex::Regex::new(r"(?i)\b(gone|stopped|clean)\b").expect("a pattern");
+    let claim = regex::Regex::new(r"(?i)\b(gone|stops|stopped|clean)\b").expect("a pattern");
     let shown = run_page(
         r"
 const planned = (describe({ status: 'planned', network: { run: 'none' } }), visible());
@@ -248,7 +249,10 @@ await startServerPreview({}, 'tok', addPreviewGen, new El('button'));
 console.log(JSON.stringify([planned, visible()]));
 ",
     );
-    for text in strings(&shown) {
+    let shown = strings(&shown);
+    let before = "The preview starts stdio once, lists its tools, then ends. Nothing is saved.";
+    assert!(shown[0].contains(before), "{}", shown[0]);
+    for text in shown {
         assert!(!claim.is_match(&text), "{text}");
     }
 
