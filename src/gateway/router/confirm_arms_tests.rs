@@ -348,6 +348,15 @@ async fn as_2025_client(
         .expect("router must answer")
 }
 
+/// The first message `wanted` picks among the event-stream lines in `text`.
+/// Keep-alives and other events are passed over.
+fn message_in(text: &str, wanted: impl Fn(&Value) -> bool) -> Option<Value> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("data:"))
+        .filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok())
+        .find(wanted)
+}
+
 /// The id of the first `elicitation/create` request on an event stream.
 async fn question_id(events: &mut axum::body::BodyDataStream) -> String {
     use futures::StreamExt as _;
@@ -357,11 +366,7 @@ async fn question_id(events: &mut axum::body::BodyDataStream) -> String {
         seen.push_str(&String::from_utf8_lossy(&chunk.expect("a readable chunk")));
         // Whole lines only: the last one may still be on its way.
         let whole = seen.rfind('\n').map_or("", |end| &seen[..end]);
-        let asked = whole
-            .lines()
-            .filter_map(|line| line.strip_prefix("data:"))
-            .filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok())
-            .find(|message| message["method"] == "elicitation/create");
+        let asked = message_in(whole, |message| message["method"] == "elicitation/create");
         if let Some(question) = asked {
             return question["id"].as_str().expect("a question id").to_owned();
         }
@@ -396,7 +401,10 @@ async fn kill_answered_with(state: &Arc<AppState>, server: &str, mut reply: Valu
     let bytes = axum::body::to_bytes(called.into_body(), usize::MAX)
         .await
         .expect("body must read");
-    serde_json::from_slice(&bytes).expect("a JSON answer")
+    // The client accepts an event stream, so the answer comes as one.
+    let text = String::from_utf8_lossy(&bytes);
+    message_in(&text, |message| message["id"] == call["id"])
+        .unwrap_or_else(|| panic!("no answer to the call in: {text}"))
 }
 
 /// The operator says yes, in the reply a client really sends: the tool runs.
