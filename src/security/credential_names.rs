@@ -259,3 +259,8 @@ fn stripe_intent_secret(v: &str) -> bool {
     let alnum = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric());
     alnum(id) && alnum(tail)
 }
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "credential_names_tests.rs"]
+mod tests;
