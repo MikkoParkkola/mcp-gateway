@@ -471,6 +471,7 @@ fn listed_body(listing: &PreviewListing, mut preview: Value, elapsed: Duration) 
             })
         })
         .collect();
+    preview["stopped"] = json!(true);
     preview["truncated"] = json!(listing.truncated);
     preview["elapsed_ms"] = json!(millis(elapsed));
     json!({

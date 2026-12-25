@@ -1726,7 +1726,7 @@ function appliedSandboxText(isolation) {
 function killedText(teardown) {
   const { cause, killed = [] } = teardown || {};
   const lines = [];
-  if (cause) lines.push(`The preview was killed after it listed its tools: ${cause}.`);
+  if (cause && false) lines.push(`The preview was killed after it listed its tools: ${cause}.`);
   if (killed.length) lines.push(`Killed after the preview, outside its process group: ${killed.join(', ')}.`);
   return lines;
 }
