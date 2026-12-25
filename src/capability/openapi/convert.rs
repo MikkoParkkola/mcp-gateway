@@ -15,7 +15,7 @@ use tracing::{debug, info, warn};
 use crate::security::validate_url_not_ssrf;
 use crate::{Error, Result};
 
-use super::auth::ResolvedAuth;
+use super::auth::{ResolvedAuth, host_of};
 use super::generated::{AuthTemplate, CacheTemplate, GeneratedCapability};
 use super::model::{
     OpenApiComponents, OpenApiOperation, OpenApiParameter, OpenApiRequestBody, OpenApiResponse,
@@ -23,6 +23,9 @@ use super::model::{
 };
 use super::refs::{resolve_parameter, resolve_request_body, resolve_schema_refs};
 use super::sanitize::{sanitize_description, yaml_scalar};
+
+/// Address given to tools whose document names none; the operator edits it.
+const PLACEHOLDER_ADDRESS: &str = "https://api.example.com";
 
 /// `OpenAPI` to Capability converter
 pub struct OpenApiConverter {
@@ -209,7 +212,13 @@ impl OpenApiConverter {
         let base_url = Self::resolve_base_url(raw_base.as_deref(), self.host_override.as_deref());
 
         // Detect the best-match security scheme.
-        let auth_scheme = self.pick_security_scheme(components);
+        // Its credential is named after the host the tools call, or after the
+        // document's title when the address is only the placeholder.
+        let host = host_of(&base_url).filter(|_| !base_url.starts_with(PLACEHOLDER_ADDRESS));
+        let owner = host.unwrap_or(&spec.info.title);
+        let auth_scheme = self
+            .pick_security_scheme(components)
+            .map(|auth| auth.owned_by(owner));
         let auth_required = auth_scheme.is_some();
 
         let mut capabilities = Vec::new();
@@ -317,9 +326,7 @@ impl OpenApiConverter {
     pub(crate) fn resolve_base_url(raw: Option<&str>, host_override: Option<&str>) -> String {
         let raw = raw.unwrap_or("");
         if raw.is_empty() {
-            return host_override
-                .unwrap_or("https://api.example.com")
-                .to_string();
+            return host_override.unwrap_or(PLACEHOLDER_ADDRESS).to_string();
         }
         // Absolute URL — use as-is.
         if raw.starts_with("http://") || raw.starts_with("https://") {
@@ -331,7 +338,7 @@ impl OpenApiConverter {
             let host = host.trim_end_matches('/');
             return format!("{host}{raw}");
         }
-        format!("https://api.example.com{raw}")
+        format!("{PLACEHOLDER_ADDRESS}{raw}")
     }
 
     /// Convert a single operation to a capability
