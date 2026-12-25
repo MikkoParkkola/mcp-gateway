@@ -40,6 +40,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before, treat its key as seen by the caller and by anyone who reads the log,
   and replace it.
 
+- **A call to an A2A backend no longer shows its address.** The error for a
+  backend that has to be started another way held the whole `a2a_url`. It now
+  names the backend only. What to do: upgrade; if you put a key into an
+  `a2a_url`, replace it.
+
 ### Fixed
 
 - **The release pipeline signs the `-full` image again.** The step that checks

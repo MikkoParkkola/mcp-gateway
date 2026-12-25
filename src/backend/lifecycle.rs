@@ -377,12 +377,12 @@ impl Backend {
                 transport
             }
             #[cfg(feature = "a2a")]
-            TransportConfig::A2a { a2a_url, .. } => {
+            TransportConfig::A2a { .. } => {
                 // A2A backends are managed by A2aProvider, not the legacy
                 // Backend/Transport stack.  Reaching this branch means an A2A
                 // backend was incorrectly started through the legacy path.
                 return Err(crate::Error::Config(format!(
-                    "A2A backend '{name}' (url: {a2a_url}) must be started via A2aProvider, \
+                    "A2A backend '{name}' must be started via A2aProvider, \
                      not the legacy Backend::start() path",
                     name = self.name,
                 )));
