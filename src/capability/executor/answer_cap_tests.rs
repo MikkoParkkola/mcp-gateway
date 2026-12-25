@@ -21,7 +21,7 @@ struct Seen {
 }
 
 /// Answers every request with `status`, then `head`, `len` times the letter
-/// `a`, and `tail`. No length is named: the body ends when the connection
+/// `A` (a zero in base64), and `tail`. No length is named: the body ends when the connection
 /// does, so only counting can find its size.
 fn serve(
     status: &'static str,
@@ -40,7 +40,7 @@ fn serve(
             counts.requests.fetch_add(1, Ordering::SeqCst);
             let start = format!("HTTP/1.1 {status}\r\nConnection: close\r\n\r\n{head}");
             let mut open = stream.write_all(start.as_bytes()).is_ok();
-            let chunk = vec![b'a'; 64 * 1024];
+            let chunk = vec![b'A'; 64 * 1024];
             let mut left = len;
             while open && left > 0 {
                 let n = left.min(chunk.len());
@@ -170,9 +170,12 @@ async fn rest_graphql_and_json_rpc_answers_are_all_limited() {
 /// A file its `max_bytes` allows is still saved, though its base64 text is over
 /// the ordinary limit (a 25 MiB mail attachment is 33 MiB of text).
 #[tokio::test]
-async fn a_saved_file_may_be_larger_than_the_ordinary_limit() {
-    let letters = LIMIT + 4;
-    let (port, _) = serve("200 OK", r#"{"data":""#, letters, r#""}"#);
+async fn a_saved_file_of_exactly_its_largest_size_arrives() {
+    // Exactly `max_bytes`, 25 MiB: one byte past whole groups of three, so two
+    // letters and two `=` end the text.
+    let size = 25 * 1024 * 1024;
+    let letters = size / 3 * 4 + 2;
+    let (port, _) = serve("200 OK", r#"{"data":""#, letters, r#"=="}"#);
     let dir = tempfile::tempdir().unwrap();
     let mut executor = executor();
     executor.process_policy.files.downloads = Some(dir.path().to_path_buf());
@@ -181,7 +184,7 @@ async fn a_saved_file_may_be_larger_than_the_ordinary_limit() {
         .execute(&capability(port, save), json!({}))
         .await
         .unwrap();
-    assert_eq!(saved["size"], json!(letters / 4 * 3), "{saved}");
+    assert_eq!(saved["size"], json!(size), "{saved}");
 }
 
 #[test]
