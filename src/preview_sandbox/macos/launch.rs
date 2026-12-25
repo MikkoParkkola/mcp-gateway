@@ -24,7 +24,7 @@ use super::profile::{self, ProfileInputs, Reach};
 use super::scan::{self, Host, Scanned};
 use super::watchdog::{self, Group as _, Kill, Killing, Leader, ProcessGroup, Watchdog};
 use crate::preview_sandbox::helper_args::SANDBOX;
-use crate::preview_sandbox::preview::{Ended, GroupKill};
+use crate::preview_sandbox::preview::{Ended, GroupKill, Known};
 use crate::preview_sandbox::{
     Isolation, Network, Preview, Refusal, StartFailed, Started, TEARDOWN_CAP, Target,
 };
@@ -57,6 +57,8 @@ pub(crate) struct Guard {
     watchdog: Option<Watchdog<Leader>>,
     /// The escapee scan: the host's in production, a row's own in rows.
     scanner: Scanner,
+    /// What the teardown knows before it detaches the home image.
+    known: Known,
     /// The teardown ran: the drop has nothing left to do.
     finished: bool,
 }
@@ -99,8 +101,14 @@ impl Guard {
             leader: None,
             watchdog: None,
             scanner: host_scan,
+            known: Known::default(),
             finished: false,
         }
+    }
+
+    /// Where [`Guard::finish`] puts what it knows before the detach.
+    pub(crate) fn known(&self) -> Known {
+        Arc::clone(&self.known)
     }
 
     /// The leader's pid, group and unique id, read from its handle at once.
@@ -113,6 +121,19 @@ impl Guard {
                 crate::transport::procargs::Ident::Known { uniqueid, .. } => Some(uniqueid),
                 _ => None,
             });
+    }
+
+    /// Let the helper start, over its `stdin`: refused until the watchdog
+    /// holds the leader, so no target ever runs unwatched.
+    fn let_go(&self, stdin: &tokio::process::ChildStdin) -> Result<(), Refusal> {
+        if self.watchdog.is_none() {
+            return Err(Refusal::Step(
+                "starting the preview (nothing watches its memory)".to_owned(),
+            ));
+        }
+        rustix::io::write(stdin, b"\n")
+            .map(drop)
+            .map_err(|e| Refusal::Step(format!("starting the preview ({e})")))
     }
 
     /// The leader's pid while the preview runs.
@@ -222,7 +243,14 @@ impl Guard {
             }
             clean &= reap(leader);
         }
+        // The detach can outlast the route's limit: what is known by now is
+        // told first, so that answer still names the processes.
+        if clean && self.image.is_some() {
+            ended.home_unconfirmed = true;
+            let _ = self.known.set(ended.clone());
+        }
         ended.clean = self.home(clean);
+        ended.home_unconfirmed &= !ended.clean;
         ended
     }
 
@@ -401,7 +429,7 @@ fn spawn(
     let mut command = tokio::process::Command::new("/bin/sh");
     command
         .arg("-c")
-        .arg(HELPER_START)
+        .arg(held_start())
         .arg(gateway)
         .arg(SANDBOX)
         .arg(plan)
@@ -433,11 +461,21 @@ fn spawn(
         }
     }
     match pipes {
-        (Some(stdin), Some(stdout), Some(stderr)) => Ok((stdin, stdout, stderr)),
+        (Some(stdin), Some(stdout), Some(stderr)) => {
+            guard.let_go(&stdin)?;
+            Ok((stdin, stdout, stderr))
+        }
         _ => Err(Refusal::Step(
             "launching the preview (its stdio was not piped)".to_owned(),
         )),
     }
+}
+
+/// [`HELPER_START`] behind a wait for the one line [`Guard::let_go`] sends;
+/// end of input, as when the gateway died, starts nothing. The shell reads a
+/// pipe byte by byte, so what follows that line is left for the target.
+fn held_start() -> String {
+    format!("read -r held || exit 1; {HELPER_START}")
 }
 
 /// The target's program, found as the gateway would run it and canonical:

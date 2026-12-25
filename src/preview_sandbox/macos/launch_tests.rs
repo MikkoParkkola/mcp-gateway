@@ -130,6 +130,49 @@ fn a_refusal_after_the_spawn_ends_the_group_and_the_home() {
     assert!(!rig.home.exists(), "the home is detached and removed");
 }
 
+/// Kills "the target starts before its watchdog": the start waits for a line
+/// the guard refuses to send until the watchdog holds the leader, and then
+/// goes on. `echo` stands in for the gateway's helper.
+#[tokio::test]
+async fn nothing_starts_before_the_watchdog_holds_the_leader() {
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let prepared = prepare_root(temp.path()).expect("the root is prepared");
+    let mut guard = Guard::new(prepared, "held".to_owned());
+    let held = || {
+        let mut leader = tokio::process::Command::new("/bin/sh")
+            .args(["-c", &held_start(), "/bin/echo", "started"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn()
+            .expect("the shell starts");
+        let stdin = leader.stdin.take().expect("piped");
+        let stdout = leader.stdout.take().expect("piped");
+        (leader, stdin, tokio::io::BufReader::new(stdout).lines())
+    };
+
+    // Its input ends with no line sent, so it ends too, and never started.
+    let (_unwatched, stdin, mut lines) = held();
+    assert!(guard.let_go(&stdin).is_err(), "refused with no watchdog");
+    drop(stdin);
+    let line = tokio::time::timeout(crate::test_wait::HANG_BOUND, lines.next_line()).await;
+    let line = line.expect("in time").expect("read");
+    assert_eq!(line, None, "started unwatched");
+
+    let (leader, stdin, mut lines) = held();
+    guard.read_leader(&leader);
+    let watchdog = Watchdog::over(leader, watchdog::BOUND, watchdog::EVERY)
+        .map_err(|refused| refused.1)
+        .expect("the watchdog starts");
+    guard.watchdog = Some(watchdog);
+    guard.let_go(&stdin).expect("let go");
+    let line = tokio::time::timeout(crate::test_wait::HANG_BOUND, lines.next_line()).await;
+    let line = line.expect("in time").expect("read").expect("a line");
+    assert_eq!(line, "started");
+    guard.finish();
+}
+
 /// A Mac that cannot kill by identity is refused, and told which macOS it
 /// needs; one that can goes on.
 #[test]
@@ -208,6 +251,27 @@ fn an_end_whose_scan_does_not_settle_keeps_the_home() {
     assert!(ended.unsettled, "the end says the scan did not settle");
     let (pid, killed) = (rig.leader, true);
     assert_eq!(ended.group, Some(GroupKill { pid, killed }));
+}
+
+/// A detach that failed leaves the end unclean, and the end says that the
+/// home's cleanup is what is open; one that succeeded says nothing of it.
+#[test]
+fn an_end_whose_detach_fails_says_so() {
+    let _serial = real_tool_rows();
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let tool = fixture::detaching("exit 1", Path::new("sh"));
+    let (mut guard, home, _temp) = fixture::guard_with_tool(&tool, temp);
+    let ended = guard.finish();
+    let kept = home.exists();
+    let image = guard.image.take().expect("the guard kept the image");
+    let detached = image.detach(&super::super::home_image::Hdiutil::system());
+    assert_ne!(detached, Detached::Failed, "cleanup: the image detaches");
+    assert!(kept, "the home is kept attached");
+    assert!(!ended.clean && ended.home_unconfirmed, "{ended:?}");
+
+    let (mut guard, _home, _temp) = fixture::guard_with_home();
+    let ended = guard.finish();
+    assert!(ended.clean && !ended.home_unconfirmed, "{ended:?}");
 }
 
 /// Only a kill that did not take is reported as one: a group found empty,

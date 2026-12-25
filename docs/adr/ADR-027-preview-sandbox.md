@@ -411,8 +411,8 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   container disk and the container's volume, and only the volume carries `mount-point`. A read that
   fails, times out, prints more than 1 MiB, or does not parse into the expected shape is unknown:
   never evidence, never permission to detach. The disks of an entry that is clearly another image are not
-  looked at: while it is being attached or detached they can be missing. An entry with no path stays
-  unknown. An attach is accepted only when the listing shows our
+  looked at: while it is being attached or detached they can be missing. An entry with no path, or an
+  empty one, makes the read unknown. An attach is accepted only when the listing shows our
   image exactly once, mounted at our mount point, with the disk our attach printed and the volume just
   sampled at the mount point both on that one entry. The listing can lack an image for a moment after its
   attach (macOS 26.7.3, five images coming and going at once: 7 of 297 reads, none 0.3 s later), so a read
@@ -422,7 +422,9 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   time, and needs a fresh read as strict as the attach's, plus our volume still mounted here. It runs once.
   Refused, it can still have unmounted the volume and left the disk busy for up to about 3 s (macOS 26.7.3
   under load: 8 of 320 forced detaches, each finished by a later detach), so the plain tries go on after it,
-  each behind its own fresh read, until the forced detach's own 5 s are up. When no
+  each behind its own fresh read, until the forced detach's own 5 s are up. An unknown read says nothing
+  about our image, so the plain tries read again within their own time; with an `hdiutil` that cannot start
+  at all, a teardown therefore takes up to 20 s to report the image as left. When no
   plain detach ran (no read authorized one, or the tool could not start), force is ruled out; the
   teardown still goes on when a fresh check proves the image already detached, and otherwise fails and
   can be called again. This closes the reused-disk-number
@@ -430,9 +432,14 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   *The teardown rule.* The image file and its folder are removed only with evidence, and evidence has
   three forms: no attach was ever tried in this folder; or, after an attach whose disk we know, nothing
   is mounted at the mount point, the image's disk node is gone, and a fresh read lists our image
-  nowhere; or, for a folder a dead gateway run left with no disk on record and no entry of ours to
-  detach, nothing is mounted at the mount point and either the image file is already gone (it is only
-  ever unlinked with evidence) or a fresh, complete read lists our image nowhere. A failed
+  nowhere (the node can stay for a moment after a detach that succeeded: on macOS 26.7.3 under load 16
+  of 298, 15 of them gone within 2.3 s and one still there after 10 s; so while only the node is left,
+  or a read is unknown, both are looked at again for up to 10 s); or, for a folder a dead gateway run or a failed create left with no disk on record and no entry of ours to
+  detach, nothing is mounted at the mount point and a fresh, complete read lists our image nowhere. A
+  missing image file is no evidence: `hdiutil create` attaches the image itself to format it, and when it
+  fails with "Resource busy" it removes the file and leaves the disk attached (macOS 26.7.3: 8 of 3,599
+  creates on two idle Macs, all 8 left attached). Our entry is therefore found by our exact path even
+  when the file is gone. A failed create or
   attach (it erred, timed out or was refused) reads the binding again, and only our one entry, at our
   mount point or attached with no mount, is detached, plainly: up to three tries, each behind its own
   fresh read. The reads and
@@ -441,6 +448,12 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   mount point and `hdiutil`'s own last message, and says to look up the current disk with
   `hdiutil info`; it names no disk number, since one can be reused. With no entry, several, or one
   mounted elsewhere, nothing is touched.
+  *Known limit.* macOS can refuse to detach an image nothing uses (macOS 26.7.3 under load: 1 of 299
+  was still refused after ten plain tries a second apart, cause unknown), and a disk number another
+  image took over looks like a node that stays. Both end as above: the image stays and is named.
+  Once, a Mac (macOS 26.7.3) stopped listing newly attached images for at least 30 minutes; the cause is
+  unknown. While that lasts a new preview is refused, and an image that can no longer be tied to its
+  folder is left attached and named in a warning.
 - *ACL (prerequisite 3).* What mode 0000 gives: no permission bit for anyone, so without an ACL entry
   nothing can be created in the bare mount point. Its owner can still change the mode (prerequisite 1
   closes that), and an inherited ACL entry could grant writes whatever the mode. An entry is inherited
@@ -474,6 +487,13 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   file are still the ones it made, and runs `prepare_root`'s whole order again when either is gone. A
   folder that lost only its lock file is not used again, and nothing unsafe follows: a folder with no
   lock file beside it is never touched, so at worst what is in it stays behind for the user to delete.
+- *Clearing during an unfinished attach (known limit).* A left folder with no entry in the listing is
+  cleared on the listing and the empty mount point alone, since no disk is known to check. The listing is
+  read again for up to 10 s, and an entry that shows up is detached first. This can still be wrong when
+  three things meet: a gateway died during an attach and its `hdiutil` was killed too, so the lock is
+  free; the system still finishes that attach; and it takes longer than those 10 s. The image file is then removed while its disk is
+  attached. It holds only a preview's throwaway home; the idle disk stays until it is detached or the Mac
+  restarts.
 
 **Probe and refusal (SBX.5).** At gateway start the launcher creates a canary file under the gateway's data
 dir, runs the run profile against `/bin/cat <canary>` and requires `EPERM`; any

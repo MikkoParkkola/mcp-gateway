@@ -83,14 +83,16 @@ impl Attached {
 /// The binding of `image` in `printed`, a complete `hdiutil info -plist`
 /// output. An entry is ours when its unescaped `image-path` equals `image`
 /// after both are resolved (so `/tmp` and `/private/tmp` agree). An entry
-/// whose path cannot be resolved is another image (ours exists, so an
-/// alias of it would resolve), unless it ends in our preview folder's name
-/// and our file name: then the read is `Unknown`. Our own path failing to
-/// resolve, an entry with no path, and anything unexpected in our own entry
-/// or in the plist's form give `Unknown`; the disks of an entry that is
-/// clearly another image are not read.
+/// whose path cannot be resolved is another image, unless it ends in our
+/// preview folder's name and our file name: then the read is `Unknown`. Our
+/// file can be gone while its disk stays attached (a failed create leaves
+/// that); its resolved folder and its name then still say which path is ours.
+/// Our own folder failing to resolve, an entry with no path or an empty one,
+/// and anything unexpected in our own entry or in the plist's form give
+/// `Unknown`; the disks of an entry that is clearly another image are not
+/// read.
 pub(crate) fn binding(printed: &[u8], image: &Path) -> Binding {
-    let Ok(image) = std::fs::canonicalize(image) else {
+    let Some(image) = resolved(image) else {
         return Binding::Unknown;
     };
     let Some(Plist::Dict(top)) = parse(printed) else {
@@ -104,9 +106,13 @@ pub(crate) fn binding(printed: &[u8], image: &Path) -> Binding {
         let Plist::Dict(entry) = entry else {
             return Binding::Unknown;
         };
+        // Missing or empty, it does not say whose image this is.
         let Some(Plist::Str(path)) = lookup(entry, "image-path") else {
             return Binding::Unknown;
         };
+        if path.is_empty() {
+            return Binding::Unknown;
+        }
         let same = Path::new(path) == image
             || match std::fs::canonicalize(path) {
                 Ok(resolved) => resolved == image,
@@ -131,6 +137,15 @@ pub(crate) fn binding(printed: &[u8], image: &Path) -> Binding {
         ours.push(attached);
     }
     Binding::Entries(ours)
+}
+
+/// `image` resolved, or its resolved folder and its name when the file itself
+/// does not resolve.
+fn resolved(image: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(image).ok().or_else(|| {
+        let folder = std::fs::canonicalize(image.parent()?).ok()?;
+        Some(folder.join(image.file_name()?))
+    })
 }
 
 /// A path's last two components: a preview folder's random name and the

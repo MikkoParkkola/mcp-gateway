@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use super::{CapabilityBackend, CapabilityDefinition, Tool};
 use crate::backend::BackendRegistry;
+use crate::capability::executor::SeenLogins;
 
 /// A stored token can change on disk without a notice: the watch looks again
 /// at least this often.
@@ -64,9 +65,10 @@ impl CapabilityBackend {
     }
 
     /// [`Self::is_listed`] for a pass over many names: `seen` memoises the
-    /// per-provider OAuth lookups, so one listing or search reads each
-    /// provider's token once however many capabilities use it.
-    pub fn is_listed_in(&self, name: &str, seen: &mut HashMap<String, bool>) -> bool {
+    /// lookups, so one listing or search reads each variable once, and a token
+    /// once per provider, with and without a refresh endpoint, however many
+    /// capabilities use it.
+    pub(crate) fn is_listed_in(&self, name: &str, seen: &mut SeenLogins) -> bool {
         self.capabilities.read().get(name).is_none_or(|entry| {
             self.executor
                 .missing_credential(&entry.auth, seen)
@@ -104,7 +106,7 @@ impl CapabilityBackend {
     pub(crate) fn listed_capabilities(
         &self,
         current_state: &str,
-        seen: &mut HashMap<String, bool>,
+        seen: &mut SeenLogins,
     ) -> Vec<CapabilityDefinition> {
         self.capabilities
             .read()

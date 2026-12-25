@@ -29,10 +29,16 @@ pub(crate) enum Step {
     /// After that lock is released, before the publish.
     BeforePublish,
     /// The changed-file check, between reading its records and the locks.
+    #[cfg(feature = "webui")]
     TickRecords,
     /// The changed-file check, between re-reading a file and clearing or
     /// listing its record.
+    #[cfg(feature = "webui")]
     TickClear,
+    /// The To-do list's tick, between collecting its findings and publishing
+    /// them.
+    #[cfg(feature = "webui")]
+    TickPublish,
 }
 
 /// Arrival order of steps a test actually held. Ungated reaches are not

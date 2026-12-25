@@ -538,16 +538,12 @@ impl Unheld {
         })
     }
 
-    /// Evidence for a left folder with no attach to undo: nothing is mounted
-    /// at its mount point, and either its image file is gone (only ever
-    /// unlinked with evidence in hand, so a crash mid-removal) or a fresh,
-    /// complete read lists the image nowhere.
+    /// Evidence for a folder with no attach to undo: nothing is mounted at its
+    /// mount point, and a fresh, complete read lists the image nowhere. A
+    /// missing image file proves nothing: a failed create removes the file
+    /// and can leave its disk attached.
     pub(crate) fn nothing_held(dir: &PreviewDir, listed: &Binding) -> Option<Self> {
-        let image_gone = matches!(
-            rustix::fs::statat(&dir.dir, IMAGE_NAME, AtFlags::SYMLINK_NOFOLLOW),
-            Err(rustix::io::Errno::NOENT)
-        );
-        (dir.mount() == Mount::None && (image_gone || listed.none())).then_some(Self {
+        (dir.mount() == Mount::None && listed.none()).then_some(Self {
             for_dir: dir.identity,
         })
     }

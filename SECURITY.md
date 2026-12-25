@@ -115,7 +115,9 @@ volume at that moment. If the gateway itself ends while a preview runs, or a tea
 finish, the image can stay attached and its folder stays under the preview root. The next gateway
 run clears it before its first preview, but only what a run that has ended left: plain detaches,
 never forced, and removal only once nothing holds the image. What it cannot clear safely stays,
-named in a warning.
+named in a warning. Two kinds of folder are skipped without a warning: one whose lock another
+running gateway, or a detach still under way, holds, and one with no lock file beside it, which
+cannot be told from a folder that is not the gateway's.
 
 Hosts that cannot provide it refuse every command preview with the reason; the server can still
 be added without a preview:
@@ -128,6 +130,8 @@ be added without a preview:
 - **Containers** (Docker, Podman defaults): the container's seccomp profile denies new
   namespaces, so the sandbox cannot nest. Preview from a host install.
 - **macOS**: refused until its sandbox (a Seatbelt profile) lands, planned for 4.0.1.
+  On macOS, Python servers cannot be previewed in 4.0.0; they can still be added without a
+  preview.
 - **Windows**: no sandbox in 4.0.0.
 
 #### The AppArmor step on Ubuntu

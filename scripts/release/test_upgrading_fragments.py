@@ -391,6 +391,40 @@ class Lifecycle(unittest.TestCase):
             self.assertIn("see UPGRADING 5", doc.split(su.START, 1)[1])
             self.assertTrue(doc.rstrip().endswith(su.END))
 
+    def test_assemble_rewrites_changelog_citations_folded_or_pending(self):
+        """The fold deletes the fragment a changelog entry points to, so the entry gets its number."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tree(tmp, {"3700.md": A, "3701.md": B})
+            (root / "changelog.d").mkdir()
+            (root / "CHANGELOG.md").write_text("- One. See `upgrading.d/3701.md`.\n- Two, see upgrading.d/99.md.\n")
+            (root / "changelog.d/1.fixed.md").write_text("- Three. See upgrading.d/3700.md and upgrading.d/3701.md.\n")
+            before = snapshot(root)
+            self.assertEqual(run_main(root, "assemble", "--dry-run")[0], 0)
+            self.assertEqual(snapshot(root), before)
+            self.assertEqual(run_main(root, "assemble")[0], 0)
+            self.assertEqual(
+                (root / "CHANGELOG.md").read_text(),
+                "- One. See UPGRADING-4.0 item 5.\n- Two, see upgrading.d/99.md.\n",
+            )
+            self.assertEqual(
+                (root / "changelog.d/1.fixed.md").read_text(),
+                "- Three. See UPGRADING-4.0 item 4 and UPGRADING-4.0 item 5.\n",
+            )
+
+    def test_a_tracker_id_in_a_fragment_is_refused(self):
+        """Built from parts, so this file holds no id itself."""
+        bad = "MIK" + "-1234"
+        for text in (frag("T", body=f"Tracked as {bad}."), frag("T", action=f"Wait for {bad}")):
+            for command in ("check", "assemble"):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = tree(tmp, {"3700.md": text})
+                    before = snapshot(root)
+                    code, _, err = run_main(root, command)
+                    self.assertEqual(code, 1)
+                    self.assertIn("upgrading.d/3700.md", err)
+                    self.assertIn(f"{bad} is a tracker id", err)
+                    self.assertEqual(snapshot(root), before)
+
     def test_check_names_a_malformed_fragment(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tree(tmp, {"3700.md": frag("T", change="a | b")})
@@ -588,7 +622,7 @@ class Wiring(unittest.TestCase):
 
         # int-b runs the integration target; lib-b runs the lib module on the one part binary that holds it.
         for name, target in (
-            ("UPGRADING checks on the assembled guide", "--test upgrading_summary_rows"),
+            ("UPGRADING checks on the assembled guide", "--test upgrading_summary_rows --test upgrading_entry"),
             ("UPGRADING lib checks on the assembled guide", "run-one --module commands::upgrade::upgrade_notice_tests::"),
         ):
             step = step_named(name)

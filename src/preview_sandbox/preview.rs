@@ -31,7 +31,14 @@ pub(crate) struct Ended {
     /// Why the macOS memory watchdog ended the preview, in its fixed words;
     /// `None` when it did not. Always `None` on Linux.
     pub(crate) cause: Option<&'static str>,
+    /// The macOS home image's detach was started and is not known to be
+    /// done: it failed, or still runs. Always `false` on Linux.
+    pub(crate) home_unconfirmed: bool,
 }
+
+/// What a preview's end knows before its slow last step, for an answer that
+/// cannot wait for that step; empty until then, and always on Linux.
+pub(crate) type Known = std::sync::Arc<std::sync::OnceLock<Ended>>;
 
 impl Ended {
     /// An end nobody can tell about: it did not report in time, or not at
@@ -49,9 +56,10 @@ impl Ended {
     }
 
     /// What an end that is not clean says of the processes: what it killed,
-    /// and what it found and did not kill. After a scan that did not settle,
-    /// a kill that was sent is not a process seen ended, and the words say
-    /// so. Pids only, never a name or a path. Empty on Linux.
+    /// and what it found and did not kill; then of the home, if its cleanup
+    /// is open. After a scan that did not settle, a kill that was sent is not
+    /// a process seen ended, and the words say so. Pids only, never a name or
+    /// a path. Empty on Linux.
     #[allow(
         dead_code,
         reason = "without the web UI's preview route nothing reads it"
@@ -78,6 +86,9 @@ impl Ended {
         }
         if self.unsettled && self.left.is_empty() {
             parts.push("it is not known which processes are left".to_owned());
+        }
+        if self.home_unconfirmed {
+            parts.push("the cleanup of its home image was not confirmed".to_owned());
         }
         parts
     }
@@ -182,6 +193,20 @@ impl Preview {
             Inner::Child(child) => child.id(),
             #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
             Inner::Guard(guard) => guard.id(),
+        }
+    }
+
+    /// Where this preview's end puts what it knows before its slow last
+    /// step: taken before [`Preview::finish`], read when that ran too long.
+    #[allow(
+        dead_code,
+        reason = "without the web UI's preview route nothing reads it"
+    )]
+    pub(crate) fn known(&self) -> Known {
+        match &self.inner {
+            Inner::Child(_) => Known::default(),
+            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+            Inner::Guard(guard) => guard.known(),
         }
     }
 

@@ -162,21 +162,27 @@ impl KeyServerConfig {
         roles: &crate::control_plane::ControlPlaneRoleMappingConfig,
     ) -> Result<()> {
         use crate::key_server::email_trust::{
-            normalize_domain, normalize_email, provider_trusts_email,
+            normalize_domain, normalize_email, provider_issuer, provider_trusts_email,
         };
         // Only a `key_server.oidc` entry can be trusted: a Cloudflare Access
         // identity never reaches these rules, so its issuer never is.
         let trusts = |issuer: &str| {
             self.oidc
                 .iter()
-                .find(|p| p.issuer == issuer)
+                .find(|p| p.issuer == provider_issuer(issuer))
                 .is_some_and(provider_trusts_email)
         };
         let refuse = |at: String, issuer: &str| {
-            let why = if self.oidc.iter().any(|p| p.issuer == issuer) {
+            let why = if self
+                .oidc
+                .iter()
+                .any(|p| p.issuer == provider_issuer(issuer))
+            {
+                // The entry to opt in: `mcp-gateway` for a full assertion issuer.
+                let entry = provider_issuer(issuer);
                 format!(
                     "provider '{issuer}' is not trusted for email, so it could never match. Set \
-                     `email_trusted: true` on that key_server.oidc entry if the provider \
+                     `email_trusted: true` on the key_server.oidc entry '{entry}' if the provider \
                      verifies the addresses it signs and users cannot edit them; otherwise \
                      match on `group` instead"
                 )
@@ -336,6 +342,15 @@ impl KeyServerConfig {
                      agent_oauth, api_key); use the provider's real https issuer URL"
                 )));
             }
+            // Only a received gateway assertion may carry this shape; the
+            // verifier keys on the exact string, so that is judged too.
+            let shaped = |s: &str| crate::key_server::email_trust::assertion_tenant(s).is_some();
+            if shaped(issuer) || shaped(&provider.issuer) {
+                return Err(Error::ConfigValidation(format!(
+                    "key_server.oidc[{idx}].issuer is a received-assertion authority; name the \
+                     `mcp-gateway` entry or the provider's real https issuer URL"
+                )));
+            }
             let has_audience = provider.audiences.iter().any(|a| !a.trim().is_empty());
             if !has_audience {
                 return Err(Error::ConfigValidation(format!(
@@ -387,7 +402,11 @@ impl KeyServerConfig {
         if m.issuer.trim().is_empty() {
             return refuse("issuer is blank; every rule must name its OIDC issuer".to_string());
         }
-        if !self.oidc.iter().any(|p| p.issuer == m.issuer) {
+        if !self
+            .oidc
+            .iter()
+            .any(|p| p.issuer == crate::key_server::email_trust::provider_issuer(&m.issuer))
+        {
             return refuse(format!(
                 "issuer '{}' is not one of key_server.oidc[].issuer, so the rule can never match",
                 m.issuer
@@ -403,7 +422,9 @@ impl KeyServerConfig {
             }
         }
         let issuer_only = m.email.is_none() && m.domain.is_none() && m.group.is_none();
-        if issuer_only && is_public_multi_tenant_issuer(&m.issuer) {
+        // A full assertion issuer is judged by the provider it names.
+        let judged = crate::key_server::email_trust::assertion_origin(&m.issuer);
+        if issuer_only && is_public_multi_tenant_issuer(judged) {
             return refuse(format!(
                 "issuer-only rule on multi-tenant issuer '{}' admits every account it issues \
                  for our audience; add a domain, email or group condition",
@@ -493,7 +514,10 @@ pub struct PolicyMatchConfig {
     /// email.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain: Option<String>,
-    /// Exact OIDC issuer URL. Required; must equal a `key_server.oidc[].issuer`.
+    /// Exact OIDC issuer URL. Required; must equal a `key_server.oidc[].issuer`,
+    /// or be the full received-assertion issuer `mcp-gateway:<n>:<provider>`
+    /// of the `mcp-gateway` entry, which matches the people of one provider.
+    /// The bare `mcp-gateway` matches every received gateway assertion.
     pub issuer: String,
     /// Exact email address, ASCII case-insensitive. Matches only a verified
     /// email.

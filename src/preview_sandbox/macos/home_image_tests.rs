@@ -76,6 +76,9 @@ fn script(failing: &str) -> String {
     )
 }
 
+/// The shell line with which a fake tool lists no attached image.
+const NOTHING_LISTED: &str = "[ \"$1\" = info ] && echo '<plist version=\"1.0\"><dict><key>images</key><array/></dict></plist>' && exit 0\n";
+
 fn step(made: Result<Image, Refusal>) -> String {
     match made {
         Err(Refusal::Step(text)) => text,
@@ -144,9 +147,15 @@ fn the_image_disk_is_the_first_entry_of_the_attach_output() {
 #[test]
 fn a_failed_create_refuses_naming_it_and_cleans_up() {
     let (temp, dir, path) = preview_dir();
-    let text = step(Image::make(&fake(temp.path(), &script("create")), dir));
+    let failing = format!("{NOTHING_LISTED}{}", script("create"));
+    let text = step(Image::make(&fake(temp.path(), &failing), dir));
     assert!(text.contains("creating the preview home image"), "{text}");
     assert!(!path.exists(), "nothing is left behind");
+    // With no listing to read, the image may be attached: the folder stays.
+    let (temp, dir, path) = preview_dir();
+    let text = step(Image::make(&fake(temp.path(), &script("create")), dir));
+    assert!(text.contains("creating the preview home image"), "{text}");
+    assert!(path.is_dir(), "left for the next gateway run");
 }
 
 #[test]
@@ -192,7 +201,7 @@ fn a_replaced_directory_never_reaches_the_tool() {
 #[test]
 fn a_hung_step_is_ended_at_its_deadline() {
     let (temp, dir, path) = preview_dir();
-    let mut tool = fake(temp.path(), "exec sleep 30\n");
+    let mut tool = fake(temp.path(), &format!("{NOTHING_LISTED}exec sleep 30\n"));
     tool.create = Duration::from_secs(1);
     let started = Instant::now();
     let text = step(Image::make(&tool, dir));
@@ -691,8 +700,100 @@ fn outside_unmount(mount: &Path) -> bool {
     )
 }
 
-/// More real-tool rows, in a file of their own; they use this file's
-/// fixtures and bounded helpers.
+/// Free our `image`'s `disk` for real, never by force: at most three tries in
+/// 30 s, each only while a fresh listing still ties the two (a number can be
+/// reused). Returns each try's exit, "killed" when the bound ended it.
+#[cfg(target_os = "macos")]
+fn free_disk(disk: &Path, image: &Path, scratch: &Path) -> Vec<String> {
+    let exit_file = scratch.join("cleanup-exit");
+    let end = Instant::now() + Duration::from_secs(30);
+    let left = || end.saturating_duration_since(Instant::now());
+    let mut exits: Vec<String> = Vec::new();
+    while exits.len() < 3 && exits.last().is_none_or(|exit| exit != "0") {
+        if !exits.is_empty() {
+            std::thread::sleep(Duration::from_secs(2).min(left()));
+        }
+        let ours = super::bound_after_attach(&Hdiutil::system(), image).ties(disk);
+        if !ours || left().is_zero() {
+            break;
+        }
+        let _ = std::fs::remove_file(&exit_file);
+        let mut detach = std::process::Command::new("/bin/sh");
+        detach
+            .arg("-c")
+            .arg("/usr/bin/hdiutil detach -quiet \"$1\" > /dev/null 2>&1; echo $? > \"$2\"")
+            .arg("sh")
+            .arg(disk)
+            .arg(&exit_file);
+        let _ = ran(&mut detach, Duration::from_secs(10).min(left()));
+        exits.push(
+            std::fs::read_to_string(&exit_file)
+                .map_or_else(|_| "killed".to_owned(), |text| text.trim().to_owned()),
+        );
+    }
+    exits
+}
+
+/// macOS can keep a disk busy past every try, so two endings are right: freed
+/// with no warning, or kept, named, and freed by a later detach. That one
+/// refusal leads to another try is `home_detach_tests.rs`'s row to prove.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_unmounted_volume_refused_once_is_freed_or_kept_and_named() {
+    use super::Detached;
+    let _serial = serial();
+    let (temp, dir, path) = preview_dir();
+    let tool = Hdiutil::system();
+    let (image, temp) = real_image(&tool, dir, temp);
+    let device = image.device().to_path_buf();
+    let mut unmount = std::process::Command::new("/usr/sbin/diskutil");
+    let unmounted = ran(
+        unmount.arg("unmount").arg(path.join("home")),
+        Duration::from_secs(60),
+    );
+    // The first detach is refused; every later step is the real tool.
+    let log = temp.path().join("detaches");
+    let mut once = fake(
+        temp.path(),
+        &format!(
+            "if [ \"$1\" = detach ]; then echo \"$*\" >> '{log}'\n\
+               [ $(wc -l < '{log}') -eq 1 ] && echo 'hdiutil: detach failed - Resource busy' >&2 && exit 16\n\
+             fi\n\
+             exec /usr/bin/hdiutil \"$@\"\n",
+            log = log.display()
+        ),
+    );
+    once.detach = Duration::from_secs(10);
+    let (detached, warnings) = crate::test_log_capture::capture_warnings(|| image.detach(&once));
+    let kept = path.join("home.sparseimage").is_file();
+    let later =
+        detached == Detached::Failed && (0..5).any(|_| image.detach(&tool) != Detached::Failed);
+    let free = !device.exists() && !path.exists();
+    if !free {
+        keep(temp);
+    }
+    let tries = std::fs::read_to_string(&log).unwrap_or_default();
+    let said = format!("{detached:?}, tries {tries}, said {warnings}");
+    assert!(unmounted, "diskutil unmounts the volume");
+    assert!(tries.lines().count() > 1, "tried again: {said}");
+    assert!(!tries.contains("-force"), "never forced: {said}");
+    let warned = warnings
+        .lines()
+        .find(|l| l.contains("may still be attached"));
+    match detached {
+        Detached::Plain | Detached::NotMounted => assert!(warned.is_none(), "{said}"),
+        Detached::Failed => {
+            let image_file = path.join("home.sparseimage").display().to_string();
+            assert!(kept, "the folder stays: {said}");
+            assert!(warned.is_some_and(|l| l.contains(&image_file)), "{said}");
+            assert!(later, "a later detach frees it: {said}");
+        }
+        Detached::Forced => panic!("not ours to force: {said}"),
+    }
+    assert!(free, "the disk and the folder are gone in the end: {said}");
+}
+
+/// More real-tool rows, with this file's fixtures and bounded helpers.
 #[cfg(target_os = "macos")]
 #[path = "home_image_live_tests.rs"]
 mod live;

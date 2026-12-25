@@ -365,9 +365,8 @@ impl Image {
         free_space(tool, dir).map_err(plain)?;
         ours()?;
         if create(tool, &image) != Ran::Ok {
-            return Err(plain(Refusal::Step(
-                "creating the preview home image".to_owned(),
-            )));
+            let refusal = Refusal::Step("creating the preview home image".to_owned());
+            return Err((refusal, Settle::Created));
         }
         dir.restrict_image().map_err(plain)?;
         dir.make_mount_point().map_err(plain)?;
@@ -486,17 +485,20 @@ impl Image {
     )]
     pub(crate) fn detach(&self, tool: &Hdiutil) -> Detached {
         let Attachment { image, volume } = &self.attached;
-        let detached = match self.dir.mount() {
+        let (detached, said) = match self.dir.mount() {
             Mount::Volume { .. } => detach_disk(tool, &self.dir, image, Some(volume)),
             Mount::None if image.path().exists() => {
                 detach_disk(tool, &self.dir, image, Some(volume))
             }
-            Mount::None | Mount::Unreadable => Detached::NotMounted,
+            Mount::None | Mount::Unreadable => (Detached::NotMounted, None),
         };
-        let Some(evidence) = gone(tool, &self.dir, image, Instant::now() + tool.info) else {
-            // No disk number: one can be reused.
-            tracing::warn!(dir = %self.dir.path().display(), image = %self.dir.image_path().display(), "a preview image may still be attached; find its current disk with hdiutil info before removing its folder");
-            return Detached::Failed;
+        let evidence = match gone(tool, &self.dir, image, Instant::now() + tool.info) {
+            Ok(evidence) => evidence,
+            Err(held) => {
+                // No disk number: one can be reused.
+                tracing::warn!(dir = %self.dir.path().display(), image = %self.dir.image_path().display(), held, hdiutil = %said.as_deref().unwrap_or(""), "a preview image may still be attached; find its current disk with hdiutil info before removing its folder");
+                return Detached::Failed;
+            }
         };
         finish(&self.dir, Some(evidence));
         if detached == Detached::Failed {
@@ -538,38 +540,46 @@ const PLAIN_PAUSE: Duration = Duration::from_secs(1);
 enum Settle {
     /// No attach was tried: the never-attached evidence decides.
     Unattached,
+    /// The create failed. `hdiutil` attaches the image itself to format it,
+    /// and can remove the file and leave the disk attached ("Resource busy",
+    /// macOS 26.7.3: 8 of 8 failed creates).
+    Created,
     /// An attach was tried and may have mounted something.
     Attached,
 }
 
 /// After a failed make. Before any attach, the never-attached evidence
 /// decides. After one, a fresh binding is read: only when it lists our image
-/// exactly once, mounted at our mount point, is that entry's disk detached,
-/// plainly and never forced; teardown then follows only with evidence that
-/// nothing holds the image. With no entry, several, or one mounted
-/// elsewhere, nothing is touched and the directory is named at WARN.
+/// exactly once, at our mount point or attached with no mount, is that entry's
+/// disk detached, plainly and never forced; teardown then follows only with
+/// evidence that nothing holds the image. After a failed create, reads that
+/// keep listing the image nowhere ([`listed_by`]) are evidence too. Otherwise
+/// nothing is touched and the directory is named at WARN.
 fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
     let evidence = match what {
         Settle::Unattached => Unheld::never_attached(dir),
-        Settle::Attached => {
-            let listed = bound(tool, &dir.image_path());
+        Settle::Created | Settle::Attached => {
+            let settled = Instant::now() + tool.info * u32::from(matches!(what, Settle::Created));
+            let listed = listed_by(tool, &dir.image_path(), settled, settled + tool.info);
             match listed.ours_here_or_unmounted(&dir.mount_path()) {
                 Some(one) => {
                     let disk = ImageDisk::from_binding(one);
                     let (_, refused) = plain_tries(tool, dir, &disk, Instant::now() + tool.detach);
                     let evidence = gone(tool, dir, &disk, Instant::now() + tool.info);
-                    if evidence.is_none() {
+                    if let Err(held) = &evidence {
                         // No disk number: one can be reused, and a user who
                         // detached by it could detach something else.
                         tracing::warn!(
                             image = %dir.image_path().display(),
                             mount = %dir.mount_path().display(),
+                            held,
                             hdiutil = %refused.as_deref().unwrap_or(""),
                             "a refused preview home image may still be attached; find its current disk with hdiutil info and detach that before removing its folder"
                         );
                     }
-                    evidence
+                    evidence.ok()
                 }
+                None if matches!(what, Settle::Created) => Unheld::nothing_held(dir, &listed),
                 None => None,
             }
         }
@@ -591,8 +601,10 @@ enum Plain {
 
 /// Up to [`PLAIN_TRIES`] plain detaches of `disk`, a volume mounted a moment
 /// ago can still be busy. Each try is authorized by a fresh read that must
-/// show our one entry at our mount point with this disk, and every read and
-/// detach ends by the one absolute deadline, so the waits stay within it.
+/// show our one entry with this disk, at our mount point or attached with no
+/// mount. A read that cannot be trusted says nothing about ours, so it is
+/// taken again after the pause; one that can, and does not show it, ends the
+/// tries. Every read and detach ends by the one absolute deadline.
 /// `hdiutil`'s last non-empty words over the tries, kept even when a later
 /// try succeeds: only the teardown's evidence confirms the image gone, and
 /// until then they are what the user is told.
@@ -603,21 +615,23 @@ fn plain_tries(
     until: Instant,
 ) -> (Plain, Option<String>) {
     let mount = dir.mount_path();
-    // One absolute deadline for every read and detach of the tries, checked
-    // before each command starts and handed to it as is; a caller with less
-    // time left (the leftover cleaner) cuts it to `until`.
+    // A caller with less time left (the leftover cleaner) cuts it to `until`.
     let end = until.min(Instant::now() + tool.detach);
     let past = || Instant::now() >= end;
+    let pause =
+        || std::thread::sleep(PLAIN_PAUSE.min(end.saturating_duration_since(Instant::now())));
     let mut said: Option<String> = None;
     let mut ended = Plain::NotTried;
-    for attempt in 0..PLAIN_TRIES {
-        if past() {
-            break;
+    let mut tries = 0;
+    while !past() && dir.still_ours() {
+        let listed = bound_within(tool, &dir.image_path(), end);
+        if listed == Binding::Unknown {
+            pause();
+            continue;
         }
-        let authorized = dir.still_ours()
-            && bound_within(tool, &dir.image_path(), end)
-                .ours_here_or_unmounted(&mount)
-                .is_some_and(|entry| entry.holds(disk.path(), None));
+        let authorized = listed
+            .ours_here_or_unmounted(&mount)
+            .is_some_and(|entry| entry.holds(disk.path(), None));
         if !authorized || past() {
             break;
         }
@@ -632,50 +646,44 @@ fn plain_tries(
         if ran != Ran::NotStarted {
             ended = Plain::Refused;
         }
-        if attempt + 1 < PLAIN_TRIES {
-            std::thread::sleep(PLAIN_PAUSE.min(end.saturating_duration_since(Instant::now())));
+        tries += 1;
+        if tries == PLAIN_TRIES {
+            break;
         }
+        pause();
     }
     (ended, said.filter(|words| !words.is_empty()))
 }
 
-/// Evidence that nothing holds the image of `dir` whose disk is `disk`:
-/// nothing mounted at the mount point, a fresh binding that lists the image
-/// nowhere (read by `until`), and the disk's node gone.
-fn gone(tool: &Hdiutil, dir: &PreviewDir, disk: &ImageDisk, until: Instant) -> Option<Unheld> {
-    if dir.mount() != Mount::None {
-        return None;
-    }
-    Unheld::device_gone(dir, disk, &bound_within(tool, &dir.image_path(), until))
-}
+/// The evidence a teardown needs after a detach.
+#[path = "home_gone.rs"]
+mod gone_evidence;
+use gone_evidence::{gone, listed_by};
 
 /// Detach `disk`: up to [`PLAIN_TRIES`] plain detaches inside the one plain
-/// budget ([`plain_tries`]). Before each, the directory must still be the
-/// one made and a fresh binding must still tie `disk` to our image path
-/// (the gap between that read and the detach is the stated limit). The
-/// forced detach follows only after at least one plain detach was tried and
-/// refused, and only with `volume`, while that volume disk is
-/// mounted at this preview's own mount point; without `volume` there is no
-/// forced detach.
+/// budget ([`plain_tries`]), so the forced one keeps its own time. Before
+/// each, the directory must still be the one made and a fresh binding must
+/// still tie `disk` to our image path (the gap between that read and the
+/// detach is the stated limit). The forced detach follows only after at least
+/// one plain detach was tried and refused, and only with `volume`, while that
+/// volume disk is mounted at this preview's own mount point; without `volume`
+/// there is none. Also `hdiutil`'s last words over all the plain tries.
 fn detach_disk(
     tool: &Hdiutil,
     dir: &PreviewDir,
     disk: &ImageDisk,
     volume: Option<&std::path::Path>,
-) -> Detached {
+) -> (Detached, Option<String>) {
     let image = dir.image_path();
-    // Plain: the same tries as every other detach, each after a fresh read
-    // that must still show our image's one entry at our mount point (or
-    // attached with no mount) holding this disk, all inside the one plain
-    // budget, so the forced try below keeps its own time. It never comes
-    // first: with no plain detach tried, the image is left for a later call.
-    match plain_tries(tool, dir, disk, Instant::now() + tool.detach).0 {
-        Plain::Detached => return Detached::Plain,
-        Plain::NotTried => return Detached::Failed,
+    // With no plain detach tried, the image is left for a later call.
+    let (ended, mut said) = plain_tries(tool, dir, disk, Instant::now() + tool.detach);
+    match ended {
+        Plain::Detached => return (Detached::Plain, said),
+        Plain::NotTried => return (Detached::Failed, said),
         Plain::Refused => {}
     }
     let Some(volume) = volume else {
-        return Detached::Failed;
+        return (Detached::Failed, said);
     };
     // Forced, as strict as the attach's check: that one entry is mounted at
     // our mount point and holds both this disk and our volume, which the
@@ -687,7 +695,7 @@ fn detach_disk(
             .only_at(&here)
             .is_some_and(|one| one.holds(disk.path(), Some(volume)));
     if !still_here {
-        return Detached::Failed;
+        return (Detached::Failed, said);
     }
     let end = Instant::now() + tool.forced;
     let forced = tool.run(
@@ -700,18 +708,24 @@ fn detach_disk(
         tool.forced,
     );
     if forced == Ran::Ok {
-        return Detached::Forced;
+        return (Detached::Forced, said);
     }
     // A refused forced detach can have unmounted the volume and left its
     // disk busy for a few seconds (measured on macOS 26.7.3 under load). The
-    // plain tries then finish it, each behind its own fresh read, for as long
-    // as the forced detach's own time lasts; force is never used again.
+    // plain tries then finish it, for as long as the forced detach's own time
+    // lasts; force is never used again. A read that authorized none ends
+    // nothing either: the next one may.
     loop {
-        match plain_tries(tool, dir, disk, end).0 {
-            Plain::Detached => return Detached::Forced,
-            Plain::Refused if Instant::now() < end => {}
-            Plain::Refused | Plain::NotTried => return Detached::Failed,
+        let (ended, words) = plain_tries(tool, dir, disk, end);
+        said = words.or(said);
+        let left = end.saturating_duration_since(Instant::now());
+        if ended == Plain::Detached {
+            return (Detached::Forced, said);
         }
+        if left.is_zero() {
+            return (Detached::Failed, said);
+        }
+        std::thread::sleep(PLAIN_PAUSE.min(left));
     }
 }
 

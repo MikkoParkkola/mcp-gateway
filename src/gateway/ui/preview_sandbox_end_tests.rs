@@ -17,6 +17,28 @@ async fn run_f1_ending(knobs: &[(&str, &str)], ended: Ended) -> Response {
     run_f1(knobs).await.1
 }
 
+/// A running F1 that leads its own process group, as a macOS preview does;
+/// the row gets the bare child and builds its own preview around it.
+#[cfg(target_os = "macos")]
+fn leading_f1() -> (Server, tokio::process::Child) {
+    use std::process::Stdio;
+    let home = tempfile::tempdir().expect("a folder for F1");
+    let script = home.path().join("f1.sh");
+    std::fs::write(&script, F1).expect("F1's script");
+    let child = tokio::process::Command::new("sh")
+        .arg(&script)
+        .env("RECORD", home.path().join("record"))
+        .current_dir(home.path())
+        .process_group(0)
+        .kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("F1 starts");
+    (Server(home), child)
+}
+
 /// F1 dying before it answers, as a server killed for its memory does.
 const DIES: &[(&str, &str)] = &[("ON_INIT", "kill")];
 
@@ -97,8 +119,10 @@ async fn an_unclean_end_names_what_it_killed_and_what_it_did_not() {
     answered(
         response,
         500,
-        "the preview did not finish tearing down within 5 s; process group 122 killed; \
-         processes killed, end not confirmed: 123, 125; processes found, not killed: 124",
+        &format!(
+            "{TEARDOWN_TEXT}; process group 122 killed; \
+             processes killed, end not confirmed: 123, 125; processes found, not killed: 124"
+        ),
     )
     .await;
     let response = run_ending(Ended {
@@ -110,8 +134,7 @@ async fn an_unclean_end_names_what_it_killed_and_what_it_did_not() {
     answered(
         response,
         500,
-        "the preview did not finish tearing down within 5 s; process group 122 killed; \
-         processes killed: 123, 125",
+        &format!("{TEARDOWN_TEXT}; process group 122 killed; processes killed: 123, 125"),
     )
     .await;
     let response = run_ending(Ended {
@@ -122,7 +145,7 @@ async fn an_unclean_end_names_what_it_killed_and_what_it_did_not() {
     answered(
         response,
         500,
-        "the preview did not finish tearing down within 5 s; process group 122 not killed",
+        &format!("{TEARDOWN_TEXT}; process group 122 not killed"),
     )
     .await;
 }
@@ -140,8 +163,10 @@ async fn a_scan_that_names_nobody_but_did_not_settle_says_so() {
     answered(
         response,
         500,
-        "the preview did not finish tearing down within 5 s; process group 122 killed; \
-         it is not known which processes are left",
+        &format!(
+            "{TEARDOWN_TEXT}; process group 122 killed; \
+             it is not known which processes are left"
+        ),
     )
     .await;
 }
@@ -160,7 +185,7 @@ fn over_memory() -> Ended {
 #[tokio::test(flavor = "current_thread")]
 async fn a_preview_killed_for_its_memory_says_why() {
     let response = run_f1_ending(DIES, over_memory()).await;
-    let exited = PreviewFailure::Exited.status().as_u16();
+    let exited = PreviewFailure::Exited(None).status().as_u16();
     assert_eq!(exited, 502, "premise: how a Linux server that dies answers");
     answered(
         response,
@@ -216,13 +241,57 @@ async fn no_answer_about_an_end_says_stopped_or_gone() {
     }
 }
 
+/// Kills "a slow detach hides the pids": the group kill and the scan are done
+/// before the home image is detached, so an answer given while the detach
+/// still runs names them, and says only the home's cleanup is open. The
+/// detach is waited for, not killed: it finishes later and frees the slot.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "current_thread")]
+async fn a_detach_past_the_limit_still_names_the_processes() {
+    use crate::preview_sandbox::macos_launch::held_detach_preview;
+    let (_server, mut child) = leading_f1();
+    let leader = child.id().expect("a running leader");
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let (preview, home, let_go, _temp) = held_detach_preview(child);
+    seam::script(Scripted::started(Started {
+        stdin: stdin.expect("piped"),
+        stdout: stdout.expect("piped"),
+        stderr: stderr.expect("piped"),
+        isolation: isolation(),
+        preview,
+    }));
+    let key = fresh_key();
+    let response = confirmed(key, None).await;
+    let attached = home.exists();
+    let busy = Busy::for_key(key).is_none();
+    std::fs::write(&let_go, "").expect("the detach is let go");
+    let freed = freed_within(key, Duration::from_secs(60)).await;
+    let left = home.exists();
+    assert!(attached, "premise: the answer came before the detach");
+    assert!(busy, "the slot stays taken until the detach is done");
+    assert!(freed, "the detach finished and freed the slot");
+    assert!(!left, "the home is detached and removed");
+    let overdue = PreviewFailure::TeardownOverdue;
+    answered(
+        response,
+        overdue.status().as_u16(),
+        &format!(
+            "{overdue}; process group {leader} killed; \
+             processes killed: 124; \
+             the cleanup of its home image was not confirmed"
+        ),
+    )
+    .await;
+}
+
 /// A macOS preview whose memory watchdog reports `Survived` answers 500 with
 /// the watchdog's reason, and its home stays attached.
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "current_thread")]
 async fn a_surviving_watchdog_answers_500_and_keeps_the_home() {
-    use crate::preview_sandbox::macos_launch::{detach_kept, survived_preview};
-    let (_server, mut child) = f1_child(&[]);
+    use crate::preview_sandbox::macos_launch::{detach_kept, over_bound, survived_preview};
+    let (_server, mut child) = leading_f1();
+    let leader = child.id().expect("a running leader");
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     let (preview, home, _temp) = survived_preview(child);
     seam::script(Scripted::started(Started {
@@ -240,12 +309,12 @@ async fn a_surviving_watchdog_answers_500_and_keeps_the_home() {
         detach_kept(&home);
     }
     assert!(kept, "the home is kept attached");
-    answered(
-        response,
-        500,
-        "the preview did not finish tearing down within 5 s; \
-         its processes together passed 4 GiB",
-    )
-    .await;
+    let (status, body) = opened(response).await;
+    assert_eq!(status, 500);
+    let said = body["error"].as_str().expect("an error text").to_owned();
+    let group = format!("process group {leader} killed");
+    let parts: Vec<&str> = said.split("; ").collect();
+    let overdue = PreviewFailure::TeardownOverdue.to_string();
+    assert_eq!(parts, [overdue.as_str(), over_bound(), group.as_str()]);
     assert!(Busy::for_key(key).is_none(), "Busy stays taken");
 }

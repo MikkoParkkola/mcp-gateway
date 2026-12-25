@@ -34,6 +34,8 @@ python3 scripts/ci/check_shared_lib.py	0	closed
 python3 scripts/ci/check_shared_lib.py --self-test	0	closed
 python3 scripts/ci/check_swap_jobs.py	0	closed
 python3 scripts/ci/check_swap_jobs.py --self-test	0	closed
+python3 scripts/ci/check_completion_shell_jobs.py	0	closed
+python3 scripts/ci/check_completion_shell_jobs.py --self-test	0	closed
 python3 scripts/ci/check_teardown_order.py	0	closed
 python3 scripts/ci/check_teardown_order.py --self-test	0	closed
 python3 scripts/ci/check_toolchain_pin.py	0	closed
@@ -117,7 +119,9 @@ python3 scripts/release/check_known_issues.py --check	1	closed
 python3 scripts/release/check_macos_exclusions.py	4	closed
 python3 scripts/release/check_nfr_demo_1_recordings.py	1	closed
 python3 scripts/release/check_security_fragments.py changelog.d	1	closed
+python3 scripts/release/check_version_sites.py	1	closed
 python3 scripts/release/count-release-criteria.py --check	0	closed
+python3 scripts/release/notes_refusals.py check	0	closed
 python3 scripts/release/test_advisory_lines.py	0	closed
 python3 scripts/release/test_build1_block.py	1	closed
 python3 scripts/release/test_build1_pass_check.py	0	closed
@@ -149,6 +153,7 @@ python3 scripts/release/test_entrypoint_full.py	4	closed
 python3 scripts/release/test_fix_surface_citations.py	0	closed
 python3 scripts/release/test_grep_no_test_hook.py	2	closed
 python3 scripts/release/test_inventory_ledger.py	11	closed
+python3 scripts/release/test_notes_refusals.py	0	closed
 python3 scripts/release/test_prune_coverage_grades.py	1	closed
 python3 scripts/release/test_publish_pinned_chart.py	11	closed
 python3 scripts/release/test_refuse_published_release.py	2	closed
