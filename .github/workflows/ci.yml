@@ -17,7 +17,7 @@ on:
       run:
         description: "the proof, or the breaks its rows must notice"
         type: choice
-        options: [proof, breaks]
+        options: [proof, breaks, links]
         default: proof
 
 permissions:
@@ -192,6 +192,38 @@ jobs:
           set -o pipefail
           cargo test --lib -- fs_read_population 2>&1 | tee "$RUNNER_TEMP/files.txt"
           grep -E '^test result: ok\. [1-9]' "$RUNNER_TEMP/files.txt"
+
+  # Can a preview bring a foreign file into an ordinary folder as its home?
+  # Here `code` is the commit that adds .links/.
+  links:
+    name: Foreign files in an ordinary home
+    if: inputs.run == 'links'
+    timeout-minutes: 45
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.code }}
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: The helper, a node and the probe
+        run: |
+          set -euo pipefail
+          sw_vers
+          brew list node@22 >/dev/null 2>&1 || brew install node@22
+          cc -Wall -Werror -O1 -o "$RUNNER_TEMP/probe" .links/probe.c
+          cargo build --bin mcp-gateway
+      - name: Measure
+        run: |
+          node="$(realpath "$(brew --prefix node@22)/bin/node")"
+          python3 .links/measure.py target/debug/mcp-gateway "$RUNNER_TEMP/probe" "$node"
+      # Whose refusal it was, in the kernel's own words.
+      - name: What the sandbox logged
+        if: ${{ !cancelled() }}
+        run: |
+          sudo log show --last 5m --style compact --predicate 'eventMessage CONTAINS "Sandbox: probe"' | cut -c1-240 | tail -n 80
 
   # Each break of .mutants/schemata.tsv, switched on by itself in one build,
   # must fail its row at the line the list names. Here `code` is the commit
