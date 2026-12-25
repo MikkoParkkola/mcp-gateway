@@ -85,6 +85,7 @@ src/personal_accounts/provider	1
 src/playbook/engine	3
 src/preview_sandbox	1
 src/preview_sandbox/linux	4
+src/preview_sandbox/macos/fetch_tests	5
 src/projection	3
 src/protocol	4
 src/protocol/continuation	1

@@ -1,0 +1,2 @@
+# file	function	kind	count	class	reason
+src/preview_sandbox/macos/fetch.rs	trust_files	file-create	1	no-secret	the two empty npm configuration files of a macOS preview's fetch, created new in the preview home's trust folder before any process of the preview starts; they stay empty

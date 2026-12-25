@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mcp_gateway::preview_sandbox::{Started, Target, start_macos_with_helper};
+use mcp_gateway::preview_sandbox::{Refusal, Started, Target, start_macos_with_helper};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 
 use super::gateway_bin;
@@ -22,10 +22,17 @@ fn target(program: &str, args: &[&str]) -> Target {
     }
 }
 
+/// The launch's answer for `program args`, with the route's own `protected`
+/// paths; the deadline only bounds a fetch.
+async fn launched(program: &str, args: &[&str], protected: &[PathBuf]) -> Result<Started, Refusal> {
+    let gateway = Path::new(gateway_bin::path());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+    start_macos_with_helper(gateway, &target(program, args), protected, deadline, None).await
+}
+
 async fn start(program: &str, args: &[&str]) -> Started {
-    start_macos_with_helper(Path::new(gateway_bin::path()), &target(program, args), &[])
-        .await
-        .expect("the preview starts")
+    let started = launched(program, args, &[]).await;
+    started.expect("the preview starts")
 }
 
 /// Whether a process with `pid` still exists (a zombie counts).
@@ -236,13 +243,9 @@ async fn a_program_outside_the_table_is_refused_before_anything_runs() {
     let tool = dir.path().join("tool");
     std::fs::write(&tool, "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let refused = start_macos_with_helper(
-        Path::new(gateway_bin::path()),
-        &target(tool.to_str().unwrap(), &[]),
-        &[],
-    )
-    .await
-    .expect_err("refused");
+    let refused = launched(tool.to_str().unwrap(), &[], &[])
+        .await
+        .expect_err("refused");
     assert!(
         refused.to_string().contains("system tools and node"),
         "{refused}"
@@ -257,14 +260,11 @@ async fn a_program_outside_the_table_is_refused_before_anything_runs() {
 async fn a_home_inside_a_denied_path_is_refused_by_name() {
     require_private_home!();
     let temp = std::fs::canonicalize(std::env::temp_dir()).expect("canonical");
-    let refused = start_macos_with_helper(
-        Path::new(gateway_bin::path()),
-        &target("/bin/sh", &["-c", "exit 0"]),
-        std::slice::from_ref(&temp),
-    )
-    .await
-    .expect_err("refused")
-    .to_string();
+    let protected = std::slice::from_ref(&temp);
+    let refused = launched("/bin/sh", &["-c", "exit 0"], protected)
+        .await
+        .expect_err("refused")
+        .to_string();
     assert!(
         refused.contains("placing the preview's home") && refused.contains(temp.to_str().unwrap()),
         "{refused}"
@@ -310,13 +310,8 @@ async fn a_preview_reads_no_canary_in_the_gateways_folders_or_the_home() {
     let script = format!(r#"printf own > "$HOME/own"; set -- "$HOME/own" "$@"; {read_each}"#);
     let mut args = vec!["-c", script.as_str(), "sh"];
     args.extend(paths);
-    let mut started = start_macos_with_helper(
-        Path::new(gateway_bin::path()),
-        &target("/bin/sh", &args),
-        std::slice::from_ref(&config),
-    )
-    .await
-    .expect("the preview starts");
+    let started = launched("/bin/sh", &args, std::slice::from_ref(&config)).await;
+    let mut started = started.expect("the preview starts");
     let (mut stdout, mut stderr) = (String::new(), String::new());
     let read = async {
         tokio::join!(

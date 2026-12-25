@@ -77,6 +77,45 @@ fn a_bad_ssl_cert_file_refuses_with_no_fall_through() {
     }
 }
 
+/// Kills "a bad bundle is refused in the wrong words": a missing, an
+/// unreadable and an invalid bundle each stop the choice, each refusal
+/// naming the file and what is wrong with it. Unreadable is skipped as root.
+#[test]
+fn each_bad_bundle_is_refused_in_its_own_words() {
+    let root = tempfile::tempdir().expect("root");
+    let own = tempfile::tempdir().expect("own");
+    let refusal = |path: &Path| {
+        HostBundle::choose(Some(path.as_os_str()), root.path())
+            .map(|_| ())
+            .expect_err("refused")
+            .to_string()
+    };
+    let missing = own.path().join("missing.pem");
+    let said = refusal(&missing);
+    assert!(
+        said.contains(&format!("{} cannot be opened", missing.display())),
+        "{said}"
+    );
+    let invalid = own.path().join("invalid.pem");
+    write(&invalid, b"just text\n");
+    let said = refusal(&invalid);
+    assert!(
+        said.contains(&format!("{} holds no PEM certificate", invalid.display())),
+        "{said}"
+    );
+    if !rustix::process::geteuid().is_root() {
+        let unreadable = own.path().join("unreadable.pem");
+        write(&unreadable, pem().as_bytes());
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000))
+            .expect("chmod");
+        let said = refusal(&unreadable);
+        assert!(
+            said.contains(&format!("{} cannot be opened", unreadable.display())),
+            "{said}"
+        );
+    }
+}
+
 /// Kills "the size cap is off by one": exactly 4 MiB is accepted.
 #[test]
 fn a_bundle_of_exactly_four_mib_is_accepted() {
@@ -94,6 +133,7 @@ fn a_bundle_of_exactly_four_mib_is_accepted() {
 }
 
 /// Kills "an existing but invalid distro bundle falls through to the next".
+#[cfg(target_os = "linux")]
 #[test]
 fn an_invalid_first_distro_bundle_refuses() {
     let root = tempfile::tempdir().expect("root");
@@ -103,6 +143,7 @@ fn an_invalid_first_distro_bundle_refuses() {
 }
 
 /// Kills "an absent candidate refuses" and "a later candidate wins".
+#[cfg(target_os = "linux")]
 #[test]
 fn the_first_existing_distro_bundle_wins() {
     let root = tempfile::tempdir().expect("root");
@@ -122,6 +163,7 @@ fn the_first_existing_distro_bundle_wins() {
 
 /// Kills "the reported source is the symlink": a symlinked distro layout
 /// reports the real path it read.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_symlinked_distro_layout_reports_its_real_path() {
     let root = tempfile::tempdir().expect("root");
@@ -142,6 +184,7 @@ fn no_bundle_refuses() {
 }
 
 /// Kills "a FIFO candidate blocks the choice": it is refused at once.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_fifo_candidate_is_refused_without_blocking() {
     let own = tempfile::tempdir().expect("own");
@@ -169,6 +212,7 @@ fn a_fifo_candidate_is_refused_without_blocking() {
 /// Kills "any lstat error means absent": a candidate the gateway cannot stat
 /// (its directory has no search permission) refuses, although a valid later
 /// candidate exists. Skipped as root.
+#[cfg(target_os = "linux")]
 #[test]
 fn an_lstat_error_other_than_absence_refuses() {
     if rustix::process::geteuid().is_root() {

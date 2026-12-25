@@ -6,16 +6,17 @@
 //! missing binary, npx or sandbox fails the row instead of skipping it.
 
 use std::ffi::OsString;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
 use tokio::io::AsyncReadExt as _;
 
 use super::Ambient;
-use super::fetch_registry::{Package, Registry};
+use super::fetch_registry::{
+    GIT_SOURCE, Package, Registry, TestDialer, TestResolve, depending_on, lifecycle_scripts,
+    script_package,
+};
 use crate::preview_sandbox::proxy::{Connect, Resolve};
 use crate::preview_sandbox::{Refusal, Started, Target};
 
@@ -38,39 +39,8 @@ async fn start_fetching_with(
     .map_err(|failed| failed.refusal)
 }
 
-/// The address the rows' resolver gives every registry name: public in form,
-/// so every production address check runs on it; never dialled for real.
-const SYNTHETIC: IpAddr = IpAddr::V4(Ipv4Addr::new(104, 16, 0, 10));
 /// Hang guard for one preview, fetch and run together.
 pub(super) const GUARD: Duration = Duration::from_secs(120);
-
-/// Answers the three registry names with [`SYNTHETIC`], anything else fails.
-pub(super) struct TestResolve;
-
-#[async_trait]
-impl Resolve for TestResolve {
-    async fn resolve(&self, host: &str) -> std::io::Result<Vec<IpAddr>> {
-        match host {
-            "registry.npmjs.org" | "pypi.org" | "files.pythonhosted.org" => Ok(vec![SYNTHETIC]),
-            _ => Err(std::io::Error::other("not a registry")),
-        }
-    }
-}
-
-/// After every check passed, sends [`SYNTHETIC`]:443 to the fake registry.
-pub(super) struct TestDialer(pub(super) u16);
-
-#[async_trait]
-impl Connect for TestDialer {
-    async fn connect(&self, addr: SocketAddr) -> std::io::Result<tokio::net::TcpStream> {
-        if addr != SocketAddr::new(SYNTHETIC, 443) {
-            return Err(std::io::Error::other(
-                "the rows dial only the fake registry",
-            ));
-        }
-        tokio::net::TcpStream::connect(("127.0.0.1", self.0)).await
-    }
-}
 
 fn required() -> bool {
     std::env::var_os("PREVIEW_SANDBOX_REQUIRED").is_some()
@@ -285,8 +255,7 @@ async fn l7s_a_scoped_pinned_spec_runs_the_bin_named_after_it() {
 #[cfg(tp4)]
 #[tokio::test]
 async fn l3_install_scripts_never_run() {
-    let mark = "touch /preview-home/script-marker";
-    let scripts = serde_json::json!({"scripts": {"preinstall": mark, "install": mark, "postinstall": mark, "prepare": mark}});
+    let scripts = lifecycle_scripts("touch /preview-home/script-marker");
     let fake = package("mcp-scripted", &[("mcp-scripted", "bin/cli.sh")], scripts);
     let Some(ran) = npx("mcp-scripted", &[], vec![fake], Bundle::Registry).await else {
         return;
@@ -301,8 +270,7 @@ async fn l3_install_scripts_never_run() {
 #[cfg(tp4)]
 #[tokio::test]
 async fn l4a_a_git_dependency_refuses_the_fetch() {
-    let deps =
-        serde_json::json!({"dependencies": {"from-git": "git+https://example.invalid/x.git"}});
+    let deps = depending_on(GIT_SOURCE);
     let fake = package("mcp-gitdep", &[("mcp-gitdep", "bin/cli.sh")], deps);
     let Some(ran) = npx("mcp-gitdep", &[], vec![fake], Bundle::Registry).await else {
         return;
@@ -497,18 +465,6 @@ async fn rf6_a_failed_npm_install_never_reports_started() {
     tokio::time::timeout(GUARD, ended)
         .await
         .expect("the sandbox ended within the guard");
-}
-
-/// A package whose one bin, named after it, is `script`.
-pub(super) fn script_package(name: &'static str, script: &[u8]) -> Package {
-    let mut bin = serde_json::Map::new();
-    bin.insert(name.to_owned(), "bin/cli.sh".into());
-    Package {
-        name,
-        version: "1.0.0",
-        manifest: serde_json::json!({ "bin": bin }),
-        files: vec![("bin/cli.sh", script.to_vec(), 0o755)],
-    }
 }
 
 /// F2-T2 after a fetch, kills "the run child inherits or can reach the

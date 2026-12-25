@@ -9,6 +9,11 @@
     expect(dead_code, reason = "the macOS flip wires it to start_preview")
 )]
 
+// The fetch, part of the launch and as dark.
+#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+pub(super) mod fetch;
+#[cfg(all(test, target_os = "macos"))]
+use super::fetch_registry;
 #[cfg(target_os = "macos")]
 mod helper;
 pub(super) mod home_info;
@@ -36,8 +41,16 @@ pub(crate) const MARK: &str = "MCP_PREVIEW_MARK";
 #[cfg(target_os = "macos")]
 pub(super) fn dispatch(args: &[std::ffi::OsString]) -> Option<std::process::ExitCode> {
     use crate::preview_sandbox::helper_args::{SANDBOX, refuse};
-    (args.get(1)?.to_str()? == SANDBOX).then(|| match plan::parse(args.get(2)) {
-        Ok(plan) => helper::run(&plan),
-        Err(e) => refuse(&e),
+    (args.get(1)?.to_str()? == SANDBOX).then(|| {
+        let arg = args.get(2);
+        let parsed = if arg.is_some_and(|arg| arg == plan::FROM_STDIN) {
+            plan::parse_from(std::io::stdin().lock())
+        } else {
+            plan::parse(arg)
+        };
+        match parsed {
+            Ok(plan) => helper::run(&plan),
+            Err(e) => refuse(&e),
+        }
     })
 }

@@ -72,10 +72,20 @@ fn exec(plan: &Plan) -> Result<Infallible, String> {
     // Node is the target's own canonical file, never one the plan names
     // beside it: what is checked is what starts.
     let node = node_of(program);
+    let trust = plan
+        .profile
+        .trust
+        .as_deref()
+        .map(|path| canonical(path, "trust"))
+        .transpose()?;
     let inputs = ProfileInputs {
         home: &home,
         protected: &protected,
-        reach: Reach::Nothing,
+        reach: plan
+            .profile
+            .proxy
+            .map_or(Reach::Nothing, |port| Reach::Proxy { port }),
+        trust: trust.as_deref(),
         node: node.as_ref(),
     };
     let profile = profile::build(&inputs).map_err(|refusal| match refusal {

@@ -83,6 +83,8 @@ mod os {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod ca_bundle;
 mod install;
 // Descriptor-relative reads; previews run on Linux and macOS only.
 #[cfg(unix)]
@@ -526,9 +528,12 @@ pub async fn start_macos_with_helper(
     gateway: &std::path::Path,
     target: &Target,
     extra: &[PathBuf],
+    deadline: tokio::time::Instant,
+    ca_bundle: Option<OsString>,
 ) -> Result<Started, Refusal> {
     check(target)?;
-    macos::launch::start(gateway.to_owned(), target.clone(), extra.to_vec())
+    let order = macos::fetch::Order::new(deadline, ca_bundle);
+    macos::launch::start(gateway.to_owned(), target.clone(), extra.to_vec(), order)
         .await
         .map_err(|failed| failed.refusal)
 }
@@ -653,6 +658,10 @@ mod availability_rows;
 #[cfg(test)]
 mod check_tests;
 mod fetch_output;
+// The fake npm registry of both systems' fetch rows.
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[path = "fetch_registry_tests.rs"]
+mod fetch_registry;
 #[cfg(tp1)]
 #[cfg(test)]
 mod seam_tests;

@@ -55,6 +55,13 @@ impl Ended {
         }
     }
 
+    /// This end, its killed processes led by those of the preview's fetch.
+    fn with_fetch(mut self, mut fetch_killed: Vec<u32>) -> Self {
+        fetch_killed.append(&mut self.killed);
+        self.killed = fetch_killed;
+        self
+    }
+
     /// What an end that is not clean says of the processes: what it killed,
     /// and what it found and did not kill; then of the home, if its cleanup
     /// is open. After a scan that did not settle, a kill that was sent is not
@@ -116,6 +123,32 @@ pub(crate) struct GroupKill {
 #[derive(Debug)]
 pub struct Preview {
     inner: Inner,
+    /// Processes that the end of a macOS fetch's steps killed, before the run
+    /// started; the preview's own end names them among its killed ones.
+    fetch_killed: Vec<u32>,
+}
+
+/// [`Known`], and what the preview's fetch killed before it.
+#[allow(
+    dead_code,
+    reason = "without the web UI's preview route nothing reads it"
+)]
+pub(crate) struct Told {
+    known: Known,
+    fetch_killed: Vec<u32>,
+}
+
+#[allow(
+    dead_code,
+    reason = "without the web UI's preview route nothing reads it"
+)]
+impl Told {
+    /// What the end has told by now; [`Ended::unknown`] when it told nothing
+    /// yet.
+    pub(crate) fn so_far(self) -> Ended {
+        let ended = self.known.get().cloned().unwrap_or_else(Ended::unknown);
+        ended.with_fetch(self.fetch_killed)
+    }
 }
 
 #[derive(Debug)]
@@ -141,6 +174,7 @@ impl Preview {
     pub(crate) fn new(child: tokio::process::Child) -> Self {
         Self {
             inner: Inner::Child(child),
+            fetch_killed: Vec::new(),
         }
     }
 
@@ -149,7 +183,15 @@ impl Preview {
     pub(crate) fn guarded(guard: macos::launch::Guard) -> Self {
         Self {
             inner: Inner::Guard(Box::new(guard)),
+            fetch_killed: Vec::new(),
         }
+    }
+
+    /// This preview, after a fetch whose steps' ends killed `killed`.
+    #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+    pub(crate) fn after_fetch(mut self, killed: Vec<u32>) -> Self {
+        self.fetch_killed = killed;
+        self
     }
 
     /// Waits for the preview's natural end and gives its exit status.
@@ -202,11 +244,15 @@ impl Preview {
         dead_code,
         reason = "without the web UI's preview route nothing reads it"
     )]
-    pub(crate) fn known(&self) -> Known {
-        match &self.inner {
+    pub(crate) fn known(&self) -> Told {
+        let known = match &self.inner {
             Inner::Child(_) => Known::default(),
             #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
             Inner::Guard(guard) => guard.known(),
+        };
+        Told {
+            known,
+            fetch_killed: self.fetch_killed.clone(),
         }
     }
 
@@ -234,7 +280,7 @@ impl Preview {
 
     /// [`Preview::end`], with the processes a macOS end names.
     pub(crate) async fn finish(self) -> Ended {
-        match self.inner {
+        let ended = match self.inner {
             Inner::Child(mut child) => {
                 let _ = child.start_kill();
                 Ended {
@@ -246,6 +292,7 @@ impl Preview {
             Inner::Guard(mut guard) => tokio::task::spawn_blocking(move || guard.finish())
                 .await
                 .unwrap_or_else(|_| Ended::unknown()),
-        }
+        };
+        ended.with_fetch(self.fetch_killed)
     }
 }

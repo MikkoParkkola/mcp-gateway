@@ -197,16 +197,10 @@ fn a_leader_without_a_known_group_is_still_ended() {
     rig.guard.scanner = host_scan;
     rig.guard.scanned(Kill::NotTaken);
     let child_gone = gone_soon(rig.child);
-    let image = rig.guard.image.take().expect("the guard kept the image");
-    let detached = image.detach(rig.guard.prepared.tool());
+    detach_kept(&mut rig);
     assert!(ended, "the leader is ended and reaped");
     assert!(!clean, "an end with no group kill is not a clean one");
     assert!(child_gone, "cleanup: the marked child is ended");
-    assert_ne!(
-        detached,
-        Detached::Failed,
-        "cleanup: the kept image detaches"
-    );
 }
 
 /// The system's denied trees count as well as the protected ones, a folder
@@ -349,7 +343,7 @@ fn an_end_kills_and_names_a_process_that_left_the_group() {
 /// calls a process "stopped" or "gone".
 #[test]
 fn the_report_states_the_cleanup_and_never_says_stopped_or_gone() {
-    let report = isolation("/private/tmp/previews/home", &[], None).expect("the report");
+    let report = isolation("/private/tmp/previews/home", &[], None, None).expect("the report");
     assert_eq!(
         report.cleanup,
         "process group killed, then marked escapees; a process the scan cannot find stays \
@@ -384,12 +378,32 @@ fn a_clean_end_names_the_escapees_its_scan_killed() {
     assert!(ended.left.is_empty(), "{:?}", ended.left);
 }
 
+/// Kills "a fetch step's end takes the home with it": the step's own guard
+/// ends its processes by the preview's marker, and the home stays for the
+/// next phase, until the preview's guard ends.
+#[test]
+fn a_fetch_steps_end_leaves_the_home() {
+    let _serial = real_tool_rows();
+    let (_runtime, mut rig) = rig_on(Held::Guard);
+    let mut step = rig.guard.phase(settled_scan);
+    assert_eq!(step.mark, rig.guard.mark);
+    step.leader = rig.guard.leader.take();
+    step.group = rig.guard.group.take();
+    (step.pid, step.root) = (rig.guard.pid.take(), rig.guard.root.take());
+    let ended = step.finish();
+    assert!(ended.clean, "the step ended clean: {ended:?}");
+    assert_eq!(ended.killed, [51]);
+    assert!(rig.home.exists(), "the step's end left the home");
+    assert!(rig.guard.finish().clean, "the end is clean");
+    assert!(!rig.home.exists(), "the home is detached and removed");
+}
+
 /// The report lists the folder whose names alone the profile opens, the root,
 /// and the folders it opens by stat alone: here the home's ancestors,
 /// outermost first.
 #[test]
 fn the_report_lists_the_folders_not_fully_readable() {
-    let report = isolation("/private/tmp/previews/home", &[], None).expect("the report");
+    let report = isolation("/private/tmp/previews/home", &[], None, None).expect("the report");
     let report = serde_json::to_value(report).expect("JSON");
     assert_eq!(report["listed_only"], serde_json::json!(["/"]));
     assert_eq!(

@@ -29,7 +29,12 @@ pub(super) struct ProfileInputs<'a> {
     pub(super) home: &'a Path,
     pub(super) protected: &'a [PathBuf],
     pub(super) reach: Reach,
-    /// The node the preview runs, by its layout; `None` for a system tool.
+    /// The folder in `home` that holds a fetch's trust files (the CA bundle
+    /// and the empty npmrc files): a direct child of `home`, canonical like
+    /// it. Every phase may read it and none may write it, as the fetch's
+    /// second step trusts what is there. `None` when nothing is fetched.
+    pub(super) trust: Option<&'a Path>,
+    /// Which node layout to open; a preview of a system tool has none.
     pub(super) node: Option<&'a Node>,
 }
 
@@ -70,6 +75,15 @@ const OPENSSL_CONFIG: &str =
 
 /// How the report names that one file.
 const OPENSSL_READABLE: &str = "/opt/homebrew/etc/openssl@<version>/openssl.cnf";
+
+/// npm's own configuration file, which may hold a registry token, of every
+/// npm the node rules open: Homebrew's store holds one per installed node.
+/// It comes before the home allow, so a package's own copy of npm in the
+/// home is not touched.
+const NPMRC: &str = r#"(deny file-read* file-write* (regex #"/node_modules/npm/npmrc$"))"#;
+
+/// The report's name for those files.
+const NPMRC_HIDDEN: &str = "<any npm>/node_modules/npm/npmrc";
 
 /// What a system path in [`TABLE`] is to the profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,6 +232,8 @@ fn node_rules(node: &Node, lines: &mut Vec<String>, profile: &mut Profile) -> Re
         ));
         profile.hidden.push(tree.display().to_string());
     }
+    lines.push(NPMRC.to_owned());
+    profile.hidden.push(NPMRC_HIDDEN.to_owned());
     if rules.openssl {
         lines.push(OPENSSL_CONFIG.to_owned());
         profile.readable.push(OPENSSL_READABLE.to_owned());
@@ -305,6 +321,20 @@ pub(super) fn build(inputs: &ProfileInputs<'_>) -> Result<Profile, Refusal> {
     // without this rule, EPERM with it; the same call outside works).
     lines.push(format!("(deny file-write-owner {home_entry})"));
     profile.writable.push(inputs.home.display().to_string());
+    if let Some(trust) = inputs.trust {
+        // A direct child only: a folder between the two is writable, so a
+        // package could rename it away and plant its own trust files there.
+        if trust.parent() != Some(inputs.home) {
+            return Err(Refusal::Step(
+                "building the profile (the trust folder is not a direct child of the home)"
+                    .to_owned(),
+            ));
+        }
+        // After the home allow, which would reopen it to writes.
+        let rule = subpath(trust, "trust")?;
+        lines.push(format!("(deny file-write* {rule})"));
+        profile.readable.push(trust.display().to_string());
+    }
     for path in inputs.protected {
         let rule = subpath(path, "protected")?;
         lines.push(format!("(deny file-read* file-write* {rule})"));
@@ -331,3 +361,8 @@ mod tests;
 #[cfg(test)]
 #[path = "profile_node_tests.rs"]
 mod node_tests;
+
+#[cfg(tp1)]
+#[cfg(all(test, target_os = "macos"))]
+#[path = "profile_mac_tests.rs"]
+mod mac_tests;

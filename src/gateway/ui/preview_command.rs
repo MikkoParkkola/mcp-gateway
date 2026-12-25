@@ -287,7 +287,7 @@ impl Job {
         // the answer says what the end had told by then.
         let ended = match tokio::time::timeout(TEARDOWN, reaper).await {
             Ok(Ok(ended)) => ended,
-            _ => known.get().cloned().unwrap_or_else(Ended::unknown),
+            _ => known.so_far(),
         };
         if !ended.clean {
             return overdue(&ended);

@@ -5,12 +5,13 @@
 //! and IPv6 loopback on the same port, kept for the front's whole life, with
 //! one fetch slot behind it. The fetch that holds the slot attaches its
 //! preview's proxy, and every connection is handed to that proxy's own
-//! service unchanged. One front for the gateway's whole life is the job of
-//! the process-wide holder that the fetching start adds; until then only
-//! tests build a front.
+//! service unchanged. [`FRONT`] keeps one front for the gateway's whole
+//! life; only the test door's fetch uses it until macOS previews are on.
 
 use std::io;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+#[cfg(test)]
+use std::net::SocketAddr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -45,6 +46,8 @@ const DRAIN: usize = 16 * 1024;
 /// not this type's.
 pub(crate) struct Front {
     port: u16,
+    /// Each listener's own address, for the rows.
+    #[cfg(test)]
     addrs: Vec<SocketAddr>,
     attached: Slot,
     slot: Arc<Semaphore>,
@@ -79,6 +82,35 @@ impl Drop for Front {
     }
 }
 
+/// The gateway's one front: bound by the first fetch that needs it and kept
+/// for the rest of the process, so every fetch profile names the same port.
+pub(crate) static FRONT: Holder = Holder::new();
+
+/// Where the gateway keeps its front. A bind that fails is not kept: the next
+/// fetch tries again.
+pub(crate) struct Holder(tokio::sync::OnceCell<Front>);
+
+impl Holder {
+    pub(crate) const fn new() -> Self {
+        Self(tokio::sync::OnceCell::const_new())
+    }
+
+    /// The front, bound with `bind` the first time.
+    ///
+    /// # Errors
+    ///
+    /// The bind failed; the refusal names the step.
+    pub(crate) async fn get(
+        &self,
+        bind: impl FnOnce() -> io::Result<Front>,
+    ) -> Result<&Front, Refusal> {
+        self.0
+            .get_or_try_init(|| async { bind() })
+            .await
+            .map_err(|e| Refusal::Step(format!("opening the fetch proxy's loopback port ({e})")))
+    }
+}
+
 impl Front {
     /// Bind IPv4 loopback on a port the system picks and IPv6 loopback on
     /// the same number. A host with no IPv6 loopback gets the IPv4 listener
@@ -87,8 +119,10 @@ impl Front {
         let (v4, v6) = loopback_pair()?;
         let port = v4.local_addr()?.port();
         let mut listeners = Vec::new();
+        #[cfg(test)]
         let mut addrs = Vec::new();
         for listener in std::iter::once(v4).chain(v6) {
+            #[cfg(test)]
             addrs.push(listener.local_addr()?);
             listener.set_nonblocking(true)?;
             listeners.push(TcpListener::from_std(listener)?);
@@ -102,6 +136,7 @@ impl Front {
             .collect();
         Ok(Self {
             port,
+            #[cfg(test)]
             addrs,
             attached,
             slot: Arc::new(Semaphore::new(1)),
@@ -114,9 +149,19 @@ impl Front {
         self.port
     }
 
-    /// Each listener's own address.
+    /// Each listener's own address, for the rows.
+    #[cfg(test)]
     pub(crate) fn local_addrs(&self) -> &[SocketAddr] {
         &self.addrs
+    }
+
+    /// The credential of the fetch that holds the slot, for the rows that
+    /// look for it where it must not be and use it once it must be dead.
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn live_credential(&self) -> Option<super::Credential> {
+        let shared = lock(&self.attached).clone()?;
+        let live = lock(&shared.live);
+        live.as_ref().map(|live| live.credential.clone())
     }
 
     /// Take the slot, waiting until `deadline`, and attach `proxy`: from

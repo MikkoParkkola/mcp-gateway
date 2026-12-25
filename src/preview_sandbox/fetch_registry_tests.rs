@@ -2,14 +2,51 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! A fake npm registry for the fetch rows: TLS on 127.0.0.1 under a leaf for
 //! `registry.npmjs.org` signed by a test CA, serving packuments and tarballs.
-//! The rows' dial adapter sends the proxy's registry connections here.
+//! Its resolver and dialer are the proxy's in the rows of both systems: they
+//! bring the proxy's registry connections here.
 
 use std::io::Write as _;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use base64::Engine as _;
 use sha2::Digest as _;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+use crate::preview_sandbox::proxy::{Connect, Resolve};
+
+/// The address the rows' resolver gives every registry name: public in form,
+/// so every production address check runs on it; never dialled for real.
+const SYNTHETIC: IpAddr = IpAddr::V4(Ipv4Addr::new(104, 16, 0, 10));
+
+/// Answers the three registry names with [`SYNTHETIC`], anything else fails.
+pub(super) struct TestResolve;
+
+#[async_trait]
+impl Resolve for TestResolve {
+    async fn resolve(&self, host: &str) -> std::io::Result<Vec<IpAddr>> {
+        match host {
+            "registry.npmjs.org" | "pypi.org" | "files.pythonhosted.org" => Ok(vec![SYNTHETIC]),
+            _ => Err(std::io::Error::other("not a registry")),
+        }
+    }
+}
+
+/// After every check passed, sends [`SYNTHETIC`]:443 to the fake registry.
+pub(super) struct TestDialer(pub(super) u16);
+
+#[async_trait]
+impl Connect for TestDialer {
+    async fn connect(&self, addr: SocketAddr) -> std::io::Result<tokio::net::TcpStream> {
+        if addr != SocketAddr::new(SYNTHETIC, 443) {
+            return Err(std::io::Error::other(
+                "the rows dial only the fake registry",
+            ));
+        }
+        tokio::net::TcpStream::connect(("127.0.0.1", self.0)).await
+    }
+}
 
 /// One package version the registry serves.
 pub(super) struct Package {
@@ -71,6 +108,36 @@ impl Package {
         }))
         .expect("packument")
     }
+}
+
+/// A package whose one bin, named after it, is `script`.
+pub(super) fn script_package(name: &'static str, script: &[u8]) -> Package {
+    let mut bin = serde_json::Map::new();
+    bin.insert(name.to_owned(), "bin/cli.sh".into());
+    Package {
+        name,
+        version: "1.0.0",
+        manifest: serde_json::json!({ "bin": bin }),
+        files: vec![("bin/cli.sh", script.to_vec(), 0o755)],
+    }
+}
+
+/// Manifest fields that run `command` as every lifecycle script of an install.
+pub(super) fn lifecycle_scripts(command: &str) -> serde_json::Value {
+    let stages = ["preinstall", "install", "postinstall", "prepare"];
+    let scripts: serde_json::Map<_, _> = stages
+        .iter()
+        .map(|stage| ((*stage).to_owned(), command.into()))
+        .collect();
+    serde_json::json!({ "scripts": scripts })
+}
+
+/// A git source for [`depending_on`]; no such host exists.
+pub(super) const GIT_SOURCE: &str = "git+https://example.invalid/x.git";
+
+/// Manifest fields of a package with one dependency, taken from `source`.
+pub(super) fn depending_on(source: &str) -> serde_json::Value {
+    serde_json::json!({"dependencies": {"from-elsewhere": source}})
 }
 
 /// A ustar header for a regular file.

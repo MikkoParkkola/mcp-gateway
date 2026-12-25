@@ -257,6 +257,7 @@ fn phase_profile(home: &Path, protected: &[PathBuf], reach: Reach) -> String {
         home,
         protected,
         reach,
+        trust: None,
         // A system tool: the rows run /bin/sh and /bin/sleep.
         node: None,
     })

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use super::profile::table_reads;
 use crate::preview_sandbox::Refusal;
+use crate::preview_sandbox::control_msg::FetchStep;
 
 /// The refusal for a program the table does not hold.
 pub(super) const UNSUPPORTED: &str = "on macOS in 4.0 a preview runs system tools and \
@@ -108,6 +109,18 @@ pub(super) fn program(canonical: &Path, user_home: &Path) -> Result<Option<Node>
     classify(canonical, user_home).map(Some)
 }
 
+/// The node installed beside `npx`, at the path npx was found by: its links
+/// are not followed first, as they lead into npm's package.
+///
+/// # Errors
+///
+/// No node there, or one [`classify`] refuses.
+pub(super) fn beside(npx: &Path, user_home: &Path) -> Result<Node, Refusal> {
+    let node = std::fs::canonicalize(npx.with_file_name("node"))
+        .map_err(|e| Refusal::Step(format!("finding node beside {} ({e})", npx.display())))?;
+    classify(&node, user_home)
+}
+
 /// What a node's layout opens in the profile, read only; the profile
 /// builder writes the text.
 #[derive(Debug, PartialEq, Eq)]
@@ -118,45 +131,87 @@ pub(super) struct Rules {
     pub(super) files: Vec<PathBuf>,
     /// Trees denied again after the allows.
     pub(super) denies: Vec<PathBuf>,
-    /// Whether Homebrew OpenSSL's default configuration is reopened.
+    /// Whether to reopen the one default configuration file that Homebrew's
+    /// OpenSSL reads.
     pub(super) openssl: bool,
 }
 
 impl Node {
-    /// npm's package inside this node's layout.
+    /// npm's package inside this node's layout. Homebrew installs the plain
+    /// formula's npm in the shared prefix, and a versioned formula's in that
+    /// formula's own keg.
     pub(super) fn npm_package(&self) -> PathBuf {
         let root = match &self.layout {
-            Layout::Homebrew => PathBuf::from(HOMEBREW),
+            Layout::Homebrew => self
+                .versioned_keg()
+                .unwrap_or_else(|| Path::new(HOMEBREW))
+                .to_path_buf(),
             Layout::Nvm(tree) => tree.clone(),
             Layout::Installer => PathBuf::from(INSTALLER),
         };
         root.join("lib/node_modules/npm")
     }
 
-    /// The layout's rules. Homebrew: the whole store (node links its
-    /// dependency kegs through `opt`, and one keg alone exits at load), npm's
-    /// package and nothing else under the prefix, `etc` and `var` denied
-    /// again. nvm and the installer: node's file and npm's package only,
-    /// never the global packages beside it.
+    /// `/opt/homebrew/Cellar/node@<digits>/<v>`, when this node lies in one.
+    fn versioned_keg(&self) -> Option<&Path> {
+        let keg = self.binary.parent()?.parent()?;
+        let formula = keg.parent()?.file_name()?.to_str()?;
+        (self.layout == Layout::Homebrew && formula.starts_with("node@")).then_some(keg)
+    }
+
+    /// The script this node runs as npm.
+    ///
+    /// # Errors
+    ///
+    /// The layout has no npm where it belongs.
+    pub(super) fn npm_cli(&self) -> Result<PathBuf, Refusal> {
+        let cli = self.npm_package().join("bin/npm-cli.js");
+        if cli.is_file() {
+            return Ok(cli);
+        }
+        Err(Refusal::Step(format!(
+            "{} (no npm beside this node)",
+            FetchStep::Setup.describe()
+        )))
+    }
+
+    /// The file npm's own `npmrc` really is, when a link leads there: the
+    /// profile's pattern knows the usual place only, and Seatbelt matches
+    /// the resolved path.
+    fn linked_npmrc(&self) -> Option<PathBuf> {
+        let named = self.npm_package().join("npmrc");
+        std::fs::canonicalize(&named)
+            .ok()
+            .filter(|real| *real != named)
+    }
+
+    /// The layout's rules. Homebrew opens the store as a whole (dependency
+    /// kegs are reached through `opt`, and node does not load from its keg
+    /// alone) plus the shared npm package for the plain formula; `etc` and
+    /// `var` stay denied. The other two open node's file and npm's package,
+    /// and no global package beside it.
     pub(super) fn rules(&self) -> Rules {
         match self.layout {
             Layout::Homebrew => {
                 let prefix = Path::new(HOMEBREW);
+                let mut trees = vec![prefix.join("Cellar"), prefix.join("opt")];
+                // A versioned keg's npm lies in the store already.
+                if self.versioned_keg().is_none() {
+                    trees.push(self.npm_package());
+                }
+                let mut denies = vec![prefix.join("etc"), prefix.join("var")];
+                denies.extend(self.linked_npmrc());
                 Rules {
-                    trees: vec![
-                        prefix.join("Cellar"),
-                        prefix.join("opt"),
-                        self.npm_package(),
-                    ],
+                    trees,
                     files: Vec::new(),
-                    denies: vec![prefix.join("etc"), prefix.join("var")],
+                    denies,
                     openssl: true,
                 }
             }
             Layout::Nvm(_) | Layout::Installer => Rules {
                 trees: vec![self.npm_package()],
                 files: vec![self.binary.clone()],
-                denies: Vec::new(),
+                denies: self.linked_npmrc().into_iter().collect(),
                 openssl: false,
             },
         }
