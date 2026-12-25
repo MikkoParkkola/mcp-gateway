@@ -85,6 +85,14 @@ const NPMRC: &str = r#"(deny file-read* file-write* (regex #"/node_modules/npm/n
 /// The report's name for those files.
 const NPMRC_HIDDEN: &str = "<any npm>/node_modules/npm/npmrc";
 
+/// npm's global configuration file in a Homebrew keg's own `etc`, which the
+/// store allow opens: a node whose prefix is its keg keeps it there.
+const KEG_NPMRC: &str =
+    r#"(deny file-read* file-write* (regex #"^/opt/homebrew/Cellar/[^/]+/[^/]+/etc/npmrc$"))"#;
+
+/// The report's name for those files.
+const KEG_NPMRC_HIDDEN: &str = "/opt/homebrew/Cellar/<formula>/<version>/etc/npmrc";
+
 /// What a system path in [`TABLE`] is to the profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Label {
@@ -234,7 +242,10 @@ fn node_rules(node: &Node, lines: &mut Vec<String>, profile: &mut Profile) -> Re
     }
     lines.push(NPMRC.to_owned());
     profile.hidden.push(NPMRC_HIDDEN.to_owned());
+    // Homebrew's layout alone: its kegs, and its OpenSSL file.
     if rules.openssl {
+        lines.push(KEG_NPMRC.to_owned());
+        profile.hidden.push(KEG_NPMRC_HIDDEN.to_owned());
         lines.push(OPENSSL_CONFIG.to_owned());
         profile.readable.push(OPENSSL_READABLE.to_owned());
     }

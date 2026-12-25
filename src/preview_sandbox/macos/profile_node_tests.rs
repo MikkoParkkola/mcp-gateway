@@ -55,8 +55,9 @@ const KEG_NPMRC: &str =
     r#"(deny file-read* file-write* (regex #"^/opt/homebrew/Cellar/[^/]+/[^/]+/etc/npmrc$"))"#;
 
 /// Kills m-store-etc (the etc/var deny dropped, or placed before the store
-/// allow), "a keg's own npmrc stays readable", m-npm-wide (all of `node_modules`), m-regex-wide (a pattern over
-/// etc, or the regex before the deny it reopens) and m-no-ancestors.
+/// allow), "a keg's own npmrc stays readable", m-npm-wide (all of
+/// `node_modules`), m-regex-wide (a pattern over etc, or the regex before the
+/// deny it reopens) and m-no-ancestors.
 #[test]
 fn homebrew_gets_the_store_npm_and_one_openssl_file() {
     let profile = with_node("/opt/homebrew/Cellar/node/9.8.7/bin/node", "/h");
