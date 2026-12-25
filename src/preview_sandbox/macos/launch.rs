@@ -411,46 +411,46 @@ fn launch(
     let mut guard = Guard::new(Arc::clone(&prepared), mark.clone());
     let dir = PreviewDir::make(prepared.root(), prepared.folder().path(), &mark)?;
     let image = guard.image.insert(Image::make(prepared.tool(), dir)?);
-    let home = text(image.home().path())?;
-    let mut plan = Plan {
-        target: argv(&program, target)?,
-        env: env(&home, node.as_ref())?,
-        mark,
-        profile: ProfilePlan {
-            home: home.clone(),
-            protected: protected.clone(),
-            trust: None,
-            proxy: None,
-        },
-        cpu: CPU_SECONDS,
-        processes: plan_processes(
-            rustix::process::getrlimit(rustix::process::Resource::Nproc).current,
-        )?,
+    // From here the home exists: whatever is refused, its teardown comes first.
+    let home = text(image.home().path());
+    let in_home = |guard: &mut Guard| {
+        let home = home?;
+        let mut plan = Plan {
+            target: argv(&program, target)?,
+            env: env(&home, node.as_ref())?,
+            mark,
+            profile: ProfilePlan {
+                home: home.clone(),
+                protected: protected.clone(),
+                trust: None,
+                proxy: None,
+            },
+            cpu: CPU_SECONDS,
+            processes: plan_processes(
+                rustix::process::getrlimit(rustix::process::Resource::Nproc).current,
+            )?,
+        };
+        // An npx command's package comes in first, and the plan is then its run's.
+        let fetched = match npx {
+            Some(npx) => fetch::fetch(guard, gateway, &npx, &mut plan, order)?,
+            None => Fetched::default(),
+        };
+        let trust = plan.profile.trust.as_deref();
+        let mut isolation = isolation(&home, &protected, trust, node.as_ref())?;
+        isolation.network.fetch = fetched.allowlist;
+        let pipes = spawn(guard, gateway, &plan)?;
+        Ok::<_, Refusal>((pipes, isolation, fetched.killed))
     };
-    // An npx command's package comes in first, and the plan is then its run's.
-    let fetched = npx.map_or_else(
-        || Ok(Fetched::default()),
-        |npx| fetch::fetch(&mut guard, gateway, &npx, &mut plan, order),
-    );
-    let fetched = fetched.inspect_err(|_| {
+    let ((stdin, stdout, stderr), isolation, killed) = in_home(&mut guard).inspect_err(|_| {
         guard.finish();
     })?;
-    let trust = plan.profile.trust.as_deref();
-    let mut isolation = isolation(&home, &protected, trust, node.as_ref())?;
-    isolation.network.fetch = fetched.allowlist;
-    match spawn(&mut guard, gateway, &plan) {
-        Ok((stdin, stdout, stderr)) => Ok(Started {
-            stdin,
-            stdout,
-            stderr,
-            isolation,
-            preview: Preview::guarded(guard).after_fetch(fetched.killed),
-        }),
-        Err(refusal) => {
-            guard.finish();
-            Err(refusal)
-        }
-    }
+    Ok(Started {
+        stdin,
+        stdout,
+        stderr,
+        isolation,
+        preview: Preview::guarded(guard).after_fetch(killed),
+    })
 }
 
 /// The helper's three pipes, once it runs leading its own group under the
