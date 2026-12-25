@@ -1,8 +1,9 @@
-name: Perf under load (diagnostic)
+name: Perf hand-overs (diagnostic)
 
-# Throwaway branch only, never merged. The workload's own k6 load on one commit
-# of the line and on ec6b674020 (2026-10-11), both on the same machine, so jobs
-# on different machines compare as a ratio. Grades nothing.
+# Throwaway branch only, never merged. Counts thread hand-overs per tools/call
+# for one commit of the line and for v3.5.0 as each job's own control, so jobs
+# on different machines compare as a ratio. Grades nothing. Limit: one client
+# on one kept-alive connection shows no contention between clients.
 on:
   push:
     branches: ["throwaway/perf-handover-*"]
@@ -15,35 +16,48 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  load:
-    name: Load ${{ matrix.point }} (grades nothing)
+  handover:
+    name: Hand-overs ${{ matrix.point }}${{ matrix.label }} (grades nothing)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
-        # The ends of both jumps.
-        point: [d96303c7e6, 7db16b990d, ff5f8369de, facce393c1]
+        # Either side of the merge that moved hyper from 1.8.1 to 1.11.1, and
+        # a later commit with only hyper moved back.
+        include:
+          - point: f0755e90c1
+          - point: cbd22465ab
+          - point: 88c720534f
+            pin: "hyper@1.8.1"
+            label: -oldhyper
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-      - name: Load (diagnostic)
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q strace
+          sudo sysctl -w kernel.yama.ptrace_scope=0
+      - name: Count (diagnostic)
         env:
-          BASE_REF: ec6b674020
-          LOAD_REF: ${{ matrix.point }}
-        run: bash benchmarks/workload-trial/load.sh "$RUNNER_TEMP/count"
+          HANDOVER_REF: ${{ matrix.point }}
+          HANDOVER_PIN: ${{ matrix.pin }}
+        run: bash benchmarks/workload-trial/handover.sh "$RUNNER_TEMP/count"
       - name: Keep the counts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: load-${{ matrix.point }}
+          name: handover-${{ matrix.point }}${{ matrix.label }}
           path: |
             ${{ runner.temp }}/count/*.json
-            ${{ runner.temp }}/count/*.txt
+            ${{ runner.temp }}/count/*.log
+            ${{ runner.temp }}/count/*.t0
+            ${{ runner.temp }}/count/*.t1
             ${{ runner.temp }}/count/*.sha
             ${{ runner.temp }}/count/*.err
           retention-days: 30
