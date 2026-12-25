@@ -129,6 +129,11 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
         verifier: &str,
     ) -> Result<Url, ProviderRefreshError> {
         let (descriptor, pinned) = self.managed(account_id)?;
+        // The person sees only that sign-in is unavailable; the log says why.
+        pinned.require_s256(account_id).map_err(|error| {
+            tracing::warn!(account_id, %error, "personal account sign-in refused");
+            ProviderRefreshError::Unavailable
+        })?;
         let resource = resource_parameter(descriptor)?;
         let client_id = required(descriptor.client_id.as_deref())?;
         let redirect_uri = required(descriptor.redirect_uri.as_deref())?;
