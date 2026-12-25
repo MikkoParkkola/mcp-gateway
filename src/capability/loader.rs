@@ -95,13 +95,12 @@ fn judge_read(
                 definition,
             });
         }
-        // Judged and refused: nothing to serve, and not a read failure; the
-        // finding says why. One with no name did not parse: a failure too.
+        // Judged and refused: nothing to serve, and not a read failure. The
+        // load's summary logs the finding's reason.
         None if judged.finding.as_ref().is_some_and(|f| !f.name.is_empty()) => {}
-        None => {
-            warn!(path = %read.path.display(), "Failed to load capability: it does not parse");
-            failures.push(FileFailure { path: source });
-        }
+        // No name: it did not parse (the parser falls back to the file stem and
+        // a lock entry always has a name), so the catalogue is partial.
+        None => failures.push(FileFailure { path: source }),
     }
 }
 
