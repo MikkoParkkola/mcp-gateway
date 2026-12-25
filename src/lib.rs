@@ -424,6 +424,10 @@ pub(crate) mod test_log_capture;
 pub(crate) mod test_fifo;
 
 #[cfg(test)]
+#[path = "access_oracle_tests.rs"]
+pub(crate) mod access_oracle;
+
+#[cfg(test)]
 pub(crate) mod test_symlink;
 
 // Every caller is a firewall-gated test (allowed-root rows).

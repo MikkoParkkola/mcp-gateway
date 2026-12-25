@@ -82,6 +82,7 @@ mcp_gateway::backend::BackendRegistry use
 mcp_gateway::backend::BackendRuntimeState use
 mcp_gateway::backend::BackendRuntimeStatus use
 mcp_gateway::backend::BackendStatus use
+mcp_gateway::backend::Outgoing use
 mcp_gateway::backend::RestartOutcome enum
 mcp_gateway::backend::runtime_plan_for_backend use
 mcp_gateway::cache mod
@@ -216,6 +217,7 @@ mcp_gateway::capability::discovery::quality::score_capability fn
 mcp_gateway::capability::discovery::rank_capabilities use
 mcp_gateway::capability::discovery::score_capability use
 mcp_gateway::capability::extract_schema_fields use
+mcp_gateway::capability::for_local_operator use
 mcp_gateway::capability::hash mod
 mcp_gateway::capability::hash::compute_capability_hash fn
 mcp_gateway::capability::hash::rewrite_with_pin fn

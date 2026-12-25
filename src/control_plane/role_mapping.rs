@@ -20,9 +20,10 @@
 //! Admin is grantable only by an explicit `role: admin` rule; there is no
 //! implicit path to Admin. Invalid config fails closed at load/reload.
 
+use gateway_access::identity::{RuleChoice, Wanted};
 use serde::{Deserialize, Serialize};
 
-use crate::key_server::email_trust::{normalize_domain, normalize_email};
+use crate::key_server::email_trust::{RuleAsks, choose_rule};
 use crate::key_server::oidc::VerifiedIdentity;
 use crate::{Error, Result};
 
@@ -103,43 +104,21 @@ pub struct ControlPlaneRoleRule {
 }
 
 impl ControlPlaneRoleRule {
-    /// Judge `identity` against this rule: the issuer must match exactly AND
-    /// every present discriminator must match. `None` means the rule cannot
-    /// be judged: its issuer and group match, but it has an email or domain
-    /// discriminator and the identity has no trusted email. Resolution then
-    /// stops, so passing over the rule never grants the one behind it.
-    fn judge(&self, identity: &VerifiedIdentity) -> Option<bool> {
-        if identity.issuer() != self.issuer {
-            return Some(false);
-        }
-        if let Some(group) = &self.group {
-            // An empty rule group, or an empty identity group entry, must
-            // never match.
-            if group.is_empty()
-                || !identity
-                    .groups()
-                    .iter()
-                    .any(|g| !g.is_empty() && g == group)
-            {
-                return Some(false);
-            }
-        }
-        if self.email.is_none() && self.domain.is_none() {
-            return Some(true);
-        }
-        // Email and domain read only the address the verifier's email-trust
-        // rule accepted, through the one normaliser. An empty or malformed
-        // discriminator normalises to nothing and never matches.
-        let trusted = identity.trusted_email()?;
-        let email_ok = self
-            .email
-            .as_deref()
-            .is_none_or(|e| normalize_email(e).as_deref() == Some(trusted));
-        let domain_ok = self
-            .domain
-            .as_deref()
-            .is_none_or(|d| normalize_domain(d).as_deref() == identity.trusted_domain());
-        Some(email_ok && domain_ok)
+    /// What this rule asks of an identity: the issuer exactly AND every
+    /// present discriminator. An empty rule group matches nobody; an empty or
+    /// malformed email or domain normalises to nothing and matches nobody.
+    fn asks(&self) -> RuleAsks<'_> {
+        let group = match self.group.as_deref() {
+            None => Wanted::NotAsked,
+            Some("") => Wanted::Unusable,
+            Some(group) => Wanted::Is(group),
+        };
+        RuleAsks::new(
+            &self.issuer,
+            group,
+            self.email.as_deref(),
+            self.domain.as_deref(),
+        )
     }
 }
 
@@ -229,21 +208,28 @@ impl ControlPlaneRoleMappingConfig {
     /// trusted email (the caller applies the least-privilege fallback).
     #[must_use]
     pub fn resolve_role(&self, identity: &VerifiedIdentity) -> Option<ControlPlaneRole> {
-        for (index, rule) in self.rules.iter().enumerate() {
-            match rule.judge(identity) {
-                Some(true) => return Some(rule.role),
-                Some(false) => {}
-                None => {
-                    tracing::info!(
-                        rule = index,
-                        issuer = %identity.issuer(),
-                        "Role rule needs a trusted email it cannot judge; no role"
-                    );
-                    return None;
-                }
+        let asks: Vec<_> = self.rules.iter().map(ControlPlaneRoleRule::asks).collect();
+        let choice = choose_rule(&asks, identity);
+        #[cfg(test)]
+        crate::access_oracle::same(
+            "role_rule",
+            &choice,
+            &crate::access_oracle::role_rule(&self.rules, identity),
+        );
+        match choice {
+            RuleChoice::Applies(index) => Some(self.rules[index].role),
+            // Passing over a rule that cannot be judged could grant the one
+            // behind it, so no role is given.
+            RuleChoice::Stopped(index) => {
+                tracing::info!(
+                    rule = index,
+                    issuer = %identity.issuer(),
+                    "Role rule needs a trusted email it cannot judge; no role"
+                );
+                None
             }
+            RuleChoice::NoMatch => None,
         }
-        None
     }
 
     /// Whether `identity` is a gateway admin: the first matching rule says
@@ -456,7 +442,10 @@ mod tests {
             role: ControlPlaneRole::Admin,
         };
         let no_email = identity("https://idp.corp", "", &[]);
-        assert_ne!(sneaky.judge(&no_email), Some(true));
+        let m = ControlPlaneRoleMappingConfig {
+            rules: vec![sneaky],
+        };
+        assert_eq!(m.resolve_role(&no_email), None);
 
         // Group parity: an empty rule group never matches, and an identity group
         // entry that is empty cannot satisfy a group rule.
@@ -468,7 +457,10 @@ mod tests {
             role: ControlPlaneRole::Admin,
         };
         let empty_group_member = identity("https://idp.corp", "a@corp", &[""]);
-        assert_ne!(sneaky_group.judge(&empty_group_member), Some(true));
+        let m = ControlPlaneRoleMappingConfig {
+            rules: vec![sneaky_group],
+        };
+        assert_eq!(m.resolve_role(&empty_group_member), None);
     }
 
     // Email + domain discriminators, still issuer-scoped.

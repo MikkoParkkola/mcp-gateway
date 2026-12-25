@@ -437,7 +437,7 @@ impl ToolAuthorizer for DenyEach {
                 ),
             ));
         }
-        crate::gateway::authz::Decision::of(Ok(()))
+        crate::gateway::authz::Decision::open(target)
     }
     fn admits_backend(&self, _server: &str) -> bool {
         true

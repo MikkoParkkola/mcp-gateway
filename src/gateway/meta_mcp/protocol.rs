@@ -364,7 +364,10 @@ impl MetaMcp {
             // quietly: the caller asked the gateway to set its own level, which
             // it did, and one backend that cannot be told is not a failure.
             if let Err(e) = backend
-                .request("logging/setLevel", Some(forward_params.clone()))
+                .request(
+                    gateway_access::permit::OtherMethod::new("logging/setLevel"),
+                    Some(forward_params.clone()),
+                )
                 .await
                 && crate::backend::removed_method_refusal_message(&e).is_none()
             {

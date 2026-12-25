@@ -61,19 +61,15 @@ impl ToolAuthorizer for MutablePolicy {
         self.seen
             .lock()
             .push((target.server.into(), target.tool.into()));
-        crate::gateway::authz::Decision::of(
-            if self.revoked.load(Ordering::SeqCst)
-                && (target.server, target.tool) == self.denied_target
-            {
-                Err(AuthorizationError::forbidden(
-                    crate::security::decision_record::DecisionKind::Grant,
-                    -32003,
-                    "permission revoked",
-                ))
-            } else {
-                Ok(())
-            },
-        )
+        if self.revoked.load(Ordering::SeqCst) && (target.server, target.tool) == self.denied_target
+        {
+            return crate::gateway::authz::Decision::of(Err(AuthorizationError::forbidden(
+                crate::security::decision_record::DecisionKind::Grant,
+                -32003,
+                "permission revoked",
+            )));
+        }
+        crate::gateway::authz::Decision::open(target)
     }
     fn admits_backend(&self, _server: &str) -> bool {
         true

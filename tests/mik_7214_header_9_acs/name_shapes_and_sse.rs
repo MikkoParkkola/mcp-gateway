@@ -178,11 +178,11 @@ async fn a_reconnect_to_a_modern_peer_sends_the_modern_sse_get() {
     );
 
     backend
-        .request("tools/list", None)
+        .request(crate::permits::method("tools/list"), None)
         .await
         .expect("the first call starts the backend and mints a session");
     backend
-        .request("tools/list", None)
+        .request(crate::permits::method("tools/list"), None)
         .await
         .expect("the retry after the forced reconnect succeeds");
 

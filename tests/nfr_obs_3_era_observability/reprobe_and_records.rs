@@ -38,7 +38,9 @@ async fn a_contradiction_reprobes_and_the_whole_read_moves_with_it() {
     );
 
     // The ordinary request whose error contradicts the legacy verdict.
-    let _ = backend.request("tools/list", None).await;
+    let _ = backend
+        .request(crate::permits::method("tools/list"), None)
+        .await;
     let after = await_reprobe(&backends, "contradicted").await;
 
     assert_eq!(
@@ -91,7 +93,9 @@ async fn a_reprobe_that_gets_no_answer_returns_the_era_to_assumed() {
         "before: {before}"
     );
 
-    let _ = backend.request("tools/list", None).await;
+    let _ = backend
+        .request(crate::permits::method("tools/list"), None)
+        .await;
     let after = await_reprobe(&backends, "silenced").await;
 
     assert_eq!(
@@ -202,7 +206,9 @@ async fn the_era_invalidated_record_names_the_contradiction_as_its_reason() {
         "backend must register"
     );
     backend.ensure_started().await.expect("start");
-    let _ = backend.request("tools/list", None).await;
+    let _ = backend
+        .request(crate::permits::method("tools/list"), None)
+        .await;
     await_reprobe(&backends, "invalidated").await;
 
     let record = only("reason");
@@ -248,11 +254,11 @@ async fn the_era_read_agrees_with_how_the_peer_answers_a_modern_only_call() {
     legacy_backend.ensure_started().await.expect("start legacy");
 
     let modern_answer = modern_backend
-        .request("server/discover", None)
+        .request(crate::permits::method("server/discover"), None)
         .await
         .expect("modern peer answers");
     let legacy_answer = legacy_backend
-        .request("server/discover", None)
+        .request(crate::permits::method("server/discover"), None)
         .await
         .expect("legacy peer answers, with an error");
     assert!(

@@ -1,13 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
+use gateway_access::grant::{Exposure, GrantAsk, GrantBasis, GrantRefusal};
+use gateway_access::permit::{GrantCleared, clear_grant};
+
+use super::matching::proven;
 use super::{
     CapabilityExposure, DEFAULT_GRANT_LEASE_SECONDS, DateTime, Duration, GrantAgent, GrantAgentKey,
     GrantDataClass, GrantLeaseProposal, GrantRecommendation, GrantRecommendationAuditEvent,
     GrantRecommendationDecision, GrantRecommendationReason, GrantRecommendationRequest, GrantScope,
     GrantSubject, GrantToolRisk, IdentityGrant, IdentityGrantAuditEvent,
     IdentityGrantDecisionReason, IdentityGrantEvaluation, IdentityGrantRequest,
-    LocalIdentityGrantStore, MAX_GRANT_LEASE_SECONDS, OwnedProvenAgentId, Utc,
+    LocalIdentityGrantStore, MAX_GRANT_LEASE_SECONDS, OwnedProvenAgentId, Utc, moment,
 };
 
 impl LocalIdentityGrantStore {
@@ -106,95 +110,74 @@ impl LocalIdentityGrantStore {
     ) -> (
         IdentityGrantEvaluation,
         Option<crate::security::rule_id::RuleId>,
+        Option<GrantCleared>,
     ) {
-        let evaluation = self.evaluate(request);
+        let (evaluation, cleared) = self.judge(request);
         let id = match (&evaluation.reason, &evaluation.grant_id) {
             (IdentityGrantDecisionReason::GrantMatched, Some(grant_id)) => {
                 self.rule_id(grant_id).cloned()
             }
             _ => None,
         };
-        (evaluation, id)
+        (evaluation, id, cleared)
     }
 
     /// Evaluate one request against the local grant set.
     #[must_use]
     pub fn evaluate(&self, request: &IdentityGrantRequest) -> IdentityGrantEvaluation {
-        match request.exposure {
-            CapabilityExposure::Public => {
-                return Self::outcome(
-                    request,
-                    true,
-                    IdentityGrantDecisionReason::PublicCapability,
-                    None,
-                );
-            }
-            CapabilityExposure::Shared => {
-                return Self::outcome(
-                    request,
-                    true,
-                    IdentityGrantDecisionReason::SharedCapability,
-                    None,
-                );
-            }
-            CapabilityExposure::Personal => {}
-        }
+        self.judge(request).0
+    }
 
-        let Some(identity) = request.identity.as_ref() else {
-            return Self::outcome(
-                request,
-                false,
-                IdentityGrantDecisionReason::MissingIdentity,
-                None,
-            );
+    /// The evaluation, and the clearance `gateway_access` gives when the
+    /// grants let the call through (ADR-036).
+    fn judge(
+        &self,
+        request: &IdentityGrantRequest,
+    ) -> (IdentityGrantEvaluation, Option<GrantCleared>) {
+        let exposure = match request.exposure {
+            CapabilityExposure::Public => Exposure::Public,
+            CapabilityExposure::Shared => Exposure::Shared,
+            CapabilityExposure::Personal => Exposure::Personal,
         };
-
-        let Some(owner) = request.owner.as_ref() else {
-            return Self::outcome(
-                request,
-                false,
-                IdentityGrantDecisionReason::MissingOwner,
-                None,
-            );
-        };
-
-        if owner != identity {
-            return Self::outcome(
-                request,
-                false,
-                IdentityGrantDecisionReason::OwnerMismatch,
-                None,
-            );
-        }
-
-        // `covers` holds the row-owner rule: past the check above, the
-        // capability's owner is the caller.
-        let matching_grant = self.grants.values().find(|grant| {
-            grant.covers(
-                identity,
-                request.agent_id.as_ref(),
-                &request.capability,
-                request.tool.as_deref(),
-                &request.scope,
-                request.now,
-            )
+        let ask = request.identity.as_ref().map(|identity| GrantAsk {
+            person: identity.person(),
+            agent: request.agent_id.as_ref().map(proven),
+            capability: &request.capability,
+            tool: request.tool.as_deref(),
+            reach: request.scope.core(),
+            now: moment(request.now),
         });
-
-        if let Some(grant) = matching_grant {
-            return Self::outcome(
-                request,
-                true,
-                IdentityGrantDecisionReason::GrantMatched,
-                Some(grant.grant_id.clone()),
-            );
-        }
-
-        Self::outcome(
-            request,
-            false,
-            IdentityGrantDecisionReason::MissingGrant,
-            None,
-        )
+        // Rows decide only a personal capability, so only one reads them.
+        let rows: Vec<_> = if exposure == Exposure::Personal && ask.is_some() {
+            self.grants.values().map(IdentityGrant::row).collect()
+        } else {
+            Vec::new()
+        };
+        let owner = request.owner.as_ref().map(GrantSubject::person);
+        let verdict = clear_grant(exposure, owner, ask, &rows);
+        let (reason, row) = match &verdict {
+            Ok(cleared) => match cleared.basis() {
+                Some(GrantBasis::Public) => (IdentityGrantDecisionReason::PublicCapability, None),
+                Some(GrantBasis::Row(row)) => (
+                    IdentityGrantDecisionReason::GrantMatched,
+                    self.grants.values().nth(row),
+                ),
+                _ => (IdentityGrantDecisionReason::SharedCapability, None),
+            },
+            Err(GrantRefusal::NoIdentity) => (IdentityGrantDecisionReason::MissingIdentity, None),
+            Err(GrantRefusal::NoOwner) => (IdentityGrantDecisionReason::MissingOwner, None),
+            Err(GrantRefusal::NotTheOwner) => (IdentityGrantDecisionReason::OwnerMismatch, None),
+            Err(GrantRefusal::NoGrant) => (IdentityGrantDecisionReason::MissingGrant, None),
+        };
+        let grant_id = row.map(|grant| grant.grant_id.clone());
+        #[cfg(test)]
+        crate::access_oracle::same(
+            "grant",
+            &(verdict.is_ok(), reason.clone(), grant_id.clone()),
+            &crate::access_oracle::grants::evaluate(self.grants.values(), request),
+        );
+        let evaluation = Self::outcome(request, verdict.is_ok(), reason, grant_id);
+        (evaluation, verdict.ok())
     }
 
     /// Recommend the least-privilege grant action for one local workflow.

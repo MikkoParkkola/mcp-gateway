@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use gateway_access::permit::Permit;
 use serde_json::{Value, json};
 use tracing::debug;
 
@@ -143,10 +144,10 @@ impl MetaMcp {
         chain: &super::super::response_security::chain_receipt::ChainSlot,
         // The call's admission: its reservation is settled with the spend.
         admission: &dispatch_guards::Admission,
-        // MIK-8137 b1 (MX): proof this send passed the chokepoint. Only
-        // `chokepoint()` can make one, so a send that skipped it does not
+        // Proof this send passed the chokepoint (ADR-036). The door it goes
+        // through takes it, so a send that skipped the chokepoint does not
         // compile.
-        _permit: super::chokepoint::Permit,
+        permit: Permit,
     ) -> Result<Value> {
         let dispatch_start = Instant::now();
         let dispatch_result = self
@@ -171,6 +172,7 @@ impl MetaMcp {
                 scope,
                 captured,
                 chain,
+                permit,
             )
             .await;
         let dispatch_latency = dispatch_start.elapsed();
@@ -274,6 +276,7 @@ impl MetaMcp {
         // The backend the call was judged on; `None` for the capability route.
         captured: Option<Arc<crate::backend::Backend>>,
         chain: &super::super::response_security::chain_receipt::ChainSlot,
+        permit: Permit,
     ) -> Result<Value> {
         // The grant was decided at the authorization chokepoint, above the
         // caches. The definition is resolved again here only for the response
@@ -289,7 +292,7 @@ impl MetaMcp {
         {
             let result = call_capability_tool_with_identity(
                 &cap,
-                tool,
+                permit,
                 arguments,
                 crate::capability::CapabilityExecutionContext {
                     caller_identity: caller_identity.cloned(),
@@ -470,7 +473,7 @@ impl MetaMcp {
             Some(_) => {
                 backend
                     .request_with_task_capability_lent(
-                        "tools/call",
+                        permit,
                         Some(params),
                         propagated_headers.clone(),
                         identity_key,
@@ -478,12 +481,12 @@ impl MetaMcp {
                     .await?
             }
             None if propagated_headers.headers.is_empty() && identity_key.is_none() => {
-                backend.request("tools/call", Some(params)).await?
+                backend.request(permit, Some(params)).await?
             }
             None => {
                 backend
                     .request_with_headers_lent(
-                        "tools/call",
+                        permit,
                         Some(params),
                         propagated_headers.clone(),
                         identity_key,

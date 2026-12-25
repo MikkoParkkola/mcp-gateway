@@ -146,20 +146,17 @@ impl MetaMcp {
                 (error, pair)
             })
             .and_then(|()| {
-                self.admin_capability_rule(
-                    server,
-                    tool,
-                    caller.admin != crate::gateway::authz::AdminStanding::None,
-                )
-                .map_err(|e| {
-                    (
-                        e,
+                self.admin_capability_rule(server, tool, caller.admin)
+                    .map(|_| ())
+                    .map_err(|e| {
                         (
-                            crate::security::decision_record::DecisionKind::AdminCapability,
-                            None,
-                        ),
-                    )
-                })
+                            e,
+                            (
+                                crate::security::decision_record::DecisionKind::AdminCapability,
+                                None,
+                            ),
+                        )
+                    })
             });
         if let Err((e, pair)) = refusal {
             let (transport, name) = (authorizer.transport(), authorizer.caller_name());

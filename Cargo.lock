@@ -1131,6 +1131,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "gateway-access"
+version = "0.1.0"
+
+[[package]]
 name = "gateway-core"
 version = "0.1.0"
 dependencies = [
@@ -1932,6 +1936,7 @@ dependencies = [
  "figment",
  "flate2",
  "futures",
+ "gateway-access",
  "glob",
  "governor",
  "granit-parser",

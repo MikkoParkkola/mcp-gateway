@@ -382,9 +382,9 @@ impl crate::gateway::authz::ToolAuthorizer for NoBackends {
     }
     fn decide<'a>(
         &'a self,
-        _target: crate::gateway::authz::ToolTarget<'a>,
+        target: crate::gateway::authz::ToolTarget<'a>,
     ) -> crate::gateway::authz::Decision<'a> {
-        crate::gateway::authz::Decision::of(Ok(()))
+        crate::gateway::authz::Decision::open(target)
     }
     fn admits_backend(&self, _server: &str) -> bool {
         false

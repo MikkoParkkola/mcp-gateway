@@ -1,6 +1,8 @@
 # Test modules that compile in every part of the lib test split, one full crate module path per line: modules
 # other parts' test code uses. A part's compile error naming a module is fixed by adding it here, then running
 # `scripts/gate-env/.venv/bin/python scripts/dev/test_parts.py apply`. The checker refuses an entry that names no module.
+access_oracle::certificate
+access_oracle::grants
 backend::identity_slot_probe_tests
 backend::slot_eviction_tests
 backend::tests

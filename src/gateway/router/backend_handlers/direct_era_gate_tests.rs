@@ -104,7 +104,7 @@ async fn dispatch_in_scope_refuses_a_removed_method_to_a_modern_backend() {
     let (backend, mock) = backend_with_era("modern", true).await;
 
     let response = super::direct_send::dispatch_non_call(
-        super::direct_send::NonToolMethod::new("ping").expect("not tools/call"),
+        gateway_access::permit::OtherMethod::new("ping").expect("not tools/call"),
         &backend,
         &RequestId::Number(7),
         None,
@@ -141,7 +141,7 @@ async fn dispatch_in_scope_still_forwards_a_removed_method_to_a_legacy_backend()
     let (backend, mock) = backend_with_era("legacy", false).await;
 
     let response = super::direct_send::dispatch_non_call(
-        super::direct_send::NonToolMethod::new("ping").expect("not tools/call"),
+        gateway_access::permit::OtherMethod::new("ping").expect("not tools/call"),
         &backend,
         &RequestId::Number(7),
         None,

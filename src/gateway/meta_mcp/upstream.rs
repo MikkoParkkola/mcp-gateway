@@ -25,6 +25,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dashmap::DashMap;
+use gateway_access::permit::OtherMethod;
 use serde_json::{Value, json};
 
 use super::MetaMcp;
@@ -193,7 +194,7 @@ impl NativeUpstreamTasks {
             // Its error is dropped below, so a refusal it meets is not the
             // dispatch's answer.
             crate::gateway::delivery_facts::discarded(backend.request_with_headers_lent(
-                "server/discover",
+                OtherMethod::new("server/discover"),
                 None,
                 crate::transport::LentCredential::default(),
                 None,
@@ -254,7 +255,7 @@ impl UpstreamRecovery for NativeUpstreamTasks {
             match tokio::time::timeout(
                 deadline,
                 backend.request_with_task_capability_lent(
-                    "tasks/get",
+                    OtherMethod::new("tasks/get"),
                     Some(json!({ "taskId": handle.handle })),
                     crate::transport::LentCredential::default(),
                     None,
@@ -317,7 +318,7 @@ impl UpstreamRecovery for NativeUpstreamTasks {
             let sent = tokio::time::timeout(
                 deadline,
                 backend.request_with_task_capability_lent(
-                    "tasks/cancel",
+                    OtherMethod::new("tasks/cancel"),
                     Some(json!({ "taskId": handle.handle })),
                     crate::transport::LentCredential::default(),
                     None,

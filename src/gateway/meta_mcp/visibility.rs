@@ -25,6 +25,7 @@ use crate::identity_grants::{
     GrantScope, GrantSubject, IdentityGrantEvaluation, IdentityGrantRequest,
 };
 use crate::{Error, Result};
+use gateway_access::permit::{AdminCleared, GrantCleared, clear_admin, no_grant_needed};
 
 /// One identity-grant evaluation: the request judged and its verdict.
 /// One grant evaluation: the request, its evaluation, and the matched row's
@@ -150,20 +151,17 @@ impl MetaMcp {
                     refusal,
                 )
             })?;
-        self.admin_capability_rule(
-            server,
-            tool,
-            scope.admin != crate::gateway::authz::AdminStanding::None,
-        )
-        .map_err(|error| {
-            (
-                error,
+        self.admin_capability_rule(server, tool, scope.admin)
+            .map(|_| ())
+            .map_err(|error| {
                 (
-                    crate::security::decision_record::DecisionKind::AdminCapability,
-                    None,
-                ),
-            )
-        })
+                    error,
+                    (
+                        crate::security::decision_record::DecisionKind::AdminCapability,
+                        None,
+                    ),
+                )
+            })
     }
 
     /// Whether a piece of `may_invoke` other than the authorizer refuses
@@ -177,11 +175,7 @@ impl MetaMcp {
     ) -> bool {
         self.active_profile(None).check(server, tool).is_err()
             || self
-                .admin_capability_rule(
-                    server,
-                    tool,
-                    scope.admin != crate::gateway::authz::AdminStanding::None,
-                )
+                .admin_capability_rule(server, tool, scope.admin)
                 .is_err()
             || self
                 .identity_grant_rule(server, tool, scope, Emit::Silent)
@@ -438,21 +432,21 @@ impl MetaMcp {
         &self,
         server: &str,
         tool: &str,
-        is_admin: bool,
-    ) -> Result<()> {
-        if !is_admin
-            && let Some(capabilities) = self.caller_capabilities()
-            && server == capabilities.name
-            && capabilities
-                .with_definition(
-                    tool,
-                    crate::capability::definition::creates_caller_addressed_external_state,
-                )
-                .unwrap_or(false)
-        {
+        standing: crate::gateway::authz::AdminStanding,
+    ) -> Result<AdminCleared> {
+        let needs_admin = self.caller_capabilities().is_some_and(|capabilities| {
+            server == capabilities.name
+                && capabilities
+                    .with_definition(
+                        tool,
+                        crate::capability::definition::creates_caller_addressed_external_state,
+                    )
+                    .unwrap_or(false)
+        });
+        clear_admin(needs_admin, standing).ok_or_else(|| {
             // A deliberate, permanent refusal: the admin-denial shape admin-only
             // tools answer with (403, -32600), never a retriable internal error.
-            return Err(Error::Forbidden {
+            Error::Forbidden {
                 code: INVALID_REQUEST,
                 status: 403,
                 message: format!(
@@ -460,9 +454,8 @@ impl MetaMcp {
                      then delivers to it using this gateway's credential. That requires an \
                      admin credential."
                 ),
-            });
-        }
-        Ok(())
+            }
+        })
     }
 
     /// Identity grants: whether this caller may reach a personal capability.
@@ -474,9 +467,21 @@ impl MetaMcp {
         scope: InvokeScope<'_>,
         emit: Emit,
     ) -> Result<()> {
+        self.grant_clearance(server, tool, scope, emit).map(|_| ())
+    }
+
+    /// [`Self::identity_grant_rule`], keeping the clearance the call is sent
+    /// under.
+    pub(super) fn grant_clearance(
+        &self,
+        server: &str,
+        tool: &str,
+        scope: InvokeScope<'_>,
+        emit: Emit,
+    ) -> Result<GrantCleared> {
         // Noted only when audited: a silent evaluation is a listing's, and a
         // listing inside a call must not name another target's check.
-        self.identity_grant_rule_explained(server, tool, scope, emit)
+        self.grant_clearance_explained(server, tool, scope, emit)
             .map_err(|refusal| {
                 if emit == Emit::Audit {
                     crate::gateway::meta_mcp::invoke::audit::noted(refusal)
@@ -495,11 +500,26 @@ impl MetaMcp {
         scope: InvokeScope<'_>,
         emit: Emit,
     ) -> crate::security::decision_record::Explained {
-        self.grant_evaluation(server, tool, scope)
-            .and_then(|evaluation| {
-                evaluation.map_or(Ok(()), |verdict| {
-                    self.settle_grant(server, tool, scope, &verdict, emit)
-                })
+        self.grant_clearance_explained(server, tool, scope, emit)
+            .map(|_| ())
+    }
+
+    fn grant_clearance_explained(
+        &self,
+        server: &str,
+        tool: &str,
+        scope: InvokeScope<'_>,
+        emit: Emit,
+    ) -> std::result::Result<GrantCleared, (Error, crate::security::decision_record::Refusal)> {
+        self.grant_judgment(server, tool, scope)
+            .and_then(|judgment| {
+                // Only a capability can be personal.
+                let Some((verdict, cleared)) = judgment else {
+                    return Ok(no_grant_needed());
+                };
+                self.settle_grant(server, tool, scope, &verdict, emit)?;
+                // Settled as allowed, so the clearance is there.
+                cleared.ok_or_else(|| Error::ToolNotFound(tool.to_string()))
             })
             .map_err(|e| {
                 (
@@ -517,6 +537,17 @@ impl MetaMcp {
         tool: &str,
         scope: InvokeScope<'_>,
     ) -> Result<Option<GrantVerdict>> {
+        let judgment = self.grant_judgment(server, tool, scope)?;
+        Ok(judgment.map(|(verdict, _)| verdict))
+    }
+
+    /// [`Self::grant_evaluation`], with the clearance when it allows.
+    fn grant_judgment(
+        &self,
+        server: &str,
+        tool: &str,
+        scope: InvokeScope<'_>,
+    ) -> Result<Option<(GrantVerdict, Option<GrantCleared>)>> {
         let Some(cap) = self.caller_capabilities() else {
             return Ok(None);
         };
@@ -554,10 +585,11 @@ impl MetaMcp {
         }) else {
             return Err(Error::ToolNotFound(tool.to_string()));
         };
-        let (evaluation, rule_id) = self.identity_grants.read().evaluate_explained(&request);
+        let (evaluation, rule_id, cleared) =
+            self.identity_grants.read().evaluate_explained(&request);
         #[cfg(test)]
         after_grant_evaluation::fire();
-        Ok(Some((request, evaluation, rule_id)))
+        Ok(Some(((request, evaluation, rule_id), cleared)))
     }
 
     /// The answer one grant `verdict` gives, noted for its record under
@@ -629,8 +661,8 @@ impl ToolAuthorizer for Operator {
     fn generation(&self) -> Option<&crate::config_reload::Generation> {
         None
     }
-    fn decide<'a>(&'a self, _target: ToolTarget<'a>) -> crate::gateway::authz::Decision<'a> {
-        crate::gateway::authz::Decision::of(Ok(()))
+    fn decide<'a>(&'a self, target: ToolTarget<'a>) -> crate::gateway::authz::Decision<'a> {
+        crate::gateway::authz::Decision::open(target)
     }
     fn admits_backend(&self, _server: &str) -> bool {
         true
@@ -742,7 +774,7 @@ impl<'a> InvokeScope<'a> {
     ) -> Self {
         Self {
             authorizer,
-            admin: crate::gateway::authz::AdminStanding::Gateway,
+            admin: crate::gateway::permits::local_operator_standing(),
             api_key_name: None,
             grant_key: None,
             agent_id: None,

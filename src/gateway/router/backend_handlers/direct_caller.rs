@@ -628,7 +628,7 @@ pub(super) async fn forward_notification(
     match route
         .backend
         .notify_in_scope(
-            &envelope.method,
+            gateway_access::permit::OtherMethod::new(&envelope.method),
             envelope.params,
             headers,
             binding.as_deref(),

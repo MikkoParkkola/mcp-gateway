@@ -85,6 +85,7 @@ pub(crate) mod egress_fixture;
 mod openwebui_adapter;
 pub(crate) use openwebui_adapter::AssertionChecked;
 pub(crate) mod outbound;
+pub(crate) mod permits;
 pub mod proxy;
 #[cfg(tp4)]
 #[cfg(test)]

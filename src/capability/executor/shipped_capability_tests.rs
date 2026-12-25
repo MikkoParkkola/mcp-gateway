@@ -69,7 +69,13 @@ async fn open(executor: &CapabilityExecutor, cap: &CapabilityDefinition, file: &
     };
     let params = json!({ "operation": "open_file", "file_path": file });
     executor
-        .execute_mcp(cap, config, &params, &caller())
+        .execute_mcp(
+            &crate::gateway::permits::for_test("capabilities", &cap.name),
+            cap,
+            config,
+            &params,
+            &caller(),
+        )
         .await
         .unwrap_or_else(|e| panic!("open_file {file}: {e}"))
 }
@@ -197,7 +203,13 @@ providers:
         panic!("not an mcp provider");
     };
     let out = executor
-        .execute_mcp(&cap, config, &json!({ "operation": "say" }), &caller())
+        .execute_mcp(
+            &crate::gateway::permits::for_test("capabilities", &cap.name),
+            &cap,
+            config,
+            &json!({ "operation": "say" }),
+            &caller(),
+        )
         .await
         .unwrap();
     let root = super::super::cli::canonical(dir.path()).unwrap();

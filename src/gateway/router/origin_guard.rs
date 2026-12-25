@@ -29,6 +29,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
+use gateway_access::browser::{
+    FetchSite, HostFacts, OriginFacts, fetch_site_admitted, host_admitted, origin_admitted,
+};
+
 use super::well_known::is_loopback_host;
 
 /// Origins and hosts this gateway answers to, snapshotted at startup.
@@ -171,48 +175,47 @@ impl OriginPolicy {
         ))
     }
 
-    /// `true` when a browser-supplied `Origin` value is one this gateway answers to.
-    #[must_use]
-    fn origin_allowed(
+    /// What a browser-supplied `Origin` value names. `hosted` is whether it is
+    /// the hosted sign-in origin on a path that may use it.
+    ///
+    /// Which of these are let in is `gateway_access`'s decision (ADR-036).
+    fn origin_facts(
         &self,
         origin: &str,
         public: Option<&(String, String)>,
         request_authority: Option<&str>,
-    ) -> bool {
+        hosted: bool,
+    ) -> OriginFacts {
         let candidate = origin.trim_end_matches('/').to_ascii_lowercase();
-        // Canonical, not string equality: a browser omits the port when it is
-        // the scheme default, so a gateway on port 80 or 443 would refuse its
-        // own page against an allow-list entry that spells the port out. Used
-        // for BOTH allow-list paths — the configured origins and `public_url` —
-        // because one decision reached by two comparison rules is a decision
-        // that can come out two ways.
-        if self
-            .allowed_origins
-            .iter()
-            .any(|allowed| same_origin(allowed, &candidate))
-        {
-            return true;
+        OriginFacts {
+            // Canonical, not string equality: a browser omits the port when it
+            // is the scheme default, so a gateway on port 80 or 443 would
+            // refuse its own page against an allow-list entry that spells the
+            // port out. Used for BOTH allow-list paths, because one decision
+            // reached by two comparison rules can come out two ways.
+            own_loopback: self
+                .allowed_origins
+                .iter()
+                .any(|allowed| same_origin(allowed, &candidate)),
+            public: public.is_some_and(|(_, public_origin)| same_origin(public_origin, &candidate)),
+            hosted,
+            bind_is_loopback: self.bind_is_loopback,
+            same_numeric_address: request_authority
+                .is_some_and(|authority| self.is_numeric_address(&candidate, authority)),
         }
-        if public.is_some_and(|(_, public_origin)| same_origin(public_origin, &candidate)) {
-            return true;
-        }
+    }
 
-        // A page served by this gateway on a non-loopback bind carries an Origin
-        // naming the address it was fetched from, which no startup list can
-        // enumerate. Admit a numeric one ONLY when it names the gateway this
-        // request is addressed to.
-        //
-        // Admitting any numeric Origin does not work: an attacker can serve the
-        // page from a public IP address, and the browser then sends that address
-        // as the Origin. Matching it against the request's own authority is what
-        // makes "the page this gateway served" checkable.
-        if self.bind_is_loopback {
-            return false;
-        }
-        let Some(authority) = request_authority else {
-            return false;
-        };
-        let Ok(parsed) = url::Url::parse(&candidate) else {
+    /// Whether `origin` is a numeric address on this listener's scheme, and
+    /// exactly the `authority` the request is addressed to.
+    ///
+    /// A page served by this gateway on a non-loopback bind carries an Origin
+    /// naming the address it was fetched from, which no startup list can
+    /// enumerate. Admitting any numeric Origin does not work: an attacker can
+    /// serve the page from a public IP address, and the browser then sends
+    /// that address as the Origin. Matching it against the request's own
+    /// authority is what makes "the page this gateway served" checkable.
+    fn is_numeric_address(&self, origin: &str, authority: &str) -> bool {
+        let Ok(parsed) = url::Url::parse(origin) else {
             return false;
         };
         // Scheme must be the one this listener speaks. Same-socket cross-scheme
@@ -237,45 +240,57 @@ impl OriginPolicy {
         canonical_authority(authority, default_port) == origin
     }
 
-    /// `true` when a `Host` value names this gateway.
+    /// `true` when a browser-supplied `Origin` value is one this gateway answers to.
+    #[must_use]
+    fn origin_allowed(
+        &self,
+        origin: &str,
+        public: Option<&(String, String)>,
+        request_authority: Option<&str>,
+        hosted: bool,
+    ) -> bool {
+        let admitted =
+            origin_admitted(self.origin_facts(origin, public, request_authority, hosted));
+        #[cfg(test)]
+        crate::access_oracle::same(
+            "browser_origin",
+            &admitted,
+            &(self.origin_allowed_before(origin, public, request_authority) || hosted),
+        );
+        admitted
+    }
+
+    /// `true` when a `Host` value names this gateway. `hosted` is whether it is
+    /// the hosted sign-in host on a path that may use it.
     ///
     /// A rebound name arrives here as the attacker's hostname, which is neither
-    /// loopback nor the configured public host.
+    /// loopback nor the configured public host. On a non-loopback bind with no
+    /// public name, the name itself cannot be checked, but rebinding requires
+    /// one, so only a numeric address is let in; and a numeric address always
+    /// is there, because an orchestrator probes a pod by address. Whether a
+    /// public name is set is read per request, never snapshotted.
     #[must_use]
-    fn host_allowed(&self, host: &str, public: Option<&(String, String)>) -> bool {
+    fn host_allowed(&self, host: &str, public: Option<&(String, String)>, hosted: bool) -> bool {
         let bare = strip_port(host);
-
-        // A numeric host always reaches a non-loopback bind, whether or not a
-        // public name is declared. An orchestrator probes a pod by address, and
-        // a pod it cannot probe gets drained. Rebinding needs a NAME, so
-        // admitting addresses costs nothing the gate was built to stop.
-        if !self.bind_is_loopback && is_numeric_host(bare) {
-            return true;
-        }
-
-        // Derived per request, never snapshotted: a public_url added by a
-        // reload turns full gating on, and one removed returns to the numeric
-        // rule rather than refusing everything.
-        if !self.bind_is_loopback && public.is_none() {
-            // A non-loopback bind answers to an address this process cannot
-            // predict, so the name itself cannot be checked. The numeric form
-            // still can be, and that is enough: DNS rebinding requires a
-            // hostname to rebind, while a client reaching a bare gateway over
-            // the network dials an address. Refusing names therefore closes the
-            // rebinding path without refusing legitimate callers, and rebinding
-            // is not a loopback-only threat — it reaches any address the
-            // victim's browser can.
-            return is_numeric_host(bare);
-        }
-
-        if is_loopback_host(bare) {
-            return true;
-        }
-        public.is_some_and(|(public_host, _)| public_host.eq_ignore_ascii_case(bare))
+        let admitted = host_admitted(HostFacts {
+            numeric: is_numeric_host(bare),
+            loopback: is_loopback_host(bare),
+            public: public.map(|(public_host, _)| public_host.eq_ignore_ascii_case(bare)),
+            hosted,
+            bind_is_loopback: self.bind_is_loopback,
+        });
+        #[cfg(test)]
+        crate::access_oracle::same(
+            "browser_host",
+            &admitted,
+            &(self.host_allowed_before(host, public) || hosted),
+        );
+        admitted
     }
 
     /// `true` when a browser's `Sec-Fetch-Site` value describes a request this
-    /// gateway should answer.
+    /// gateway should answer. `hosted_return` is the sign-in provider's
+    /// redirect back to the hosted page.
     ///
     /// Browsers attach Fetch Metadata to every request, including the no-CORS
     /// GET that the Fetch standard omits `Origin` from. That GET is how a
@@ -285,8 +300,22 @@ impl OriginPolicy {
     /// `none` is a user-initiated navigation, which cannot carry a payload
     /// from another site. `same-origin` is the gateway's own page.
     #[must_use]
-    fn fetch_site_allowed(site: &str) -> bool {
-        matches!(site, "same-origin" | "none")
+    fn fetch_site_allowed(site: &str, hosted_return: bool) -> bool {
+        let admitted = fetch_site_admitted(
+            match site {
+                "same-origin" => FetchSite::SameOrigin,
+                "none" => FetchSite::Navigation,
+                _ => FetchSite::Other,
+            },
+            hosted_return,
+        );
+        #[cfg(test)]
+        crate::access_oracle::same(
+            "browser_fetch_site",
+            &admitted,
+            &(matches!(site, "same-origin" | "none") || hosted_return),
+        );
+        admitted
     }
 }
 
@@ -382,8 +411,12 @@ pub async fn origin_guard_middleware(
     if let Some(origin) = headers.get(axum::http::header::ORIGIN) {
         match origin.to_str() {
             Ok(value)
-                if policy.origin_allowed(value, public.as_ref(), request_authority.as_deref())
-                    || hosted.admits_origin(value) => {}
+                if policy.origin_allowed(
+                    value,
+                    public.as_ref(),
+                    request_authority.as_deref(),
+                    hosted.admits_origin(value),
+                ) => {}
             other => {
                 // Logged because a silent refusal is indistinguishable from a
                 // broken client: an operator seeing 403 needs the reason, and a
@@ -404,8 +437,10 @@ pub async fn origin_guard_middleware(
     if let Some(site) = headers.get("sec-fetch-site") {
         match site.to_str() {
             Ok(value)
-                if OriginPolicy::fetch_site_allowed(value)
-                    || hosted.exempts_fetch_site(request_authority.as_deref()) => {}
+                if OriginPolicy::fetch_site_allowed(
+                    value,
+                    hosted.exempts_fetch_site(request_authority.as_deref()),
+                ) => {}
             other => {
                 let sec_fetch_site = other.unwrap_or("<invalid utf-8>");
                 warn!(
@@ -436,7 +471,7 @@ pub async fn origin_guard_middleware(
     match target {
         None => {}
         Some(Ok(value))
-            if policy.host_allowed(&value, public.as_ref()) || hosted.admits_host(&value) => {}
+            if policy.host_allowed(&value, public.as_ref(), hosted.admits_host(&value)) => {}
         other => {
             let host = other
                 .and_then(Result::ok)
@@ -467,6 +502,10 @@ fn forbidden(message: &str) -> impl IntoResponse + use<> {
 
 #[path = "origin_guard_hosted.rs"]
 mod hosted;
+
+#[cfg(test)]
+#[path = "origin_guard_before_tests.rs"]
+mod before;
 
 #[cfg(tp1)]
 #[cfg(test)]

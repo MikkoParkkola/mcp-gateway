@@ -15,6 +15,9 @@
 //! value itself, because no accessor for it exists on `Backend`; see the header of each test for
 //! what it does and does not pin.
 
+#[path = "common/permits.rs"]
+mod permits;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -193,7 +196,7 @@ async fn discover_5_the_era_is_probed_once_and_reused_across_requests() {
     backend.ensure_started().await.expect("backend starts");
     for _ in 0..3 {
         backend
-            .request("tools/list", None)
+            .request(permits::method("tools/list"), None)
             .await
             .expect("tools/list answered");
     }
@@ -234,7 +237,7 @@ async fn discover_5_a_contradicted_era_is_re_probed() {
     let backend = fixture.backend("contradicted-era");
 
     backend.ensure_started().await.expect("backend starts");
-    let _ = backend.request("tools/list", None).await;
+    let _ = backend.request(permits::method("tools/list"), None).await;
 
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut probes = fixture.discover_count();
@@ -294,8 +297,12 @@ async fn discover_5_only_a_2026_code_re_probes_an_ordinary_error_does_not() {
         .ensure_started()
         .await
         .expect("backend starts");
-    let _ = contradicted_backend.request("tools/list", None).await;
-    let _ = ordinary_backend.request("tools/list", None).await;
+    let _ = contradicted_backend
+        .request(permits::method("tools/list"), None)
+        .await;
+    let _ = ordinary_backend
+        .request(permits::method("tools/list"), None)
+        .await;
 
     // Both halves wait out the same deadline. A re-probe is detached, so a probe that will never
     // fire and one that has not fired yet look identical until the clock runs out — asserting the
@@ -410,13 +417,13 @@ async fn discover_5_a_restart_discards_the_cached_era() {
 
     backend.ensure_started().await.expect("backend starts");
     backend
-        .request("tools/list", None)
+        .request(permits::method("tools/list"), None)
         .await
         .expect("tools/list answered before the restart");
 
     backend.force_restart().await.expect("backend restarts");
     backend
-        .request("tools/list", None)
+        .request(permits::method("tools/list"), None)
         .await
         .expect("tools/list answered after the restart");
 
@@ -479,7 +486,9 @@ async fn discover_5b_a_failing_modern_assumption_is_re_probed() {
         fixture.frames()
     );
 
-    let _ = backend.request("server/discover", None).await;
+    let _ = backend
+        .request(permits::method("server/discover"), None)
+        .await;
 
     // The corrected verdict, not the frame, is what this waits on. A frame is recorded when the
     // re-probe is *sent*; the cache is written when its answer comes back, so waiting on the
@@ -524,7 +533,7 @@ async fn discover_5b_method_not_found_on_an_ordinary_method_does_not_re_probe() 
     let backend = fixture.backend("modern-unimplemented-method");
 
     backend.ensure_started().await.expect("backend starts");
-    let _ = backend.request("tools/list", None).await;
+    let _ = backend.request(permits::method("tools/list"), None).await;
 
     // A re-probe is detached, so "will never fire" and "has not fired yet" look identical until
     // the clock runs out. The wait is the assertion.

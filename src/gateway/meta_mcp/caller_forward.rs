@@ -135,7 +135,12 @@ impl MetaMcp {
     ) -> JsonRpcResponse {
         let (headers, binding) = credential;
         match backend
-            .request_with_headers_lent(method, Some(params), headers, binding.as_deref())
+            .request_with_headers_lent(
+                gateway_access::permit::OtherMethod::new(method),
+                Some(params),
+                headers,
+                binding.as_deref(),
+            )
             .await
         {
             Ok(resp) => match resp.error {

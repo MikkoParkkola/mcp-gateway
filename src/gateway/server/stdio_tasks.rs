@@ -311,7 +311,7 @@ impl StdioTasks {
             // The stdio transport presents no API key.
             false,
             // As every stdio call: the client spawned this process.
-            crate::gateway::authz::AdminStanding::Gateway,
+            crate::gateway::permits::local_operator_standing(),
             input_capabilities,
             Some(session_id.to_owned()),
             protocol_revision.map(str::to_owned),

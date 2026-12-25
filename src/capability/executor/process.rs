@@ -7,6 +7,7 @@
 //! fails closed: a definition that did not come from a file with a matching pin,
 //! a command the operator did not list, or a disabled switch is refused.
 
+use gateway_access::permit::Permit;
 use serde_json::Value;
 
 use crate::capability::definition::{Integrity, ProcessConfig};
@@ -103,6 +104,7 @@ impl CapabilityExecutor {
     /// Run a process-running capability's primary provider.
     pub(super) async fn execute_process(
         &self,
+        permit: &Permit,
         capability: &CapabilityDefinition,
         process: &ProcessConfig,
         params: &Value,
@@ -115,10 +117,10 @@ impl CapabilityExecutor {
             // unboxed chain overflows rustc's auto-trait recursion limit on
             // Windows (grant_audit's Box::pin of the invoke future).
             ProcessConfig::Cli(config) => {
-                Box::pin(self.execute_cli(capability, config, params, context)).await
+                Box::pin(self.execute_cli(permit, capability, config, params, context)).await
             }
             ProcessConfig::Mcp(config) => {
-                Box::pin(self.execute_mcp(capability, config, params, context)).await
+                Box::pin(self.execute_mcp(permit, capability, config, params, context)).await
             }
         }
     }

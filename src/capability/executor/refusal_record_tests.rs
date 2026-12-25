@@ -321,6 +321,7 @@ async fn an_egress_parameter_records_refused_for_each_process_service() {
         let (error, effect) = match cap.providers.process.get("primary") {
             Some(ProcessConfig::Cli(config)) => {
                 Box::pin(recorded(executor.execute_cli(
+                    &crate::gateway::permits::for_test("capabilities", &cap.name),
                     &cap,
                     config,
                     &json!({}),
@@ -330,6 +331,7 @@ async fn an_egress_parameter_records_refused_for_each_process_service() {
             }
             Some(ProcessConfig::Mcp(config)) => {
                 Box::pin(recorded(executor.execute_mcp(
+                    &crate::gateway::permits::for_test("capabilities", &cap.name),
                     &cap,
                     config,
                     &json!({}),

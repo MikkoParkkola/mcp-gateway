@@ -79,7 +79,9 @@ pub(super) fn standing_in_generation(
     });
     match (bearer, keys.next(), keys.next()) {
         (true, None, _) => Some(Standing {
-            admin: true,
+            admin: gateway_access::admin::makes_admin(
+                gateway_access::admin::Credential::OperatorBearer,
+            ),
             key: None,
         }),
         // Gateway-wide only: operator events are not bounded by a backend

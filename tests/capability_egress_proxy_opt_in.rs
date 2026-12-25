@@ -18,7 +18,10 @@ mod gateway_bin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use mcp_gateway::capability::{CapabilityDefinition, CapabilityExecutor, parse_capability};
+use mcp_gateway::capability::{
+    CapabilityDefinition, CapabilityExecutionContext, CapabilityExecutor, for_local_operator,
+    parse_capability,
+};
 use mcp_gateway::config::CapabilityConfig;
 
 /// A loopback listener standing in for a proxy, bound before any runtime or
@@ -138,8 +141,15 @@ async fn check_opt_in(from_env: std::net::TcpListener) {
     let configured = configured_url.replace("127.0.0.1", "localhost");
     let executor = CapabilityExecutor::for_config(&egress_proxy(&configured));
 
+    // The person at this process runs their own capability.
+    let permit = for_local_operator("proxy_bypass_probe").expect("a plain name");
     let result = executor
-        .execute(&capability_at(PROBE), serde_json::json!({}))
+        .execute_permitted(
+            &permit,
+            &capability_at(PROBE),
+            serde_json::json!({}),
+            CapabilityExecutionContext::default(),
+        )
         .await;
     assert!(result.is_ok(), "the configured proxy answers: {result:?}");
     assert_eq!(
@@ -149,7 +159,12 @@ async fn check_opt_in(from_env: std::net::TcpListener) {
     );
 
     let literal = executor
-        .execute(&capability_at("http://10.0.0.1"), serde_json::json!({}))
+        .execute_permitted(
+            &permit,
+            &capability_at("http://10.0.0.1"),
+            serde_json::json!({}),
+            CapabilityExecutionContext::default(),
+        )
         .await;
     assert!(
         literal.is_err(),

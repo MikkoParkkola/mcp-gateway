@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use super::super::AppState;
 use super::super::authorization::{ToolTarget, decide_tool_target};
-use super::direct_send::{NonToolMethod, dispatch_non_call};
+use super::direct_send::dispatch_non_call;
 use crate::gateway::auth::AuthenticatedClient;
 use crate::gateway::oauth::OAuthAgentIdentity;
 use crate::mtls::CertIdentity;
@@ -79,7 +79,9 @@ pub(super) async fn drain(
                 map.insert("cursor".to_string(), cursor);
             }
         }
-        let list = NonToolMethod::new("tools/list").expect("tools/list is not tools/call");
+        let list = gateway_access::permit::OtherMethod::new("tools/list")
+            // invariant: `new` refuses only a spelling of tools/call.
+            .expect("tools/list is not tools/call");
         let mut page = dispatch_non_call(
             list,
             backend,

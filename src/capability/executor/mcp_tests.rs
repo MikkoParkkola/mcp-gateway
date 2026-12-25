@@ -136,7 +136,15 @@ pub(super) async fn call(
     let Some(ProcessConfig::Mcp(config)) = cap.providers.process.get("primary") else {
         panic!("not an mcp provider");
     };
-    executor.execute_mcp(cap, config, &params, context).await
+    executor
+        .execute_mcp(
+            &crate::gateway::permits::for_test("capabilities", &cap.name),
+            cap,
+            config,
+            &params,
+            context,
+        )
+        .await
 }
 
 /// An executor wired as the gateway wires it: its MCP children take the

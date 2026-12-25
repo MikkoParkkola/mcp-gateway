@@ -9,11 +9,11 @@ use crate::Result;
 
 pub(super) async fn call_capability_tool_with_identity(
     cap: &crate::capability::CapabilityBackend,
-    tool: &str,
+    permit: gateway_access::permit::Permit,
     arguments: Value,
     context: crate::capability::CapabilityExecutionContext,
 ) -> Result<crate::protocol::ToolsCallResult> {
-    cap.call_tool_with_context(tool, arguments, context).await
+    cap.call_permitted(permit, arguments, context).await
 }
 
 /// Strip and parse the MIK-6914 Option B claim-under-test (`_claim`) directive

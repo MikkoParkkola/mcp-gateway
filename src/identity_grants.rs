@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use chrono::{DateTime, Duration, Utc};
+use gateway_access::grant::{GrantAsk, GrantRow, Moment};
 use serde::{Deserialize, Serialize};
 
 use crate::security::OwnedProvenAgentId;
@@ -345,20 +346,24 @@ pub async fn load_identity_grants_file(path: &Path) -> Result<LocalIdentityGrant
 }
 
 impl IdentityGrant {
+    /// Whether this row is live at `now`: for a listing of live rows. A call
+    /// is judged on [`Self::row`].
     fn is_active_at(&self, now: DateTime<Utc>) -> bool {
         self.revoked_at.is_none() && self.expires_at.is_none_or(|expires_at| expires_at > now)
     }
 
-    fn covers(
-        &self,
-        identity: &GrantSubject,
-        agent_id: Option<&OwnedProvenAgentId>,
-        capability: &str,
-        tool: Option<&str>,
-        scope: &GrantScope,
-        now: DateTime<Utc>,
-    ) -> bool {
-        self.agent.matches(agent_id) && self.covers_fields(identity, capability, tool, scope, now)
+    /// This row as `gateway_access`, which decides, reads it (ADR-036).
+    fn row(&self) -> GrantRow<'_> {
+        GrantRow {
+            revoked: self.revoked_at.is_some(),
+            expires: self.expires_at.map(moment),
+            person: self.subject.person(),
+            owner: self.owner.as_ref().map(GrantSubject::person),
+            agent: self.agent.core(),
+            capability: &self.capability,
+            tool: self.tool.as_deref(),
+            reach: self.scope.core(),
+        }
     }
 
     /// Whether this row would have allowed a call a grant-decision note
@@ -374,31 +379,28 @@ impl IdentityGrant {
         scope: &GrantScope,
         now: DateTime<Utc>,
     ) -> bool {
+        // Any agent: the note's spelling of it is compared on the line below.
+        let row = GrantRow {
+            agent: None,
+            ..self.row()
+        };
         self.agent.matches_qualified(agent)
-            && self.covers_fields(subject, capability, tool, scope, now)
+            && row.covers(&GrantAsk {
+                person: subject.person(),
+                agent: None,
+                capability,
+                tool,
+                reach: scope.core(),
+                now: moment(now),
+            })
     }
+}
 
-    /// Every check of [`Self::covers`] but the agent's, so dispatch and a
-    /// note's re-check can never disagree on them. A row's owner must be
-    /// absent or the caller: `evaluate` reaches a row only once the
-    /// capability's owner is the caller, so this is its owner rule.
-    fn covers_fields(
-        &self,
-        identity: &GrantSubject,
-        capability: &str,
-        tool: Option<&str>,
-        scope: &GrantScope,
-        now: DateTime<Utc>,
-    ) -> bool {
-        self.is_active_at(now)
-            && &self.subject == identity
-            && self.owner.as_ref().is_none_or(|owner| owner == identity)
-            && self.capability == capability
-            && self
-                .tool
-                .as_deref()
-                .is_none_or(|expected| Some(expected) == tool)
-            && self.scope.grants(scope)
+/// A point in time as `gateway_access` compares it.
+fn moment(at: DateTime<Utc>) -> Moment {
+    Moment {
+        seconds: at.timestamp(),
+        nanos: at.timestamp_subsec_nanos(),
     }
 }
 

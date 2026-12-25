@@ -20,13 +20,18 @@ fn policy() -> OriginPolicy {
 /// Test shim: take the live snapshot the middleware would take.
 impl OriginPolicy {
     fn host_ok(&self, host: &str) -> bool {
-        self.host_allowed(host, self.public_url_parts().as_ref())
+        self.host_allowed(host, self.public_url_parts().as_ref(), false)
     }
     fn origin_ok(&self, origin: &str) -> bool {
-        self.origin_allowed(origin, self.public_url_parts().as_ref(), None)
+        self.origin_allowed(origin, self.public_url_parts().as_ref(), None, false)
     }
     fn origin_ok_at(&self, origin: &str, authority: &str) -> bool {
-        self.origin_allowed(origin, self.public_url_parts().as_ref(), Some(authority))
+        self.origin_allowed(
+            origin,
+            self.public_url_parts().as_ref(),
+            Some(authority),
+            false,
+        )
     }
 }
 
@@ -120,10 +125,10 @@ fn browser_metadata_refuses_cross_site() {
     // Fetch Metadata is sent on EVERY browser request including a no-CORS
     // GET, which the Fetch standard omits `Origin` from. Without this, a
     // hostile page opens `/mcp` SSE sessions through the absent-Origin path.
-    assert!(!OriginPolicy::fetch_site_allowed("cross-site"));
-    assert!(!OriginPolicy::fetch_site_allowed("same-site"));
-    assert!(OriginPolicy::fetch_site_allowed("same-origin"));
-    assert!(OriginPolicy::fetch_site_allowed("none"));
+    assert!(!OriginPolicy::fetch_site_allowed("cross-site", false));
+    assert!(!OriginPolicy::fetch_site_allowed("same-site", false));
+    assert!(OriginPolicy::fetch_site_allowed("same-origin", false));
+    assert!(OriginPolicy::fetch_site_allowed("none", false));
 }
 
 #[test]

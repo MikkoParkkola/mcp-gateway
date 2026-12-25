@@ -36,9 +36,12 @@
 
 use tracing::{debug, info, warn};
 
-use crate::config::{KeyServerPolicyConfig, PolicyMatchConfig, PolicyScopesConfig};
+use gateway_access::exchange::{Asked, Granted, IssueRefusal, issue};
+use gateway_access::identity::{RuleChoice, Wanted};
 
-use super::email_trust::{normalize_domain, normalize_email};
+use crate::config::{KeyServerPolicyConfig, PolicyScopesConfig};
+
+use super::email_trust::{RuleAsks, choose_rule};
 use super::oidc::VerifiedIdentity;
 use super::store::TokenScopes;
 
@@ -80,27 +83,50 @@ impl PolicyEngine {
         identity: &VerifiedIdentity,
         requested: &RequestedScopes,
     ) -> Result<TokenScopes, ScopeRefusal> {
-        for (index, rule) in self.rules.iter().enumerate() {
-            match judge(&rule.match_criteria, identity) {
-                Verdict::Match => {
-                    debug!(rule = index, issuer = %identity.issuer(), "Policy rule matched");
-                    return apply_intersection(&rule.scopes, requested);
-                }
-                Verdict::Miss => {}
-                // Passing over a rule that cannot be judged could grant the
-                // broader rule behind it, so evaluation stops here.
-                Verdict::Stop => {
-                    info!(
-                        rule = index,
-                        issuer = %identity.issuer(),
-                        "Policy rule needs a trusted email it cannot judge; refusing"
-                    );
-                    return Err(ScopeRefusal::Denied);
-                }
+        // The choice and the narrowing are `gateway_access`'s, which is proved
+        // (ADR-036): no rule past one that cannot be judged, no token wider
+        // than its rule.
+        let asks: Vec<_> = self
+            .rules
+            .iter()
+            .map(|rule| {
+                let criteria = &rule.match_criteria;
+                RuleAsks::new(
+                    &criteria.issuer,
+                    criteria
+                        .group
+                        .as_deref()
+                        .map_or(Wanted::NotAsked, Wanted::Is),
+                    criteria.email.as_deref(),
+                    criteria.domain.as_deref(),
+                )
+            })
+            .collect();
+        let choice = choose_rule(&asks, identity);
+        #[cfg(test)]
+        crate::access_oracle::same(
+            "policy_rule",
+            &choice,
+            &crate::access_oracle::policy_rule(&self.rules, identity),
+        );
+        match choice {
+            RuleChoice::Applies(index) => {
+                debug!(rule = index, issuer = %identity.issuer(), "Policy rule matched");
+                apply_intersection(&self.rules[index].scopes, requested)
+            }
+            RuleChoice::Stopped(index) => {
+                info!(
+                    rule = index,
+                    issuer = %identity.issuer(),
+                    "Policy rule needs a trusted email it cannot judge; refusing"
+                );
+                Err(ScopeRefusal::Denied)
+            }
+            RuleChoice::NoMatch => {
+                debug!(issuer = %identity.issuer(), "No policy rule matched");
+                Err(ScopeRefusal::Denied)
             }
         }
-        debug!(issuer = %identity.issuer(), "No policy rule matched");
-        Err(ScopeRefusal::Denied)
     }
 }
 
@@ -126,51 +152,6 @@ pub struct RequestedScopes {
     pub tools: Vec<String>,
 }
 
-/// How one rule judges an identity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Verdict {
-    /// Every criterion matches.
-    Match,
-    /// Some criterion does not match; evaluation continues.
-    Miss,
-    /// The issuer and group match, but the rule's email or domain criterion
-    /// has no trusted address to judge: evaluation stops, refusing.
-    Stop,
-}
-
-/// Judge an identity against a rule's match criteria. Email and domain read
-/// only the verifier's trusted address, compared through the one normaliser.
-fn judge(criteria: &PolicyMatchConfig, identity: &VerifiedIdentity) -> Verdict {
-    // The issuer always applies; every other present criterion must match.
-    if identity.issuer() != criteria.issuer {
-        return Verdict::Miss;
-    }
-    if let Some(ref group) = criteria.group
-        && !identity.groups().iter().any(|g| g == group)
-    {
-        return Verdict::Miss;
-    }
-    if criteria.email.is_none() && criteria.domain.is_none() {
-        return Verdict::Match;
-    }
-    let Some(trusted) = identity.trusted_email() else {
-        return Verdict::Stop;
-    };
-    let domain_ok = criteria
-        .domain
-        .as_deref()
-        .is_none_or(|d| normalize_domain(d).as_deref() == identity.trusted_domain());
-    let email_ok = criteria
-        .email
-        .as_deref()
-        .is_none_or(|e| normalize_email(e).as_deref() == Some(trusted));
-    if domain_ok && email_ok {
-        Verdict::Match
-    } else {
-        Verdict::Miss
-    }
-}
-
 /// Compute the intersection of policy-granted and client-requested scopes.
 ///
 /// If the client requests a specific subset (`requested` is non-empty), only
@@ -184,71 +165,39 @@ fn apply_intersection(
     policy: &PolicyScopesConfig,
     requested: &RequestedScopes,
 ) -> Result<TokenScopes, ScopeRefusal> {
-    let backends = intersect_scope_list(&policy.backends, &requested.backends);
-    // An empty policy tool list still means every tool on the granted backends.
-    let tools = if policy.tools.is_empty() {
-        requested.tools.clone()
-    } else {
-        intersect_scope_list(&policy.tools, &requested.tools)
-    };
-
-    if backends.is_empty() {
-        debug!("Matched policy grants no backend for this request");
-        return Err(ScopeRefusal::NoBackendsGranted);
-    }
-    if tools.is_empty() && !requested.tools.is_empty() {
-        debug!("Requested tools do not overlap the matched policy");
-        return Err(ScopeRefusal::Denied);
-    }
-
-    Ok(TokenScopes {
-        backends,
-        tools,
-        rate_limit: policy.rate_limit,
-    })
-}
-
-/// Compute the intersection of two scope lists.
-///
-/// `policy` = what the policy grants.
-/// `requested` = what the client asked for.
-///
-/// - An empty `policy` grants nothing; only `"*"` means "all", and then the
-///   client gets whatever it requests (or `policy` itself if it requested
-///   nothing).
-/// - If `requested` is empty, the client wants everything the policy grants.
-/// - Otherwise, return only items that appear in both lists (wildcards in
-///   `policy` are respected).
-fn intersect_scope_list(policy: &[String], requested: &[String]) -> Vec<String> {
-    let policy_is_wildcard = policy.iter().any(|p| p == "*");
-
-    if requested.is_empty() {
-        // Client wants everything: return policy's list as-is.
-        return policy.to_vec();
-    }
-
-    if policy_is_wildcard {
-        // Policy allows everything: grant exactly what was requested.
-        return requested.to_vec();
-    }
-
-    // Restrict to intersection.
-    requested
-        .iter()
-        .filter(|r| policy.iter().any(|p| scope_matches(p, r)))
-        .cloned()
-        .collect()
-}
-
-/// Check if a `policy_item` (possibly with `*` wildcard) matches a `request_item`.
-fn scope_matches(policy_item: &str, request_item: &str) -> bool {
-    if let Some(prefix) = policy_item.strip_suffix('*') {
-        // A requested glob is compared by its own prefix: "x*" covers every
-        // name starting "x", which a "x**" policy (prefix "x*") does not.
-        let requested = request_item.strip_suffix('*').unwrap_or(request_item);
-        requested.starts_with(prefix)
-    } else {
-        policy_item == request_item
+    let issued = issue(
+        Granted {
+            backends: &policy.backends,
+            tools: &policy.tools,
+        },
+        Asked {
+            backends: &requested.backends,
+            tools: &requested.tools,
+        },
+    );
+    #[cfg(test)]
+    crate::access_oracle::same(
+        "exchange",
+        &issued
+            .as_ref()
+            .map(|t| (t.backends.clone(), t.tools.clone()))
+            .map_err(|e| *e == IssueRefusal::NoBackend),
+        &crate::access_oracle::apply_intersection(policy, requested),
+    );
+    match issued {
+        Ok(token) => Ok(TokenScopes {
+            backends: token.backends,
+            tools: token.tools,
+            rate_limit: policy.rate_limit,
+        }),
+        Err(IssueRefusal::NoBackend) => {
+            debug!("Matched policy grants no backend for this request");
+            Err(ScopeRefusal::NoBackendsGranted)
+        }
+        Err(IssueRefusal::NoTool) => {
+            debug!("Requested tools do not overlap the matched policy");
+            Err(ScopeRefusal::Denied)
+        }
     }
 }
 
@@ -257,6 +206,7 @@ fn scope_matches(policy_item: &str, request_item: &str) -> bool {
 mod tests {
     use super::*;
     use crate::config::{KeyServerPolicyConfig, PolicyMatchConfig, PolicyScopesConfig};
+    use gateway_access::exchange::narrow as intersect_scope_list;
 
     fn make_identity(email: &str, issuer: &str, groups: &[&str]) -> VerifiedIdentity {
         VerifiedIdentity::for_test(

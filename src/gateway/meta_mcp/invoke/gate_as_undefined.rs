@@ -122,11 +122,7 @@ impl MetaMcp {
         ) else {
             return refusal;
         };
-        match self.capability_rule_refusal(
-            (server, tool),
-            caller.scope(),
-            caller.admin != crate::gateway::authz::AdminStanding::None,
-        ) {
+        match self.capability_rule_refusal((server, tool), caller.scope(), caller.admin) {
             Some(rule) if rule.to_string() == refusal.to_string() => {
                 Error::ToolNotFound(tool.to_string())
             }
@@ -199,7 +195,7 @@ impl MetaMcp {
         &self,
         (server, tool): (&str, &str),
         scope: crate::gateway::meta_mcp::visibility::InvokeScope<'_>,
-        is_admin: bool,
+        admin: crate::gateway::authz::AdminStanding,
     ) -> Option<Error> {
         let defined = self
             .caller_capabilities()
@@ -207,8 +203,8 @@ impl MetaMcp {
         if !defined {
             return None;
         }
-        self.admin_capability_rule(server, tool, is_admin)
-            .and_then(|()| {
+        self.admin_capability_rule(server, tool, admin)
+            .and_then(|_| {
                 self.identity_grant_rule(server, tool, scope, crate::gateway::authz::Emit::Silent)
             })
             .err()

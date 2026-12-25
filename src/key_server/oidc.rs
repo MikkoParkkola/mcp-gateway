@@ -288,14 +288,13 @@ fn identity_from_claims(
     let verified = matches!(&claims.email_verified, Some(serde_json::Value::Bool(true)))
         || matches!(&claims.email_verified, Some(serde_json::Value::String(v)) if v == "true");
     let evidence = super::email_trust::EmailClaims {
+        audience_checked,
         email: claims.email.as_deref(),
         verified,
         hosted_domain: claims.hd.as_ref().and_then(serde_json::Value::as_str),
         marked: claims.email_trusted == Some(serde_json::Value::Bool(true)),
     };
-    let trusted = audience_checked
-        .then(|| evidence.trusted(provider))
-        .flatten();
+    let trusted = evidence.trusted(provider);
     // `email()` shows a verified (or trusted) address or "": display only;
     // authorization reads the trusted address.
     let email = match claims.email {
@@ -312,8 +311,10 @@ fn identity_from_claims(
 
     // Membership reads only the trusted address.
     if !provider.allowed_domains.is_empty() {
-        use super::email_trust::{domain_of, normalize_domain};
-        let domain = trusted.as_deref().and_then(domain_of);
+        use super::email_trust::normalize_domain;
+        let domain = trusted
+            .as_ref()
+            .map(gateway_access::identity::TrustedEmail::domain);
         let listed = domain.is_some_and(|got| {
             provider
                 .allowed_domains

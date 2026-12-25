@@ -156,6 +156,7 @@ mod verify_new_tests;
 mod verify_no_lock_tests;
 mod watcher;
 
+pub use crate::gateway::permits::for_local_operator;
 pub(crate) use attribution::apply_attribution;
 #[cfg(test)]
 pub(crate) use backend::RugPullReason;
@@ -250,20 +251,28 @@ impl CapabilityRegistry {
             .collect()
     }
 
-    /// Execute a capability
+    /// Execute the capability `permit` names (ADR-036).
     ///
     /// # Errors
     ///
     /// Returns an error if the capability is not found or execution fails.
     pub async fn execute(
         &self,
-        name: &str,
+        permit: &gateway_access::permit::Permit,
         params: serde_json::Value,
     ) -> Result<serde_json::Value> {
+        let name = permit.tool();
         let capability = self
             .get(name)
             .ok_or_else(|| crate::Error::Config(format!("Capability not found: {name}")))?;
-        self.executor.execute(capability, params).await
+        self.executor
+            .execute_permitted(
+                permit,
+                capability,
+                params,
+                CapabilityExecutionContext::default(),
+            )
+            .await
     }
 
     /// Get capability count

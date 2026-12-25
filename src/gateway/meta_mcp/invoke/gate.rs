@@ -464,11 +464,7 @@ impl MetaMcp {
         {
             // A capability the caller may not reach answers as one that is
             // not defined: the same `ToolNotFound` the grant check gives it.
-            let by_rule = self.capability_rule_refusal(
-                (server, tool),
-                scope,
-                caller.admin != crate::gateway::authz::AdminStanding::None,
-            );
+            let by_rule = self.capability_rule_refusal((server, tool), scope, caller.admin);
             if !refused || by_rule.is_none() {
                 return None;
             }

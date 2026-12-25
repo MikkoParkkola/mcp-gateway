@@ -99,6 +99,14 @@ impl TryFrom<RawGrantSubject> for GrantSubject {
 }
 
 impl GrantSubject {
+    /// This subject as `gateway_access` compares it.
+    pub(super) fn person(&self) -> gateway_access::grant::Person<'_> {
+        gateway_access::grant::Person {
+            authority: &self.authority,
+            subject: &self.subject,
+        }
+    }
+
     /// The identity authority, such as an issuer URL or local authority name.
     #[must_use]
     pub fn authority(&self) -> &str {

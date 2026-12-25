@@ -77,7 +77,7 @@ impl ToolAuthorizer for Judge {
         }
         match self.deny.iter().find(|(tool, _, _)| *tool == target.tool) {
             Some((_, kind, rule)) => refuse(*kind, rule),
-            None => crate::gateway::authz::Decision::of(Ok(())),
+            None => crate::gateway::authz::Decision::open(target),
         }
     }
     fn admits_backend(&self, server: &str) -> bool {

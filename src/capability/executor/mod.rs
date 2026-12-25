@@ -47,6 +47,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dashmap::DashMap;
+use gateway_access::permit::Permit;
 use parking_lot::RwLock;
 use reqwest::Method;
 use serde_json::Value;
@@ -118,6 +119,13 @@ pub struct CapabilityExecutor {
     pub(super) mcp_children: Arc<mcp::McpChildren>,
     /// Mirrors the capability backend's multi-user flag.
     pub(super) multi_user: std::sync::atomic::AtomicBool,
+}
+
+/// The refusal of a capability run under a permit for something else.
+pub(super) fn not_permitted(capability: &str) -> Error {
+    Error::Config(format!(
+        "The call to '{capability}' was not the one permitted"
+    ))
 }
 
 impl CapabilityExecutor {
@@ -255,49 +263,60 @@ impl CapabilityExecutor {
         tokens.insert(provider.to_string(), token);
     }
 
-    /// Execute a capability with the given parameters.
-    ///
-    /// Routes through the [`ProtocolExecutor`](rest::ProtocolExecutor) trait:
-    /// the provider's `service` field selects the protocol adapter, and the
-    /// adapter handles the actual network call. Phase 1 supports REST only;
-    /// future protocols are added by implementing the trait and registering
-    /// the executor.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the request fails, the response is invalid, or
-    /// credentials cannot be resolved.
-    #[tracing::instrument(
-        skip(self, params),
-        fields(
-            capability = %capability.name,
-            request_id = %crate::ids::new_v4()
-        )
-    )]
-    pub async fn execute(&self, capability: &CapabilityDefinition, params: Value) -> Result<Value> {
+    /// [`Self::execute_permitted`] for a test that is not about who may call.
+    #[cfg(test)]
+    pub(crate) async fn execute(
+        &self,
+        capability: &CapabilityDefinition,
+        params: Value,
+    ) -> Result<Value> {
         self.execute_with_context(capability, params, CapabilityExecutionContext::default())
             .await
     }
 
-    /// Execute a capability with request-scoped identity context.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if identity validation, request execution, response
-    /// handling, or response transformation fails.
-    #[tracing::instrument(
-        skip(self, params, context),
-        fields(
-            capability = %capability.name,
-            request_id = %crate::ids::new_v4()
-        )
-    )]
-    pub async fn execute_with_context(
+    /// [`Self::execute_permitted`] for a test that is not about who may call.
+    #[cfg(test)]
+    pub(crate) async fn execute_with_context(
         &self,
         capability: &CapabilityDefinition,
         params: Value,
         context: CapabilityExecutionContext,
     ) -> Result<Value> {
+        let permit = crate::gateway::permits::for_test("capabilities", &capability.name);
+        self.execute_permitted(&permit, capability, params, context)
+            .await
+    }
+
+    /// Execute a capability with request-scoped identity context, on the
+    /// `permit` the access decisions gave this call (ADR-036).
+    ///
+    /// Routes through the [`ProtocolExecutor`](rest::ProtocolExecutor) trait:
+    /// the provider's `service` field selects the protocol adapter, and the
+    /// adapter handles the actual network call.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the permit is not for this capability, or identity
+    /// validation, request execution, response handling, or response
+    /// transformation fails.
+    #[tracing::instrument(
+        name = "execute_with_context",
+        skip(self, permit, params, context),
+        fields(
+            capability = %capability.name,
+            request_id = %crate::ids::new_v4()
+        )
+    )]
+    pub async fn execute_permitted(
+        &self,
+        permit: &Permit,
+        capability: &CapabilityDefinition,
+        params: Value,
+        context: CapabilityExecutionContext,
+    ) -> Result<Value> {
+        if !permit.is_for_a_capability() || permit.tool() != capability.name {
+            return Err(not_permitted(&capability.name));
+        }
         validate_personal_capability_identity(capability, &context)?;
 
         let start_time = std::time::Instant::now();
@@ -367,7 +386,7 @@ impl CapabilityExecutor {
         // other provider routes through the protocol executor trait.
         let (response, protocol) = if let Some(process) = process::spawned_process(capability) {
             let response = self
-                .execute_process(capability, process, &params, &context)
+                .execute_process(permit, capability, process, &params, &context)
                 .await?;
             (response, provider.service.as_str())
         } else {
@@ -471,7 +490,7 @@ impl CapabilityExecutor {
             provider = %provider.service
         )
     )]
-    pub(crate) async fn execute_provider_with_context(
+    pub(in crate::capability) async fn execute_provider_with_context(
         &self,
         capability: &CapabilityDefinition,
         provider: &ProviderConfig,

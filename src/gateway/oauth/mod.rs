@@ -49,6 +49,7 @@ pub use agents::{AgentDefinition, AgentRegistry};
 pub use audit::{Decision, ToolInvocationAudit, emit as emit_audit};
 pub use jwks::{GatewayKeyPair, Jwk, JwkSet};
 pub use jwt::{AgentClaims, JwtError, ValidatedToken, validate_agent_token};
+pub(crate) use scopes::missing_scope;
 pub use scopes::{Action, Scope, check_scopes};
 
 /// Extension type inserted into the request by the agent auth middleware.

@@ -6,8 +6,7 @@
 //! Provides configurable per-tool access control that blocks high-risk
 //! tools by default and allows operators to customize access.
 
-use std::collections::HashSet;
-
+use gateway_access::tools::{ToolRules, ToolVerdict};
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
@@ -94,18 +93,9 @@ pub enum PolicyAction {
 /// Compiled tool policy for efficient runtime evaluation.
 #[derive(Debug)]
 pub struct ToolPolicy {
-    /// Whether policy enforcement is active.
-    enabled: bool,
-    /// Default action for unmatched tools.
-    default_action: PolicyAction,
-    /// Exact allow set.
-    allow_exact: HashSet<String>,
-    /// Allow prefix patterns (from `pattern*` entries).
-    allow_prefixes: Vec<String>,
-    /// Exact deny set.
-    deny_exact: HashSet<String>,
-    /// Deny prefix patterns (from `pattern*` entries).
-    deny_prefixes: Vec<String>,
+    /// The lists and the default, as `gateway_access` judges them (ADR-036):
+    /// the built-in deny patterns come before the configured ones.
+    rules: ToolRules,
     /// Whether to log denied invocations.
     log_denied: bool,
     /// Each entry's keyed id, on a policy compiled with a rule key.
@@ -185,46 +175,25 @@ impl ToolPolicy {
     /// Compile a policy from configuration.
     #[must_use]
     pub fn from_config(config: &ToolPolicyConfig) -> Self {
-        let mut deny_exact = HashSet::new();
-        let mut deny_prefixes = Vec::new();
-        let mut allow_exact = HashSet::new();
-        let mut allow_prefixes = Vec::new();
-
-        // Add default deny patterns if enabled
-        if config.use_default_deny {
-            for pattern in DEFAULT_DENIED_PATTERNS {
-                deny_exact.insert((*pattern).to_string());
-            }
-        }
-
-        // Add configured deny patterns
-        for pattern in &config.deny {
-            if let Some(prefix) = pattern.strip_suffix('*') {
-                deny_prefixes.push(prefix.to_string());
-            } else {
-                deny_exact.insert(pattern.clone());
-            }
-        }
-
-        // Add configured allow patterns
-        for pattern in &config.allow {
-            if let Some(prefix) = pattern.strip_suffix('*') {
-                allow_prefixes.push(prefix.to_string());
-            } else {
-                allow_exact.insert(pattern.clone());
-            }
-        }
-
+        let builtin = DEFAULT_DENIED_PATTERNS
+            .iter()
+            .filter(|_| config.use_default_deny)
+            .map(|pattern| (*pattern).to_string());
         Self {
-            enabled: config.enabled,
-            default_action: config.default_action,
-            allow_exact,
-            allow_prefixes,
-            deny_exact,
-            deny_prefixes,
+            rules: ToolRules {
+                enabled: config.enabled,
+                default_allow: config.default_action == PolicyAction::Allow,
+                allow: config.allow.clone(),
+                deny: builtin.chain(config.deny.iter().cloned()).collect(),
+            },
             log_denied: config.log_denied,
             ids: None,
         }
+    }
+
+    /// The rules this policy judges by.
+    pub(crate) fn rules(&self) -> &ToolRules {
+        &self.rules
     }
 
     /// Check whether a tool invocation is allowed.
@@ -336,39 +305,55 @@ impl ToolPolicy {
         Option<&crate::security::rule_id::RuleId>,
         (Error, Option<&crate::security::rule_id::RuleId>),
     > {
-        if !self.enabled {
-            return Ok(None);
-        }
-        let qualified = format!("{server}:{tool}");
+        self.explain(self.judge(server, tool), server, tool)
+    }
+
+    /// What the policy says about `tool` on `server`, without saying why or
+    /// logging it.
+    pub(crate) fn judge(&self, server: &str, tool: &str) -> ToolVerdict {
+        let verdict = self.rules.judge(server, tool);
+        #[cfg(test)]
+        crate::access_oracle::same(
+            "tool_policy",
+            &verdict,
+            &crate::access_oracle::tool_policy(&self.rules, server, tool),
+        );
+        verdict
+    }
+
+    /// `verdict` on a tool of `server`, naming the entry that decided and
+    /// logging a refusal.
+    pub(crate) fn explain(
+        &self,
+        verdict: ToolVerdict,
+        server: &str,
+        tool: &str,
+    ) -> std::result::Result<
+        Option<&crate::security::rule_id::RuleId>,
+        (Error, Option<&crate::security::rule_id::RuleId>),
+    > {
         let ids = self.ids.as_deref();
-        // Check allow list first (takes precedence)
-        if self.is_allowed(tool, &qualified) {
-            return Ok(ids.and_then(|ids| ids.deciding(List::Allow, tool, &qualified)));
-        }
-        // Check deny list: a configured deny is named over a builtin one.
-        if self.is_denied(tool, &qualified) {
-            if self.log_denied {
-                tracing::warn!(
-                    server = server,
-                    tool = tool,
-                    "Tool invocation denied by policy"
-                );
+        let deciding = |list| ids.and_then(|i| i.deciding(list, tool, &format!("{server}:{tool}")));
+        match verdict {
+            ToolVerdict::Off | ToolVerdict::Default => Ok(None),
+            ToolVerdict::AllowList => Ok(deciding(List::Allow)),
+            ToolVerdict::DenyList => {
+                if self.log_denied {
+                    tracing::warn!(
+                        server = server,
+                        tool = tool,
+                        "Tool invocation denied by policy"
+                    );
+                }
+                Err((
+                    Error::Protocol(format!(
+                        "Tool '{tool}' on server '{server}' is blocked by security policy"
+                    )),
+                    // A configured deny is named over a builtin one.
+                    deciding(List::Deny).or_else(|| deciding(List::BuiltinDeny)),
+                ))
             }
-            let id = ids.and_then(|ids| {
-                ids.deciding(List::Deny, tool, &qualified)
-                    .or_else(|| ids.deciding(List::BuiltinDeny, tool, &qualified))
-            });
-            return Err((
-                Error::Protocol(format!(
-                    "Tool '{tool}' on server '{server}' is blocked by security policy"
-                )),
-                id,
-            ));
-        }
-        // Apply default action
-        match self.default_action {
-            PolicyAction::Allow => Ok(None),
-            PolicyAction::Deny => {
+            ToolVerdict::DefaultDeny => {
                 if self.log_denied {
                     tracing::warn!(
                         server = server,
@@ -384,26 +369,6 @@ impl ToolPolicy {
                 ))
             }
         }
-    }
-
-    /// Check if a tool is explicitly allowed.
-    fn is_allowed(&self, tool: &str, qualified: &str) -> bool {
-        if self.allow_exact.contains(tool) || self.allow_exact.contains(qualified) {
-            return true;
-        }
-        self.allow_prefixes
-            .iter()
-            .any(|prefix| tool.starts_with(prefix) || qualified.starts_with(prefix))
-    }
-
-    /// Check if a tool is denied.
-    fn is_denied(&self, tool: &str, qualified: &str) -> bool {
-        if self.deny_exact.contains(tool) || self.deny_exact.contains(qualified) {
-            return true;
-        }
-        self.deny_prefixes
-            .iter()
-            .any(|prefix| tool.starts_with(prefix) || qualified.starts_with(prefix))
     }
 }
 

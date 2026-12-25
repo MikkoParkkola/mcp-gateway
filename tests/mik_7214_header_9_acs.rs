@@ -20,6 +20,9 @@
 //! input these cases give the era machinery; if the lifecycle never hands the
 //! cache to the transport, they fail for that reason and no other.
 
+#[path = "common/permits.rs"]
+mod permits;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -248,7 +251,7 @@ impl Run {
         // exercise stripping with a populated session bucket.
         if matches!(peer, Peer::Modern) {
             backend
-                .request("resources/list", None)
+                .request(permits::method("resources/list"), None)
                 .await
                 .expect("the session-priming request succeeds");
         }
@@ -257,12 +260,29 @@ impl Run {
             .iter()
             .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
             .collect();
-        let outcome = match path {
-            Path::Request => backend
-                .request_with_headers(method, params, &extra, None)
+        // A capability's own definition may name any tool, as these rows do.
+        let permit = permits::tool_call("capabilities", "row");
+        let named = params.clone().unwrap_or_default();
+        let call = named["name"]
+            .as_str()
+            .and_then(|tool| permit.for_its_definition(&backend.name, tool))
+            .filter(|_| method == "tools/call");
+        let outcome = match (path, call) {
+            (Path::Request, Some(call)) => backend
+                .request_with_headers(call, params, &extra, None)
                 .await
                 .map(|_| ()),
-            Path::Notify => backend.notify_with_headers(method, params, &[], None).await,
+            (Path::Request, None) => backend
+                .request_with_headers(permits::method(method), params, &extra, None)
+                .await
+                .map(|_| ()),
+            (Path::Notify, Some(call)) => {
+                backend.notify_with_headers(call, params, &[], None).await
+            }
+            (Path::Notify, None) => {
+                let method = permits::method(method);
+                backend.notify_with_headers(method, params, &[], None).await
+            }
         };
         Self {
             peer,
@@ -553,11 +573,11 @@ async fn a_reinitialize_keeps_the_initialized_notification_legacy_shaped() {
     let (url, recorder) = spawn_expiring_peer().await;
     let backend = backend_at(&url);
     backend
-        .request("tools/list", None)
+        .request(permits::method("tools/list"), None)
         .await
         .expect("the initial modern response mints a session");
     backend
-        .request("tools/list", None)
+        .request(permits::method("tools/list"), None)
         .await
         .expect("the retry after the fresh handshake succeeds");
     let seen = recorder.lock().expect("recorder poisoned").clone();

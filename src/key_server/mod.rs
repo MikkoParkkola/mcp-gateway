@@ -268,11 +268,7 @@ impl KeyServer {
             )),
             rate_limit: temp.scopes.rate_limit,
             backends: temp.scopes.backends.clone(),
-            allowed_tools: if temp.scopes.tools.is_empty() {
-                None
-            } else {
-                Some(temp.scopes.tools.clone())
-            },
+            allowed_tools: gateway_access::exchange::token_allow_list(&temp.scopes.tools),
             denied_tools: None,
             admin: false,
             authenticated: true,
@@ -362,11 +358,7 @@ impl KeyServer {
             name: actor,
             rate_limit: scopes.rate_limit,
             backends: scopes.backends.clone(),
-            allowed_tools: if scopes.tools.is_empty() {
-                None
-            } else {
-                Some(scopes.tools.clone())
-            },
+            allowed_tools: gateway_access::exchange::token_allow_list(&scopes.tools),
             denied_tools: None,
             admin: false,
             authenticated: true,

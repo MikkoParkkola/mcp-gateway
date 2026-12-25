@@ -31,7 +31,8 @@ cd "$root"
 target="${CARGO_TARGET_DIR:-$root/target}"
 export CARGO_TARGET_DIR="$target"
 
-cargo package --locked --no-verify
+# With the crate it depends on, whose version need not be published yet.
+cargo package --locked --no-verify -p gateway-access -p mcp-gateway
 version="$(cargo metadata --format-version 1 --no-deps --locked \
   | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "mcp-gateway"))')"
 crate="$target/package/mcp-gateway-$version.crate"
@@ -51,7 +52,15 @@ fi
 unpacked="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/packaged.XXXXXX")"
 trap 'rm -rf -- "$unpacked"' EXIT
 tar -xzf "$crate" -C "$unpacked"
+# The packaged gateway-access beside it stands in for the published one.
+for access in "$target"/package/gateway-access-*.crate; do
+  tar -xzf "$access" -C "$unpacked"
+  mkdir -p "$unpacked/.cargo"
+  printf '[patch.crates-io]\ngateway-access = { path = "%s" }\n' \
+    "$unpacked/$(basename "$access" .crate)" >"$unpacked/.cargo/config.toml"
+done
 cd "$unpacked/mcp-gateway-$version"
+cargo update --quiet -p gateway-access
 
 # The rule, compiled as the crate ships it, must call the unpacked crate official with no marker set.
 probe="$unpacked/official-probe"

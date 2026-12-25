@@ -3,6 +3,7 @@
 //! The prepare round and how a later round's error is reported once an
 //! earlier one reached the backend. Included by `#[path]` from `mcp.rs`.
 
+use gateway_access::permit::Permit;
 use serde_json::{Map, Value};
 
 use super::{arguments, call_tool};
@@ -12,12 +13,14 @@ use crate::{Error, Result};
 /// The optional prepare round: call it, then bind the named fields of its
 /// object result into `args`.
 pub(super) async fn run_prepare(
+    permit: &Permit,
     backend: &Backend,
     prepare: &crate::capability::definition::PrepareCall,
     params: &Value,
     args: &mut Map<String, Value>,
 ) -> Result<()> {
     let first = call_tool(
+        permit,
         backend,
         &prepare.tool,
         arguments(prepare.arguments.as_ref(), params)?,

@@ -22,6 +22,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use gateway_access::permit::Permit;
 use parking_lot::RwLock;
 use serde_json::Value;
 use tracing::{debug, info, warn};
@@ -414,7 +415,30 @@ impl CapabilityBackend {
         self.rug_pull_state.read().values().cloned().collect()
     }
 
-    /// Execute a capability (call a tool).
+    /// [`Self::call_permitted`] for a test that is not about who may call.
+    #[cfg(test)]
+    pub(crate) async fn call_tool(&self, name: &str, arguments: Value) -> Result<ToolsCallResult> {
+        self.call_tool_with_context(name, arguments, CapabilityExecutionContext::default())
+            .await
+    }
+
+    /// [`Self::call_permitted`] for a test that is not about who may call.
+    #[cfg(test)]
+    pub(crate) async fn call_tool_with_context(
+        &self,
+        name: &str,
+        arguments: Value,
+        context: CapabilityExecutionContext,
+    ) -> Result<ToolsCallResult> {
+        let permit = crate::gateway::permits::for_test(&self.name, name);
+        self.call_permitted(permit, arguments, context).await
+    }
+
+    /// Execute the capability `permit` names (call a tool), with
+    /// request-scoped identity context.
+    ///
+    /// The permit is what the access decisions gave this one call (ADR-036):
+    /// without it nothing runs a capability.
     ///
     /// Arguments are validated against the capability's input schema before
     /// any HTTP request is made.  Unknown parameters, wrong types, missing
@@ -423,24 +447,19 @@ impl CapabilityBackend {
     ///
     /// # Errors
     ///
-    /// Returns an error if the capability is not found or execution fails.
-    pub async fn call_tool(&self, name: &str, arguments: Value) -> Result<ToolsCallResult> {
-        self.call_tool_with_context(name, arguments, CapabilityExecutionContext::default())
-            .await
-    }
-
-    /// Execute a capability with request-scoped identity context.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the capability is not found, identity validation
-    /// fails, or execution fails.
-    pub async fn call_tool_with_context(
+    /// Returns an error if the permit is not for a capability of this backend,
+    /// the capability is not found, identity validation fails, or execution
+    /// fails.
+    pub async fn call_permitted(
         &self,
-        name: &str,
+        permit: Permit,
         arguments: Value,
         mut context: CapabilityExecutionContext,
     ) -> Result<ToolsCallResult> {
+        let name = permit.tool();
+        if !permit.covers(&self.name, name) {
+            return Err(super::executor::not_permitted(name));
+        }
         debug!(capability = %name, "Executing capability");
 
         // O(1) lookup; clone releases the read lock before the async executor call.
@@ -519,7 +538,7 @@ impl CapabilityBackend {
         let held = context.account_credential.clone();
         let result = match self
             .executor
-            .execute_with_context(&capability, validation.coerced, context)
+            .execute_permitted(&permit, &capability, validation.coerced, context)
             .await
         {
             // A11-c: a 401 on a managed credential forces at most one refresh.

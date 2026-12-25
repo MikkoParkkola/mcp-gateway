@@ -131,19 +131,20 @@ fn refuse_agent_scope(key: &str, scope: &str) -> Result<()> {
     Ok(())
 }
 
-/// Whether `tool` (or `qualified`, `server:tool`) matches any pattern in a
+/// Whether `tool` (or `server:tool`) matches any pattern in a
 /// tool list: an exact name, or a trailing `prefix*`. The one matcher every
 /// tool list uses (an API key's `allowed_tools`/`denied_tools`, a backend's
 /// `allowed_tools`), so the grammar refused above and the one matched here
 /// cannot drift apart.
-pub(crate) fn tool_pattern_matches(patterns: &[String], tool: &str, qualified: &str) -> bool {
-    patterns.iter().any(|pattern| {
-        if let Some(prefix) = pattern.strip_suffix('*') {
-            tool.starts_with(prefix) || qualified.starts_with(prefix)
-        } else {
-            tool == pattern || qualified == pattern
-        }
-    })
+pub(crate) fn tool_pattern_matches(patterns: &[String], server: &str, tool: &str) -> bool {
+    let answer = gateway_access::text::any_covers(patterns, server, tool);
+    #[cfg(test)]
+    crate::access_oracle::same(
+        "tool_pattern",
+        &answer,
+        &crate::access_oracle::tool_pattern_matches(patterns, tool, &format!("{server}:{tool}")),
+    );
+    answer
 }
 
 /// Refuse a backend's `allowed_tools` that is empty or holds a pattern that

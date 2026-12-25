@@ -16,13 +16,18 @@
 //!   guards, which judged the logical call once at its route scan.
 //!
 //! A refusal is `Error::Forbidden`: nothing was sent, so the caller gives back
-//! what it took (nonce, idempotency key). A pass mints the [`Permit`] that
-//! `accounted_dispatch` takes by value: only this module can construct one, so
-//! a send that skipped the chokepoint does not compile (MX).
+//! what it took (nonce, idempotency key). A pass is a [`Permit`], which every
+//! door to a tool takes: a backend's `tools/call` and a capability's executor.
+//! Only `gateway_access` can construct one, from the clearances its proved
+//! decisions gave, so a send that skipped the chokepoint does not compile
+//! (ADR-036).
 
 #[cfg(feature = "firewall")]
 use crate::error::rpc_codes::{INVALID_PARAMS, INVALID_REQUEST};
+use gateway_access::permit::{AdminCleared, GrantCleared, Permit, Scan, clear_content, permit};
 use serde_json::Value;
+
+use gateway_access::call::Cleared;
 
 use crate::gateway::authz::{Emit, ToolTarget};
 use crate::gateway::meta_mcp::scoped_backends::Absence;
@@ -33,10 +38,6 @@ use crate::{Error, Result};
 #[cfg(test)]
 #[path = "chokepoint_tests.rs"]
 mod chokepoint_tests;
-
-/// Proof that one send passed the chokepoint, consumed by that send.
-#[must_use = "a permit is consumed by the send it was minted for"]
-pub(super) struct Permit(());
 
 /// Where a send came from, for the chokepoint's records (never content).
 #[derive(Clone, Copy)]
@@ -90,15 +91,6 @@ pub(in crate::gateway) struct Outbound<'a> {
     pub(in crate::gateway) backend: Option<&'a crate::backend::Backend>,
 }
 
-/// Proof that one direct-route `tools/call` passed the chokepoint (MIK-8351).
-///
-/// The only way the direct route can send a `tools/call`: its send takes one
-/// by value, and only [`MetaMcp::direct_send_permit`] here can build one, so
-/// a direct send that skipped the chokepoint does not compile, as for the
-/// meta route's [`Permit`].
-#[must_use = "a permit is consumed by the send it was minted for"]
-pub(in crate::gateway) struct DirectPermit(Permit);
-
 /// Whose target a route-stage scan is looking at.
 #[cfg(feature = "firewall")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,15 +99,6 @@ pub(crate) enum ScanTarget {
     Request,
     /// A playbook step the definition names, not the request.
     Step,
-}
-
-#[cfg(test)]
-impl DirectPermit {
-    /// A permit for a send whose test is not about the chokepoint. Test builds
-    /// only: production can mint one solely through the chokepoint.
-    pub(in crate::gateway) fn for_test() -> Self {
-        Self(Permit(()))
-    }
 }
 
 impl MetaMcp {
@@ -134,12 +117,25 @@ impl MetaMcp {
             outbound.arguments.is_object(),
             "the chokepoint judges dispatched objects"
         );
-        self.recheck_target(scope, (server, tool), outbound.arguments, Emit::Silent)?;
+        let (caller, admin, grant) =
+            self.recheck_target(scope, (server, tool), outbound.arguments, Emit::Silent)?;
         #[cfg(feature = "firewall")]
-        self.rescan_outbound(scope, session_id, (server, tool), outbound, source)?;
+        let scan = self.rescan_outbound(scope, session_id, (server, tool), outbound, source)?;
         #[cfg(not(feature = "firewall"))]
-        let _ = (session_id, source, outbound.answers, outbound.backend);
-        Ok(Permit(()))
+        let scan = {
+            let _ = (session_id, source, outbound.answers, outbound.backend);
+            Scan::Off
+        };
+        // Everything said yes by here. What is left without a permit is a call
+        // that names no server or no plain tool, which no rule judged.
+        caller
+            .zip(clear_content(scan))
+            .and_then(|(caller, content)| permit(caller, admin, grant, content))
+            .ok_or_else(|| Error::Forbidden {
+                code: crate::error::rpc_codes::INVALID_REQUEST,
+                status: 403,
+                message: format!("'{tool}' on '{server}' is not a call that can be sent"),
+            })
     }
 
     /// Pass or refuse one direct-route `tools/call` (MIK-8351, MIK-8154 SAN.3):
@@ -155,9 +151,8 @@ impl MetaMcp {
         session_id: Option<&str>,
         (server, tool): (&str, &str),
         outbound: &Outbound<'_>,
-    ) -> Result<DirectPermit> {
+    ) -> Result<Permit> {
         self.chokepoint(scope, session_id, (server, tool), outbound, Source::Direct)
-            .map(DirectPermit)
     }
 
     /// The single route-stage authorize that `/mcp` and stdio both run, before
@@ -176,6 +171,7 @@ impl MetaMcp {
         arguments: &Value,
     ) -> Result<()> {
         self.recheck_target(scope, (server, tool), arguments, Emit::Audit)
+            .map(|_| ())
     }
 
     /// [`Self::authorize_route_target`] for a target the request names
@@ -325,13 +321,13 @@ impl MetaMcp {
     /// (the route already wrote it). A refusal writes the rows a route-layer
     /// refusal writes. Never skipped for a call signing prepared: a grant
     /// revoked since then is refused here (F5).
-    fn recheck_target(
+    fn recheck_target<'a>(
         &self,
-        scope: InvokeScope<'_>,
-        (server, tool): (&str, &str),
-        arguments: &Value,
+        scope: InvokeScope<'a>,
+        (server, tool): (&'a str, &'a str),
+        arguments: &'a Value,
         on_allow: Emit,
-    ) -> Result<()> {
+    ) -> Result<(Option<Cleared<'a>>, AdminCleared, GrantCleared)> {
         let authorizer = scope.authorizer;
         let target = ToolTarget {
             server,
@@ -339,8 +335,15 @@ impl MetaMcp {
             arguments,
         };
         let decision = authorizer.decide(target);
-        let refusal = if decision.verdict.is_err() {
-            decision.emit(Emit::Audit).map_err(|e| {
+        // The allow record only when this stage owns it; a refusal's always.
+        let emit = if decision.verdict.is_err() {
+            Emit::Audit
+        } else {
+            on_allow
+        };
+        let judged = decision
+            .emit_cleared(emit)
+            .map_err(|e| {
                 super::audit::note_refused_by(e.kind, e.rule_id.clone());
                 Error::Forbidden {
                     code: e.code,
@@ -348,34 +351,27 @@ impl MetaMcp {
                     message: e.message,
                 }
             })
-        } else {
-            // Allowed: the record, when this stage owns it, then the admin rule.
-            let _allowed = decision.emit(on_allow);
-            self.admin_capability_rule(
-                server,
-                tool,
-                scope.admin != crate::gateway::authz::AdminStanding::None,
-            )
-            .inspect_err(|_| {
-                super::audit::note_refused_by(
-                    crate::security::decision_record::DecisionKind::AdminCapability,
-                    None,
-                );
-            })
-        };
-        if let Err(e) = refusal {
+            .and_then(|caller| {
+                let admin = self
+                    .admin_capability_rule(server, tool, scope.admin)
+                    .inspect_err(|_| {
+                        super::audit::note_refused_by(
+                            crate::security::decision_record::DecisionKind::AdminCapability,
+                            None,
+                        );
+                    })?;
+                Ok((caller, admin))
+            });
+        let (caller, admin) = judged.inspect_err(|e| {
             let (transport, name) = (authorizer.transport(), authorizer.caller_name());
             crate::gateway::authz::audit_refusal(transport, name, server, tool, &e.to_string());
-            return Err(e);
-        }
-        if self
-            .identity_grant_rule(server, tool, scope, Emit::Silent)
-            .is_err()
-        {
+        })?;
+        let grant = match self.grant_clearance(server, tool, scope, Emit::Silent) {
+            Ok(grant) => grant,
             // Re-run to write the refusal's own record, as the route would.
-            return self.identity_grant_rule(server, tool, scope, Emit::Audit);
-        }
-        Ok(())
+            Err(_) => self.grant_clearance(server, tool, scope, Emit::Audit)?,
+        };
+        Ok((caller, admin, grant))
     }
 
     /// The request firewall's content scan and rules over every
@@ -390,10 +386,10 @@ impl MetaMcp {
         (server, tool): (&str, &str),
         outbound: &Outbound<'_>,
         source: Source,
-    ) -> Result<()> {
+    ) -> Result<Scan> {
         use crate::security::firewall::FirewallAction;
         let Some(firewall) = self.firewall.as_deref() else {
-            return Ok(());
+            return Ok(Scan::Off);
         };
         // The content scan reads objects. Arguments always are (parsing
         // refuses anything else before dispatch); answers that are not cannot
@@ -454,7 +450,7 @@ impl MetaMcp {
             super::audit::note_allowed_by(allow);
         }
         if verdict.action == FirewallAction::Allow {
-            return Ok(());
+            return Ok(Scan::Clean);
         }
         let labels = crate::security::response_policy::ResponseCorrelation {
             session_id: session_id.unwrap_or(""),
@@ -474,7 +470,7 @@ impl MetaMcp {
                 findings = verdict.findings.len(),
                 "Firewall: dispatch warning"
             );
-            return Ok(());
+            return Ok(Scan::Warned);
         }
         super::audit::note_refused_by(
             crate::security::decision_record::DecisionKind::Firewall,

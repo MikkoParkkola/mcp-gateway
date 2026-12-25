@@ -4,6 +4,8 @@
 //! predicates, and [`AuthenticatedClient`], the identity a request carries
 //! (moved from `auth.rs`).
 
+use gateway_access::scope::ToolScope;
+
 use super::{CredentialKind, QuotaPrincipal};
 use crate::gateway::record_principal::InternalPrincipal;
 
@@ -129,7 +131,14 @@ impl AuthenticatedClient {
     /// Check if this client can access a backend
     #[must_use]
     pub fn can_access_backend(&self, backend: &str) -> bool {
-        self.backends.iter().any(|b| b == "*" || b == backend)
+        let answer = gateway_access::scope::reaches_backend(&self.backends, backend);
+        #[cfg(test)]
+        crate::access_oracle::same(
+            "backend_scope",
+            &answer,
+            &crate::access_oracle::can_access_backend(self, backend),
+        );
+        answer
     }
 
     /// The API key's name when this client authenticated with an API key,
@@ -185,28 +194,47 @@ impl AuthenticatedClient {
     ///
     /// Returns `Ok(())` if allowed, `Err(message)` if denied.
     pub fn check_tool_scope(&self, server: &str, tool: &str) -> std::result::Result<(), String> {
-        let qualified = format!("{server}:{tool}");
+        let verdict = gateway_access::scope::tool_scope(
+            self.allowed_tools.as_deref(),
+            self.denied_tools.as_deref(),
+            server,
+            tool,
+        );
+        #[cfg(test)]
+        crate::access_oracle::same(
+            "tool_scope",
+            &verdict,
+            &crate::access_oracle::tool_scope(self, server, tool),
+        );
+        self.tool_scope_answer(verdict, server, tool)
+    }
 
-        // If allowlist is set, ONLY tools in the list are permitted
-        if let Some(ref allowed) = self.allowed_tools
-            && !crate::config::tool_pattern_matches(allowed, tool, &qualified)
-        {
-            return Err(format!(
+    /// What `verdict` on a tool of `server` tells the caller.
+    pub(crate) fn tool_scope_answer(
+        &self,
+        verdict: ToolScope,
+        server: &str,
+        tool: &str,
+    ) -> std::result::Result<(), String> {
+        match verdict {
+            ToolScope::Inside => Ok(()),
+            ToolScope::NotAllowed => Err(format!(
                 "Tool '{tool}' on server '{server}' is not in the allowlist for client '{}'",
                 self.name
-            ));
-        }
-
-        // If denylist is set, tools in the list are blocked
-        if let Some(ref denied) = self.denied_tools
-            && crate::config::tool_pattern_matches(denied, tool, &qualified)
-        {
-            return Err(format!(
+            )),
+            ToolScope::Denied => Err(format!(
                 "Tool '{tool}' on server '{server}' is blocked by client '{}' policy",
                 self.name
-            ));
+            )),
         }
+    }
 
-        Ok(())
+    /// What this client's credential reaches, as `gateway_access` judges it.
+    pub(crate) fn reach(&self) -> gateway_access::scope::Reach<'_> {
+        gateway_access::scope::Reach {
+            backends: &self.backends,
+            allowed_tools: self.allowed_tools.as_deref(),
+            denied_tools: self.denied_tools.as_deref(),
+        }
     }
 }

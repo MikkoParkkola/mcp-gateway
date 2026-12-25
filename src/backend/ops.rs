@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 use serde_json::Value;
 
 use super::Backend;
+use super::door::{Method, Outgoing, vouch};
 use crate::failsafe::{RetryPolicy, with_retry_unless};
 use crate::gateway::delivery_facts::{before_send as presend, counted_send, refused_before_send};
 use crate::protocol::JsonRpcResponse;
@@ -37,11 +38,15 @@ impl Backend {
         skip(self, params),
         fields(
             backend = %self.name,
-            method = %method,
+            method = %method.method(),
             request_id = %crate::ids::new_v4()
         )
     )]
-    pub async fn request(&self, method: &str, params: Option<Value>) -> Result<JsonRpcResponse> {
+    pub async fn request<'a>(
+        &self,
+        method: impl Outgoing<'a>,
+        params: Option<Value>,
+    ) -> Result<JsonRpcResponse> {
         self.request_with_headers_lent(
             method,
             params,
@@ -202,9 +207,9 @@ impl Backend {
     ///
     /// Returns an error if the backend is unavailable, the concurrency limit
     /// is reached, or the request itself fails after retries.
-    pub async fn request_with_headers(
+    pub async fn request_with_headers<'a>(
         &self,
-        method: &str,
+        method: impl Outgoing<'a>,
         params: Option<Value>,
         extra_headers: &[(String, String)],
         identity_key: Option<&str>,
@@ -220,13 +225,14 @@ impl Backend {
 
     /// [`Self::request_with_headers`] for a credential the mint core produced, which may
     /// carry the send check the plain-slice entry cannot express.
-    pub(crate) async fn request_with_headers_lent(
+    pub(crate) async fn request_with_headers_lent<'a>(
         &self,
-        method: &str,
+        method: impl Outgoing<'a>,
         params: Option<Value>,
         extra_headers: crate::transport::LentCredential,
         identity_key: Option<&str>,
     ) -> Result<JsonRpcResponse> {
+        let method = presend(vouch(method, &self.name, params.as_ref()))?;
         self.send_in_scope(
             method,
             params,
@@ -263,9 +269,9 @@ impl Backend {
     /// Returns an error if the backend is unavailable, the concurrency limit
     /// is reached, the transport cannot declare the extension, or the single
     /// attempt fails.
-    pub async fn request_with_task_capability(
+    pub async fn request_with_task_capability<'a>(
         &self,
-        method: &str,
+        method: impl Outgoing<'a>,
         params: Option<Value>,
         extra_headers: &[(String, String)],
         identity_key: Option<&str>,
@@ -281,13 +287,14 @@ impl Backend {
 
     /// [`Self::request_with_task_capability`] for a credential the mint core produced, which may
     /// carry the send check the plain-slice entry cannot express.
-    pub(crate) async fn request_with_task_capability_lent(
+    pub(crate) async fn request_with_task_capability_lent<'a>(
         &self,
-        method: &str,
+        method: impl Outgoing<'a>,
         params: Option<Value>,
         extra_headers: crate::transport::LentCredential,
         identity_key: Option<&str>,
     ) -> Result<JsonRpcResponse> {
+        let method = presend(vouch(method, &self.name, params.as_ref()))?;
         self.send_in_scope(
             method,
             params,
@@ -300,12 +307,13 @@ impl Backend {
 
     pub(super) async fn request_attempted(
         &self,
-        method: &str,
+        method: Method<'_>,
         params: Option<Value>,
         extra_headers: crate::transport::LentCredential,
         identity_key: Option<&str>,
         attempts: Attempts,
     ) -> Result<JsonRpcResponse> {
+        let method = method.as_str();
         let start_time = std::time::Instant::now();
 
         // Every send funnels through here, so a withheld tool (#1441) and any
@@ -583,7 +591,7 @@ impl Backend {
     ///
     /// Returns an error if the backend is unavailable, the concurrency limit
     /// is reached, or the notification cannot be sent.
-    pub async fn notify(&self, method: &str, params: Option<Value>) -> Result<()> {
+    pub async fn notify<'a>(&self, method: impl Outgoing<'a>, params: Option<Value>) -> Result<()> {
         self.notify_in_scope(
             method,
             params,
@@ -616,9 +624,9 @@ impl Backend {
     ///
     /// Returns an error if the backend is unavailable, the concurrency limit
     /// is reached, or the notification cannot be sent.
-    pub async fn notify_with_headers(
+    pub async fn notify_with_headers<'a>(
         &self,
-        method: &str,
+        method: impl Outgoing<'a>,
         params: Option<Value>,
         extra_headers: &[(String, String)],
         identity_key: Option<&str>,
@@ -644,13 +652,14 @@ impl Backend {
             request_id = %crate::ids::new_v4()
         )
     )]
-    pub(crate) async fn notify_with_headers_lent(
+    pub(super) async fn notify_with_headers_lent(
         &self,
-        method: &str,
+        method: Method<'_>,
         params: Option<Value>,
         extra_headers: crate::transport::LentCredential,
         identity_key: Option<&str>,
     ) -> Result<()> {
+        let method = method.as_str();
         let start_time = std::time::Instant::now();
 
         // A tool call sent as a notification is refused as a request is: the

@@ -16,6 +16,9 @@
 //! serialisation gap is exactly what `NFR.OBS.1` and `NFR.OBS.2` were re-opened
 //! for.
 
+#[path = "common/permits.rs"]
+mod permits;
+
 #[path = "common/record_key.rs"]
 mod record_key;
 
@@ -621,7 +624,7 @@ async fn an_uncontradicted_request_leaves_the_probe_trigger_and_time_alone() {
 
     // Answers with a result, so there is no error for the era to disagree with.
     let answer = backend
-        .request("tools/list", None)
+        .request(permits::method("tools/list"), None)
         .await
         .expect("peer answers");
     assert!(

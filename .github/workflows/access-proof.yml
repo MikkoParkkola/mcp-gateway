@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 Mikko Parkkola
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#
+# Prove crates/gateway-access, the crate that decides who may make a call
+# (ADR-036), and count the paths that need its permit. Not a required check:
+# a red run is read, it does not hold a merge.
+name: Access proof
+
+on:
+  pull_request:
+  push:
+    branches: [main, docs/ranking-1-release-line]
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: access-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prove:
+    name: Access proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Every path to a tool needs a permit
+        run: python3 scripts/proof/coverage.py --list
+      - name: Prove the access decisions
+        run: |
+          time scripts/proof/verify.sh
+      # A proof that would still pass with a known hole back in proves nothing.
+      - name: The proof fails with each published hole put back
+        run: python3 scripts/proof/plant.py published

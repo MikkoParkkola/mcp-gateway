@@ -29,6 +29,7 @@ mod caller_slots;
 pub(crate) use caller_slots::{ColdClaim, LendRefusal};
 mod catalogue_verdict;
 mod descriptor_gate;
+mod door;
 mod era;
 mod fill_check;
 mod identity_slots;
@@ -77,6 +78,7 @@ impl Backend {
 }
 
 pub(crate) use catalogue_verdict::CatalogueVerdict;
+pub use door::Outgoing;
 pub(crate) use era::removed_method_refusal_message;
 // The web UI's start-once preview: a slotless HTTP start and a
 // listing that neither caches nor commits verdicts.

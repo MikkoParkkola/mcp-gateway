@@ -61,7 +61,7 @@ async fn a_call_on_this_route_sends_the_backend_a_minted_token() {
     let (backend, recorder) = recording_backend();
 
     super::direct_send::dispatch_tool_call(
-        crate::gateway::meta_mcp::invoke::DirectPermit::for_test(),
+        crate::gateway::permits::for_test("direct", "t"),
         &backend,
         &RequestId::Number(1),
         Some(json!({ "name": "t", "_meta": { "progressToken": 7 } })),

@@ -3,6 +3,8 @@
 //! The client identities the middleware assigns, and the credential and
 //! session readers it uses to pick one.
 
+use gateway_access::admin::{Credential, makes_admin};
+
 use super::{
     AuthenticatedClient, Body, InternalPrincipal, QuotaPrincipal, Request, Response,
     SESSION_COOKIE, bearer_unauthorized_response, session_cookie,
@@ -57,7 +59,7 @@ pub(super) fn dashboard_client() -> AuthenticatedClient {
         backends: vec!["*".to_string()],
         allowed_tools: None,
         denied_tools: None,
-        admin: true,
+        admin: makes_admin(Credential::Dashboard),
         authenticated: true,
         credential_kind: crate::security::audit::CredentialKind::DashboardSession,
     }
@@ -116,7 +118,7 @@ pub fn anonymous_client() -> AuthenticatedClient {
         backends: vec!["*".to_string()],
         allowed_tools: None,
         denied_tools: None,
-        admin: false,
+        admin: makes_admin(Credential::AuthOff),
         authenticated: false,
         credential_kind: crate::security::audit::CredentialKind::None,
     }
@@ -135,7 +137,7 @@ pub(super) fn public_client() -> AuthenticatedClient {
         backends: vec!["*".to_string()],
         allowed_tools: None,
         denied_tools: None,
-        admin: false,
+        admin: makes_admin(Credential::PublicPath),
         authenticated: false,
         credential_kind: crate::security::audit::CredentialKind::None,
     }

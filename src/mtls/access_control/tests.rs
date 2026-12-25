@@ -470,46 +470,52 @@ fn policy_with_rules_is_not_empty() {
 
 #[test]
 fn glob_wildcard_matches_anything() {
-    let p = GlobPattern::new("*");
-    assert!(p.matches("anything"));
-    assert!(p.matches(""));
+    let p = "*";
+    assert!(gateway_access::certificate::glob_covers(p, "anything"));
+    assert!(gateway_access::certificate::glob_covers(p, ""));
 }
 
 #[test]
 fn glob_exact_matches_only_exact() {
-    let p = GlobPattern::new("write_file");
-    assert!(p.matches("write_file"));
-    assert!(!p.matches("write_file_safe"));
-    assert!(!p.matches("read_file"));
+    let p = "write_file";
+    assert!(gateway_access::certificate::glob_covers(p, "write_file"));
+    assert!(!gateway_access::certificate::glob_covers(
+        p,
+        "write_file_safe"
+    ));
+    assert!(!gateway_access::certificate::glob_covers(p, "read_file"));
 }
 
 #[test]
 fn glob_prefix_matches_starting_strings() {
-    let p = GlobPattern::new("brave_*");
-    assert!(p.matches("brave_search"));
-    assert!(p.matches("brave_news"));
-    assert!(!p.matches("gmail_send"));
+    let p = "brave_*";
+    assert!(gateway_access::certificate::glob_covers(p, "brave_search"));
+    assert!(gateway_access::certificate::glob_covers(p, "brave_news"));
+    assert!(!gateway_access::certificate::glob_covers(p, "gmail_send"));
 }
 
 #[test]
 fn glob_suffix_matches_ending_strings() {
-    let p = GlobPattern::new("*_write");
-    assert!(p.matches("file_write"));
-    assert!(p.matches("db_write"));
-    assert!(!p.matches("file_read"));
+    let p = "*_write";
+    assert!(gateway_access::certificate::glob_covers(p, "file_write"));
+    assert!(gateway_access::certificate::glob_covers(p, "db_write"));
+    assert!(!gateway_access::certificate::glob_covers(p, "file_read"));
 }
 
 #[test]
 fn glob_contains_matches_substring() {
-    let p = GlobPattern::new("*search*");
-    assert!(p.matches("brave_search"));
-    assert!(p.matches("search_engine"));
-    assert!(p.matches("deep_search_tool"));
-    assert!(!p.matches("brave_news"));
+    let p = "*search*";
+    assert!(gateway_access::certificate::glob_covers(p, "brave_search"));
+    assert!(gateway_access::certificate::glob_covers(p, "search_engine"));
+    assert!(gateway_access::certificate::glob_covers(
+        p,
+        "deep_search_tool"
+    ));
+    assert!(!gateway_access::certificate::glob_covers(p, "brave_news"));
 }
 
 #[test]
 fn glob_double_star_is_wildcard() {
-    let p = GlobPattern::new("**");
-    assert!(p.matches("anything"));
+    let p = "**";
+    assert!(gateway_access::certificate::glob_covers(p, "anything"));
 }

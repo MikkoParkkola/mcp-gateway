@@ -7,6 +7,9 @@
 //! The declaration is server-side: a caller cannot name a header by sending
 //! one.
 
+#[path = "common/permits.rs"]
+mod permits;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -154,7 +157,7 @@ async fn ac_header_5_annotated_argument_is_mirrored_onto_mcp_param_header() {
 
     backend
         .request(
-            "tools/call",
+            permits::tool_call("mirror-mock", "echo"),
             Some(json!({"name": "echo", "arguments": {"tenant": "acme", "plain": "x"}})),
         )
         .await
@@ -189,7 +192,7 @@ async fn ac_header_5_caller_supplied_param_header_cannot_forge_a_declaration() {
 
     backend
         .request_with_headers(
-            "tools/call",
+            permits::tool_call("mirror-mock", "echo"),
             Some(json!({"name": "echo", "arguments": {"tenant": "acme"}})),
             &[
                 ("Mcp-Param-Tenant".to_string(), "attacker".to_string()),
@@ -221,7 +224,7 @@ async fn param_namespace_is_stripped_on_a_method_that_mirrors_nothing() {
     // namespace must arrive empty rather than carrying the caller's value.
     backend
         .request_with_headers(
-            "ping",
+            permits::method("ping"),
             None,
             &[("Mcp-Param-Tenant".to_string(), "attacker".to_string())],
             None,

@@ -11,8 +11,9 @@ use super::{CliExit, check_config_command, fail, usage};
 
 use mcp_gateway::{
     capability::{
-        AuthTemplate, CapabilityExecutor, CapabilityLoader, IssueSeverity, OpenApiConverter,
-        parse_capability_file, validate_capability, validate_capability_definition,
+        AuthTemplate, CapabilityExecutionContext, CapabilityExecutor, CapabilityLoader,
+        IssueSeverity, OpenApiConverter, for_local_operator, parse_capability_file,
+        validate_capability, validate_capability_definition,
     },
     cli::CapCommand,
     registry::Registry,
@@ -457,7 +458,22 @@ async fn cap_test_with(
             serde_json::to_string_pretty(&params).unwrap_or_default()
         ));
     }
-    match executor.execute(&cap, params.clone()).await {
+    // The person at this command line runs their own capability (ADR-036).
+    let permit = match for_local_operator(&cap.name) {
+        Ok(permit) => permit,
+        Err(e) => {
+            return Printed::error(
+                CliExit::LocalFailure,
+                &format!("Execution refused: {e}"),
+                "Rename the capability, then rerun.",
+            );
+        }
+    };
+    let context = CapabilityExecutionContext::default();
+    match executor
+        .execute_permitted(&permit, &cap, params.clone(), context)
+        .await
+    {
         Ok(result) => {
             let stdout = match render {
                 Render::Text => format!(

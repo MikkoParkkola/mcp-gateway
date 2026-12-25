@@ -6,6 +6,8 @@
 //! later must ask the authorizer again: a snapshot taken at session start keeps
 //! granting access after the token behind it is revoked or expires.
 
+use gateway_access::admin::{Credential, makes_admin};
+
 use super::{
     AuthState, AuthenticatedClient, Now, SessionCheck, Touch, anonymous_client, dashboard_client,
     session_cookie_value, session_limits,
@@ -296,11 +298,13 @@ pub(super) async fn key_server_credential(
     // request, or for a held credential the one current at this delivery. No
     // mint site stores it, so a reload that removes the rule revokes it from
     // the next request or delivery.
-    client.admin = generation
-        .config()
-        .control_plane
-        .role_mapping
-        .grants_admin(&identity);
+    client.admin = makes_admin(Credential::Identity {
+        mapped_admin: generation
+            .config()
+            .control_plane
+            .role_mapping
+            .grants_admin(&identity),
+    });
     let expires_at = exp
         .and_then(|s| i64::try_from(s).ok())
         .and_then(|s| chrono::DateTime::from_timestamp(s, 0));

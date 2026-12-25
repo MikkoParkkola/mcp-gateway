@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#[path = "common/permits.rs"]
+mod permits;
+
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mcp_gateway::{
-    capability::{CapabilityBackend, CapabilityExecutor},
+    capability::{CapabilityBackend, CapabilityExecutionContext, CapabilityExecutor},
     protocol::Content,
 };
 use serde_json::{Value, json};
@@ -67,7 +70,11 @@ async fn video_agent_create_to_download_round_trip_with_real_api() {
         .unwrap_or_else(|_| "A presenter explaining our product launch in 30 seconds.".to_string());
 
     let create = backend
-        .call_tool("video_agent_create", json!({ "prompt": prompt }))
+        .call_permitted(
+            permits::tool_call(&backend.name, "video_agent_create"),
+            json!({ "prompt": prompt }),
+            CapabilityExecutionContext::default(),
+        )
         .await
         .expect("video_agent_create call");
     let create_json = extract_json(&create);
@@ -79,7 +86,11 @@ async fn video_agent_create_to_download_round_trip_with_real_api() {
     let mut last = Value::Null;
     for _ in 0..36 {
         let get = backend
-            .call_tool("video_get", json!({ "video_id": video_id.clone() }))
+            .call_permitted(
+                permits::tool_call(&backend.name, "video_get"),
+                json!({ "video_id": video_id.clone() }),
+                CapabilityExecutionContext::default(),
+            )
             .await
             .expect("video_get call");
         last = extract_json(&get);
@@ -103,7 +114,11 @@ async fn video_agent_create_to_download_round_trip_with_real_api() {
         .to_string();
 
     let download = backend
-        .call_tool("video_download", json!({ "video_url": video_url }))
+        .call_permitted(
+            permits::tool_call(&backend.name, "video_download"),
+            json!({ "video_url": video_url }),
+            CapabilityExecutionContext::default(),
+        )
         .await
         .expect("video_download call");
     let download_json = extract_json(&download);

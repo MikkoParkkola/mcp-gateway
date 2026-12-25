@@ -54,6 +54,13 @@ const FORBIDDEN_SITES: &[(&str, usize)] = &[
         "gateway::meta_mcp::invoke::chokepoint::MetaMcp::recheck_target",
         1,
     ),
+    // A call that names no server or no plain tool gets no permit.
+    (
+        "gateway::meta_mcp::invoke::chokepoint::MetaMcp::chokepoint",
+        1,
+    ),
+    // A permit for another call, refused at the backend's door: no send.
+    ("backend::door::vouch", 1),
     (
         "gateway::meta_mcp::invoke::chokepoint::MetaMcp::route_request_scan",
         2,

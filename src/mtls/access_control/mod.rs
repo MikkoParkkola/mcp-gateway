@@ -28,7 +28,10 @@
 //! | `"*contains*"` | contains match |
 //! | `"exact"` | exact match |
 
-use crate::mtls::config::{CertMatchConfig, MtlsConfig, PolicyRuleConfig, ToolScopeConfig};
+use gateway_access::call::CertificateGate;
+use gateway_access::certificate::{CertNames, CertRule, CertScope, first_rule, judge_certificate};
+
+use crate::mtls::config::{MtlsConfig, PolicyRuleConfig, ToolScopeConfig};
 use crate::mtls::identity::CertIdentity;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -56,7 +59,10 @@ pub enum PolicyDecision {
 /// no ids. Call [`MtlsPolicy::evaluate`] on every tool invocation.
 #[derive(Debug, Clone)]
 pub struct MtlsPolicy {
-    rules: Vec<CompiledRule>,
+    /// The rules, as `gateway_access` judges them (ADR-036).
+    rules: Vec<CertRule>,
+    /// Each rule's keyed id, in the same order; `None` when built unkeyed.
+    ids: Vec<Option<crate::security::rule_id::RuleId>>,
     /// Whether mTLS is enabled at all.
     enabled: bool,
 }
@@ -89,7 +95,7 @@ impl MtlsPolicy {
     /// One pass over `config.policies`: each rule compiled, with its id when
     /// `key` is given.
     fn compile(config: &MtlsConfig, key: Option<&crate::security::rule_id::RuleKey>) -> Self {
-        let rules = config
+        let (rules, ids) = config
             .policies
             .iter()
             .map(|rule| {
@@ -98,11 +104,12 @@ impl MtlsPolicy {
                     let bytes = serde_json::to_vec(rule).expect("a policy rule serialises");
                     crate::security::rule_id::RuleId::of("mtls", key, &bytes)
                 });
-                CompiledRule::from_config(rule, id)
+                (compile_rule(rule), id)
             })
-            .collect();
+            .unzip();
         Self {
             rules,
+            ids,
             enabled: config.enabled,
         }
     }
@@ -121,13 +128,40 @@ impl MtlsPolicy {
         if !self.enabled {
             return (PolicyDecision::Allow, None);
         }
-        let Some(id) = identity else {
-            return (PolicyDecision::Deny, None);
+        let who = identity.map(names);
+        let verdict = judge_certificate(&self.rules, who, backend, tool);
+        #[cfg(test)]
+        crate::access_oracle::same(
+            "certificate",
+            &verdict,
+            &crate::access_oracle::certificate::evaluate(&self.rules, identity, backend, tool),
+        );
+        let decision = if verdict.allowed {
+            PolicyDecision::Allow
+        } else {
+            PolicyDecision::Deny
         };
-        match self.rules.iter().find(|rule| rule.matches(id)) {
-            Some(rule) => (rule.decide(backend, tool), rule.id.as_ref()),
-            // Fail-closed: no rule matched.
-            None => (PolicyDecision::Deny, None),
+        (decision, verdict.rule.and_then(|rule| self.rule_id(rule)))
+    }
+
+    /// The id of rule number `rule`, on a policy built with a key.
+    pub(crate) fn rule_id(&self, rule: usize) -> Option<&crate::security::rule_id::RuleId> {
+        self.ids.get(rule)?.as_ref()
+    }
+
+    /// The rules in force, if any are.
+    #[cfg(test)]
+    pub(crate) fn enforced_rules(&self) -> Option<&[CertRule]> {
+        (self.enabled && !self.is_empty()).then_some(&self.rules)
+    }
+
+    /// This policy as a call by `identity` is judged by it: off when it is
+    /// disabled or has no rules.
+    pub(crate) fn gate<'a>(&'a self, identity: Option<&'a CertIdentity>) -> CertificateGate<'a> {
+        if self.enabled && !self.is_empty() {
+            CertificateGate::On(&self.rules, identity.map(names))
+        } else {
+            CertificateGate::Off
         }
     }
 
@@ -158,15 +192,17 @@ impl MtlsPolicy {
         if !self.enabled {
             return false;
         }
-        let Some(id) = identity else {
-            return true;
-        };
-        self.rules
-            .iter()
-            .find(|rule| rule.matches(id))
-            .is_none_or(|rule| {
-                rule.deny.matches_backend(backend) || !rule.allow.matches_backend(backend)
-            })
+        let refused = identity.is_none_or(|id| {
+            first_rule(&self.rules, &names(id))
+                .is_none_or(|rule| self.rules[rule].refuses_backend(backend))
+        });
+        #[cfg(test)]
+        crate::access_oracle::same(
+            "certificate_backend",
+            &refused,
+            &crate::access_oracle::certificate::refuses_backend(&self.rules, identity, backend),
+        );
+        refused
     }
 
     /// Returns `true` when the policy has zero rules (no restrictions).
@@ -178,182 +214,32 @@ impl MtlsPolicy {
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Compiled rule
-// ─────────────────────────────────────────────────────────────────────────────
-
-#[derive(Debug, Clone)]
-struct CompiledRule {
-    criteria: CompiledCriteria,
-    allow: CompiledScope,
-    deny: CompiledScope,
-    /// The rule's keyed id; `None` when the policy was built unkeyed.
-    id: Option<crate::security::rule_id::RuleId>,
-}
-
-impl CompiledRule {
-    fn from_config(rule: &PolicyRuleConfig, id: Option<crate::security::rule_id::RuleId>) -> Self {
-        Self {
-            id,
-            criteria: CompiledCriteria::from_config(&rule.match_criteria),
-            allow: CompiledScope::from_config(&rule.allow),
-            deny: CompiledScope::from_config(&rule.deny),
-        }
-    }
-
-    /// Returns `true` if this rule's match criteria apply to `identity`.
-    fn matches(&self, identity: &CertIdentity) -> bool {
-        self.criteria.matches(identity)
-    }
-
-    /// Evaluate allow/deny given that this rule matched.
-    fn decide(&self, backend: &str, tool: &str) -> PolicyDecision {
-        // Deny scope is checked first (deny overrides allow)
-        if self.deny.matches_tool(tool) || self.deny.matches_backend(backend) {
-            return PolicyDecision::Deny;
-        }
-        // Both tool and backend must be in the allow scope
-        if self.allow.matches_tool(tool) && self.allow.matches_backend(backend) {
-            return PolicyDecision::Allow;
-        }
-        // Rule matched cert but tool/backend not in allow list → deny
-        PolicyDecision::Deny
+/// One configured rule. Its patterns are read by `gateway_access`, by the
+/// table above.
+fn compile_rule(rule: &PolicyRuleConfig) -> CertRule {
+    let scope = |scope: &ToolScopeConfig| CertScope {
+        backends: scope.backends.clone(),
+        tools: scope.tools.clone(),
+    };
+    let who = &rule.match_criteria;
+    CertRule {
+        any: who.any.unwrap_or(false),
+        common_name: who.cn.clone(),
+        unit: who.ou.clone(),
+        uri: who.san_uri.clone(),
+        dns: who.san_dns.clone(),
+        allow: scope(&rule.allow),
+        deny: scope(&rule.deny),
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Compiled match criteria
-// ─────────────────────────────────────────────────────────────────────────────
-
-#[derive(Debug, Clone)]
-struct CompiledCriteria {
-    cn: Option<GlobPattern>,
-    ou: Option<GlobPattern>,
-    san_uri: Option<GlobPattern>,
-    san_dns: Option<GlobPattern>,
-    /// `true` means match-all (catch-all rule)
-    any: bool,
-}
-
-impl CompiledCriteria {
-    fn from_config(cfg: &CertMatchConfig) -> Self {
-        Self {
-            cn: cfg.cn.as_deref().map(GlobPattern::new),
-            ou: cfg.ou.as_deref().map(GlobPattern::new),
-            san_uri: cfg.san_uri.as_deref().map(GlobPattern::new),
-            san_dns: cfg.san_dns.as_deref().map(GlobPattern::new),
-            any: cfg.any.unwrap_or(false),
-        }
-    }
-
-    fn matches(&self, identity: &CertIdentity) -> bool {
-        if self.any {
-            return true;
-        }
-
-        // All specified criteria must match
-        if let Some(ref pat) = self.cn
-            && !identity.common_name().is_some_and(|cn| pat.matches(cn))
-        {
-            return false;
-        }
-        if let Some(ref pat) = self.ou
-            && !identity
-                .organizational_unit()
-                .is_some_and(|ou| pat.matches(ou))
-        {
-            return false;
-        }
-        if let Some(ref pat) = self.san_uri
-            && !identity.san_uris().iter().any(|u| pat.matches(u))
-        {
-            return false;
-        }
-        if let Some(ref pat) = self.san_dns
-            && !identity.san_dns_names().iter().any(|d| pat.matches(d))
-        {
-            return false;
-        }
-        // At least one criterion must have been specified (otherwise it's a
-        // vacuously-true rule with no match fields — we treat as no-match to
-        // avoid accidental allow-all from an empty `match:` block).
-        self.cn.is_some() || self.ou.is_some() || self.san_uri.is_some() || self.san_dns.is_some()
-    }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Compiled scope (allow / deny list)
-// ─────────────────────────────────────────────────────────────────────────────
-
-#[derive(Debug, Clone)]
-struct CompiledScope {
-    backends: Vec<GlobPattern>,
-    tools: Vec<GlobPattern>,
-}
-
-impl CompiledScope {
-    fn from_config(cfg: &ToolScopeConfig) -> Self {
-        Self {
-            backends: cfg.backends.iter().map(|s| GlobPattern::new(s)).collect(),
-            tools: cfg.tools.iter().map(|s| GlobPattern::new(s)).collect(),
-        }
-    }
-
-    fn matches_tool(&self, tool: &str) -> bool {
-        self.tools.iter().any(|p| p.matches(tool))
-    }
-
-    fn matches_backend(&self, backend: &str) -> bool {
-        self.backends.iter().any(|p| p.matches(backend))
-    }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Glob pattern (shared with routing_profile; duplicated for zero coupling)
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// A compiled glob pattern supporting `*`, `prefix_*`, `*_suffix`, `*mid*`,
-/// and exact matches.
-#[derive(Debug, Clone)]
-enum GlobPattern {
-    Wildcard,
-    Exact(String),
-    Prefix(String),
-    Suffix(String),
-    Contains(String),
-}
-
-impl GlobPattern {
-    fn new(s: &str) -> Self {
-        let starts_star = s.starts_with('*');
-        let ends_star = s.ends_with('*');
-
-        if s == "*" {
-            return Self::Wildcard;
-        }
-        match (starts_star, ends_star) {
-            (true, true) => {
-                let inner = &s[1..s.len() - 1];
-                if inner.is_empty() {
-                    Self::Wildcard
-                } else {
-                    Self::Contains(inner.to_string())
-                }
-            }
-            (true, false) => Self::Suffix(s[1..].to_string()),
-            (false, true) => Self::Prefix(s[..s.len() - 1].to_string()),
-            (false, false) => Self::Exact(s.to_string()),
-        }
-    }
-
-    fn matches(&self, name: &str) -> bool {
-        match self {
-            Self::Wildcard => true,
-            Self::Exact(e) => name == e,
-            Self::Prefix(p) => name.starts_with(p.as_str()),
-            Self::Suffix(s) => name.ends_with(s.as_str()),
-            Self::Contains(c) => name.contains(c.as_str()),
-        }
+/// The names on a verified certificate.
+fn names(identity: &CertIdentity) -> CertNames<'_> {
+    CertNames {
+        common_name: identity.common_name(),
+        unit: identity.organizational_unit(),
+        uris: identity.san_uris(),
+        dns: identity.san_dns_names(),
     }
 }
 

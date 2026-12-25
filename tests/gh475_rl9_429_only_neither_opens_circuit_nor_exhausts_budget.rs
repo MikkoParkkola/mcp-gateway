@@ -25,6 +25,9 @@
 //! only `HealthTracker::record_success` — the circuit breaker never sees the
 //! call.
 
+#[path = "common/permits.rs"]
+mod permits;
+
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -140,7 +143,7 @@ async fn a_429_only_backend_neither_opens_its_circuit_nor_exhausts_its_health_bu
     for n in 0..ATTEMPTS {
         let result = backend
             .request(
-                "tools/call",
+                permits::tool_call("rl9-mock", "anything"),
                 Some(json!({"name": "anything", "arguments": {}})),
             )
             .await;

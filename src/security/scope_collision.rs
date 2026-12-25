@@ -40,6 +40,23 @@ const DANGEROUS_TOOL_NAME_CHARS: &[char] = &[
 ///
 /// Returns `Err(reason)` describing the first violated rule.
 pub fn validate_tool_name(name: &str) -> Result<(), String> {
+    // The verdict is `gateway_access`'s, which is proved (ADR-036); what
+    // follows says why a name was refused.
+    let plain = gateway_access::name::is_plain_name(name);
+    let reason = describe_tool_name(name);
+    #[cfg(test)]
+    crate::access_oracle::same("name", &plain, &reason.is_ok());
+    if plain {
+        Ok(())
+    } else {
+        Err(reason
+            .err()
+            .unwrap_or_else(|| "Tool name is not a plain name".to_string()))
+    }
+}
+
+/// The first rule of [`validate_tool_name`] that `name` breaks.
+fn describe_tool_name(name: &str) -> Result<(), String> {
     if name.is_empty() {
         return Err("Tool name must not be empty".to_string());
     }

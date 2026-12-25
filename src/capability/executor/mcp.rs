@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use gateway_access::permit::Permit;
 use serde_json::{Map, Value, json};
 
 use super::CapabilityExecutor;
@@ -202,6 +203,7 @@ fn ends_after(deadline: Duration) -> Result<Instant> {
 /// Running out of time says so and leaves the child alone, since a busy
 /// server is not a wedged one.
 async fn wait_ready(
+    permit: &Permit,
     backend: &Backend,
     wait: &crate::capability::definition::WaitStep,
     params: &Value,
@@ -231,7 +233,7 @@ async fn wait_ready(
     loop {
         let poll = tokio::time::timeout_at(
             tokio::time::Instant::from_std(ends),
-            call_tool(backend, &wait.tool, args.clone()),
+            call_tool(permit, backend, &wait.tool, args.clone()),
         )
         .await;
         // A dead or broken transport ends the wait now, and so does a stopped
@@ -281,15 +283,23 @@ fn arguments(template: Option<&Value>, params: &Value) -> Result<Map<String, Val
 }
 
 /// One `tools/call`; a JSON-RPC error or `isError` is an error.
-async fn call_tool(backend: &Backend, tool: &str, args: Map<String, Value>) -> Result<Value> {
+///
+/// The definition names this server and tool, not the caller, so the call runs
+/// under the permit of the capability that makes it.
+async fn call_tool(
+    permit: &Permit,
+    backend: &Backend,
+    tool: &str,
+    args: Map<String, Value>,
+) -> Result<Value> {
+    let call = permit
+        .for_its_definition(&backend.name, tool)
+        .ok_or_else(|| super::not_permitted(tool))?;
     // Type-erased on purpose: left generic, this future's auto-trait proof
     // runs through every transport (WebSocket's mio types on Windows) on top of
     // the whole invoke chain and overflows rustc's recursion limit.
     let request: Pin<Box<dyn Future<Output = Result<JsonRpcResponse>> + Send + '_>> =
-        Box::pin(backend.request(
-            "tools/call",
-            Some(json!({ "name": tool, "arguments": args })),
-        ));
+        Box::pin(backend.request(call, Some(json!({ "name": tool, "arguments": args }))));
     let response = request.await?;
     if let Some(error) = response.error {
         return Err(Error::Protocol(format!(
@@ -321,6 +331,7 @@ async fn call_tool(backend: &Backend, tool: &str, args: Map<String, Value>) -> R
 impl CapabilityExecutor {
     pub(super) async fn execute_mcp(
         &self,
+        permit: &Permit,
         capability: &CapabilityDefinition,
         config: &McpConfig,
         params: &Value,
@@ -384,15 +395,15 @@ impl CapabilityExecutor {
             // is never "nothing was sent" (MIK-7923, design M9).
             let mut dispatched = false;
             if let Some(prepare) = prepare {
-                run_prepare(&backend, prepare, &params, &mut args).await?;
+                run_prepare(permit, &backend, prepare, &params, &mut args).await?;
                 dispatched = true;
             }
-            let result = call_tool(&backend, tool, args)
+            let result = call_tool(permit, &backend, tool, args)
                 .await
                 .map_err(|error| after_dispatch(error, dispatched))?;
             match wait {
                 Some(wait) => {
-                    let ready = wait_ready(&backend, wait, &params, call_ends)
+                    let ready = wait_ready(permit, &backend, wait, &params, call_ends)
                         .await
                         .map_err(|error| after_dispatch(error, true))?;
                     Ok(json!({ "result": result, "ready": ready }))

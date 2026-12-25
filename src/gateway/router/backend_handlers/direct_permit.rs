@@ -24,7 +24,7 @@ use crate::protocol::{JsonRpcResponse, RequestId};
 pub(super) fn mint_permit(
     scope: Scope<'_>,
     params: Option<&Value>,
-) -> crate::Result<crate::gateway::meta_mcp::invoke::DirectPermit> {
+) -> crate::Result<gateway_access::permit::Permit> {
     #[cfg(test)]
     if seams::take_refusal() {
         return Err(crate::Error::Forbidden {
@@ -144,7 +144,7 @@ pub(super) fn plain_send<'a>(
             Err(e) => Err(refused_send(scope.state, (admitted, None), id, &e)),
         };
     }
-    let Some(other) = super::direct_send::NonToolMethod::new(method) else {
+    let Some(other) = gateway_access::permit::OtherMethod::new(method) else {
         return Err(build_http_error_response(
             Some(id.clone()),
             METHOD_NOT_FOUND,

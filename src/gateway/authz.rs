@@ -16,6 +16,10 @@
 
 use crate::error::rpc_codes::INVALID_REQUEST;
 use axum::http::StatusCode;
+use gateway_access::call::{
+    AgentGate, CertificateGate, Cleared, Destination, Question, Refusal, judge,
+};
+use gateway_access::tools::ToolVerdict;
 use serde_json::Value;
 use tracing::warn;
 
@@ -137,17 +141,18 @@ impl AuthorizationError {
     }
 }
 
-/// The tool policy on `target`, as every transport's authorizer judges it: a
+/// What `verdict`, already given by `policy` on `target`, tells the caller: a
 /// refusal is `-32600` and names the policy entry that made it, for the
 /// decision record only. An allow keeps the allow-list entry that admitted
 /// the call (D6): `Ok(None)` when no entry did (the policy is off, or its
 /// default action allowed, which names no entry).
-pub(crate) fn tool_policy_refusal(
+pub(crate) fn tool_policy_answer(
     policy: &crate::security::ToolPolicy,
+    verdict: gateway_access::tools::ToolVerdict,
     target: ToolTarget<'_>,
 ) -> Result<Option<crate::security::rule_id::RuleId>, AuthorizationError> {
     policy
-        .check_explained(target.server, target.tool)
+        .explain(verdict, target.server, target.tool)
         .map(Option::<&crate::security::rule_id::RuleId>::cloned)
         .map_err(|(e, rule)| {
             AuthorizationError::forbidden(
@@ -157,6 +162,29 @@ pub(crate) fn tool_policy_refusal(
             )
             .with_rule(rule.cloned())
         })
+}
+
+/// The refusal of a tool name that is not a plain one.
+pub(crate) fn name_refusal(tool: &str) -> AuthorizationError {
+    AuthorizationError::forbidden(
+        crate::security::decision_record::DecisionKind::Syntax,
+        INVALID_REQUEST,
+        crate::security::validate_tool_name(tool)
+            .err()
+            .unwrap_or_else(|| "Tool name is not a plain name".to_string()),
+    )
+}
+
+/// The refusal of a caller whose credential does not reach `server`.
+pub(crate) fn backend_refusal(
+    client: &super::auth::AuthenticatedClient,
+    server: &str,
+) -> AuthorizationError {
+    AuthorizationError::forbidden(
+        crate::security::decision_record::DecisionKind::BackendScope,
+        -32003,
+        client.backend_refusal(server),
+    )
 }
 
 /// The caller's backend scope: whether an API key or key-server token may
@@ -172,11 +200,7 @@ pub(crate) fn authorize_backend(
     server: &str,
 ) -> Result<(), AuthorizationError> {
     match client {
-        Some(client) if !client.can_access_backend(server) => Err(AuthorizationError::forbidden(
-            crate::security::decision_record::DecisionKind::BackendScope,
-            -32003,
-            client.backend_refusal(server),
-        )),
+        Some(client) if !client.can_access_backend(server) => Err(backend_refusal(client, server)),
         _ => Ok(()),
     }
 }
@@ -246,39 +270,22 @@ impl<'a> BackendGrant<'a> {
     }
 }
 
-/// How far a caller's admin flag reaches. Declared lowest first,
-/// so the derived order is the rank: a step down is `fresh < captured`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum AdminStanding {
-    /// Not an admin.
-    None,
-    /// An admin scoped to some backends: admin breadth inside the scope
-    /// (Activity, admin-only capabilities on its backends), never past it.
-    InScope,
-    /// An admin whose scope is every backend (`*`, or an admin key with no
-    /// backends): the gateway-wide admin powers.
-    Gateway,
-}
+/// How far a caller's admin flag reaches, and the one rule from an admin flag
+/// and a backend list to a standing, on the web UI's reading of the list
+/// ([`BackendGrant::for_ui_list`]): an admin key with no backends stays a
+/// gateway-wide admin. Both are `gateway_access`'s, which is proved (ADR-036).
+pub use gateway_access::scope::AdminStanding;
 
-impl AdminStanding {
-    /// Whether this standing holds the gateway-wide admin powers.
-    #[must_use]
-    pub(crate) const fn is_gateway(self) -> bool {
-        matches!(self, Self::Gateway)
-    }
-}
-
-/// The one rule from an admin flag and a backend list to a standing, on the
-/// web UI's reading of the list ([`BackendGrant::for_ui_list`]), so an admin
-/// key with no backends stays a gateway-wide admin.
+/// See [`AdminStanding`].
 pub(crate) fn admin_standing(admin: bool, backends: &[String]) -> AdminStanding {
-    if !admin {
-        AdminStanding::None
-    } else if BackendGrant::for_ui_list(true, backends) == BackendGrant::Unscoped {
-        AdminStanding::Gateway
-    } else {
-        AdminStanding::InScope
-    }
+    let standing = gateway_access::scope::admin_standing(admin, backends);
+    #[cfg(test)]
+    crate::access_oracle::same(
+        "admin_standing",
+        &standing,
+        &crate::access_oracle::admin_standing(admin, backends),
+    );
+    standing
 }
 
 /// Which transport the caller arrived on.
@@ -360,6 +367,10 @@ pub enum Emit {
 /// A verdict and the audit record [`Authorize::authorize`] writes for it.
 pub struct Decision<'a> {
     pub verdict: Result<(), AuthorizationError>,
+    /// The caller's clearance for the call, on an allow that may be sent.
+    /// `gateway_access` makes it, from every rule in force, and the
+    /// chokepoint cannot make a permit without it.
+    cleared: Option<Cleared<'a>>,
     record: Option<Box<dyn FnOnce() + 'a>>,
     /// The check that allowed, noted for the call's record when the
     /// decision is emitted under [`Emit::Audit`] and the verdict allows.
@@ -367,10 +378,12 @@ pub struct Decision<'a> {
 }
 
 impl<'a> Decision<'a> {
-    /// A verdict that records nothing.
+    /// A verdict that records nothing and carries no clearance: an allow of
+    /// this kind may be listed, never sent.
     pub(crate) fn of(verdict: Result<(), AuthorizationError>) -> Self {
         Self {
             verdict,
+            cleared: None,
             record: None,
             allow: None,
         }
@@ -383,9 +396,24 @@ impl<'a> Decision<'a> {
     ) -> Self {
         Self {
             verdict,
+            cleared: None,
             record: Some(Box::new(record)),
             allow: None,
         }
+    }
+
+    /// An allow for a caller no rule applies to: the person who started this
+    /// process, on its own command line.
+    pub(crate) fn open(target: ToolTarget<'a>) -> Self {
+        let cleared = crate::gateway::permits::unscoped(target.server, target.tool);
+        Self::of(Ok(())).clearing(cleared)
+    }
+
+    /// This decision with the caller's clearance, if it allows.
+    #[must_use]
+    pub(crate) fn clearing(mut self, cleared: Option<Cleared<'a>>) -> Self {
+        self.cleared = cleared.filter(|_| self.verdict.is_ok());
+        self
     }
 
     /// This decision, naming the check that allowed it; a lower rank already
@@ -407,6 +435,18 @@ impl<'a> Decision<'a> {
     /// # Errors
     /// Returns the refusal when the verdict is one.
     pub(crate) fn emit(self, emit: Emit) -> Result<(), AuthorizationError> {
+        self.emit_cleared(emit).map(|_| ())
+    }
+
+    /// [`Self::emit`], keeping the clearance the call is sent under. `None`
+    /// for an allow that may not be sent: a call that names no tool.
+    ///
+    /// # Errors
+    /// Returns the refusal when the verdict is one.
+    pub(crate) fn emit_cleared(
+        self,
+        emit: Emit,
+    ) -> Result<Option<Cleared<'a>>, AuthorizationError> {
         if emit == Emit::Audit
             && let Some(record) = self.record
         {
@@ -420,7 +460,7 @@ impl<'a> Decision<'a> {
         {
             crate::gateway::meta_mcp::invoke::audit::note_allowed_by(allow);
         }
-        self.verdict
+        self.verdict.map(|()| self.cleared)
     }
 }
 
@@ -464,176 +504,13 @@ pub(crate) fn audit_refusal(
     );
 }
 
-/// Permits everything. Test-only, so a release build cannot reach it and the
-/// guard cannot be defeated by satisfying the type permissively.
+/// The authorizers tests judge with. Test-only, so a release build cannot
+/// reach one that permits everything.
 #[cfg(test)]
-pub(crate) struct AllowAll;
-
+#[path = "authz_test_authorizers_tests.rs"]
+mod test_authorizers;
 #[cfg(test)]
-impl ToolAuthorizer for AllowAll {
-    fn generation(&self) -> Option<&crate::config_reload::Generation> {
-        None
-    }
-    fn quota_principal(&self) -> Option<&QuotaPrincipal> {
-        None
-    }
-    fn backend_grant(&self) -> BackendGrant<'_> {
-        BackendGrant::Unscoped
-    }
-    fn decide<'a>(&'a self, _target: ToolTarget<'a>) -> Decision<'a> {
-        Decision::of(Ok(()))
-    }
-    fn admits_backend(&self, _server: &str) -> bool {
-        true
-    }
-    fn transport(&self) -> Transport {
-        Transport::Test
-    }
-    fn caller_name(&self) -> Option<&str> {
-        None
-    }
-}
-
-/// Refuses everything. Test-only, and the instrument for the chokepoint
-/// coverage cases: every dispatch shape must be refused when it denies.
-#[cfg(test)]
-pub(crate) struct DenyAll;
-
-#[cfg(test)]
-impl ToolAuthorizer for DenyAll {
-    fn generation(&self) -> Option<&crate::config_reload::Generation> {
-        None
-    }
-    fn quota_principal(&self) -> Option<&QuotaPrincipal> {
-        None
-    }
-    fn backend_grant(&self) -> BackendGrant<'_> {
-        BackendGrant::Unscoped
-    }
-    fn decide<'a>(&'a self, target: ToolTarget<'a>) -> Decision<'a> {
-        Decision::of(Err(AuthorizationError::forbidden(
-            crate::security::decision_record::DecisionKind::ToolPolicy,
-            -32003,
-            format!(
-                "denied by test authorizer: '{}' on '{}'",
-                target.tool, target.server
-            ),
-        )))
-    }
-    fn admits_backend(&self, _server: &str) -> bool {
-        false
-    }
-    fn transport(&self) -> Transport {
-        Transport::Test
-    }
-    fn caller_name(&self) -> Option<&str> {
-        None
-    }
-}
-
-/// Denies one named tool and permits everything else. Test-only.
-///
-/// `DenyAll` cannot express "the run carried on to a step it WAS allowed to
-/// take", because it denies that step too — so a case asserting a successor
-/// executes needs a selective verdict or it asserts nothing about success.
-#[cfg(test)]
-pub(crate) struct DenyOne {
-    pub(crate) tool: &'static str,
-}
-
-#[cfg(test)]
-impl ToolAuthorizer for DenyOne {
-    fn generation(&self) -> Option<&crate::config_reload::Generation> {
-        None
-    }
-    fn quota_principal(&self) -> Option<&QuotaPrincipal> {
-        None
-    }
-    fn backend_grant(&self) -> BackendGrant<'_> {
-        BackendGrant::Unscoped
-    }
-    fn decide<'a>(&'a self, target: ToolTarget<'a>) -> Decision<'a> {
-        if target.tool == self.tool {
-            return Decision::of(Err(AuthorizationError::forbidden(
-                crate::security::decision_record::DecisionKind::ToolPolicy,
-                -32003,
-                format!("denied by test authorizer: '{}'", target.tool),
-            )));
-        }
-        Decision::of(Ok(()))
-    }
-    fn admits_backend(&self, _server: &str) -> bool {
-        true
-    }
-    fn transport(&self) -> Transport {
-        Transport::Test
-    }
-    fn caller_name(&self) -> Option<&str> {
-        None
-    }
-}
-
-/// Counts consultations, delegating the verdict. Test-only.
-///
-/// Counts per `(server, tool)` rather than in total: a whole-run count is
-/// satisfied by a terminal refusal, and cannot distinguish "consulted once for
-/// this step" from "consulted once for the whole playbook".
-#[cfg(test)]
-pub(crate) struct CountingAuthorizer<A: ToolAuthorizer> {
-    inner: A,
-    counts: std::sync::Mutex<std::collections::BTreeMap<String, usize>>,
-}
-
-#[cfg(test)]
-impl<A: ToolAuthorizer> CountingAuthorizer<A> {
-    pub(crate) fn new(inner: A) -> Self {
-        Self {
-            inner,
-            counts: std::sync::Mutex::new(std::collections::BTreeMap::new()),
-        }
-    }
-
-    /// Consultations recorded for one target.
-    pub(crate) fn count_for(&self, server: &str, tool: &str) -> usize {
-        self.counts
-            .lock()
-            .expect("counting authorizer mutex poisoned")
-            .get(&format!("{server}:{tool}"))
-            .copied()
-            .unwrap_or(0)
-    }
-}
-
-#[cfg(test)]
-impl<A: ToolAuthorizer> ToolAuthorizer for CountingAuthorizer<A> {
-    fn generation(&self) -> Option<&crate::config_reload::Generation> {
-        self.inner.generation()
-    }
-    fn quota_principal(&self) -> Option<&QuotaPrincipal> {
-        self.inner.quota_principal()
-    }
-    fn backend_grant(&self) -> BackendGrant<'_> {
-        self.inner.backend_grant()
-    }
-    fn decide<'a>(&'a self, target: ToolTarget<'a>) -> Decision<'a> {
-        *self
-            .counts
-            .lock()
-            .expect("counting authorizer mutex poisoned")
-            .entry(format!("{}:{}", target.server, target.tool))
-            .or_insert(0) += 1;
-        self.inner.decide(target)
-    }
-    fn admits_backend(&self, server: &str) -> bool {
-        self.inner.admits_backend(server)
-    }
-    fn transport(&self) -> Transport {
-        self.inner.transport()
-    }
-    fn caller_name(&self) -> Option<&str> {
-        self.inner.caller_name()
-    }
-}
+pub(crate) use test_authorizers::{AllowAll, CountingAuthorizer, DenyAll, DenyOne};
 
 /// The stdio authorizer: the global tool policy, and nothing else.
 ///
@@ -710,6 +587,15 @@ pub(crate) fn published_line(
         .expect("the fixture publishes a generation")
 }
 
+/// The tool policy's verdict behind a refusal it made; a default denial for
+/// any other refusal, so an unexpected one still refuses.
+pub(crate) fn policy_verdict(refusal: Refusal) -> ToolVerdict {
+    match refusal {
+        Refusal::ToolDenied => ToolVerdict::DenyList,
+        _ => ToolVerdict::DefaultDeny,
+    }
+}
+
 pub(crate) struct ToolPolicyAuthorizer<'a> {
     pub(crate) tool_policy: &'a crate::security::ToolPolicy,
     /// The generation the call is judged under; `tool_policy` is its policy.
@@ -731,23 +617,45 @@ impl ToolAuthorizer for ToolPolicyAuthorizer<'_> {
         if target.server.is_empty() || target.tool.is_empty() {
             return Decision::of(Ok(()));
         }
-        let verdict = crate::security::validate_tool_name(target.tool)
-            .map_err(|e| {
-                AuthorizationError::forbidden(
-                    crate::security::decision_record::DecisionKind::Syntax,
-                    INVALID_REQUEST,
-                    e.clone(),
-                )
-            })
-            .and_then(|()| tool_policy_refusal(self.tool_policy, target));
+        let judged = judge(Question {
+            server: target.server,
+            tool: target.tool,
+            reach: None,
+            tools: self.tool_policy.rules(),
+            certificate: CertificateGate::Off,
+            agent: AgentGate::Off,
+        });
+        #[cfg(test)]
+        crate::access_oracle::same(
+            "stdio_call",
+            &crate::access_oracle::outcome(&judged),
+            &crate::access_oracle::stdio_call(self.tool_policy.rules(), target),
+        );
+        let judged = match judged {
+            Ok(judged) => judged,
+            Err(Refusal::Name) => return Decision::of(Err(name_refusal(target.tool))),
+            // The other rules do not apply to stdio, so what is left is the
+            // tool policy.
+            Err(refusal) => {
+                let verdict = policy_verdict(refusal);
+                let answer = tool_policy_answer(self.tool_policy, verdict, target);
+                return Decision::of(answer.map(|_| ()));
+            }
+        };
         // D6: the allow-list entry that admitted the call is its allow.
-        let entry = verdict.as_ref().ok().cloned().flatten();
-        Decision::of(verdict.map(|_| ())).allowing(entry.map(|id| {
-            crate::security::decision_record::Allow::by(
-                crate::security::decision_record::AllowRank::ToolPolicy,
-                Some(id),
-            )
-        }))
+        let entry = judged
+            .by_allow_list()
+            .then(|| tool_policy_answer(self.tool_policy, ToolVerdict::AllowList, target).ok())
+            .flatten()
+            .flatten();
+        Decision::of(Ok(()))
+            .clearing(judged.towards(Destination::Trusted))
+            .allowing(entry.map(|id| {
+                crate::security::decision_record::Allow::by(
+                    crate::security::decision_record::AllowRank::ToolPolicy,
+                    Some(id),
+                )
+            }))
     }
 
     /// stdio carries no per-caller backend scope.

@@ -5,6 +5,8 @@
 //! through, the stable actor id, and the read-only accessors.
 //! Re-exported as `crate::key_server::oidc::VerifiedIdentity`.
 
+use gateway_access::identity::TrustedEmail;
+
 /// Verified identity extracted from a valid OIDC ID token.
 ///
 /// Nothing can read one back from bytes, since bytes are not a verification,
@@ -91,7 +93,7 @@ pub struct VerifiedIdentity {
     /// The address the email-trust rule accepted, normalised. Only the OIDC
     /// verifier decides it; a delegated-bearer event binding may carry it
     /// back as a [`TrustedAddress`], which only this decision can mint.
-    trusted_email: Option<String>,
+    trusted_email: Option<TrustedEmail>,
 }
 
 /// An address the OIDC verifier's email-trust rule accepted, as a stored
@@ -105,7 +107,7 @@ pub(crate) struct TrustedAddress(String);
 impl TrustedAddress {
     /// The address `identity`'s verifier trusted, if any.
     pub(crate) fn of(identity: &VerifiedIdentity) -> Option<Self> {
-        identity.trusted_email.clone().map(Self)
+        identity.trusted_email().map(|a| Self(a.to_owned()))
     }
 }
 
@@ -160,7 +162,7 @@ impl VerifiedIdentity {
 
     /// This identity with the address the verifier's email-trust rule
     /// accepted. Visible only to the OIDC verifier's module.
-    pub(super) fn with_trusted_email(mut self, trusted: Option<String>) -> Self {
+    pub(super) fn with_trusted_email(mut self, trusted: Option<TrustedEmail>) -> Self {
         self.trusted_email = trusted;
         self
     }
@@ -185,7 +187,10 @@ impl VerifiedIdentity {
             None,
             groups,
         )
-        .map(|identity| identity.with_trusted_email(trusted_email.map(|t| t.0)))
+        .map(|identity| {
+            let stored = crate::key_server::email_trust::stored;
+            identity.with_trusted_email(trusted_email.and_then(|t| stored(t.0)))
+        })
     }
 
     /// The address authorization may decide with: present only when the
@@ -193,13 +198,22 @@ impl VerifiedIdentity {
     /// is lowercase without a trailing dot; the local part is as signed.
     #[must_use]
     pub fn trusted_email(&self) -> Option<&str> {
-        self.trusted_email.as_deref()
+        self.trusted_email.as_ref().map(TrustedEmail::address)
     }
 
     /// The domain of [`Self::trusted_email`].
     #[must_use]
     pub fn trusted_domain(&self) -> Option<&str> {
-        crate::key_server::email_trust::domain_of(self.trusted_email()?)
+        self.trusted_email.as_ref().map(TrustedEmail::domain)
+    }
+
+    /// This identity as an identity rule judges it.
+    pub(crate) fn as_rules_see_it(&self) -> gateway_access::identity::Identity<'_> {
+        gateway_access::identity::Identity {
+            issuer: &self.issuer,
+            groups: &self.groups,
+            trusted_email: self.trusted_email.as_ref(),
+        }
     }
 
     /// The actor id an identity with this `issuer` and `subject` would have,
@@ -269,7 +283,7 @@ impl VerifiedIdentity {
         issuer: impl Into<String>,
     ) -> Self {
         let email = email.into();
-        let trusted_email = crate::key_server::email_trust::normalize_email(&email);
+        let trusted_email = crate::key_server::email_trust::trusted_for_test(&email);
         Self {
             subject: subject.into(),
             email,
@@ -291,7 +305,7 @@ impl VerifiedIdentity {
     #[must_use]
     pub(crate) fn with_email(mut self, email: impl Into<String>) -> Self {
         self.email = email.into();
-        self.trusted_email = crate::key_server::email_trust::normalize_email(&self.email);
+        self.trusted_email = crate::key_server::email_trust::trusted_for_test(&self.email);
         self
     }
 

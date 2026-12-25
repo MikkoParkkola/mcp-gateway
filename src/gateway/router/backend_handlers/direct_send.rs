@@ -3,33 +3,21 @@
 //! The direct route's one send to a backend (MIK-8351, MIK-8154 SAN.3).
 //!
 //! Two doors and nothing else: a `tools/call` goes through
-//! [`dispatch_tool_call`], which takes the [`DirectPermit`] the dispatch
-//! chokepoint mints on the bytes about to be sent, and every other method
-//! goes through [`dispatch_non_call`], which takes a [`NonToolMethod`] that
-//! cannot name `tools/call`. The raw send is private to this module, so a
-//! sibling cannot reach the backend without one of the two.
+//! [`dispatch_tool_call`], which takes the [`Permit`] the dispatch chokepoint
+//! mints on the bytes about to be sent, and every other method goes through
+//! [`dispatch_non_call`], which takes an [`OtherMethod`] that cannot name
+//! `tools/call`. The backend itself takes nothing else (`backend::door`).
 
 use crate::error::rpc_codes::METHOD_NOT_FOUND;
+use gateway_access::permit::{OtherMethod, Permit};
 use serde_json::Value;
 
-use crate::gateway::meta_mcp::invoke::DirectPermit;
 use crate::protocol::{JsonRpcResponse, RequestId};
-
-/// A method that is not `tools/call`, in any letter case.
-#[derive(Clone, Copy)]
-pub(super) struct NonToolMethod<'a>(&'a str);
-
-impl<'a> NonToolMethod<'a> {
-    /// `None` for `tools/call` in any letter case: that send needs a permit.
-    pub(super) fn new(method: &'a str) -> Option<Self> {
-        (!method.eq_ignore_ascii_case("tools/call")).then_some(Self(method))
-    }
-}
 
 /// Send one `tools/call`, on the strength of the permit the chokepoint minted
 /// for exactly these bytes.
 pub(super) async fn dispatch_tool_call(
-    _permit: DirectPermit,
+    permit: Permit,
     backend: &crate::backend::Backend,
     id: &RequestId,
     params: Option<Value>,
@@ -37,7 +25,7 @@ pub(super) async fn dispatch_tool_call(
 ) -> crate::Result<JsonRpcResponse> {
     send_in_scope(
         backend,
-        "tools/call",
+        ("tools/call", permit),
         id,
         params,
         propagated_headers,
@@ -48,7 +36,7 @@ pub(super) async fn dispatch_tool_call(
 
 /// Send any method but `tools/call`.
 pub(super) async fn dispatch_non_call(
-    method: NonToolMethod<'_>,
+    method: OtherMethod<'_>,
     backend: &crate::backend::Backend,
     id: &RequestId,
     params: Option<Value>,
@@ -56,7 +44,7 @@ pub(super) async fn dispatch_non_call(
 ) -> crate::Result<JsonRpcResponse> {
     send_in_scope(
         backend,
-        method.0,
+        (method.as_str(), Some(method)),
         id,
         params,
         propagated_headers,
@@ -74,9 +62,9 @@ pub(super) async fn dispatch_non_call(
 /// has no client-facing stream, so the drained notifications are discarded --
 /// unscoped they were already dropped inside `publish`, so scoping changes
 /// nothing about delivery and buys the substitution.
-async fn send_in_scope(
+async fn send_in_scope<'a>(
     backend: &crate::backend::Backend,
-    method: &str,
+    (method, outgoing): (&str, impl crate::backend::Outgoing<'a>),
     id: &RequestId,
     params: Option<Value>,
     propagated_headers: crate::transport::LentCredential,
@@ -86,10 +74,10 @@ async fn send_in_scope(
     // Collected and discarded unread: nothing reaches a client, so no screen.
     let (response, _discarded) = crate::transport::notification_sink::collect(None, async {
         if credential.headers.is_empty() && identity_key.is_none() {
-            backend.request(method, params).await
+            backend.request(outgoing, params).await
         } else {
             backend
-                .request_with_headers_lent(method, params, credential, identity_key)
+                .request_with_headers_lent(outgoing, params, credential, identity_key)
                 .await
         }
     })
@@ -123,16 +111,16 @@ async fn send_in_scope(
 #[cfg(tp2)]
 #[cfg(test)]
 mod tests {
-    use super::NonToolMethod;
+    use super::OtherMethod;
 
     /// MIK-8351: no letter case of `tools/call` can take the permit-free door.
     #[test]
     fn tools_call_in_any_case_is_not_a_non_tool_method() {
         for method in ["tools/call", "TOOLS/CALL", "Tools/Call"] {
-            assert!(NonToolMethod::new(method).is_none(), "{method}");
+            assert!(OtherMethod::new(method).is_none(), "{method}");
         }
         for method in ["tools/list", "ping", "prompts/get", "resources/read"] {
-            assert!(NonToolMethod::new(method).is_some(), "{method}");
+            assert!(OtherMethod::new(method).is_some(), "{method}");
         }
     }
 }

@@ -148,6 +148,7 @@ async fn call(cap: &CapabilityDefinition) -> crate::Result<Value> {
     };
     CapabilityExecutor::new()
         .execute_cli(
+            &crate::gateway::permits::for_test("capabilities", &cap.name),
             cap,
             config,
             &json!({}),
@@ -268,6 +269,7 @@ async fn a_reserved_env_name_is_not_scrubbed_from_the_result() {
     };
     let ok = executor
         .execute_cli(
+            &crate::gateway::permits::for_test("capabilities", &cap.name),
             &cap,
             config,
             &json!({}),
@@ -301,6 +303,7 @@ async fn a_reserved_env_name_never_delivers_the_operator_value() {
     };
     let ok = executor
         .execute_cli(
+            &crate::gateway::permits::for_test("capabilities", &cap.name),
             &cap,
             config,
             &json!({}),

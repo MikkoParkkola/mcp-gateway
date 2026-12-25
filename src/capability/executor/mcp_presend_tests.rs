@@ -132,7 +132,13 @@ async fn a_later_round_refused_in_its_send_after_an_earlier_send_is_not_unsent()
     let params = json!({"operation": "analyze", "binary_path": "/bin/ls"});
     let ended = delivery_facts::scope(async {
         let error = executor
-            .execute_mcp(&cap, config, &params, &context)
+            .execute_mcp(
+                &crate::gateway::permits::for_test("capabilities", &cap.name),
+                &cap,
+                config,
+                &params,
+                &context,
+            )
             .await
             .expect_err("the main call is refused in its send");
         Ended {

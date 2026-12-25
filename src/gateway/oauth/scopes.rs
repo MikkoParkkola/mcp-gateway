@@ -53,9 +53,15 @@ impl Action {
         }
     }
 
-    /// Whether this action grants `required`.
-    fn allows(&self, required: &Action) -> bool {
-        matches!(self, Self::Any) || self == required
+    /// This action as `gateway_access`, which decides, spells it.
+    const fn core(&self) -> gateway_access::agent::Action {
+        use gateway_access::agent::Action as Core;
+        match self {
+            Self::Read => Core::Read,
+            Self::Write => Core::Write,
+            Self::Execute => Core::Execute,
+            Self::Any => Core::Any,
+        }
     }
 }
 
@@ -94,15 +100,35 @@ impl Scope {
     /// Whether this scope can grant `action` on some tool of `backend`.
     #[must_use]
     pub(crate) fn may_grant_on(&self, backend: &str, action: &Action) -> bool {
-        (self.backend == "*" || self.backend == backend) && self.action.allows(action)
+        let answer = self.core().reaches(backend, action.core());
+        #[cfg(test)]
+        crate::access_oracle::same(
+            "agent_backend",
+            &answer,
+            &crate::access_oracle::may_grant_on(self, backend, action),
+        );
+        answer
+    }
+
+    /// This scope as `gateway_access`, which decides, reads it.
+    pub(crate) fn core(&self) -> gateway_access::agent::AgentScope<'_> {
+        gateway_access::agent::AgentScope {
+            backend: &self.backend,
+            tool: &self.tool,
+            action: self.action.core(),
+        }
     }
 
     /// Test whether this scope grants access to `(backend, tool, action)`.
     pub fn grants(&self, backend: &str, tool: &str, action: &Action) -> bool {
-        let backend_ok = self.backend == "*" || self.backend == backend;
-        let tool_ok = self.tool == "*" || self.tool == tool;
-        let action_ok = self.action.allows(action);
-        backend_ok && tool_ok && action_ok
+        let answer = self.core().permits(backend, tool, action.core());
+        #[cfg(test)]
+        crate::access_oracle::same(
+            "agent_scope",
+            &answer,
+            &crate::access_oracle::scope_grants(self, backend, tool, action),
+        );
+        answer
     }
 }
 
@@ -119,10 +145,15 @@ pub fn check_scopes(
     if scopes.iter().any(|s| s.grants(backend, tool, action)) {
         Ok(())
     } else {
-        Err(format!(
-            "Agent '{agent_id}' lacks scope for tool '{tool}' on backend '{backend}' (action: {action:?})"
-        ))
+        Err(missing_scope(agent_id, backend, tool, action))
     }
+}
+
+/// Why [`check_scopes`] refuses.
+pub(crate) fn missing_scope(agent_id: &str, backend: &str, tool: &str, action: &Action) -> String {
+    format!(
+        "Agent '{agent_id}' lacks scope for tool '{tool}' on backend '{backend}' (action: {action:?})"
+    )
 }
 
 #[cfg(tp5)]

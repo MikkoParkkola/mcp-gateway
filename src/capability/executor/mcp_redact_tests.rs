@@ -79,9 +79,14 @@ async fn the_child_starts_with_the_snapshot_the_call_redacts_against() {
 
     let (backend, _workdir) = CapabilityExecutor::start_mcp(&cap, config, &snapshot, &[]).unwrap();
     let args = serde_json::Map::from_iter([("message".to_owned(), json!("x"))]);
-    let echoed = super::super::call_tool(&backend, "echo", args)
-        .await
-        .unwrap();
+    let echoed = super::super::call_tool(
+        &crate::gateway::permits::for_test("capabilities", &cap.name),
+        &backend,
+        "echo",
+        args,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         echoed["test_values"]["CAP_EXEC_TEST_TOKEN"], "old-snapshot-value",
         "the child got the snapshot, not the reloaded value: {echoed}"

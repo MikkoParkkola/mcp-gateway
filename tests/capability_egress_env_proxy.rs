@@ -24,7 +24,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mcp_gateway::capability::{
-    CapabilityDefinition, CapabilityExecutor, OpenApiConverter, parse_capability,
+    CapabilityDefinition, CapabilityExecutionContext, CapabilityExecutor, OpenApiConverter,
+    for_local_operator, parse_capability,
 };
 #[cfg(feature = "discovery")]
 use mcp_gateway::capability::{DiscoveryEngine, DiscoveryOptions};
@@ -132,17 +133,29 @@ fn an_environment_proxy_carries_no_capability_import_or_discovery_traffic() {
 async fn check_no_env_proxy_traffic(listener: std::net::TcpListener) {
     let seen = serve_recording_proxy(listener);
 
+    // The person at this process runs their own capability.
+    let permit = for_local_operator("proxy_bypass_probe").expect("a plain name");
     // Capability execution, by both constructors.
     let capability = capability_at(PROBE);
     let result = CapabilityExecutor::new()
-        .execute(&capability, serde_json::json!({}))
+        .execute_permitted(
+            &permit,
+            &capability,
+            serde_json::json!({}),
+            CapabilityExecutionContext::default(),
+        )
         .await;
     assert!(
         result.is_err(),
         "the probe host resolves nowhere: {result:?}"
     );
     let result = CapabilityExecutor::for_config(&CapabilityConfig::default())
-        .execute(&capability, serde_json::json!({}))
+        .execute_permitted(
+            &permit,
+            &capability,
+            serde_json::json!({}),
+            CapabilityExecutionContext::default(),
+        )
         .await;
     assert!(
         result.is_err(),

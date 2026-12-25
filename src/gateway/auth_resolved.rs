@@ -6,6 +6,7 @@
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
+use gateway_access::admin::{Credential, makes_admin};
 use tracing::warn;
 
 use super::{
@@ -426,7 +427,7 @@ impl ResolvedAuthConfig {
                     backends: vec!["*".to_string()],
                     allowed_tools: None,
                     denied_tools: None,
-                    admin: true,
+                    admin: makes_admin(Credential::OperatorBearer),
                     authenticated: true,
                     credential_kind: crate::security::audit::CredentialKind::StaticBearer,
                 },
@@ -514,7 +515,9 @@ impl ResolvedAuthConfig {
             backends: key.backends.clone(),
             allowed_tools: key.allowed_tools.clone(),
             denied_tools: key.denied_tools.clone(),
-            admin: key.admin,
+            admin: makes_admin(Credential::ApiKey {
+                marked_admin: key.admin,
+            }),
             authenticated: true,
             credential_kind: crate::security::audit::CredentialKind::ApiKey,
         }

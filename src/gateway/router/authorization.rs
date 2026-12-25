@@ -3,25 +3,23 @@
 //! Shared authorization for backend tool invocations.
 
 use crate::error::rpc_codes::INVALID_REQUEST;
+use gateway_access::call::{AgentGate, Destination, Question, judge};
+use gateway_access::tools::ToolVerdict;
 use serde_json::Value;
-use tracing::warn;
 
 use super::AppState;
 use super::backend_choke::backend_for;
 use super::caller_hiding::{CallerParts, admits_some_tool};
 use crate::gateway::auth::AuthenticatedClient;
 use crate::gateway::authz::{
-    AdminStanding, BackendGrant, Decision, Emit, ToolAuthorizer, Transport,
+    AdminStanding, BackendGrant, Decision, Emit, ToolAuthorizer, Transport, tool_policy_answer,
 };
 pub(super) use crate::gateway::authz::{AuthorizationError, CallTarget, ToolTarget};
 use crate::gateway::meta_mcp::MetaMcp;
 use crate::gateway::meta_mcp::invoke::TargetNaming;
-use crate::gateway::oauth::{
-    Action, OAuthAgentIdentity, check_scopes, record_agent_scope_decision,
-};
-use crate::mtls::{CertIdentity, PolicyDecision};
+use crate::gateway::oauth::{Action, OAuthAgentIdentity, Scope, record_agent_scope_decision};
+use crate::mtls::CertIdentity;
 use crate::security::decision_record::{Allow, AllowRank, DecisionKind};
-use crate::security::validate_tool_name;
 
 /// Whether `request` is exempt from sanitization (MIK-8154 SAN.1, option (a)):
 /// a `tools/call` whose backend targets are known, at least one, and all on
@@ -373,60 +371,60 @@ pub(super) fn decide_tool_target<'a>(
     if target.server.is_empty() || target.tool.is_empty() {
         return Decision::of(Ok(()));
     }
-    // D6: the allow-list entry that admitted the call, if one did.
-    let mut entry = None;
-    let early = validate_tool_name(target.tool)
-        .map_err(|e| refused(DecisionKind::Syntax, e.clone()))
-        .and_then(|()| crate::gateway::authz::authorize_backend(client, target.server))
-        .and_then(|()| {
-            crate::gateway::authz::tool_policy_refusal(generation.tool_policy(), target)
-                .map(|id| entry = id)
-        })
-        .and_then(|()| {
-            client.map_or(Ok(()), |client| {
-                client
-                    .check_tool_scope(target.server, target.tool)
-                    .map_err(|e| refused(DecisionKind::ClientToolScope, e))
-            })
-        });
-    if let Err(e) = early {
-        return Decision::of(Err(e));
-    }
-
-    let mtls_rule = match mtls_verdict(state, cert_identity, target) {
-        Ok(rule) => rule,
-        Err(refusal) => return *refusal,
+    let policy = generation.tool_policy();
+    let scopes: Option<Vec<_>> =
+        oauth_agent_identity.map(|identity| identity.scopes.iter().map(Scope::core).collect());
+    let question = Question {
+        server: target.server,
+        tool: target.tool,
+        reach: client.map(AuthenticatedClient::reach),
+        tools: policy.rules(),
+        certificate: state.mtls_policy.gate(cert_identity),
+        agent: if state.agent_auth.enabled {
+            AgentGate::On(scopes.as_deref())
+        } else {
+            AgentGate::Off
+        },
     };
-
-    let mut agent_record: Option<(&OAuthAgentIdentity, Result<(), String>)> = None;
-    if state.agent_auth.enabled {
-        let Some(identity) = oauth_agent_identity else {
-            return Decision::of(Err(refused(
-                DecisionKind::AgentScope,
-                "Agent authentication is enabled but no validated agent identity was found",
-            )));
-        };
-        let verdict = check_scopes(
-            &identity.scopes,
-            &identity.client_id,
-            target.server,
-            target.tool,
-            &Action::Execute,
-        );
-        if let Err(reason) = &verdict {
-            let refusal = refused(DecisionKind::AgentScope, reason.clone());
-            return Decision::recorded(Err(refusal), move || {
-                record_agent_scope_decision(
-                    identity,
-                    target.server,
-                    target.tool,
-                    &Action::Execute,
-                    &verdict,
-                );
-            });
+    let judged = judge(question);
+    #[cfg(test)]
+    crate::access_oracle::same(
+        "http_call",
+        &crate::access_oracle::outcome(&judged),
+        &crate::access_oracle::http_call(
+            state,
+            generation,
+            client,
+            oauth_agent_identity,
+            cert_identity,
+            target,
+        ),
+    );
+    let judged = match judged {
+        Ok(judged) => judged,
+        Err(refusal) => {
+            let caller = refusal::CallerRules {
+                state,
+                policy,
+                client,
+                agent: oauth_agent_identity,
+                certificate: cert_identity,
+            };
+            return caller.refusal(refusal, target);
         }
-        agent_record = Some((identity, verdict));
-    }
+    };
+    // D6: the allow-list entry that admitted the call, if one did.
+    let entry = judged
+        .by_allow_list()
+        .then(|| tool_policy_answer(policy, ToolVerdict::AllowList, target).ok())
+        .flatten()
+        .flatten();
+    // D7: the first matching certificate rule; a disabled or empty policy
+    // names none.
+    let mtls_rule = judged
+        .certificate_rule()
+        .and_then(|rule| state.mtls_policy.rule_id(rule))
+        .cloned();
 
     // SSRF check at proxy time.
     //
@@ -439,6 +437,7 @@ pub(super) fn decide_tool_target<'a>(
     // load. Untrusted-input SSRF surfaces (capability fetch, UI config-import)
     // continue to call `validate_url_not_ssrf` directly. See MIK-3529.
     let mut verdict = Ok(());
+    let mut destination = Destination::Trusted;
     if generation.ssrf_protection()
         && !state.trust_configured_backends
         && let Some(backend) = backend_for(state, BackendGrant::of(client), target.server)
@@ -448,7 +447,13 @@ pub(super) fn decide_tool_target<'a>(
             .destination()
             .check_configured_url(url)
             .map_err(|e| refused(DecisionKind::Ssrf, e.to_string()));
+        destination = if verdict.is_ok() {
+            Destination::Accepted
+        } else {
+            Destination::Refused
+        };
     }
+    let cleared = judged.towards(destination);
 
     let allows = [
         entry.map(|id| Allow::by(AllowRank::ToolPolicy, Some(id))),
@@ -456,59 +461,21 @@ pub(super) fn decide_tool_target<'a>(
     ];
     // The agent allow record is written even when SSRF then refuses, exactly
     // as the inline check wrote it before the verdict was deferred.
-    let decision = match agent_record {
-        Some((identity, allowed)) => Decision::recorded(verdict, move || {
+    let decision = match oauth_agent_identity.filter(|_| state.agent_auth.enabled) {
+        Some(identity) => Decision::recorded(verdict, move || {
             record_agent_scope_decision(
                 identity,
                 target.server,
                 target.tool,
                 &Action::Execute,
-                &allowed,
+                &Ok(()),
             );
         }),
         None => Decision::of(verdict),
     };
-    allows.into_iter().fold(decision, Decision::allowing)
-}
-
-/// The mTLS policy's verdict on `target` for `cert_identity`: the first
-/// matching rule that allowed, as the call's mTLS allow (D7; a disabled or
-/// empty policy names none), or the refusal decision when it denies.
-fn mtls_verdict<'a>(
-    state: &AppState,
-    cert_identity: Option<&'a CertIdentity>,
-    target: ToolTarget<'a>,
-) -> Result<Option<crate::security::rule_id::RuleId>, Box<Decision<'a>>> {
-    let mtls = (!state.mtls_policy.is_empty()).then(|| {
-        state
-            .mtls_policy
-            .evaluate_explained(cert_identity, target.server, target.tool)
-    });
-    match mtls {
-        Some((PolicyDecision::Allow, rule_id)) => Ok(rule_id.cloned()),
-        Some((PolicyDecision::Deny, rule_id)) => {
-            // A refusal no rule decided (no certificate, no rule matched) names none.
-            let refusal = refused(
-                DecisionKind::Mtls,
-                format!(
-                    "Tool '{}' on server '{}' is blocked by certificate policy",
-                    target.tool, target.server
-                ),
-            )
-            .with_rule(rule_id.cloned());
-            Err(Box::new(Decision::recorded(Err(refusal), move || {
-                let identity_label =
-                    cert_identity.map_or("<unauthenticated>", |id| id.display_name());
-                warn!(
-                    server = target.server,
-                    tool = target.tool,
-                    identity = identity_label,
-                    "Tool invocation denied by mTLS policy"
-                );
-            })))
-        }
-        None => Ok(None),
-    }
+    allows
+        .into_iter()
+        .fold(decision.clearing(cleared), Decision::allowing)
 }
 
 /// The backend-level half of [`decide_tool_target`], decided silently: may
@@ -749,6 +716,9 @@ impl ToolAuthorizer for RouterAuthorizer<'_> {
         crate::gateway::authz::BackendGrant::of(self.client)
     }
 }
+
+#[path = "authorization_refusal.rs"]
+mod refusal;
 
 #[path = "authorization_owned.rs"]
 mod owned;

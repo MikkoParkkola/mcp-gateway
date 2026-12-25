@@ -223,7 +223,6 @@ src/gateway/meta_mcp/invoke/chokepoint.rs	authorize_requested_target	http_invoke
 src/gateway/meta_mcp/invoke/chokepoint.rs	authorize_route_target	http_invoke_tiny	on the HTTP gateway_invoke path (the route stage authorize)
 src/gateway/meta_mcp/invoke/chokepoint.rs	chokepoint	http_invoke_tiny	on the HTTP gateway_invoke path
 src/gateway/meta_mcp/invoke/chokepoint.rs	direct_send_permit	-	direct /mcp/{backend} route only, not the meta tools/call path
-src/gateway/meta_mcp/invoke/chokepoint.rs	for_test	-	test-only helper (cfg(test))
 src/gateway/meta_mcp/invoke/chokepoint.rs	of_call	http_invoke_tiny	on the HTTP gateway_invoke path
 src/gateway/meta_mcp/invoke/chokepoint.rs	rank	-	on-path, untimed: retry and bridged rounds carrying answers only; the timed rows carry none
 src/gateway/meta_mcp/invoke/chokepoint.rs	recheck_target	http_invoke_tiny	on the HTTP gateway_invoke path

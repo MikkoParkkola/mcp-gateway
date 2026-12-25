@@ -124,12 +124,16 @@ include = [
 
 [workspace]
 members = [
+    "crates/gateway-access",
     "crates/gateway-core",
 ]
 resolver = "2"
 
 
 [dependencies]
+# Who may call what: the access decisions and the permit to send (ADR-036)
+gateway-access = { version = "0.1.0", path = "crates/gateway-access" }
+
 # Async runtime
 tokio = { version = "1.52", features = ["full", "tracing"] }
 

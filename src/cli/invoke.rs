@@ -194,7 +194,11 @@ pub async fn execute_tool_with_context(
         return Err(Error::Config(verdict.format_error(&cap.schema.input)));
     }
     let executor = Arc::new(CapabilityExecutor::new());
-    executor.execute_with_context(cap, args, context).await
+    // The person at this command line runs their own capability (ADR-036).
+    let permit = crate::gateway::permits::for_local_operator(&cap.name)?;
+    executor
+        .execute_permitted(&permit, cap, args, context)
+        .await
 }
 
 /// Build registry entries from the catalogue (for completion / listing).

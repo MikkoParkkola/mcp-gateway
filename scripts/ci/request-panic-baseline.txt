@@ -32,7 +32,6 @@ src/gateway/oauth/jwks.rs	self.inner.read().expect("RwLock poisoned").clone()	1
 src/gateway/openwebui_adapter.rs	.unwrap_or_else(|| unreachable!()),	1
 src/gateway/proxy.rs	let entry = pending.remove(id).expect("entry present");	1
 src/gateway/router/backend_handlers.rs	.expect("id should exist for non-notification requests");	1
-src/gateway/router/backend_handlers/direct_list.rs	let list = NonToolMethod::new("tools/list").expect("tools/list is not tools/call");	1
 src/gateway/router/handlers.rs	.expect("an answer frame stays an answer through its replacements");	1
 src/gateway/router/handlers/dispatch_intake_run.rs	let id = id.expect("id should exist for non-notification requests");	1
 src/gateway/router/helpers.rs	Some(RequestId::Number(value.as_i64().unwrap()))	1

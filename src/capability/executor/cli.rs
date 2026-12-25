@@ -7,6 +7,7 @@ use std::ffi::OsString;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gateway_access::permit::Permit;
 use serde_json::{Value, json};
 
 use super::CapabilityExecutor;
@@ -26,6 +27,8 @@ pub(crate) use crate::security::secret_redaction::{redact_untruncated, redact_va
 impl CapabilityExecutor {
     pub(super) async fn execute_cli(
         &self,
+        // What lets the program run; `execute_permitted` checked it.
+        _permit: &Permit,
         capability: &CapabilityDefinition,
         config: &CliConfig,
         params: &Value,

@@ -70,7 +70,7 @@ pub(super) struct Sent {
     pub(super) cost_warnings: Vec<String>,
     pub(super) prompt_cache_key: Option<String>,
     pub(super) outbound_retry: OutboundRetry,
-    pub(super) permit: chokepoint::Permit,
+    pub(super) permit: gateway_access::permit::Permit,
 }
 
 /// The dispatch's first reading: the result, the chain receipt and whether

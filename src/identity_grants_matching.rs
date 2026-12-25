@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! What matches what when a grant is evaluated.
 
+use gateway_access::grant::{Agent, AgentProof, GrantReach};
 use serde::{Deserialize, Serialize};
 
 use super::raw_file::RawGrantFile;
@@ -42,16 +43,19 @@ impl std::fmt::Display for GrantAgentKey {
 }
 
 impl GrantAgent {
-    pub(super) fn matches(&self, agent: Option<&OwnedProvenAgentId>) -> bool {
+    /// The one agent this binding names, as `gateway_access` compares it;
+    /// `None` for any agent.
+    pub(super) fn core(&self) -> Option<Agent<'_>> {
         match self {
-            Self::Any => true,
-            Self::Exact(key) => {
-                agent.is_some_and(|a| a.proof() == key.source && a.as_str() == key.id)
-            }
+            Self::Any => None,
+            Self::Exact(key) => Some(Agent {
+                proof: proof(key.source),
+                id: &key.id,
+            }),
         }
     }
 
-    /// [`Self::matches`] for an agent spelled `source:id`, as a grant-decision
+    /// Whether this binding names an agent spelled `source:id`, as a grant-decision
     /// note records it (`OwnedProvenAgentId::qualified`).
     #[cfg(feature = "webui")]
     pub(super) fn matches_qualified(&self, agent: &str) -> bool {
@@ -61,6 +65,22 @@ impl GrantAgent {
                 .split_once(':')
                 .is_some_and(|(source, id)| source == key.source.to_string() && id == key.id),
         }
+    }
+}
+
+/// How an agent was proven, as `gateway_access` spells it.
+const fn proof(source: ProofSource) -> AgentProof {
+    match source {
+        ProofSource::MutualTls => AgentProof::Certificate,
+        ProofSource::VerifiedJwtSubject => AgentProof::Token,
+    }
+}
+
+/// A proven caller agent, as `gateway_access` compares it.
+pub(super) fn proven(agent: &OwnedProvenAgentId) -> Agent<'_> {
+    Agent {
+        proof: proof(agent.proof()),
+        id: agent.as_str(),
     }
 }
 
@@ -268,12 +288,13 @@ impl GrantScope {
         }
     }
 
-    pub(super) fn grants(&self, requested: &Self) -> bool {
-        self == requested
-            || matches!(
-                (self, requested),
-                (Self::Any, _) | (Self::Execute, Self::Read)
-            )
+    /// This scope as `gateway_access` compares it.
+    pub(super) const fn core(&self) -> GrantReach {
+        match self {
+            Self::Read => GrantReach::Read,
+            Self::Execute => GrantReach::Execute,
+            Self::Any => GrantReach::Any,
+        }
     }
 }
 

@@ -55,6 +55,7 @@ fn config(cap: &CapabilityDefinition) -> &CliConfig {
 pub(super) async fn call(cap: &CapabilityDefinition, params: Value) -> crate::Result<Value> {
     CapabilityExecutor::new()
         .execute_cli(
+            &crate::gateway::permits::for_test("capabilities", &cap.name),
             cap,
             config(cap),
             &params,
@@ -451,7 +452,9 @@ async fn a_cli_call_waiting_for_its_slot_is_not_timed() {
     let before = seam::starts();
     let context = CapabilityExecutionContext::default();
     let params = json!({});
+    let permit = crate::gateway::permits::for_test("capabilities", &cap.name);
     let mut scoped = Box::pin(with_dispatch_scope(executor.execute_cli(
+        &permit,
         &cap,
         config(&cap),
         &params,

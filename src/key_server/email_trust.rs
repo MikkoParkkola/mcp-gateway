@@ -5,23 +5,18 @@
 //! only when this rule trusts it, and every decision compares through the
 //! same normalisers. The verifier applies the rule once, after a passed
 //! audience check; nothing else may make an address trusted.
+//!
+//! The rule itself is [`gateway_access::identity::trust_email`], which is
+//! proved (ADR-036). This module gives it the facts and normalises addresses.
+
+use gateway_access::identity::{EmailFacts, TrustedEmail, restore_trusted_email, trust_email};
 
 use crate::config::KeyServerProviderConfig;
-
-/// Google's ID-token issuer, in both spellings its documentation allows.
-const GOOGLE_ISSUERS: [&str; 2] = ["https://accounts.google.com", "accounts.google.com"];
-
-/// Google's own consumer domains: Google is the authority for these, so a
-/// verified address there needs no `hd`.
-const GOOGLE_CONSUMER_DOMAINS: [&str; 2] = ["gmail.com", "googlemail.com"];
-
-/// The issuer of the gateway's own signed identity assertion.
-const ASSERTION_ISSUER: &str = "mcp-gateway";
 
 /// Whether `issuer` is Google, whose email trust is built in (the `hd` rule)
 /// rather than opted in.
 pub(crate) fn is_google_issuer(issuer: &str) -> bool {
-    GOOGLE_ISSUERS.contains(&issuer)
+    gateway_access::identity::is_google_issuer(issuer)
 }
 
 /// Whether a provider's email can ever be trusted: Google always (under the
@@ -32,6 +27,9 @@ pub(crate) fn provider_trusts_email(provider: &KeyServerProviderConfig) -> bool 
 
 /// What a verified token says about its email, judged by [`Self::trusted`].
 pub(crate) struct EmailClaims<'a> {
+    /// The token's audience was checked against a configured one. Without
+    /// that nothing proves whom the token was for, so no address is trusted.
+    pub(crate) audience_checked: bool,
     /// The `email` claim.
     pub(crate) email: Option<&'a str>,
     /// `email_verified` counted as true (JSON `true` or `"true"`).
@@ -49,20 +47,53 @@ impl EmailClaims<'_> {
     /// - The gateway's own assertion: the provider opts in and the sender
     ///   marked the address trusted.
     /// - Any other provider: it opts in, and marked the address verified.
-    pub(crate) fn trusted(&self, provider: &KeyServerProviderConfig) -> Option<String> {
-        let email = normalize_email(self.email?)?;
-        let (_, domain) = email.split_once('@')?;
-        let ok = if is_google_issuer(&provider.issuer) {
-            let hosted = self.hosted_domain.and_then(normalize_domain);
-            self.verified
-                && (GOOGLE_CONSUMER_DOMAINS.contains(&domain) || hosted.as_deref() == Some(domain))
-        } else if provider.issuer == ASSERTION_ISSUER {
-            provider.email_trusted && self.marked
-        } else {
-            provider.email_trusted && self.verified
+    pub(crate) fn trusted(&self, provider: &KeyServerProviderConfig) -> Option<TrustedEmail> {
+        let address = normalize_email(self.email?)?;
+        let domain = domain_of(&address)?.to_owned();
+        let hosted = self.hosted_domain.and_then(normalize_domain);
+        let facts = EmailFacts {
+            issuer: &provider.issuer,
+            audience_checked: self.audience_checked,
+            opted_in: provider.email_trusted,
+            verified: self.verified,
+            marked: self.marked,
+            hosted_domain: hosted.as_deref(),
         };
-        ok.then_some(email)
+        #[cfg(test)]
+        let before = crate::access_oracle::trusted_email(self, provider);
+        let trusted = trust_email(&facts, address, domain);
+        #[cfg(test)]
+        crate::access_oracle::same(
+            "email",
+            &trusted.as_ref().map(TrustedEmail::address),
+            &before.as_deref(),
+        );
+        trusted
     }
+}
+
+/// An address this rule accepted before, read back from the gateway's own
+/// event store. `None` when what the store holds is not an address.
+pub(super) fn stored(address: String) -> Option<TrustedEmail> {
+    let domain = domain_of(&address)?.to_owned();
+    restore_trusted_email(address, domain)
+}
+
+/// An address for the crate's own tests, trusted as a verified one from an
+/// opted-in provider is.
+#[cfg(test)]
+pub(crate) fn trusted_for_test(raw: &str) -> Option<TrustedEmail> {
+    let address = normalize_email(raw)?;
+    let domain = domain_of(&address)?.to_owned();
+    let facts = EmailFacts {
+        issuer: "https://idp.invalid",
+        audience_checked: true,
+        opted_in: true,
+        verified: true,
+        marked: false,
+        hosted_domain: None,
+    };
+    trust_email(&facts, address, domain)
 }
 
 /// The one domain normaliser, for addresses, `hd`, rule criteria and
@@ -94,4 +125,59 @@ pub(crate) fn normalize_email(raw: &str) -> Option<String> {
 /// The address's domain, when [`normalize_email`] accepts it.
 pub(crate) fn domain_of(normalized: &str) -> Option<&str> {
     normalized.split_once('@').map(|(_, domain)| domain)
+}
+
+/// What an identity rule asks of one part: nothing, a normalised value, or a
+/// value no address can have.
+fn wanted(asked: bool, value: Option<&str>) -> gateway_access::identity::Wanted<'_> {
+    use gateway_access::identity::Wanted;
+    match value {
+        _ if !asked => Wanted::NotAsked,
+        Some(value) => Wanted::Is(value),
+        None => Wanted::Unusable,
+    }
+}
+
+/// One identity rule of the configuration, its address and domain normalised
+/// once: what the key server's policies and the role mapping both match on.
+pub(crate) struct RuleAsks<'a> {
+    issuer: &'a str,
+    group: gateway_access::identity::Wanted<'a>,
+    email: (bool, Option<String>),
+    domain: (bool, Option<String>),
+}
+
+impl<'a> RuleAsks<'a> {
+    pub(crate) fn new(
+        issuer: &'a str,
+        group: gateway_access::identity::Wanted<'a>,
+        email: Option<&str>,
+        domain: Option<&str>,
+    ) -> Self {
+        Self {
+            issuer,
+            group,
+            email: (email.is_some(), email.and_then(normalize_email)),
+            domain: (domain.is_some(), domain.and_then(normalize_domain)),
+        }
+    }
+
+    fn rule(&self) -> gateway_access::identity::IdentityRule<'_> {
+        gateway_access::identity::IdentityRule {
+            issuer: self.issuer,
+            group: self.group,
+            email: wanted(self.email.0, self.email.1.as_deref()),
+            domain: wanted(self.domain.0, self.domain.1.as_deref()),
+        }
+    }
+}
+
+/// Which of `rules` applies to `identity`: the first that matches, unless one
+/// before it needs an address the identity has no trusted one for.
+pub(crate) fn choose_rule(
+    rules: &[RuleAsks<'_>],
+    identity: &super::oidc::VerifiedIdentity,
+) -> gateway_access::identity::RuleChoice {
+    let rules: Vec<_> = rules.iter().map(RuleAsks::rule).collect();
+    gateway_access::identity::choose_rule(&rules, &identity.as_rules_see_it())
 }
