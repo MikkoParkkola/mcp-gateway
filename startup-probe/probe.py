@@ -58,29 +58,35 @@ def snap(pid):
 
 
 class Gateway:
-    def __init__(self, command, capabilities=True):
+    def __init__(self, command, capabilities=True, settings=None, rate=None):
         self.home = pathlib.Path(tempfile.mkdtemp())
         config = self.home / "gateway.yaml"
         text = (WORKLOAD / "gateway.workload.yaml").read_text()
         text = text.replace("${WORKLOAD_FIXTURE}", str(WORKLOAD / "mcp_backend.py"))
+        if rate:
+            assert text.count("requests_per_second: 500") == text.count("burst_size: 500") == 1
+            text = text.replace("requests_per_second: 500", f"requests_per_second: {rate}").replace(
+                "burst_size: 500", f"burst_size: {rate}")
         config.write_text(text if capabilities else text + "\ncapabilities:\n  enabled: false\n")
         config.chmod(0o600)
         self.log = open(self.home / "log", "w+")
         self.process = subprocess.Popen([*command, "--config", str(config), "--port", str(PORT)], cwd=self.home,
-                                        env={**os.environ, "HOME": str(self.home), "RUST_LOG": "error", "DO_NOT_TRACK": "1"},
+                                        env={**os.environ, "HOME": str(self.home), "RUST_LOG": "error", "DO_NOT_TRACK": "1", **(settings or {})},
                                         stdout=self.log, stderr=self.log)
+        began = time.perf_counter()
         self.http, self.seq = None, 0
-        for _ in range(600):
+        for _ in range(12000):
             try:
                 probe = http.client.HTTPConnection("127.0.0.1", PORT, timeout=5)
                 probe.request("GET", "/health")
                 if probe.getresponse().status == 200:
+                    self.ready_ms = (time.perf_counter() - began) * 1000
                     break
             except OSError:
                 pass
             if self.process.poll() is not None:
                 break
-            time.sleep(0.1)
+            time.sleep(0.005)
         else:
             self.fail("never healthy")
         if self.process.poll() is not None:

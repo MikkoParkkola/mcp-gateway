@@ -1,0 +1,50 @@
+name: Allocator memory (throwaway)
+
+# One 4.0 tree, two release builds: as it is, and without the line in
+# src/main.rs that brings in mimalloc. Then mimalloc with one setting changed.
+on:
+  push:
+    branches: ["throwaway/allocator-memory-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: allocator-memory
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  FEATURES: a2a,webui,config-export,cost-governance,firewall,discovery,semantic-search,tool-profiles,metrics
+
+jobs:
+  allocator:
+    name: Allocator memory
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+      - name: Two release builds
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/tree" 376cc01197
+          cd "$RUNNER_TEMP/tree"
+          cargo build -q --release --locked --features "$FEATURES"
+          cp target/release/mcp-gateway "$RUNNER_TEMP/gateway-mimalloc"
+          python3 - <<'EOF'
+          import pathlib
+          main = pathlib.Path("src/main.rs")
+          text = main.read_text()
+          assert text.count("mod allocator;\n") == 1
+          main.write_text(text.replace("mod allocator;\n", ""))
+          EOF
+          git diff
+          cargo build -q --release --locked --features "$FEATURES"
+          cp target/release/mcp-gateway "$RUNNER_TEMP/gateway-system"
+      - name: Measure, results in this log
+        run: |
+          cat /sys/kernel/mm/transparent_hugepage/enabled
+          python3 -B startup-probe/allocator.py "$RUNNER_TEMP/gateway-mimalloc" "$RUNNER_TEMP/gateway-system"
