@@ -85,9 +85,10 @@ async fn a_fenced_sign_in_beside_another_google_holder_revokes_nothing() {
     // THEN
     assert_eq!(answer["provider_revocation"], "not_sent", "{answer}");
     assert!(
-        page.contains("superseded_grant; provider_not_sent"),
+        page.contains("Google was not asked") && page.contains("may still be active"),
         "{page}"
     );
+    assert!(!page.contains("provider_not_sent"), "{page}");
     assert!(
         gw.fixture.received().is_empty(),
         "{:?}",

@@ -375,12 +375,11 @@ fn grant_of(
 fn revocation_text(outcome: ProviderRevocation) -> &'static str {
     match outcome {
         ProviderRevocation::Confirmed => "provider_revoked",
-        ProviderRevocation::Failed => {
+        ProviderRevocation::Failed | ProviderRevocation::Unsupported => {
             "the new sign-in was not saved, but its access may still be active at the provider. \
              Remove this app in your account settings there \
              (Google: myaccount.google.com/connections)."
         }
-        ProviderRevocation::Unsupported => "provider_revoke_unsupported",
     }
 }
 
@@ -743,7 +742,12 @@ where
         match fresh {
             Fresh::Drop => return journey.page(not_saved(reason)),
             Fresh::NotSent => {
-                return journey.page(format!("{}; provider_not_sent", reason_text(reason)));
+                return journey.page(format!(
+                    "{}; nothing was saved. Google was not asked to end this sign-in, because \
+                     another Google account may be connected here, so it may still be active. \
+                     You can end it at myaccount.google.com/connections.",
+                    reason_text(reason)
+                ));
             }
             Fresh::Revoke => {}
         }

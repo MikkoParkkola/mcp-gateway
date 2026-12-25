@@ -174,7 +174,8 @@ async fn a_disconnect_fence_reports_how_the_revoke_went() {
     let flow = fenced_by_a_disconnect(&gw).await;
     // WHEN / THEN
     let outcome = complete(&gw, &flow).await;
-    assert_outcome(&outcome, "superseded_grant; provider_revoke_unsupported");
+    assert_outcome(&outcome, "its access may still be active at the provider");
+    assert!(!outcome.2.contains("provider_revoke"), "{}", outcome.2);
     assert!(
         gw.fixture.received().is_empty(),
         "{:?}",
