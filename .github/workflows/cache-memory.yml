@@ -18,9 +18,13 @@ env:
 
 jobs:
   probe:
-    name: Footprint on a Mac
-    runs-on: macos-latest
-    timeout-minutes: 180
+    name: Footprint on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,21 +41,5 @@ jobs:
         run: |
           cargo build --bin mcp-gateway
           cp target/probe/debug/mcp-gateway "$RUNNER_TEMP/gateway-new"
-      - name: The gateway as it was
-        if: ${{ !cancelled() }}
-        env:
-          CARGO_PROFILE_DEV_OPT_LEVEL: "2"
-        run: |
-          git worktree add -q "$RUNNER_TEMP/base" 9fa1f55ac4332ecd4ae29f777f2951cef3582e3a
-          here=$PWD
-          cd "$RUNNER_TEMP/base"
-          CARGO_TARGET_DIR="$here/target/probe" cargo build --bin mcp-gateway
-          cp "$here/target/probe/debug/mcp-gateway" "$RUNNER_TEMP/gateway-old"
       - name: Footprint
-        if: ${{ !cancelled() }}
-        run: |
-          set +e
-          failed=0
-          python3 cache-probe/probe.py old "$RUNNER_TEMP/gateway-old" || failed=1
-          python3 cache-probe/probe.py new "$RUNNER_TEMP/gateway-new" || failed=1
-          exit "$failed"
+        run: python3 cache-probe/probe.py new "$RUNNER_TEMP/gateway-new"
