@@ -60,8 +60,15 @@ fn a_create_that_fails_leaves_nothing_attached() {
          for image in \"$@\"; do :; done\n\
          /usr/bin/hdiutil \"$@\" || exit 1\n\
          /usr/bin/hdiutil attach -nomount \"$image\" > \"$0.disk\"\n\
-         rm \"$image\"; exit 1\n",
+         /usr/bin/hdiutil info -plist | grep -A1 image-path > \"$0.with\"\n\
+         rm \"$image\"\n\
+         /usr/bin/hdiutil info -plist | grep -A1 image-path > \"$0.without\"\n\
+         exit 1\n",
     );
+    // Throwaway, never merged: how the real tool spells our image's path.
+    let script = std::path::PathBuf::from(&failing.lead[0]);
+    let given = dir.image_path();
+    let folder = std::fs::canonicalize(&path).expect("the folder resolves");
     let disk = std::path::PathBuf::from(&failing.lead[0]).with_added_extension("disk");
     let tool = Hdiutil {
         program: failing.program,
@@ -75,6 +82,15 @@ fn a_create_that_fails_leaves_nothing_attached() {
     let listed =
         super::super::listing(&Hdiutil::system(), end).expect("the system's image list is read");
     let ours = temp.path().file_name().and_then(|name| name.to_str());
+    let mut out = std::io::stderr();
+    let _ = writeln!(out, "SPELLING image_path(): {}", given.display());
+    let _ = writeln!(out, "SPELLING its folder resolved: {}", folder.display());
+    for when in ["with", "without"] {
+        let seen = std::fs::read_to_string(script.with_added_extension(when)).expect("a listing");
+        for line in seen.lines().filter(|l| l.contains(ours.expect("a name"))) {
+            let _ = writeln!(out, "SPELLING listed, {when} its file: {}", line.trim());
+        }
+    }
     let left = String::from_utf8_lossy(&listed).contains(ours.expect("a folder name"));
     let attached = std::fs::read_to_string(&disk).expect("the script attached the image");
     let attached = attached.split_whitespace().next().unwrap_or_default();
