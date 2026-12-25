@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
-# Throwaway branch only. Diagnostic, grades nothing. What the notification fix
-# saves. A v3.5.0, X the line, Y the fix on that same commit, plus stream.patch
-# for the event-stream path, all on one machine. Three cases: "json" (a plain
-# answer), "quiet" (an event stream, no notification) and "note" (one).
-# One client, 300 calls a pass, order rotating every round.
+# Throwaway branch only. Diagnostic, grades nothing. Whether small packets held
+# back explain the 40 ms of a streamed call with a notification. A v3.5.0, X the
+# line, Y the line with TCP_NODELAY on accepted connections, all on one machine.
+# Three cases: "json" (a plain answer), "quiet" (an event stream, no
+# notification) and "note" (one). One client, 300 calls a pass, order rotating
+# every round.
+#
+# Tried and dropped with this script, run 51731550106: ending the notification
+# receiver before its sender (ec22bace6b plus stream.patch on 0516bc27d4), to
+# save the wake-ups after an answer. Wake-ups fell from 1.51 to 0.04 a call,
+# but the client waited longer: +0.049 ms (95 % +0.034..+0.064) for a plain
+# answer, +0.030 ms (+0.012..+0.048) for a stream. 21 rounds, one client.
 set -uo pipefail
 
 HERE="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(CDPATH= cd -- "$HERE/../.." && pwd)"
 HARNESS="$REPO/benchmarks/workload"
 OUT="${1:?output dir required}"; mkdir -p "$OUT/config"
-TIP=0516bc27d4; FIX=ec22bace6b; CALLS=300; REPS=21; TRACES=2; PORT=29450
+TIP=3cd2f23b7f; FIX=97a7a3937c; CALLS=300; REPS=21; TRACES=2; PORT=29450
 FEATURES="a2a,webui,config-export,cost-governance,firewall,discovery,semantic-search,tool-profiles,metrics"
 
 CONFIG="$OUT/config/gateway.yaml"
@@ -79,7 +86,7 @@ rounds() {
 
 build A v3.5.0 || { echo "void: v3.5.0 did not build"; exit 3; }
 build X "$TIP" || { echo "void: the tip did not build"; exit 3; }
-build Y "$FIX" "$HERE/stream.patch" || { echo "void: the patched tip did not build"; exit 3; }
+build Y "$FIX" || { echo "void: the patched tip did not build"; exit 3; }
 for case in json quiet note; do
   rounds plain "$REPS" "$case"
   rounds trace "$TRACES" "$case"
