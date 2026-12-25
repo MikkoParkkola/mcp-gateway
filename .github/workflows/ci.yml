@@ -135,7 +135,9 @@ jobs:
           for row in \
             a_cold_fetch_then_an_offline_run_answers_with_each_node \
             a_dependency_from_outside_the_registry_refuses_the_fetch \
+            a_dependency_on_a_folder_in_the_home_is_refused_at_the_lock_check \
             a_package_that_needs_a_build_fails_at_its_run_unbuilt \
+            an_end_names_what_the_fetch_killed_even_before_the_detach \
             a_finished_fetch_closes_its_credential_before_the_run \
             a_failed_fetch_closes_its_credential_too \
             a_survivor_refuses_the_run_and_is_listed_by_pid \
