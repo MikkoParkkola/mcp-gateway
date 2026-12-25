@@ -15,6 +15,8 @@ impl CapabilityBackend {
     /// Under the refresh guard, then the catalogue lock: the documented order.
     /// A definition registered with no file is left alone.
     pub(crate) async fn sweep_refused(&self) -> Vec<String> {
+        // Knock-out: slow as well.
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
         // No lock in force admits everything, so nothing is refused.
         let Some(lock) = self.lock_in_force() else {
             return Vec::new();
