@@ -78,7 +78,12 @@ mod os {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod ca_bundle;
 mod install;
+// Descriptor-relative reads; previews run on Linux and macOS only.
+#[cfg(unix)]
+mod npm;
 
 use std::ffi::OsString;
 use std::path::PathBuf;

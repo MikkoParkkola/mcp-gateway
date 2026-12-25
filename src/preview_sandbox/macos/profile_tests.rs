@@ -69,6 +69,7 @@ fn run_profile() -> super::Profile {
         home: Path::new("/h"),
         protected: &protected,
         reach: Reach::Nothing,
+        trust: None,
         node: None,
     })
     .expect("run profile")
@@ -137,6 +138,7 @@ fn r_a2_rules_come_in_the_adr_order() {
         home: Path::new("/h"),
         protected: &protected,
         reach: Reach::Proxy { port: 8080 },
+        trust: None,
         node: None,
     })
     .expect("fetch profile")
@@ -182,6 +184,7 @@ fn r_a3_a_path_cannot_add_a_rule() {
         home: Path::new(r#"/h")(allow network*)("#),
         protected: &protected,
         reach: Reach::Nothing,
+        trust: None,
         node: None,
     })
     .expect("profile")
@@ -205,6 +208,7 @@ fn r_a3_a_path_cannot_add_a_rule() {
         home: Path::new("/h"),
         protected: &root,
         reach: Reach::Nothing,
+        trust: None,
         node: None,
     });
     assert_eq!(
@@ -242,5 +246,59 @@ fn r_a4_paths_reach_the_profile_only_through_quote() {
         r#"(literal \""#,
     ] {
         assert!(!source.contains(opening), "profile.rs holds {opening}");
+    }
+}
+
+/// Kills "the trust folder is writable" and "its deny comes before the
+/// home allow" (which would reopen it): the deny follows the home allow,
+/// the protected denies still come last, and the folder is reported
+/// readable. Kills "a deeper folder is taken": only a direct child of the
+/// home is, since a parent between the two is writable and could be renamed
+/// away with a planted folder put in its place.
+#[test]
+fn the_trust_folder_is_denied_writes_after_the_home_allow() {
+    let protected = [PathBuf::from("/p")];
+    let trust = Path::new("/h/.trust");
+    let profile = build(&ProfileInputs {
+        home: Path::new("/h"),
+        protected: &protected,
+        reach: Reach::Nothing,
+        trust: Some(trust),
+        node: None,
+    })
+    .expect("profile");
+    let deny = at(&profile.text, r#"(deny file-write* (subpath "/h/.trust"))"#);
+    let home = at(
+        &profile.text,
+        r#"(allow file-read* file-write* (subpath "/h"))"#,
+    );
+    let last = at(
+        &profile.text,
+        r#"(deny file-read* file-write* (subpath "/p"))"#,
+    );
+    assert!(
+        home < deny && deny < last,
+        "home {home}, trust {deny}, protected {last}"
+    );
+    assert!(profile.readable.iter().any(|p| p == "/h/.trust"));
+    assert!(!profile.writable.iter().any(|p| p == "/h/.trust"));
+    for outside in ["/h", "/elsewhere/.trust", "/hh/.trust", "/h/a/.trust"] {
+        let refused = build(&ProfileInputs {
+            home: Path::new("/h"),
+            protected: &protected,
+            reach: Reach::Nothing,
+            trust: Some(Path::new(outside)),
+            node: None,
+        })
+        .map(|_| ())
+        .expect_err(outside);
+        assert_eq!(
+            refused,
+            Refusal::Step(
+                "building the profile (the trust folder is not a direct child of the home)"
+                    .to_owned()
+            ),
+            "{outside}"
+        );
     }
 }

@@ -5,9 +5,8 @@
 //! and IPv6 loopback on the same port, kept for the front's whole life, with
 //! one fetch slot behind it. The fetch that holds the slot attaches its
 //! preview's proxy, and every connection is handed to that proxy's own
-//! service unchanged. One front for the gateway's whole life is the job of
-//! the process-wide holder that the fetching start adds; until then only
-//! tests build a front.
+//! service unchanged. [`FRONT`] keeps one front for the gateway's whole
+//! life; nothing calls it until the macOS fetch is switched on.
 
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -76,6 +75,35 @@ impl Drop for Front {
         for task in &self.accept {
             task.abort();
         }
+    }
+}
+
+/// The gateway's one front: bound by the first fetch that needs it and kept
+/// for the rest of the process, so every fetch profile names the same port.
+pub(crate) static FRONT: Holder = Holder::new();
+
+/// Where the gateway keeps its front. A bind that fails is not kept: the next
+/// fetch tries again.
+pub(crate) struct Holder(tokio::sync::OnceCell<Front>);
+
+impl Holder {
+    pub(crate) const fn new() -> Self {
+        Self(tokio::sync::OnceCell::const_new())
+    }
+
+    /// The front, bound with `bind` the first time.
+    ///
+    /// # Errors
+    ///
+    /// The bind failed; the refusal names the step.
+    pub(crate) async fn get(
+        &self,
+        bind: impl FnOnce() -> io::Result<Front>,
+    ) -> Result<&Front, Refusal> {
+        self.0
+            .get_or_try_init(|| async { bind() })
+            .await
+            .map_err(|e| Refusal::Step(format!("opening the fetch proxy's loopback port ({e})")))
     }
 }
 

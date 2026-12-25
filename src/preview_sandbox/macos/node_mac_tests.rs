@@ -57,6 +57,7 @@ fn profile(fake: &Fake) -> String {
         home: &fake.home,
         protected: &protected,
         reach: Reach::Nothing,
+        trust: None,
         node: Some(&fake.node),
     })
     .expect("profile")
@@ -99,6 +100,7 @@ fn a_homebrew_profile_loads() {
         home: &home,
         protected: &protected,
         reach: Reach::Nothing,
+        trust: None,
         node: Some(&node),
     })
     .expect("profile")

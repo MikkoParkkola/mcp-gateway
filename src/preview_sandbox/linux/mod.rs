@@ -4,7 +4,7 @@
 //! the gateway itself makes no namespace syscall, and the gateway's own binary
 //! runs inside them as `__preview-sandbox` and `__preview-drop`.
 
-mod ca_bundle;
+use super::ca_bundle;
 use super::control_client;
 mod drop;
 mod fetch_step;

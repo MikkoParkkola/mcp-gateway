@@ -17,6 +17,7 @@ fn with_node(node: &str, home: &str) -> Profile {
         home: Path::new(home),
         protected: &protected,
         reach: Reach::Nothing,
+        trust: None,
         node: Some(&found),
     })
     .expect("profile")
@@ -146,6 +147,7 @@ fn the_homes_ancestors_are_stat_only_and_reported() {
         home: Path::new("/a/b/h"),
         protected: &protected,
         reach: Reach::Nothing,
+        trust: None,
         node: None,
     })
     .expect("profile");

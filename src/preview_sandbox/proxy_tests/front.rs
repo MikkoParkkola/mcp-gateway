@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The macOS front: one loopback port for the front's life (each row builds
-//! its own front; one front for the gateway's life is not proven here), one
-//! fetch slot, and every connection decided by the attached proxy's own
-//! service.
+//! its own front, and the holder's rows prove one front is kept), one fetch
+//! slot, and every connection decided by the attached proxy's own service.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
@@ -11,7 +10,7 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt as _;
 use tokio::net::TcpStream;
 
-use super::super::front::Front;
+use super::super::front::{Front, Holder};
 use super::{GLOBAL, begin, connect_bytes, read_head, rig, status, tunnel_echoes};
 use crate::preview_sandbox::Refusal;
 
@@ -36,6 +35,39 @@ async fn open(front: &Front, bytes: &[u8]) -> TcpStream {
 /// The status the front's connection answers `bytes` with.
 async fn answer(front: &Front, bytes: &[u8]) -> u16 {
     status(&read_head(&mut open(front, bytes).await).await)
+}
+
+/// Kills "every fetch binds its own front": the holder binds once, and every
+/// later fetch gets that same front and port, which is what lets one fetch
+/// profile rule name the port for the gateway's whole life.
+#[tokio::test]
+async fn the_holder_keeps_one_front_for_every_fetch() {
+    let holder = Holder::new();
+    let first = holder.get(Front::bind).await.expect("first bind");
+    let port = first.port();
+    let again = holder
+        .get(|| panic!("a held front is bound again"))
+        .await
+        .expect("held");
+    assert!(std::ptr::eq(first, again), "the same front");
+    assert_eq!(again.port(), port);
+}
+
+/// Kills "a failed bind is kept": the fetch that met it is refused by name,
+/// and the next fetch binds afresh.
+#[tokio::test]
+async fn a_failed_bind_is_not_kept() {
+    let holder = Holder::new();
+    let refused = holder
+        .get(|| Err(std::io::Error::other("no port")))
+        .await
+        .map(|_| ())
+        .expect_err("a failed bind refuses");
+    assert_eq!(
+        refused,
+        Refusal::Step("opening the fetch proxy's loopback port (no port)".to_owned())
+    );
+    holder.get(Front::bind).await.expect("the next fetch binds");
 }
 
 #[tokio::test]

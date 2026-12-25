@@ -457,6 +457,7 @@ fn isolation(
         home: Path::new(home),
         protected: &protected,
         reach: Reach::Nothing,
+        trust: None,
         node,
     })?;
     Ok(Isolation {

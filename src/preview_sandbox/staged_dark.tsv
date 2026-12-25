@@ -9,6 +9,8 @@ src/preview_sandbox/macos/mod.rs	the macOS flip, which wires start_preview and a
 src/preview_sandbox/macos/home_image.rs	the shared macOS teardown, whose detach step calls the image's detach; Linux test builds only, see the expects in the file
 src/preview_sandbox/macos/home.rs	the macOS flip, whose prepare mounts the home and reads its path; Linux test builds only, see the expects in the file
 src/preview_sandbox/install.rs	the macOS sandbox's fetch phase; per-target conditions: see the expect in the file
+src/preview_sandbox/ca_bundle.rs	the macOS sandbox's fetch phase, which writes the bundle into the trust folder; per-target conditions: see the expect in the file
+src/preview_sandbox/npm.rs	the macOS sandbox's fetch phase, which reads the install and starts the bin by node; per-target conditions: see the expects in the file
 src/preview_sandbox/proxy.rs	a fetch client that sends the proxy header, and the macOS sandbox's fetch phase; conditions: see the expects in the file
 src/preview_sandbox/launch.rs	the macOS flip; conditions: see the expect in the file
 src/preview_sandbox/control_client.rs	the macOS flip; conditions: see the expect in the file
