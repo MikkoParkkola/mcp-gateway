@@ -64,6 +64,13 @@ pub enum ProbeRefusal {
     ClockUnreadable,
 }
 
+/// Whether `text`, as a whole, is an envelope `keyring` minted and still opens
+/// now: an expired, tampered or foreign one is not, and a clock that cannot be
+/// read opens nothing. It only reads: no budget, ledger entry or hold is spent.
+pub(crate) fn opens_now(keyring: &Keyring, text: &str) -> bool {
+    keyring.open_now(text).is_ok()
+}
+
 /// Whether `value` carries an envelope `keyring` opens, anywhere: a whole
 /// string, any maximal base64url run inside one, an object key, at any depth.
 ///
