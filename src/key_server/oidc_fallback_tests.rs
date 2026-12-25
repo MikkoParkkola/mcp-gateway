@@ -353,10 +353,10 @@ fn one_fallback_is_fetched_and_logged_once() {
 }
 
 /// What an issuer's address may carry besides its origin, in [`marked`].
-const MARKS: [&str; 3] = ["my-login", "my-tenant", "my-key"];
+const MARKS: [&str; 4] = ["my-user", "my-login", "my-tenant", "my-key"];
 
 fn marked(host: &str) -> String {
-    format!("http://user:my-login@{host}/my-tenant?key=my-key")
+    format!("http://my-user:my-login@{host}/my-tenant?key=my-key")
 }
 
 /// Two hosts whose fetches fail, each with the kind of failure: one answers
@@ -406,6 +406,7 @@ fn the_fallback_warning_names_only_the_issuer_origin() {
     for mark in MARKS {
         assert!(!log.contains(mark), "{mark}: {log}");
     }
+    assert!(!log.contains("openid-configuration"), "{log}");
 }
 
 /// A stored fetch error holds no address in any form: its text, `{:?}`, or
