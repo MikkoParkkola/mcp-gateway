@@ -394,9 +394,10 @@ fn domain_case_folds_and_local_part_does_not() {
 #[test]
 fn receiver_trusts_an_assertion_email_only_with_the_marker() {
     let gateway = provider(GATEWAY, true, &[]);
+    // A gateway assertion always carries its source provider in `tenant`.
     let unmarked = id_from(
         &gateway,
-        &json!({"email": "bob@corp.example", "email_verified": true}),
+        &json!({"email": "bob@corp.example", "email_verified": true, "tenant": IDP}),
     );
     assert!(
         !email_rule_selects(&unmarked, "bob@corp.example"),
@@ -404,7 +405,7 @@ fn receiver_trusts_an_assertion_email_only_with_the_marker() {
     );
     let marked = id_from(
         &gateway,
-        &json!({"email": "bob@corp.example", "email_trusted": true}),
+        &json!({"email": "bob@corp.example", "email_trusted": true, "tenant": IDP}),
     );
     assert!(email_rule_selects(&marked, "bob@corp.example"));
 }
