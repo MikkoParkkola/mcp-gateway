@@ -143,8 +143,7 @@ fn build_confirmation_params(action_desc: &str) -> ElicitationCreateParams {
 /// there is treated as a denial, and so is any reply that carries an `error`.
 fn parse_elicitation_response(reply: &serde_json::Value, action_desc: &str) -> ConfirmationOutcome {
     let action = reply
-        .pointer("/result/action")
-        .filter(|_| reply.get("error").is_none())
+        .get("action")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("decline");
 
