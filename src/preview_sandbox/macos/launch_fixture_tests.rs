@@ -1,16 +1,43 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! What the launch's rows and the web UI route's rows share (test builds
-//! only, no row of its own): a guard with a real home image, and a memory
-//! watchdog whose kill never takes, so it reports `Survived`.
+//! only, no row of its own): a guard with a real home image, a detach a row
+//! can hold back or make fail, and a memory watchdog whose kill never takes,
+//! so it reports `Survived`.
 
+use super::super::home_image::{Hdiutil, root_acl::prepare_with};
 use super::*;
 
 /// A guard holding a fresh home image under its own root, and that home.
 /// The folder goes last: it holds the image.
 pub(super) fn guard_with_home() -> (Guard, PathBuf, tempfile::TempDir) {
     let temp = tempfile::tempdir().expect("a temporary base");
-    let prepared = prepare_root(temp.path()).expect("the root is prepared");
+    guard_with_tool(&Hdiutil::system(), temp)
+}
+
+/// The system's tools, except that every detach first runs `before` in a
+/// shell whose `$0` is `file`.
+pub(super) fn detaching(before: &str, file: &Path) -> Hdiutil {
+    let script = format!(
+        "case \"$1\" in -h) exec /bin/chmod \"$@\" ;; -lde) exec /bin/ls \"$@\" ;; \
+         detach) {before} ;; esac; exec /usr/bin/hdiutil \"$@\""
+    );
+    let shell = PathBuf::from("/bin/sh");
+    Hdiutil {
+        program: shell.clone(),
+        chmod: shell.clone(),
+        ls: shell,
+        lead: vec!["-c".into(), script.into(), file.into()],
+        ..Hdiutil::system()
+    }
+}
+
+/// [`guard_with_home`] under `temp`, with `tool` for every step.
+pub(super) fn guard_with_tool(
+    tool: &Hdiutil,
+    temp: tempfile::TempDir,
+) -> (Guard, PathBuf, tempfile::TempDir) {
+    let prepared = prepare_with(tool, temp.path()).expect("the root is prepared");
     let mark = crate::ids::new_v4().simple().to_string();
     let mut guard = Guard::new(Arc::clone(&prepared), mark.clone());
     let dir = PreviewDir::make(prepared.root(), prepared.folder().path(), &mark)
@@ -66,6 +93,33 @@ pub(crate) fn survived_preview(leader: Leader) -> (Preview, PathBuf, tempfile::T
     );
     guard.watchdog = Some(surviving(leader));
     (Preview::guarded(guard), home, temp)
+}
+
+/// A preview over `leader`, which leads its own group, whose scan killed
+/// process 124 and whose home detaches only once the returned file exists;
+/// with its home, and the folder to keep until the end.
+#[cfg(feature = "webui")]
+pub(crate) fn held_detach_preview(
+    leader: Leader,
+) -> (Preview, PathBuf, PathBuf, tempfile::TempDir) {
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let let_go = temp.path().join("let-go");
+    let mut tool = detaching("while [ ! -e \"$0\" ]; do sleep 0.1; done", &let_go);
+    // Past any teardown limit, so that limit is what passes, not this one.
+    tool.detach = Duration::from_secs(120);
+    let (mut guard, home, temp) = guard_with_tool(&tool, temp);
+    guard.read_leader(&leader);
+    assert!(
+        guard.group.is_some() && guard.root.is_some(),
+        "the leader is read"
+    );
+    guard.leader = Some(leader);
+    guard.scanner = |_, _, _| Scanned {
+        killed: vec![124],
+        clean: true,
+        ..Scanned::default()
+    };
+    (Preview::guarded(guard), home, let_go, temp)
 }
 
 /// Detach a kept home by its mount point: a row's own cleanup, once the

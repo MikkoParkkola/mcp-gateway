@@ -201,6 +201,49 @@ async fn no_answer_about_an_end_says_stopped_or_gone() {
     }
 }
 
+/// Kills "a slow detach hides the pids": the group kill and the scan are done
+/// before the home image is detached, so an answer given while the detach
+/// still runs names them, and says only the home's cleanup is open. The
+/// detach is waited for, not killed: it finishes later and frees the slot.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "current_thread")]
+async fn a_detach_past_the_limit_still_names_the_processes() {
+    use crate::preview_sandbox::macos_launch::held_detach_preview;
+    let (_server, mut child) = f1_child(&[]);
+    let leader = child.id().expect("a running leader");
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let (preview, home, let_go, _temp) = held_detach_preview(child);
+    seam::script(Scripted::started(Started {
+        stdin: stdin.expect("piped"),
+        stdout: stdout.expect("piped"),
+        stderr: stderr.expect("piped"),
+        isolation: isolation(),
+        preview,
+    }));
+    let key = fresh_key();
+    let response = confirmed(key, None).await;
+    let attached = home.exists();
+    let busy = Busy::for_key(key).is_none();
+    std::fs::write(&let_go, "").expect("the detach is let go");
+    let freed = freed_within(key, Duration::from_secs(60)).await;
+    let left = home.exists();
+    assert!(attached, "premise: the answer came before the detach");
+    assert!(busy, "the slot stays taken until the detach is done");
+    assert!(freed, "the detach finished and freed the slot");
+    assert!(!left, "the home is detached and removed");
+    let overdue = PreviewFailure::TeardownOverdue;
+    answered(
+        response,
+        overdue.status().as_u16(),
+        &format!(
+            "{overdue}; process group {leader} killed; \
+             processes killed, end not confirmed: 124; \
+             the cleanup of its home image was not confirmed"
+        ),
+    )
+    .await;
+}
+
 /// A macOS preview whose memory watchdog reports `Survived` answers 500 with
 /// the watchdog's reason, and its home stays attached.
 #[cfg(target_os = "macos")]
