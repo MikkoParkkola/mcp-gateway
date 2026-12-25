@@ -185,6 +185,12 @@ async fn a_descendant_that_left_the_session_is_ended_with_the_preview() {
         super::required::skip_or_fail("a node installed with Homebrew");
         return;
     };
+    // The end answers only yes or no here; the library's own warnings say
+    // which part of it was not clean.
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_ansi(false)
+        .try_init();
     let script = "const child = require('child_process').spawn('/bin/sleep', ['300'], \
                   { detached: true, stdio: 'ignore' }); \
                   console.log(process.env.HOME + ' ' + child.pid); process.stdin.resume();";

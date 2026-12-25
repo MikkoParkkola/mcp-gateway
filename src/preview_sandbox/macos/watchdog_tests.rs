@@ -196,6 +196,15 @@ fn the_bound_is_four_gib_polled_every_100_ms() {
     }
 }
 
+/// Each reason has its own fixed words, which every answer gives as they are.
+#[test]
+fn each_stop_has_its_own_words() {
+    let over = Stop::OverBound { seen: BOUND + 1 };
+    assert_eq!(over.words(), "its processes together passed 4 GiB");
+    let blind = Stop::Unmeasurable;
+    assert_eq!(blind.words(), "its memory could not be measured");
+}
+
 #[test]
 fn members_each_under_the_bound_are_stopped_when_their_sum_passes_it() {
     let (script, _rx) = new_script(vec![Some(vec![11, 12])], &[(11, 600), (12, 600)]);
