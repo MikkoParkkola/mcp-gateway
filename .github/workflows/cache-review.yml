@@ -1,0 +1,62 @@
+name: Cache review rows (throwaway)
+
+# The rows the reviews asked for: green, then red with each finding put back.
+# No action is used: the repository is public and the runners have rustup.
+on:
+  push:
+    branches: ["throwaway/cache-review-*"]
+
+permissions: {}
+
+jobs:
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Get the source and the compiler
+        run: |
+          git clone -q "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git switch -q --detach "$GITHUB_SHA"
+          rustup toolchain install 1.99.1 --profile minimal --component clippy --component rustfmt
+          rustup override set 1.99.1
+          cargo fmt --all -- --check
+      - name: More swap, for the lib test binary
+        run: |
+          sudo fallocate -l 8G /probe.swap
+          sudo chmod 600 /probe.swap
+          sudo mkswap /probe.swap && sudo swapon /probe.swap
+      - name: Heap row, green
+        run: cargo test --test cache_memory -- --nocapture
+      - name: Library rows, green
+        if: ${{ !cancelled() }}
+        run: |
+          failed=0
+          for row in "3 cache::" "4 _sweep_tests" "4 cache_reads" "1 capability::cache_" "2 spawn_sites"; do
+            echo "::group::$row"
+            MCP_GATEWAY_TEST_PART=${row%% *} python3 scripts/ci/shard_tests.py with-home -- \
+              cargo test --lib -- "${row#* }" || failed=1
+            echo "::endgroup::"
+          done
+          exit $failed
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: |
+          failed=0
+          cargo clippy --all-features --lib --bins --test cache_memory -- -D warnings || failed=1
+          for part in 1 3 4; do
+            MCP_GATEWAY_TEST_PART=$part cargo clippy --all-features --lib --profile test -- -D warnings || failed=1
+          done
+          exit $failed
+      - name: The same rows with the findings put back, red
+        if: ${{ !cancelled() }}
+        run: |
+          python3 cache-probe/undo_review.py
+          green=0
+          for row in "3 cache::limits_tests" "4 cache_reads"; do
+            MCP_GATEWAY_TEST_PART=${row%% *} python3 scripts/ci/shard_tests.py with-home -- \
+              cargo test --lib -- "${row#* }" > red.log 2>&1 && green=1
+            grep -E '^test |^error|test result: F|stayed after' red.log
+          done
+          cargo test --test cache_memory -- --nocapture > red.log 2>&1 && green=1
+          grep -E '^test |^error|bytes' red.log
+          exit $green
