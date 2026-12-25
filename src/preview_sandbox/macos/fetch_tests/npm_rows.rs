@@ -19,7 +19,7 @@ use super::*;
 /// An MCP server of one file. Its answer to `initialize` says whether it
 /// could connect to the port in its first argument, whether an install script
 /// left the marker, and which of the files in its other arguments it can read.
-const SERVER: &str = r#"
+const SERVER: &str = "
 const fs = require('fs'), net = require('net'), rl = require('readline');
 const [port, ...files] = process.argv.slice(2);
 const readable = f => { try { fs.readFileSync(f); return true } catch { return false } };
@@ -34,7 +34,7 @@ rl.createInterface({ input: process.stdin }).once('line', line => {
   net.connect(Number(port), '127.0.0.1')
     .on('connect', () => answer('open')).on('error', e => answer(e.code));
 });
-"#;
+";
 
 /// The `npx` files this Mac offers; none where the rows may be skipped.
 fn npxs() -> Vec<PathBuf> {
