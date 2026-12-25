@@ -1,9 +1,11 @@
 name: CI
 
-# Measurement branch only, never merged, started by dispatch: does ordinary
-# use of disk images (create, attach, plain detach, nothing else) ever leave
-# a Mac that no longer lists new images; and then, what else is broken, how
-# long it lasts and what brings it back. Judges nothing: it only prints.
+# Measurement branch only, never merged, started by dispatch: does killing
+# hdiutil part-way, as a passed deadline does, leave a Mac that no longer
+# lists new images. 100 rounds each with create, attach and detach killed,
+# every round followed by a fresh image that must be listed. The second Mac
+# takes them in the reverse order and also unmounts from outside. Judges
+# nothing: it only prints.
 on:
   workflow_dispatch:
 
@@ -12,23 +14,22 @@ permissions:
 
 jobs:
   measure:
-    name: ${{ matrix.pace }} ${{ matrix.copy }}
+    name: ${{ matrix.pace }}
     runs-on: macos-latest
-    timeout-minutes: 175
+    timeout-minutes: 200
     strategy:
       fail-fast: false
       matrix:
-        pace: [idle, every-20-s, load]
-        copy: [1, 2]
+        pace: [kill, kill-and-outside-unmount]
     env:
       PACE: ${{ matrix.pace }}
     steps:
       - name: Measure
         run: |
           cat > "$RUNNER_TEMP/measure.py" <<'EOF'
-          import collections, glob, os, plistlib, re, statistics, subprocess, tempfile, time
+          import collections, glob, os, plistlib, random, re, statistics, subprocess, tempfile, time
           TOOL, PACE = "/usr/bin/hdiutil", os.environ["PACE"]
-          START, LIMIT = time.monotonic(), 90 * 60
+          START, LIMIT = time.monotonic(), 130 * 60
           tally = collections.Counter()
           def say(*words):
               print("%7.1f" % (time.monotonic() - START), *words, flush=True)
@@ -161,40 +162,125 @@ jobs:
           other("at the start")
           DISKS, HELPERS = disks(), helpers()
           say("at the start: disks", sorted(DISKS), "helpers", len(HELPERS))
-          burners = [subprocess.Popen(["/usr/bin/yes"], stdout=subprocess.DEVNULL) for _ in range(3 if PACE == "load" else 0)]
-          took, rounds, ended = [], 0, "time"
-          while time.monotonic() - START < LIMIT:
+          random.seed(1)
+          # Under load, as on the two Macs that got stuck: only a slow Mac
+          # reaches a deadline at all. The job's end ends them.
+          burners = [subprocess.Popen(["/usr/bin/yes"], stdout=subprocess.DEVNULL) for _ in range(3)]
+          def entry(image):
+              rc, text, _ = run(TOOL, "info", "-plist")
+              found = plistlib.loads(text.encode())["images"] if rc == 0 else []
+              return next((i for i in found if i.get("image-path") == image), None)
+          def args_of(kind, image, mount, disk):
+              return {
+                  "create": ["create", "-quiet", "-size", "1g", "-type", "SPARSE", "-fs", "APFS", "-volname", "mcp-preview", image],
+                  "attach": ["attach", "-nobrowse", "-noautoopen", "-owners", "on", "-mountpoint", mount, image],
+                  "detach": ["detach", "-quiet", disk],
+              }[kind]
+          def killed(kind, usual, image, mount, disk):
+              # SIGKILL to hdiutil alone, as the gateway's deadline does.
+              p = subprocess.Popen([TOOL] + args_of(kind, image, mount, disk), stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+              try:
+                  p.wait(timeout=usual * random.uniform(0.05, 0.95))
+                  return False
+              except subprocess.TimeoutExpired:
+                  p.kill()
+                  p.wait()
+                  return True
+          def outside(mount):
+              if PACE == "kill-and-outside-unmount":
+                  tally["outside unmount exit %s" % run("/usr/sbin/diskutil", "unmount", mount)[0]] += 1
+          def clear(image, kind):
+              # What is still attached under our path, as a later look finds it.
+              left = entry(image)
+              if left is None:
+                  tally["%s killed, nothing listed at once" % kind] += 1
+                  time.sleep(3)
+                  left = entry(image)
+                  if left is None:
+                      return
+                  tally["%s killed, listed only 3 s later" % kind] += 1
+              tally["%s killed, image left attached" % kind] += 1
+              parts = left.get("system-entities", [])
+              mounts = [e["mount-point"] for e in parts if "mount-point" in e]
+              where = "nowhere" if not mounts else "at our mount" if all(m.startswith(os.path.dirname(image)) for m in mounts) else repr(mounts)
+              tally["%s killed, left mounted %s" % (kind, where)] += 1
+              devs = [e["dev-entry"] for e in parts if "dev-entry" in e]
+              if not devs or not detach(devs[0]):
+                  tally["%s killed, what it left is not detached in 10 tries" % kind] += 1
+                  say("LEFT after", kind, devs, "file", os.path.exists(image))
+          usual = {}
+          image, mount, _, _ = make()
+          run(TOOL, *args_of("create", image + ".2.sparseimage", mount, ""))
+          for kind in ("create", "attach", "detach"):
+              spans = []
+              for _ in range(5):
+                  image, mount, _, _ = make()
+                  if kind == "create":
+                      os.path.exists(image) and os.remove(image)
+                      begun = time.monotonic(); run(TOOL, *args_of("create", image, mount, "")); spans.append(time.monotonic() - begun)
+                      continue
+                  begun = time.monotonic(); disk = attach(image, mount)[0]; span = time.monotonic() - begun
+                  begun = time.monotonic(); detach(disk) if disk else None
+                  spans.append(span if kind == "attach" else time.monotonic() - begun)
+              usual[kind] = statistics.median(spans)
+          say("usual seconds", {k: round(v, 2) for k, v in usual.items()})
+          order = ["create", "attach", "detach"]
+          if PACE != "kill":
+              order.reverse()
+          rounds, ended, last = 0, "rounds done", collections.Counter()
+          for n in range(300):
+              kind = order[n // 100]
+              if time.monotonic() - START > LIMIT:
+                  ended = "time"
+                  break
               rounds += 1
-              begun, before_disks, before_helpers = time.monotonic(), disks(), helpers()
+              if kind == "create":
+                  folder = os.path.realpath(tempfile.mkdtemp())
+                  image, mount, disk = folder + "/home.sparseimage", folder + "/home", None
+                  os.mkdir(mount)
+              else:
+                  image, mount, rc, err = make()
+                  if rc != 0:
+                      tally["ordinary create failed"] += 1
+                      clear(image, "ordinary failed create, none")
+                      continue
+                  disk = attach(image, mount)[0] if kind == "detach" else None
+              if kind == "detach":
+                  if disk is None:
+                      tally["ordinary attach failed"] += 1
+                      continue
+                  outside(mount)
+              cut = killed(kind, usual[kind], image, mount, disk)
+              tally["%s killed" % kind if cut else "%s ended before the kill" % kind] += 1
+              if kind == "attach":
+                  outside(mount)
+              clear(image, kind)
+              # The control: a fresh image, left alone, must be listed.
               image, mount, rc, err = make()
               if rc != 0:
-                  after_failed_create(image, before_disks, before_helpers, rc, err)
+                  tally["control create failed"] += 1
+                  clear(image, "control create, none")
                   continue
               disk, rc, err = attach(image, mount)
               if disk is None:
-                  tally["attach failed"] += 1
-                  say("ATTACH-FAILED round", rounds, "exit", rc, repr(err))
+                  tally["control attach failed"] += 1
+                  say("CONTROL-ATTACH-FAILED round", rounds, kind, rc, repr(err))
                   continue
               if not listed(image, 10):
-                  ended = "stuck in round %d" % rounds
                   tally["stuck"] += 1
+                  ended = "stuck in round %d, right after a killed %s" % (rounds, kind)
+                  say("STUCK-AFTER", kind, "round", rounds)
                   stuck(image, mount, disk)
                   break
-              if PACE != "load":
-                  time.sleep(1)
-              asked = time.monotonic()
+              last[kind] += 1
+              outside(mount)
               tries = detach(disk)
-              tally["detached on try %d" % tries if tries else "NOT detached in 10 tries"] += 1
-              if not tries:
-                  say("NOT-DETACHED round", rounds, "disk", disk, repr(run("/usr/sbin/lsof", image)[1][-500:]))
-              took.append(time.monotonic() - asked)
-              if PACE == "every-20-s":
-                  time.sleep(max(0, 20 - (time.monotonic() - begun)))
+              if tries != 1:
+                  tally["control detached on try %d" % tries] += 1
           for b in burners:
               b.kill()
-          say("ENDED by", ended, "rounds", rounds)
-          if took:
-              say("DETACH seconds: median %.2f worst %.2f" % (statistics.median(took), max(took)))
+          say("ENDED by", ended, "rounds", rounds, "healthy after a killed", dict(last))
           for key, count in sorted(tally.items()):
               say("TALLY", count, key)
           say("at the end: new disks", sorted(disks() - DISKS), "new helpers", len(set(helpers()) - set(HELPERS)))
