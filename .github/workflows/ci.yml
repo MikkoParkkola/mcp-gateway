@@ -163,7 +163,10 @@ jobs:
   # gateway binary, so a failure here costs only this job.
   source-lists:
     name: Source site lists
-    if: inputs.run == 'proof'
+    # After the other job, so a proof takes one Mac at a time; whatever that
+    # job found, these still run.
+    needs: macos-fetch-step
+    if: ${{ !cancelled() && inputs.run == 'proof' }}
     timeout-minutes: 120
     runs-on: macos-latest
     steps:
