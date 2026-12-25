@@ -835,8 +835,7 @@ def _fn_paths(tree: Tree, mods: dict[str, ModFile], paths, wanted) -> list[tuple
 
 
 def _gap_rows(tree: Tree, outcomes: list[Outcome]) -> list[tuple[dict[str, str], Outcome]]:
-    """Each killer-gap row with the active obligation it belongs to, in the table's order. A row
-    no active obligation uses (a slot an understudy replaced) is left out."""
+    """Each killer-gap row with its active obligation, in the table's order; a replaced slot's row is left out."""
     by_patch = {(o.obligation.path, Path(o.obligation.patch).name): o for o in outcomes}
     rows = []
     for row in _rows(tree.read(GAP_TABLE)):
@@ -1110,6 +1109,9 @@ def write_manifest(tree: Tree, outcomes: list[Outcome], out: Path) -> None:
         placed.add(id(o))
     if missing := [o.obligation for o in outcomes if id(o) not in placed]:
         raise LookupError(f"no killer-gap row for: {', '.join(f'{m.path} {m.rank}' for m in missing)}")
+    ids, _, patches, _ = zip(*(line.split("\t") for line in lines[1:]))
+    if {len(ids), len(set(ids)), len(set(patches))} != {OBLIGATIONS}:
+        raise LookupError(f"the killer-gap table must give {OBLIGATIONS} rows, each with its own id and patch: {lines[1:]}")
     (out / "manifest.tsv").write_text("\n".join(lines) + "\n")
 
 
@@ -1131,8 +1133,7 @@ def main(argv: list[str] | None = None) -> int:
 def _run(tree: Tree, args: argparse.Namespace) -> int:
     rust_files = {p for p in tree.ls("src") if p.endswith(".rs")}
     outcomes = [resolve(tree, ob, rust_files) for ob in obligations(tree)]
-    # Two slots whose rows differ can still resolve to one current function: that would count
-    # one mutant as two obligations, so both are unresolved until a replacement separates them.
+    # Two slots on one current function would count one mutant twice: both stay unresolved until replaced.
     seen: dict[tuple[str, int], Outcome] = {}
     for o in outcomes:
         if o.status == "unresolved":
@@ -1143,8 +1144,7 @@ def _run(tree: Tree, args: argparse.Namespace) -> int:
                 twin.status = "unresolved"
                 twin.detail = (f"{first.obligation.path} rank {first.obligation.rank} and "
                                f"{o.obligation.path} rank {o.obligation.rank} resolve to one function at {o.file}")
-    # A row whose test filter names no test, or several, would not judge its killer; a row
-    # whose declared site no longer holds its statement would have its RED scored VOID by G7.
+    # A filter that names no one test judges nothing; a site without its statement makes a RED VOID (G7).
     crates: Crates = {}
     for row, o in _gap_rows(tree, outcomes):
         if o.status == "unresolved":

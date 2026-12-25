@@ -216,16 +216,20 @@ def on_the_line(rev: str) -> bool:
 
 
 def checked_rows(ref: str, root: Path) -> list[rm.Row]:
-    """The batch's rows, once its manifest is the resolver's at a parent on the release line."""
+    """The batch's rows, once its manifest is the resolver's at a parent on the release line.
+
+    rm.plan comes first: the resolver is the tree's own, so a batch commit that changes anything
+    but the manifest and the harness is refused before that code is loaded."""
     if not is_gate(ref):
         raise rm.Abort(f"ref {ref!r} is not throwaway/mutants-gate-<digits>")
+    rows = rm.plan()
     if not on_the_line("HEAD^"):
         raise rm.Abort(f"the batch's parent is not a commit on {rm.RELEASE_LINE}")
     with tempfile.TemporaryDirectory() as scratch:
         resolve("HEAD^", Path(scratch), root)
         if why := differences(Path(rm.MUTANTS_DIR), Path(scratch), is_trial(ref)):
             raise rm.Abort("the manifest is not the resolver's:\n" + "\n".join(why))
-    return rm.parse_manifest(Path(rm.MUTANTS_DIR, "manifest.tsv").read_text(encoding="utf-8"))[1]
+    return rows
 
 
 def main() -> int:
@@ -246,7 +250,6 @@ def main() -> int:
             rows = checked_rows(ref, root)
             env = {**os.environ, **(host_ended(a.exits, len(deal(rows))) if a.exits else {})}
             return judge(wanted(rows, "HEAD^", root), a.results, rm.git("rev-parse", "HEAD"), env)
-        rm.plan()
         rows = checked_rows(ref, root)
         shards = f"shards={json.dumps(list(range(len(deal(rows)))))}"
         print(f"{len(rows)} rows\n{shards}")

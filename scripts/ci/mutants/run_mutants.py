@@ -18,8 +18,7 @@ Every mutant is classified from what cargo printed, never from an exit code alon
             summary); the job fails
 
 Modes: `plan` (integrity checks, writes has_linux/has_windows to $GITHUB_OUTPUT),
-`run --platform linux|windows`, `--self-test` (classifier on canned outputs).
-Standard library only; runs on Linux and on Windows.
+`run --platform linux|windows`, `--self-test` (classifier on canned outputs). Stdlib only; Linux and Windows.
 """
 from __future__ import annotations
 
@@ -76,6 +75,7 @@ class Verdict:
     detail: str
     executed: int = 0
     evidence: list[str] = field(default_factory=list)
+    panics: list[str] = field(default_factory=list)  # a RED's threads and lines: the job log keeps them if the runner dies
 
 
 class Abort(Exception):
@@ -170,7 +170,9 @@ def classify_test(run: Outcome) -> Verdict:
     if run.exit != 0 and failed:
         if doctest_compile_failure(run.output):
             return Verdict("VOID", "doctest-compile", executed)
-        return Verdict("RED", "named test failed", executed, evidence(run.output))
+        panics = dict.fromkeys(f"thread '{m[1]}' panicked at {m[2]}:{m[3]}" for line in run.output.splitlines()
+                               if (m := PANIC_RE.match(line.strip())))
+        return Verdict("RED", "named test failed", executed, evidence(run.output), list(panics))
     if run.exit == 0 and failed:
         # The harness and the exit code disagree; neither verdict can be trusted.
         return Verdict("ERROR", "exit 0 with a FAILED test summary", executed)
@@ -516,7 +518,7 @@ def run(platform: str, out: Path, keep=lambda rows: rows) -> int:
         if verdict is None:
             verdict = reverting(lambda: judge(row, cargo, logs))
         results.append({"id": row.id, "platform": platform, "args": " ".join(row.args), **verdict.__dict__})
-        print(f"{row.id}: {verdict.result} ({verdict.detail})", flush=True)
+        print("\n".join(f"{row.id}: {said}" for said in (f"{verdict.result} ({verdict.detail})", *verdict.panics)), flush=True)
     write_outputs(out, platform, meta, results)
     return 1 if any(r["result"] == "ERROR" for r in results) else 0
 

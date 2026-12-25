@@ -371,7 +371,7 @@ class Dealing(unittest.TestCase):
 class Recorded(Case):
     """run_mutants.run itself, with only cargo, git and the clock-heavy parts as stand-ins."""
 
-    def run_rows(self, out: Path, rows: list, printed: str, judge_row, keep=lambda rows: rows) -> int:
+    def run_rows(self, out: Path, rows: list, printed: str, judge_row, keep=lambda rows: rows, said=None) -> int:
         stand_ins = {"plan": lambda: rows, "revert": lambda: None, "judge": judge_row,
                      "header": lambda rows: {"head_sha": "a" * 40, "batch_sha": BATCH, "run_id": RUN, "runner": "x"},
                      "run_cmd": lambda cmd, limit, log, env=None: rm.Outcome(0, printed, False)}
@@ -379,7 +379,7 @@ class Recorded(Case):
         try:
             for name, stand_in in stand_ins.items():
                 setattr(rm, name, stand_in)
-            with contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stdout(said or io.StringIO()):
                 return rm.run("linux", out, keep)
         finally:
             for name, original in saved.items():
@@ -405,6 +405,39 @@ class Recorded(Case):
                       lambda row, cargo, logs: rm.Verdict("RED", "named test failed", 1), lambda all_rows: all_rows[:2])
         doc = json.loads((self.results.dir / "mutants-linux.json").read_text())
         self.assertEqual([(r["id"], r["result"]) for r in doc["results"]], [("A", "RED"), ("B", "RED")])
+
+
+    def test_the_job_log_shows_each_killed_rows_panics_as_the_row_finishes(self) -> None:
+        # All that is left of a lost runner: a reader of the earlier logs needs the thread and the line.
+        inner = "thread 'tokio-rt-worker' (9) panicked at src/other.rs:4:1:\n"
+        printed = inner + red_log("ROW_01") + inner
+        rows = [rm.Row("ROW_01", "linux", "r.patch", ["--lib", WANT["ROW_01"].test])]
+        said = io.StringIO()
+        ok = "test result: ok. 1 passed; 0 failed; 0 ignored"
+        self.run_rows(self.results.dir, rows, ok, lambda row, cargo, logs: rm.classify_test(rm.Outcome(101, printed, False)),
+                      said=said)
+        self.assertEqual(said.getvalue(), "ROW_01: RED (named test failed)\n"
+                         "ROW_01: thread 'tokio-rt-worker' panicked at src/other.rs:4\n"
+                         "ROW_01: thread 'checks::kills_row_01' panicked at src/checks.rs:1\n")
+
+
+class RefusedBatch(unittest.TestCase):
+    def test_plan_and_judge_refuse_a_bad_batch_before_they_load_the_trees_resolver(self) -> None:
+        def refused():
+            raise rm.Abort("the batch commit also changes src/lib.rs")
+
+        def loaded(*_):
+            raise AssertionError("the tree's resolver was loaded")
+
+        for mode in ("plan", "judge"):
+            said = io.StringIO()
+            with self.subTest(mode), unittest.mock.patch.object(rm, "plan", refused), \
+                    unittest.mock.patch.object(gate, "on_the_line", lambda rev: True), \
+                    unittest.mock.patch.object(gate, "resolver", loaded), \
+                    unittest.mock.patch.object(sys, "argv", ["gate_batch.py", mode]), \
+                    unittest.mock.patch.dict(os.environ, {"GITHUB_REF": GATE_REF}), contextlib.redirect_stderr(said):
+                self.assertEqual(gate.main(), 2)
+                self.assertIn("also changes src/lib.rs", said.getvalue())
 
 
 class FrozenParent(unittest.TestCase):

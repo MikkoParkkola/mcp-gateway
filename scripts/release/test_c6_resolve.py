@@ -47,6 +47,17 @@ class Resolution(unittest.TestCase):
                 self.assertIn(f"refused: 1 obligations, not the declared {declared}", out)
                 self.assertEqual(list(Path(scratch).iterdir()), [])
 
+    def test_a_manifest_row_without_an_id_and_patch_of_its_own_is_refused(self) -> None:
+        # The killer-gap table names the one obligation twice: under its rank, then under another.
+        table = self.repo.files[GAP_TABLE]
+        row = next(line for line in table.splitlines() if line.startswith("1\t"))
+        for again in (row, "2" + row[1:]):
+            self.repo.files[GAP_TABLE] = f"{table.rstrip()}\n{again}\n"
+            with tempfile.TemporaryDirectory() as scratch:
+                with self.assertRaisesRegex(LookupError, "1 rows, each with its own id and patch"):
+                    self.repo.run("--manifest", scratch)
+                self.assertFalse((Path(scratch) / "manifest.tsv").exists())
+
     def test_a_moved_function_resolves_and_its_patch_follows_it(self) -> None:
         self.repo.files.pop("src/guard.rs")
         self.repo.files["src/guards/host.rs"] = "// moved here\n" + GUARD
