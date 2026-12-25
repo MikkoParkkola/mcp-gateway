@@ -37,11 +37,6 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   launch (env, cwd) and reports why one that dies before `initialize` died: its exit status
   and a bounded, redacted stderr tail. Opt-in, since it runs the configured commands; a
   backend under a runtime profile is skipped. (#526)
-- **The 3.5.1 upgrade rehearsal runs in CI.** A new `upgrade-rehearsal` job upgrades the
-  v3.5.1 release binary to the pull request's build, turns the modern protocol off, rolls back,
-  and fails when config, credentials, permissions, mounts or active callers do not survive.
-  `scripts/release/nfr_upgrade_1_rehearsal.sh` now exits 1 when any check fails.
-
 - **WebSocket is a backend transport (`ws_url`).** `WebSocketTransport` existed but no config
   reached it. A `ws_url` backend now connects with its static `headers` on the upgrade, is bounded
   by the backend `timeout` (the upgrade included), fails in-flight calls at once when the socket
@@ -60,10 +55,6 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   the load. A reload reports a rotated file as needing a restart. Capability YAMLs are unchanged.
   A literal secret starting with `file:` is now a reference (breaking; UPGRADING-4.0 item 44).
   (C9)
-- A per-call-id ledger for stdio bursts against a client that never answers its asks: every call
-  must reach exactly one terminal response, and one client's silence must not disable the capability
-  for other callers. 194 calls run per PR; the ticket's 1026-call
-  burst (about 8 minutes) runs on a PR labelled `mrtr7b-full-burst` and before every release.
 
 ### Changed
 
@@ -94,12 +85,6 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   segment, detects a deleted or truncated active file through `transparency.jsonl.hwm`, and gains
   `--archive`. The SIEM exporter and the governance audit view follow segments; the governance
   log rotates at 16 MiB x 4. Helm: `audit.rotation.*`, with a render guard on the emptyDir size.
-- **Contributors: the 800-line file-size gate no longer counts a module declaration.** A
-  `mod child;` line and the inert attributes directly above it (`#[cfg(test)]`,
-  `#[path = "..."]` and the like) do not count toward a file's size, so attaching code
-  extracted out of an over-ceiling file is not scored as growth. An inline `mod x { ... }`,
-  a macro attribute and a `cfg_attr` still count. The baseline is re-recorded under the new count, with
-  every row lower or equal. (#609)
 - **The file-mode check covers every secret-bearing file (breaking).** An mTLS key, an OAuth
   token file, a capability `file:` credential or a `tls issue-*` `--ca-key` that other users can
   read is refused. The mTLS certs and CRL, the identity-grants file and the control-plane
@@ -137,15 +122,6 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   the client closes stdin (after in-flight calls finish) and every 5 minutes while it runs, as
   the HTTP gateway does. Each save writes its own scratch file, so gateways sharing a data
   directory no longer write one scratch file between them.
-- **A failed release or image-manifest job can be re-run for 30 days, not one.** The build
-  binaries and image digests handed between jobs expired after a day, so a later re-run
-  published a release with no binaries or failed to find the digests. They now last the
-  repository's 90-day artifact retention, past GitHub's 30-day re-run limit, and a CI check
-  keeps every such handoff there.
-- **The release scope gate refuses a waived criterion that is still marked blocked.** Such a
-  row let a release pass while the burnup still listed it as held. A test also pins the
-  approved-waiver list to the ledger's waived criteria, so a waiver removed from the ledger
-  cannot leave its approval behind.
 - **A stdio backend that dies before `initialize` is reported at once, with its exit status.**
   It used to wait out the request timeout and report a timeout, with the child's stderr already
   discarded. The error now names the exit status and points at the gateway log, where one record
@@ -202,10 +178,6 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   `C:\...` apart, so it reported every stdio backend's command missing. It now uses the
   platform separator and, on Windows, also the `.exe` name a spawn resolves a bare
   command to. (#524)
-- **The `Windows check` CI job runs tests.** It compiles every test target for Windows
-  and runs the library and binary unit tests, except `gateway::` and
-  `personal_accounts::`, whose fixtures open stores that refuse on non-unix (#1142). Before,
-  it ran `cargo check` only. (#524)
 
 ### Security
 
@@ -227,9 +199,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   SSRF module path, and blocking by controls that are opt-in or observe-only. It now cites
   request-path and config-load controls (plus release-time supply-chain controls for ASI04),
   states which are on by default, adds the 4.0 multi-user controls, uses the 2026 OWASP ASI
-  risk names, and reads 2/10 COVERED, 8/10 PARTIAL.
-  CI fails when it cites a path or test that no longer exists.
-  Withholding poisoned tool descriptors is tracked in #1441.
+  risk names, and reads 3/10 COVERED, 7/10 PARTIAL.
 
 - **Task calls on `POST /mcp/{name}` are refused instead of forwarded.** The route passed
   `tasks/*` (and `subscriptions/listen` naming `taskIds`) to the backend with no owner check,
@@ -6071,17 +6041,12 @@ Router guards: the direct-route response firewall reads the tool name from the v
 > API key names and `write` identity grants refuse a start rather than warning. The first start from a 3.x install prints the changes that
 > need an operator action.
 
-> **What the performance numbers are, and are not.** The 4.0.0 comparison against
-> 3.5.0 is a component benchmark, not an end-to-end one. It measures in-process
-> work with `criterion` — no wire, no backend, no queue — and reports a point
-> estimate with a bootstrap confidence interval. It therefore produces **no P50
-> and no P99**: a confidence interval is not a percentile, and the repository has
-> no client-to-backend harness at any version to take percentiles from. What the
-> measurement does support: over the 47 cases 3.5.0 and 4.0.0 share, the worst
-> regression is +6.07% (`session_sandbox/check_tool_denied`, 86.27 ns to 94.18 ns)
-> and the largest movement is a 67% improvement. Nothing approaches the 5% P50 or
-> 10% P99 budgets those bounds were written against. Read it as headroom on
-> component cost, and do not quote it as end-to-end latency.
+> **Speed.** A tool call through 4.0 is slower than through 3.5.0, and work on it is
+> going on. In the latest run of `benchmarks/workload/`, on 2026-12-24 on a GitHub ARM
+> runner, the median call took 0.873 ms against 0.691 ms
+> ([run](https://github.com/MikkoParkkola/mcp-gateway/actions/runs/51638550020)). That run
+> was a diagnostic with too much spread to be graded, so read it as a direction. The
+> graded figure comes with the release.
 
 ### Added
 
@@ -6148,12 +6113,10 @@ Router guards: the direct-route response firewall reads the tool name from the v
   **The tasks extension is advertised on the 2026-07-28 surface.**
   `server/discover` lists `io.modelcontextprotocol/tasks` in its capabilities, so a
   modern client can run a long `tools/call` as a task, poll it with `tasks/get`,
-  and stop it with `tasks/cancel`; `tasks/update` is answered, but a task takes no
-  input responses in 4.0.0. A task belongs to the caller that created it,
-  and a returned handle still resolves after a restart within its retention window.
-  The legacy `initialize` result does not carry the extension. The task model is
-  knowingly short of the full extension specification in 4.0.0; MIK-7311 owns
-  completing it.
+  answer its questions with `tasks/update`, and stop it with `tasks/cancel`. A task
+  belongs to the caller that created it, and a returned handle still resolves after a
+  restart within its retention window. The legacy `initialize` result does not carry
+  the extension.
 
 ### Changed
 
@@ -6248,7 +6211,7 @@ Router guards: the direct-route response firewall reads the tool name from the v
 
 - **A backend that would send credentials in cleartext is refused at config load** (code-scanning alerts #90, #91): an enabled backend whose `http_url` or `a2a_url` is `http://` against a host off this machine, and whose configuration is credential-bearing — an `oauth` section (including one with `enabled: false`), identity propagation, secret injection, any static header whatever its name, or userinfo or a query string in the URL — no longer starts the gateway. The predicate is deliberately blunt: a header named `X-Trace-Id` and a query of `?page=2` trip it too, because whether a given header or query carries a secret is not decidable at config load, and a name list would only catch the operators who guessed the same names we did. Such a credential is readable by every host on the path and replayable for as long as it is valid, and a config typo should not be what decides that. Loopback is exempt, decided by the same classifier the Origin gate uses. **Breaking for operators pointing any of that configuration at a plain-`http` internal host**: use TLS, or set `allow_cleartext_credentials: true` on that backend to accept the exposure. The refusal names the backend and never echoes the URL, which is the credential-bearing string.
 
-- **Destructive meta-tools are refused over stdio** (MIK-7246): `gateway_kill_server` carries `destructiveHint: true`, and the gateway asks the operator to confirm such a call before running it. That ask travels over the elicitation channel, which only the HTTP transport has — stdio speaks to one process over two pipes and can reach nobody. A destructive tool called over stdio is now refused with `-32001` and a message naming the action, rather than executed with a warning. **Breaking for stdio operators who kill backends through the gateway**: reach the management tools over the HTTP listener with a client that answers `elicitation/create`, or change the backend's configuration directly. Neither an unobtainable confirmation nor an operator decline counts against the caller's failure budget — the gate working is not the client misbehaving.
+- **Destructive meta-tools are refused over stdio:** `gateway_kill_server` carries `destructiveHint: true`, and the gateway asks the operator to confirm such a call before running it. That ask travels over the elicitation channel, which only the HTTP transport has — stdio speaks to one process over two pipes and can reach nobody. A destructive tool called over stdio is now refused with `-32001` and a message naming the action, rather than executed with a warning. **Breaking for stdio operators who kill backends through the gateway**: reach the management tools over the HTTP listener with a client that answers `elicitation/create`, or change the backend's configuration directly. Neither an unobtainable confirmation nor an operator decline counts against the caller's failure budget — the gate working is not the client misbehaving.
 
 - **OAuth credentials are keyed by the authorization server that granted
   them.** MCP 2026-07-28 requires a client to key persisted credentials by the

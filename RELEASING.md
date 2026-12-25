@@ -119,6 +119,14 @@ or its mention removed from the draft.
 5. Give every Security entry in the new heading the versions it affects and what an operator
    has to do, or "no action" when there is nothing to do. Fragment bullets already carry this
    (checked above by `check_security_fragments.py`); the older section's bullets do not.
+   Some bullets copied from beta.1 and beta.2 no longer describe 4.0. Correct them in the copy, and
+   drop tracker ids there, which the hygiene check refuses in new lines:
+   - "WebSocket is not a configurable backend transport": leave out; `url` takes `ws://` and `wss://`.
+   - The required audit log: it rotates, and is on by default with auth on, so no
+     `enabled: true` is needed.
+   - "A config or env file other users can read": Windows checks files too, by their access list.
+   - Attestation: `enforce` is accepted, and covers the direct route.
+   - Cost budgets: a blocked budget opens again at the host's local midnight, not at UTC midnight.
 6. Add a new empty `## [Unreleased]` above.
 7. Check the Known limitations section of `docs/release/v4.0.0-release-notes-DRAFT.md`.
    Every MIK id named there must be open and in a milestone later than 4.0.0 (4.0.1 or after).
