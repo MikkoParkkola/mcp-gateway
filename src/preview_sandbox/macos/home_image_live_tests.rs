@@ -47,6 +47,44 @@ fn the_reader_accepts_this_machines_whole_listing() {
     );
 }
 
+/// The real tool around a create that ends as 8 of 8 failed ones did (macOS
+/// 26.7.3): the image attached to be formatted, its file gone, exit 1. The
+/// refused make leaves nothing of it attached, and no folder.
+#[test]
+fn a_create_that_fails_leaves_nothing_attached() {
+    let _serial = serial();
+    let (temp, dir, path) = preview_dir();
+    let image = dir.image_path();
+    let failing = fake(
+        temp.path(),
+        "[ \"$1\" = create ] || exec /usr/bin/hdiutil \"$@\"\n\
+         for image in \"$@\"; do :; done\n\
+         /usr/bin/hdiutil \"$@\" || exit 1\n\
+         /usr/bin/hdiutil attach -nomount \"$image\" > \"$0.disk\"\n\
+         rm \"$image\"; exit 1\n",
+    );
+    let disk = std::path::PathBuf::from(&failing.lead[0]).with_added_extension("disk");
+    let tool = Hdiutil {
+        program: failing.program,
+        lead: failing.lead,
+        ..Hdiutil::system()
+    };
+    let made = Image::make(&tool, dir);
+    let left = super::super::bound(&Hdiutil::system(), &image);
+    let attached = std::fs::read_to_string(&disk).expect("the script attached the image");
+    let attached = attached.split_whitespace().next().unwrap_or_default();
+    if !left.none() {
+        raw_detach(std::path::Path::new(attached));
+    }
+    assert!(
+        attached.starts_with("/dev/disk"),
+        "premise: {attached:?} was attached"
+    );
+    assert!(made.is_err(), "the create failed");
+    assert!(left.none(), "still attached: {left:?}");
+    assert!(!path.exists(), "the folder is removed");
+}
+
 #[test]
 fn a_detach_that_fails_keeps_the_directory() {
     let _serial = serial();
