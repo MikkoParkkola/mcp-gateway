@@ -48,14 +48,19 @@ async fn registration_endpoint() -> (String, Arc<AtomicBool>) {
 /// A sign-in server that announces no PKCE methods, or only `plain`, is
 /// refused before a client is registered there or any link is shown (MCP
 /// 2025-11-25, basic/authorization). The error names the backend and the fix.
+/// The `plain` round also holds the callback port: the refusal comes before
+/// anything would listen there, so it is the S256 one, not a bind error.
 #[tokio::test]
 async fn a_sign_in_server_without_s256_is_refused_before_registration() {
+    let busy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let held = busy.local_addr().unwrap().port();
     for methods in [None, Some(&["plain"][..])] {
         let dir = tempfile::tempdir().unwrap();
         let (issuer, forms) = token_endpoint(Some("access-a")).await;
         let (registration, asked) = registration_endpoint().await;
         let mut login = client(dir.path(), Some(&issuer));
         announce(&mut login, &issuer, methods);
+        login.callback_port = methods.map(|_| held);
         login.auth_metadata.as_mut().unwrap().registration_endpoint = Some(registration);
         *login.client_id.write() = None;
         *login.client_id_source.write() = None;
@@ -71,7 +76,7 @@ async fn a_sign_in_server_without_s256_is_refused_before_registration() {
         for part in [
             BACKEND,
             "does not announce S256",
-            "Ask that server's operator",
+            "Ask that server's operator to support S256, then list it",
         ] {
             assert!(error.contains(part), "{methods:?}: {part:?} in {error}");
         }
@@ -120,6 +125,26 @@ async fn a_signed_in_user_still_renews_without_s256() {
     let forms = forms.lock().unwrap().clone();
     assert_eq!(forms.len(), 1, "{forms:?}");
     assert_eq!(forms[0]["grant_type"], "refresh_token");
+}
+
+/// A backend that signs in with its own id and secret sends no challenge and
+/// involves no person: it gets its token where S256 is not announced.
+#[tokio::test]
+async fn client_credentials_still_get_a_token_without_s256() {
+    let dir = tempfile::tempdir().unwrap();
+    let (issuer, forms) = token_endpoint(Some("access-c")).await;
+    let mut login = client(dir.path(), Some(&issuer));
+    announce(&mut login, &issuer, None);
+    login.auth_metadata.as_mut().unwrap().grant_types_supported =
+        vec!["client_credentials".to_string()];
+
+    let renewal = login.attempt_background_renewal().await;
+
+    assert_eq!(renewal, super::renewal::Renewal::Renewed);
+    assert_eq!(login.get_token().await.expect("has a token"), "access-c");
+    let forms = forms.lock().unwrap().clone();
+    assert_eq!(forms.len(), 1, "{forms:?}");
+    assert_eq!(forms[0]["grant_type"], "client_credentials");
 }
 
 /// A callback port some other listener already holds ends the login at once,

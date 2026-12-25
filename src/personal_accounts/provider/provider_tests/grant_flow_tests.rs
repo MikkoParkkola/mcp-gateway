@@ -215,7 +215,11 @@ fn a_provider_without_s256_refuses_sign_in_and_still_renews() {
             Err(ProviderRefreshError::Unavailable),
             "{methods:?}"
         );
-        for part in ["workspace", "does not announce S256"] {
+        for part in [
+            "workspace",
+            "does not announce S256",
+            "Ask that server's operator to support S256, then list it",
+        ] {
             assert!(logged.contains(part), "{methods:?}: {part:?} in {logged}");
         }
 
