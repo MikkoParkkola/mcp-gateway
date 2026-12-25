@@ -105,7 +105,10 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
         reason,
     };
     let (epoch, seen) = (job.decisions.lock_epoch(), job.epoch);
-    let done = tokio::task::spawn_blocking(move || {
+    let Some(after) = After::of(&job, &backend, &operation) else {
+        return not_available_yet();
+    };
+    write_then_finish(after, move || {
         let target = Target {
             root: &found.root,
             relative: &found.relative,
@@ -118,16 +121,7 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
             recorder.record(plan, stage)
         })
     })
-    .await;
-    match done {
-        Ok(Ok(written)) => committed(&job, &backend, written, &operation).await,
-        Ok(Err(why)) => refusal(&why),
-        Err(_) => resolve_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "lock_write_failed",
-            "the write stopped unexpectedly; whether the lock changed is not known, check the lock file",
-        ),
-    }
+    .await
 }
 
 /// An id shared by an approval's intent and outcome events: unique per
@@ -233,16 +227,103 @@ impl Recorder {
     }
 }
 
-/// After the write: refresh and reload from the lock just written while the
-/// sidecar is still held, drop the item from the set before the answer, and
-/// remember the outcome for a retry whose answer was lost.
-pub(super) async fn committed(
-    job: &Accepting<'_>,
-    backend: &Arc<crate::capability::CapabilityBackend>,
-    written: Written,
-    operation: &str,
+/// What the work after a lock write needs, owned, so it runs in a task of
+/// its own that a client going away cannot stop.
+pub(super) struct After {
+    decisions: Arc<Shared>,
+    live: Arc<crate::capability::CapabilityBackend>,
+    backend: String,
+    id: String,
+    kind: FindingKind,
+    /// The accepted finding's root, path and digest; none for a lock item.
+    accepted: Option<(String, String, String)>,
+    scope_digest: String,
+    operation: String,
+}
+
+impl After {
+    /// From the accept `job` on `live`, under `operation`; `None` while the
+    /// gateway holds no decision set.
+    pub(super) fn of(
+        job: &Accepting<'_>,
+        live: &Arc<crate::capability::CapabilityBackend>,
+        operation: &str,
+    ) -> Option<Self> {
+        let found = job.found;
+        let (root, relative) = (found.root.clone(), found.relative.clone());
+        let key = (root, relative, found.digest.clone());
+        let accepted = (!found.kind.about_the_lock()).then_some(key);
+        Some(Self {
+            decisions: Arc::clone(job.state.meta_mcp.decisions()?),
+            live: Arc::clone(live),
+            backend: job.backend.to_owned(),
+            id: job.id.to_owned(),
+            kind: found.kind,
+            accepted,
+            scope_digest: job.request.scope_digest.clone(),
+            operation: operation.to_owned(),
+        })
+    }
+}
+
+/// Run `write` and all that follows it as one detached task; the handler only
+/// waits for the answer. If the write or the work after it stops unexpectedly
+/// (a panic), the task itself reads the lock again and turns off what it
+/// refuses before the error answer, so a client gone by then changes nothing.
+pub(super) async fn write_then_finish(
+    after: After,
+    write: impl FnOnce() -> Result<Written, Refusal> + Send + 'static,
 ) -> Response {
-    backend.refresh_lock().await;
+    let task = tokio::spawn(async move {
+        let live = Arc::clone(&after.live);
+        let finished = match tokio::task::spawn_blocking(write).await {
+            Ok(Ok(written)) => {
+                let finishing = std::panic::AssertUnwindSafe(finish(after, written));
+                futures::FutureExt::catch_unwind(finishing).await.ok()
+            }
+            Ok(Err(why)) => return Err(why),
+            Err(_) => None,
+        };
+        if finished.is_none() {
+            // The lock may be renamed by now: judged by it, not the old one.
+            live.refresh_lock().await;
+            live.sweep_refused().await;
+        }
+        Ok(finished)
+    });
+    match task.await {
+        Ok(Ok(Some(body))) => Json(body).into_response(),
+        Ok(Err(why)) => refusal(&why),
+        Ok(Ok(None)) | Err(_) => resolve_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "lock_write_failed",
+            "the write stopped unexpectedly; whether the lock changed is not known, check the lock file",
+        ),
+    }
+}
+
+/// After the write, with the sidecar still held: keep the written lock in
+/// force unless the disk shows another, turn off what it refuses, reload,
+/// retire the finding accepted, and remember the outcome for a retry whose
+/// answer was lost. The answer.
+async fn finish(after: After, written: Written) -> serde_json::Value {
+    let After {
+        decisions,
+        live: backend,
+        backend: name,
+        id,
+        kind,
+        accepted,
+        scope_digest,
+        operation,
+    } = after;
+    backend.refresh_after_write(written.lock.clone()).await;
+    let off = backend.sweep_refused().await;
+    // Before the reload: a finding it makes afresh for the same bytes under a
+    // newer lock stays, and a failed reload still leaves this one retired.
+    if let Some((root, relative, digest)) = &accepted {
+        backend.retire_finding(root, relative, digest);
+    }
     let reloaded = match backend.reload().await {
         Ok(_) => true,
         Err(error) => {
@@ -253,19 +334,11 @@ pub(super) async fn committed(
     // The scan reads files: off the async workers. A failed read leaves the
     // changes as they were rather than emptying them.
     let current = tokio::task::spawn_blocking({
-        let backend = Arc::clone(backend);
+        let backend = Arc::clone(&backend);
         move || super::capability_changes(&backend)
     })
     .await
     .ok();
-    job.decisions.update(|set| {
-        set.set_capability_findings(job.backend, backend.held_lock_files());
-        if let (Some((changes, unjudged)), Ok(now)) = (current, crate::clock::utc_now()) {
-            set.set_capability_unreadable(job.backend, unjudged);
-            set.set_capability_changes(job.backend, changes, now);
-        }
-        set.republish();
-    });
     // Only an event that was appended is cited; otherwise the intent stands
     // and the lock file is the ground truth.
     let event_id = if written.recorded {
@@ -273,41 +346,50 @@ pub(super) async fn committed(
     } else {
         format!("{operation}-intent")
     };
-    job.decisions.remember(
-        job.id,
+    let status = ApprovalStatus {
+        audit_recorded: written.recorded,
+        reloaded,
+        off,
+    };
+    // Before the update below drops the item: a retry then finds one or the
+    // other. A tick during the reload can drop it sooner; that retry is a 404.
+    decisions.remember(
+        &id,
         Outcome {
-            kind: if job.found.kind.about_the_lock() {
+            kind: if kind.about_the_lock() {
                 OutcomeKind::Migration
             } else {
                 OutcomeKind::Capability
             },
             event_id: event_id.clone(),
-            scope_digest: job.request.scope_digest.clone(),
-            status: Some(ApprovalStatus {
-                audit_recorded: written.recorded,
-                reloaded,
-            }),
+            scope_digest,
+            status: Some(status.clone()),
         },
     );
+    decisions.update(|set| {
+        set.set_capability_findings(&name, backend.held_lock_files());
+        if let (Some((changes, unjudged)), Ok(now)) = (current, crate::clock::utc_now()) {
+            set.set_capability_unreadable(&name, unjudged);
+            set.set_capability_changes(&name, changes, now);
+        }
+        set.republish();
+    });
     tracing::info!(
         capability = %written.entry.name,
         lock = %written.lock_digest,
         "a capability was approved into the lock"
     );
-    let status = ApprovalStatus {
-        audit_recorded: written.recorded,
-        reloaded,
-    };
     drop(written);
-    Json(answer(&event_id, status, false)).into_response()
+    answer(&event_id, &status, false)
 }
 
 /// The answer to an accept, first or replayed: `audit_recorded` says whether
 /// the outcome event was appended (if not, `event_id` is the intent's) and
-/// `reloaded` whether the reload right after the lock commit worked.
+/// `reloaded` whether the reload right after the lock commit worked, and
+/// `off` the files the accept stopped serving because the lock refuses them.
 pub(super) fn answer(
     event_id: &str,
-    status: ApprovalStatus,
+    status: &ApprovalStatus,
     already_recorded: bool,
 ) -> serde_json::Value {
     let mut body = json!({
@@ -316,6 +398,7 @@ pub(super) fn answer(
         "event_id": event_id,
         "audit_recorded": status.audit_recorded,
         "reloaded": status.reloaded,
+        "off": status.off,
     });
     if already_recorded {
         body["already_recorded"] = json!(true);

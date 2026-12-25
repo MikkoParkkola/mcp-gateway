@@ -220,7 +220,8 @@ On a backend with identity propagation (each caller has its own catalogue), the 
 the argument keys. Whatever its value, a tool the caller's own catalogue withholds (an invalid
 `inputSchema`, a poisoned description) or does not list answers JSON-RPC `-32601`, exactly as a
 name the gateway does not know, and nothing is sent. The shared catalogue is never consulted for
-it. See [`upgrading.d/8356.md`](../upgrading.d/8356.md).
+it. See "Per-user backends answer from the caller's own catalogue" in
+[the upgrade guide](UPGRADING-4.0.md).
 
 ## Tools with a poisoned description
 

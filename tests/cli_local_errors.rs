@@ -20,6 +20,8 @@ mod pty;
 mod scenarios;
 #[path = "common/stream.rs"]
 mod stream;
+#[path = "common/upgrading_entry.rs"]
+mod upgrading_entry;
 
 use std::path::Path;
 use std::process::Output;

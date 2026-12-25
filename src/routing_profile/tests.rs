@@ -20,6 +20,38 @@ fn profile_from(
     RoutingProfile::from_config("test", &cfg)
 }
 
+// ── shared lookups ───────────────────────────────────────────────────
+
+/// Every lookup of the shared form answers as the copying one does, whether
+/// or not the name is configured.
+#[test]
+fn a_shared_lookup_answers_as_a_copied_one() {
+    let restricted = RoutingProfileConfig {
+        description: "Reads only".to_string(),
+        allow_tools: Some(vec!["read*".to_string()]),
+        ..RoutingProfileConfig::default()
+    };
+    let configs = HashMap::from([("reader".to_string(), restricted)]);
+    for registry in [
+        ProfileRegistry::default(),
+        ProfileRegistry::from_config(&HashMap::new(), "open"),
+        ProfileRegistry::from_config(&configs, "reader"),
+        ProfileRegistry::from_config(&configs, "missing"),
+    ] {
+        for name in ["default", "open", "reader", "missing", ""] {
+            let (shared, copied) = (registry.get_shared(name), registry.get(name));
+            assert_eq!(shared.describe(), copied.describe(), "{name}");
+            for tool in ["read_file", "write_file"] {
+                assert_eq!(
+                    shared.check("fs", tool),
+                    copied.check("fs", tool),
+                    "{name} {tool}"
+                );
+            }
+        }
+    }
+}
+
 // ── allow_all profile ────────────────────────────────────────────────
 
 #[test]
