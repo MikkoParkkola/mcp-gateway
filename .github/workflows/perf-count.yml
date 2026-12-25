@@ -1,10 +1,10 @@
-name: Perf combined tree (diagnostic)
+name: Profile-guided build (diagnostic)
 
-# Throwaway branch only, never merged. All open speed changes in one tree
-# against v3.5.0. The expected results are written in the commit message.
+# Throwaway branch only, never merged. The line tip built from a profile against
+# the plain line tip and v3.5.0. The expected result is in the commit message.
 on:
   push:
-    branches: ["throwaway/perf-handover-*"]
+    branches: ["throwaway/perf-handover-pgo-*"]
 
 permissions:
   contents: read
@@ -14,33 +14,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  combined:
-    name: Combined tree, ${{ matrix.part }} (grades nothing)
-    runs-on: ${{ matrix.machine }}
-    timeout-minutes: 340
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        include:
-          - { part: names-1, machine: ubuntu-24.04-arm }
-          - { part: names-2, machine: ubuntu-24.04-arm }
+  pgo:
+    name: Profile-guided build (grades nothing)
+    runs-on: ubuntu-24.04-arm
+    # Four builds of 5 to 25 minutes and 20 minutes of calls.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          components: llvm-tools
       - name: Measure, results in this log
-        run: bash benchmarks/workload-trial/names.sh "$RUNNER_TEMP/names"
-      - name: Keep the counts and samples
+        run: bash benchmarks/workload-trial/pgo.sh "$RUNNER_TEMP/pgo"
+      - name: Keep the times and the profile
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.part }}
+          name: pgo-1
           path: |
-            ${{ runner.temp }}/names/*.txt
-            ${{ runner.temp }}/names/*.json
-            ${{ runner.temp }}/names/*.stat.[0-9]
-            ${{ runner.temp }}/names/*.stat.[0-9][0-9]
+            ${{ runner.temp }}/pgo/*.json
+            ${{ runner.temp }}/pgo/tip.profdata
           retention-days: 30
