@@ -39,6 +39,9 @@ def default_signals():
 
 
 MIB = 1024 * 1024
+# How long a row waits for something that must happen. A hang guard, never the property under test: one gate run takes
+# about a second and starts some twenty processes, which a busy runner has stretched past ten seconds.
+HANG_S = 120
 KEYS = (
     "cgroup", "page_size", "swap_out_mib", "swap_in_mib", "peak_mib",
     "leftovers", "cmd_status", "verdict", "swap_free_mib", "psi_some_avg10",
@@ -73,11 +76,12 @@ class Fixture:
                                  "full avg10=0.10 avg60=0.00 avg300=0.00 total=1\n")
         self.cfg.update(overrides)
         if self.cfg["setup_delay"]:
-            self.cfg["setup_sleep"] = note_wait("setup sleep", 0.4)
+            self.cfg["setup_poll"] = note_wait("setup release poll sleep", 0.01)
         if self.cfg["mode"] in ("signal", "descendant"):
             self.cfg["child_poll"] = note_wait("child poll sleep", 0.01)
         if self.cfg["mode"] == "descendant":
-            self.cfg["grandchild_sleep"] = note_wait("grandchild sleep", 30)
+            # Outlives every bound of its row: a grandchild that ended by itself would look like one the gate stopped.
+            self.cfg["grandchild_sleep"] = note_wait("grandchild sleep", 3 * HANG_S)
         names = ("mkdir", "rmdir", "tee", "cat", "awk", "sed", "grep", "wc", "head", "tail", "cut", "getconf")
         self.cfg["real"] = {name: shutil.which(name) for name in names}
         (self.base / "config.json").write_text(json.dumps(self.cfg))
@@ -121,7 +125,7 @@ class Fixture:
                                      text=True, start_new_session=True, preexec_fn=default_signals)
 
     # A hang guard only, never the property under test: a gate that never returns still fails it, a slow runner does not.
-    def finish(self, timeout=30):
+    def finish(self, timeout=HANG_S):
         timeout = self.note_wait("subprocess timeout", timeout)
         try:
             stdout, stderr = self.proc.communicate(timeout=timeout)
@@ -165,12 +169,16 @@ class CompileCgroup(unittest.TestCase):
         self.waits = []
         # A row that never returns (one pre-fix run sat 57 minutes in a signal row, its cleanup never reached) prints
         # every thread's stack and ends the suite instead of holding the runner until the job timeout. Registered
-        # first, so it is cancelled last and still covers the fixture cleanups.
-        faulthandler.dump_traceback_later(self.note_wait("row hang budget", 300), exit=True)
+        # first, so it is cancelled last and still covers the fixture cleanups. Every fixture starts it afresh, so a
+        # row of many gate runs (fourteen in G6) is not ended for being long on a busy runner.
+        self.arm_hang_budget()
         self.addCleanup(faulthandler.cancel_dump_traceback_later)
         # Cleanups run in reverse order, so report after fixture cleanup, even
         # when the test or a later cleanup fails.
         self.addCleanup(self.report_timing)
+
+    def arm_hang_budget(self):
+        faulthandler.dump_traceback_later(self.note_wait("hang budget per gate run", 4 * HANG_S), exit=True)
 
     def note_wait(self, name, value):
         entry = f"{name}={value!r}s"
@@ -184,6 +192,7 @@ class CompileCgroup(unittest.TestCase):
               f"waits: {', '.join(self.waits) or 'none'}", file=sys.stderr, flush=True)
 
     def fixture(self, **kwargs):
+        self.arm_hang_budget()
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         fixture = Fixture(temporary.name, self._testMethodName, self.note_wait, **kwargs)
@@ -348,13 +357,12 @@ class CompileCgroup(unittest.TestCase):
         fixture = self.fixture(empty_after=None)
         fixture.start()
         done = fixture.finish()
+        # The bound is the hang guard: this row proves on the real clock that the gate gives up. That it gives up at
+        # MEM_KILL_WAIT_S and not at its own default is R11's, on a clock the row owns: a busy runner can spend the
+        # few seconds between the two on starting processes alone.
         self.assertFalse(fixture.timed_out, "gate never gave up on a cgroup that never empties")
-        # The fixture's kill wait is 1 s (measured 2.05-2.51 s at load ~60). The bound stays under the gate's 10 s
-        # default, so a gate that ignores MEM_KILL_WAIT_S fails as well as one that never gives up.
-        self.assertLessEqual(fixture.elapsed, 8,
-                             f"gate exceeded the kill-wait bound plus slack: took {fixture.elapsed:.2f}s, bound {8:.2f}s")
         self.assertNotEqual(done.returncode, 0, "a cgroup that never empties must fail")
-        self.assertIn("could not be emptied", done.stdout + done.stderr)
+        self.assertIn("could not be emptied within 1 seconds", done.stdout + done.stderr)
         record = self.record(fixture, done)
         self.assertNotEqual(record["verdict"], "pass")
         self.assertEqual(record["leftovers"], "2")
@@ -373,6 +381,8 @@ class CompileCgroup(unittest.TestCase):
 
     def test_G10d_waits_for_third_poll(self):
         fixture = self.fixture(empty_after=3, leftovers=3)
+        # Counts polls, not seconds: with the fixture's 1 s a busy runner fits only two polls before the deadline.
+        fixture.set_wait("MEM_KILL_WAIT_S", str(HANG_S))
         done = fixture.run()
         self.assertIn("poll:3", fixture.events(), "gate did not wait for the third process-list poll")
         self.assert_cleanup_order(fixture)
@@ -414,12 +424,7 @@ class CompileCgroup(unittest.TestCase):
             with self.subTest(signal=sig.name):
                 fixture = self.fixture(mode="signal")
                 fixture.start()
-                deadline = time.monotonic() + self.note_wait("signal readiness wait", 30)
-                poll = self.note_wait("signal readiness poll sleep", 0.01)
-                while (not (fixture.base / "ready").exists() and fixture.proc.poll() is None
-                       and time.monotonic() < deadline):
-                    time.sleep(poll)
-                self.assertTrue((fixture.base / "ready").exists(), "CMD never became ready to receive a signal")
+                self.wait_for(fixture, "ready")
                 os.kill(fixture.proc.pid, sig)  # Only the gate; never broadcast to the child.
                 done = fixture.finish()
                 marker = fixture.base / "signal"
@@ -472,13 +477,22 @@ class CompileCgroup(unittest.TestCase):
         return [json.loads(line) for line in (fixture.base / "sudo.jsonl").read_text().splitlines()]
 
     def wait_for(self, fixture, marker):
-        deadline = time.monotonic() + self.note_wait(f"{marker} wait", 30)
-        poll = self.note_wait(f"{marker} poll sleep", 0.01)
-        while not (fixture.base / marker).exists() and time.monotonic() < deadline:
+        self.wait_until(fixture, marker, (fixture.base / marker).exists)
+
+    def wait_until(self, fixture, what, reached):
+        deadline = time.monotonic() + self.note_wait(f"{what} wait", HANG_S)
+        poll = self.note_wait(f"{what} poll sleep", 0.01)
+        while not (done := reached()) and time.monotonic() < deadline:
             if fixture.proc.poll() is not None:
+                done = reached()
                 break
             time.sleep(poll)
-        self.assertTrue((fixture.base / marker).exists(), f"fixture never reached {marker}")
+        self.assertTrue(done, f"fixture never reached {what}")
+
+    def gate_sleeps(self, fixture):
+        """Whether the kernel shows the gate asleep: blocked in a system call, not running or waiting for a core."""
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(fixture.proc.pid)], capture_output=True, text=True)
+        return state.stdout.strip().startswith("S")
 
     def shell_hook(self, fixture, source, poll=None):
         if poll is not None:
@@ -534,8 +548,10 @@ class CompileCgroup(unittest.TestCase):
             with self.subTest(signal=sig.name):
                 fixture = self.fixture(setup_delay=True)
                 fixture.start()
+                # Setup stands still in mkdir until the signal is sent, however long this process waits for a core.
                 self.wait_for(fixture, "setup-ready")
                 os.kill(fixture.proc.pid, sig)
+                (fixture.base / "setup-release").touch()
                 done = fixture.finish()
                 self.assertFalse((fixture.base / "command.json").exists(), "CMD ran after setup was interrupted")
                 record = self.record(fixture, done)
@@ -570,9 +586,10 @@ wait() {
 
     def test_R7_term_reaches_grandchild(self):
         fixture = self.fixture(mode="descendant")
-        # A 20 s kill wait and an 8 s bound: a cleanup that waits out the configured wait, or the 10 s default, fails;
-        # a correct one ends in about a second.
-        fixture.set_wait("MEM_KILL_WAIT_S", "20")
+        # The kill wait and the grandchild's own life are both far past the bound: a cleanup that waits out either one
+        # fails, and a correct one, about a second long, has a minute.
+        bound = HANG_S / 2
+        fixture.set_wait("MEM_KILL_WAIT_S", str(3 * HANG_S))
         fixture.start()
         self.wait_for(fixture, "ready")
         grandchild = int((fixture.base / "grandchild").read_text())
@@ -581,8 +598,8 @@ wait() {
         done = fixture.finish()
         self.assertFalse(fixture.timed_out, "gate hung on the unsignalled grandchild")
         elapsed = time.monotonic() - started
-        self.assertLess(elapsed, 8,
-                        f"signal cleanup waited on the kill wait: took {elapsed:.2f}s, bound {8:.2f}s")
+        self.assertLess(elapsed, bound,
+                        f"signal cleanup waited on the kill wait: took {elapsed:.2f}s, bound {bound:.2f}s")
         with self.assertRaises(ProcessLookupError, msg="grandchild survived TERM to the gate"):
             os.kill(grandchild, 0)
         self.assertEqual(done.returncode, 128 + signal.SIGTERM)
@@ -678,7 +695,8 @@ fi' DEBUG
         self.assert_cleanup_order(fixture)
 
     def test_R15_interrupted_wait_keeps_immediate_child_exit(self):
-        for repetition in range(20):
+        # Twenty runs were for a race the row could miss. Now every run reaches it, so a few show it is no accident.
+        for repetition in range(3):
             with self.subTest(repetition=repetition):
                 fixture = self.fixture(mode="signal", signal_status=7)
                 # Hold the forwarding trap until the child has exited. The
@@ -705,6 +723,9 @@ wait() {
                 fixture.start()
                 self.wait_for(fixture, "ready")
                 self.wait_for(fixture, "waiting")
+                # The marker comes just before the builtin wait. On a busy runner the signal overtook the gate there:
+                # the trap ran first and the wait was never interrupted. Asleep after the marker is inside the wait.
+                self.wait_until(fixture, "gate asleep in wait", lambda: self.gate_sleeps(fixture))
                 os.kill(fixture.proc.pid, signal.SIGTERM)
                 done = fixture.finish()
                 self.assertEqual((fixture.base / "signal").read_text(), "SIGTERM")
