@@ -618,9 +618,18 @@ pub async fn start_macos_with_helper(
     gateway: &std::path::Path,
     target: &Target,
     extra: &[PathBuf],
+    deadline: tokio::time::Instant,
+    ca_bundle: Option<OsString>,
 ) -> Result<Started, Refusal> {
     check(target)?;
-    macos::launch::start(gateway.to_owned(), target.clone(), extra.to_vec())
+    let request = macos::launch::Request {
+        gateway: gateway.to_owned(),
+        target: target.clone(),
+        extra: extra.to_vec(),
+        deadline,
+        ca_bundle,
+    };
+    macos::launch::start(request)
         .await
         .map_err(|failed| failed.refusal)
 }

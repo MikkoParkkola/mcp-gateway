@@ -6,10 +6,12 @@
 //! one fetch slot behind it. The fetch that holds the slot attaches its
 //! preview's proxy, and every connection is handed to that proxy's own
 //! service unchanged. [`FRONT`] keeps one front for the gateway's whole
-//! life; nothing calls it until the macOS fetch is switched on.
+//! life; only the test door's fetch uses it until macOS previews are on.
 
 use std::io;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+#[cfg(test)]
+use std::net::SocketAddr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -44,6 +46,8 @@ const DRAIN: usize = 16 * 1024;
 /// not this type's.
 pub(crate) struct Front {
     port: u16,
+    /// Each listener's own address, for the rows.
+    #[cfg(test)]
     addrs: Vec<SocketAddr>,
     attached: Slot,
     slot: Arc<Semaphore>,
@@ -115,8 +119,10 @@ impl Front {
         let (v4, v6) = loopback_pair()?;
         let port = v4.local_addr()?.port();
         let mut listeners = Vec::new();
+        #[cfg(test)]
         let mut addrs = Vec::new();
         for listener in std::iter::once(v4).chain(v6) {
+            #[cfg(test)]
             addrs.push(listener.local_addr()?);
             listener.set_nonblocking(true)?;
             listeners.push(TcpListener::from_std(listener)?);
@@ -130,6 +136,7 @@ impl Front {
             .collect();
         Ok(Self {
             port,
+            #[cfg(test)]
             addrs,
             attached,
             slot: Arc::new(Semaphore::new(1)),
@@ -142,9 +149,19 @@ impl Front {
         self.port
     }
 
-    /// Each listener's own address.
+    /// Each listener's own address, for the rows.
+    #[cfg(test)]
     pub(crate) fn local_addrs(&self) -> &[SocketAddr] {
         &self.addrs
+    }
+
+    /// The credential of the fetch that holds the slot, for the rows that
+    /// look for it where it must not be and use it once it must be dead.
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn live_credential(&self) -> Option<super::Credential> {
+        let shared = lock(&self.attached).clone()?;
+        let live = lock(&shared.live);
+        live.as_ref().map(|live| live.credential.clone())
     }
 
     /// Take the slot, waiting until `deadline`, and attach `proxy`: from

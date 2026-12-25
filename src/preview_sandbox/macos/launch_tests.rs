@@ -32,7 +32,7 @@ async fn rig(watched: bool) -> Rig {
     let temp = tempfile::tempdir().expect("a temporary base");
     let prepared = prepare_root(temp.path()).expect("the root is prepared");
     let mark = crate::ids::new_v4().simple().to_string();
-    let mut guard = Guard::new(Arc::clone(&prepared), mark.clone());
+    let mut guard = Guard::new(Arc::clone(&prepared), mark.clone(), host_scan);
     let dir = PreviewDir::make(prepared.root(), prepared.folder().path(), &mark)
         .expect("the preview folder");
     let image = guard
@@ -126,7 +126,8 @@ fn a_refusal_after_the_spawn_ends_the_group_and_the_home() {
 fn an_end_whose_scan_does_not_settle_keeps_the_home() {
     let _serial = real_tool_rows();
     let (_runtime, mut rig) = rig_on(true);
-    rig.guard.scanner = |_, _, _| false;
+    // The default is not clean and names nobody.
+    rig.guard.scanner = |_, _, _| Scanned::default();
     assert!(!rig.guard.finish(), "the end is not clean");
     assert!(rig.home.exists(), "the home is kept attached");
     assert!(gone_soon(rig.child), "the group kill still went out");

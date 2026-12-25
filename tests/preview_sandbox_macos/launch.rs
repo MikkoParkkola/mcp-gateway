@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mcp_gateway::preview_sandbox::{Started, Target, start_macos_with_helper};
+use mcp_gateway::preview_sandbox::{Refusal, Started, Target, start_macos_with_helper};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 
 use super::gateway_bin;
@@ -22,10 +22,15 @@ fn target(program: &str, args: &[&str]) -> Target {
     }
 }
 
+/// The launch's answer for `program args`; the deadline only bounds a fetch.
+async fn launched(program: &str, args: &[&str]) -> Result<Started, Refusal> {
+    let gateway = Path::new(gateway_bin::path());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+    start_macos_with_helper(gateway, &target(program, args), &[], deadline, None).await
+}
+
 async fn start(program: &str, args: &[&str]) -> Started {
-    start_macos_with_helper(Path::new(gateway_bin::path()), &target(program, args), &[])
-        .await
-        .expect("the preview starts")
+    launched(program, args).await.expect("the preview starts")
 }
 
 /// Whether a process with `pid` still exists (a zombie counts).
@@ -202,13 +207,9 @@ async fn a_program_outside_the_table_is_refused_before_anything_runs() {
     let tool = dir.path().join("tool");
     std::fs::write(&tool, "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let refused = start_macos_with_helper(
-        Path::new(gateway_bin::path()),
-        &target(tool.to_str().unwrap(), &[]),
-        &[],
-    )
-    .await
-    .expect_err("refused");
+    let refused = launched(tool.to_str().unwrap(), &[])
+        .await
+        .expect_err("refused");
     assert!(
         refused.to_string().contains("system tools and node"),
         "{refused}"

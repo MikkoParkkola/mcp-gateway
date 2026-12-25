@@ -8,7 +8,6 @@ use std::fs;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use super::control_client::{self, HELPER_BOUNDS};
@@ -17,38 +16,9 @@ use super::mounts::{PREVIEW_CONFIG, PROXY_SOCKET};
 use super::plan::{self, Limits, NpmFetch};
 use super::relay::{MAX_PAIRS, Relay};
 use crate::preview_sandbox::control_msg::{FetchStep, SetupStep};
-use crate::preview_sandbox::fetch_output::{last_line, read_tail};
+use crate::preview_sandbox::fetch_output::{drain, last_line};
 use crate::preview_sandbox::install::check_lock;
 use crate::preview_sandbox::npm::{self, Install, Run, Start};
-
-/// The fetch command's two output pipes, each drained on its own thread so a
-/// child writing a lot to one cannot block while the other is read. Joined
-/// only after the sweep, when every holder of either pipe is gone.
-pub(super) struct Drains {
-    out: JoinHandle<std::io::Result<Vec<u8>>>,
-    err: JoinHandle<std::io::Result<Vec<u8>>>,
-}
-
-/// Start draining `stdout` and `stderr`, each on its own thread to its last
-/// 64 KiB.
-pub(super) fn drain(
-    mut stdout: std::process::ChildStdout,
-    mut stderr: std::process::ChildStderr,
-) -> Drains {
-    let out = std::thread::spawn(move || read_tail(&mut stdout));
-    let err = std::thread::spawn(move || read_tail(&mut stderr));
-    Drains { out, err }
-}
-
-impl Drains {
-    /// Both tails, stdout's then stderr's; a failed read leaves that tail empty.
-    pub(super) fn join(self) -> (Vec<u8>, Vec<u8>) {
-        let tail = |handle: JoinHandle<std::io::Result<Vec<u8>>>| {
-            handle.join().ok().and_then(Result::ok).unwrap_or_default()
-        };
-        (tail(self.out), tail(self.err))
-    }
-}
 
 /// How long `ip link set lo up` may take.
 const LO_BOUND: Duration = Duration::from_secs(2);

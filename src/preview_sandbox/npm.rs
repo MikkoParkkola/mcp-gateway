@@ -6,7 +6,11 @@
 //! files, because on macOS the gateway itself makes them, outside the
 //! sandbox that wrote the files.
 #![cfg_attr(
-    not(any(test, target_os = "linux")),
+    not(any(
+        test,
+        target_os = "linux",
+        all(target_os = "macos", feature = "sandbox-fixtures")
+    )),
     expect(
         dead_code,
         reason = "until the macOS fetch is switched on, only the Linux helper calls these"
@@ -292,6 +296,10 @@ impl Install {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Start<'a> {
     /// The bin itself; its first line picks the interpreter (Linux).
+    #[cfg_attr(
+        not(any(test, target_os = "linux")),
+        expect(dead_code, reason = "only the Linux fetch starts a bin directly")
+    )]
     Direct,
     /// `<node> <bin>` with the node the layout check picked (macOS).
     #[cfg_attr(

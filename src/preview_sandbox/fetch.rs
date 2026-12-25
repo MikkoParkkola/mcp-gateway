@@ -4,7 +4,11 @@
 //! package before it runs. `npx` and `uvx` fetch exactly one npm or `PyPI`
 //! package named by a plain registry spec; any other program runs as typed.
 #![cfg_attr(
-    not(any(test, target_os = "linux")),
+    not(any(
+        test,
+        target_os = "linux",
+        all(target_os = "macos", feature = "sandbox-fixtures")
+    )),
     expect(
         dead_code,
         reason = "the web UI's validator calls plan(); only the Linux fetch step consumes the run arguments"
