@@ -193,6 +193,10 @@ pub(crate) async fn collect<F: Future>(
     while let Ok(notification) = rx.try_recv() {
         drained.push(notification);
     }
+    // Before `scoped`, which owns the sender: dropping the last sender wakes
+    // the receiver's stored waker, here this very task, so every finished call
+    // would be queued once more and wake a second worker for nothing.
+    drop(rx);
     (out, drained)
 }
 
