@@ -213,6 +213,26 @@ console.log(JSON.stringify({ before, applied, missing, missingAll }));
     );
 }
 
+/// The page names the folders a preview may stat and not read, which only a
+/// macOS report has; an empty list adds nothing.
+#[test]
+fn the_applied_text_names_the_folders_read_by_stat_only() {
+    let shown = run_page(
+        r"
+const cases = [['/private', '/private/tmp'], []].map(stat_only => ({ os: 'an-os', stat_only }));
+console.log(JSON.stringify(cases.map(appliedSandboxText)));
+",
+    );
+    assert_eq!(
+        strings(&shown),
+        [
+            "Isolation applied: platform an-os; folders whose metadata alone can be read, \
+             not their contents: /private, /private/tmp.",
+            "Isolation applied: platform an-os.",
+        ]
+    );
+}
+
 /// A macOS report also says on the page what its cleanup does and what it
 /// cannot find; a Linux one reads as it did.
 #[test]
