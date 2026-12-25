@@ -2,9 +2,8 @@ name: CI
 
 # Throwaway proof, started by dispatch only and never merged. Fingerprints
 # computed only where a delivery is recorded. Expected, written before the run:
-# - on 8715dc617f, the rows over today's code: three fail (`h8`, and the two
-#   held rows), two pass (`h9`, the order over HTTP, and `s3`, stdio);
-# - on 50e17bb8a2: all five pass and no row of the modules around them fails;
+# - red on 8715dc617f is in run 51748653348, as planned;
+# - on 714829ba1d: all five pass and no row of the modules around them fails;
 # - the lint passes for the product code and every test part;
 # - broken on purpose: the write record not carried, stdio held, the record made
 #   after the first piece: one row each fails; the action read when staging:
@@ -40,27 +39,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
-      - name: Red, the rows over today's code
-        run: |
-          git checkout --detach 8715dc617f
-          cargo fmt --check
-          scripts/ci/lib-parts.sh export 1,4,5 "$RUNNER_TEMP/r"
-          for part in 1 4 5; do
-            python3 scripts/ci/shard_tests.py with-home -- "$RUNNER_TEMP/r/p$part/lib-tests-p$part" \
-              h8_only_a_recorded_delivery h9_the_record_is_complete \
-              s3_a_stdio_answer_is_fingerprinted invoke::relay::tests::held:: \
-              > "$RUNNER_TEMP/r$part.log" 2>&1 || true
-            cat "$RUNNER_TEMP/r$part.log"
-          done
-          rm -rf "$RUNNER_TEMP/r"
-          grep -E '^test result: FAILED\. 1 passed; 1 failed;' "$RUNNER_TEMP/r1.log"
-          grep -E '^test .*::h8_.* \.\.\. FAILED$' "$RUNNER_TEMP/r1.log"
-          grep -E '^test result: FAILED\. 0 passed; 2 failed;' "$RUNNER_TEMP/r4.log"
-          grep -E '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/r5.log"
       - name: Green, the change and the modules around it
-        if: ${{ !cancelled() }}
         run: |
-          git checkout --detach 50e17bb8a2
+          git checkout --detach 714829ba1d
           cargo fmt --check
           scripts/ci/lib-parts.sh export 1,2,3,4,5 "$RUNNER_TEMP/b"
           status=0
@@ -78,12 +59,12 @@ jobs:
       - name: Lint the library and every test part, warnings denied
         if: ${{ !cancelled() }}
         run: |
-          git checkout --detach 50e17bb8a2
+          git checkout --detach 714829ba1d
           scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
       - name: Three breaks, one row each
         if: ${{ !cancelled() }}
         run: |
-          git checkout --detach 50e17bb8a2
+          git checkout --detach 714829ba1d
           python3 -I -c '
           import pathlib
           def put(path, old, new):
@@ -116,7 +97,7 @@ jobs:
       - name: The action read when staging turns the switch rows red
         if: ${{ !cancelled() }}
         run: |
-          git checkout --force --detach 50e17bb8a2
+          git checkout --force --detach 714829ba1d
           python3 -I -c '
           import pathlib
           p = pathlib.Path("src/security/firewall/collusion_digest_held.rs")
@@ -159,7 +140,7 @@ jobs:
       - name: Before and after
         run: |
           cp benchmarks/workload-trial/held_probe.rs "$RUNNER_TEMP/held_probe.rs"
-          for ref in 8715dc617f 50e17bb8a2; do
+          for ref in 8715dc617f 714829ba1d; do
             git checkout --force --detach "$ref"
             cp "$RUNNER_TEMP/held_probe.rs" src/gateway/meta_mcp/invoke/relay_held_probe.rs
             python3 -I -c '
