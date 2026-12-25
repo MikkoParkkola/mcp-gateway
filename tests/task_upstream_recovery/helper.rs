@@ -80,9 +80,19 @@ pub struct Peer {
     state: Mutex<Upstream>,
     /// Body the peer returns for a completed job.
     payload: Mutex<Value>,
+    /// What every `tools/call` is answered with instead of a task, when set.
+    call_answer: Mutex<Option<Value>>,
 }
 
 impl Peer {
+    #[allow(
+        dead_code,
+        reason = "only the echo-rotation target answers a call with an input request"
+    )]
+    pub fn answer_calls_with(&self, answer: Value) {
+        *self.call_answer.lock() = Some(answer);
+    }
+
     pub fn submissions(&self) -> usize {
         self.submissions.load(Ordering::SeqCst)
     }
@@ -186,14 +196,16 @@ async fn peer_handler(State(peer): State<Arc<Peer>>, Json(body): Json<Value>) ->
             if declares_tasks(params) {
                 peer.optin_seen.fetch_add(1, Ordering::SeqCst);
             }
-            json!({
-                "resultType": "task",
-                "taskId": HANDLE,
-                "status": "working",
-                "createdAt": "2026-09-08T00:00:00Z",
-                "lastUpdatedAt": "2026-09-08T00:00:00Z",
-                "ttlMs": 900_000,
-                "pollIntervalMs": 5_000,
+            peer.call_answer.lock().clone().unwrap_or_else(|| {
+                json!({
+                    "resultType": "task",
+                    "taskId": HANDLE,
+                    "status": "working",
+                    "createdAt": "2026-09-08T00:00:00Z",
+                    "lastUpdatedAt": "2026-09-08T00:00:00Z",
+                    "ttlMs": 900_000,
+                    "pollIntervalMs": 5_000,
+                })
             })
         }
         "tasks/get" => {
@@ -278,6 +290,7 @@ pub async fn serve_peer(initial: Upstream) -> PeerGuard {
             "structuredContent": { "marker": MARKER },
             "isError": false,
         })),
+        call_answer: Mutex::new(None),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
