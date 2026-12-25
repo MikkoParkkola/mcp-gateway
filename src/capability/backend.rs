@@ -318,6 +318,11 @@ impl CapabilityBackend {
         self.executor.set_multi_user(multi_user);
     }
 
+    /// The cached answers of this backend's capabilities.
+    pub(crate) fn answers(&self) -> &crate::cache::ResponseCache {
+        &self.executor.cache
+    }
+
     /// Whether the capability backend is currently considered healthy by its
     /// outbound-transport health tracker (owned by the executor).
     #[must_use]

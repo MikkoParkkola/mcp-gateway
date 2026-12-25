@@ -369,8 +369,9 @@ src/gateway/meta_mcp/invoke/gateway_writes.rs	strip_noted	-	direct /mcp/{backend
 src/gateway/meta_mcp/invoke/gateway_writes.rs	strip_recorded	-	task-row storage only, not a live tools/call
 src/gateway/meta_mcp/invoke/gateway_writes.rs	suspended	-	on-path, untimed: the catalogue relay receipt copy under relay detection only; the harness stages no receipt
 src/gateway/meta_mcp/invoke/gateway_writes.rs	take_since	-	gateway_execute and playbook composite steps only, not a single gateway_invoke
-src/gateway/meta_mcp/invoke/gateway_writes.rs	walk	-	gateway_execute and playbook output mappings only, not a single gateway_invoke
 src/gateway/meta_mcp/invoke/gateway_writes.rs	under	-	on-path, untimed: a held answer read at a recorded delivery only; relay detection is off in the harness
+src/gateway/meta_mcp/invoke/gateway_writes.rs	walk	-	gateway_execute and playbook output mappings only, not a single gateway_invoke
+src/gateway/meta_mcp/invoke/gateway_writes.rs	weight	-	on-path, untimed: only when the response cache or the capability cache stores an answer; the timed tool is a backend's without a read-only hint, so neither does
 src/gateway/meta_mcp/invoke/gateway_writes.rs	without	-	on-path, untimed: cache and replay hits' receipts only; the timed rows dispatch fresh
 src/gateway/meta_mcp/invoke/guarded.rs	augment	-	on-path, untimed: cache and idempotent-replay hits only; the timed rows dispatch fresh every round
 src/gateway/meta_mcp/invoke/guarded.rs	backend	http_invoke_tiny	on the HTTP gateway_invoke path

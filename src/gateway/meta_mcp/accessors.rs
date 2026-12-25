@@ -31,6 +31,17 @@ impl MetaMcp {
         self.cache.as_deref().map(|cache| cache.wrote(server))
     }
 
+    /// Free every cached answer past its lifetime, the capabilities' own
+    /// included: nobody asks for most keys again (the 60 s sweep).
+    pub(in crate::gateway) fn drop_expired_answers(&self) {
+        if let Some(cache) = &self.cache {
+            cache.evict_expired();
+        }
+        if let Some(capabilities) = self.get_capabilities() {
+            capabilities.answers().evict_expired();
+        }
+    }
+
     /// A write `server` settled after its call returned (its own task): strand
     /// that backend's cached reads now.
     pub(in crate::gateway) fn settled_write(&self, server: &str) {

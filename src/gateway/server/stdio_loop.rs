@@ -209,7 +209,7 @@ impl Gateway {
         // dead one recovers. Both were HTTP-only or EOF-only before: stdio has
         // no broadcast shutdown channel, so these guards own the tasks and abort
         // them on EVERY exit path, not just the one that reaches EOF.
-        let idle_reaper = AbortOnDrop::new(spawn_idle_reaper(Arc::clone(&self.backends), None));
+        let idle_reaper = AbortOnDrop::new(spawn_idle_reaper(&self.backends, &meta_mcp, None));
         let health_loop = AbortOnDrop::new(spawn_health_loop(
             Arc::clone(&self.backends),
             &self.config.failsafe.health_check,

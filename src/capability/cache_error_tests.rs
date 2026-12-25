@@ -124,6 +124,31 @@ async fn a_capability_error_body_is_not_replayed_from_the_cache() {
     );
 }
 
+/// An answer too large for the whole cache still reaches the caller; it is not
+/// stored, so the next call asks the upstream again.
+#[tokio::test]
+async fn an_answer_too_large_to_cache_still_reaches_the_caller() {
+    let large = json!({"text": "x".repeat(10_000)});
+    let (mut executor, capability, hits) = scripted_executor(large.clone()).await;
+    executor.cache = crate::cache::ResponseCache::with_limits(10, 5_000);
+
+    for (call, want) in [large, json!({"ok": true}), json!({"ok": true})]
+        .into_iter()
+        .enumerate()
+    {
+        let got = executor
+            .execute_with_context(&capability, json!({}), cacheable_context())
+            .await
+            .unwrap();
+        assert_eq!(got, want, "call {call}");
+    }
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        2,
+        "the large answer was not stored, the small one was"
+    );
+}
+
 /// F26 C2, the control: a success is still cached, so C1 cannot pass by the
 /// cache being unreachable in this fixture.
 #[tokio::test]
