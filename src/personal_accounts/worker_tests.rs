@@ -31,7 +31,7 @@ use crate::personal_accounts::store_probe::{self, StoreOp};
 use crate::personal_accounts::{AccountLookup, PersonalAccountStore};
 
 const KEY: [u8; 32] = [0x51; 32];
-const DEADLOCK: Duration = Duration::from_secs(5);
+const DEADLOCK: Duration = crate::test_wait::HANG_BOUND;
 
 /// Serialises the worker tests against each other.
 ///

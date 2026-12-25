@@ -14,14 +14,17 @@ use crate::security::firewall::Firewall;
 pub(crate) trait HeldReader: Send + Sync {
     /// What to record for `held`; `None` records nothing.
     fn read(&self, fw: &Firewall, held: &DeliveryDigest) -> Option<DeliveryDigest>;
+
+    /// Whether [`Self::read`] needs the staged value beside the answer.
+    fn needs_staged(&self) -> bool;
 }
 
 /// The answer behind a held digest.
 pub(super) struct Held {
     server: String,
     tool: String,
-    /// The backend's value as staged.
-    staged: Value,
+    /// The backend's value as staged, gone once a final answer says it all.
+    staged: Option<Value>,
     /// Set once the answer is final; without it the staged value is what the
     /// caller got.
     reader: Option<Box<dyn HeldReader>>,
@@ -39,11 +42,27 @@ impl DeliveryDigest {
         debug_assert!(!self.is_held(), "a held answer has no fingerprints yet");
     }
 
-    /// Read this held delivery through `reader`. No effect on any other.
-    pub(crate) fn read_through(&mut self, reader: Box<dyn HeldReader>) {
-        if let Some(held) = self.held.as_mut() {
-            held.reader = Some(reader);
+    /// Read this held delivery through `reader`, and let the staged value go
+    /// when `reader` does not need it. `false`, with nothing changed, when it
+    /// needs one an earlier reader already let go: read this now instead.
+    #[must_use]
+    pub(crate) fn read_through(&mut self, reader: Box<dyn HeldReader>) -> bool {
+        let Some(held) = self.held.as_mut() else {
+            return false;
+        };
+        if !reader.needs_staged() {
+            held.staged = None;
+        } else if held.staged.is_none() {
+            return false;
         }
+        held.reader = Some(reader);
+        true
+    }
+
+    /// Whether the staged value is still kept.
+    #[cfg(test)]
+    pub(crate) fn keeps_staged(&self) -> bool {
+        self.held.as_ref().is_some_and(|held| held.staged.is_some())
     }
 
     /// Stop holding: a step before the delivery needs the text.
@@ -68,7 +87,7 @@ impl Firewall {
             held: Some(Box::new(Held {
                 server: server.to_owned(),
                 tool: tool.to_owned(),
-                staged,
+                staged: Some(staged),
                 reader: None,
             })),
             ..DeliveryDigest::default()
@@ -85,7 +104,7 @@ impl Firewall {
 
     /// `held` read as it was staged.
     pub(crate) fn read_staged(&self, held: &DeliveryDigest) -> Option<DeliveryDigest> {
-        self.read_as(held, &held.held.as_ref()?.staged)
+        self.read_as(held, held.held.as_ref()?.staged.as_ref()?)
     }
 
     /// `held` read as its caller gets it. A final check can remove the

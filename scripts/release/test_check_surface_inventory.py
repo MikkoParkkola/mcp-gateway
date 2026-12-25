@@ -760,7 +760,7 @@ class _CountingRe:
         self.real, self.scans = real, []
 
     def finditer(self, code, start, end):
-        self.scans.append((id(code), start))  # each file's text is read once per public_api(), so its id names the file
+        self.scans.append((id(code), start))  # names the file: scans are kept by text, and no two planted texts are equal
         return self.real.finditer(code, start, end)
 
 
@@ -775,9 +775,9 @@ def _scan_converging_chain(levels: int, back_edge: bool, alias_cut_above: bool =
         files["hid.rs"] = "pub mod k;\n"  # public inside a private module: re-exportable, walked only as `ak`
         files["hid/k.rs"] = "pub use crate::h::*;\n"
     for i in range(levels):
-        files[f"l{i}.rs"] = "mod p;\nmod q;\npub use p::*;\npub use q::*;\n"
+        files[f"l{i}.rs"] = f"mod p;\nmod q;\npub use p::*;\npub use q::*;\n// l{i}\n"
         for side in ("p", "q"):
-            files[f"l{i}/{side}.rs"] = f"pub use crate::l{i + 1}::*;\n"
+            files[f"l{i}/{side}.rs"] = f"pub use crate::l{i + 1}::*;\n// {side}\n"
     files[f"l{levels}.rs"] = "pub fn leaf() {}\n" + ("pub use crate::l0::*;\n" if back_edge else "")
     counter = _CountingRe(inv.PUB_ITEM_RE)
     inv.PUB_ITEM_RE = counter
