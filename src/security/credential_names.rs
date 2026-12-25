@@ -44,41 +44,39 @@ impl Family {
 /// a lowercase or digit followed by an uppercase letter, and before the last
 /// capital of an acronym run that a lowercase letter follows (`HTTPSToken`).
 pub(crate) fn words(key: &str) -> Vec<String> {
-    let chars: Vec<char> = key.chars().collect();
-    let mut out: Vec<String> = Vec::new();
-    let mut cur = String::new();
-    for (i, &c) in chars.iter().enumerate() {
-        if !c.is_ascii_alphanumeric() {
-            if !cur.is_empty() {
-                out.push(std::mem::take(&mut cur));
-            }
-            continue;
-        }
-        let prev = i.checked_sub(1).map(|j| chars[j]);
-        let next = chars.get(i + 1).copied();
-        let boundary = c.is_ascii_uppercase()
-            && prev.is_some_and(|p| {
-                p.is_ascii_lowercase()
-                    || p.is_ascii_digit()
-                    || (p.is_ascii_uppercase() && next.is_some_and(|n| n.is_ascii_lowercase()))
-            });
-        if boundary && !cur.is_empty() {
-            out.push(std::mem::take(&mut cur));
-        }
-        cur.push(c.to_ascii_lowercase());
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
+    pieces(key).map(str::to_ascii_lowercase).collect()
 }
 
-/// `key` lowercased with every non-alphanumeric character removed.
-fn compact(key: &str) -> String {
-    key.chars()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
+/// The pieces of `key` that [`words`] lowercases, as written: every answer the
+/// firewall screens has each of its member names judged, so judging one
+/// allocates nothing.
+fn pieces(key: &str) -> impl Iterator<Item = &str> {
+    // Bytes will do: a letter outside ASCII has no byte that is alphanumeric
+    // here, so it only separates, and no piece is cut inside one.
+    let bytes = key.as_bytes();
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        at += (bytes[at..].iter()).position(u8::is_ascii_alphanumeric)?;
+        let start = at;
+        at += 1;
+        while bytes.get(at).is_some_and(u8::is_ascii_alphanumeric) && !opens_word(bytes, at) {
+            at += 1;
+        }
+        Some(&key[start..at])
+    })
+}
+
+/// Whether the alphanumeric at `at`, right after another, opens a new word.
+fn opens_word(bytes: &[u8], at: usize) -> bool {
+    let after_capital = bytes[at - 1].is_ascii_uppercase();
+    let small_follows = bytes.get(at + 1).is_some_and(u8::is_ascii_lowercase);
+    bytes[at].is_ascii_uppercase() && (!after_capital || small_follows)
+}
+
+/// Whether `key` is `glued` in any case, whatever marks stand in it.
+fn spells(key: &str, glued: &str) -> bool {
+    let letters = key.bytes().filter(u8::is_ascii_alphanumeric);
+    letters.map(|b| b.to_ascii_lowercase()).eq(glued.bytes())
 }
 
 /// Words that, directly before a final `token`/`tokens`/`cursor`, name a
@@ -103,16 +101,18 @@ const PAGINATION: &[&str] = &[
     "progress",
 ];
 
-fn is_pagination(w: &[String]) -> bool {
-    match w {
-        [one] => one == "cursor",
-        [.., before, last] => {
-            matches!(last.as_str(), "token" | "tokens" | "cursor")
-                && PAGINATION.contains(&before.as_str())
-        }
-        [] => false,
+/// `last` is a key's final word and `before` the one ahead of it, or empty.
+fn is_pagination(before: &str, last: &str) -> bool {
+    let is = |word: &str, one_of: &[&str]| one_of.iter().any(|w| w.eq_ignore_ascii_case(word));
+    if before.is_empty() {
+        return is(last, &["cursor"]);
     }
+    is(last, &["token", "tokens", "cursor"]) && is(before, PAGINATION)
 }
+
+/// Words in the longest sequence of [`SUFFIXES`]; a longer one would panic on
+/// the first key judged, so in every row that judges one.
+const LONGEST_SUFFIX: usize = 3;
 
 /// Word sequences a key may end with, per family, in the order they decide.
 const SUFFIXES: &[(Family, &[&str])] = &[
@@ -138,7 +138,7 @@ const SUFFIXES: &[(Family, &[&str])] = &[
     (Family::Token, &["token"]),
 ];
 
-/// Whole-key glued spellings, compared with [`compact`].
+/// Whole-key glued spellings, compared by [`spells`].
 const GLUED: &[(Family, &str)] = &[
     (Family::PrivateKey, "privatekey"),
     (Family::Secret, "clientsecret"),
@@ -152,19 +152,22 @@ const GLUED: &[(Family, &str)] = &[
 /// The family a key names, if any (families 2-6 and family 1's new forms;
 /// the caller keeps MIK-8756's own family-1 regex first).
 pub(crate) fn family_of(key: &str) -> Option<Family> {
-    let w = words(key);
-    if is_pagination(&w) {
+    // Only a key's last three words decide; a missing one is empty.
+    let mut tail = [""; LONGEST_SUFFIX];
+    for piece in pieces(key) {
+        tail.rotate_left(1);
+        tail[LONGEST_SUFFIX - 1] = piece;
+    }
+    let [_, before, last] = tail;
+    if is_pagination(before, last) {
         return None;
     }
-    if w.len() == 1 && w[0] == "secret" {
+    if before.is_empty() && last.eq_ignore_ascii_case("secret") {
         return Some(Family::Secret);
     }
     let ends = |seq: &[&str]| {
-        w.len() >= seq.len()
-            && w[w.len() - seq.len()..]
-                .iter()
-                .zip(seq)
-                .all(|(a, b)| a == b)
+        let own = &tail[LONGEST_SUFFIX - seq.len()..];
+        own.iter().zip(seq).all(|(a, b)| a.eq_ignore_ascii_case(b))
     };
     // Family 1 by word split: camelCase vendor keys (`openaiApiKey`).
     if ends(&["api", "key"]) || ends(&["secret", "key"]) {
@@ -173,8 +176,8 @@ pub(crate) fn family_of(key: &str) -> Option<Family> {
     if let Some((f, _)) = SUFFIXES.iter().find(|(_, seq)| ends(seq)) {
         return Some(*f);
     }
-    let c = compact(key);
-    GLUED.iter().find(|(_, g)| *g == c).map(|(f, _)| *f)
+    let glued = GLUED.iter().find(|(_, glued)| spells(key, glued));
+    glued.map(|(family, _)| *family)
 }
 
 /// A whole-value placeholder: `${…}`, `{{…}}` or `%(…)s`.
