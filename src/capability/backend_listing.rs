@@ -92,6 +92,8 @@ impl CapabilityBackend {
 
     /// List the served capability definitions (cloned, insertion order).
     pub fn list_capabilities(&self) -> Vec<CapabilityDefinition> {
+        #[cfg(all(test, feature = "webui"))]
+        CATALOGUE_COPIES.with(|n| n.set(n.get() + 1));
         self.capabilities
             .read()
             .winners()
@@ -252,6 +254,18 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn listing_watches_started() -> usize {
     LISTING_WATCHES.with(std::cell::Cell::get)
+}
+
+#[cfg(all(test, feature = "webui"))]
+thread_local! {
+    /// Times this thread copied the whole catalogue's definitions.
+    static CATALOGUE_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Times this thread copied the whole catalogue's definitions so far.
+#[cfg(all(test, feature = "webui"))]
+pub(crate) fn catalogue_copies() -> usize {
+    CATALOGUE_COPIES.with(std::cell::Cell::get)
 }
 
 #[cfg(tp1)]
