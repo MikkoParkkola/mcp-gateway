@@ -615,9 +615,7 @@ fn plain_tries(
     until: Instant,
 ) -> (Plain, Option<String>) {
     let mount = dir.mount_path();
-    // One absolute deadline for every read and detach of the tries, checked
-    // before each command starts and handed to it as is; a caller with less
-    // time left (the leftover cleaner) cuts it to `until`.
+    // A caller with less time left (the leftover cleaner) cuts it to `until`.
     let end = until.min(Instant::now() + tool.detach);
     let past = || Instant::now() >= end;
     let pause =
@@ -677,11 +675,7 @@ fn detach_disk(
     volume: Option<&std::path::Path>,
 ) -> (Detached, Option<String>) {
     let image = dir.image_path();
-    // Plain: the same tries as every other detach, each after a fresh read
-    // that must still show our image's one entry at our mount point (or
-    // attached with no mount) holding this disk, all inside the one plain
-    // budget, so the forced try below keeps its own time. It never comes
-    // first: with no plain detach tried, the image is left for a later call.
+    // With no plain detach tried, the image is left for a later call.
     let (ended, mut said) = plain_tries(tool, dir, disk, Instant::now() + tool.detach);
     match ended {
         Plain::Detached => return (Detached::Plain, said),
@@ -718,10 +712,9 @@ fn detach_disk(
     }
     // A refused forced detach can have unmounted the volume and left its
     // disk busy for a few seconds (measured on macOS 26.7.3 under load). The
-    // plain tries then finish it, each behind its own fresh read, for as long
-    // as the forced detach's own time lasts, with the same pause between two
-    // rounds of tries; force is never used again. A read that authorized none
-    // ends nothing either: the next one may.
+    // plain tries then finish it, for as long as the forced detach's own time
+    // lasts; force is never used again. A read that authorized none ends
+    // nothing either: the next one may.
     loop {
         let (ended, words) = plain_tries(tool, dir, disk, end);
         said = words.or(said);
