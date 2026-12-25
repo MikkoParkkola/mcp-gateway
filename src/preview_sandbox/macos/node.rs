@@ -14,7 +14,7 @@ use crate::preview_sandbox::control_msg::FetchStep;
 
 /// The refusal for a program the table does not hold.
 pub(super) const UNSUPPORTED: &str = "on macOS in 4.0 a preview runs system tools and \
-    node installed with Homebrew, nvm or the node.org installer";
+    node installed with Homebrew on Apple silicon, nvm or the node.org installer";
 
 /// The refusal for every Python interpreter.
 pub(super) const PYTHON: &str = "Python previews come with uvx previews";
