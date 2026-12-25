@@ -1,7 +1,7 @@
 name: Perf small packets (diagnostic)
 
-# Throwaway branch only, never merged. First the fix itself, red and green,
-# then its timing on one machine: v3.5.0, 3cd2f23b7f and 97a7a3937c. The
+# Throwaway branch only, never merged. The WebSocket half of the fix, red and
+# green. No timing: the run before this one times the listener half. The
 # expected results are written in the commit message.
 on:
   push:
@@ -35,69 +35,35 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
-      - name: Red, both rows without the fix
+      - name: Red, both WebSocket rows before the change
         run: |
-          git checkout --detach effbb36be9
+          git checkout --detach de0a0e61e8
           cargo fmt --check
-          scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/r"
-          python3 scripts/ci/shard_tests.py with-home -- "$RUNNER_TEMP/r/p4/lib-tests-p4" \
+          scripts/ci/lib-parts.sh export 5 "$RUNNER_TEMP/r"
+          python3 scripts/ci/shard_tests.py with-home -- "$RUNNER_TEMP/r/p5/lib-tests-p5" \
             sends_small_packets_at_once > "$RUNNER_TEMP/r.log" 2>&1 || true
           cat "$RUNNER_TEMP/r.log"
           rm -rf "$RUNNER_TEMP/r"
           grep -E '^test result: FAILED\. 0 passed; 2 failed;' "$RUNNER_TEMP/r.log"
           test "$(grep -c 'small packets are held back' "$RUNNER_TEMP/r.log")" -ge 2
-      - name: Green, both rows and the server modules
+      - name: Green, all four rows, the server and the WebSocket modules
         if: ${{ !cancelled() }}
         run: |
-          git checkout --detach 97a7a3937c
+          git checkout --detach 24662fba3e
           cargo fmt --check
           scripts/ci/lib-parts.sh export 1,2,3,4,5 "$RUNNER_TEMP/g"
           status=0
           for part in 1 2 3 4 5; do
             python3 scripts/ci/shard_tests.py with-home -- "$RUNNER_TEMP/g/p$part/lib-tests-p$part" \
-              gateway::server mtls:: gateway::streaming > "$RUNNER_TEMP/g$part.log" 2>&1 || status=1
+              websocket gateway::server mtls:: gateway::streaming > "$RUNNER_TEMP/g$part.log" 2>&1 || status=1
             cat "$RUNNER_TEMP/g$part.log"
           done
           rm -rf "$RUNNER_TEMP/g"
           grep -hE '^test result:|\.\.\. FAILED$' "$RUNNER_TEMP"/g[1-5].log
-          test "$(cat "$RUNNER_TEMP"/g[1-5].log | grep -cE '^test .*sends_small_packets_at_once \.\.\. ok$')" -eq 2 || status=1
+          test "$(cat "$RUNNER_TEMP"/g[1-5].log | grep -cE '^test .*sends_small_packets_at_once \.\.\. ok$')" -eq 4 || status=1
           exit "$status"
       - name: Lint the library and every test part, warnings denied
         if: ${{ !cancelled() }}
         run: |
-          git checkout --detach 97a7a3937c
+          git checkout --detach 24662fba3e
           scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
-
-  time:
-    name: Small packets, timing (grades nothing)
-    needs: rows
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-      - name: Tools
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q strace
-          sudo sysctl -w kernel.yama.ptrace_scope=0
-      - name: Compare (diagnostic)
-        run: bash benchmarks/workload-trial/stream.sh "$RUNNER_TEMP/count"
-      - name: Keep the counts
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: stream
-          path: |
-            ${{ runner.temp }}/count/*.json
-            ${{ runner.temp }}/count/*.txt
-            ${{ runner.temp }}/count/*.log
-            ${{ runner.temp }}/count/*.t0
-            ${{ runner.temp }}/count/*.t1
-            ${{ runner.temp }}/count/*.sha
-            ${{ runner.temp }}/count/*.err
-          retention-days: 30
