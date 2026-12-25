@@ -117,6 +117,35 @@ async fn a_system_tool_runs_in_its_home_and_its_end_leaves_nothing() {
     );
 }
 
+/// Measurement only: how long a whole teardown takes, `TEARDOWN_ROUNDS`
+/// times. Prints each time and the median and worst; judges nothing.
+#[tokio::test]
+#[ignore = "a measurement, run by name"]
+async fn how_long_a_teardown_takes() {
+    require_private_home!();
+    let rounds: usize = std::env::var("TEARDOWN_ROUNDS")
+        .expect("rounds")
+        .parse()
+        .expect("a number");
+    let (mut times, mut unclean) = (Vec::new(), 0);
+    for _ in 0..rounds {
+        let mut started = start("/bin/sh", &["-c", SCRIPT]).await;
+        let _ = first_line(&mut started).await;
+        let begun = std::time::Instant::now();
+        if !started.preview.end().await {
+            unclean += 1;
+        }
+        times.push(begun.elapsed().as_millis());
+    }
+    eprintln!("TEARDOWN ms {times:?}");
+    times.sort_unstable();
+    eprintln!(
+        "TEARDOWN rounds {rounds} unclean {unclean} median {} worst {}",
+        times[rounds / 2],
+        times[rounds - 1]
+    );
+}
+
 /// A preview whose leader exited is seen exited, with its status, before
 /// its end reaps it (the watchdog holds its pid, the group id, until then).
 #[tokio::test]
