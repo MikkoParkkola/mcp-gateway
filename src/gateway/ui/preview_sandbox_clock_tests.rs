@@ -102,6 +102,20 @@ async fn r9_busy_until_the_reap_then_the_answer() {
     assert!(Busy::for_key(key).is_some(), "free once answered");
 }
 
+/// The answer to an end that did not report: 500, the teardown did not
+/// finish, and on macOS, plainly, that nobody can say which processes are
+/// left. Silence there would read as nobody left.
+async fn unreported(response: Response) {
+    let failure = PreviewFailure::TeardownOverdue;
+    let unknown = if cfg!(target_os = "macos") {
+        "; it is not known which processes are left"
+    } else {
+        ""
+    };
+    let text = format!("{failure}{unknown}");
+    answered(response, failure.status().as_u16(), &text).await;
+}
+
 /// R9b: a reap past 5 s answers 500 at the cap and keeps Busy until the
 /// wait returns; a 4.9 s reap answers the usual 200. The listing runs on
 /// the wall clock; the reap seam pauses tokio's clock once the real wait
@@ -112,7 +126,7 @@ async fn r9b_a_slow_reap_answers_500_and_keeps_busy() {
     seam::script(Scripted::started(started));
     seam::delay_reap_paused(Duration::from_secs(6));
     let key = fresh_key();
-    failed_with(confirmed(key, None).await, PreviewFailure::TeardownOverdue).await;
+    unreported(confirmed(key, None).await).await;
     assert_eq!(seam::reaps(), 0, "the wait is still held");
     assert!(Busy::for_key(key).is_none(), "Busy kept until the reap");
     assert!(freed_within(key, Duration::from_secs(20)).await);
@@ -169,7 +183,7 @@ async fn a_panicking_reaper_keeps_busy_taken() {
     seam::script(Scripted::started(started));
     seam::panic_reap();
     let key = fresh_key();
-    failed_with(confirmed(key, None).await, PreviewFailure::TeardownOverdue).await;
+    unreported(confirmed(key, None).await).await;
     // The handler saw the reaper's panic at its join, after the unwind.
     assert!(
         Busy::for_key(key).is_none(),

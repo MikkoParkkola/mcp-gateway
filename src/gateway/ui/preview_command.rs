@@ -235,7 +235,7 @@ impl Job {
         // reaper or the cap passing is a teardown not known to be done.
         let ended = match tokio::time::timeout(super::TEARDOWN_CAP, reaper).await {
             Ok(Ok(ended)) => ended,
-            _ => Ended::default(),
+            _ => Ended::unknown(),
         };
         if !ended.clean {
             return overdue(&ended);

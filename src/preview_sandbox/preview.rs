@@ -34,10 +34,24 @@ pub(crate) struct Ended {
 }
 
 impl Ended {
+    /// An end nobody can tell about: it did not report in time, or not at
+    /// all. On macOS no scan is known to have settled then; Linux says
+    /// nothing of processes.
+    #[allow(
+        dead_code,
+        reason = "without the web UI's preview route nothing reads it"
+    )]
+    pub(crate) fn unknown() -> Self {
+        Self {
+            unsettled: cfg!(target_os = "macos"),
+            ..Self::default()
+        }
+    }
+
     /// What an end that is not clean says of the processes: what it killed,
-    /// and what it found and did not kill. A kill that was sent is not a
-    /// process seen ended, and the words say so. Pids only, never a name or
-    /// a path. Empty on Linux.
+    /// and what it found and did not kill. After a scan that did not settle,
+    /// a kill that was sent is not a process seen ended, and the words say
+    /// so. Pids only, never a name or a path. Empty on Linux.
     #[allow(
         dead_code,
         reason = "without the web UI's preview route nothing reads it"
@@ -48,8 +62,13 @@ impl Ended {
             let done = if group.killed { "killed" } else { "not killed" };
             parts.push(format!("process group {} {done}", group.pid));
         }
+        let killed = if self.unsettled {
+            "processes killed, end not confirmed"
+        } else {
+            "processes killed"
+        };
         for (what, pids) in [
-            ("processes killed, end not confirmed", &self.killed),
+            (killed, &self.killed),
             ("processes found, not killed", &self.left),
         ] {
             if !pids.is_empty() {
@@ -58,7 +77,7 @@ impl Ended {
             }
         }
         if self.unsettled && self.left.is_empty() {
-            parts.push("the scan could not confirm that no other process is left".to_owned());
+            parts.push("it is not known which processes are left".to_owned());
         }
         parts
     }
@@ -201,7 +220,7 @@ impl Preview {
             #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
             Inner::Guard(mut guard) => tokio::task::spawn_blocking(move || guard.finish())
                 .await
-                .unwrap_or_default(),
+                .unwrap_or_else(|_| Ended::unknown()),
         }
     }
 }

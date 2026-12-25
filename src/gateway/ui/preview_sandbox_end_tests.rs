@@ -82,13 +82,15 @@ async fn an_end_with_nothing_to_name_adds_nothing_to_the_answer() {
 }
 
 /// An end that is not clean names, apart, what was killed and what was found
-/// and not killed, the preview's group included.
+/// and not killed, the preview's group included. The kills' own end is open
+/// only when the scan did not settle.
 #[tokio::test(flavor = "current_thread")]
 async fn an_unclean_end_names_what_it_killed_and_what_it_did_not() {
     let response = run_ending(Ended {
         group: group(true),
         killed: vec![123, 125],
         left: vec![124],
+        unsettled: true,
         ..Ended::default()
     })
     .await;
@@ -97,6 +99,19 @@ async fn an_unclean_end_names_what_it_killed_and_what_it_did_not() {
         500,
         "the preview did not finish tearing down within 5 s; process group 122 killed; \
          processes killed, end not confirmed: 123, 125; processes found, not killed: 124",
+    )
+    .await;
+    let response = run_ending(Ended {
+        group: group(true),
+        killed: vec![123, 125],
+        ..Ended::default()
+    })
+    .await;
+    answered(
+        response,
+        500,
+        "the preview did not finish tearing down within 5 s; process group 122 killed; \
+         processes killed: 123, 125",
     )
     .await;
     let response = run_ending(Ended {
@@ -126,7 +141,7 @@ async fn a_scan_that_names_nobody_but_did_not_settle_says_so() {
         response,
         500,
         "the preview did not finish tearing down within 5 s; process group 122 killed; \
-         the scan could not confirm that no other process is left",
+         it is not known which processes are left",
     )
     .await;
 }
