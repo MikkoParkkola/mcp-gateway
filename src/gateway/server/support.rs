@@ -21,12 +21,13 @@ use axum_server::{
 };
 use futures::future::BoxFuture;
 use rustls::pki_types::CertificateDer;
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
 use tokio::signal;
 use tokio_rustls::server::TlsStream;
 use tower::{Layer, Service};
 use tracing::{info, warn};
 
+use super::listener::Accepted;
 use crate::backend::BackendRegistry;
 use crate::config::Config;
 use crate::mtls::CertIdentity;
@@ -176,7 +177,8 @@ pub(super) async fn serve_tls(
         "mTLS listener starting"
     );
 
-    let acceptor = PeerCertIdentityAcceptor::new(RustlsAcceptor::new(rustls_config));
+    let tls = RustlsAcceptor::new(rustls_config).acceptor(Accepted);
+    let acceptor = PeerCertIdentityAcceptor::new(tls);
 
     axum_server::from_tcp(listener)
         .map_err(|e| crate::Error::Tls(format!("TLS listener setup failed: {e}")))?
@@ -192,25 +194,24 @@ pub(super) async fn serve_tls(
 
 #[derive(Debug, Clone)]
 struct PeerCertIdentityAcceptor {
-    inner: RustlsAcceptor,
+    inner: RustlsAcceptor<Accepted>,
 }
 
 impl PeerCertIdentityAcceptor {
-    fn new(inner: RustlsAcceptor) -> Self {
+    fn new(inner: RustlsAcceptor<Accepted>) -> Self {
         Self { inner }
     }
 }
 
-impl<I, S> Accept<I, S> for PeerCertIdentityAcceptor
+impl<S> Accept<TcpStream, S> for PeerCertIdentityAcceptor
 where
-    I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     S: Send + 'static,
 {
-    type Stream = TlsStream<I>;
+    type Stream = TlsStream<TcpStream>;
     type Service = PeerCertIdentityService<S>;
     type Future = BoxFuture<'static, io::Result<(Self::Stream, Self::Service)>>;
 
-    fn accept(&self, stream: I, service: S) -> Self::Future {
+    fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
         let acceptor = self.inner.clone();
 
         Box::pin(async move {

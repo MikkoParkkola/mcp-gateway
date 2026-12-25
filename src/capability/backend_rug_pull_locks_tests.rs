@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use tempfile::TempDir;
 
-use super::lock_place::lock_path;
+use super::lock_place::{Observed, lock_path, observe};
 use super::op_gate::{self, Gate, Step};
 use super::verify_fixture_tests::{cap_yaml, digest};
 use super::{CapabilityBackend, CapabilityExecutor, RugPullReason, RugPullRecord};
@@ -432,6 +432,24 @@ async fn a_lock_missing_from_disk_counts_as_listing_nothing() {
             "in force {in_force:?}, lock removed from disk"
         );
     }
+}
+
+/// The lock on disk is misplaced (a hard link of the config file), under a
+/// lock in force that approves the file: like an unreadable lock it decides
+/// nothing, so the record is kept. Fails if it counts as no lock file.
+#[tokio::test]
+async fn a_misplaced_lock_on_disk_keeps_the_record() {
+    let nest = Nest::new();
+    nest.commit(&nest.lock_text(Says::Approved, "", false))
+        .await
+        .unwrap();
+    nest.plant();
+    let lock = lock_path(&nest.config);
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::hard_link(&nest.config, &lock).unwrap();
+    let seen = observe(&nest.config, &[nest.outer_root(), nest.inner_root()]);
+    assert!(matches!(seen, Observed::Misplaced(_)), "{seen:?}");
+    assert_eq!(action_of(&nest.seen(), &nest.bytes, ""), Ok(Action::Keep));
 }
 
 /// How one lock in a shadowing row treats the file.

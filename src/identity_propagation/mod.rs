@@ -374,9 +374,11 @@ pub(crate) fn observation_key(
 /// subject boundary unambiguous, so the prefix cannot reach into another
 /// subject either — C7 pins both directions.
 ///
-/// `None` when the authority is not an issuer. The test is POSITIVE — the
-/// authority must parse as an absolute URL, which is what OIDC requires of
-/// `iss` — rather than a denylist of the three literal authorities
+/// `None` when the authority is not an issuer. Two forms count as one: an
+/// authority that parses as an absolute URL with a host, which is what OIDC
+/// requires of `iss`, and a received gateway assertion's
+/// `mcp-gateway:<n>:<provider>`. The URL test is POSITIVE
+/// rather than a denylist of the three literal authorities
 /// `grant_subject_from_verified_identity`'s siblings set (`trusted_header`,
 /// `mtls`, `agent_oauth`). A denylist would admit every authority invented
 /// after it was written; a positive test refuses those by construction. The
@@ -390,7 +392,11 @@ pub(crate) fn observation_key(
 pub(crate) fn identity_binding_prefix(
     subject: &crate::identity_grants::GrantSubject,
 ) -> Option<String> {
-    if !url::Url::parse(subject.authority()).is_ok_and(|url| url.has_host()) {
+    let authority = subject.authority();
+    // A received gateway assertion's issuer is no URL host, but it keys a
+    // slot like one.
+    let assertion = crate::key_server::email_trust::assertion_tenant(authority).is_some();
+    if !assertion && !url::Url::parse(authority).is_ok_and(|url| url.has_host()) {
         return None;
     }
     // The verified identity's own actor-id formula rather than a restatement,

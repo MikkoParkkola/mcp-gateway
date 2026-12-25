@@ -88,6 +88,10 @@ pub(super) enum PinnedFile {
     WorkloadConfigMixed,
     /// `.github/workflows/packaged-suite.yml`, read by the required-tools row in `packaged_suite_tests`.
     PackagedSuiteWorkflow,
+    /// `.github/actions/completion-shells/action.yml`, the local action that workflow uses, read by the same row.
+    CompletionShellsAction,
+    /// `.github/actions/add-swap/action.yml`, read like `CompletionShellsAction`.
+    AddSwapAction,
 }
 
 impl PinnedFile {
@@ -111,6 +115,8 @@ impl PinnedFile {
             PinnedFile::WorkloadConfig => "benchmarks/workload/gateway.workload.yaml",
             PinnedFile::WorkloadConfigMixed => "benchmarks/workload/gateway.workload.mixed.yaml",
             PinnedFile::PackagedSuiteWorkflow => ".github/workflows/packaged-suite.yml",
+            PinnedFile::CompletionShellsAction => ".github/actions/completion-shells/action.yml",
+            PinnedFile::AddSwapAction => ".github/actions/add-swap/action.yml",
         }
     }
 }
@@ -245,6 +251,8 @@ fn pinned_repo_files_are_read_in_a_checkout() {
         PinnedFile::WorkloadConfig,
         PinnedFile::WorkloadConfigMixed,
         PinnedFile::PackagedSuiteWorkflow,
+        PinnedFile::CompletionShellsAction,
+        PinnedFile::AddSwapAction,
     ] {
         let rel = match file {
             PinnedFile::RegistryBanClippy => "scripts/lint/registry-ban/clippy.toml",
@@ -264,6 +272,8 @@ fn pinned_repo_files_are_read_in_a_checkout() {
             PinnedFile::WorkloadConfig => "benchmarks/workload/gateway.workload.yaml",
             PinnedFile::WorkloadConfigMixed => "benchmarks/workload/gateway.workload.mixed.yaml",
             PinnedFile::PackagedSuiteWorkflow => ".github/workflows/packaged-suite.yml",
+            PinnedFile::CompletionShellsAction => ".github/actions/completion-shells/action.yml",
+            PinnedFile::AddSwapAction => ".github/actions/add-swap/action.yml",
         };
         assert_eq!(rel, file.path(), "path() names the pinned file");
         assert!(

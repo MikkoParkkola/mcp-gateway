@@ -7,7 +7,8 @@
 //! the key file. Phrases are identifiers wherever one exists, so the rows
 //! pin content, not wording.
 
-const UPGRADING: &str = "upgrading.d/9386.md";
+/// The upgrade entry's title.
+const UPGRADING: &str = "Key-server audit records hash the email";
 const OPERATOR_DOC: &str = "docs/MULTI_USER.md";
 const RUNBOOK: &str = "docs/runbooks/backup-restore-and-keys.md";
 const KEY_FILE: &str = "key-server-email-hmac.json";
@@ -31,7 +32,7 @@ fn lacks(text: &str, needles: &[&str]) -> Vec<String> {
 /// email-shaped-subject limit with its warning, the IDNA limit, and rollback.
 #[test]
 fn the_upgrading_note_names_every_consequence() {
-    let text = read(UPGRADING);
+    let text = crate::test_upgrading_entry::entry(UPGRADING);
     let missing = lacks(
         &text,
         &[

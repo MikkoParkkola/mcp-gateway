@@ -70,6 +70,46 @@ fn list_profiles_empty_when_no_profiles_configured() {
     assert_eq!(result["total"], 0);
 }
 
+// ── the active profile, read several times per call ───────────────────
+
+/// A caller whose session chose no profile gets the registry's own copy:
+/// nothing is built for it, with or without configured profiles.
+#[test]
+fn the_default_profile_is_shared_and_not_built_per_read() {
+    for (mm, name) in [
+        (MetaMcp::new(Arc::new(BackendRegistry::new())), "default"),
+        (make_meta_mcp_with_profiles(), "research"),
+    ] {
+        for session in [None, Some(""), Some("chose-nothing")] {
+            let (profile, measured) =
+                crate::gateway::alloc_meter::measure(|| mm.active_profile(session));
+            assert_eq!(profile.name, name, "{session:?}");
+            assert!(
+                Arc::ptr_eq(&profile, &mm.active_profile(session)),
+                "{name} {session:?}: built per read"
+            );
+            assert_eq!(measured.calls, 0, "{name} {session:?}: {measured:?}");
+        }
+    }
+}
+
+/// Every read is live: a profile the session sets between two checks of one
+/// call decides the second, and removing it gives the default back.
+#[test]
+fn a_profile_set_between_two_reads_decides_the_second() {
+    let mm = make_meta_mcp_with_profiles();
+    let session = Some("mid-call");
+    let read = || mm.active_profile(session).name.clone();
+    assert_eq!(read(), "research");
+    mm.session_profiles.set_profile("mid-call", "coding");
+    assert_eq!(read(), "coding");
+    mm.session_profiles.set_profile("mid-call", "unknown");
+    assert_eq!(read(), "unknown");
+    assert!(!mm.active_profile(session).is_restrictive());
+    mm.session_profiles.remove_session("mid-call");
+    assert_eq!(read(), "research");
+}
+
 // ── Toolshed: handle_initialize profile binding ───────────────────────
 
 #[test]

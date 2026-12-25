@@ -407,12 +407,22 @@ async fn token_from_a_cleartext_issuer_is_refused() {
 async fn token_from_an_uppercase_https_or_loopback_issuer_verifies() {
     let h = Harness::start(&config_yaml("[]", "")).await;
     for issuer in ["HTTPS://idp-u.example", "http://127.0.0.1:1", "mcp-gateway"] {
-        let token = h.mint(issuer, "alice", &json!({}));
+        // A gateway assertion names its source provider; it is keyed by it.
+        let source = "https://idp-u.example";
+        let (extra, want) = if issuer == "mcp-gateway" {
+            (
+                json!({"tenant": source}),
+                crate::key_server::email_trust::assertion_authority(source),
+            )
+        } else {
+            (json!({}), issuer.to_owned())
+        };
+        let token = h.mint(issuer, "alice", &extra);
         let id = unvalidated_verifier(&h, issuer)
             .verify(&token, &AGE)
             .await
             .unwrap_or_else(|e| panic!("{issuer}: {e}"));
-        assert_eq!(id.issuer(), issuer);
+        assert_eq!(id.issuer(), want);
     }
 }
 

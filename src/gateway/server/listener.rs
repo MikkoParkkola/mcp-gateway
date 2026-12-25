@@ -2,13 +2,36 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The gateway's HTTP listener, plain or mTLS, and how it stops (#2147).
 
-use std::future::Future;
+use std::future::{Future, Ready, ready};
+use std::io;
 use std::net::SocketAddr;
 
 use axum::Router;
+use axum_server::accept::Accept;
+use tokio::net::TcpStream;
 
 use crate::Result;
 use crate::config::Config;
+
+/// What every accepted connection passes first, plain or mTLS.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Accepted;
+
+impl<S> Accept<TcpStream, S> for Accepted {
+    type Stream = TcpStream;
+    type Service = S;
+    type Future = Ready<io::Result<(TcpStream, S)>>;
+
+    fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
+        // A streamed answer goes out in small pieces. Held back, the second
+        // waits until the client acknowledges the first, about 40 ms on Linux.
+        // A socket that refuses the option still serves, only slower.
+        let _ = stream.set_nodelay(true);
+        #[cfg(test)]
+        accepted::announce(&stream);
+        ready(Ok((stream, service)))
+    }
+}
 
 /// Serve `app` on the already bound `listener` until `shutdown` resolves.
 ///
@@ -42,11 +65,17 @@ pub(super) async fn serve(
     // `http_builder().http2().enable_connect_protocol()`.
     // Plain HTTP has no TLS: its listener errors are I/O errors.
     axum_server::from_tcp(listener)?
+        .acceptor(Accepted)
         .handle(handle)
         .serve(app.into_make_service_with_connect_info::<SocketAddr>())
         .await?;
     Ok(())
 }
+
+#[cfg(test)]
+#[allow(dead_code, reason = "parts without a listener row never call it")]
+#[path = "listener_accepted_tests.rs"]
+pub(super) mod accepted;
 
 #[cfg(tp4)]
 #[cfg(test)]

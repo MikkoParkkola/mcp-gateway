@@ -66,8 +66,8 @@ pub(crate) struct DirectoryFiles {
 }
 
 /// Judge one file the walk read against `lock`: its finding is kept, its
-/// definition (when it may be served) joins `files`, and a file that does not
-/// parse at all is a plain failure.
+/// definition (when it may be served) joins `files`, and an unlisted file that
+/// does not parse is a failure as well.
 fn judge_read(
     lock: &Lock,
     root: &str,
@@ -95,13 +95,12 @@ fn judge_read(
                 definition,
             });
         }
-        // Judged and refused: nothing to serve, and not a read failure; the
-        // finding says why.
-        None if judged.finding.is_some() => {}
-        None => {
-            warn!(path = %read.path.display(), "Failed to load capability: it does not parse");
-            failures.push(FileFailure { path: source });
-        }
+        // Judged and refused: nothing to serve, and not a read failure. The
+        // load's summary logs the finding's reason.
+        None if judged.finding.as_ref().is_some_and(|f| !f.name.is_empty()) => {}
+        // No name: it did not parse (the parser falls back to the file stem and
+        // a lock entry always has a name), so the catalogue is partial.
+        None => failures.push(FileFailure { path: source }),
     }
 }
 
