@@ -204,6 +204,21 @@ async fn a_canary_in_the_state_folder_is_unreadable() {
     assert_canary_unreadable_in(&mcp_gateway::config_persistence::gateway_data_dir()).await;
 }
 
+/// SBX.2: a file in the gateway's config folder is unreadable inside. The
+/// folder is the one the gateway resolves under the private test home.
+#[tokio::test]
+async fn a_canary_in_the_config_folder_is_unreadable() {
+    require_private_home!();
+    let config = std::env::var_os("XDG_CONFIG_HOME").map_or_else(
+        || {
+            let home = std::env::var_os("MCP_GATEWAY_TEST_HOME_DIR").expect("the private home");
+            Path::new(&home).join(".config")
+        },
+        PathBuf::from,
+    );
+    assert_canary_unreadable_in(&config.join("mcp-gateway")).await;
+}
+
 /// SBX.2: a file in the user's home, beside the state folder, is unreadable
 /// inside. The home is the one the gateway resolves: the private test home.
 #[tokio::test]
