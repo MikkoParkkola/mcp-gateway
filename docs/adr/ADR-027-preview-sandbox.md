@@ -525,9 +525,9 @@ refused host has no `Isolation`, only the refusal.
 
 Amended 2026-12-25, for macOS: this record is made before the server starts, so it cannot count escapees, and its
 `cleanup` states only what teardown does, and that an escapee it misses is still confined. Which processes an end killed or left is said beside the record, in the
-answer itself (see Cleanup). One field is added, `stat_only`: the parent folders of node and of the home, where a
-preview may stat the folder but neither list it nor open what is inside. An empty list is omitted, so Linux
-answers keep their shape.
+answer itself (see Cleanup). Two fields are added. `listed_only` is the root `/`: a preview may list the names in it, which opens
+nothing there. `stat_only` is the parent folders of node and of the home, where a preview may stat the folder
+but neither list it nor open what is inside. An empty list is omitted, so Linux answers keep their shape.
 
 ## Explicitly out of scope
 

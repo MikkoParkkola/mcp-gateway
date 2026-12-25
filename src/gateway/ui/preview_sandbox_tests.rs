@@ -122,6 +122,7 @@ fn isolation() -> Isolation {
     Isolation {
         os: "linux",
         readable: vec!["/usr".to_owned(), "/etc/ssl".to_owned()],
+        listed_only: Vec::new(),
         stat_only: Vec::new(),
         hidden: vec!["/etc/shadow".to_owned()],
         writable: vec!["/home/preview".to_owned()],

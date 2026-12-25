@@ -551,6 +551,7 @@ fn isolation(
     Ok(Isolation {
         os: "macos",
         readable: built.readable,
+        listed_only: built.listed_only,
         stat_only: built.stat_only,
         hidden: built.hidden,
         writable: built.writable,

@@ -213,6 +213,26 @@ console.log(JSON.stringify({ before, applied, missing, missingAll }));
     );
 }
 
+/// The page names the folders whose entry names a preview may list, which
+/// only a macOS report has; an empty list adds nothing.
+#[test]
+fn the_applied_text_names_the_folders_that_can_only_be_listed() {
+    let shown = run_page(
+        r"
+const cases = [['/'], []].map(listed_only => ({ os: 'an-os', listed_only }));
+console.log(JSON.stringify(cases.map(appliedSandboxText)));
+",
+    );
+    assert_eq!(
+        strings(&shown),
+        [
+            "Isolation applied: platform an-os; folders whose entry names can be listed, \
+             which opens nothing in them: /.",
+            "Isolation applied: platform an-os.",
+        ]
+    );
+}
+
 /// The page names the folders a preview may stat and not read, which only a
 /// macOS report has; an empty list adds nothing.
 #[test]

@@ -320,12 +320,14 @@ fn a_clean_end_names_the_escapees_its_scan_killed() {
     assert!(ended.left.is_empty(), "{:?}", ended.left);
 }
 
-/// The report lists the folders the profile opens by stat alone: here the
-/// home's ancestors, outermost first.
+/// The report lists the folder whose names alone the profile opens, the root,
+/// and the folders it opens by stat alone: here the home's ancestors,
+/// outermost first.
 #[test]
-fn the_report_lists_the_folders_read_by_stat_only() {
+fn the_report_lists_the_folders_not_fully_readable() {
     let report = isolation("/private/tmp/previews/home", &[], None).expect("the report");
     let report = serde_json::to_value(report).expect("JSON");
+    assert_eq!(report["listed_only"], serde_json::json!(["/"]));
     assert_eq!(
         report["stat_only"],
         serde_json::json!(["/private", "/private/tmp", "/private/tmp/previews"])

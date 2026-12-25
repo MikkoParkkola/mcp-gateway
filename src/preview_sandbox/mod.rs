@@ -152,6 +152,10 @@ pub struct Isolation {
     /// Read-only paths. Anything under `hidden` is empty inside even where
     /// it lies below one of these.
     pub readable: Vec<String>,
+    /// Folders whose entries' names can be listed, which opens nothing in
+    /// them (macOS: the root). Empty on Linux, and then left out of the answer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) listed_only: Vec<String>,
     /// Folders of which only the metadata can be read, no listing and no
     /// contents (macOS). Empty on Linux, and then left out of the answer.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -189,6 +193,7 @@ impl Isolation {
                 .chain(&plan.bound_back)
                 .cloned()
                 .collect(),
+            listed_only: Vec::new(),
             stat_only: Vec::new(),
             hidden: plan.masked.iter().chain(&plan.hidden).cloned().collect(),
             // The fresh home and /tmp, the two writable devices and the PID
