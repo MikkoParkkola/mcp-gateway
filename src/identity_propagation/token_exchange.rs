@@ -456,6 +456,10 @@ impl IdentityPropagation for TokenExchangeStrategy {
 }
 
 #[cfg(test)]
+#[path = "token_exchange_refusal_tests.rs"]
+mod refusal_tests;
+
+#[cfg(test)]
 mod tests {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
