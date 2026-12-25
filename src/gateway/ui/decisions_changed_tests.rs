@@ -692,18 +692,18 @@ pub(super) async fn dropped_mid_write(
 
 /// A request dropped after its write renamed the lock still makes its
 /// confirmation stale: the blocking write finishes, and the writer advances
-/// the epoch under the sidecar. The lock is then put back by hand and a copy
-/// of the dropped request sent at once, with nothing reloaded, so the listed
-/// item still carries the old digest and only the writer can refuse it. It
-/// is refused as changed and writes nothing. Fails if the advance moves out
-/// of the writer into `committed()`, which a dropped request never reaches,
-/// or if the request takes the live epoch instead of the listed one.
+/// the epoch under the sidecar. What follows the write is held at the lock's
+/// refresh, so nothing is published while a copy of the dropped request goes
+/// in and the lock is put back by hand: only the writer can refuse the copy.
+/// It is refused as changed and writes nothing. Fails if the request takes
+/// the live epoch instead of the listed one.
 #[tokio::test]
 async fn a_copy_of_an_accept_dropped_after_its_rename_writes_nothing() {
     let (bench, at_gate, go) = gated().await;
     let item = first_of(&bench.listed(NEW).await, NEW);
     let before = lock_text(&bench);
     dropped_mid_write(&bench, &item, at_gate).await;
+    let unfinished = bench.backend.hold_lock_refresh().await;
     go.send(()).expect("the write still waits");
     let epoch = bench
         .state
@@ -715,14 +715,39 @@ async fn a_copy_of_an_accept_dropped_after_its_rename_writes_nothing() {
         epoch.load(std::sync::atomic::Ordering::SeqCst) == 1
     })
     .await;
-    std::fs::write(bench.cfg.path().join("capabilities.lock"), &before).expect("restore");
-    let (status, reply) = accepted(&bench, &item).await;
+    let ((status, reply), ()) = tokio::join!(accepted(&bench, &item), async {
+        std::fs::write(bench.cfg.path().join("capabilities.lock"), &before).expect("restore");
+        drop(unfinished);
+    });
     assert_eq!(
         (status, reply["error"].clone()),
         (StatusCode::CONFLICT, json!("scope_changed")),
         "{reply}"
     );
     assert_eq!(lock_text(&bench), before, "no entry written");
+    assert_eq!(committed(&bench), 1, "one committed record");
+}
+
+/// A request dropped after its write renamed the lock is finished without it,
+/// and its answer is kept: a copy sent afterwards is told what was recorded
+/// and writes nothing. Fails if the work stops with the request.
+#[tokio::test]
+async fn a_copy_sent_after_a_dropped_accept_finished_gets_its_answer() {
+    let (bench, at_gate, go) = gated().await;
+    let item = first_of(&bench.listed(NEW).await, NEW);
+    dropped_mid_write(&bench, &item, at_gate).await;
+    go.send(()).expect("the write still waits");
+    let decisions = bench.state.meta_mcp.decisions().expect("a set");
+    let shown = item["scope_digest"].as_str().expect("a digest");
+    served_when(&bench.state, |_| {
+        decisions.outcome(id(&item), shown).is_some()
+    })
+    .await;
+    let written = lock_text(&bench);
+    let (status, reply) = accepted(&bench, &item).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["already_recorded"], json!(true), "{reply}");
+    assert_eq!(lock_text(&bench), written, "nothing more written");
     assert_eq!(committed(&bench), 1, "one committed record");
 }
 

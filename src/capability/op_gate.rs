@@ -35,6 +35,7 @@ pub(crate) enum Step {
     TickClear,
     /// The To-do list's tick, between collecting its findings and publishing
     /// them.
+    #[cfg(feature = "webui")]
     TickPublish,
 }
 

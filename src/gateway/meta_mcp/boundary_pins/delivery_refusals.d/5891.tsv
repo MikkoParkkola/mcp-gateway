@@ -1,2 +1,3 @@
 # file	fn	callee	count	class	note (classes: see delivery_framing.rs)
-src/gateway/ui/decisions/accept.rs	accept	refusal	2	no-record	the web UI's capability accept answers its refusals as 409 or 422 answers to the approver; no tool call, so no delivery record to write
+src/gateway/ui/decisions/accept.rs	accept	refusal	1	no-record	the web UI's capability accept answers a refusal before the write as a 409 answer to the approver; no tool call, so no delivery record to write
+src/gateway/ui/decisions/accept.rs	write_then_finish	refusal	1	no-record	the web UI's capability accept and lock migration answer the write's refusal to the approver; no tool call, so no delivery record to write
