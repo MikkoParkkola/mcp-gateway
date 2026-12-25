@@ -458,7 +458,7 @@ fn a_killed_gateways_attached_image_is_cleared_by_the_next_run() {
         "{}::a_killed_gateways_attached_image_is_cleared_by_the_next_run",
         module_path!().split_once("::").map_or("", |(_, rest)| rest)
     );
-    let mut child = std::process::Command::new(std::env::current_exe().expect("this binary"))
+    let mut child = crate::test_home::test_binary()
         .args([row.as_str(), "--exact", "--test-threads", "1"])
         .env(CHILD_BASE, temp.path())
         .stdin(std::process::Stdio::null())
