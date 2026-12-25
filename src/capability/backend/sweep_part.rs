@@ -15,15 +15,13 @@ impl CapabilityBackend {
     /// Under the refresh guard, then the catalogue lock: the documented order.
     /// A definition registered with no file is left alone.
     pub(crate) async fn sweep_refused(&self) -> Vec<String> {
+        let _refresh = self.hold_lock_refresh().await;
         // No lock in force admits everything, so nothing is refused.
         let Some(lock) = self.lock_in_force() else {
             return Vec::new();
         };
         let roots = self.directories.read().clone();
-        // Knock-out: does not wait for a reload that holds the catalogue.
-        let Some(mut caps) = self.capabilities.try_write() else {
-            return std::future::ready(Vec::new()).await;
-        };
+        let mut caps = self.capabilities.write();
         let slots = std::mem::take(&mut caps.entries)
             .into_iter()
             .zip(std::mem::take(&mut caps.sources));
