@@ -432,6 +432,35 @@ fn scripted(base: &Path, printed: Option<&str>, rest: &str) -> (Hdiutil, PathBuf
     (tool, log)
 }
 
+/// Kills "no image file, so nothing is attached": a failed create removes its
+/// file and can leave the disk attached (macOS 26.7.3). The next run finds
+/// that disk by our path and detaches it before the folder goes.
+#[test]
+fn a_disk_whose_image_file_is_gone_is_detached_before_its_folder_goes() {
+    let (temp, root) = root();
+    let own = GatewayFolder::make(&root).expect("our own folder");
+    let (lock, folder) = dead_gateway(&root, "other");
+    let image = folder.join("p/home.sparseimage");
+    std::fs::remove_file(&image).expect("the failed create left no file");
+    let attached = listing(&[(&image, "/dev/disk987654", None)]);
+    let empty = temp.path().join("none.plist");
+    std::fs::write(&empty, listing(&[])).expect("write");
+    let detach = format!(
+        "[ \"$1\" = detach ] && cp '{}' '{}'",
+        empty.display(),
+        temp.path().join("listing.plist").display()
+    );
+    let (tool, log) = scripted(temp.path(), Some(&attached), &detach);
+    let report = clear_leftovers(&tool, &root, &own, Duration::from_secs(20));
+    let detaches: Vec<String> = calls(&log)
+        .into_iter()
+        .filter(|c| c.starts_with("detach"))
+        .collect();
+    assert_eq!(detaches, ["detach -quiet /dev/disk987654"]);
+    assert_eq!(report.cleared, 1, "{report:?}");
+    assert!(!folder.exists() && !lock.exists(), "then the folders go");
+}
+
 #[test]
 fn a_lock_file_replaced_after_its_lock_is_taken_is_let_go() {
     let (temp, root) = root();

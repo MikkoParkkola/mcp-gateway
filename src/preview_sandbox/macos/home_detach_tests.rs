@@ -67,6 +67,65 @@ fn a_teardown_detach_refused_every_time_fails_after_three_plain_tries() {
     assert!(dir.image_path().is_file(), "the image stays");
 }
 
+/// A preview and a fake whose `create` fails as `hdiutil` was measured to
+/// (macOS 26.7.3, 8 of 8 failed creates): "Resource busy", no image file, and
+/// the image it attached to format is still listed. `detach` is the detach
+/// step's shell text; `$LISTING` is the file `info` prints.
+fn failed_create(detach: &str) -> (tempfile::TempDir, PreviewDir, Hdiutil, PathBuf) {
+    let (temp, _root, dir) = preview();
+    std::fs::remove_file(dir.image_path()).expect("a failed create leaves no file");
+    std::fs::write(temp.path().join("empty.plist"), listing(&[])).expect("write");
+    let attached = listing(&[(&dir.image_path(), "/dev/disk987654", None)]);
+    let (mut tool, log) = logging(
+        temp.path(),
+        &attached,
+        &format!(
+            "LISTING='{base}/listing.plist'; EMPTY='{base}/empty.plist'\n\
+             if [ \"$1\" = create ]; then echo 'hdiutil: create failed - Resource busy' >&2; exit 1; fi\n\
+             if [ \"$1\" = detach ]; then {detach}; fi\nexit 0",
+            base = temp.path().display()
+        ),
+    );
+    tool.detach = Duration::from_secs(10);
+    (temp, dir, tool, log)
+}
+
+/// Kills "a create that failed attached nothing": what it left attached is
+/// found by our exact path, though the file is gone, and detached plainly.
+#[test]
+fn an_image_a_failed_create_left_attached_is_detached() {
+    let (_temp, dir, tool, log) = failed_create("cp \"$EMPTY\" \"$LISTING\"; exit 0");
+    let path = dir.path().to_path_buf();
+    let made = super::super::Image::make(&tool, dir);
+    assert!(made.is_err(), "the create failed");
+    assert_eq!(detaches(&log), ["detach -quiet /dev/disk987654"]);
+    assert!(!path.exists(), "then the folder goes: {:?}", calls(&log));
+}
+
+/// When that detach is refused, the folder stays, so that the next gateway
+/// run finds it, and the warning says why.
+#[test]
+fn an_image_a_failed_create_left_attached_and_busy_is_kept_and_named() {
+    let (_temp, dir, tool, log) =
+        failed_create("echo 'hdiutil: detach failed - Resource busy' >&2; exit 16");
+    let path = dir.path().to_path_buf();
+    let (made, warnings) =
+        crate::test_log_capture::capture_warnings(|| super::super::Image::make(&tool, dir));
+    assert!(made.is_err(), "the create failed");
+    let tries = detaches(&log);
+    assert_eq!(tries.len(), 3, "three plain tries: {tries:?}");
+    assert!(tries.iter().all(|t| !t.contains("-force")), "never forced");
+    assert!(path.is_dir(), "the folder stays for the next run");
+    let line = warnings
+        .lines()
+        .find(|l| l.contains("may still be attached"))
+        .unwrap_or_else(|| panic!("a warning: {warnings}"));
+    let named = path.join("home.sparseimage").display().to_string();
+    for part in [named.as_str(), "Resource busy", "still lists the image"] {
+        assert!(line.contains(part), "{part} in {line}");
+    }
+}
+
 /// A preview, a fake tool whose `info` runs `info` (shell text: `$READS`
 /// holds one line per listing so far, `$NODE` is the disk's node, and
 /// `empty` and `ours` print a listing), and that node, present.

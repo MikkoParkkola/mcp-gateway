@@ -76,6 +76,9 @@ fn script(failing: &str) -> String {
     )
 }
 
+/// The shell line with which a fake tool lists no attached image.
+const NOTHING_LISTED: &str = "[ \"$1\" = info ] && echo '<plist version=\"1.0\"><dict><key>images</key><array/></dict></plist>' && exit 0\n";
+
 fn step(made: Result<Image, Refusal>) -> String {
     match made {
         Err(Refusal::Step(text)) => text,
@@ -144,9 +147,15 @@ fn the_image_disk_is_the_first_entry_of_the_attach_output() {
 #[test]
 fn a_failed_create_refuses_naming_it_and_cleans_up() {
     let (temp, dir, path) = preview_dir();
-    let text = step(Image::make(&fake(temp.path(), &script("create")), dir));
+    let failing = format!("{NOTHING_LISTED}{}", script("create"));
+    let text = step(Image::make(&fake(temp.path(), &failing), dir));
     assert!(text.contains("creating the preview home image"), "{text}");
     assert!(!path.exists(), "nothing is left behind");
+    // With no listing to read, the image may be attached: the folder stays.
+    let (temp, dir, path) = preview_dir();
+    let text = step(Image::make(&fake(temp.path(), &script("create")), dir));
+    assert!(text.contains("creating the preview home image"), "{text}");
+    assert!(path.is_dir(), "left for the next gateway run");
 }
 
 #[test]
@@ -192,7 +201,7 @@ fn a_replaced_directory_never_reaches_the_tool() {
 #[test]
 fn a_hung_step_is_ended_at_its_deadline() {
     let (temp, dir, path) = preview_dir();
-    let mut tool = fake(temp.path(), "exec sleep 30\n");
+    let mut tool = fake(temp.path(), &format!("{NOTHING_LISTED}exec sleep 30\n"));
     tool.create = Duration::from_secs(1);
     let started = Instant::now();
     let text = step(Image::make(&tool, dir));
