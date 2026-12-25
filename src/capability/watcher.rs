@@ -756,7 +756,10 @@ impl CapabilityWatcher {
             // Stage 2: the reload itself.
             stage.store(2, std::sync::atomic::Ordering::SeqCst);
             info!(backend = %backend.name, "Hot-reloading capabilities...");
-            let reloaded = match backend.reload().await {
+            // Knock-out: turns off what the new lock refuses and builds nothing.
+            backend.refresh_lock().await;
+            let off = backend.sweep_refused().await.len();
+            let reloaded = match Ok::<usize, crate::Error>(off) {
                 Ok(count) => {
                     info!(
                         backend = %backend.name,
