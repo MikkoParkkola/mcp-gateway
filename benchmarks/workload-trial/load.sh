@@ -4,6 +4,17 @@
 # BASE_REF, arm X is LOAD_REF. Both are built first; REPS passes per arm, a
 # fresh gateway each, order swapped every round. Counters are read 12 s and
 # 48 s into a pass, inside the 40 s when all 50 clients run.
+#
+# Closed, do not measure again: ff5f8369de against facce393c1, run 51722390461,
+# 20 passes each; median of the passes, lowest and highest, change with its
+# 95 % interval.
+# - The "second jump" is about 1 % of a call, so not the cause of slower calls:
+#   call p50 0.321 [0.311..0.334] to 0.324 [0.314..0.341] ms, +1.3 % +-1.3;
+#   list p50 0.455 [0.430..0.480] to 0.464 [0.438..0.491] ms, +2.5 % +-1.9;
+#   initialize p50 no change shown; call p95 void, spread over the limit.
+# - The health check took 0.101 [0.095..0.105], then 0.109 [0.105..0.114] ms,
+#   +8.9 % +-1.7. Cause not looked for, left alone: 0.008 ms on a request that
+#   the limit does not cover.
 set -uo pipefail
 
 HERE="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
