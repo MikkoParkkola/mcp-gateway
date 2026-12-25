@@ -203,9 +203,10 @@ pub(crate) struct DecisionSet {
     findings: BTreeMap<(String, String), CapabilityFinding>,
     adopt: Vec<AdoptFind>,
     unreadable: Vec<UnreadableFile>,
-    /// The generation of the discovery listing `adopt` and `unreadable`
-    /// came from.
+    /// The generation of the listing `adopt` and `unreadable` came from.
     discovery_generation: Option<u64>,
+    /// Accepts published so far: a tick that began before the last is stale.
+    accepts_published: u64,
     first_seen: BTreeMap<String, DateTime<Utc>>,
     items: Vec<Value>,
     /// Lock writes done here, advanced by the writer under the sidecar.
@@ -234,6 +235,7 @@ impl DecisionSet {
             adopt: Vec::new(),
             unreadable: Vec::new(),
             discovery_generation: None,
+            accepts_published: 0,
             first_seen: BTreeMap::new(),
             items: Vec::new(),
             lock_epoch: std::sync::Arc::default(),
