@@ -332,8 +332,8 @@ def plan() -> list[Row]:
     # it: the batch commit, or the source head itself (which may have edited it).
     fetch_release_line()
     for path in HARNESS:
-        if git("rev-parse", f"HEAD:{path}") != git("rev-parse", f"FETCH_HEAD:{path}", check=False):
-            raise Abort(f"{path} differs from the reviewed copy on {RELEASE_LINE}")
+        if git("rev-parse", f"HEAD:{path}", check=False) != git("rev-parse", f"FETCH_HEAD:{path}", check=False):
+            raise Abort(f"{path} is not the reviewed copy on {RELEASE_LINE}: add that copy of it to the batch commit")
     for row in rows:
         if not Path(MUTANTS_DIR, row.patch).is_file():
             raise Abort(f"row {row.id}: patch {row.patch} is missing")

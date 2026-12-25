@@ -421,6 +421,28 @@ class FrozenParent(unittest.TestCase):
                     os.chdir(here)
 
 
+class OlderHead(unittest.TestCase):
+    def test_a_batch_without_a_harness_file_is_told_which_one_to_add(self) -> None:
+        """A source head older than a harness file lacks it: any batch on it must carry the line's copy."""
+        lacks = "scripts/ci/mutants/gate_batch.py"
+
+        def git(*args: str, check: bool = True) -> str:
+            if args[0] == "rev-parse" and args[1] == f"HEAD:{lacks}":
+                if check:
+                    raise rm.Abort(f"git {' '.join(args)} failed: fatal: path does not exist in 'HEAD'")
+                return f"HEAD:{lacks}"  # what git prints for a path it cannot find
+            return {"HEAD^": "a" * 40}.get(args[-1], "same") if args[0] == "rev-parse" else ""
+
+        with tempfile.TemporaryDirectory() as scratch, unittest.mock.patch.object(rm, "git", git), \
+                unittest.mock.patch.object(rm, "MUTANTS_DIR", scratch), \
+                unittest.mock.patch.dict(os.environ, {"GITHUB_REF": "refs/heads/throwaway/mutants-1"}):
+            Path(scratch, "manifest.tsv").write_text(f"head_sha\t{'a' * 40}\nR1\tlinux\tr1.patch\t--lib x\n")
+            with self.assertRaises(rm.Abort) as refused:
+                rm.plan()
+        self.assertEqual(str(refused.exception), f"{lacks} is not the reviewed copy on {rm.RELEASE_LINE}: "
+                         "add that copy of it to the batch commit")
+
+
 class Wiring(unittest.TestCase):
     """mutants.yml: the gate runs side by side under a cap, everything else one at a time as before."""
 
