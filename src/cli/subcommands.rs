@@ -362,82 +362,6 @@ pub enum KubernetesCommand {
     },
 }
 
-#[cfg(test)]
-mod tests {
-    use clap::Parser;
-
-    use crate::cli::{
-        Cli, Command, ProtocolImportCommand, ProtocolImportKind, RankingCommand,
-        output::OutputFormat,
-    };
-
-    fn parse_args(args: &[&str]) -> Result<Cli, clap::Error> {
-        let mut raw_args = Vec::with_capacity(args.len() + 1);
-        raw_args.push("mcp-gateway");
-        raw_args.extend(args.iter().copied());
-        Cli::try_parse_from(raw_args)
-    }
-
-    #[test]
-    fn import_apply_parses_inactive_output_dir_and_force() {
-        let cli = parse_args(&[
-            "import",
-            "apply",
-            "--kind",
-            "openapi",
-            "fixtures/openapi.yaml",
-            "--output",
-            "capability-drafts/review",
-            "--source-name",
-            "users-api",
-            "--format",
-            "plain",
-            "--force",
-        ])
-        .unwrap();
-
-        match cli.command {
-            Some(Command::Import(ProtocolImportCommand::Apply {
-                kind,
-                file,
-                output,
-                source_name,
-                format,
-                force,
-                ..
-            })) => {
-                assert_eq!(kind, ProtocolImportKind::OpenApi);
-                assert_eq!(file, std::path::PathBuf::from("fixtures/openapi.yaml"));
-                assert_eq!(output, std::path::PathBuf::from("capability-drafts/review"));
-                assert_eq!(source_name.as_deref(), Some("users-api"));
-                assert_eq!(format, OutputFormat::Plain);
-                assert!(force);
-            }
-            other => panic!("unexpected: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn ranking_eval_parses_fixture_path_and_format() {
-        let cli = parse_args(&[
-            "ranking",
-            "eval",
-            "fixtures/ranking-eval.json",
-            "--format",
-            "json",
-        ])
-        .unwrap();
-
-        match cli.command {
-            Some(Command::Ranking(RankingCommand::Eval { file, format })) => {
-                assert_eq!(file, std::path::PathBuf::from("fixtures/ranking-eval.json"));
-                assert_eq!(format, OutputFormat::Json);
-            }
-            other => panic!("unexpected: {other:?}"),
-        }
-    }
-}
-
 /// `TrustCard` and CBOM advisory metadata commands.
 #[derive(Subcommand, Debug)]
 pub enum TrustCommand {
@@ -801,4 +725,80 @@ pub enum AuditCommand {
         #[arg(long)]
         path: Option<PathBuf>,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use crate::cli::{
+        Cli, Command, ProtocolImportCommand, ProtocolImportKind, RankingCommand,
+        output::OutputFormat,
+    };
+
+    fn parse_args(args: &[&str]) -> Result<Cli, clap::Error> {
+        let mut raw_args = Vec::with_capacity(args.len() + 1);
+        raw_args.push("mcp-gateway");
+        raw_args.extend(args.iter().copied());
+        Cli::try_parse_from(raw_args)
+    }
+
+    #[test]
+    fn import_apply_parses_inactive_output_dir_and_force() {
+        let cli = parse_args(&[
+            "import",
+            "apply",
+            "--kind",
+            "openapi",
+            "fixtures/openapi.yaml",
+            "--output",
+            "capability-drafts/review",
+            "--source-name",
+            "users-api",
+            "--format",
+            "plain",
+            "--force",
+        ])
+        .unwrap();
+
+        match cli.command {
+            Some(Command::Import(ProtocolImportCommand::Apply {
+                kind,
+                file,
+                output,
+                source_name,
+                format,
+                force,
+                ..
+            })) => {
+                assert_eq!(kind, ProtocolImportKind::OpenApi);
+                assert_eq!(file, std::path::PathBuf::from("fixtures/openapi.yaml"));
+                assert_eq!(output, std::path::PathBuf::from("capability-drafts/review"));
+                assert_eq!(source_name.as_deref(), Some("users-api"));
+                assert_eq!(format, OutputFormat::Plain);
+                assert!(force);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ranking_eval_parses_fixture_path_and_format() {
+        let cli = parse_args(&[
+            "ranking",
+            "eval",
+            "fixtures/ranking-eval.json",
+            "--format",
+            "json",
+        ])
+        .unwrap();
+
+        match cli.command {
+            Some(Command::Ranking(RankingCommand::Eval { file, format })) => {
+                assert_eq!(file, std::path::PathBuf::from("fixtures/ranking-eval.json"));
+                assert_eq!(format, OutputFormat::Json);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
 }
