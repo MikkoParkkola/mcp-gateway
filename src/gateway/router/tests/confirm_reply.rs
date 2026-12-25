@@ -110,5 +110,7 @@ async fn anything_but_a_yes_in_the_reply_leaves_the_tool_unrun() {
         let (killed, told) = killed_after(answer.clone()).await;
         assert!(killed.is_empty(), "{answer} ran the tool: {told}");
         assert_eq!(told["error"]["code"], -32001, "{answer}: {told}");
+        let said = told["error"]["message"].as_str().unwrap_or_default();
+        assert!(said.starts_with("Operator declined"), "{answer}: {told}");
     }
 }

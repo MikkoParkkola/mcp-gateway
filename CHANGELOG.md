@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A yes to the question before `gateway_kill_server` now runs it.** The
+  gateway read a client's yes as a no, so the server stayed in use. A
+  decline, a cancel, an error or an unclear answer still leaves it in use.
+
 ## [3.5.7] - 2026-12-25
 
 ### Security
