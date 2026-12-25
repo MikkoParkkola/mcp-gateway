@@ -8,6 +8,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::json;
+use tokio::sync::broadcast::error::TryRecvError;
 use tower::ServiceExt;
 
 use super::session_owner;
@@ -220,23 +221,17 @@ async fn a_prompt_reaches_only_its_holder_and_only_its_holder_answers_it() {
         .expect("the prompt reaches the session that asked")
         .unwrap();
     let prompt_id = prompt.data["id"].as_str().unwrap().to_string();
-    // THEN: B's stream never carries it
-    let leaked = tokio::time::timeout(Duration::from_millis(300), b_rx.recv()).await;
-    assert!(leaked.is_err(), "B received A's prompt: {leaked:?}");
-    // AND: B's POST-back, on B's id or on the id both presented, approves nothing
-    let accept = json!({"jsonrpc": "2.0", "id": prompt_id, "result": {"action": "accept"}});
+    // AND: B answers first, on B's id and on the id both presented. Its answer
+    // differs from A's, so one that got through shows in A's result.
+    let decline = json!({"jsonrpc": "2.0", "id": prompt_id, "result": {"action": "decline"}});
     for forged in [b_id.as_str(), "gw-shared"] {
         create_router(Arc::clone(&state))
-            .oneshot(legacy_post(Some(forged), &accept))
+            .oneshot(legacy_post(Some(forged), &decline))
             .await
             .unwrap();
     }
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(
-        !call.is_finished(),
-        "a POST-back from B must not complete A's prompt"
-    );
-    // AND: A's own POST-back on its minted id completes it
+    // AND: A answers on its minted id
+    let accept = json!({"jsonrpc": "2.0", "id": prompt_id, "result": {"action": "accept"}});
     create_router(Arc::clone(&state))
         .oneshot(legacy_post(Some(&a_id), &accept))
         .await
@@ -249,8 +244,15 @@ async fn a_prompt_reaches_only_its_holder_and_only_its_holder_answers_it() {
         .await
         .unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    // The gateway answers A's elicitation/create with the result A sent.
+    // THEN: A's elicitation/create is answered with the result A sent, not B's
     assert_eq!(json["result"], json!({"action": "accept"}), "{json}");
+    // AND: B's stream never carried the prompt. Every copy is queued before
+    // the call starts to wait for its answer, so none can still be on its way.
+    let leaked = b_rx.try_recv();
+    assert!(
+        matches!(leaked, Err(TryRecvError::Empty)),
+        "B received A's prompt: {leaked:?}"
+    );
 }
 
 /// The smallest sampling request the gateway passes on.
@@ -315,6 +317,20 @@ async fn a_prompt_the_client_refuses_is_answered_with_its_error() {
         assert_eq!(body["error"], refused, "{method}: {body}");
         assert!(body.get("result").is_none(), "{method}: {body}");
     }
+}
+
+/// JSON-RPC 2.0 allows a response a `result` or an `error`, never both. A reply
+/// with both is no valid answer, so the asker gets an error and no result.
+#[tokio::test]
+async fn a_reply_with_both_an_error_and_a_result_is_answered_with_an_error_only() {
+    let both = json!({
+        "error": {"code": -1, "message": "the user said no"},
+        "result": {"role": "assistant", "model": "m"}
+    });
+    let body = answered(sample(), both).await;
+    assert!(body["error"]["code"].is_i64(), "{body}");
+    assert!(body["error"]["message"].is_string(), "{body}");
+    assert!(body.get("result").is_none(), "{body}");
 }
 
 // F9-T7: the session-creating and prompt-delivering flow logs fingerprints only
