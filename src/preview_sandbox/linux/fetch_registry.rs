@@ -110,6 +110,36 @@ impl Package {
     }
 }
 
+/// A package whose one bin, named after it, is `script`.
+pub(super) fn script_package(name: &'static str, script: &[u8]) -> Package {
+    let mut bin = serde_json::Map::new();
+    bin.insert(name.to_owned(), "bin/cli.sh".into());
+    Package {
+        name,
+        version: "1.0.0",
+        manifest: serde_json::json!({ "bin": bin }),
+        files: vec![("bin/cli.sh", script.to_vec(), 0o755)],
+    }
+}
+
+/// Manifest fields that run `command` as every lifecycle script of an install.
+pub(super) fn lifecycle_scripts(command: &str) -> serde_json::Value {
+    let stages = ["preinstall", "install", "postinstall", "prepare"];
+    let scripts: serde_json::Map<_, _> = stages
+        .iter()
+        .map(|stage| ((*stage).to_owned(), command.into()))
+        .collect();
+    serde_json::json!({ "scripts": scripts })
+}
+
+/// A git source for [`depending_on`]; no such host exists.
+pub(super) const GIT_SOURCE: &str = "git+https://example.invalid/x.git";
+
+/// Manifest fields of a package with one dependency, taken from `source`.
+pub(super) fn depending_on(source: &str) -> serde_json::Value {
+    serde_json::json!({"dependencies": {"from-elsewhere": source}})
+}
+
 /// A ustar header for a regular file.
 pub(super) fn ustar_header(path: &str, size: usize, mode: u32) -> [u8; 512] {
     let mut h = [0u8; 512];

@@ -23,6 +23,8 @@ use super::super::launch::{Request, start_with};
 use super::*;
 use crate::preview_sandbox::{Started, Target};
 
+#[path = "fetch_npm_rows.rs"]
+mod npm_rows;
 #[path = "fetch_script_rows.rs"]
 mod script_rows;
 
