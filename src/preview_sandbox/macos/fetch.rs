@@ -132,7 +132,12 @@ pub(super) fn fetch(
     let env = npm::fetch_env(
         credential.secret(),
         port,
-        &format!("{node_dir}:{npm_dir}"),
+        // A script needs a shell on the PATH, which npm's own steps do not.
+        &mutant!(
+            "scripts-run",
+            format!("{node_dir}:{npm_dir}:/usr/bin:/bin"),
+            format!("{node_dir}:{npm_dir}")
+        ),
         &frame.home,
         &trust,
     );
@@ -152,7 +157,7 @@ pub(super) fn fetch(
         &[
             "install",
             "--package-lock-only",
-            "--ignore-scripts",
+            mutant!("scripts-run", "--ignore-scripts=false", "--ignore-scripts"),
             "--prefix",
             &prefix,
             &npx.spec,
@@ -165,9 +170,14 @@ pub(super) fn fetch(
         .map_err(|why| refused(FetchStep::LockCheck, &why))?;
     step(
         FetchStep::NpmCi,
-        &["ci", "--ignore-scripts", "--prefix", &prefix],
+        &[
+            "ci",
+            mutant!("scripts-run", "--ignore-scripts=false", "--ignore-scripts"),
+            "--prefix",
+            &prefix,
+        ],
     )?;
-    guard.close_access();
+    mutant!("credential-kept", (), guard.close_access());
 
     let install = Install::open(&home, Path::new(PKG), pkg)
         .map_err(|e| Refusal::Step(format!("opening the install ({e})")))?;
@@ -241,7 +251,9 @@ async fn open_access(
     .map_err(|e| Refusal::Step(format!("starting the fetch proxy ({e})")))?;
     let attached = tokio::select! {
         attached = front.attach(&proxy, deadline) => attached?,
-        () = dropped.cancelled() => return Err(dropped_by_caller(FetchStep::Setup)),
+        () = dropped.cancelled(), if mutant!("drop-unseen-queue", false, true) => {
+            return Err(dropped_by_caller(FetchStep::Setup));
+        }
     };
     let credential = proxy.begin_fetch(deadline)?;
     let allowlist = proxy.allowlist();
@@ -326,7 +338,7 @@ fn watch(guard: &Guard, deadline: Instant, dropped: &CancellationToken) -> Seen 
             Ok(None) => {}
             Err(e) => return Seen::Failed(e),
         }
-        if dropped.is_cancelled() {
+        if mutant!("drop-unseen-watch", false, dropped.is_cancelled()) {
             return Seen::Dropped;
         }
         if Instant::now() >= deadline {
@@ -339,7 +351,7 @@ fn watch(guard: &Guard, deadline: Instant, dropped: &CancellationToken) -> Seen 
 /// The step's verdict. A process that may still run comes first, whatever the
 /// step's own result: nothing may follow it.
 fn judge(step: FetchStep, ran: &Ran, credential: &str) -> Result<(), Refusal> {
-    if !ran.end.clean {
+    if mutant!("survivor-ignored", false, !ran.end.clean) {
         return Err(refused(FetchStep::Sweep, &survivors(&ran.end.left)));
     }
     if let Some(cause) = ran.end.cause {

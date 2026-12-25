@@ -1,0 +1,21 @@
+#features sandbox-fixtures
+#mutant credential-kept
+mcp_gateway	preview_sandbox::macos::fetch::rows::script_rows::a_finished_fetch_closes_its_credential_before_the_run	src/preview_sandbox/macos/fetch_tests/mod.rs:152
+#mutant survivor-ignored
+mcp_gateway	preview_sandbox::macos::fetch::rows::script_rows::a_survivor_refuses_the_run_and_is_listed_by_pid	src/preview_sandbox/macos/fetch_tests/script_rows.rs:141
+#mutant file-link-followed
+mcp_gateway	preview_sandbox::macos::fetch::rows::script_rows::the_gateway_follows_no_link_npm_left	src/preview_sandbox/macos/fetch_tests/script_rows.rs:301
+#mutant folder-link-followed
+mcp_gateway	preview_sandbox::macos::fetch::rows::script_rows::the_gateway_follows_no_link_npm_left	src/preview_sandbox/macos/fetch_tests/script_rows.rs:305
+#mutant drop-unseen-watch
+mcp_gateway	preview_sandbox::macos::fetch::rows::script_rows::a_dropped_start_ends_its_fetch_at_once	src/preview_sandbox/macos/fetch_tests/mod.rs:180
+#mutant drop-unseen-queue
+mcp_gateway	preview_sandbox::macos::fetch::rows::script_rows::a_dropped_start_leaves_the_queue_for_the_slot	src/preview_sandbox/macos/fetch_tests/mod.rs:180
+#mutant scripts-run multi=4
+mcp_gateway	preview_sandbox::macos::fetch::rows::npm_rows::a_cold_fetch_then_an_offline_run_answers_with_each_node	src/preview_sandbox/macos/fetch_tests/npm_rows.rs:136
+#mutant npm-shared
+mcp_gateway	preview_sandbox::macos::fetch::rows::npm_rows::a_cold_fetch_then_an_offline_run_answers_with_each_node	src/preview_sandbox/macos/fetch_tests/npm_rows.rs:74
+#mutant npmrc-readable
+mcp_gateway	preview_sandbox::macos::fetch::rows::npm_rows::a_cold_fetch_then_an_offline_run_answers_with_each_node	src/preview_sandbox/macos/fetch_tests/npm_rows.rs:138
+#mutant any-local-port
+preview_sandbox_macos	fetch::a_fetch_step_reaches_the_proxys_port_and_nothing_else	tests/preview_sandbox_macos/fetch.rs:54

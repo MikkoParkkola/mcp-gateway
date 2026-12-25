@@ -142,8 +142,7 @@ impl Node {
     /// formula's own keg.
     pub(super) fn npm_package(&self) -> PathBuf {
         let root = match &self.layout {
-            Layout::Homebrew => self
-                .versioned_keg()
+            Layout::Homebrew => mutant!("npm-shared", None, self.versioned_keg())
                 .unwrap_or_else(|| Path::new(HOMEBREW))
                 .to_path_buf(),
             Layout::Nvm(tree) => tree.clone(),

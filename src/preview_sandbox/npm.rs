@@ -73,7 +73,10 @@ pub(crate) fn fetch_env(
         ("npm_config_strict_ssl", "true"),
         // What it must not do: run scripts, reach git, call home.
         ("npm_config_git", "/nonexistent/git"),
-        ("npm_config_ignore_scripts", "true"),
+        (
+            "npm_config_ignore_scripts",
+            mutant!("scripts-run", "false", "true"),
+        ),
         ("npm_config_update_notifier", "false"),
         ("npm_config_fund", "false"),
         ("npm_config_audit", "false"),
@@ -103,7 +106,8 @@ pub(crate) fn package_name(spec: &str) -> &str {
 /// The open's error. A link gives `ELOOP` or `ENOTDIR`, which one depending
 /// on the system and on what it points at; a file gives `ENOTDIR`.
 pub(crate) fn open_dir(at: impl AsFd, name: &Path) -> io::Result<OwnedFd> {
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let link = mutant!("folder-link-followed", OFlags::empty(), OFlags::NOFOLLOW);
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | link | OFlags::CLOEXEC;
     Ok(rustix::fs::openat(at, name, flags, Mode::empty())?)
 }
 
@@ -157,7 +161,8 @@ fn read_plain(at: impl AsFd, name: &Path, cap: u64) -> Result<Vec<u8>, Unread> {
 /// The regular file `name` under `at`, opened without following a link and
 /// without waiting on a FIFO, the type taken from the opened file.
 fn open_plain(at: impl AsFd, name: &Path) -> Result<File, Unread> {
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let link = mutant!("file-link-followed", OFlags::empty(), OFlags::NOFOLLOW);
+    let flags = OFlags::RDONLY | link | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let fd = rustix::fs::openat(at, name, flags, Mode::empty()).map_err(io::Error::from)?;
     let file = File::from(fd);
     if !file.metadata()?.is_file() {

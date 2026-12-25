@@ -230,7 +230,7 @@ fn node_rules(node: &Node, lines: &mut Vec<String>, profile: &mut Profile) -> Re
         ));
         profile.hidden.push(tree.display().to_string());
     }
-    lines.push(NPMRC.to_owned());
+    lines.push(mutant!("npmrc-readable", String::new(), NPMRC.to_owned()));
     profile.hidden.push(NPMRC_HIDDEN.to_owned());
     if rules.openssl {
         lines.push(OPENSSL_CONFIG.to_owned());
@@ -339,6 +339,7 @@ pub(super) fn build(inputs: &ProfileInputs<'_>) -> Result<Profile, Refusal> {
         profile.hidden.push(path.display().to_string());
     }
     if let Reach::Proxy { port } = inputs.reach {
+        let port = mutant!("any-local-port", "*".to_owned(), port.to_string());
         // A u16 written as decimal digits: nothing else reaches the rule.
         lines.push(format!(
             r#"(allow network-outbound (remote tcp "localhost:{port}"))"#
