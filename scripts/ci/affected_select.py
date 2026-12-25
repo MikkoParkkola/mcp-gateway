@@ -214,7 +214,8 @@ def build_script(cargo_toml: str) -> str | None:
 
 def force_full(path: str, build: str | None) -> bool:
     entries = FORCE_FULL | ({build} if build else set())
-    return any(path.startswith(e) if e.endswith("/") else path == e for e in entries)
+    # A member crate's manifest sits in its own folder; it changes a build like the root's does.
+    return path.endswith("/Cargo.toml") or any(path.startswith(e) if e.endswith("/") else path == e for e in entries)
 
 
 def ancestors(path: str) -> list[str]:

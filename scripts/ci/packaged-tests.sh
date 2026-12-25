@@ -31,8 +31,23 @@ cd "$root"
 target="${CARGO_TARGET_DIR:-$root/target}"
 export CARGO_TARGET_DIR="$target"
 
-# With the crate it depends on, whose version need not be published yet.
-cargo package --locked --no-verify -p gateway-access -p mcp-gateway
+# The gateway's own workspace crates are packages of their own, and the packaged gateway names them by version. Packed
+# together, cargo resolves them from here: a new version of one is not on crates.io before the release.
+members=()
+while IFS= read -r member; do
+  members+=("$member")
+done < <(cargo metadata --format-version 1 --no-deps --locked | python3 -c '
+import json, sys
+gateway = next(p for p in json.load(sys.stdin)["packages"] if p["name"] == "mcp-gateway")
+for d in gateway["dependencies"]:
+    if d.get("path") and d["kind"] is None:
+        print(d["name"])
+')
+packages=(-p mcp-gateway)
+for member in ${members[@]+"${members[@]}"}; do
+  packages+=(-p "$member")
+done
+cargo package --locked --no-verify "${packages[@]}"
 version="$(cargo metadata --format-version 1 --no-deps --locked \
   | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "mcp-gateway"))')"
 crate="$target/package/mcp-gateway-$version.crate"
@@ -52,15 +67,21 @@ fi
 unpacked="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/packaged.XXXXXX")"
 trap 'rm -rf -- "$unpacked"' EXIT
 tar -xzf "$crate" -C "$unpacked"
-# The packaged gateway-access beside it stands in for the published one.
-for access in "$target"/package/gateway-access-*.crate; do
-  tar -xzf "$access" -C "$unpacked"
+# Each packed crate beside it stands in for the registry's copy, which does not exist before the release.
+if [ "${#members[@]}" -gt 0 ]; then
   mkdir -p "$unpacked/.cargo"
-  printf '[patch.crates-io]\ngateway-access = { path = "%s" }\n' \
-    "$unpacked/$(basename "$access" .crate)" >"$unpacked/.cargo/config.toml"
+  echo '[patch.crates-io]' >"$unpacked/.cargo/config.toml"
+fi
+for member in ${members[@]+"${members[@]}"}; do
+  for packed in "$target/package/$member"-[0-9]*.crate; do
+    tar -xzf "$packed" -C "$unpacked"
+    printf '%s = { path = "%s" }\n' "$member" "$unpacked/$(basename "$packed" .crate)" >>"$unpacked/.cargo/config.toml"
+  done
 done
 cd "$unpacked/mcp-gateway-$version"
-cargo update --quiet -p gateway-access
+for member in ${members[@]+"${members[@]}"}; do
+  cargo update --quiet -p "$member"
+done
 
 # The rule, compiled as the crate ships it, must call the unpacked crate official with no marker set.
 probe="$unpacked/official-probe"

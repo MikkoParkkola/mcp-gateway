@@ -1,0 +1,103 @@
+# SPDX-FileCopyrightText: 2026 Mikko Parkkola
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#
+# The packed lane: ci.yml's Linux checks on eleven machines, none waiting for another (scripts/ci/packed_lane.py says
+# which checks, and which stay with the merge train). It records what it would have said, beside the full run.
+#
+# Off: nothing starts until the repository variable PACKED_LANE is set.
+#   PACKED_LANE=record   runs on a pull request that carries the label `packed-lane`; a red check is written to the
+#                        summary and the record, and the job stays green.
+#   PACKED_LANE=enforce  the same pull requests, and a red check fails the job.
+# The label is needed on purpose. The full run already keeps every machine busy, and a queue model of 16-24 December
+# puts a second lane on every pull request at twice today's wait (docs/adr/ADR-037-packed-lane-and-crate-split.md).
+name: Packed lane
+
+on:
+  pull_request:
+    branches: [docs/ranking-1-release-line, main]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packed-lane-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -Dwarnings
+
+jobs:
+  pack:
+    name: Packed lane (${{ matrix.pack }})
+    if: >-
+      ${{ (vars.PACKED_LANE == 'record' || vars.PACKED_LANE == 'enforce')
+      && contains(github.event.pull_request.labels.*.name, 'packed-lane')
+      && (github.event.action != 'labeled' || github.event.label.name == 'packed-lane') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        pack: [checks, release-tooling, clippy-parts, clippy-rest, lib-1, lib-2, lib-3, lib-4, lib-5, int-a, int-b]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Read-only, from the ci.yml jobs that save a cache on the release line: rust-cache keys a cache by job name.
+          shared-key: >-
+            ${{ (matrix.pack == 'checks' && 'capability-pins') || (matrix.pack == 'clippy-parts' && 'check')
+            || (matrix.pack == 'clippy-rest' && 'check-registry') || 'package-tests' }}
+          save-if: false
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.13.1"
+          save-cache: false
+      - name: Allow unprivileged user namespaces (preview sandbox tests)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Local users for the writer's root rows
+        if: startsWith(matrix.pack, 'lib-')
+        uses: ./.github/actions/access-rows-setup
+      - name: The other user can reach the part binaries
+        if: startsWith(matrix.pack, 'lib-')
+        run: |
+          p="$RUNNER_TEMP"
+          while [ "$p" != / ]; do sudo chmod o+x "$p"; p="$(dirname "$p")"; done
+      - name: The lane still matches ci.yml
+        if: matrix.pack == 'checks'
+        run: |
+          python3 scripts/ci/packed_lane.py check
+          python3 scripts/ci/test_packed_lane.py
+          python3 scripts/ci/test_ci_replay.py
+          python3 scripts/dev/extract_crate.py --check
+          python3 scripts/dev/test_extract_crate.py
+      - name: Run the pack
+        env:
+          PACK: ${{ matrix.pack }}
+          MODE: ${{ vars.PACKED_LANE }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/packed-lane"
+          status=0
+          python3 scripts/ci/packed_lane.py run "$PACK" --record "$RUNNER_TEMP/packed-lane/$PACK.json" || status=$?
+          if [ "$status" -ne 0 ] && [ "$MODE" != enforce ]; then
+            echo "::warning::packed lane, recording only: $PACK is red"
+            exit 0
+          fi
+          exit "$status"
+      - name: Keep the record
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packed-lane-${{ matrix.pack }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/packed-lane/${{ matrix.pack }}.json
+          retention-days: 30
+          if-no-files-found: warn

@@ -201,10 +201,30 @@ def src_sources() -> list[Path]:
     )
 
 
+def member_roots() -> list[Path]:
+    """The roots of the workspace crates that live under ``src/``: a folder with a ``Cargo.toml`` of its own, whose
+    library root is its ``mod.rs`` (scripts/dev/extract_crate.py)."""
+    return sorted(m.parent / "mod.rs" for m in ROOT.joinpath("src").glob("*/Cargo.toml"))
+
+
+# The library's re-export of such a crate: it names the same files and the same paths as the `mod` line it replaced.
+MEMBER_RE = re.compile(r"\buse mcp_gateway_(\w+) as \1;")
+
+
+def module_text(path: Path) -> str:
+    """A source file's text, with a workspace crate under ``src/`` read as the module it was: for a reader of the
+    library's public paths, which did not change."""
+    text = path.read_text(encoding="utf-8")
+    if path.name != "lib.rs":
+        return text
+    member = lambda m: f"mod {m[1]};" if (path.parent / m[1] / "Cargo.toml").exists() else m[0]  # noqa: E731
+    return MEMBER_RE.sub(member, text)
+
+
 def crate_roots() -> list[Path]:
-    """Every file cargo compiles as the root of a crate in this package."""
+    """Every file cargo compiles as the root of a crate in this package or in a workspace crate under ``src/``."""
     src = ROOT / "src"
-    roots = [src / "lib.rs", src / "main.rs", *src.joinpath("bin").glob("*.rs")]
+    roots = [src / "lib.rs", src / "main.rs", *src.joinpath("bin").glob("*.rs"), *member_roots()]
     roots += src.joinpath("bin").glob("*/main.rs")
     for target in ("tests", "benches", "examples"):
         roots += ROOT.joinpath(target).glob("*.rs")
@@ -719,7 +739,7 @@ def library_roots() -> list[Path]:
     binaries. `tests/`, `benches/` and `examples/` targets build only for
     their own commands, so what they alone reach is test-only."""
     src = ROOT / "src"
-    roots = [src / "lib.rs", src / "main.rs", *src.joinpath("bin").glob("*.rs")]
+    roots = [src / "lib.rs", src / "main.rs", *src.joinpath("bin").glob("*.rs"), *member_roots()]
     roots += src.joinpath("bin").glob("*/main.rs")
     return [root for root in roots if root.is_file()]
 

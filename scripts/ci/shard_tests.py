@@ -103,7 +103,7 @@ SHARDS: dict[str, dict[str, list[tuple[str, list[str], list[str], int]]]] = {
         "lib-a": [("suite", ["--lib"], [], 6147)],
         "lib-b": [("suite", ["--lib"], [], 6147)],
         "int-a": [("suite", ["--bins", "--test", GLOB_A], [], 365)],
-        "int-b": [("suite", ["--test", GLOB_B], [], 1371), ("doc", ["--doc"], [], 55)],
+        "int-b": [("suite", ["--test", GLOB_B], [], 1371), ("doc", ["--doc"], [], 55), *lib_union.MEMBERS],
     },
     "windows": {
         # Floors: 0.575 of each leg's count replayed over run 45007740526's 20,327 names
@@ -113,14 +113,14 @@ SHARDS: dict[str, dict[str, list[tuple[str, list[str], list[str], int]]]] = {
         "lib-c": [(*_WIN_LIB_C, 1086)],
         "lib-b": [(*_WIN_LIB_B, 5211)],
         "int-a": [("suite", ["--bins", "--test", GLOB_A], [], 295)],
-        "int-b": [("suite", ["--test", GLOB_B], [], 1238)],
+        "int-b": [("suite", ["--test", GLOB_B], [], 1238), *lib_union.MEMBERS],
     },
     # macOS builds the lib test parts, never the whole binary (it swapped the 3-core, 7 GB runner): `lib-b`
     # builds and runs parts 1 and 3, `lib-c` parts 2 and 4 in its own job, one at a time, `int` runs its suite and `int-lib` builds and runs part 5 in the
     # same job. PARTS is the one source of which leg takes which part; the workflow names the leg only.
     "macos": {
         "lib-b": [("parts", ["--lib"], [], 0)],
-        "int": [("suite", ["--bins", "--test", GLOB_ALL], [], 1600), ("doc", ["--doc"], [], 55)],
+        "int": [("suite", ["--bins", "--test", GLOB_ALL], [], 1600), ("doc", ["--doc"], [], 55), *lib_union.MEMBERS],
         "int-lib": [("parts", ["--lib"], [], 0)],
     },
 }

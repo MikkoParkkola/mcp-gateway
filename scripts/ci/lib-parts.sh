@@ -11,8 +11,9 @@
 #
 # lib-parts.sh run [CARGO_FLAGS...] -- [TEST_ARGS...]: run the test suite of the crate in the current directory the
 # way `cargo test CARGO_FLAGS -- TEST_ARGS` would, with the lib test binary one part at a time: parts 1..N (N from
-# that crate's build script), then every other test target, then the doctests, each with --no-fail-fast. Every phase
-# runs even after one fails; the exit status is 1 when any failed. The packaged suite runs it from the unpacked crate,
+# that crate's build script), then every other test target, then the doctests, then the crates under src/ if there are
+# any, each with --no-fail-fast. Every phase runs even after one fails; the exit status is 1 when any failed. The
+# packaged suite runs it from the unpacked crate,
 # release verify from the checkout.
 #
 # lib-parts.sh clippy [CARGO_FLAGS...] -- [CLIPPY_ARGS...]: lint what `cargo clippy CARGO_FLAGS --all-targets` would, in
@@ -83,6 +84,12 @@ if [ "$mode" = run ]; then
   env -u MCP_GATEWAY_TEST_PART cargo test ${flags[@]+"${flags[@]}"} --no-fail-fast --bins --test '*' --examples \
     -- ${@+"$@"} || status=1
   env -u MCP_GATEWAY_TEST_PART cargo test ${flags[@]+"${flags[@]}"} --no-fail-fast --doc -- ${@+"$@"} || status=1
+  # Folders of src/ that are crates of their own, which none of the calls above select. The unpacked crate has no
+  # workspace to select them from.
+  if grep -q '^\[workspace\]' ./Cargo.toml && compgen -G 'src/*/Cargo.toml' >/dev/null; then
+    env -u MCP_GATEWAY_TEST_PART cargo test ${flags[@]+"${flags[@]}"} --no-fail-fast --workspace --exclude mcp-gateway \
+      -- ${@+"$@"} || status=1
+  fi
   exit "$status"
 fi
 

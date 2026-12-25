@@ -17,6 +17,11 @@ import sys
 from pathlib import Path
 
 BUILD_SCRIPT = Path("scripts/dev/test-parts-build.rs")
+# A shard_tests.py step, kept here with the other count of tests that leave the lib: the workspace's other crates, and at
+# least how many tests they select. `cargo test` without a package runs the root package only, so once a folder of src/
+# is a crate of its own (scripts/dev/extract_crate.py) its tests would run nowhere. Until then there is no such step.
+SPLIT = any((Path(__file__).resolve().parents[2] / "src").glob("*/Cargo.toml"))
+MEMBERS = [("members", ["--workspace", "--exclude", "mcp-gateway"], [], 1)] if SPLIT else []
 
 
 def part_count(build: Path) -> int:

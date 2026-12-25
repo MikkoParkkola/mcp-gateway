@@ -151,7 +151,7 @@ def matching_brace(mask: str, open_idx: int) -> int:
 
 def prod_scan(path: Path) -> tuple[str, str]:
     """`scan` of a file with every `#[cfg(test)]`-gated inline module blanked."""
-    return prod_scan_text(path.read_text(encoding="utf-8"))
+    return prod_scan_text(_orphan.module_text(path))
 
 
 def prod_scan_text(text: str) -> tuple[str, str]:
