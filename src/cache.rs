@@ -389,7 +389,7 @@ impl ResponseCache {
         // can hold up to `max_entries` + (writers - 1) entries, and the next
         // store evicts back (lead ruling MIK-8661 D4). Put one admission mutex
         // over room and insert if an exact count is ever needed.
-        if bytes > self.max_bytes || !self.reserve(bytes) {
+        if bytes > self.max_bytes || !self.claim_room(bytes) {
             debug!(bytes, "Did not cache an answer there is no room for");
             return false;
         }
@@ -407,7 +407,7 @@ impl ResponseCache {
             ttl,
             bytes,
         };
-        // Counted by `reserve`; what it replaces no longer is.
+        // Counted by `claim_room`; what it replaces no longer is.
         if let Some(replaced) = self.entries.insert(key.to_string(), entry) {
             self.bytes.fetch_sub(replaced.bytes, Ordering::Relaxed);
         }

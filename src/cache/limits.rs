@@ -6,7 +6,7 @@
 //! released, so a lookup never waits for a large one to be taken apart.
 //!
 //! `bytes` is what is stored plus what is about to be. A store adds its answer
-//! first ([`ResponseCache::reserve`]) and goes on only once it has read a total
+//! first ([`ResponseCache::claim_room`]) and goes on only once it has read a total
 //! within the limit, its own answer included. Of the answers stored at any
 //! moment, the one whose store read that total last read all the others in it,
 //! so together they are within the limit too: parallel stores need no lock.
@@ -66,7 +66,7 @@ impl ResponseCache {
     /// Count `bytes` before they are stored, and make room for them. `false`,
     /// and nothing counted, when they do not fit: other stores are under way,
     /// and there is nothing left to evict for this one.
-    pub(super) fn reserve(&self, bytes: usize) -> bool {
+    pub(super) fn claim_room(&self, bytes: usize) -> bool {
         self.bytes.fetch_add(bytes, Ordering::Relaxed);
         let fits = self.make_room();
         if !fits {

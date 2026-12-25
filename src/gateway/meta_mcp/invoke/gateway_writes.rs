@@ -95,8 +95,8 @@ impl WriteRecord {
     /// About how many bytes the notes hold, for the cache that keeps them.
     pub(crate) fn weight(&self) -> usize {
         let path = |names: &[String]| names.iter().map(|name| 24 + name.len()).sum::<usize>();
-        let note = |written: &Written| path(&written.dest) + path(&written.within);
-        self.0.len() * size_of::<Written>() + self.0.iter().map(note).sum::<usize>()
+        let paths = |written: &Written| path(&written.dest) + path(&written.within);
+        self.0.len() * size_of::<Written>() + self.0.iter().map(paths).sum::<usize>()
     }
 
     /// Whether this record notes the whole member at `path` from the stored
