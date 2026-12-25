@@ -13,8 +13,8 @@ use super::super::super::home::{PreviewDir, Root};
 use super::super::leftovers::{GatewayFolder, clear_leftovers};
 use super::super::{Detached, Hdiutil, Image};
 use super::{
-    fake, keep, outside_unmount, preview_dir, ran, raw_detach, real_image, reopen_folder,
-    reopen_mount_point, serial, step,
+    fake, free_disk, keep, outside_unmount, preview_dir, ran, raw_detach, real_image,
+    reopen_folder, reopen_mount_point, serial, step,
 };
 
 #[test]
@@ -161,46 +161,6 @@ fn a_volume_unmounted_from_outside_is_detached_by_device_before_the_image_goes()
     );
 }
 
-/// Detach `disk` for real, plain and bounded: it is no longer mounted here,
-/// so the forced detach is not ours to use. A disk unmounted a moment ago can
-/// still be busy: up to three tries, 2 s apart, inside one 30 s bound. Each
-/// try's exit is returned ("killed" when the bound ended it), the first one
-/// printed.
-fn free_disk(disk: &str, base: &std::path::Path) -> Vec<String> {
-    let exit_file = base.join("cleanup-exit");
-    let end = std::time::Instant::now() + Duration::from_secs(30);
-    let mut exits: Vec<String> = Vec::new();
-    while exits.len() < 3 && exits.last().is_none_or(|exit| exit != "0") {
-        let left = end.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() {
-            break;
-        }
-        if !exits.is_empty() {
-            std::thread::sleep(Duration::from_secs(2).min(left));
-        }
-        let _ = std::fs::remove_file(&exit_file);
-        let mut detach = std::process::Command::new("/bin/sh");
-        detach
-            .arg("-c")
-            .arg("/usr/bin/hdiutil detach -quiet \"$1\" > /dev/null 2>&1; echo $? > \"$2\"")
-            .arg("sh")
-            .arg(disk)
-            .arg(&exit_file);
-        let _ = ran(&mut detach, Duration::from_secs(10).min(left));
-        exits.push(
-            std::fs::read_to_string(&exit_file)
-                .map_or_else(|_| "killed".to_owned(), |text| text.trim().to_owned()),
-        );
-    }
-    let _ = writeln!(
-        std::io::stderr(),
-        "CLEANUP-DETACH first-try-exit={} tries={}",
-        exits.first().map_or("none", String::as_str),
-        exits.len()
-    );
-    exits
-}
-
 #[test]
 fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
     use std::os::unix::fs::MetadataExt as _;
@@ -259,7 +219,8 @@ fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
         _ => false,
     };
     let disk = std::fs::read_to_string(&disk_log).unwrap_or_default();
-    let exits = free_disk(disk.trim(), temp.path());
+    let disk = std::path::Path::new(disk.trim());
+    let exits = free_disk(disk, &path.join("home.sparseimage"), temp.path());
     let freed = exits.last().is_some_and(|exit| exit == "0");
     if freed {
         reopen_mount_point(&path);
@@ -708,11 +669,19 @@ fn a_disk_no_detach_frees_is_kept_inside_the_bound() {
     assert_eq!(left, HALF_DONE, "the case");
     assert_eq!(detached, Detached::Failed, "{tries}");
     assert_eq!(forced_in(&tries), (3, 1), "never forced again: {tries}");
-    assert!(kept, "the image stays");
     assert!(
-        warnings.contains("may still be attached"),
-        "named: {warnings}"
+        tries.lines().count() > 4,
+        "a plain detach follows the refused forced one: {tries}"
     );
+    assert!(kept, "the image stays");
+    let line = warnings
+        .lines()
+        .find(|l| l.contains("may still be attached"))
+        .unwrap_or_else(|| panic!("a warning: {warnings}"));
+    let named = path.join("home.sparseimage").display().to_string();
+    for part in [named.as_str(), "Resource busy"] {
+        assert!(line.contains(part), "{part} in {line}");
+    }
     assert!(
         elapsed < Duration::from_secs(22),
         "inside the teardown's bound: {elapsed:?}"

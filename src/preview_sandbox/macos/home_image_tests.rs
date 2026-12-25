@@ -691,6 +691,51 @@ fn outside_unmount(mount: &Path) -> bool {
     )
 }
 
+/// Detach `disk`, a whole disk of our `image`, for real, plain and bounded:
+/// it is no longer mounted here, so the forced detach is not ours to use. A
+/// disk unmounted a moment ago can still be busy: up to three tries, 2 s
+/// apart, inside one 30 s bound. A number can be reused, so each try first
+/// needs a fresh listing that still ties `disk` to `image`, and without one
+/// the tries stop. Each try's exit is returned ("killed" when the bound ended
+/// it), the first one printed.
+#[cfg(target_os = "macos")]
+fn free_disk(disk: &Path, image: &Path, scratch: &Path) -> Vec<String> {
+    use std::io::Write as _;
+    let exit_file = scratch.join("cleanup-exit");
+    let end = Instant::now() + Duration::from_secs(30);
+    let left = || end.saturating_duration_since(Instant::now());
+    let mut exits: Vec<String> = Vec::new();
+    while exits.len() < 3 && exits.last().is_none_or(|exit| exit != "0") {
+        if !exits.is_empty() {
+            std::thread::sleep(Duration::from_secs(2).min(left()));
+        }
+        let ours = super::bound_after_attach(&Hdiutil::system(), image).ties(disk);
+        if !ours || left().is_zero() {
+            break;
+        }
+        let _ = std::fs::remove_file(&exit_file);
+        let mut detach = std::process::Command::new("/bin/sh");
+        detach
+            .arg("-c")
+            .arg("/usr/bin/hdiutil detach -quiet \"$1\" > /dev/null 2>&1; echo $? > \"$2\"")
+            .arg("sh")
+            .arg(disk)
+            .arg(&exit_file);
+        let _ = ran(&mut detach, Duration::from_secs(10).min(left()));
+        exits.push(
+            std::fs::read_to_string(&exit_file)
+                .map_or_else(|_| "killed".to_owned(), |text| text.trim().to_owned()),
+        );
+    }
+    let _ = writeln!(
+        std::io::stderr(),
+        "CLEANUP-DETACH first-try-exit={} tries={}",
+        exits.first().map_or("none", String::as_str),
+        exits.len()
+    );
+    exits
+}
+
 /// More real-tool rows, in a file of their own; they use this file's
 /// fixtures and bounded helpers.
 #[cfg(target_os = "macos")]
