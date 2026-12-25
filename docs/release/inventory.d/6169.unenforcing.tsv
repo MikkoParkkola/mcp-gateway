@@ -1,0 +1,1 @@
+src/gateway/server/listener.rs	accept	1	Sets TCP_NODELAY on an accepted socket and hands it on, plain or before the TLS handshake; it refuses no connection and reads no identity

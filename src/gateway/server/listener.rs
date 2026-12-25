@@ -27,8 +27,9 @@ impl<S> Accept<TcpStream, S> for Accepted {
         // waits until the client acknowledges the first, about 40 ms on Linux.
         // A socket that refuses the option still serves, only slower.
         let _ = stream.set_nodelay(true);
+        #[cfg(tp4)]
         #[cfg(test)]
-        accepted_for_test::note(&stream);
+        accepted::announce(&stream);
         ready(Ok((stream, service)))
     }
 }
@@ -72,48 +73,10 @@ pub(super) async fn serve(
     Ok(())
 }
 
-/// The options accepted connections were left with, read back from the socket.
+#[cfg(tp4)]
 #[cfg(test)]
-pub(super) mod accepted_for_test {
-    use std::net::SocketAddr;
-    use std::sync::Mutex;
-    use std::time::Duration;
-
-    /// A connection by both its ends, server first: a client port alone may be
-    /// in use against two listeners.
-    type Ends = (SocketAddr, SocketAddr);
-
-    static SEEN: Mutex<Vec<(Ends, bool)>> = Mutex::new(Vec::new());
-
-    pub(super) fn note(stream: &tokio::net::TcpStream) {
-        if let (Ok(here), Ok(peer), Ok(no_delay)) =
-            (stream.local_addr(), stream.peer_addr(), stream.nodelay())
-        {
-            SEEN.lock().expect("seen").push(((here, peer), no_delay));
-        }
-    }
-
-    /// Connect to `addr` and return whether the accepted end sends small
-    /// packets at once.
-    pub(in crate::gateway::server) async fn sends_at_once(addr: SocketAddr) -> bool {
-        let client = tokio::net::TcpStream::connect(addr).await.expect("connect");
-        let server = client.peer_addr().expect("peer addr");
-        let ends = (server, client.local_addr().expect("local addr"));
-        let accepted = async {
-            loop {
-                let seen = SEEN.lock().expect("seen").clone();
-                if let Some((_, no_delay)) = seen.into_iter().find(|s| s.0 == ends) {
-                    return no_delay;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        };
-        let hang_guard = Duration::from_secs(60);
-        tokio::time::timeout(hang_guard, accepted)
-            .await
-            .expect("the connection was accepted")
-    }
-}
+#[path = "listener_accepted.rs"]
+pub(super) mod accepted;
 
 #[cfg(tp4)]
 #[cfg(test)]

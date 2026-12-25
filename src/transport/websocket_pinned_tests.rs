@@ -23,6 +23,8 @@ use crate::Result;
 use crate::security::ssrf::{DestinationPolicy, HostResolver};
 
 const WAIT: Duration = Duration::from_secs(5);
+/// Only ends a hung row; a busy machine stays far below it.
+const HANG_GUARD: Duration = Duration::from_secs(60);
 
 /// Answers every name with loopback and counts lookups.
 #[derive(Default)]
@@ -156,7 +158,7 @@ async fn configured_backend_sends_small_packets_at_once() {
     let request = one_backend().await;
     let resolver = Loopback::default();
     let connecting = Box::pin(connect(request, DestinationPolicy::Configured, &resolver));
-    let upgraded = tokio::time::timeout(WAIT, connecting)
+    let upgraded = tokio::time::timeout(HANG_GUARD, connecting)
         .await
         .expect("upgrade must not hang")
         .expect("the backend completes the upgrade");
@@ -168,7 +170,7 @@ async fn pinned_backend_sends_small_packets_at_once() {
     let request = one_backend().await;
     let resolver = Loopback::default();
     let connecting = connect_pinned(request, DestinationPolicy::Configured, &resolver);
-    let upgraded = tokio::time::timeout(WAIT, connecting)
+    let upgraded = tokio::time::timeout(HANG_GUARD, connecting)
         .await
         .expect("upgrade must not hang")
         .expect("the backend completes the upgrade");

@@ -66,7 +66,7 @@ async fn start(
 #[tokio::test]
 async fn an_accepted_connection_sends_small_packets_at_once() {
     let (addr, _stop, server) = start(Router::new(), Duration::from_secs(1)).await;
-    let at_once = super::accepted_for_test::sends_at_once(addr).await;
+    let at_once = super::accepted::left_with_nodelay(addr).await;
     server.abort();
     assert!(at_once, "small packets are held back");
 }

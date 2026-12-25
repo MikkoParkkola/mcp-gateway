@@ -495,7 +495,7 @@ mod mtls_listener {
     /// handshake on, as a plain one does.
     #[tokio::test]
     async fn an_accepted_mtls_connection_sends_small_packets_at_once() {
-        use crate::gateway::server::listener::{accepted_for_test, serve};
+        use crate::gateway::server::listener::{accepted, serve};
         let pki = Pki::new();
         let socket = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         socket.set_nonblocking(true).expect("nonblocking");
@@ -506,7 +506,7 @@ mod mtls_listener {
             let (app, grace) = (axum::Router::new(), Duration::from_secs(1));
             serve(app, socket, addr, &config, grace, std::future::pending()).await
         });
-        let at_once = accepted_for_test::sends_at_once(addr).await;
+        let at_once = accepted::left_with_nodelay(addr).await;
         server.abort();
         assert!(at_once, "small packets are held back");
     }
