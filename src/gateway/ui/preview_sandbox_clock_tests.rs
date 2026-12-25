@@ -132,7 +132,7 @@ async fn r9b_a_slow_reap_answers_500_and_keeps_busy() {
 async fn r34_an_unreaped_start_answers_500_and_keeps_busy() {
     let (_server, started) = f1(&[]);
     seam::script(Scripted::unreaped(
-        started.child,
+        started.preview,
         Refusal::Step("binding".to_owned()),
     ));
     seam::delay_reap(Duration::from_secs(6));
@@ -185,7 +185,7 @@ async fn a_reaper_aborted_before_it_runs_keeps_busy_taken() {
     let (_server, started) = f1(&[]);
     let key = fresh_key();
     let busy = Busy::for_key(key).expect("the row's key is free");
-    let reaper = spawn_reaper(started.child, busy);
+    let reaper = spawn_reaper(started.preview, busy);
     reaper.abort();
     let ended = reaper.await.expect_err("the reaper was aborted");
     assert!(ended.is_cancelled(), "cancelled, not panicked: {ended}");
