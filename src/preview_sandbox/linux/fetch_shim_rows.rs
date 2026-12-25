@@ -143,7 +143,13 @@ async fn l_env_each_npm_step_sees_exactly_the_fetch_environment() {
             shim.bin.display(),
             tree.join("lib/node_modules/npm/bin").display()
         );
-        let mut want = super::fetch_step::npm_env(credential, port.parse().expect("port"), &path);
+        let mut want = crate::preview_sandbox::npm::fetch_env(
+            credential,
+            port.parse().expect("port"),
+            &path,
+            super::plan::HOME,
+            super::mounts::PREVIEW_CONFIG,
+        );
         want.sort();
         assert_eq!(seen, want, "{step}: {out}");
     }
