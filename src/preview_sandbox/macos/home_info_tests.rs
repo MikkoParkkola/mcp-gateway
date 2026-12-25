@@ -240,12 +240,16 @@ fn a_half_attached_neighbour_does_not_hide_our_entry() {
             Binding::Unknown,
             "our own half-attached entry"
         );
-        let nameless = neighbour.replace("<key>image-path</key>", "<key>path</key>");
-        assert_eq!(
-            binding(listing(&[nameless, ours]).as_bytes(), &file),
-            Binding::Unknown,
-            "an entry that names no image could be ours"
-        );
+        for nameless in [
+            neighbour.replace("<key>image-path</key>", "<key>path</key>"),
+            neighbour.replace("/Users/x/other.dmg", ""),
+        ] {
+            assert_eq!(
+                binding(listing(&[nameless, ours.clone()]).as_bytes(), &file),
+                Binding::Unknown,
+                "an entry that names no image could be ours"
+            );
+        }
     }
 }
 
