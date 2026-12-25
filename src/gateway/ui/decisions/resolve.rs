@@ -396,6 +396,14 @@ async fn resolve_capability(
     if let Some(changed) = scope_conflict(&hit.item, &request.scope_digest) {
         return changed;
     }
+    // Accepted at this digest, and the list has yet to drop the item: a retry
+    // gets the recorded answer. The digest covers the lock epoch, so an item
+    // listed again after a write never matches an older outcome.
+    if !names_files(request)
+        && let Some(done) = decisions.outcome(id, &request.scope_digest)
+    {
+        return answer_again(&done, request);
+    }
     if hit.change.is_some() {
         if names_files(request) {
             return resolve_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", NO_FILES);
