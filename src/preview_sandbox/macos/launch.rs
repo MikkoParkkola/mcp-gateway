@@ -339,25 +339,35 @@ fn reap(mut leader: Leader) -> bool {
 }
 
 impl Drop for Guard {
-    /// A preview dropped before its end: the same teardown, on a thread of
-    /// its own, so no async worker waits on it.
+    /// A preview dropped before its end: the group kill at once, then the
+    /// same teardown on a thread of its own, so no async worker waits on it;
+    /// here, if that thread cannot start.
     fn drop(&mut self) {
         if self.finished {
             return;
         }
+        // The teardown sends its own kill as well, and reports what it did.
+        let _ = self.kill();
         let mut rest = Self::new(Arc::clone(&self.prepared), String::new());
         rest.finished = true;
         let mut taken = std::mem::replace(self, rest);
-        // Set before the move: a thread that cannot start drops `taken`
-        // without coming back here.
+        // Set before the move, so no drop of `taken` comes back here.
         taken.finished = true;
+        // Handed over once the thread runs: one that cannot start has let go
+        // of its end of the channel, and the send gives `taken` back.
+        let (give, take) = std::sync::mpsc::channel::<Self>();
         let spawned = std::thread::Builder::new()
             .name("preview-teardown".to_owned())
             .spawn(move || {
-                taken.finish();
+                if let Ok(mut taken) = take.recv() {
+                    taken.finish();
+                }
             });
-        if spawned.is_err() {
-            tracing::error!("a dropped command preview's teardown could not start");
+        if let Err(e) = spawned {
+            tracing::error!("a dropped command preview's teardown has no thread of its own: {e}");
+        }
+        if let Err(std::sync::mpsc::SendError(mut taken)) = give.send(taken) {
+            taken.finish();
         }
     }
 }
