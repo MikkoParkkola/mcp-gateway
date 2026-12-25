@@ -123,7 +123,58 @@ async fn a_discarded_reload_leaves_the_replaced_version_unserved() {
     assert!(off.iter().any(named), "the answer names the file: {body}");
 }
 
-/// As above, with the accepted bytes declaring another name: the live
+/// An ordinary reload is past its last look at the lock, about to swap in the
+/// reviewed bytes it built under the old one, when an accept writes the new
+/// lock. The accept waits for that swap and then turns off what it brought:
+/// before its own reload has read anything, and after its answer, the replaced
+/// version is not served. Fails if the accept's sweep does not wait.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_accept_turns_off_what_a_reload_past_its_last_look_swaps_in() {
+    let (mut bench, item) = edited(&[], &[]).await;
+    bench.stop_ticking().await;
+    let (bench, before) = (&bench, &lock_text(&bench));
+    // The reload has to build the reviewed bytes, and the accept to find the
+    // later edit its item shows.
+    std::fs::write(bench.file("s.yaml"), strict("served", "the reviewed text"))
+        .expect("the reviewed bytes, back for the reload");
+    let mut during = None;
+    let (installed, (status, body)) = std::thread::scope(|scope| {
+        let (gate, arrived, release) = Gate::open(Step::Swap);
+        let reloading = scope.spawn(move || {
+            op_gate::arm_quiet(vec![gate]);
+            runtime().block_on(bench.backend.reload()).is_ok()
+        });
+        arrived
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .expect("the reload is past its last look");
+        std::fs::write(bench.file("s.yaml"), strict("served", "a later edit"))
+            .expect("the later edit, back for the accept");
+        scope.spawn(move || {
+            let deadline = std::time::Instant::now() + crate::test_wait::HANG_BOUND;
+            while lock_text(bench) == *before {
+                assert!(std::time::Instant::now() < deadline, "no lock written");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            // Gives an accept that does not wait the time to sweep too early;
+            // nothing observable says that this one waits.
+            // timing: absence
+            std::thread::sleep(Duration::from_secs(2));
+            release.send(()).expect("the reload still waits");
+        });
+        let answer = accept_with_reload_held(bench, &item, || {
+            during = Some(served_now(bench, "served"));
+            touch_lock(bench);
+        });
+        (reloading.join().expect("the reload ends"), answer)
+    });
+    assert!(installed, "the reload installed what it had built");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(during, Some(false), "off before the accept's own reload");
+    assert_eq!(body["reloaded"], false, "{body}");
+    assert!(!served(bench, "served").await, "and off after the answer");
+}
+
+/// A discarded reload, with the accepted bytes declaring another name: the live
 /// definition's name is in neither the accepted entry nor the new file, so
 /// only a judgement by the slot's own key and bytes turns it off.
 #[tokio::test(flavor = "multi_thread")]

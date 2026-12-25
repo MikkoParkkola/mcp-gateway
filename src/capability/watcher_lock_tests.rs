@@ -9,9 +9,9 @@ use tokio::sync::broadcast;
 use super::*;
 use crate::capability::lock::Lock;
 use crate::capability::lock_place::{Observed, lock_path};
-#[cfg(unix)]
-use crate::capability::lock_place_tests::project;
 use crate::capability::lock_place_tests::{config_dir, lock_text};
+#[cfg(unix)]
+use crate::capability::lock_place_tests::{project, swap_data};
 use crate::capability::lock_state::LockMode;
 use crate::capability::{CapabilityBackend, CapabilityExecutor};
 
@@ -221,6 +221,60 @@ async fn a_data_swap_reloads() {
         eventually(|| listed(&backend) == ["b.yaml"]).await,
         "the swapped generation is in force: {:?}",
         listed(&backend)
+    );
+    drop(tx);
+}
+
+/// A `..data` swap that lands after an install's last look at the lock: that
+/// install goes in under the old generation, and the watcher then reloads, so
+/// the catalogue follows the new one. Nothing here reloads by hand after the
+/// swap. Fails if the watcher does not look at the lock.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_data_swap_after_an_installs_last_look_is_picked_up_by_the_watcher() {
+    use crate::capability::op_gate::{self, Gate, Step};
+    let (dir, config) = config_dir();
+    let root = TempDir::new().unwrap();
+    let tiny = crate::capability::stage_install_tests::tiny("one");
+    std::fs::write(root.path().join("one.yaml"), tiny).unwrap();
+    let backend = backend_for(&config, &root);
+    // The next generation is staged before the watcher exists: only the swap
+    // itself can announce it.
+    let next = dir.path().join("..2026_b");
+    std::fs::create_dir(&next).unwrap();
+    std::fs::write(next.join("capabilities.lock"), lock_text("x.yaml", "one")).unwrap();
+    project(dir.path(), "..2026_a", &lock_text("y.yaml", "other"));
+    backend.reload().await.unwrap();
+    assert!(
+        backend.has_capability("one"),
+        "the first generation admits it"
+    );
+    let (tx, rx) = broadcast::channel(1);
+    let _watcher = CapabilityWatcher::start(Arc::clone(&backend), rx, None).unwrap();
+
+    let (gate, arrived, release) = Gate::open(Step::Swap);
+    let installing = Arc::clone(&backend);
+    let reloading = std::thread::spawn(move || {
+        op_gate::arm_quiet(vec![gate]);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a current-thread runtime")
+            .block_on(installing.reload())
+            .is_ok()
+    });
+    arrived
+        .recv_timeout(crate::test_wait::HANG_BOUND)
+        .expect("the reload is past its last look");
+    swap_data(dir.path(), "..2026_b");
+    release.send(()).expect("the reload still waits");
+    assert!(
+        reloading.join().expect("the reload ends"),
+        "a swap after the last look does not undo the install"
+    );
+    assert!(
+        eventually(|| !backend.has_capability("one")).await,
+        "the watcher reloads under the new generation, which reserves the name"
     );
     drop(tx);
 }
