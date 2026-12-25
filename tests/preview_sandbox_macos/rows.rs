@@ -64,9 +64,10 @@ fn m2_protected_places_cannot_be_read_inside() {
     let data = format!("/System/Volumes/Data{}", canary.display());
     let data = std::path::Path::new(&data);
     // A verified alias: the same file by device and inode, so a refusal
-    // there is the profile's, never a path that does not exist. The
-    // data-volume deny is not the only rule behind it: with that one out,
-    // the read is still refused.
+    // there is the profile's, never a path that does not exist. The home's
+    // own deny of `/Users` covers this spelling too (measured with every
+    // other read open and the data-volume deny out); that deny is a second
+    // layer, which this row does not prove.
     let (here, there) = (fs::metadata(&canary).unwrap(), fs::metadata(data).unwrap());
     assert_eq!(
         (here.dev(), here.ino()),
