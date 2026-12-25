@@ -18,13 +18,15 @@ async fn run_f1_ending(knobs: &[(&str, &str)], ended: Ended) -> Response {
 }
 
 /// A running F1 that leads its own process group, as a macOS preview does;
-/// the row gets the bare child and builds its own preview around it.
+/// the row gets the bare child and builds its own preview around it. It stays
+/// when its input ends: the route closes that just before its kill, and a
+/// group that emptied by itself is rightly not named as killed.
 #[cfg(target_os = "macos")]
 fn leading_f1() -> (Server, tokio::process::Child) {
     use std::process::Stdio;
     let home = tempfile::tempdir().expect("a folder for F1");
     let script = home.path().join("f1.sh");
-    std::fs::write(&script, F1).expect("F1's script");
+    std::fs::write(&script, format!("{F1}\nexec sleep 300\n")).expect("F1's script");
     let child = tokio::process::Command::new("sh")
         .arg(&script)
         .env("RECORD", home.path().join("record"))
