@@ -9,6 +9,8 @@
 #[path = "common/private_home.rs"]
 #[macro_use]
 mod private_home;
+#[path = "preview_sandbox_macos/fetch.rs"]
+mod fetch;
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
 #[path = "preview_sandbox_macos/launch.rs"]
@@ -104,6 +106,12 @@ const BECOME_HELPER: &str = r#"exec "$0" "$@""#;
 /// CI's `cargo test` hands its children 4, 5 and 9), with `then` (shell
 /// text, may be empty) run just before the helper.
 pub(crate) fn helper_command(plan: &Value, home: &Path, then: &str) -> std::process::Command {
+    helper_given(&plan.to_string(), home, then)
+}
+
+/// [`helper_command`] with the helper's plan argument as given: a plan, or
+/// `-` for one on standard input.
+pub(crate) fn helper_given(arg: &str, home: &Path, then: &str) -> std::process::Command {
     let start = mcp_gateway::preview_sandbox::HELPER_START;
     let closing = start
         .strip_suffix(BECOME_HELPER)
@@ -111,7 +119,7 @@ pub(crate) fn helper_command(plan: &Value, home: &Path, then: &str) -> std::proc
     let script = format!("{closing}{then}{BECOME_HELPER}");
     let inherit = gateway_bin::Inherit::Nothing;
     let mut command = gateway_bin::wrapped(&["/bin/sh", "-c", &script], home, inherit);
-    command.arg("__preview-sandbox").arg(plan.to_string());
+    command.arg("__preview-sandbox").arg(arg);
     command
 }
 
