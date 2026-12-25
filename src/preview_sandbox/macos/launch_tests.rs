@@ -119,6 +119,15 @@ fn a_refusal_after_the_spawn_ends_the_group_and_the_home() {
     assert!(!rig.home.exists(), "the home is detached and removed");
 }
 
+/// A Mac that cannot kill by identity is refused, and told which macOS it
+/// needs; one that can goes on.
+#[test]
+fn a_mac_without_the_kill_by_identity_is_refused_by_name() {
+    assert_eq!(can_end(true), Ok(()));
+    let refused = can_end(false).expect_err("refused").to_string();
+    assert!(refused.contains("macOS 15 or later"), "{refused}");
+}
+
 /// The system's denied trees count as well as the protected ones, and a
 /// folder beside a denied one is fine.
 #[test]

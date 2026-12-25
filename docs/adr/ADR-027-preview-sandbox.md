@@ -480,8 +480,8 @@ or looping link) refuses. The limit
 is small: everything under `/Users` is denied except the interpreter folders the profile reopens, so it concerns
 only a gateway folder outside `/Users`, or inside a reopened interpreter folder, that is created while a preview runs.
 
-Before the macOS switch-on, the probe also checks that the kernel can kill by identity (previews are promised on macOS 15 or later;
-the function lookup decides, so 14.4 to 14.8 get previews untested and unpromised; the scan's call), and refuses a system without it with that one reason, saying "macOS 15 or later"; the switch-on passes the probe the
+The launch first checks that the kernel can kill by identity (previews are promised on macOS 15 or later;
+the function lookup decides, so 14.4 to 14.8 get previews untested and unpromised; the scan's call), and refuses a system without it with that one reason, saying "macOS 15 or later"; the switch-on makes the probe ask the same, and passes the probe the
 same extra protected paths the launch gets (the loaded config file's folder, `protected_dir`), through the one
 argument both take. The probe has no interpreter leg: before each preview the helper runs `<node> --version`
 under that preview's own run profile, and a node that does not start there is that preview's refusal, named, before
