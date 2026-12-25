@@ -13,6 +13,7 @@
 )]
 
 use std::io::{self, Read};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::thread::JoinHandle;
 
 use base64::Engine as _;
@@ -54,13 +55,16 @@ pub(crate) fn read_tail(reader: &mut impl Read) -> io::Result<Vec<u8>> {
 
 /// A fetch command's two output pipes, read at once on a thread each: a child
 /// that fills one is never stuck while the other is waited on. Join them only
-/// when no process is left that holds either pipe.
+/// when no process is left that holds either pipe. Like all that starts or
+/// joins them, only on the systems that have a fetch.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) struct Drains {
     out: JoinHandle<io::Result<Vec<u8>>>,
     err: JoinHandle<io::Result<Vec<u8>>>,
 }
 
 /// Start reading `stdout` and `stderr`, each kept as [`read_tail`] keeps it.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn drain(
     mut stdout: impl Read + Send + 'static,
     mut stderr: impl Read + Send + 'static,
@@ -70,6 +74,7 @@ pub(crate) fn drain(
     Drains { out, err }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Drains {
     /// Both tails, stdout's first; one that could not be read is empty.
     pub(crate) fn join(self) -> (Vec<u8>, Vec<u8>) {
