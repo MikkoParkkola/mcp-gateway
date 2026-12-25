@@ -119,17 +119,35 @@ fn t10_the_fetch_fakes_are_test_only() {
             );
         }
     }
-    let rows = std::fs::read_to_string(root.join("linux/fetch_rows.rs")).expect("fetch rows");
+    let shared = root.join("linux/fetch_registry.rs");
+    let shared = std::fs::read_to_string(shared).expect("the fake registry");
     for fake in FAKES {
         assert!(
-            rows.contains(&format!("struct {fake}")),
+            shared.contains(&format!("struct {fake}")),
             "positive control: {fake} is defined"
         );
     }
-    assert!(
-        !files.iter().any(|f| f.ends_with("fetch_rows.rs")),
-        "the fetch rows compile only in tests"
-    );
+    for test_only in ["fetch_registry.rs", "fetch_rows.rs", "fetch_npm_rows.rs"] {
+        assert!(
+            !files.iter().any(|f| f.ends_with(test_only)),
+            "{test_only} compiles only in tests"
+        );
+    }
+}
+
+/// Kills "the macOS fetch ships with a seam in place of the real part": the
+/// one production set of its parts takes the resolver, the dialer and the
+/// proxy's own address reader from `System`, and the launch starts with it.
+#[test]
+fn t10_the_macos_fetch_starts_with_the_systems_own_parts() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/preview_sandbox/macos");
+    let text =
+        |file: &str| production_text(&std::fs::read_to_string(root.join(file)).expect("source"));
+    let (fetch, launch) = (text("fetch.rs"), text("launch.rs"));
+    assert_eq!(fetch.matches("Arc::new(System)").count(), 3, "{fetch}");
+    assert_eq!(fetch.matches("Seams {").count(), 2, "the type and its impl");
+    assert_eq!(launch.matches("Seams::system()").count(), 1);
+    assert_eq!(launch.matches("Seams {").count(), 0);
 }
 
 /// The fetch phase is built in one production place, `start_phased`, from

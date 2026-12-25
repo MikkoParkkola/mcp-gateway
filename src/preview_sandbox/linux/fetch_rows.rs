@@ -6,16 +6,14 @@
 //! missing binary, npx or sandbox fails the row instead of skipping it.
 
 use std::ffi::OsString;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
 use tokio::io::AsyncReadExt as _;
 
 use super::Ambient;
-use super::fetch_registry::{Package, Registry};
+use super::fetch_registry::{Package, Registry, TestDialer, TestResolve};
 use crate::preview_sandbox::proxy::{Connect, Resolve};
 use crate::preview_sandbox::{Refusal, Started, Target};
 
@@ -38,39 +36,8 @@ async fn start_fetching_with(
     .map_err(|failed| failed.refusal)
 }
 
-/// The address the rows' resolver gives every registry name: public in form,
-/// so every production address check runs on it; never dialled for real.
-const SYNTHETIC: IpAddr = IpAddr::V4(Ipv4Addr::new(104, 16, 0, 10));
 /// Hang guard for one preview, fetch and run together.
 pub(super) const GUARD: Duration = Duration::from_secs(120);
-
-/// Answers the three registry names with [`SYNTHETIC`], anything else fails.
-pub(super) struct TestResolve;
-
-#[async_trait]
-impl Resolve for TestResolve {
-    async fn resolve(&self, host: &str) -> std::io::Result<Vec<IpAddr>> {
-        match host {
-            "registry.npmjs.org" | "pypi.org" | "files.pythonhosted.org" => Ok(vec![SYNTHETIC]),
-            _ => Err(std::io::Error::other("not a registry")),
-        }
-    }
-}
-
-/// After every check passed, sends [`SYNTHETIC`]:443 to the fake registry.
-pub(super) struct TestDialer(pub(super) u16);
-
-#[async_trait]
-impl Connect for TestDialer {
-    async fn connect(&self, addr: SocketAddr) -> std::io::Result<tokio::net::TcpStream> {
-        if addr != SocketAddr::new(SYNTHETIC, 443) {
-            return Err(std::io::Error::other(
-                "the rows dial only the fake registry",
-            ));
-        }
-        tokio::net::TcpStream::connect(("127.0.0.1", self.0)).await
-    }
-}
 
 fn required() -> bool {
     std::env::var_os("PREVIEW_SANDBOX_REQUIRED").is_some()

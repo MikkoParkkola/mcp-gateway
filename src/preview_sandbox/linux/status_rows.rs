@@ -13,10 +13,8 @@ use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 
-use super::fetch_registry::Registry;
-use super::fetch_rows::{
-    GUARD, TestDialer, TestResolve, gateway_bin, marked, package, preview, sandbox_runs,
-};
+use super::fetch_registry::{Registry, TestDialer, TestResolve};
+use super::fetch_rows::{GUARD, gateway_bin, marked, package, preview, sandbox_runs};
 use super::launcher::{Phase, Prepared, launch_prepared, prepare};
 use super::plan::{Fault, Plan};
 use super::test_marker_scan::sleeping;
