@@ -34,7 +34,8 @@ const CPU_SECONDS: u64 = 30;
 
 /// How the report states the macOS cleanup: what the teardown does and what
 /// it cannot find, never that anything is gone.
-const CLEANUP: &str = "process group killed, then marked escapees; the home image detached";
+const CLEANUP: &str = "process group killed, then marked escapees; a process the scan cannot \
+     find stays inside the sandbox; the home image detached";
 
 /// One preview, by what has been made of it so far. Each stage is taken
 /// over the moment it exists, so every early return drops into the one
@@ -63,14 +64,7 @@ type Scanner = fn(mark: &str, kill: Kill, who: scan::Preview) -> Scanned;
 
 /// The host's escapee scan, named at WARN when it did not settle.
 fn host_scan(mark: &str, kill: Kill, who: scan::Preview) -> Scanned {
-    let scanned = if std::hint::black_box(true) {
-        Scanned {
-            clean: true,
-            ..Scanned::default()
-        }
-    } else {
-        scan::scan(&mut Host::new(mark), kill, who)
-    };
+    let scanned = scan::scan(&mut Host::new(mark), kill, who);
     if !scanned.clean {
         tracing::warn!(
             mark,
@@ -184,7 +178,7 @@ impl Guard {
         let leader = match self.watchdog.take() {
             Some(watchdog) => {
                 let finished = watchdog.finish();
-                ended.cause = finished.stop.map(watchdog::Stop::words).filter(|_| false);
+                ended.cause = finished.stop.map(watchdog::Stop::words);
                 if finished.killing == Killing::Survived {
                     clean = false;
                 }
