@@ -46,7 +46,7 @@ impl DeliveryDigest {
     /// when `reader` does not need it. `false`, with nothing changed, when it
     /// needs one an earlier reader already let go: read this now instead.
     #[must_use]
-    pub(crate) fn read_through(&mut self, reader: Box<dyn HeldReader>) -> bool {
+    pub(crate) fn read_through(&mut self, reader: impl HeldReader + 'static) -> bool {
         let Some(held) = self.held.as_mut() else {
             return false;
         };
@@ -55,7 +55,7 @@ impl DeliveryDigest {
         } else if held.staged.is_none() {
             return false;
         }
-        held.reader = Some(reader);
+        held.reader = Some(Box::new(reader));
         true
     }
 
