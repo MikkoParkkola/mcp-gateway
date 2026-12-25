@@ -1,17 +1,9 @@
 name: CI
 
 # Throwaway proof, started by dispatch only and never merged. Three speed
-# changes in one job. Expected, written before the run:
-# - on e1469d8b51, the new rows over today's code: exactly two fail,
-#   `only_text_framed_like_a_continuation_is_opened` and
-#   `an_answer_is_copied_only_when_a_receipt_was_staged`; the two rows on the
-#   whole-text check pass;
-# - on 4ab3b1994f, the names table over the judge as it was: seven rows pass;
-# - on d86a945cde, all three changes: those eleven rows pass and no row of the
-#   modules around them fails;
-# - the lint passes for the product code and every test part;
-# - with the word split broken, two rows of the names table fail; with the
-#   gate refusing half of the key ids, the row over all key ids fails.
+# changes, now merged with the line as 3f8fc63cf7. Clippy and all module tests
+# should be clean there. One break at the end keeps a stale receipt, which
+# must turn the receipt row red. The earlier run holds the other red results.
 on:
   workflow_dispatch:
 
@@ -40,42 +32,15 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
-      - name: Red, the new rows over today's code
-        run: |
-          git checkout --detach e1469d8b51
-          cargo fmt --check
-          scripts/ci/lib-parts.sh export 1,4 "$RUNNER_TEMP/r"
-          for part in 1 4; do
-            python3 scripts/ci/shard_tests.py with-home -- "$RUNNER_TEMP/r/p$part/lib-tests-p$part" \
-              an_envelope_of_every_key_id_opens_as_a_whole_text the_whole_text_check_agrees_with_open \
-              only_text_framed_like_a_continuation_is_opened \
-              an_answer_is_copied_only_when_a_receipt_was_staged > "$RUNNER_TEMP/r$part.log" 2>&1 || true
-            cat "$RUNNER_TEMP/r$part.log"
-          done
-          rm -rf "$RUNNER_TEMP/r"
-          grep -E '^test result: ok\. 2 passed; 0 failed;' "$RUNNER_TEMP/r1.log"
-          grep -E '^test result: FAILED\. 0 passed; 2 failed;' "$RUNNER_TEMP/r4.log"
-      - name: The names table over the judge as it was
-        if: ${{ !cancelled() }}
-        run: |
-          git checkout --detach 4ab3b1994f
-          cargo fmt --check
-          scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/a"
-          python3 scripts/ci/shard_tests.py with-home -- "$RUNNER_TEMP/a/p4/lib-tests-p4" \
-            security::credential_names::tests > "$RUNNER_TEMP/a.log" 2>&1 || { cat "$RUNNER_TEMP/a.log"; exit 1; }
-          cat "$RUNNER_TEMP/a.log"
-          grep -E '^test result: ok\. 7 passed; 0 failed;' "$RUNNER_TEMP/a.log"
-          rm -rf "$RUNNER_TEMP/a"
       - name: Green, all three changes and the modules around them
-        if: ${{ !cancelled() }}
         run: |
-          git checkout --detach d86a945cde
+          git checkout --detach 3f8fc63cf7
           cargo fmt --check
           scripts/ci/lib-parts.sh export 1,2,3,4,5 "$RUNNER_TEMP/b"
           status=0
           for part in 1 2 3 4 5; do
             python3 scripts/ci/shard_tests.py with-home -- "$RUNNER_TEMP/b/p$part/lib-tests-p$part" \
-              security:: config:: protocol:: gateway::meta_mcp gateway::server gateway::task_service \
+              security:: config:: protocol:: context_integrity gateway::meta_mcp gateway::server gateway::task_service \
               > "$RUNNER_TEMP/b$part.log" 2>&1 || status=1
             cat "$RUNNER_TEMP/b$part.log"
           done
@@ -87,12 +52,12 @@ jobs:
       - name: Lint the library and every test part, warnings denied
         if: ${{ !cancelled() }}
         run: |
-          git checkout --detach d86a945cde
+          git checkout --detach 3f8fc63cf7
           scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
       - name: Broken on purpose, the rows turn red
         if: ${{ !cancelled() }}
         run: |
-          git checkout --detach d86a945cde
+          git checkout --detach 3f8fc63cf7
           python3 -I -c '
           import pathlib
           def put(path, old, new):
@@ -100,21 +65,13 @@ jobs:
               s = p.read_text()
               assert s.count(old) == 1, path
               p.write_text(s.replace(old, new))
-          put("src/security/credential_names.rs",
-              "bytes[at].is_ascii_uppercase() && (!after_capital || small_follows)",
-              "bytes[at].is_ascii_uppercase() && !bytes[at - 1].is_ascii_digit() && (!after_capital || small_follows)")
-          put("src/protocol/continuation/probe.rs",
-              "version == VERSION && keyring.holds_kid(kid)",
-              "version == VERSION && kid < 128 && keyring.holds_kid(kid)")
+          put("src/gateway/meta_mcp/invoke/relay_delivered.rs",
+              "one.digest = digest.keeping_inferred_of(&one.digest);",
+              "let _ = digest;")
           '
           git diff --stat
-          scripts/ci/lib-parts.sh export 1,4 "$RUNNER_TEMP/c"
-          for part in 1 4; do
-            python3 scripts/ci/shard_tests.py with-home -- "$RUNNER_TEMP/c/p$part/lib-tests-p$part" \
-              security::credential_names::tests an_envelope_of_every_key_id_opens_as_a_whole_text \
-              > "$RUNNER_TEMP/c$part.log" 2>&1 || true
-            cat "$RUNNER_TEMP/c$part.log"
-          done
-          grep -E '^test .*::an_envelope_of_every_key_id_opens_as_a_whole_text \.\.\. FAILED$' "$RUNNER_TEMP/c1.log"
-          grep -E '^test .*::a_name_splits_into_these_words \.\.\. FAILED$' "$RUNNER_TEMP/c4.log"
-          grep -E '^test .*::a_credentials_name_counts_in_every_spelling \.\.\. FAILED$' "$RUNNER_TEMP/c4.log"
+          scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/c"
+          python3 scripts/ci/shard_tests.py with-home -- "$RUNNER_TEMP/c/p4/lib-tests-p4" \
+            an_answer_is_copied_only_when_a_receipt_was_staged > "$RUNNER_TEMP/c4.log" 2>&1 || true
+          cat "$RUNNER_TEMP/c4.log"
+          grep -E '^test .*::an_answer_is_copied_only_when_a_receipt_was_staged \.\.\. FAILED$' "$RUNNER_TEMP/c4.log"
