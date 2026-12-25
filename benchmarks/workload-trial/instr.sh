@@ -71,6 +71,9 @@ annotate() {
   callgrind_annotate --auto=no --inclusive=no --threshold=100 "$OUT/$1.callgrind.out" > "$OUT/$1.excl.txt"
   callgrind_annotate --auto=no --inclusive=yes --threshold=100 "$OUT/$1.callgrind.out" > "$OUT/$1.incl.txt"
   echo "$1: $(grep -m1 'PROGRAM TOTALS' "$OUT/$1.excl.txt")  $(cat "$OUT/$1.client.json")"
+  # An idle pass has no operations: its line is the total for the window.
+  local ops="$CALLS"; if [[ "$1" == idle* ]]; then ops=1; fi
+  echo "$1: $(python3 "$HERE/allocs.py" "$OUT/$1.callgrind.out" "$ops")"
 }
 
 for ((i = 1; i <= PASSES; i++)); do

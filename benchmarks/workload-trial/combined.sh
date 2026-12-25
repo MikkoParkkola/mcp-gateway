@@ -3,19 +3,25 @@
 # v3.5.0 with every speed change in one tree: combined.sh <part> <out>.
 #   load   the workload's 50 clients, v3.5.0 against the combined tree
 #   one    one client: v3.5.0, the line, the combined tree
-#   count  instructions: the same three, each change alone, then one API key
+#   count  instructions: the same three, then two of the changes alone
+#   copies instructions of the third change, then the same for one API key
 set -euo pipefail
 
 HERE="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PART="${1:?part required}"; OUT="${2:?output dir required}"
 LINE=815e9aa355; COMBINED=bbc8bb1ad6
-PACKETS=26bba123f9; CHECKS=867e2d459a; COPIES=fece0fa0e3
+PACKETS=26bba123f9; CHECKS=867e2d459a
+COPIES_BEFORE=3cd2f23b7f; COPIES_CALL=09ba8f36dd; COPIES=cfd0050bc9
 
 # The runner lacks both tracers, and strace attaches to a running gateway.
 if [[ "$PART" != load ]]; then
   sudo apt-get update -q && sudo apt-get install -y -q strace valgrind
   echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
 fi
+
+# One failure must not cost the other counts; the job still ends red.
+red=0
+count() { INSTR_REF="$2" INSTR_OPS="$3" INSTR_IDLE="$4" bash "$HERE/instr.sh" "$OUT/$1/$2" || { echo "void: $1 $2"; red=1; }; }
 
 # Every pass goes into the log: this job keeps no files.
 case "$PART" in
@@ -28,15 +34,16 @@ case "$PART" in
       python3 -c 'import json, sys; print("RAW", sys.argv[1], json.dumps(json.load(open(sys.argv[1]))))' "$OUT/stream-$case.json"
     done ;;
   count)
-    # One failure must not cost the other counts; the job still ends red.
-    red=0
-    count() { INSTR_REF="$2" INSTR_OPS="$3" INSTR_IDLE="$4" bash "$HERE/instr.sh" "$OUT/$1/$2" || { echo "void: $1 $2"; red=1; }; }
-    for ref in v3.5.0 "$LINE" "$COMBINED" "$COPIES" "$CHECKS" "$PACKETS"; do
+    for ref in v3.5.0 "$LINE" "$COMBINED" "$CHECKS" "$PACKETS"; do
       count plain "$ref" "call list" idle
-      # Six builds may not fit; only the two with a key case are used again.
-      [[ "$ref" == "$LINE" || "$ref" == "$COPIES" ]] || cargo clean --manifest-path "$HOME/count/$ref/Cargo.toml" || true
+      # Five builds may not fit on the disk.
+      cargo clean --manifest-path "$HOME/count/$ref/Cargo.toml" || true
     done
-    for ref in "$LINE" "$COPIES"; do count key "$ref" "callkey listkey" " "; done
+    exit "$red" ;;
+  copies)
+    # Its own start commit: the branch holds an older line than $LINE.
+    for ref in "$COPIES_BEFORE" "$COPIES_CALL" "$COPIES"; do count plain "$ref" "call list" idle; done
+    for ref in "$COPIES_BEFORE" "$COPIES"; do count key "$ref" "callkey listkey" " "; done
     exit "$red" ;;
   *) echo "unknown part $PART" >&2; exit 2 ;;
 esac
