@@ -112,7 +112,7 @@ EXPECTED = {
 HELPER = "scripts/ci/lib-parts.sh"
 WHOLE_BUILD_ALLOWED = {
     ("ci.yml", "test-throwaway-hosted"): "stage B: the throwaway full-test job",
-    **{("mutants.yml", job): "stage B: mutant batches" for job in ("linux-hosted", "linux-gate")},
+    ("mutants.yml", "linux-gate"): "stage B: mutant batches", ("mutants.yml", "linux-hosted"): "stage B: mutant batches",
     ("ci.yml", "test-shards"): "builds the integration targets only (int-a, int-b): no lib test target",
 }
 
