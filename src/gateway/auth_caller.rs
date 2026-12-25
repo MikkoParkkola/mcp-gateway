@@ -185,11 +185,11 @@ impl AuthenticatedClient {
     ///
     /// Returns `Ok(())` if allowed, `Err(message)` if denied.
     pub fn check_tool_scope(&self, server: &str, tool: &str) -> std::result::Result<(), String> {
-        let qualified = format!("{server}:{tool}");
+        let name = crate::config::QualifiedTool::new(server, tool);
 
         // If allowlist is set, ONLY tools in the list are permitted
         if let Some(ref allowed) = self.allowed_tools
-            && !crate::config::tool_pattern_matches(allowed, tool, &qualified)
+            && !crate::config::tool_pattern_matches(allowed, &name)
         {
             return Err(format!(
                 "Tool '{tool}' on server '{server}' is not in the allowlist for client '{}'",
@@ -199,7 +199,7 @@ impl AuthenticatedClient {
 
         // If denylist is set, tools in the list are blocked
         if let Some(ref denied) = self.denied_tools
-            && crate::config::tool_pattern_matches(denied, tool, &qualified)
+            && crate::config::tool_pattern_matches(denied, &name)
         {
             return Err(format!(
                 "Tool '{tool}' on server '{server}' is blocked by client '{}' policy",

@@ -10,6 +10,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::config::QualifiedTool;
 use crate::{Error, Result};
 
 /// Default tools blocked for security reasons.
@@ -106,6 +107,9 @@ pub struct ToolPolicy {
     deny_exact: HashSet<String>,
     /// Deny prefix patterns (from `pattern*` entries).
     deny_prefixes: Vec<String>,
+    /// Whether an exact entry holds a `:`, so may be a `server:tool`; without
+    /// one no lookup needs the joined name.
+    exact_joined: bool,
     /// Whether to log denied invocations.
     log_denied: bool,
     /// Each entry's keyed id, on a policy compiled with a rule key.
@@ -159,10 +163,9 @@ impl PolicyIds {
     fn deciding(
         &self,
         list: List,
-        tool: &str,
-        qualified: &str,
+        tool: &QualifiedTool<'_>,
     ) -> Option<&crate::security::rule_id::RuleId> {
-        let exact = [tool, qualified]
+        let exact = [tool.tool, tool.joined()]
             .into_iter()
             .filter_map(|name| self.exact.get(name))
             .flatten()
@@ -173,9 +176,7 @@ impl PolicyIds {
         }
         self.prefixes
             .iter()
-            .filter(|e| {
-                e.list == list && (tool.starts_with(&e.prefix) || qualified.starts_with(&e.prefix))
-            })
+            .filter(|e| e.list == list && tool.starts_with(&e.prefix))
             .min_by_key(|e| (std::cmp::Reverse(e.prefix.len()), e.at))
             .map(|e| &e.id)
     }
@@ -218,6 +219,10 @@ impl ToolPolicy {
         Self {
             enabled: config.enabled,
             default_action: config.default_action,
+            exact_joined: allow_exact
+                .iter()
+                .chain(&deny_exact)
+                .any(|p| p.contains(':')),
             allow_exact,
             allow_prefixes,
             deny_exact,
@@ -339,14 +344,14 @@ impl ToolPolicy {
         if !self.enabled {
             return Ok(None);
         }
-        let qualified = format!("{server}:{tool}");
+        let name = QualifiedTool::new(server, tool);
         let ids = self.ids.as_deref();
         // Check allow list first (takes precedence)
-        if self.is_allowed(tool, &qualified) {
-            return Ok(ids.and_then(|ids| ids.deciding(List::Allow, tool, &qualified)));
+        if self.listed(&self.allow_exact, &self.allow_prefixes, &name) {
+            return Ok(ids.and_then(|ids| ids.deciding(List::Allow, &name)));
         }
         // Check deny list: a configured deny is named over a builtin one.
-        if self.is_denied(tool, &qualified) {
+        if self.listed(&self.deny_exact, &self.deny_prefixes, &name) {
             if self.log_denied {
                 tracing::warn!(
                     server = server,
@@ -355,8 +360,8 @@ impl ToolPolicy {
                 );
             }
             let id = ids.and_then(|ids| {
-                ids.deciding(List::Deny, tool, &qualified)
-                    .or_else(|| ids.deciding(List::BuiltinDeny, tool, &qualified))
+                ids.deciding(List::Deny, &name)
+                    .or_else(|| ids.deciding(List::BuiltinDeny, &name))
             });
             return Err((
                 Error::Protocol(format!(
@@ -386,24 +391,16 @@ impl ToolPolicy {
         }
     }
 
-    /// Check if a tool is explicitly allowed.
-    fn is_allowed(&self, tool: &str, qualified: &str) -> bool {
-        if self.allow_exact.contains(tool) || self.allow_exact.contains(qualified) {
-            return true;
-        }
-        self.allow_prefixes
-            .iter()
-            .any(|prefix| tool.starts_with(prefix) || qualified.starts_with(prefix))
-    }
-
-    /// Check if a tool is denied.
-    fn is_denied(&self, tool: &str, qualified: &str) -> bool {
-        if self.deny_exact.contains(tool) || self.deny_exact.contains(qualified) {
-            return true;
-        }
-        self.deny_prefixes
-            .iter()
-            .any(|prefix| tool.starts_with(prefix) || qualified.starts_with(prefix))
+    /// Whether one of this policy's lists holds `tool`, alone or joined.
+    fn listed(
+        &self,
+        exact: &HashSet<String>,
+        prefixes: &[String],
+        tool: &QualifiedTool<'_>,
+    ) -> bool {
+        exact.contains(tool.tool)
+            || (self.exact_joined && exact.contains(tool.joined()))
+            || prefixes.iter().any(|prefix| tool.starts_with(prefix))
     }
 }
 
