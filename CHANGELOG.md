@@ -25,8 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now sends that text, except where the text looks like an unfilled
   placeholder: a query parameter whose value starts with `{` is left out, and
   so is a JSON body field whose whole value is in braces with no space, both
-  as before; and a reference whose name is itself built from an argument,
-  `{env.{name}}`, no longer resolves.
+  as before; and a reference whose name is itself built from another
+  value, `{env.{name}}`, no longer resolves.
 
 ### Fixed
 

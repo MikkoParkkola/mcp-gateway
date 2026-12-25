@@ -139,23 +139,82 @@ fn a_caller_value_cannot_change_the_shape_of_an_operator_object() {
     assert_eq!(sent, json!({ "owner": owner, "tags": [owner, 7] }));
 }
 
-/// A whole call: the header is filled in, and the URL, which also reaches the
-/// debug log, holds the operator's reference as written.
-#[tokio::test]
-async fn a_live_url_never_holds_an_operator_secret() {
+/// A local server that answers with the URL and the `x-key` header it was
+/// sent, in the shape of a plain, a GraphQL and a JSON-RPC answer.
+async fn echo_server() -> std::net::SocketAddr {
     async fn echo(uri: axum::http::Uri, headers: axum::http::HeaderMap) -> axum::Json<Value> {
         let key = headers.get("x-key").and_then(|key| key.to_str().ok());
-        axum::Json(json!({ "uri": uri.to_string(), "key": key }))
+        let seen = json!({ "uri": uri.to_string(), "key": key });
+        axum::Json(json!({ "seen": seen, "data": seen, "result": seen }))
     }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("binds");
-    let address = listener.local_addr().expect("an address").to_string();
+    let address = listener.local_addr().expect("an address");
     tokio::spawn(async move {
         axum::serve(listener, axum::Router::new().fallback(echo))
             .await
             .expect("serves");
     });
+    address
+}
+
+/// The header a whole `service` call sends for a caller's reference. These
+/// calls refuse a local address, so the client maps a public name to it.
+async fn header_sent_by(service: &str, reference: &str) -> Value {
+    let address = echo_server().await;
+    let mut executor = executor();
+    executor.client = reqwest::Client::builder()
+        .no_proxy()
+        .resolve("api.example.com", address)
+        .build()
+        .expect("a client");
+    let capability = parse_capability(
+        &r#"
+name: live_header
+description: Echoes the header it is sent
+providers:
+  primary:
+    service: SERVICE
+    config:
+      endpoint: http://api.example.com:PORT/
+      method: echo
+      body: "{ viewer }"
+      headers:
+        x-key: "see {note}"
+"#
+        .replace("SERVICE", service)
+        .replace("PORT", &address.port().to_string()),
+    )
+    .expect("parses");
+    let seen = executor
+        .execute(&capability, json!({ "note": reference }))
+        .await
+        .expect("answers");
+    seen["key"].clone()
+}
+
+#[tokio::test]
+async fn a_graphql_header_sends_a_caller_reference_as_text() {
+    for reference in REFERENCES {
+        let sent = header_sent_by("graphql", reference).await;
+        assert_eq!(sent, format!("see {reference}"));
+    }
+}
+
+#[tokio::test]
+async fn a_jsonrpc_header_sends_a_caller_reference_as_text() {
+    for reference in REFERENCES {
+        let sent = header_sent_by("jsonrpc", reference).await;
+        assert_eq!(sent, format!("see {reference}"));
+    }
+}
+
+/// A whole call: the header is filled in, and the URL, which also reaches the
+/// debug log, holds the operator's reference as written.
+#[tokio::test]
+async fn a_live_url_never_holds_an_operator_secret() {
+    let address = echo_server().await;
     let capability = parse_capability(
         &r#"
 name: live_url
@@ -172,14 +231,15 @@ providers:
       static_params:
         token: "{keychain.fixture}"
 "#
-        .replace("ADDRESS", &address),
+        .replace("ADDRESS", &address.to_string()),
     )
     .expect("parses");
     let context = CapabilityExecutionContext::default().with_isolated_loopback_egress();
-    let seen = executor()
+    let answer = executor()
         .execute_with_context(&capability, json!({}), context)
         .await
         .expect("answers");
+    let seen = &answer["seen"];
     assert_eq!(seen["key"], OWNED, "the header is filled in");
     let uri = seen["uri"].as_str().expect("a URL");
     assert!(uri.contains("keychain.fixture"), "premise: {uri}");
