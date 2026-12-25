@@ -60,7 +60,7 @@ use tracing::warn;
 use crate::gateway::meta_mcp_tool_defs::{
     MetaToolGates, ToolTotal, build_code_mode_tools, build_meta_tools,
 };
-use crate::gateway::proxy::{ProxyManager, SamplingError};
+use crate::gateway::proxy::{ProxyManager, SamplingError, client_answer};
 use crate::protocol::ElicitationCreateParams;
 
 /// Timeout for a single elicitation round-trip.
@@ -349,10 +349,9 @@ fn build_confirmation_params(action_desc: &str) -> ElicitationCreateParams {
 /// `"accept"`, `"decline"`, or `"cancel"`. Anything other than `"accept"`
 /// there is treated as a denial, and so is any reply that carries an `error`.
 fn parse_elicitation_response(reply: &serde_json::Value, action_desc: &str) -> ConfirmationOutcome {
-    let action = reply
-        .pointer("/result/action")
-        .filter(|_| reply.get("error").is_none())
-        .and_then(serde_json::Value::as_str)
+    let action = client_answer(reply)
+        .ok()
+        .and_then(|result| result.get("action")?.as_str())
         .unwrap_or("decline");
 
     if action == "accept" {
