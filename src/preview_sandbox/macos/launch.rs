@@ -261,10 +261,10 @@ impl Guard {
             clean &= reap(leader);
         }
         ended.unsettled = !clean;
+        ended.home_unconfirmed = self.image.is_some();
         // The detach can outlast the route's limit: what is known by now is
         // told first, so that answer still names the processes.
         if clean && self.image.is_some() {
-            ended.home_unconfirmed = true;
             let _ = self.known.set(ended.clone());
         }
         ended.clean = self.home(clean);

@@ -31,8 +31,9 @@ pub(crate) struct Ended {
     /// Why the macOS memory watchdog ended the preview, in its fixed words;
     /// `None` when it did not. Always `None` on Linux.
     pub(crate) cause: Option<&'static str>,
-    /// The macOS home image's detach was started and is not known to be
-    /// done: it failed, or still runs. Always `false` on Linux.
+    /// The macOS home image is not known to be detached: the end kept it, its
+    /// detach failed or still runs, or nobody can tell. Always `false` on
+    /// Linux.
     pub(crate) home_unconfirmed: bool,
 }
 
@@ -42,8 +43,8 @@ pub(crate) type Known = std::sync::Arc<std::sync::OnceLock<Ended>>;
 
 impl Ended {
     /// An end nobody can tell about: it did not report in time, or not at
-    /// all. On macOS no scan is known to have settled then; Linux says
-    /// nothing of processes.
+    /// all. On macOS neither the processes nor the home are known to be
+    /// settled then; Linux says nothing of either.
     #[allow(
         dead_code,
         reason = "without the web UI's preview route nothing reads it"
@@ -51,6 +52,7 @@ impl Ended {
     pub(crate) fn unknown() -> Self {
         Self {
             unsettled: cfg!(target_os = "macos"),
+            home_unconfirmed: cfg!(target_os = "macos"),
             ..Self::default()
         }
     }
