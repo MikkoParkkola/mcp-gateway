@@ -588,9 +588,8 @@ impl crate::control_plane::ControlPlaneStore for PanicsOnCommit {
         event: &crate::control_plane::ControlPlaneAuditEvent,
     ) -> crate::control_plane::StoreResult<()> {
         let commit = event.event_id.ends_with("-committed");
-        if commit && self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            panic!("the committed record cannot be appended (planted)");
-        }
+        let planted = commit && self.armed.swap(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(!planted, "the committed record cannot be appended");
         self.inner.append_audit(event)
     }
 }
