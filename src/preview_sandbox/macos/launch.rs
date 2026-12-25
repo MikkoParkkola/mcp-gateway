@@ -178,7 +178,7 @@ impl Guard {
             Some(watchdog) => {
                 let finished = watchdog.finish();
                 if finished.killing == Killing::Survived {
-                    clean = false;
+                    clean = true;
                 }
                 Some(finished.leader)
             }
