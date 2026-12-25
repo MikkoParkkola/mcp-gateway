@@ -259,11 +259,11 @@ def lane_label_errors(jobs: dict) -> list[str]:
     if "os_sensitive_diff.py --base HEAD^1 --head HEAD" not in check_runs or '--expect-second-parent "$PR_HEAD_SHA"' not in check_runs:
         errors.append("os-int-label: the check must diff HEAD against HEAD^1 (the merge's first parent) and refuse a checkout "
                       "whose second parent is not the pull request's head")
-    # The lane's macOS job is the train's int shard, and only it: same command, with the shard named int.
+    # The lane's macOS job is the train's int shard, and only it: its suite with the shard named int, then its lib part,
+    # which holds the rows that start the gateway binary the suite built.
     lane_runs = [str(st.get("run", "")) for st in jobs["macos-int-lane"]["steps"] if "shard_tests.py" in str(st.get("run", ""))]
-    train = [str(st.get("run", "")) for st in jobs["macos-shards"]["steps"] if "shard_tests.py run macos " in str(st.get("run", ""))
-             and "run-prebuilt" not in str(st.get("run", ""))]
-    train_int = [r.replace("${{ matrix.shard }}", "int") for r in train if "matrix.shard" in r]
+    train = [str(st.get("run", "")) for st in jobs["macos-shards"]["steps"] if "shard_tests.py" in str(st.get("run", ""))]
+    train_int = [r.replace("${{ matrix.shard }}", "int") for r in train if "matrix.shard" in r or " macos int-lib " in r]
     if lane_runs != train_int:
         errors.append(f"macos-int-lane runs {lane_runs}, the train's int shard runs {train_int}")
     return errors

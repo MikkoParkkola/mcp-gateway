@@ -61,6 +61,9 @@ SKIPS = {
     "macos": ["--skip", SDK, "--skip", BURST],
     "windows": ["--skip", BURST],
 }
+# Lib rows that start the gateway binary as their helper. The macOS int jobs have it, from their own suite; the solo
+# lib-b lane does not, so it leaves these rows out, counts them and says where they run. They stay in its part lists.
+NEED_GATEWAY = "preview_sandbox::macos::fetch::rows::"
 LIB_SPLIT = "gateway::"
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LIB_BINARY = "lib-tests"
@@ -975,6 +978,7 @@ def built_parts_rows() -> None:
                     'for b in "$d"/p*/lib-tests-p*; do [ -e "$b" ] && { echo "left $b" >> "$LOG"; exit 7; }; done\n'
                     '[ "$(eval echo \\${FAIL_BUILD_$k:-})" = 1 ] && exit 5\n'
                     'mkdir -p "$d/p$k"; printf "m$k::a: test\\nm$k::b: test\\nm$k::' + SDK + ': test\\n" > "$d/p$k/list.txt"\n'
+                    '[ "$(eval echo \\${NEEDS_GATEWAY_$k:-})" = 1 ] && echo "' + NEED_GATEWAY + 'a: test" >> "$d/p$k/list.txt"\n'
                     '[ "$(eval echo \\${STALE_$k:-})" = 1 ] && printf "ok m$k::a\\nok m$k::b\\n" > "$d/p$k/results.log"\n'
                     'cat > "$d/p$k/lib-tests-p$k" <<EOF\n#!/bin/sh\nb=\\${BEHAVE_$k:-ok}\n'
                     'lf=/dev/null; while [ \\$# -gt 0 ]; do [ "\\$1" = --logfile ] && lf=\\$2; shift; done\n'
@@ -1052,6 +1056,10 @@ def built_parts_rows() -> None:
             # R5: the solo lane's lib-b builds every part.
             rc, steps = leg_run("lib-b", 10, MACOS_LIB_SOLO="true")
             assert (rc, steps) == (0, [f"build {k}" for k in range(1, part_count() + 1)]), (rc, steps)
+            # ...and leaves out the rows that need the gateway binary, which any other leg must run: the fake binary
+            # never runs the one listed here, so a leg that expects it fails.
+            assert leg_run("lib-b", 10, MACOS_LIB_SOLO="true", NEEDS_GATEWAY_5="1")[0] == 0, "solo expected a gateway row"
+            assert leg_run("int-lib", 2, NEEDS_GATEWAY_5="1")[0] == 1, "int-lib passed without its gateway row"
         finally:
             SHARDS["macos"].update(saved)
             PARTS["macos"].update(live)
@@ -1928,8 +1936,9 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
     before the next part builds. Every part runs even after one fails; the floor applies to the sum."""
     ((step, _args, _test_args, floor),) = SHARDS[os_kind][leg]
     script = script or ("bash", os.path.join(ROOT, "scripts", "ci", "lib-parts.sh"))
-    patterns = [a for a in SKIPS[os_kind] if a != "--skip"]
     solo = os.environ.get("MACOS_LIB_SOLO") == "true"
+    skips = [*SKIPS[os_kind], *(["--skip", NEED_GATEWAY] if solo else [])]
+    patterns = [a for a in skips if a != "--skip"]
     env = {**os.environ, "CARGO_MANIFEST_DIR": ROOT}
     failed: list[str] = []
     total = 0
@@ -1945,6 +1954,10 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
                 continue
             listed_names = {x[: -len(": test")] for x in open(recorded).read().splitlines() if x.endswith(": test")}
             want = {n for n in listed_names if not any(p in n for p in patterns)}
+            left_out = sum(NEED_GATEWAY in n for n in listed_names) if solo else 0
+            if left_out:
+                print(f"::notice::{os_kind} {leg} part {k}: NOT RUN here: {left_out} macOS preview fetch rows, which need "
+                      "the gateway binary; they run in `macOS int` (label os-int) and in every train's int shard")
             os.chmod(binary, 0o755)
             part_lines: list[str] = []
             # A binary that writes no logfile must not be credited with an earlier run's. Whatever cannot be removed
@@ -1952,7 +1965,7 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
             with contextlib.suppress(OSError):
                 os.remove(results)
             with private_home(env, None) as home_env:
-                p = subprocess.Popen([binary, *SKIPS[os_kind], "--logfile", results], stdout=subprocess.PIPE,
+                p = subprocess.Popen([binary, *skips, "--logfile", results], stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, env=home_env, cwd=ROOT)
                 assert p.stdout is not None
                 for raw in p.stdout:

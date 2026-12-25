@@ -146,8 +146,20 @@ def scan_proc(diff_text: str) -> list[tuple[str, int, str]]:
     return scan(diff_text, OS_PROC, (".rs",), view=code_part)
 
 
+# The macOS preview and what its fetch shares with Linux. Its fetch rows start the gateway binary, which only the int
+# job has, so a change here is asked for that job by its path, whatever words it holds.
+PREVIEW = tuple(f"src/preview_sandbox/{p}" for p in (
+    "macos/", "proxy", "npm.rs", "fetch", "install.rs", "ca_bundle.rs", "helper_args.rs", "linux/fetch_registry.rs"))
+
+
+def scan_preview(diff_text: str) -> list[tuple[str, int, str]]:
+    """Every changed line of code in the PREVIEW files: they demand os-int."""
+    return [h for h in scan(diff_text, re.compile(r"\S"), (".rs",), view=code_part) if h[0].startswith(PREVIEW)]
+
+
 # kind -> (label, what the matched lines touch, the shard the label runs)
 _KINDS = {"int": (LABEL, "the secret store, the keychain or a file lock", "int"),
+          "preview": (LABEL, "the macOS preview, whose fetch rows run there alone", "int"),
           "proc": (LABEL_PROC, "signals, process groups, child reaping or process errno", "lib")}
 
 
@@ -211,13 +223,14 @@ def main() -> int:
                           "--no-textconv", args.base, args.head, "--", "*.rs", "*.toml"],
                          check=True, capture_output=True).stdout
     text = raw.decode("utf-8", "replace")
-    hits, proc = scan(text), scan_proc(text)
+    hits, proc, preview = scan(text), scan_proc(text), scan_preview(text)
     labels = json.loads(args.labels)
-    messages = [m for m in (verdict(hits, labels, args.pr), verdict(proc, labels, args.pr, kind="proc")) if m]
+    messages = [m for m in (verdict(hits, labels, args.pr), verdict(proc, labels, args.pr, kind="proc"),
+                            verdict(preview, labels, args.pr, kind="preview")) if m]
     if messages:
         print("\n\n".join(messages))
         return 1
-    print(f"{len(hits)} {LABEL} line(s), {len(proc)} {LABEL_PROC} line(s); each needed label is on.")
+    print(f"{len(hits) + len(preview)} {LABEL} line(s), {len(proc)} {LABEL_PROC} line(s); each needed label is on.")
     return 0
 
 

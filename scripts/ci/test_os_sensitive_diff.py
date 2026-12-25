@@ -98,6 +98,15 @@ def main() -> int:
     many = osd.scan(diff("src/a.rs", *[f"+secret_store::x{i}();" for i in range(30)]))
     row("a long list is cut with a count", "20 more" in (osd.verdict(many, labels=[], pr=7) or ""), True)
 
+    # The macOS preview: its fetch rows run in the int job alone, so any code change to it, or to a file its fetch
+    # shares with Linux, asks for os-int whatever words it holds.
+    preview = [f"src/preview_sandbox/{f}" for f in ("macos/fetch.rs", "npm.rs", "proxy/front.rs", "linux/fetch_registry.rs")]
+    row("a preview change triggers in each of its files", [len(osd.scan_preview(diff(f, "+    let n = 1;"))) for f in preview], [1] * 4)
+    row("a Linux-only preview file does not", osd.scan_preview(diff("src/preview_sandbox/linux/seccomp.rs", "+    let n = 1;")), [])
+    row("a comment or an empty line in it does not", osd.scan_preview(diff(preview[0], "+// why", "+")), [])
+    asked = osd.verdict(osd.scan_preview(diff(preview[0], "+    let n = 1;")), labels=[], pr=12, kind="preview") or ""
+    row("the message asks for os-int and says what for", ("--add-label os-int" in asked, "macOS preview" in asked), (True, True))
+
     # The command line, against real repositories shaped like GitHub's pull request merge ref: the base moves on, the
     # pull request's commits are merged into it with --no-ff, HEAD is that merge and HEAD^1 the base it was cut from.
     def make_pr(pr_files: dict[str, bytes], base_moves: dict[str, bytes] | None = None) -> tuple[str, str]:
