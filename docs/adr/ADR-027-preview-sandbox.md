@@ -298,7 +298,8 @@ real paths through each). Both profiles also allow six named sysctl reads, `hw.p
 `uname()` reads, without which node aborts (measured on macOS 15.8.3; nothing else of the kind, no mach
 service), so a previewed package can read the Mac's host name, and with no network in the run phase it can show
 it only in its own answers. Then reads and writes of the
-preview home, whose disk image is attached outside every denied path; right after that allow, denies of
+preview home, whose disk image is attached outside every denied path (the launch checks that before it makes
+anything, and refuses by name); right after that allow, denies of
 `file-write-mode`, `file-write-flags`, `file-write-acl` and `file-write-owner` on the home's own entry, so the home keeps its mode,
 flags, ACL, owner and group (measured on macOS 27.2: a raw `acl_set_file` on the home entry, with the qualifier UUID already
 in hand, passes the mode and flags denies, and a `chgrp` to another of the user's groups by number passes all three; only the

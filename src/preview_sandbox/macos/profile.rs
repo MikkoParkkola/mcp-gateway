@@ -19,10 +19,11 @@ pub(super) enum Reach {
     Proxy { port: u16 },
 }
 
-/// What a profile is built from. The caller owns two guarantees the text
+/// What a profile is built from. The caller owns three guarantees the text
 /// cannot check: `home` and every `protected` path are canonical (no `.`,
-/// `..` or symlink), and `home` lies strictly under the gateway's
-/// preview-home root; the macOS launch checks both before it builds.
+/// `..` or symlink), `home` lies strictly under the gateway's preview-home
+/// root, and that root lies outside every path the profile denies; the
+/// macOS launch sees to all three before a preview starts.
 #[derive(Debug)]
 pub(super) struct ProfileInputs<'a> {
     pub(super) home: &'a Path,
