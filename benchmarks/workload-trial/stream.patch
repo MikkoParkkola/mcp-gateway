@@ -1,0 +1,14 @@
+--- a/src/gateway/streaming_sse.rs
++++ b/src/gateway/streaming_sse.rs
+@@ -672,6 +672,7 @@
+             while let Ok(notification) = rx.try_recv() {
+                 drained.push(notification);
+             }
++            drop(rx);
+             return request_scoped_event_stream(response, drained, judge).await;
+         }
+     };
+@@ -704,2 +705,3 @@
+                     let emitted = judge.emit(response).await;
++                    drop(rx);
+                     let carried = emitted

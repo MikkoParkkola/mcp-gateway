@@ -1,9 +1,8 @@
-name: Perf one line (diagnostic)
+name: Perf stream path (diagnostic)
 
 # Throwaway branch only, never merged. One job, three builds on one machine:
-# v3.5.0, the line's tip, and the tip with one line that drops the
-# notification receiver before its sender. Grades nothing. Its own group, so
-# it runs beside the instruction count.
+# v3.5.0, the line's tip, and the tip with the notification receiver dropped
+# before its sender on the event-stream path. Grades nothing.
 on:
   push:
     branches: ["throwaway/perf-handover-*"]
@@ -16,8 +15,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  oneline:
-    name: One line (grades nothing)
+  stream:
+    name: Stream path (grades nothing)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     steps:
@@ -32,12 +31,12 @@ jobs:
           sudo apt-get install -y -q strace
           sudo sysctl -w kernel.yama.ptrace_scope=0
       - name: Compare (diagnostic)
-        run: bash benchmarks/workload-trial/oneline.sh "$RUNNER_TEMP/count"
+        run: bash benchmarks/workload-trial/stream.sh "$RUNNER_TEMP/count"
       - name: Keep the counts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: oneline
+          name: stream
           path: |
             ${{ runner.temp }}/count/*.json
             ${{ runner.temp }}/count/*.txt

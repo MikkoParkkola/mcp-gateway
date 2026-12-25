@@ -19,11 +19,16 @@ p.add_argument("--before", default="")
 p.add_argument("--after", default="")
 p.add_argument("--op", choices=["call", "list", "init"], default="call")
 p.add_argument("--expect", default="WORKLOAD_OK case=042 bundle=deterministic")
+p.add_argument("--stream", action="store_true", help="accept JSON and an event stream, as the MCP specification asks")
+p.add_argument("--progress", action="store_true", help="send a progress token; the backend answers it with one notification")
 a = p.parse_args()
 
 conn = http.client.HTTPConnection("127.0.0.1", a.port, timeout=120)
 HEADERS = {"Content-Type": "application/json", "MCP-Protocol-Version": "2025-06-18"}
+if a.stream:
+    HEADERS["Accept"] = "application/json, text/event-stream"
 seq = 0
+seen = {"streams": 0, "notifications": 0}
 
 
 def rpc(method, params):
@@ -35,6 +40,8 @@ def rpc(method, params):
     data = res.read()
     if res.status != 200:
         sys.exit(f"void: {method} HTTP {res.status}: {data[:200]!r}")
+    seen["streams"] += "text/event-stream" in (res.getheader("Content-Type") or "")
+    seen["notifications"] += data.count(b"notifications/progress")
     return data
 
 
@@ -64,11 +71,26 @@ def tools_list():
 op = {"call": call, "list": tools_list, "init": init}[a.op]
 init()
 tools_list()
+if a.progress:
+    # The gateway reads the token from one of two places; use the one that works.
+    meta = {"progressToken": 7}
+    for shape in ({**CALL, "_meta": meta}, {**CALL, "arguments": {**CALL["arguments"], "_meta": meta}}):
+        plain, CALL = CALL, shape
+        try:
+            call()
+        except SystemExit as refused:
+            print(refused, file=sys.stderr)
+        if seen["notifications"]:
+            break
+        CALL = plain
+    else:
+        print("no notification reached the client in either shape", file=sys.stderr)
 for _ in range(a.warm):
     op()
 if a.before:
     subprocess.run(a.before, shell=True, check=True)
 times = []
+seen = {"streams": 0, "notifications": 0}
 for _ in range(a.calls):
     t0 = time.perf_counter()
     op()
@@ -76,4 +98,4 @@ for _ in range(a.calls):
 if a.after:
     subprocess.run(a.after, shell=True, check=True)
 print(json.dumps({"calls": a.calls, "wall_ms_median": statistics.median(times),
-                  "wall_ms_mean": statistics.fmean(times)}))
+                  "wall_ms_mean": statistics.fmean(times), **seen}))
