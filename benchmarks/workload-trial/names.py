@@ -12,7 +12,7 @@ import sys
 
 CALLS = 300
 PERIOD = {"cycles": 200003, "instructions": 100003, "cache-misses": 2003}  # as in names.sh
-ARMS = ("old", "new", "sys")
+ARMS = ("old", "new", "sys", "thp", "nothp")
 SAMPLE = re.compile(r"^\s*(?:(\S+):\s+)?([0-9a-f]+)\s+(.*?)\s+\(([^()]*(?:\([^()]*\))?[^()]*)\)\s*$")
 HEAP = re.compile(r"^(?:_?mi_\w+|(?:__libc_|__)?(?:malloc|free|calloc|realloc|memalign)(?:_\w+)?|_int_\w+"
                   r"|cfree|aligned_alloc|posix_memalign|_mid_memalign|tcache_\w+|unlink_chunk\S*|sysmalloc|systrim\S*"
@@ -100,12 +100,24 @@ def differences(a, b, rounds, limit):
 
 
 def elapsed(out, rounds):
-    wall = {}
+    wall, bare = {}, {}
     for arm, kind in [(a, k) for a in ARMS for k in ("bare", "stat", "rec")] + [
             (a, k) for a in ("oldfp", "newfp") for k in ("bare", "chain")]:
         runs = [json.load(open(f"{out}/{arm}.{kind}.{i}.json"))["wall_ms_median"] for i in range(1, rounds + 1)]
         wall[arm, kind] = st.median(runs)
+        if kind == "bare":
+            bare[arm] = runs
         print(f"ELAPSED {arm:6} {kind:6} {st.median(runs):.4f} ms a call [{min(runs):.4f}..{max(runs):.4f}]")
+    for a, b in (("old", "new"), ("old", "sys"), ("new", "sys"), ("new", "thp"), ("new", "nothp"), ("old", "nothp")):
+        gap = [y - x for x, y in zip(bare[a], bare[b])]
+        print(f"PAIRED {b} minus {a}: {st.fmean(gap):+.4f} ms a call, ±{2 * st.stdev(gap) / math.sqrt(rounds):.4f} (two standard errors)")
+    for arm in ARMS:
+        pages = collections.defaultdict(list)
+        for i in range(1, rounds + 1):
+            with open(f"{out}/{arm}.bare.{i}.pages") as f:
+                for name, value in (text.split(":") for text in f):
+                    pages[name].append(int(value.split()[0]))
+        print(f"PAGES {arm}: " + ", ".join(f"{name} {st.median(v):.0f}" for name, v in pages.items()) + " (sizes in KiB)")
     for arm in ("old", "new"):
         cost = wall[arm + "fp", "bare"] / wall[arm, "bare"] - 1
         print(f"FRAME POINTERS {arm}: {cost:+.1%} elapsed; call chains {'usable' if abs(cost) <= 0.03 else 'NOT usable, over 3 %'}")
@@ -152,11 +164,11 @@ def main(out, rounds):
                   f"{'' if share >= 0.9 else ' UNDER 90 %, void'}; not named {unnamed:.0f}")
         for arm in ARMS:
             table(f"{arm} by module and crate", event, largest(groups[arm][event], 40), total[arm])
-        for a, b in (("old", "new"), ("old", "sys"), ("new", "sys")):
+        for a, b in (("old", "new"), ("old", "sys"), ("new", "sys"), ("new", "thp"), ("new", "nothp")):
             table(f"{b} minus {a} by module and crate", event, differences(groups[a][event], groups[b][event], rounds, 40), total[a])
         for arm in ARMS:
             table(f"{arm} by function", event, largest(names[arm][event], 40), total[arm])
-        for a, b in (("old", "new"), ("new", "sys")):
+        for a, b in (("old", "new"), ("new", "sys"), ("new", "thp"), ("new", "nothp")):
             table(f"{b} minus {a} by function", event, differences(names[a][event], names[b][event], rounds, 40), total[a])
     for arm in ("oldfp", "newfp"):
         callers(out, arm, rounds)
