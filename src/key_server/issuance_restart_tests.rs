@@ -126,6 +126,9 @@ async fn restart_child() {
             .expect("opens")
             .with_failure_policy(AuditFailurePolicy::FailClosed),
     );
+    // These rows are about what is on disk, not how fast it got there: a slow
+    // rotation on a loaded runner must finish, not be refused as a stall.
+    log.set_append_limit_for_test(crate::test_wait::HANG_BOUND);
     if case.starts_with("hwm_write_fails") {
         make_mark_unwritable(&dir);
     }
