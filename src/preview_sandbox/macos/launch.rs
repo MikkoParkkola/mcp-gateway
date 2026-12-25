@@ -408,6 +408,7 @@ fn launch(
     outside_denied(&Root::place(&temp)?, &protected, node.as_ref())?;
     let prepared = prepare_root(&temp)?;
     let mark = crate::ids::new_v4().simple().to_string();
+    order.wanted()?;
     let mut guard = Guard::new(Arc::clone(&prepared), mark.clone());
     let dir = PreviewDir::make(prepared.root(), prepared.folder().path(), &mark)?;
     let image = guard.image.insert(Image::make(prepared.tool(), dir)?);
@@ -438,6 +439,7 @@ fn launch(
         let trust = plan.profile.trust.as_deref();
         let mut isolation = isolation(&home, &protected, trust, node.as_ref())?;
         isolation.network.fetch = fetched.allowlist;
+        order.wanted()?;
         let pipes = spawn(guard, gateway, &plan)?;
         Ok::<_, Refusal>((pipes, isolation, fetched.killed))
     };

@@ -90,6 +90,21 @@ impl Order {
             dropped: CancellationToken::new(),
         }
     }
+
+    /// Whether the start is still wanted: asked before each thing it makes
+    /// or starts, as a caller that has left gets nothing started.
+    ///
+    /// # Errors
+    ///
+    /// The caller went away; nobody reads the refusal.
+    pub(super) fn wanted(&self) -> Result<(), Refusal> {
+        if self.dropped.is_cancelled() {
+            return Err(Refusal::Step(
+                "starting the preview (the request was dropped)".to_owned(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The package a preview fetches, and the node and npm that fetch it.
@@ -198,6 +213,7 @@ pub(super) fn fetch(
     fetching.profile.proxy = Some(port);
     let mut killed = Vec::new();
     let mut step = |step: FetchStep, args: &[&str]| {
+        order.wanted()?;
         fetching.target = [node.as_str(), npm.as_str()]
             .iter()
             .chain(args)
@@ -242,9 +258,6 @@ pub(super) fn fetch(
         &node_dir,
         Start::ByNode(&npx.node),
     )?;
-    if order.dropped.is_cancelled() {
-        return Err(dropped_by_caller(FetchStep::NpmCi));
-    }
     plan.target = argv;
     for (name, value) in &mut plan.env {
         if name == "PATH" {
