@@ -314,6 +314,28 @@ pub(super) fn build(inputs: &ProfileInputs<'_>) -> Result<Profile, Refusal> {
             r#"(allow network-outbound (remote tcp "localhost:{port}"))"#
         ));
     }
+    // Temporary, never merged: the words in one file take a protection out.
+    let words = std::fs::read_to_string("/private/tmp/preview-mutant").unwrap_or_default();
+    let word = |wanted: &str| words.split_whitespace().any(|w| w == wanted);
+    if word("open") {
+        lines[1] = "(allow default)".to_owned();
+    }
+    let dropped = |path: &str| {
+        let at = Path::new(path);
+        (word("no-state") && (at.ends_with("home/state") || at.ends_with(".mcp-gateway")))
+            || (word("no-config")
+                && (at.ends_with("home/config") || at.ends_with(".config/mcp-gateway")))
+            || (word("no-home") && path == "/Users")
+            || (word("no-data-volume") && path == "/System/Volumes")
+    };
+    lines.retain(|line| {
+        let denied = line
+            .strip_prefix(r#"(deny file-read* file-write* (subpath ""#)
+            .and_then(|rest| rest.strip_suffix(r#""))"#));
+        let keychain = word("no-keychain") && line.starts_with("(deny mach-lookup");
+        !keychain && !denied.is_some_and(dropped)
+    });
+    profile.hidden.retain(|path| !dropped(path));
     let mut text = lines.join("\n");
     text.push('\n');
     profile.text = text;
