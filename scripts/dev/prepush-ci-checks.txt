@@ -48,6 +48,7 @@ python3 scripts/ci/test_affected_select_depth.py	0	closed
 python3 scripts/ci/coverage_shards.py --self-test	0	closed
 python3 scripts/ci/job_time_watch.py --self-test	0	closed
 python3 scripts/ci/mutants/run_mutants.py --self-test	37	closed
+python3 scripts/ci/mutants/test_gate_batch.py	30	closed
 python3 scripts/ci/shard_tests.py --self-test	0	closed
 python3 scripts/ci/test_lib_union.py	0	closed
 python3 scripts/ci/test_lib_parts.py	1	closed

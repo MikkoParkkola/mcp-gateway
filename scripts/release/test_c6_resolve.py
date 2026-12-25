@@ -493,10 +493,10 @@ class KillerFilters(unittest.TestCase):
 
 
 class TheReleaseLine(unittest.TestCase):
-    """The resolver on this repository's own tree: the 68 obligations, their manifest ids in
-    killer-gap order, and the six freeze-day batches the procedure documents."""
+    """The resolver on this repository's own tree: the 68 obligations and their manifest ids in
+    killer-gap order. How a gate run deals them is scripts/ci/mutants/test_gate_batch.py's."""
 
-    def test_every_obligation_resolves_and_the_batches_are_the_documented_ones(self) -> None:
+    def test_every_obligation_resolves_into_one_manifest_of_68_rows(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
@@ -505,14 +505,8 @@ class TheReleaseLine(unittest.TestCase):
             self.assertIn("68 framed obligations, 0 framed items unresolved", out.getvalue())
             rows = (Path(scratch) / "manifest.tsv").read_text().splitlines()[1:]
         ids = [row.split("\t")[0] for row in rows]
-        self.assertEqual(len(ids), 68)
-        # The procedure's six hosted batches: the manifest's rows dealt round robin.
-        batches = [[i for k, i in enumerate(ids) if k % 6 == b] for b in range(6)]
-        self.assertEqual([len(b) for b in batches], [12, 12, 11, 11, 11, 11])
-        self.assertEqual(sorted(i for b in batches for i in b), sorted(ids))
-        self.assertEqual(batches[4][:6], ["HTTP_05", "HTTP_11", "ACCT_01", "ACCT_07", "ACCT_13", "OAUTH_03"])
-        # Batch 5 carries the three rows whose patches once had a tracker id in their context.
-        self.assertTrue({"HTTP_11", "OAUTH_03", "STARTUP_03"} <= set(batches[4]))
+        self.assertEqual((len(ids), len(set(ids))), (68, 68))
+        self.assertEqual(ids[:2] + ids[16:18], ["HTTP_01", "HTTP_02", "ACCT_01", "ACCT_02"])
         self.assertIn("STARTUP_09", ids)
         self.assertNotIn("STARTUP_01", ids)  # replaced under G11
 

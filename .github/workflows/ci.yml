@@ -243,6 +243,9 @@ jobs:
         run: scripts/ci/trusted-runner/job-started.sh --self-test
       - name: Validate the mutant batch classifier
         run: python3 scripts/ci/mutants/run_mutants.py --self-test
+      # A release gate's 68 rows pass only as one complete run: every refusal has a row.
+      - name: Test the mutation gate's judge
+        run: python3 scripts/ci/mutants/test_gate_batch.py
       - name: Every apt update step drops the Microsoft source first
         run: |
           python3 scripts/ci/check_apt_update_sites.py --self-test

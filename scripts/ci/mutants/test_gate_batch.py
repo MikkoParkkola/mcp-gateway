@@ -224,12 +224,21 @@ class Exit(Case):
                                                           "ROWS_RESULT": "success", "PLAN_ATTEMPT": "1"})
         self.assertEqual(code, 1)
 
-    def test_an_attempt_that_left_nothing_is_named_for_a_reader(self) -> None:
+    def test_a_lost_attempt_is_an_outcome_of_its_own_never_a_plain_pass(self) -> None:
         self.results.complete(but=2)
         self.results.job(2, {i: "RED" for i in IDS[2::12]}, attempt=2)
         code, out = self.code()
-        self.assertEqual(code, 0, out)
-        self.assertIn("job 2 attempt 1 left no results: read its log", out)
+        self.assertEqual(code, gate.LOST_ATTEMPT, out)
+        self.assertNotIn(gate.LOST_ATTEMPT, (0, 1, 2))
+        self.assertIn("GATE COMPLETE, BUT attempt 1 of job 2 was lost; read its log and record what it showed", out)
+        self.assertNotIn("GATE PASS", out)
+
+    def test_a_lost_attempt_never_softens_a_failure(self) -> None:
+        self.results.complete(but=2)
+        self.results.job(2, {i: "RED" for i in IDS[14::12]}, attempt=2)
+        code, out = self.code()
+        self.assertEqual(code, 1, out)
+        self.assertIn("ROW_03: no finished result", out)
 
 
 class Manifest(unittest.TestCase):
@@ -309,7 +318,37 @@ class Dealing(unittest.TestCase):
             self.assertEqual(bool(rm.REF_RE.match(ref)), is_gate or ref.endswith("1473"), ref)
 
 
-class Recorded(unittest.TestCase):
+class Recorded(Case):
+    """run_mutants.run itself, with only cargo, git and the clock-heavy parts as stand-ins."""
+
+    def run_rows(self, out: Path, rows: list, printed: str, judge_row, keep=lambda rows: rows) -> int:
+        stand_ins = {"plan": lambda: rows, "revert": lambda: None, "judge": judge_row,
+                     "header": lambda rows: {"head_sha": "a" * 40, "batch_sha": BATCH, "run_id": RUN, "runner": "x"},
+                     "run_cmd": lambda cmd, limit, log, env=None: rm.Outcome(0, printed, False)}
+        saved = {name: getattr(rm, name) for name in stand_ins}
+        try:
+            for name, stand_in in stand_ins.items():
+                setattr(rm, name, stand_in)
+            with contextlib.redirect_stdout(io.StringIO()):
+                return rm.run("linux", out, keep)
+        finally:
+            for name, original in saved.items():
+                setattr(rm, name, original)
+
+    def test_a_filter_that_matches_no_test_is_void_and_refused(self) -> None:
+        """Cargo exits 0 when a killer's filter names nothing: the row must not pass for judged."""
+        self.results.complete(but=0)
+        out = self.results.dir / "gate-s0-a1"
+        (out / "logs").mkdir(parents=True)
+        rows = [rm.Row(i, "linux", f"{i}.patch", ["--lib", WANT[i].test]) for i in IDS[0::12]]
+
+        def never(row, cargo, logs):
+            raise AssertionError("a mutant was judged with no test to judge it")
+
+        code = self.run_rows(out, rows, "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored\n", never)
+        self.assertEqual(code, 0)  # the runner's own exit does not flag it; the judge has to
+        self.assertIn("ROW_01: VOID (baseline-no-tests) in gate-s0-a1", self.found())
+
     def test_a_row_is_on_disk_before_the_next_one_runs(self) -> None:
         """A job that dies later still leaves what it judged, so a survivor cannot vanish with it."""
         rows = [rm.Row(i, "linux", f"{i}.patch", ["--lib", i]) for i in ("A", "B", "C")]
@@ -321,19 +360,10 @@ class Recorded(unittest.TestCase):
             except StopIteration:
                 raise rm.ProcessLeak("the second row's process outlived it") from None
 
-        stand_ins = {"plan": lambda: rows, "header": lambda rows: {}, "revert": lambda: None, "judge": judge_row,
-                     "run_cmd": lambda cmd, limit, log, env=None: rm.Outcome(0, "test result: ok. 1 passed; 0 failed; 0 ignored", False)}
-        saved = {name: getattr(rm, name) for name in stand_ins}
-        with tempfile.TemporaryDirectory() as scratch, contextlib.redirect_stdout(io.StringIO()):
-            try:
-                for name, stand_in in stand_ins.items():
-                    setattr(rm, name, stand_in)
-                with self.assertRaises(rm.ProcessLeak):
-                    rm.run("linux", Path(scratch), lambda all_rows: all_rows[:2])
-            finally:
-                for name, original in saved.items():
-                    setattr(rm, name, original)
-            judged = [json.loads(line) for line in Path(scratch, "judged.jsonl").read_text().splitlines()]
+        with self.assertRaises(rm.ProcessLeak):
+            self.run_rows(self.results.dir, rows, "test result: ok. 1 passed; 0 failed; 0 ignored", judge_row,
+                          lambda all_rows: all_rows[:2])
+        judged = [json.loads(line) for line in (self.results.dir / "judged.jsonl").read_text().splitlines()]
         self.assertEqual([(r["id"], r["result"]) for r in judged], [("A", "SURVIVED")])
 
 

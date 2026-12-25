@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 RELEASE_LINE = "docs/ranking-1-release-line"
-REF_RE = re.compile(r"^refs/heads/throwaway/mutants-[0-9]+$")
+REF_RE = re.compile(r"^refs/heads/throwaway/mutants-(?:gate-(?:trial-)?)?[0-9]+$")  # gate-: gate_batch.py
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 PLATFORMS = ("linux", "windows")
 MUTANTS_DIR = ".mutants"
@@ -496,8 +496,8 @@ def judge(row: Row, cargo: list[str], logs: Path) -> Verdict:
     return classify_test(run_cmd([*cargo, *row.args], TEST_LIMIT, logs / f"{row.id}.log"))
 
 
-def run(platform: str, out: Path) -> int:
-    rows = [r for r in plan() if r.platform == platform]
+def run(platform: str, out: Path, keep=lambda rows: rows) -> int:
+    rows = [r for r in keep(plan()) if r.platform == platform]
     meta = header(rows)
     logs = out / "logs"
     cargo = ["cargo", "test", "--all-features"]
@@ -516,6 +516,8 @@ def run(platform: str, out: Path) -> int:
         if verdict is None:
             verdict = reverting(lambda: judge(row, cargo, logs))
         results.append({"id": row.id, "platform": platform, "args": " ".join(row.args), **verdict.__dict__})
+        with (out / "judged.jsonl").open("a", encoding="utf-8") as f:  # kept if the job dies before the end
+            f.write(json.dumps(results[-1]) + "\n")
         print(f"{row.id}: {verdict.result} ({verdict.detail})", flush=True)
     write_outputs(out, platform, meta, results)
     return 1 if any(r["result"] == "ERROR" for r in results) else 0
@@ -1437,13 +1439,13 @@ def schemata_driver_self_test() -> tuple[int, list[str]]:
             # itself, so a tree under test cannot swap what decides the step's outcome.
             wf = (Path(__file__).resolve().parents[3] / ".github" / "workflows" / "mutants.yml").read_text()
             fetched = 'git show FETCH_HEAD:scripts/ci/with-memory-log.sh > "$RUNNER_TEMP/with-memory-log.sh"'
-            expect("R6 both linux jobs fetch the memory wrapper from the release line", wf.count(fetched), 2)
-            steps = [line.strip() for line in wf.splitlines() if 'run_mutants.py" run --platform linux' in line]
+            expect("R6 every linux job fetches the memory wrapper from the release line", wf.count(fetched), 3)
+            steps = [line.strip() for line in wf.splitlines() if re.search(r'\.py" run --(platform linux|shard)', line)]
             expect("R6 every linux run step calls only the fetched wrapper",
-                   [s.startswith('run: bash "$RUNNER_TEMP/with-memory-log.sh"') for s in steps], [True, True])
+                   [s.startswith('run: bash "$RUNNER_TEMP/with-memory-log.sh"') for s in steps], [True] * 3)
             # Any other line naming the copy (a cp of the checkout's wrapper over it, say) fails the row.
             def stray_wrapper_lines(text: str) -> list[str]:
-                runs = [line.strip() for line in text.splitlines() if 'run_mutants.py" run --platform linux' in line]
+                runs = [line.strip() for line in text.splitlines() if re.search(r'\.py" run --(platform linux|shard)', line)]
                 return [line.strip() for line in text.splitlines() if '"$RUNNER_TEMP/with-memory-log.sh"' in line
                         and line.strip() != fetched and line.strip() not in runs]
             expect("R6 nothing else writes or runs the wrapper copy", stray_wrapper_lines(wf), [])

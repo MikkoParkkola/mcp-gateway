@@ -73,7 +73,7 @@ WRAPPERS = (
     re.compile(r"scripts/ci/packaged-tests\.sh\s+(build|run)\b"),
     # The mutant harness, run from the repo or from the copy mutants.yml takes
     # off the release line into $RUNNER_TEMP.
-    re.compile(r"run_mutants\.py\"?\s+run\b"),
+    re.compile(r"(?:run_mutants|gate_batch)\.py\"?\s+run\b"),
 )
 COPIED_SWAP = re.compile(r"\b(swapon|mkswap)\b")
 
@@ -101,7 +101,7 @@ EXPECTED = {
     ("ci.yml", "test-throwaway-hosted"),
     ("coverage-probe.yml", "linux-part"),
     ("maps-live-smoke.yml", "gateway"),
-    ("mutants.yml", "linux-hosted"),
+    ("mutants.yml", "linux-gate"), ("mutants.yml", "linux-hosted"),
     ("packaged-suite.yml", "packaged-suite"),
     ("release.yml", "verify"),
 }
@@ -112,7 +112,7 @@ EXPECTED = {
 HELPER = "scripts/ci/lib-parts.sh"
 WHOLE_BUILD_ALLOWED = {
     ("ci.yml", "test-throwaway-hosted"): "stage B: the throwaway full-test job",
-    ("mutants.yml", "linux-hosted"): "stage B: mutant batches",
+    **{("mutants.yml", job): "stage B: mutant batches" for job in ("linux-hosted", "linux-gate")},
     ("ci.yml", "test-shards"): "builds the integration targets only (int-a, int-b): no lib test target",
 }
 

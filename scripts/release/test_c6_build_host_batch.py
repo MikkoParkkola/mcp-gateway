@@ -23,13 +23,14 @@ import unittest
 SCRIPT = Path(os.environ.get("C6_SCRIPT_UNDER_TEST", Path(__file__).resolve().parent / "c6_build_host_batch.sh"))
 STAMP = "990001"
 
-# Stand-in harness, committed at scripts/ci/mutants/run_mutants.py in the base commit.
+# Stand-in harness, committed at scripts/ci/mutants/gate_batch.py in the base commit.
 HARNESS = r'''
 import os, subprocess, sys
-out = sys.argv[sys.argv.index("--out") + 1]
+assert sys.argv[1] == "run", sys.argv
+out, shard = (sys.argv[sys.argv.index(flag) + 1] for flag in ("--out", "--shard"))
 os.makedirs(os.path.join(out, "logs"), exist_ok=True)
 with open(os.path.join(out, "env.txt"), "w") as f:
-    for k in ("RUSTUP_TOOLCHAIN", "RUSTFLAGS", "CARGO_TERM_COLOR", "GITHUB_REF", "RUNNER_NAME"):
+    for k in ("RUSTUP_TOOLCHAIN", "RUSTFLAGS", "CARGO_TERM_COLOR", "GITHUB_REF", "GITHUB_RUN_ID", "RUNNER_NAME"):
         f.write(f"{k}={os.environ.get(k, '')}\n")
 with open(os.path.join(out, "logs", "R1.log"), "w") as f:
     f.write("panicked at src/x.rs:1:1\n")
@@ -39,7 +40,7 @@ os.makedirs(out, exist_ok=True)  # the table is written last, so it survives a c
 with open(os.path.join(out, "mutants-linux.tsv"), "w") as f:
     f.write("id\tverdict\nR1\tRED\n")
 print("R1 RED")
-sys.exit(int(os.environ.get("FAKE_EXIT_" + os.environ["GITHUB_REF"].rsplit("-", 1)[1], "0")))
+sys.exit(int(os.environ.get("FAKE_EXIT_" + shard, "0")))
 '''
 
 # As mutants.yml has it: the same pin on each job (hosted, trusted, windows) is one pin.
@@ -72,27 +73,25 @@ class Host(unittest.TestCase):
         self.make_repo(PINS_AS_CI)
 
     def make_repo(self, mutants_yml: str) -> None:
-        """The bare repository: a base commit with the harness and mutants.yml, and one c6-gate branch per batch."""
+        """The bare repository: a base commit with the harness and mutants.yml, and the one c6-gate branch on it."""
         work = self.tmp / f"work-{len(list(self.tmp.iterdir()))}"
         work.mkdir()
         git(work, "init", "-q", "-b", "base")
         git(work, "config", "user.email", "t@example.invalid")
         git(work, "config", "user.name", "t")
         (work / "scripts/ci/mutants").mkdir(parents=True)
-        (work / "scripts/ci/mutants/run_mutants.py").write_text(HARNESS)
+        (work / "scripts/ci/mutants/gate_batch.py").write_text(HARNESS)
         (work / ".github/workflows").mkdir(parents=True)
         (work / ".github/workflows/mutants.yml").write_text(mutants_yml)
         git(work, "add", ".")
         git(work, "commit", "-q", "-m", "base")
         self.freeze = git(work, "rev-parse", "HEAD")
-        self.batch_sha = {}
-        for b in ("1", "2"):
-            git(work, "switch", "-q", "-c", f"throwaway/c6-gate-{STAMP}{b}", "base")
-            (work / ".mutants").mkdir(exist_ok=True)
-            (work / ".mutants/manifest.tsv").write_text(f"head_sha\t{self.freeze}\nR1\tlinux\tp.patch\t--lib x\n")
-            git(work, "add", ".")
-            git(work, "commit", "-q", "-m", f"batch {b}")
-            self.batch_sha[b] = git(work, "rev-parse", "HEAD")
+        git(work, "switch", "-q", "-c", f"throwaway/c6-gate-{STAMP}", "base")
+        (work / ".mutants").mkdir()
+        (work / ".mutants/manifest.tsv").write_text(f"head_sha\t{self.freeze}\nR1\tlinux\tp.patch\t--lib x\n")
+        git(work, "add", ".")
+        git(work, "commit", "-q", "-m", "gate batch")
+        self.batch_sha = git(work, "rev-parse", "HEAD")
         self.bare = self.tmp / f"repo-{len(list(self.tmp.iterdir()))}.git"
         git(self.tmp, "clone", "-q", "--bare", str(work), str(self.bare))
 
@@ -102,41 +101,52 @@ class Host(unittest.TestCase):
         # Run as the procedure runs it, by path: a script committed without its executable bit fails here.
         return subprocess.run([str(SCRIPT)], env=full, capture_output=True, text=True, timeout=60)
 
-    def batch_dir(self, b: str) -> Path:
-        return self.home / f"c6-gate-{STAMP}{b}"
+    def out(self, b: str) -> Path:
+        """Where job `b`'s results land: the directory name the gate's judge reads."""
+        return self.home / f"c6-gate-{STAMP}/results/gate-s{b}-a1"
 
-    def test_a_batch_keeps_its_evidence_outside_the_cleaned_checkout(self) -> None:
+    def log(self, b: str) -> str:
+        return (self.home / f"c6-gate-{STAMP}/run-{b}.log").read_text()
+
+    def test_a_job_keeps_its_evidence_outside_the_cleaned_checkout(self) -> None:
         r = self.run_host("1")
         self.assertEqual(r.returncode, 0, r.stderr)
-        d = self.batch_dir("1")
-        self.assertTrue((d / "out/logs/R1.log").is_file(), "a row log was cleaned away with the checkout")
-        self.assertTrue((d / "out/mutants-linux.tsv").is_file())
-        log = (d / "run.log").read_text()
-        self.assertIn(f"batch_sha {self.batch_sha['1']}", log.splitlines()[0])
+        self.assertTrue((self.out("1") / "logs/R1.log").is_file(), "a row log was cleaned away with the checkout")
+        self.assertTrue((self.out("1") / "mutants-linux.tsv").is_file())
+        log = self.log("1")
+        self.assertIn(f"batch_sha {self.batch_sha}", log.splitlines()[0])
         self.assertIn("arch ", log)
         self.assertIn("rustc 1.99.1", log)
         self.assertIn("cargo 1.99.1", log)
-        self.assertIn("batch 1 end", log)
+        self.assertIn("job 1 end", log)
+
+    def test_two_slots_share_one_result_directory(self) -> None:
+        # The judge reads both slots' jobs together, as results of one commit and one run.
+        self.assertEqual(self.run_host("0").returncode, 0)
+        self.assertEqual(self.run_host("1").returncode, 0)
+        self.assertEqual(sorted(d.name for d in self.out("0").parent.iterdir()), ["gate-s0-a1", "gate-s1-a1"])
+        self.assertEqual({line for b in "01" for line in (self.out(b) / "env.txt").read_text().splitlines()
+                          if line.startswith("GITHUB_RUN_ID=")}, {f"GITHUB_RUN_ID={STAMP}"})
 
     def test_the_harness_gets_what_ci_sets(self) -> None:
         self.assertEqual(self.run_host("1").returncode, 0)
-        env = dict(line.split("=", 1) for line in (self.batch_dir("1") / "out/env.txt").read_text().splitlines())
+        env = dict(line.split("=", 1) for line in (self.out("1") / "env.txt").read_text().splitlines())
         self.assertEqual(env["RUSTUP_TOOLCHAIN"], "1.99.1")
         self.assertEqual(env["RUSTFLAGS"], "--cap-lints=warn")
         self.assertEqual(env["CARGO_TERM_COLOR"], "never")
-        self.assertEqual(env["GITHUB_REF"], f"refs/heads/throwaway/mutants-{STAMP}1")
+        self.assertEqual(env["GITHUB_REF"], f"refs/heads/throwaway/mutants-gate-{STAMP}")
 
     def test_a_rustc_other_than_the_pin_stops_before_the_harness(self) -> None:
         r = self.run_host("1", FAKE_RUSTC="1.100.0")
         self.assertEqual(r.returncode, 1)
         self.assertIn("not 1.99.1", r.stderr)
-        self.assertFalse((self.batch_dir("1") / "out").exists())
+        self.assertFalse(self.out("1").exists())
 
     def test_a_failed_toolchain_install_stops_before_the_harness(self) -> None:
         r = self.run_host("1", FAKE_RUSTUP_EXIT="1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("cannot install Rust 1.99.1", r.stderr)
-        self.assertFalse((self.batch_dir("1") / "out").exists())
+        self.assertFalse(self.out("1").exists())
 
     def test_the_install_never_updates_rustup_on_the_shared_host(self) -> None:
         self.assertEqual(self.run_host("1").returncode, 0)
@@ -151,26 +161,26 @@ class Host(unittest.TestCase):
         self.make_repo(PINS_AS_CI.replace("1.99.1", "1.98.0"))
         r = self.run_host("1", FAKE_RUSTC="1.98.0")
         self.assertEqual(r.returncode, 0, r.stderr)
-        env = dict(line.split("=", 1) for line in (self.batch_dir("1") / "out/env.txt").read_text().splitlines())
+        env = dict(line.split("=", 1) for line in (self.out("1") / "env.txt").read_text().splitlines())
         self.assertEqual(env["RUSTUP_TOOLCHAIN"], "1.98.0")
-        self.assertIn("rustc 1.98.0", (self.batch_dir("1") / "run.log").read_text())
+        self.assertIn("rustc 1.98.0", self.log("1"))
 
     def test_no_toolchain_pin_stops(self) -> None:
         self.make_repo("jobs: {}\n")
         r = self.run_host("1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("exactly one toolchain; found: none", r.stderr)
-        self.assertFalse((self.batch_dir("1") / "out").exists())
+        self.assertFalse(self.out("1").exists())
 
     def test_two_different_toolchain_pins_stop(self) -> None:
         self.make_repo("a:\n  toolchain: 1.99.1\nb:\n  toolchain: 1.100.0 # other\n")
         r = self.run_host("1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("exactly one toolchain; found: 1.100.0 1.99.1", r.stderr)
-        self.assertFalse((self.batch_dir("1") / "out").exists())
+        self.assertFalse(self.out("1").exists())
 
     def test_an_existing_directory_stops(self) -> None:
-        self.batch_dir("1").mkdir()
+        self.out("1").mkdir(parents=True)
         r = self.run_host("1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("fresh directory", r.stderr)
@@ -180,12 +190,12 @@ class Host(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("FREEZE_SHA", r.stderr)
 
-    def test_a_failing_batch_does_not_stop_the_next_and_sets_the_exit(self) -> None:
-        r = self.run_host("1 2", **{f"FAKE_EXIT_{STAMP}1": "1"})
+    def test_a_failing_job_does_not_stop_the_next_and_sets_the_exit(self) -> None:
+        r = self.run_host("1 2", FAKE_EXIT_1="1")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("batch 1 end", (self.batch_dir("1") / "run.log").read_text())
-        self.assertIn("batch 2 end", (self.batch_dir("2") / "run.log").read_text())
-        self.assertIn("exit 1", (self.batch_dir("1") / "run.log").read_text())
+        self.assertIn("job 1 end", self.log("1"))
+        self.assertIn("job 2 end", self.log("2"))
+        self.assertIn("exit 1", self.log("1"))
 
     def test_a_missing_input_stops(self) -> None:
         r = subprocess.run(["bash", str(SCRIPT)], env={"PATH": self.path, "HOME": str(self.home)},
