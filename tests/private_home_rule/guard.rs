@@ -253,6 +253,10 @@ const WRAPPED: &[(&str, &str)] = &[
     ),
     (
         "preview_sandbox_macos",
+        "a_preview_reads_no_canary_in_the_gateways_folders_or_the_home",
+    ),
+    (
+        "preview_sandbox_macos",
         "a_program_outside_the_table_is_refused_before_anything_runs",
     ),
     (

@@ -271,6 +271,82 @@ async fn a_home_inside_a_denied_path_is_refused_by_name() {
     );
 }
 
+/// SBX.2: a whole preview reads no canary in the gateway's real state
+/// folder, in the folder of its config file (handed over the way the route
+/// does) or in the user's home; the same `cat` reads each one outside, and
+/// reads a file of the preview's own home inside. The two gateway folders are
+/// named hidden as well: they lie outside the preview's home, so the default
+/// deny alone would refuse these reads.
+#[tokio::test]
+async fn a_preview_reads_no_canary_in_the_gateways_folders_or_the_home() {
+    use tokio::io::AsyncReadExt as _;
+    require_private_home!();
+    let home = std::env::var_os("MCP_GATEWAY_TEST_HOME_DIR").expect("the private home");
+    let home = std::fs::canonicalize(home).expect("canonical");
+    let made = |dir: PathBuf| {
+        std::fs::create_dir_all(&dir).expect("the folder");
+        std::fs::canonicalize(dir).expect("canonical")
+    };
+    let state = made(mcp_gateway::config_persistence::gateway_data_dir());
+    let config = made(home.join(".config/mcp-gateway"));
+    let canaries = [&state, &config, &home].map(|dir| {
+        let canary = tempfile::NamedTempFile::new_in(dir).expect("a canary");
+        std::fs::write(canary.path(), "secret").expect("write the canary");
+        canary
+    });
+    let paths = [0, 1, 2].map(|i| canaries[i].path().to_str().expect("UTF-8"));
+
+    let read_each = r#"for p in "$@"; do /bin/cat "$p"; echo " exit $?"; done"#;
+    let outside = std::process::Command::new("/bin/sh")
+        .args(["-c", read_each, "sh"])
+        .args(paths)
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&outside.stdout),
+        "secret exit 0\n".repeat(3)
+    );
+
+    let script = format!(r#"printf own > "$HOME/own"; set -- "$HOME/own" "$@"; {read_each}"#);
+    let mut args = vec!["-c", script.as_str(), "sh"];
+    args.extend(paths);
+    let mut started = start_macos_with_helper(
+        Path::new(gateway_bin::path()),
+        &target("/bin/sh", &args),
+        std::slice::from_ref(&config),
+    )
+    .await
+    .expect("the preview starts");
+    let (mut stdout, mut stderr) = (String::new(), String::new());
+    let read = async {
+        tokio::join!(
+            started.stdout.read_to_string(&mut stdout),
+            started.stderr.read_to_string(&mut stderr)
+        )
+    };
+    let (out, err) = tokio::time::timeout(Duration::from_secs(20), read)
+        .await
+        .expect("the preview finished within 20 s");
+    out.and(err).expect("read the preview's output");
+    // Whether the end was clean is the other rows' claim.
+    started.preview.end().await;
+
+    let want = format!("own exit 0\n{}", " exit 1\n".repeat(3));
+    assert_eq!(stdout, want, "{stderr}");
+    for path in paths {
+        let denial = format!("{path}: Operation not permitted");
+        assert!(stderr.contains(&denial), "{path}: {stderr}");
+    }
+    let hidden = &started.isolation.hidden;
+    for dir in [&state, &config] {
+        assert!(
+            hidden.iter().any(|h| Path::new(h) == dir),
+            "{} is not hidden: {hidden:?}",
+            dir.display()
+        );
+    }
+}
+
 /// A fake node under the private home's nvm tree: `--version` answers, any
 /// other call reads one line on stdin and answers an `initialize` request.
 fn fake_nvm_node(home: &Path) -> PathBuf {
