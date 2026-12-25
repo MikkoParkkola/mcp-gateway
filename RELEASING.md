@@ -118,13 +118,17 @@ or its mention removed from the draft.
    criteria open or lists known gaps.
 5. Give every Security entry in the new heading the versions it affects and what an operator
    has to do, or "no action" when there is nothing to do. Fragment bullets already carry this
-   (checked above by `check_security_fragments.py`); the older section's bullets do not.
+   (checked above by `check_security_fragments.py`); the older section's bullets do not. Run that
+   check again when the bullets are in place: with the version bumped, it reads the new heading too.
    Some bullets copied from beta.1 and beta.2 no longer describe 4.0. Correct them in the copy, and
    drop tracker ids there, which the hygiene check refuses in new lines:
    - "WebSocket is not a configurable backend transport": leave out; `url` takes `ws://` and `wss://`.
    - The required audit log: it rotates, and is on by default with auth on, so no
      `enabled: true` is needed.
    - "A config or env file other users can read": Windows checks files too, by their access list.
+   - Undeclared argument keys: "an unlisted tool is forwarded and counted" holds only under
+     `standard`. The gateway lists the backend's tools first, and `closed`, the default, refuses a
+     tool the list lacks.
    - Attestation: `enforce` is accepted, and covers the direct route.
    - Cost budgets: a blocked budget opens again at the host's local midnight, not at UTC midnight.
 6. Add a new empty `## [Unreleased]` above.

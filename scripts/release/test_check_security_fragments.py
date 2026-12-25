@@ -131,6 +131,22 @@ class CheckSecurityFragments(unittest.TestCase):
             (pathlib.Path(d) / "1.security.md").write_text("- X.\n", encoding="utf-8")
             self.assertEqual(csf.main(["x", d]), 1)
 
+    def test_the_changelogs_unreleased_and_final_release_sections_are_checked(self):
+        log = ("## [Unreleased]\n\n### Fixed\n\n- F.\n\n### Security\n\n- U.\n\n## [4.0.0] - 2026-12-31\n\n### Security\n\n"
+               "- N.\n\n- M.\n  Affects: 3.x. Operator action: none.\n\n## [4.0.0] - Unreleased\n\n### Security\n\n- O.\n\n"
+               "## [4.0.0-beta.4] - 2026-12-23\n\n### Security\n\n- B.\n")
+        final, beta = csf.changelog_problems(log, "4.0.0"), csf.changelog_problems(log, "4.0.0-beta.4")
+        self.assertEqual([sum(f"'- {x}.'" in line for line in final) for x in "FUNMOB"], [0, 2, 2, 0, 0, 0])
+        self.assertEqual([sum(f"'- {x}.'" in line for line in beta) for x in "FUNMOB"], [0, 2, 0, 0, 0, 0])
+
+    def test_main_reads_the_changelog_beside_the_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "changelog.d").mkdir()
+            (root / "Cargo.toml").write_text('[package]\nversion = "4.0.0"\n', encoding="utf-8")
+            (root / "CHANGELOG.md").write_text("## [Unreleased]\n\n### Security\n\n- X.\n", encoding="utf-8")
+            self.assertEqual(csf.main(["x", str(root / "changelog.d")]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
