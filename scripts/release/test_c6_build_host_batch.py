@@ -23,9 +23,11 @@ import unittest
 SCRIPT = Path(os.environ.get("C6_SCRIPT_UNDER_TEST", Path(__file__).resolve().parent / "c6_build_host_batch.sh"))
 STAMP = "990001"
 
-# Stand-in harness, committed at scripts/ci/mutants/gate_batch.py in the base commit.
+# Stand-in harness, at scripts/ci/mutants/gate_batch.py on the release line. The gate commit carries another
+# copy, which must never run.
 HARNESS = r'''
 import os, subprocess, sys
+import run_mutants  # the real one imports its neighbour, so both must come from one place
 assert sys.argv[1] == "run", sys.argv
 out, shard = (sys.argv[sys.argv.index(flag) + 1] for flag in ("--out", "--shard"))
 os.makedirs(os.path.join(out, "logs"), exist_ok=True)
@@ -80,12 +82,17 @@ class Host(unittest.TestCase):
         git(work, "config", "user.email", "t@example.invalid")
         git(work, "config", "user.name", "t")
         (work / "scripts/ci/mutants").mkdir(parents=True)
-        (work / "scripts/ci/mutants/gate_batch.py").write_text(HARNESS)
+        for name in ("gate_batch.py", "run_mutants.py"):
+            (work / "scripts/ci/mutants" / name).write_text("raise SystemExit('the tree under test ran its own harness')\n")
         (work / ".github/workflows").mkdir(parents=True)
         (work / ".github/workflows/mutants.yml").write_text(mutants_yml)
         git(work, "add", ".")
         git(work, "commit", "-q", "-m", "base")
         self.freeze = git(work, "rev-parse", "HEAD")
+        git(work, "switch", "-q", "-c", "docs/ranking-1-release-line")
+        (work / "scripts/ci/mutants/gate_batch.py").write_text(HARNESS)
+        (work / "scripts/ci/mutants/run_mutants.py").write_text("")
+        git(work, "commit", "-q", "-am", "the line's reviewed harness")
         git(work, "switch", "-q", "-c", f"throwaway/c6-gate-{STAMP}", "base")
         (work / ".mutants").mkdir()
         (work / ".mutants/manifest.tsv").write_text(f"head_sha\t{self.freeze}\nR1\tlinux\tp.patch\t--lib x\n")
@@ -196,6 +203,8 @@ class Host(unittest.TestCase):
         self.assertIn("job 1 end", self.log("1"))
         self.assertIn("job 2 end", self.log("2"))
         self.assertIn("exit 1", self.log("1"))
+        # The evidence block tells the judge how the jobs ended from this file, one line per job run.
+        self.assertEqual((self.home / f"c6-gate-{STAMP}/exits.txt").read_text(), "job 1 exit 1\njob 2 exit 0\n")
 
     def test_a_missing_input_stops(self) -> None:
         r = subprocess.run(["bash", str(SCRIPT)], env={"PATH": self.path, "HOME": str(self.home)},

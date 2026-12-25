@@ -34,11 +34,18 @@ for b in $SLOT; do
   case "$(rustc -V)" in "rustc $pin "*) ;; *) echo "STOP: rustc is $(rustc -V), not $pin" >&2; exit 1 ;; esac
   echo "job $b start $(date -u +%FT%TZ) batch_sha $(git rev-parse HEAD)" | tee "$log"
   { echo "host $(hostname) arch $(uname -m) cores $(nproc)"; rustc -V; cargo -V; } 2>&1 | tee -a "$log"
+  # The harness comes from the release line, as the workflow takes it, never from the tree under test.
+  harness=$base/harness-$b
+  { git fetch -q origin docs/ranking-1-release-line && mkdir -p "$harness" &&
+    git show FETCH_HEAD:scripts/ci/mutants/run_mutants.py > "$harness/run_mutants.py" &&
+    git show FETCH_HEAD:scripts/ci/mutants/gate_batch.py > "$harness/gate_batch.py"; } ||
+    { echo "STOP: the release line's harness could not be read" >&2; exit 1; }
   # plan reads the gate's name from GITHUB_REF; one run id for every slot, since they are one run to the judge.
   GITHUB_REF="refs/heads/throwaway/mutants-gate-$STAMP" GITHUB_RUN_ID="$STAMP" RUNNER_NAME="build-host-$b" \
-    python3 scripts/ci/mutants/gate_batch.py run --shard "$b" --out "$out" 2>&1 | tee -a "$log"
+    python3 "$harness/gate_batch.py" run --shard "$b" --out "$out" 2>&1 | tee -a "$log"
   rc=${PIPESTATUS[0]}
   echo "job $b end $(date -u +%FT%TZ) exit $rc" | tee -a "$log"
+  echo "job $b exit $rc" >> "$base/exits.txt"
   [ "$rc" -le "$worst" ] || worst=$rc
 done
 exit "$worst"

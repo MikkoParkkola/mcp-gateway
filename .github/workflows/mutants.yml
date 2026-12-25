@@ -93,7 +93,7 @@ jobs:
           git show FETCH_HEAD:.github/actions/add-swap/action.yml > .github/actions/add-swap/action.yml
       - uses: ./.github/actions/add-swap
       - name: Run this job's rows
-        # Under the job's limit, so a slow job still uploads the rows it judged.
+        # Under the job's limit, so a slow job still uploads the logs of the rows it ran.
         timeout-minutes: 330
         env:
           SHARD: ${{ matrix.shard }}

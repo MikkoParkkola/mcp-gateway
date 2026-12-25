@@ -8,9 +8,12 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import yaml
@@ -44,11 +47,10 @@ class Results:
 
     def job(self, shard: int, rows: dict[str, str], attempt: int = 1, finished: bool = True,
             batch: str = BATCH, run: str = RUN) -> Path:
-        """`rows` is id -> result. An unfinished job left only the rows it judged before it ended."""
+        """`rows` is id -> result. An unfinished job left only the logs of the rows it ran."""
         out = self.dir / f"gate-s{shard}-a{attempt}"
         (out / "logs").mkdir(parents=True)
         listed = [{"id": i, "result": r, "detail": "x"} for i, r in rows.items()]
-        (out / "judged.jsonl").write_text("".join(json.dumps(r) + "\n" for r in listed))
         for i in rows:
             (out / "logs" / f"{i}.log").write_text(red_log(i))
         if finished:
@@ -143,16 +145,14 @@ class Attempts(Case):
         self.results.job(2, rows, attempt=2)
         self.assertEqual(self.found(), "")
 
-    def test_a_survivor_stays_visible_after_a_green_second_attempt(self) -> None:
+    def test_a_finished_survivor_stays_a_failure_after_a_red_second_attempt(self) -> None:
         for verdict in ("SURVIVED", "VOID"):
-            for finished in (True, False):
-                with self.subTest(verdict=verdict, finished=finished):
-                    self.fresh()
-                    self.results.complete(but=2)
-                    rows = {i: "RED" for i in IDS[2::12]}
-                    self.results.job(2, {"ROW_03": verdict}, attempt=1, finished=finished)
-                    self.results.job(2, rows, attempt=2)
-                    self.assertIn(f"ROW_03: {verdict} (x) in gate-s2-a1", self.found())
+            with self.subTest(verdict):
+                self.fresh()
+                self.results.complete(but=2)
+                self.results.job(2, {"ROW_03": verdict}, attempt=1)
+                self.results.job(2, {i: "RED" for i in IDS[2::12]}, attempt=2)
+                self.assertIn(f"ROW_03: {verdict} (x) in gate-s2-a1", self.found())
 
     def test_a_finished_job_run_again_counts_twice(self) -> None:
         self.results.complete()
@@ -176,7 +176,20 @@ class DeclaredLine(Case):
         self.assertIn("ROW_01: RED, but not at src/checks.rs:1", self.edit(red_log("ROW_01", site="src/checks.rs:10")))
 
     def test_a_panic_on_another_thread_is_refused(self) -> None:
-        self.assertIn("ROW_01: RED, but not at src/checks.rs:1", self.edit(red_log("ROW_01", thread="tokio-rt-worker")))
+        # The last two only contain the killer's name.
+        for thread in ("tokio-rt-worker", "checks::kills_row_01_twice", "more_checks::kills_row_01"):
+            with self.subTest(thread):
+                self.fresh()
+                self.assertIn("ROW_01: RED, but not at src/checks.rs:1", self.edit(red_log("ROW_01", thread=thread)))
+
+    def test_a_killer_named_without_its_module_is_matched_by_its_whole_name(self) -> None:
+        # Some rows give the bare test name; the resolver has proved it names one test.
+        want = gate.Want("kills_row_01", "src/checks.rs:1")
+        log = self.results.dir / "bare.log"
+        log.write_text(red_log("ROW_01"))
+        self.assertIsNone(gate.red_refusal("ROW_01", want, log))
+        log.write_text(red_log("ROW_01", thread="checks::never_kills_row_01"))
+        self.assertIsNotNone(gate.red_refusal("ROW_01", want, log))
 
     def test_a_missing_log_is_refused(self) -> None:
         self.assertIn("ROW_01: RED, but its log is missing", self.edit(None))
@@ -224,16 +237,31 @@ class Exit(Case):
                                                           "ROWS_RESULT": "success", "PLAN_ATTEMPT": "1"})
         self.assertEqual(code, 1)
 
-    def test_a_lost_attempt_is_an_outcome_of_its_own_never_a_plain_pass(self) -> None:
+    def test_a_job_tried_again_is_never_a_plain_pass(self) -> None:
+        # Whether the first attempt left anything or vanished: only its log says what it judged.
+        for left_logs in (True, False):
+            with self.subTest(left_logs=left_logs):
+                self.fresh()
+                self.results.complete(but=2)
+                if left_logs:
+                    self.results.job(2, {"ROW_03": "RED"}, attempt=1, finished=False)
+                self.results.job(2, {i: "RED" for i in IDS[2::12]}, attempt=3)
+                code, out = self.code()
+                self.assertEqual(code, gate.READ_LOGS, out)
+                self.assertNotIn(gate.READ_LOGS, (0, 1, 2))
+                self.assertIn("GATE COMPLETE, BUT job 2 was tried 3 times; read the log of each earlier attempt and "
+                              "record every row's verdict and panic line", out)
+                self.assertNotIn("GATE PASS", out)
+
+    def test_a_trial_with_a_job_tried_again_says_so(self) -> None:
         self.results.complete(but=2)
         self.results.job(2, {i: "RED" for i in IDS[2::12]}, attempt=2)
-        code, out = self.code()
-        self.assertEqual(code, gate.LOST_ATTEMPT, out)
-        self.assertNotIn(gate.LOST_ATTEMPT, (0, 1, 2))
-        self.assertIn("GATE COMPLETE, BUT attempt 1 of job 2 was lost; read its log and record what it showed", out)
-        self.assertNotIn("GATE PASS", out)
+        code, out = self.code(GITHUB_REF=TRIAL_REF)
+        self.assertEqual(code, 1)
+        self.assertIn("job 2 was tried 2 times", out)
+        self.assertIn("a trial is never a gate result", out)
 
-    def test_a_lost_attempt_never_softens_a_failure(self) -> None:
+    def test_a_job_tried_again_never_softens_a_failure(self) -> None:
         self.results.complete(but=2)
         self.results.job(2, {i: "RED" for i in IDS[14::12]}, attempt=2)
         code, out = self.code()
@@ -349,26 +377,55 @@ class Recorded(Case):
         self.assertEqual(code, 0)  # the runner's own exit does not flag it; the judge has to
         self.assertIn("ROW_01: VOID (baseline-no-tests) in gate-s0-a1", self.found())
 
-    def test_a_row_is_on_disk_before_the_next_one_runs(self) -> None:
-        """A job that dies later still leaves what it judged, so a survivor cannot vanish with it."""
+    def test_a_job_judges_only_the_rows_it_keeps(self) -> None:
         rows = [rm.Row(i, "linux", f"{i}.patch", ["--lib", i]) for i in ("A", "B", "C")]
-        verdicts = iter([rm.Verdict("SURVIVED", "tests passed on the mutant", 1)])
+        self.run_rows(self.results.dir, rows, "test result: ok. 1 passed; 0 failed; 0 ignored",
+                      lambda row, cargo, logs: rm.Verdict("RED", "named test failed", 1), lambda all_rows: all_rows[:2])
+        doc = json.loads((self.results.dir / "mutants-linux.json").read_text())
+        self.assertEqual([(r["id"], r["result"]) for r in doc["results"]], [("A", "RED"), ("B", "RED")])
 
-        def judge_row(row, cargo, logs):
-            try:
-                return next(verdicts)
-            except StopIteration:
-                raise rm.ProcessLeak("the second row's process outlived it") from None
 
-        with self.assertRaises(rm.ProcessLeak):
-            self.run_rows(self.results.dir, rows, "test result: ok. 1 passed; 0 failed; 0 ignored", judge_row,
-                          lambda all_rows: all_rows[:2])
-        judged = [json.loads(line) for line in (self.results.dir / "judged.jsonl").read_text().splitlines()]
-        self.assertEqual([(r["id"], r["result"]) for r in judged], [("A", "SURVIVED")])
+class FrozenParent(unittest.TestCase):
+    """The rows, the tables and the resolver come from the batch's parent, so it must be on the release line."""
+
+    def test_only_a_commit_on_the_release_line_is_accepted(self) -> None:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update({f"GIT_{who}_{what}": "t@example.invalid" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")},
+                   GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GITHUB_ACTIONS="true")
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        origin, here = Path(scratch.name, "origin"), os.getcwd()
+
+        def git(*args: str, cwd: Path = origin) -> None:
+            subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True)
+
+        origin.mkdir()
+        git("init", "-q", "-b", rm.RELEASE_LINE)
+        for n in range(4):
+            git("commit", "-q", "--allow-empty", "-m", f"line {n}")
+        git("branch", "on-the-line", "HEAD~2")
+        git("branch", "off-the-line", "HEAD~2")
+        git("switch", "-q", "off-the-line")
+        git("commit", "-q", "--allow-empty", "-m", "never merged")
+        for branch, accepted in (("on-the-line", True), ("off-the-line", False)):
+            git("switch", "-q", branch)
+            git("commit", "-q", "--allow-empty", "-m", "the batch")
+            # As the workflow checks it out: two commits deep, so the line's history has to be fetched.
+            clone = Path(scratch.name, branch)
+            git("clone", "-q", "--depth=2", "--branch", branch, origin.as_uri(), str(clone))
+            with self.subTest(branch), unittest.mock.patch.dict(os.environ, env, clear=True):
+                try:
+                    os.chdir(clone)
+                    self.assertEqual(gate.on_the_line("HEAD^"), accepted)
+                finally:
+                    os.chdir(here)
 
 
 class Wiring(unittest.TestCase):
     """mutants.yml: the gate runs side by side under a cap, everything else one at a time as before."""
+
+    def test_the_judge_is_part_of_the_reviewed_harness(self) -> None:
+        self.assertIn("scripts/ci/mutants/gate_batch.py", rm.HARNESS)
 
     def setUp(self) -> None:
         self.jobs = yaml.safe_load((ROOT / ".github/workflows/mutants.yml").read_text())["jobs"]

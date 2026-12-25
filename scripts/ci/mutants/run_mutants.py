@@ -46,7 +46,7 @@ MUTANTS_DIR = ".mutants"
 # The harness may ride along in the batch commit (a source head older than it
 # lacks it) only when it is byte-identical to the reviewed copy.
 HARNESS = (".github/workflows/mutants.yml", "scripts/ci/mutants/run_mutants.py",
-           ".github/actions/add-swap/action.yml")
+           "scripts/ci/mutants/gate_batch.py", ".github/actions/add-swap/action.yml")
 COMPILE_LIMIT = 30 * 60
 TEST_LIMIT = 20 * 60
 REAP_WAIT = 10  # seconds a killed row's leader has to end before it counts as a leak
@@ -516,8 +516,6 @@ def run(platform: str, out: Path, keep=lambda rows: rows) -> int:
         if verdict is None:
             verdict = reverting(lambda: judge(row, cargo, logs))
         results.append({"id": row.id, "platform": platform, "args": " ".join(row.args), **verdict.__dict__})
-        with (out / "judged.jsonl").open("a", encoding="utf-8") as f:  # kept if the job dies before the end
-            f.write(json.dumps(results[-1]) + "\n")
         print(f"{row.id}: {verdict.result} ({verdict.detail})", flush=True)
     write_outputs(out, platform, meta, results)
     return 1 if any(r["result"] == "ERROR" for r in results) else 0

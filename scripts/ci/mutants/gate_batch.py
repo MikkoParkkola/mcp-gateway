@@ -9,10 +9,12 @@ whose manifest is the obligation resolver's at the frozen parent, every row of i
   run    judges one job's rows with run_mutants.py, unchanged;
   judge  the one verdict. Exit 0 only when every row the resolver lists has exactly one finished
          result over all jobs and attempts, from this commit and this run, RED, with the
-         killer's own thread panicking at the row's declared file:line. A verdict other than RED
-         in any attempt stays a refusal, whatever a later attempt says.
+         killer's own thread panicking at the row's declared file:line.
 Re-running failed jobs is for a job that ended without a verdict (cancelled, timed out, runner
-lost). `throwaway/mutants-gate-trial-<digits>` takes a part of the rows and never exits 0.
+lost), and the best such a run can get is READ_LOGS: a person reads what the earlier attempts
+judged. `throwaway/mutants-gate-trial-<digits>` takes a part of the rows and never exits 0.
+The rows, their tables and the resolver are the batch's parent's: plan lets the batch commit
+change nothing else, and the parent must be a commit on the release line.
 Standard library only; run_mutants.py is imported from beside this file.
 """
 from __future__ import annotations
@@ -24,6 +26,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -35,8 +38,8 @@ GATE_RE = re.compile(r"^refs/heads/throwaway/mutants-gate-(trial-)?[0-9]+$")
 RESULT_RE = re.compile(r"^gate-s([0-9]+)-a([0-9]+)$")
 # Rows per job: about 28 min each on a hosted runner (2026-11-26), under the 360-minute job limit.
 SHARD_ROWS = 6
-# judge's exit when every row is RED but an attempt vanished with its runner: not a pass until its log is read.
-LOST_ATTEMPT = 3
+# judge's exit when every row is RED but a job was tried more than once: no pass until the earlier logs are read.
+READ_LOGS = 3
 
 
 @dataclass(frozen=True)
@@ -117,7 +120,8 @@ def red_refusal(row: str, want: Want, log: Path) -> str | None:
         return f"{row}: RED, but its log is missing"
     for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
         m = rm.PANIC_RE.match(line.strip())
-        if m and want.test in m.group(1) and f"{m.group(2)}:{m.group(3)}" == want.site:
+        # The thread is named by the test's whole path. A row may give the bare name; the resolver proved it unique.
+        if m and f"::{m.group(1)}".endswith(f"::{want.test}") and f"{m.group(2)}:{m.group(3)}" == want.site:
             return None
     return f"{row}: RED, but not at {want.site} on the thread of {want.test}"
 
@@ -130,22 +134,19 @@ def problems(want: dict[str, Want], results: Path, batch_sha: str, run_id: str) 
         if not RESULT_RE.match(job.name):
             out.append(f"{job.name}: not a gate result")
             continue
+        final = job / "mutants-linux.json"
+        if not final.is_file():
+            continue  # the job ended without a verdict: its rows need a finished result elsewhere
         try:
-            final, rows = job / "mutants-linux.json", []
-            if (job / "judged.jsonl").is_file():
-                rows = [json.loads(line) for line in (job / "judged.jsonl").read_text(encoding="utf-8").splitlines()]
-            if final.is_file():
-                doc = json.loads(final.read_text(encoding="utf-8"))
-                if doc["batch_sha"] != batch_sha:
-                    out.append(f"{job.name}: from commit {doc['batch_sha']}, not {batch_sha}")
-                if doc["run_id"] != run_id:
-                    out.append(f"{job.name}: from run {doc['run_id']}, not {run_id}")
-                for row in doc["results"]:
-                    finished.setdefault(row["id"], []).append(job)
-                rows += doc["results"]
-            # Both files are read, so neither can hide what the other holds; a dict keeps each refusal once.
-            out += dict.fromkeys(f"{r['id']}: {r['result']} ({r['detail']}) in {job.name}"
-                                 for r in rows if r["result"] != "RED")
+            doc = json.loads(final.read_text(encoding="utf-8"))
+            if doc["batch_sha"] != batch_sha:
+                out.append(f"{job.name}: from commit {doc['batch_sha']}, not {batch_sha}")
+            if doc["run_id"] != run_id:
+                out.append(f"{job.name}: from run {doc['run_id']}, not {run_id}")
+            for row in doc["results"]:
+                finished.setdefault(row["id"], []).append(job)
+                if row["result"] != "RED":
+                    out.append(f"{row['id']}: {row['result']} ({row['detail']}) in {job.name}")
         except (OSError, ValueError, KeyError, TypeError) as error:
             out.append(f"{job.name}: unreadable ({error!r})")
     out += [f"{i}: not an obligation row" for i in sorted(finished.keys() - want.keys())]
@@ -160,16 +161,18 @@ def problems(want: dict[str, Want], results: Path, batch_sha: str, run_id: str) 
     return out
 
 
-def lost_attempts(results: Path) -> list[str]:
-    """Each earlier attempt of a job that left nothing behind: only its log can say what it saw."""
-    seen = {tuple(map(int, m.groups())) for d in results.iterdir() if (m := RESULT_RE.match(d.name))}
-    return [f"attempt {n} of job {s} was lost; read its log and record what it showed"
-            for s in sorted({s for s, _ in seen})
-            for n in range(1, max(a for k, a in seen if k == s)) if (s, n) not in seen]
+def tried_again(results: Path) -> list[str]:
+    """Each job with a result from a later attempt: what an earlier one judged is only in its log."""
+    last: dict[int, int] = {}
+    for m in (RESULT_RE.match(d.name) for d in results.iterdir()):
+        if m:
+            last[int(m.group(1))] = max(int(m.group(2)), last.get(int(m.group(1)), 0))
+    return [f"job {s} was tried {n} times; read the log of each earlier attempt and record every row's verdict "
+            "and panic line" for s, n in sorted(last.items()) if n > 1]
 
 
 def judge(want: dict[str, Want], results: Path, batch_sha: str, env: dict) -> int:
-    """Print the verdict: 0 for a complete gate, LOST_ATTEMPT for a complete one that needs a reader, else 1."""
+    """Print the verdict: 0 for a complete gate, READ_LOGS for a complete one that needs a reader, else 1."""
     out = problems(want, results, batch_sha, env.get("GITHUB_RUN_ID", ""))
     if not want:
         out.append("no expected rows")
@@ -177,27 +180,41 @@ def judge(want: dict[str, Want], results: Path, batch_sha: str, env: dict) -> in
         out.append(f"the matrix ended {env.get('ROWS_RESULT') or 'with no result'}, not success")
     if env.get("PLAN_ATTEMPT") != "1":
         out.append("the whole run was started again: a complete re-run is a new push")
-    lost = lost_attempts(results) if results.is_dir() else []
+    again = tried_again(results) if results.is_dir() else []
     for line in out:
         print(f"::error::{line}")
     if out:
         print(f"GATE FAIL: {len(out)} problem(s) over {len(want)} rows at {batch_sha}")
         return 1
-    if is_trial(env.get("GITHUB_REF", "")):
+    kind = "TRIAL" if is_trial(env.get("GITHUB_REF", "")) else "GATE"
+    for line in again:
+        print(f"::error::{kind} COMPLETE, BUT {line} ({len(want)} rows RED at {batch_sha})")
+    if kind == "TRIAL":
         print(f"::error::TRIAL COMPLETE: {len(want)} rows RED at {batch_sha}; a trial is never a gate result")
         return 1
-    for line in lost:
-        print(f"::error::GATE COMPLETE, BUT {line} ({len(want)} rows RED at {batch_sha})")
-    if lost:
-        return LOST_ATTEMPT
+    if again:
+        return READ_LOGS
     print(f"GATE PASS: {len(want)} rows, each RED once at its declared line, at {batch_sha}")
     return 0
 
 
+def on_the_line(rev: str) -> bool:
+    """Whether `rev` is a commit of the release line. A workflow checkout is two commits deep, so it
+    fetches the line's whole history first; a local clone is never deepened (see fetch_release_line)."""
+    shallow = os.environ.get("GITHUB_ACTIONS") == "true" and rm.git("rev-parse", "--is-shallow-repository") == "true"
+    rm.git("fetch", "--quiet", *(["--unshallow"] if shallow else []), "origin", rm.RELEASE_LINE)
+    done = subprocess.run(["git", "merge-base", "--is-ancestor", rev, "FETCH_HEAD"], capture_output=True, text=True)
+    if done.returncode not in (0, 1):
+        raise rm.Abort(f"git merge-base failed: {done.stderr.strip()}")
+    return done.returncode == 0
+
+
 def checked_rows(ref: str, root: Path) -> list[rm.Row]:
-    """The batch's rows, once its manifest is the resolver's at the frozen parent."""
+    """The batch's rows, once its manifest is the resolver's at a parent on the release line."""
     if not is_gate(ref):
         raise rm.Abort(f"ref {ref!r} is not throwaway/mutants-gate-<digits>")
+    if not on_the_line("HEAD^"):
+        raise rm.Abort(f"the batch's parent is not a commit on {rm.RELEASE_LINE}")
     with tempfile.TemporaryDirectory() as scratch:
         resolve("HEAD^", Path(scratch), root)
         if why := differences(Path(rm.MUTANTS_DIR), Path(scratch), is_trial(ref)):
