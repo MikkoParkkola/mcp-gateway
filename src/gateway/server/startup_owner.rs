@@ -132,7 +132,7 @@ where
         }
         let wait = backoff(failed);
         // The operator log keeps the error; readiness never shows it.
-        warn!(retry_in = ?wait, "capability startup scan failed; retrying");
+        warn!(attempt = failed, %error, retry_in = ?wait, "capability startup scan failed; retrying");
         tokio::select! {
             () = tokio::time::sleep(wait) => {}
             () = stopped(&mut shutdown) => return Ok(()),
