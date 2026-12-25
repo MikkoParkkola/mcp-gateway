@@ -1,0 +1,14 @@
+// Throwaway, diagnostic. Every read and write of the gateway (process $1), one
+// line each: time, call, bytes, thread. The phases are worked out afterwards,
+// so nothing is lost to a condition in the probe. @n counts the same events in
+// the kernel: if it is higher than the lines, lines were lost on the way out.
+BEGIN { printf("ready\n"); }
+
+tracepoint:syscalls:sys_exit_recvfrom /pid == $1 && args->ret > 8/ { printf("e %llu recvfrom %d %d\n", nsecs, args->ret, tid); @n["recvfrom"] = count(); }
+tracepoint:syscalls:sys_exit_recvmsg /pid == $1 && args->ret > 8/ { printf("e %llu recvmsg %d %d\n", nsecs, args->ret, tid); @n["recvmsg"] = count(); }
+tracepoint:syscalls:sys_exit_read /pid == $1 && args->ret > 8/ { printf("e %llu read %d %d\n", nsecs, args->ret, tid); @n["read"] = count(); }
+tracepoint:syscalls:sys_exit_readv /pid == $1 && args->ret > 8/ { printf("e %llu readv %d %d\n", nsecs, args->ret, tid); @n["readv"] = count(); }
+tracepoint:syscalls:sys_enter_write /pid == $1 && args->count > 8/ { printf("e %llu write %d %d\n", nsecs, args->count, tid); @n["write"] = count(); }
+tracepoint:syscalls:sys_enter_writev /pid == $1/ { printf("e %llu writev %d %d\n", nsecs, args->vlen, tid); @n["writev"] = count(); }
+tracepoint:syscalls:sys_enter_sendto /pid == $1/ { printf("e %llu sendto %d %d\n", nsecs, args->len, tid); @n["sendto"] = count(); }
+tracepoint:syscalls:sys_enter_sendmsg /pid == $1/ { printf("e %llu sendmsg 0 %d\n", nsecs, tid); @n["sendmsg"] = count(); }

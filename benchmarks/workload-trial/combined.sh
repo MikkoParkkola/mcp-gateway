@@ -51,6 +51,10 @@ case "$PART" in
       cargo clean --manifest-path "$HOME/count/$ref/Cargo.toml" || true
     done
     exit "$red" ;;
+  seen)
+    # Why the phase probe sees a third of the calls. No build.
+    sudo apt-get install -y -q bpftrace
+    bash "$HERE/seen.sh" "$OUT" ;;
   copies)
     # Its own start commit: the branch holds an older line than $LINE.
     for ref in "$COPIES_BEFORE" "$COPIES_CALL" "$COPIES"; do count plain "$ref" "call list" idle; done
