@@ -246,7 +246,7 @@ fn test_ttl_boundary() {
     assert_eq!(cache.stats().evictions, 1);
 }
 
-/// MIK-8661 T4b (PR4.4): finality is the MCP door's rule, not the shared
+/// Finality is the MCP door's rule, not the shared
 /// store's. The same non-final value is refused by `set_read` and stored by
 /// the capability payload door.
 #[test]

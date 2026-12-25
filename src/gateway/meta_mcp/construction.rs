@@ -16,6 +16,10 @@ use super::{
 // Constructors
 // ============================================================================
 
+/// Seconds since the epoch, or why the clock cannot say.
+type Clock =
+    Arc<dyn Fn() -> std::result::Result<u64, crate::clock::ClockBeforeEpoch> + Send + Sync>;
+
 impl MetaMcp {
     fn build(
         backends: Arc<BackendRegistry>,
@@ -23,9 +27,7 @@ impl MetaMcp {
         stats: Option<Arc<UsageStats>>,
         ranker: Option<Arc<SearchRanker>>,
         default_cache_ttl: Duration,
-        clock: Arc<
-            dyn Fn() -> std::result::Result<u64, crate::clock::ClockBeforeEpoch> + Send + Sync,
-        >,
+        clock: Clock,
     ) -> Self {
         Self {
             backends: super::scoped_backends::Registry::new(backends),
