@@ -17,7 +17,9 @@ COUNTED=cycles:u,instructions:u,cache-misses:u,cycles:k,instructions:k
 sudo apt-get update -q
 # libc6-dbg names the functions inside malloc and free.
 sudo apt-get install -y -q "linux-tools-$(uname -r)" libc6-dbg binutils
-sudo sysctl -q kernel.perf_cpu_time_max_percent=0 kernel.perf_event_max_sample_rate=100000
+# In this order: with the percentage at 0 the kernel refuses to set the rate.
+sudo sysctl kernel.perf_event_max_sample_rate=100000
+sudo sysctl kernel.perf_cpu_time_max_percent=0
 
 # perf_on <record|stat> <file> <options...>: the shell lines that start perf
 # switched off on process GW, and switch it on; perf_off ends it.
@@ -48,17 +50,13 @@ done
 if grep -q "not supported" "$OUT/try.stat"; then echo "void: a counter is missing"; cat "$OUT/try.stat"; exit 1; fi
 sudo cat "$OUT/try.stat"; echo "PERF works here"
 
-declare -A REF=([old]=v3.5.0 [new]=376cc01197 [sys]=376cc01197 [nothp]=376cc01197 [oldfp]=v3.5.0 [newfp]=376cc01197)
-for arm in old new sys nothp oldfp newfp; do
+declare -A REF=([old]=v3.5.0 [new]=376cc01197 [sys]=376cc01197 [oldfp]=v3.5.0 [newfp]=376cc01197)
+for arm in old new sys oldfp newfp; do
   tree="$TREES/$arm"
   git worktree add --detach "$tree" "${REF[$arm]}^{commit}"
   if [[ "$arm" == sys ]]; then
     sed -i '/^mod allocator;$/d' "$tree/src/main.rs"
     [[ "$(git -C "$tree" diff --numstat)" == $'0\t1\tsrc/main.rs' ]] || { echo "void: sys is not one line off"; exit 1; }
-  fi
-  if [[ "$arm" == nothp ]]; then
-    sed -i '/^mimalloc = /s/default-features = false/default-features = false, features = ["no_thp"]/' "$tree/Cargo.toml"
-    ( cd "$tree"; cargo tree --locked -e features -i libmimalloc-sys | grep no_thp ) || { echo "void: no_thp is not on"; exit 1; }
   fi
   flags=""; if [[ "$arm" == *fp ]]; then flags="-C force-frame-pointers=yes"; fi
   # The release profile strips the symbol table; keeping it changes no code.
@@ -68,12 +66,12 @@ for arm in old new sys nothp oldfp newfp; do
   nm "$bin" > "$OUT/$arm.nm"
   own="$(grep -c -E ' [Tt] _?mi_(malloc|free|heap|page)' "$OUT/$arm.nm" || true)"
   echo "BINARY $arm commit $(git -C "$tree" rev-parse HEAD) sha256 $(sha256sum "$bin" | cut -d' ' -f1), mimalloc functions $own"
-  case "$arm" in new|nothp|newfp) want=yes ;; *) want=no ;; esac
+  case "$arm" in new|newfp) want=yes ;; *) want=no ;; esac
   has=no; if ((own > 0)); then has=yes; fi
   [[ "$has" == "$want" ]] || { echo "void: $arm has the wrong allocator"; exit 1; }
 done
-[[ "$(sha256sum "$TREES"/*/target/release/mcp-gateway | cut -d' ' -f1 | sort -u | wc -l)" == 6 ]] \
-  || { echo "void: two of the six binaries are the same"; exit 1; }
+[[ "$(sha256sum "$TREES"/*/target/release/mcp-gateway | cut -d' ' -f1 | sort -u | wc -l)" == 5 ]] \
+  || { echo "void: two of the five binaries are the same"; exit 1; }
 
 sed "s#\${WORKLOAD_FIXTURE} --protocol-version echo#$HERE/progress_backend.py#" \
   "$HERE/../workload/gateway.workload.yaml" > "$OUT/gateway.yaml"
@@ -110,7 +108,7 @@ pass() {
 }
 
 KINDS=("old stat" "new rec" "sys bare" "old rec" "new bare" "sys stat" "old bare" "new stat" "sys rec"
-       "thp bare" "nothp stat" "thp rec" "nothp bare" "thp stat" "nothp rec" "oldfp bare" "newfp chain" "newfp bare" "oldfp chain")
+       "thp bare" "thp stat" "thp rec" "oldfp bare" "newfp chain" "newfp bare" "oldfp chain")
 echo "MACHINE $(uname -rm), $(nproc) cores, load $(cat /proc/loadavg), huge pages $(cat /sys/kernel/mm/transparent_hugepage/enabled)"
 for ((i = 1; i <= ROUNDS; i++)); do
   # Each goes first in turn.
@@ -118,7 +116,7 @@ for ((i = 1; i <= ROUNDS; i++)); do
     read -r arm kind <<< "${KINDS[(i + k) % ${#KINDS[@]}]}"
     pass "$arm" "$kind" "$i"
   done
-  if ((i <= 7)); then for arm in old new sys thp nothp; do pass "$arm" idle "$i"; done; fi
+  if ((i <= 7)); then for arm in old new sys thp; do pass "$arm" idle "$i"; done; fi
 done
 echo "MACHINE load $(cat /proc/loadavg)"
 sudo chmod -R a+r "$OUT"
