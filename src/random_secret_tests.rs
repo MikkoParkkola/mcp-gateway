@@ -214,6 +214,8 @@ const ID_CALLERS: &[(&str, usize)] = &[
     ("src/identity_propagation/mod.rs", 1),
     ("src/identity_propagation/token_exchange.rs", 1),
     ("src/key_server/store.rs", 1),
+    // The macOS probe's folder suffix (a temp folder name, not a secret).
+    ("src/preview_sandbox/macos/probe_run.rs", 1),
     ("src/protocol/continuation/ledger.rs", 2),
     ("src/protocol/continuation/payload.rs", 1),
     ("src/protocol/tasks.rs", 1),

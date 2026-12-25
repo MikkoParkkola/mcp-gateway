@@ -438,7 +438,8 @@ We want your PR to merge fast. Here is what helps.
   `removed`, `fixed`, `security`. When that name is taken by an earlier PR under the same
   number, add `changelog.d/<number>-<n>.<type>.md` with the next unused `<n>` from 2 up, for
   example `526-2.fixed.md`. It holds your bullet(s) exactly as they should read in
-  CHANGELOG.md, for example `- doctor: report why a stdio backend died (#526)`. Do not edit
+  CHANGELOG.md, for example `- doctor: report why a stdio backend died (#526)`, with no tracker
+  id: cite the pull request as `(#N)`. Do not edit
   CHANGELOG.md itself: a shared section makes every open PR conflict whenever one merges.
   A PR that changes a shipped file without a fragment, or edits CHANGELOG.md
   by hand, fails the *Changelog fragment* check; a maintainer can apply the `no-changelog`
