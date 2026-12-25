@@ -10,7 +10,7 @@ use super::macos;
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 #[allow(
     dead_code,
-    reason = "without the web UI's preview route nothing reads the pids"
+    reason = "without the web UI's preview route nothing reads the pids or the cause"
 )]
 pub(crate) struct Ended {
     /// The whole end was confirmed: every process ended, the home removed.
@@ -21,6 +21,9 @@ pub(crate) struct Ended {
     /// Processes killed or not confirmed ended: a scan that did not settle
     /// cannot tell those two apart. Always empty on Linux.
     pub(crate) left: Vec<u32>,
+    /// Why the macOS memory watchdog ended the preview, in its fixed words;
+    /// `None` when it did not. Always `None` on Linux.
+    pub(crate) cause: Option<&'static str>,
 }
 
 /// The running sandbox of one preview, by its end of life. On Linux the

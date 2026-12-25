@@ -166,6 +166,58 @@ fn an_end_whose_watchdog_reports_survived_keeps_the_home() {
     assert!(rig.home.exists(), "the home is kept attached");
     detach_kept(&mut rig);
     assert!(ended.left.is_empty(), "{:?}", ended.left);
+    assert_eq!(ended.cause, Some("its processes together passed 4 GiB"));
+}
+
+/// A marked process that left the preview's group and session (a double fork
+/// around `setsid`), adopted by launchd: its pid. It ends by itself after a
+/// minute if nothing ends it.
+fn escapee(mark: &str) -> u32 {
+    let script = "use POSIX; exit if fork; defined(POSIX::setsid()) or exit 3; exit if fork; \
+                  $| = 1; print $$; close STDOUT; exec '/bin/sleep', '60';";
+    let out = std::process::Command::new("/usr/bin/perl")
+        .args(["-e", script])
+        .env(MARK, mark)
+        .stdin(Stdio::null())
+        // The escapee keeps it open, and the read below waits for its end.
+        .stderr(Stdio::null())
+        .output()
+        .expect("perl runs");
+    let pid = String::from_utf8_lossy(&out.stdout);
+    pid.trim().parse().expect("the escapee's pid")
+}
+
+/// The real scan ends a real escapee, and the end names it. Another test's
+/// processes can keep a scan from settling, so either list may name it.
+#[test]
+fn an_end_kills_and_names_a_process_that_left_the_group() {
+    let _serial = real_tool_rows();
+    let (_runtime, mut rig) = rig_on(Held::Watchdog);
+    let escapee = escapee(&rig.guard.mark);
+    assert!(exists(escapee), "premise: the escapee runs");
+    let ended = rig.guard.finish();
+    if !ended.clean {
+        detach_kept(&mut rig);
+    }
+    assert!(gone_soon(escapee), "the escapee {escapee} is ended");
+    let named = ended.killed.contains(&escapee) || ended.left.contains(&escapee);
+    assert!(named, "{escapee} is not named: {ended:?}");
+}
+
+/// The report says what the end does and what it cannot find, and nowhere
+/// calls a process "stopped" or "gone".
+#[test]
+fn the_report_states_the_cleanup_and_never_says_stopped_or_gone() {
+    let report = isolation("/private/tmp/previews/home", &[], None).expect("the report");
+    assert_eq!(
+        report.cleanup,
+        "process group killed, then marked escapees; a process the scan cannot find stays \
+         inside the sandbox; the home image detached"
+    );
+    let report = serde_json::to_string(&report).expect("JSON");
+    for word in ["stopped", "gone"] {
+        assert!(!report.contains(word), "{word:?}: {report}");
+    }
 }
 
 /// A scan that settled after killing 51, and after a kill of 52 that was

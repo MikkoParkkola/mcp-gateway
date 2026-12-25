@@ -20,7 +20,7 @@ async fn a_clean_end_names_the_processes_it_killed() {
     let response = run_ending(Ended {
         clean: true,
         killed: vec![123, 124],
-        left: Vec::new(),
+        ..Ended::default()
     })
     .await;
     let (status, body) = opened(response).await;
@@ -29,7 +29,9 @@ async fn a_clean_end_names_the_processes_it_killed() {
 }
 
 /// A real end with nothing to name, which is every Linux end, answers
-/// exactly these members and no more; only the two measured times vary.
+/// exactly these members and no more; only the two measured times vary. The
+/// one difference from before the pids: `preview.stopped`, always true and
+/// read by nobody, is no longer there.
 #[tokio::test(flavor = "current_thread")]
 async fn an_end_with_nothing_to_name_adds_nothing_to_the_answer() {
     let (_server, response) = run_f1(&[]).await;
@@ -47,7 +49,6 @@ async fn an_end_with_nothing_to_name_adds_nothing_to_the_answer() {
                 "transport": "stdio",
                 "url": null,
                 "package": null,
-                "stopped": true,
                 "truncated": false,
                 "elapsed_ms": 0,
                 "isolation": {
@@ -72,9 +73,8 @@ async fn an_end_with_nothing_to_name_adds_nothing_to_the_answer() {
 #[tokio::test(flavor = "current_thread")]
 async fn an_unclean_end_names_the_processes_it_could_not_confirm() {
     let response = run_ending(Ended {
-        clean: false,
-        killed: Vec::new(),
         left: vec![123, 124],
+        ..Ended::default()
     })
     .await;
     answered(
@@ -86,8 +86,54 @@ async fn an_unclean_end_names_the_processes_it_could_not_confirm() {
     .await;
 }
 
-/// A macOS preview whose memory watchdog reports `Survived` answers 500,
-/// and its home stays attached.
+/// A preview its memory watchdog killed says so, instead of the exit or the
+/// listing the route saw.
+#[tokio::test(flavor = "current_thread")]
+async fn a_preview_killed_for_its_memory_says_why() {
+    let response = run_ending(Ended {
+        clean: true,
+        cause: Some("its processes together passed 4 GiB"),
+        ..Ended::default()
+    })
+    .await;
+    answered(
+        response,
+        502,
+        "the preview was killed: its processes together passed 4 GiB",
+    )
+    .await;
+}
+
+/// No answer about an end calls a process "stopped" or "gone", in a member's
+/// name or in a text: the words claim more than a macOS end knows.
+#[tokio::test(flavor = "current_thread")]
+async fn no_answer_about_an_end_says_stopped_or_gone() {
+    let named = Ended {
+        clean: true,
+        killed: vec![123],
+        ..Ended::default()
+    };
+    let over_memory = Ended {
+        cause: Some("its memory could not be measured"),
+        ..named.clone()
+    };
+    let unclean = Ended {
+        clean: false,
+        left: vec![124],
+        ..over_memory.clone()
+    };
+    for ended in [named, over_memory, unclean] {
+        let shown = format!("{ended:?}");
+        let (_, body) = opened(run_ending(ended).await).await;
+        let body = body.to_string();
+        for word in ["stopped", "gone"] {
+            assert!(!body.contains(word), "{word:?} after {shown}: {body}");
+        }
+    }
+}
+
+/// A macOS preview whose memory watchdog reports `Survived` answers 500 with
+/// the watchdog's reason, and its home stays attached.
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "current_thread")]
 async fn a_surviving_watchdog_answers_500_and_keeps_the_home() {
@@ -110,6 +156,12 @@ async fn a_surviving_watchdog_answers_500_and_keeps_the_home() {
         detach_kept(&home);
     }
     assert!(kept, "the home is kept attached");
-    failed_with(response, PreviewFailure::TeardownOverdue).await;
+    answered(
+        response,
+        500,
+        "the preview did not finish tearing down within 5 s; \
+         its processes together passed 4 GiB",
+    )
+    .await;
     assert!(Busy::for_key(key).is_none(), "Busy stays taken");
 }

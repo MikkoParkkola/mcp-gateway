@@ -47,6 +47,16 @@ pub(crate) enum Stop {
     Unmeasurable,
 }
 
+impl Stop {
+    /// The reason as an answer gives it, in either phase.
+    pub(crate) fn words(self) -> &'static str {
+        match self {
+            Self::OverBound { .. } => "its processes together passed 4 GiB",
+            Self::Unmeasurable => "its memory could not be measured",
+        }
+    }
+}
+
 /// The process group the watchdog measures; the real one reads libproc,
 /// rows supply their own.
 pub(crate) trait Group: Send {

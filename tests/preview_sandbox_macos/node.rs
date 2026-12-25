@@ -29,7 +29,7 @@ fn fake_node(user: &std::path::Path, status: u8, marker: &std::path::Path) -> Pa
 }
 
 /// The canonical file of an installed Homebrew node, whichever version.
-fn homebrew_node() -> Option<PathBuf> {
+pub(crate) fn homebrew_node() -> Option<PathBuf> {
     let kegs = fs::read_dir("/opt/homebrew/Cellar").ok()?.flatten();
     let nodes = kegs.filter(|keg| {
         let name = keg.file_name();

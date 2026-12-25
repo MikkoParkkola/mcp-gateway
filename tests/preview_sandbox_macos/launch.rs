@@ -175,6 +175,34 @@ async fn an_exited_leader_stays_unreaped_so_its_end_still_ends_its_group() {
     );
 }
 
+/// A real node starts a detached child, which leaves the preview's group and
+/// session (`setsid`); the end finds it by its marker and kills it. That the
+/// end also names it is the library's row: the door here gives no pids.
+#[tokio::test]
+async fn a_descendant_that_left_the_session_is_ended_with_the_preview() {
+    require_private_home!();
+    let Some(node) = super::node::homebrew_node() else {
+        super::required::skip_or_fail("a node installed with Homebrew");
+        return;
+    };
+    let script = "const child = require('child_process').spawn('/bin/sleep', ['300'], \
+                  { detached: true, stdio: 'ignore' }); \
+                  console.log(process.env.HOME + ' ' + child.pid); process.stdin.resume();";
+    let mut started = start(node.to_str().unwrap(), &["-e", script]).await;
+    let (home, escapee) = first_line(&mut started).await;
+    assert!(exists(escapee), "premise: the escapee runs");
+    assert_eq!(
+        rustix::process::getsid(Some(as_pid(escapee))),
+        Ok(as_pid(escapee)),
+        "premise: the escapee leads a session of its own"
+    );
+    assert!(started.preview.end().await, "the end was clean");
+    assert!(
+        gone(&[escapee], &home, Duration::from_secs(10)).await,
+        "the escapee is ended and the home removed"
+    );
+}
+
 /// A dropped preview is torn down on a thread of its own, never on the one
 /// worker of this runtime: right after the drop the home is still there,
 /// and the group and the home are gone after that thread's teardown.
