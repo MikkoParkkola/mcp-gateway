@@ -15,9 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a query parameter, a header or a body, and went out with the request. An
   argument named `env.NAME` could also take the place of the template's own
   reference. In those places an argument is now plain text: it is not expanded
-  as a reference or as the name of another argument. Affected: 2.1.0 up to
-  3.5.5, with a capability that puts an argument into one of those places. What
-  to do: upgrade; if callers or agents you do not trust could call such a
+  as a reference or as the name of another argument. Affected: 2.0.1 up to
+  3.5.5 (`{keychain.NAME}` from 2.1.0), with a capability that puts an argument
+  into one of those places. What to do: upgrade; if callers or agents you do not trust could call such a
   capability, replace the secrets the gateway process can read from its
   environment and keychain.
   References in the capability's own templates and in its `static_params`
