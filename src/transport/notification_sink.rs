@@ -95,10 +95,10 @@ static DROPPED: AtomicU64 = AtomicU64::new(0);
 
 /// Install a fresh sink around `fut` and hand back its receiving end.
 ///
-/// The returned future owns the sending end, so the receiver observes close
-/// exactly when the request finishes. Drain the receiver concurrently with
-/// polling the future -- that concurrency is what makes a notification
-/// reachable while its call is still running.
+/// The returned future owns the sending end until it is dropped, so stop
+/// reading when the request finishes, not when the receiver closes. Drain the
+/// receiver concurrently with polling the future -- that concurrency is what
+/// makes a notification reachable while its call is still running.
 pub(crate) fn scope<F: Future>(
     screen: Screen,
     fut: F,
@@ -143,9 +143,16 @@ pub(crate) fn scope_judged<F: Future>(
 }
 
 fn scoped<F: Future>(sink: Sink, fut: F) -> impl Future<Output = F::Output> {
-    LEVEL.scope(
-        RefCell::new(None),
-        TRANSLATIONS.scope(RefCell::new(Vec::new()), SINK.scope(sink, fut)),
+    // The sink outermost: a finished scope drops the scopes inside it at once,
+    // but keeps its own value until it is dropped itself. So the sender
+    // outlives the request, and a reader that drops its receiver first is not
+    // woken by the last sender going (see `collect`).
+    SINK.scope(
+        sink,
+        LEVEL.scope(
+            RefCell::new(None),
+            TRANSLATIONS.scope(RefCell::new(Vec::new()), fut),
+        ),
     )
 }
 
@@ -193,6 +200,10 @@ pub(crate) async fn collect<F: Future>(
     while let Ok(notification) = rx.try_recv() {
         drained.push(notification);
     }
+    // Before `scoped`, which still owns the sender: dropping the last sender
+    // wakes the receiver's stored waker, here this very task, so every finished
+    // call would be queued once more and wake a second worker for nothing.
+    drop(rx);
     (out, drained)
 }
 
