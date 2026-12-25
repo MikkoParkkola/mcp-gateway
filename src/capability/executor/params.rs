@@ -338,3 +338,7 @@ fn detect_xml_format(headers: &reqwest::header::HeaderMap, response_format: &str
                 .is_some_and(|ct| ct.contains("xml"))
     }
 }
+
+#[cfg(test)]
+#[path = "params_secret_tests.rs"]
+mod secret_tests;
