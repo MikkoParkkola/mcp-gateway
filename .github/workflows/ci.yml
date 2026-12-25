@@ -18,7 +18,8 @@ jobs:
     env:
       CARGO_BUILD_JOBS: 2
       RUSTFLAGS: -Dwarnings
-      BEFORE: 488184c9a0
+      # Not BEFORE: the route rows' fake server reads a variable of that name.
+      FIX_BASE: 488184c9a0
       IMAGE: src/preview_sandbox/macos
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,7 +75,7 @@ jobs:
         env:
           MCP_GATEWAY_TEST_PART: 1
         run: |
-          git checkout "$BEFORE" -- "$IMAGE/home_leftovers.rs" "$IMAGE/home_gone.rs" "$IMAGE/home_image.rs"
+          git checkout "$FIX_BASE" -- "$IMAGE/home_leftovers.rs" "$IMAGE/home_gone.rs" "$IMAGE/home_image.rs"
           cargo test --lib --all-features --no-run
           python3 scripts/ci/shard_tests.py with-home -- \
             cargo test --lib --all-features -- --test-threads 4 \
@@ -97,5 +98,4 @@ jobs:
             cargo test --lib --all-features -- a_create_that_fails_leaves_nothing_attached \
             | tee kept.txt || true
           grep '^test result: FAILED. 0 passed; 1 failed' kept.txt
-          grep 'still attached: ' kept.txt
-          if grep 'still attached: Unknown' kept.txt; then exit 1; fi
+          grep 'still attached: /dev/disk' kept.txt
