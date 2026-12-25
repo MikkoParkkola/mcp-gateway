@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - name: Measure
-        shell: python
+        shell: python3 {0}
         run: |
           import collections, os, plistlib, subprocess, tempfile, time
           TOOL = "/usr/bin/hdiutil"
