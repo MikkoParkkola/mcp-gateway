@@ -17,6 +17,7 @@ p.add_argument("--warm", type=int, default=20)
 p.add_argument("--calls", type=int, default=300)
 p.add_argument("--before", default="")
 p.add_argument("--after", default="")
+p.add_argument("--op", choices=["call", "list", "init"], default="call")
 p.add_argument("--expect", default="WORKLOAD_OK case=042 bundle=deterministic")
 a = p.parse_args()
 
@@ -47,17 +48,30 @@ def call():
         sys.exit(f"void: tools/call missed the pinned payload: {data[:300]!r}")
 
 
-rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                   "clientInfo": {"name": "nfr-workload-count", "version": "1"}})
-rpc("tools/list", {})
+def init():
+    data = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                              "clientInfo": {"name": "nfr-workload-count", "version": "1"}})
+    if b'"serverInfo"' not in data:
+        sys.exit(f"void: initialize answered {data[:300]!r}")
+
+
+def tools_list():
+    data = rpc("tools/list", {})
+    if b'"gateway_invoke"' not in data:
+        sys.exit(f"void: tools/list answered {data[:300]!r}")
+
+
+op = {"call": call, "list": tools_list, "init": init}[a.op]
+init()
+tools_list()
 for _ in range(a.warm):
-    call()
+    op()
 if a.before:
     subprocess.run(a.before, shell=True, check=True)
 times = []
 for _ in range(a.calls):
     t0 = time.perf_counter()
-    call()
+    op()
     times.append((time.perf_counter() - t0) * 1000)
 if a.after:
     subprocess.run(a.after, shell=True, check=True)

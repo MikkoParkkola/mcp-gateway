@@ -1,9 +1,9 @@
-name: Perf hand-overs (diagnostic)
+name: Perf instructions (diagnostic)
 
-# Throwaway branch only, never merged. Counts thread hand-overs per tools/call
-# for one commit of the line and for v3.5.0 as each job's own control, so jobs
-# on different machines compare as a ratio. Grades nothing. Limit: one client
-# on one kept-alive connection shows no contention between clients.
+# Throwaway branch only, never merged. Instructions per operation for one
+# commit per job. Grades nothing. Limit: one client on one kept-alive
+# connection shows no contention between clients, and an instruction count
+# shows no waiting for memory.
 on:
   push:
     branches: ["throwaway/perf-handover-*"]
@@ -16,22 +16,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  handover:
-    name: Hand-overs ${{ matrix.point }}${{ matrix.label }} (grades nothing)
+  instructions:
+    name: Instructions ${{ matrix.point }}${{ matrix.label }} (grades nothing)
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
+    timeout-minutes: 150
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
-        # Either side of the merge that moved hyper from 1.8.1 to 1.11.1, and
-        # a later commit with only hyper moved back.
+        # The two commits of the earlier count first: the rest is only read
+        # if these agree with it.
         include:
-          - point: f0755e90c1
-          - point: cbd22465ab
-          - point: 88c720534f
-            pin: "hyper@1.8.1"
-            label: -oldhyper
+          - point: v3.5.0
+          - point: facce393c1
+          - point: ec6b674020
+          - point: d96303c7e6
+          - point: 7db16b990d
+          - point: ff5f8369de
+          # The line with both speed changes, which no one commit holds.
+          - point: d70176a7a6
+            merge: f3c726ed8f
+            label: -both-speed
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,23 +46,22 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q strace
+          sudo apt-get install -y -q valgrind
           sudo sysctl -w kernel.yama.ptrace_scope=0
-      - name: Count (diagnostic)
+      - name: Instructions (diagnostic)
         env:
-          HANDOVER_REF: ${{ matrix.point }}
-          HANDOVER_PIN: ${{ matrix.pin }}
-        run: bash benchmarks/workload-trial/handover.sh "$RUNNER_TEMP/count"
+          INSTR_REF: ${{ matrix.point }}
+          INSTR_MERGE: ${{ matrix.merge }}
+        run: bash benchmarks/workload-trial/instr.sh "$RUNNER_TEMP/count"
       - name: Keep the counts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: handover-${{ matrix.point }}${{ matrix.label }}
+          name: instr-${{ matrix.point }}${{ matrix.label }}
           path: |
             ${{ runner.temp }}/count/*.json
-            ${{ runner.temp }}/count/*.log
-            ${{ runner.temp }}/count/*.t0
-            ${{ runner.temp }}/count/*.t1
+            ${{ runner.temp }}/count/*.txt
+            ${{ runner.temp }}/count/*.out
             ${{ runner.temp }}/count/*.sha
             ${{ runner.temp }}/count/*.err
           retention-days: 30
