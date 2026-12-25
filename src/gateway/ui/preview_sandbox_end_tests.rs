@@ -43,8 +43,8 @@ fn leading_f1() -> (Server, tokio::process::Child) {
 const DIES: &[(&str, &str)] = &[("ON_INIT", "kill")];
 
 /// The kill of group 122, taken or not.
-fn group(killed: bool) -> Option<GroupKill> {
-    Some(GroupKill { pid: 122, killed })
+fn group(killed: bool) -> GroupKill {
+    GroupKill { pid: 122, killed }
 }
 
 /// A clean end names the group it killed and the processes outside it.
@@ -52,7 +52,7 @@ fn group(killed: bool) -> Option<GroupKill> {
 async fn a_clean_end_names_the_processes_it_killed() {
     let response = run_ending(Ended {
         clean: true,
-        group: group(true),
+        group: Some(group(true)),
         killed: vec![123, 124],
         ..Ended::default()
     })
@@ -108,7 +108,7 @@ async fn an_end_with_nothing_to_name_adds_nothing_to_the_answer() {
 #[tokio::test(flavor = "current_thread")]
 async fn an_unclean_end_names_what_it_killed_and_what_it_did_not() {
     let response = run_ending(Ended {
-        group: group(true),
+        group: Some(group(true)),
         killed: vec![123, 125],
         left: vec![124],
         ..Ended::default()
@@ -124,7 +124,7 @@ async fn an_unclean_end_names_what_it_killed_and_what_it_did_not() {
     )
     .await;
     let response = run_ending(Ended {
-        group: group(false),
+        group: Some(group(false)),
         ..Ended::default()
     })
     .await;
@@ -141,7 +141,7 @@ async fn an_unclean_end_names_what_it_killed_and_what_it_did_not() {
 #[tokio::test(flavor = "current_thread")]
 async fn a_scan_that_names_nobody_but_did_not_settle_says_so() {
     let response = run_ending(Ended {
-        group: group(true),
+        group: Some(group(true)),
         unsettled: true,
         ..Ended::default()
     })
@@ -203,7 +203,7 @@ async fn a_listing_finished_before_the_memory_kill_answers_200_with_the_reason()
 async fn no_answer_about_an_end_says_stopped_or_gone() {
     let named = Ended {
         clean: true,
-        group: group(true),
+        group: Some(group(true)),
         killed: vec![123],
         ..Ended::default()
     };
