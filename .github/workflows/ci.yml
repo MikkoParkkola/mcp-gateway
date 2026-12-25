@@ -253,6 +253,10 @@ jobs:
           python3 scripts/ci/check_swap_jobs.py
           # The helper's own rows: each part's lint carries its part, the rest none (the census reads only the call).
           python3 scripts/ci/test_lib_parts_run.py Run Clippy
+      - name: Every integration-test job installs fish and pwsh first
+        run: |
+          python3 scripts/ci/check_completion_shell_jobs.py --self-test
+          python3 scripts/ci/check_completion_shell_jobs.py
       # The shared lib test binary: a failed or hung build turns every consumer red, and no consumer builds its own.
       - name: The shared lib test binary fails closed
         run: |
@@ -1624,12 +1628,7 @@ jobs:
       # which must stay directly in front of the shard step.
       - name: Install fish (completion rows)
         if: matrix.shard == 'int-a'
-        run: |
-          bash scripts/ci/apt-drop-microsoft.sh
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fish
-          fish --version
-          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+        uses: ./.github/actions/completion-shells
       # Affected tests, shadow only (scripts/ci/affected_select.py): on a lane PR this leg records which of its
       # tests the change can reach, then runs all of them anyway. The four steps may fail without failing the
       # leg, and no other step reads what they produce.
@@ -1942,6 +1941,11 @@ jobs:
       # Hosted runners only: the trusted machine sizes its own memory.
       - if: runner.environment == 'github-hosted'
         uses: ./.github/actions/add-swap
+      # The full suite below runs the completion rows in required mode; first, so no failed step skips it.
+      # Hosted runners only, like add-swap: the trusted machine's user has no sudo.
+      - name: Install fish (completion rows)
+        if: runner.environment == 'github-hosted'
+        uses: ./.github/actions/completion-shells
       # The release tooling's Python suites, which `release-script-tests` runs
       # but which that job skips here. Without this, a throwaway meant to show
       # a workflow-wiring or release-script test going red passes on cargo
@@ -2012,6 +2016,11 @@ jobs:
       # Hosted runners only: the trusted machine sizes its own memory.
       - if: runner.environment == 'github-hosted'
         uses: ./.github/actions/add-swap
+      # The full suite below runs the completion rows in required mode; first, so no failed step skips it.
+      # Hosted runners only, like add-swap: the trusted machine's user has no sudo.
+      - name: Install fish (completion rows)
+        if: runner.environment == 'github-hosted'
+        uses: ./.github/actions/completion-shells
       # The release tooling's Python suites, which `release-script-tests` runs
       # but which that job skips here. Without this, a throwaway meant to show
       # a workflow-wiring or release-script test going red passes on cargo

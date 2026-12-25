@@ -43,6 +43,22 @@ fn a_stored_identity_naming_nobody_observes_as_no_one() {
     }
 }
 
+/// A row stored before 4.0.0 for a received gateway assertion carries the
+/// bare `mcp-gateway` issuer, which named whoever shared its `sub` at any
+/// login provider: it observes as no one.
+#[test]
+fn an_old_gateway_assertion_row_observes_as_no_one() {
+    let row = stored_row(&identity("mcp-gateway", "1234"));
+    assert!(row.observed_as().is_none(), "observes as no one");
+    assert_eq!(
+        observe_row(&config(), "signed", &row),
+        Err(ObsRefusal::NoIdentity)
+    );
+    // Control: the issuer a received assertion carries now still observes.
+    let fresh = stored_row(&identity("mcp-gateway:12:https://idp/", "1234"));
+    assert!(fresh.observed_as().is_some(), "a keyed assertion observes");
+}
+
 /// Control: a stored identity that names someone observes as that person,
 /// under the key a subscribe for them derives.
 #[test]

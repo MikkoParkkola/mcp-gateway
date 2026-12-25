@@ -417,3 +417,91 @@ async fn a_request_with_no_credential_at_all_is_refused_on_every_route() {
         );
     }
 }
+
+// ── Mixed credential strategies, and a custom header on its own ─────────────
+
+/// One backend entry that mints its caller's credential with `strategy`, or
+/// forwards it (`passthrough`). A token exchange names the endpoint it needs,
+/// so the only thing a config of these can be refused for is the mix itself.
+fn propagating(name: &str, strategy: &str) -> String {
+    let exchange = if strategy == "token_exchange" {
+        "      token_exchange_endpoint: https://sts.example.invalid/token\n"
+    } else {
+        ""
+    };
+    format!(
+        "  {name}:\n    http_url: https://{name}.example.invalid/mcp\n    identity_propagation:\n      \
+         strategy: {strategy}\n      audience: https://{name}.example.invalid/\n      \
+         required: true\n      session_mode: per_user\n{exchange}"
+    )
+}
+
+fn with_backends(entries: &[String]) -> String {
+    format!("server:\n  port: 39472\nbackends:\n{}", entries.concat())
+}
+
+#[test]
+fn two_minting_strategies_in_one_config_are_refused_at_load() {
+    // GIVEN one backend that signs an assertion and another that exchanges a
+    // token: the gateway installs one minting strategy for every backend, so
+    // the second would silently mint the first one's credential shape.
+    let mixed = with_backends(&[
+        propagating("signer", "signed_assertion"),
+        propagating("exchanger", "token_exchange"),
+    ]);
+
+    // WHEN the file is loaded, THEN it is refused, naming the mix.
+    let refused = load(&mixed).expect_err("two minting strategies must not load");
+    assert!(
+        refused.to_string().contains("distinct minting strategies"),
+        "refused for another reason: {refused}"
+    );
+
+    // AND the positive control: the same backends with the second one
+    // forwarding instead of minting load, so the refusal is about the mix.
+    let forwarding = with_backends(&[
+        propagating("signer", "signed_assertion"),
+        propagating("exchanger", "passthrough"),
+    ]);
+    load(&forwarding).expect("one minting strategy beside passthrough must load");
+}
+
+/// The gateway-specific header that carries a caller's own backend credential
+/// on the direct route. It forwards a credential; it never proves who calls.
+const PASSTHROUGH_HEADER: &str = "x-mcp-passthrough-authorization";
+
+#[tokio::test]
+async fn a_valid_token_in_the_passthrough_header_alone_is_refused_on_every_route() {
+    // GIVEN a token that agent auth admits when it comes as `Authorization`
+    // (the positive control above).
+    let (app, _store_dir) = state().await;
+    let ours = format!("Bearer {}", token(OURS));
+
+    for route in ROUTES {
+        // WHEN it arrives only in the passthrough header.
+        let request = Request::builder()
+            .method("POST")
+            .uri(route)
+            .header("content-type", "application/json")
+            .header("mcp-protocol-version", "2026-07-28")
+            .header(PASSTHROUGH_HEADER, ours.as_str())
+            .body(Body::from(
+                json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+                    .to_string(),
+            ))
+            .expect("request");
+        let status = create_router(Arc::clone(&app))
+            .oneshot(request)
+            .await
+            .expect("the router must answer")
+            .status();
+
+        // THEN it is refused: a custom header alone never stands in for the
+        // standard credential.
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "{route} admitted a caller that sent its token only in {PASSTHROUGH_HEADER}"
+        );
+    }
+}
