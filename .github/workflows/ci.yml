@@ -1,9 +1,11 @@
 name: CI
 
-# Measurement only, never merged, started by dispatch: what is still there
-# right after a plain detach that ended 0, while other images come and go,
-# and how long it stays. Every other round a process working in the volume is
-# killed just before the detach.
+# Measurement only, never merged, started by dispatch: does the image listing
+# stop showing new images for good, and after what. Each round ends a mounted
+# image in one of three ways under load, then attaches a control image and
+# looks for it in the listing for up to 10 s. The first time it is missing,
+# the listing and the system's own view are printed, and the job goes on
+# looking for two minutes to see whether it comes back.
 on:
   workflow_dispatch:
 
@@ -12,83 +14,101 @@ permissions:
 
 jobs:
   measure:
-    name: After a detach that ended 0
+    name: The listing after ${{ matrix.way }}
     runs-on: macos-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [diskutil-unmount-force, diskutil-unmount, hdiutil-detach-force]
     steps:
       - name: Measure
         shell: python3 {0}
+        env:
+          WAY: ${{ matrix.way }}
         run: |
-          import collections, os, plistlib, subprocess, tempfile, threading, time
-          TOOL = "/usr/bin/hdiutil"
-          lock, tally, shown, longest = threading.Lock(), collections.Counter(), collections.Counter(), {}
-          def note(key, detail=None):
-              with lock:
-                  tally[key] += 1
-                  if detail is not None and shown[key] < 5:
-                      shown[key] += 1
-                      print("CASE", key, "|", detail, flush=True)
-          def run(*args):
-              p = subprocess.run([TOOL, *args], capture_output=True, stdin=subprocess.DEVNULL)
-              return p.returncode, p.stdout, p.stderr.decode(errors="replace").strip()
-          def held(disk, image, mount, folder):
-              left = []
-              if os.stat(mount, follow_symlinks=False).st_dev != os.stat(folder).st_dev:
-                  left.append("mount")
-              rc, out, err = run("info", "-plist")
-              if rc != 0:
-                  left.append("info exit %d" % rc)
-              elif any(i.get("image-path") == image for i in plistlib.loads(out)["images"]):
-                  left.append("listed")
-              if os.path.exists(disk):
-                  left.append("node")
-              return "+".join(left)
-          def work(rounds):
-              for n in range(rounds):
-                  kind = "after a kill" if n % 2 else "idle"
-                  folder = os.path.realpath(tempfile.mkdtemp())
-                  image, mount = folder + "/home.sparseimage", folder + "/home"
-                  os.mkdir(mount)
-                  if run("create", "-quiet", "-size", "1g", "-type", "SPARSE", "-fs", "APFS", "-volname", "mcp-preview", image)[0]:
-                      note("create failed")
-                      continue
-                  rc, out, err = run("attach", "-nobrowse", "-noautoopen", "-owners", "on", "-mountpoint", mount, image)
-                  if rc:
-                      note("attach failed", err)
-                      continue
-                  disk = out.decode().split()[0]
-                  time.sleep(0.5)
-                  if n % 2:
-                      with open(mount + "/open", "w") as f:
-                          p = subprocess.Popen(["/bin/sleep", "300"], cwd=mount, stdout=f)
-                      time.sleep(0.2)
-                      p.kill()
-                      p.wait()
-                  for tries in range(1, 11):
-                      rc, _, err = run("detach", "-quiet", disk)
-                      if rc == 0:
-                          break
-                      time.sleep(1)
-                  note("%s: detach ended %d on try %d" % (kind, rc, tries))
-                  if rc:
-                      continue
-                  done = time.monotonic()
-                  first = left = held(disk, image, mount, folder)
-                  while left and time.monotonic() - done < 10:
-                      time.sleep(0.02)
-                      left = held(disk, image, mount, folder)
-                  took = time.monotonic() - done
-                  key = "%s: first look %s" % (kind, first or "clear")
-                  if first:
-                      note(key, "clear after %.2f" % took if not left else "still " + left)
-                      with lock:
-                          longest[key] = max(longest.get(key, 0), took)
-                  else:
-                      note(key)
-          workers = [threading.Thread(target=work, args=(60,)) for _ in range(5)]
-          for w in workers:
-              w.start()
-          for w in workers:
-              w.join()
+          import collections, os, plistlib, subprocess, tempfile, time
+          TOOL, WAY = "/usr/bin/hdiutil", os.environ["WAY"]
+          tally = collections.Counter()
+          def out(*args):
+              p = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL)
+              return p.returncode, p.stdout.decode(errors="replace"), p.stderr.decode(errors="replace").strip()
+          def images():
+              rc, text, err = out(TOOL, "info", "-plist")
+              return (plistlib.loads(text.encode())["images"], "") if rc == 0 else (None, "exit %d %s" % (rc, err))
+          def attach():
+              folder = os.path.realpath(tempfile.mkdtemp())
+              image, mount = folder + "/home.sparseimage", folder + "/home"
+              os.mkdir(mount)
+              rc, _, err = out(TOOL, "create", "-quiet", "-size", "1g", "-type", "SPARSE", "-fs", "APFS", "-volname", "mcp-preview", image)
+              if rc:
+                  return None, "create exit %d %s" % (rc, err)
+              rc, text, err = out(TOOL, "attach", "-nobrowse", "-noautoopen", "-owners", "on", "-mountpoint", mount, image)
+              if rc:
+                  return None, "attach exit %d %s" % (rc, err)
+              return (image, mount, text.split()[0]), ""
+          def listed(image, seconds):
+              end = time.monotonic() + seconds
+              while True:
+                  found, _ = images()
+                  if found and any(i.get("image-path") == image for i in found):
+                      return True
+                  if time.monotonic() >= end:
+                      return False
+                  time.sleep(0.05)
+          def detach(disk):
+              for _ in range(8):
+                  if out(TOOL, "detach", "-quiet", disk)[0] == 0:
+                      return True
+                  time.sleep(1)
+              return False
+          def dump(image, mount, disk):
+              found, why = images()
+              print("LISTING", why or [(i.get("image-path"), [e.get("dev-entry") for e in i.get("system-entities", [])]) for i in found])
+              print("OURS", image, disk, "node", os.path.exists(disk), "mounted", os.path.ismount(mount))
+              for args in (["/usr/sbin/diskutil", "list"], [TOOL, "info"], ["/bin/ps", "-axo", "pid,etime,comm"]):
+                  text = out(*args)[1]
+                  if args[0] == "/bin/ps":
+                      text = "\n".join(l for l in text.splitlines() if "disk" in l.lower())
+                  print("$", " ".join(args), "\n" + text[-6000:], flush=True)
+          burners = [subprocess.Popen(["/usr/bin/yes"], stdout=subprocess.DEVNULL) for _ in range(3)]
+          for n in range(90):
+              got, why = attach()
+              if got is None:
+                  print(n, why, flush=True)
+                  tally[why] += 1
+                  continue
+              image, mount, disk = got
+              if WAY == "hdiutil-detach-force":
+                  rc = out(TOOL, "detach", "-quiet", "-force", disk)[0]
+                  ended = rc == 0 or detach(disk)
+              else:
+                  args = ["/usr/sbin/diskutil", "unmount"] + (["force"] if WAY.endswith("force") else []) + [mount]
+                  rc = out(*args)[0]
+                  ended = detach(disk)
+              tally["the way ended %d, then detached: %s" % (rc, ended)] += 1
+              control, why = attach()
+              if control is None:
+                  print(n, "control:", why, flush=True)
+                  tally["control " + why] += 1
+                  continue
+              if listed(control[0], 10):
+                  tally["control listed"] += 1
+                  if not detach(control[2]):
+                      tally["control not detached"] += 1
+                  continue
+              print("MISSING in round", n, flush=True)
+              tally["control missing for 10 s"] += 1
+              dump(*control)
+              print("listed within two more minutes:", listed(control[0], 120), flush=True)
+              print("control detaches:", detach(control[2]), flush=True)
+              again, why = attach()
+              print("a new image after that is listed:", bool(again) and listed(again[0], 10), why, flush=True)
+              if again:
+                  detach(again[2])
+              if tally["control missing for 10 s"] >= 3:
+                  break
+          for b in burners:
+              b.kill()
           for key, count in sorted(tally.items()):
-              print("TALLY", count, key, "longest %.2f" % longest[key] if key in longest else "")
+              print("TALLY", count, key)
