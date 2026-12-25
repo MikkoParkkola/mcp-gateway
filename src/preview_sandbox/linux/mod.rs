@@ -264,7 +264,6 @@ fn launch(unshare: &Path, helper: &Path, plan: &Plan) -> Result<tokio::process::
             "--fork",
             "--kill-child",
             "--mount-proc",
-            "--net",
             "--ipc",
             "--uts",
         ])

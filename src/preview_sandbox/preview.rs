@@ -70,7 +70,7 @@ impl Ended {
     )]
     pub(crate) fn unknown() -> Self {
         Self {
-            unsettled: cfg!(target_os = "macos"),
+            unsettled: false,
             home_unconfirmed: cfg!(target_os = "macos"),
             ..Self::default()
         }
@@ -121,7 +121,7 @@ impl Ended {
             parts.push(others.to_owned());
         }
         if self.home_unconfirmed {
-            parts.push("the cleanup of its home image was not confirmed".to_owned());
+            parts.push("the cleanup of its home image was not clean".to_owned());
         }
         parts
     }

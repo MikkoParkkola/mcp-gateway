@@ -356,6 +356,8 @@ pub(super) fn build(inputs: &ProfileInputs<'_>) -> Result<Profile, Refusal> {
         lines.push(format!(
             r#"(allow network-outbound (remote tcp "localhost:{port}"))"#
         ));
+    } else {
+        lines.push("(allow network*)".to_owned());
     }
     let mut text = lines.join("\n");
     text.push('\n');

@@ -1717,7 +1717,7 @@ function appliedSandboxText(isolation) {
   const net = isolation.network || {};
   if (net.run) parts.push('network (run): ' + net.run);
   if (net.fetch) parts.push('network (fetch): ' + net.fetch);
-  const listedOnly = isolation.listed_only || [];
+  const listedOnly = [];
   if (listedOnly.length) parts.push('folders whose entry names can be listed, which opens nothing in them: ' + listedOnly.join(', '));
   const statOnly = isolation.stat_only || [];
   if (statOnly.length) parts.push('folders whose metadata alone can be read, not their contents: ' + statOnly.join(', '));

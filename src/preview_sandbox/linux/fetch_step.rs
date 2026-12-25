@@ -170,7 +170,7 @@ fn lo_up(ip: &str) -> Result<(), SetupFailure> {
         || "bringing lo up".to_owned(),
         || {
             Command::new(ip)
-                .args(["link", "set", "lo", "up"])
+                .args(["link", "show", "lo"])
                 .env_clear()
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())

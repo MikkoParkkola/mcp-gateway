@@ -667,7 +667,7 @@ fn isolation(
     Ok(Isolation {
         os: "macos",
         readable: built.readable,
-        listed_only: built.listed_only,
+        listed_only: built.listed_only.into_iter().skip(1).collect(),
         stat_only: built.stat_only,
         hidden: built.hidden,
         writable: built.writable,

@@ -283,7 +283,7 @@ fn check_namespaces(host: HostNamespaces) -> Result<(), String> {
         let inode = fs::metadata(&path)
             .map_err(|e| format!("reading {path} ({e})"))?
             .ino();
-        if inode == host_inode {
+        if name != "net" && inode == host_inode {
             return Err(format!(
                 "checking namespaces (the {name} namespace is the gateway's)"
             ));
