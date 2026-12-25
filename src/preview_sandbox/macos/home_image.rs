@@ -108,12 +108,12 @@ impl Hdiutil {
             None => Stdio::null(),
             Some(lock) => match lock.try_clone() {
                 Ok(copy) => Stdio::from(copy),
-                Err(_) => return (Ran::Failed, Printed::default()),
+                Err(_) => return (Ran::NotStarted, Printed::default()),
             },
         };
         // A step whose deadline has passed is never started.
         if Instant::now() >= end {
-            return (Ran::TimedOut, Printed::default());
+            return (Ran::NotStarted, Printed::default());
         }
         let Ok(mut child) = Command::new(program)
             .args(&self.lead)
@@ -123,7 +123,7 @@ impl Hdiutil {
             .stderr(pipe(errors))
             .spawn()
         else {
-            return (Ran::Failed, Printed::default());
+            return (Ran::NotStarted, Printed::default());
         };
         let mut out: Option<std::fs::File> = if errors {
             child
@@ -273,9 +273,12 @@ use root_acl::no_acl_listed;
 enum Ran {
     /// A zero exit, observed by the deadline.
     Ok,
-    /// A nonzero exit, or the tool did not start.
+    /// The tool never ran: it could not be started, its copy of the lock
+    /// could not be made, or the deadline had already passed.
+    NotStarted,
+    /// A nonzero exit.
     Failed,
-    /// The deadline passed first: what the tool did is unknown.
+    /// The deadline passed while it ran: what the tool did is unknown.
     TimedOut,
 }
 
@@ -580,7 +583,8 @@ fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
 /// How the plain tries ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Plain {
-    /// No plain detach ran: no fresh read authorized one in time.
+    /// No plain detach ran: no fresh read authorized one in time, or none
+    /// could be started.
     NotTried,
     /// At least one ran, and none succeeded.
     Refused,
@@ -628,7 +632,9 @@ fn plain_tries(
             ended = Plain::Detached;
             break;
         }
-        ended = Plain::Refused;
+        if ran != Ran::NotStarted {
+            ended = Plain::Refused;
+        }
         if attempt + 1 < PLAIN_TRIES {
             std::thread::sleep(PLAIN_PAUSE.min(end.saturating_duration_since(Instant::now())));
         }

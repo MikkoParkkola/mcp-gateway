@@ -402,9 +402,11 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   image exactly once, mounted at our mount point, with the disk our attach printed and the volume just
   sampled at the mount point both on that one entry. Every plain detach first takes a fresh read that
   must list our image exactly once with that disk, mounted at our mount point or attached with no
-  mount. A forced detach comes only after at least one plain detach was tried and refused, and needs a
-  fresh read as strict as the attach's, plus our volume still mounted here; when no read authorized a
-  plain detach, the teardown fails and can be called again. This closes the reused-disk-number
+  mount. A forced detach comes only after at least one plain detach started and then failed or ran out of
+  time, and needs a fresh read as strict as the attach's, plus our volume still mounted here. When no
+  plain detach ran (no read authorized one, or the tool could not start), force is ruled out; the
+  teardown still goes on when a fresh check proves the image already detached, and otherwise fails and
+  can be called again. This closes the reused-disk-number
   residual. What remains is the short gap between that read and the detach itself.
   *The teardown rule.* The image file and its folder are removed only with evidence, and evidence has
   three forms: no attach was ever tried in this folder; or, after an attach whose disk we know, nothing
