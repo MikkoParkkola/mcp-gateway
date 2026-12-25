@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::http::{Response, Uri};
+use futures::StreamExt as _;
 use serde_json::json;
 
 use super::{CAPS, call};
@@ -52,10 +53,14 @@ impl Unreadable {
     fn response(self) -> Response<Body> {
         Response::new(match self {
             Self::Page => Body::from("<html>no</html>"),
-            Self::Cut => Body::from_stream(futures::stream::iter([
-                Ok("{\"cut\":"),
-                Err(std::io::Error::other("cut")),
-            ])),
+            // The break waits a turn: at once, it would drop the unsent start
+            // too, and the call would fail as a send.
+            Self::Cut => Body::from_stream(futures::stream::iter([Ok("{\"cut\":")]).chain(
+                futures::stream::once(async {
+                    tokio::task::yield_now().await;
+                    Err(std::io::Error::other("cut"))
+                }),
+            )),
         })
     }
 
