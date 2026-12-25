@@ -133,7 +133,7 @@ Source files live in `src/`. Each module is split to 800 LOC or fewer.
 | Default port | 39400 | Above ephemeral range, unlikely to conflict |
 | Meta-MCP default | ON | Core value prop: compact tool surface with on-demand discovery |
 | Capability format | Custom YAML ("fulcrum") | Simpler than OpenAPI for single-endpoint definitions |
-| Cache | In-memory HashMap | Local proxy -- no need for Redis; bounded by max_entries |
+| Cache | In-memory HashMap | Local proxy -- no need for Redis; bounded by max_entries and by 64 MiB; expired answers are freed every 60 s |
 | Search ranking | Safety-aware deterministic scoring | Keeps relevance primary while suppressing unsafe/unavailable tools and explaining signal-based downgrades; see `docs/adaptive_ranking.md` |
 
 ## Security Model

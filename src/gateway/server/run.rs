@@ -307,8 +307,6 @@ impl Gateway {
 
         // Keep a clone of meta_mcp for post-shutdown operations (periodic
         // persistence and graceful shutdown cost saves use this handle).
-        // Only the cost-governance shutdown tasks consume this clone.
-        #[cfg_attr(not(feature = "cost-governance"), allow(unused_variables))]
         let meta_mcp_for_shutdown = Arc::clone(&meta_mcp);
 
         // The durable task runtime, opened before any listener exists.
@@ -541,7 +539,11 @@ impl Gateway {
         // Idle reaper. Shared with `run_stdio`: a setting that works in one serve
         // mode and silently does nothing in the other is the same class of defect
         // this feature exists to correct.
-        spawn_idle_reaper(Arc::clone(&self.backends), Some(shutdown_tx.subscribe()));
+        spawn_idle_reaper(
+            &self.backends,
+            &meta_mcp_for_shutdown,
+            Some(shutdown_tx.subscribe()),
+        );
 
         // Ends on the shutdown broadcast; awaited before the shutdown save.
         #[cfg(feature = "cost-governance")]
