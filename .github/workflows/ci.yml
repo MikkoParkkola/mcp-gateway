@@ -17,7 +17,7 @@ on:
       run:
         description: "the proof, or the breaks its rows must notice"
         type: choice
-        options: [proof, short, rounds, watchdog, breaks, links]
+        options: [proof, compile, short, rounds, watchdog, breaks, links]
         default: proof
 
 permissions:
@@ -57,8 +57,8 @@ jobs:
         timeout-minutes: 40
         run: |
           set -o pipefail
-          cargo check --lib 2>&1 | tee "$RUNNER_TEMP/shipped.txt"
-          cargo check --lib --features sandbox-fixtures 2>&1 | tee "$RUNNER_TEMP/door.txt"
+          cargo check --lib --bins --examples 2>&1 | tee "$RUNNER_TEMP/shipped.txt"
+          cargo check --lib --bins --examples --features sandbox-fixtures 2>&1 | tee "$RUNNER_TEMP/door.txt"
       # The test profile turns the library's own rows on, so clippy reads them.
       - name: Clippy on the library, its rows and the macOS integration rows
         if: ${{ !cancelled() }}
@@ -207,6 +207,38 @@ jobs:
           set -o pipefail
           cargo test --lib -- gateway::ui::preview::command::tests:: 2>&1 | tee "$RUNNER_TEMP/route.txt"
           grep -E '::a_detach_past_the_limit_still_names_the_processes \.\.\. ok$' "$RUNNER_TEMP/route.txt"
+
+  # What a user's Mac compiles, with no test build to hide unused code.
+  compile:
+    name: The product code on a Mac
+    if: inputs.run == 'compile'
+    timeout-minutes: 45
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.code }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: Default features
+        run: cargo check --keep-going --lib --bins --examples
+      - name: With the test door
+        if: ${{ !cancelled() }}
+        run: cargo check --keep-going --lib --bins --examples --features sandbox-fixtures
+      # A denied warning in the library stops the binaries and examples from
+      # being checked at all; listed only, every target shows its own.
+      - name: Every finding, when one was denied
+        if: ${{ failure() }}
+        env:
+          RUSTFLAGS: ""
+        run: |
+          cargo check --keep-going --lib --bins --examples
+          cargo check --keep-going --lib --bins --examples --features sandbox-fixtures
 
   # The lowered-bound row alone. Here `code` is the commit that switches the
   # watchdog off, so this job is meant to end red, at the row's kill check.
