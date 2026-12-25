@@ -570,9 +570,10 @@ struct Frozen {
     name: &'static str,
     decision: ContextIntegrityDecisionKind,
     would_decision: ContextIntegrityDecisionKind,
-    /// enforcement_applied, confirmation_required, quarantined, privilege_elevation_allowed.
+    /// `enforcement_applied`, `confirmation_required`, `quarantined`,
+    /// `privilege_elevation_allowed`.
     policy_flags: [bool; 4],
-    /// delivered.is_some(), stripped, summarized, withheld.
+    /// `delivered.is_some()`, `stripped`, `summarized`, `withheld`.
     transform_flags: [bool; 4],
     monitor_only: bool,
     classifiers: &'static [ContextIntegrityClassifier],
