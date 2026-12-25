@@ -70,7 +70,13 @@ fn a_create_that_fails_leaves_nothing_attached() {
         ..Hdiutil::system()
     };
     let made = Image::make(&tool, dir);
-    let left = super::super::bound(&Hdiutil::system(), &image);
+    // A listing that cannot be read says nothing, so it is asked again.
+    let mut left = super::super::bound(&Hdiutil::system(), &image);
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while left == super::super::Binding::Unknown && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+        left = super::super::bound(&Hdiutil::system(), &image);
+    }
     let attached = std::fs::read_to_string(&disk).expect("the script attached the image");
     let attached = attached.split_whitespace().next().unwrap_or_default();
     if !left.none() {

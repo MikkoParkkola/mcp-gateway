@@ -249,8 +249,9 @@ async fn a_detach_past_the_limit_still_names_the_processes() {
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "current_thread")]
 async fn a_surviving_watchdog_answers_500_and_keeps_the_home() {
-    use crate::preview_sandbox::macos_launch::{detach_kept, survived_preview};
+    use crate::preview_sandbox::macos_launch::{detach_kept, over_bound, survived_preview};
     let (_server, mut child) = f1_child(&[]);
+    let leader = child.id().expect("a running leader");
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     let (preview, home, _temp) = survived_preview(child);
     seam::script(Scripted::started(Started {
@@ -268,12 +269,12 @@ async fn a_surviving_watchdog_answers_500_and_keeps_the_home() {
         detach_kept(&home);
     }
     assert!(kept, "the home is kept attached");
-    answered(
-        response,
-        500,
-        "the preview did not finish tearing down within 5 s; \
-         its processes together passed 4 GiB",
-    )
-    .await;
+    let (status, body) = opened(response).await;
+    assert_eq!(status, 500);
+    let said = body["error"].as_str().expect("an error text").to_owned();
+    let group = format!("process group {leader} killed");
+    let parts: Vec<&str> = said.split("; ").collect();
+    let overdue = PreviewFailure::TeardownOverdue.to_string();
+    assert_eq!(parts, [overdue.as_str(), over_bound(), group.as_str()]);
     assert!(Busy::for_key(key).is_none(), "Busy stays taken");
 }

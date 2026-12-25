@@ -81,6 +81,12 @@ pub(super) fn surviving(leader: Leader) -> Watchdog<Leader> {
     watchdog
 }
 
+/// The watchdog's own words for a preview over its memory bound.
+#[cfg(feature = "webui")]
+pub(crate) fn over_bound() -> &'static str {
+    watchdog::Stop::OverBound { seen: 0 }.words()
+}
+
 /// A preview over `leader`, which leads its own group, whose watchdog will
 /// report `Survived`; with its home, and the folder to keep until the end.
 #[cfg(feature = "webui")]
