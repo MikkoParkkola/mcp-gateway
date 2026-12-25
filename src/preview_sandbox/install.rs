@@ -214,44 +214,6 @@ fn read_metadata(path: &Path) -> Option<Vec<u8>> {
     (bytes.len() <= LIMIT).then_some(bytes)
 }
 
-/// The bin file of npm package `name` installed under `root`: `bin` as a
-/// string, a map with one entry, or the entry named after the package's own
-/// name (scope dropped), as npx picks it. The file must resolve, symlinks
-/// followed, inside the package's directory; it runs directly, so its shebang
-/// or native format picks the interpreter.
-pub(crate) fn npm_bin(root: &Path, name: &str) -> Result<PathBuf, Refusal> {
-    let root = root.canonicalize().map_err(|_| refuse(NO_ENTRY))?;
-    let dir = root
-        .join("node_modules")
-        .join(name)
-        .canonicalize()
-        .map_err(|_| refuse(NO_ENTRY))?;
-    if !dir.starts_with(&root) {
-        return Err(refuse("the package's entry point is outside the package"));
-    }
-    let manifest: Value = read_metadata(&dir.join("package.json"))
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .ok_or_else(|| refuse(NO_ENTRY))?;
-    let own = name.rsplit('/').next().unwrap_or(name);
-    let file = match manifest.get("bin") {
-        Some(Value::String(file)) => Some(file.as_str()),
-        Some(Value::Object(bins)) if bins.len() == 1 => {
-            bins.values().next().and_then(Value::as_str)
-        }
-        Some(Value::Object(bins)) => bins.get(own).and_then(Value::as_str),
-        _ => None,
-    }
-    .ok_or_else(|| refuse(NO_ENTRY))?;
-    let target = dir
-        .join(file)
-        .canonicalize()
-        .map_err(|_| refuse(NO_ENTRY))?;
-    if !target.starts_with(&dir) {
-        return Err(refuse("the package's entry point is outside the package"));
-    }
-    Ok(target)
-}
-
 /// The PEP 503-normalized name of a validated `PyPI` spec (`name` or
 /// `name==version`): the name of the package's uv tool environment and the
 /// name its metadata is looked up by.
