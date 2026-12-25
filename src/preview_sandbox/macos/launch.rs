@@ -123,6 +123,19 @@ impl Guard {
             });
     }
 
+    /// Let the helper start, over its `stdin`: refused until the watchdog
+    /// holds the leader, so no target ever runs unwatched.
+    fn let_go(&self, stdin: &tokio::process::ChildStdin) -> Result<(), Refusal> {
+        if self.watchdog.is_none() {
+            return Err(Refusal::Step(
+                "starting the preview (nothing watches its memory)".to_owned(),
+            ));
+        }
+        rustix::io::write(stdin, b"\n")
+            .map(drop)
+            .map_err(|e| Refusal::Step(format!("starting the preview ({e})")))
+    }
+
     /// The leader's pid while the preview runs.
     pub(crate) fn id(&self) -> Option<u32> {
         self.pid
@@ -416,7 +429,7 @@ fn spawn(
     let mut command = tokio::process::Command::new("/bin/sh");
     command
         .arg("-c")
-        .arg(HELPER_START)
+        .arg(held_start())
         .arg(gateway)
         .arg(SANDBOX)
         .arg(plan)
@@ -448,11 +461,21 @@ fn spawn(
         }
     }
     match pipes {
-        (Some(stdin), Some(stdout), Some(stderr)) => Ok((stdin, stdout, stderr)),
+        (Some(stdin), Some(stdout), Some(stderr)) => {
+            guard.let_go(&stdin)?;
+            Ok((stdin, stdout, stderr))
+        }
         _ => Err(Refusal::Step(
             "launching the preview (its stdio was not piped)".to_owned(),
         )),
     }
+}
+
+/// [`HELPER_START`] behind a wait for the one line [`Guard::let_go`] sends;
+/// end of input, as when the gateway died, starts nothing. The shell reads a
+/// pipe byte by byte, so what follows that line is left for the target.
+fn held_start() -> String {
+    format!("read -r held || exit 1; {HELPER_START}")
 }
 
 /// The target's program, found as the gateway would run it and canonical:

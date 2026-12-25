@@ -130,6 +130,42 @@ fn a_refusal_after_the_spawn_ends_the_group_and_the_home() {
     assert!(!rig.home.exists(), "the home is detached and removed");
 }
 
+/// Kills "the target starts before its watchdog": the start waits for a line
+/// the guard refuses to send until the watchdog holds the leader, and then
+/// goes on. `echo` stands in for the gateway's helper.
+#[tokio::test]
+async fn nothing_starts_before_the_watchdog_holds_the_leader() {
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let prepared = prepare_root(temp.path()).expect("the root is prepared");
+    let mut guard = Guard::new(prepared, "held".to_owned());
+    let mut leader = tokio::process::Command::new("/bin/sh")
+        .args(["-c", &held_start(), "/bin/echo", "started"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()
+        .expect("the shell starts");
+    guard.read_leader(&leader);
+    let stdin = leader.stdin.take().expect("piped");
+    let mut lines = tokio::io::BufReader::new(leader.stdout.take().expect("piped")).lines();
+
+    assert!(guard.let_go(&stdin).is_err(), "refused with no watchdog");
+    // limit-under-test (fires-only): a held start never prints, so this window always expires
+    let early = tokio::time::timeout(Duration::from_secs(2), lines.next_line()).await;
+    assert!(early.is_err(), "started unwatched: {early:?}");
+
+    let watchdog = Watchdog::over(leader, watchdog::BOUND, watchdog::EVERY)
+        .map_err(|refused| refused.1)
+        .expect("the watchdog starts");
+    guard.watchdog = Some(watchdog);
+    guard.let_go(&stdin).expect("let go");
+    let line = tokio::time::timeout(crate::test_wait::HANG_BOUND, lines.next_line()).await;
+    let line = line.expect("in time").expect("read").expect("a line");
+    assert_eq!(line, "started");
+    guard.finish();
+}
+
 /// A Mac that cannot kill by identity is refused, and told which macOS it
 /// needs; one that can goes on.
 #[test]

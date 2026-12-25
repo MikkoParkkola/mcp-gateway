@@ -661,13 +661,13 @@ mod gone_evidence;
 use gone_evidence::gone;
 
 /// Detach `disk`: up to [`PLAIN_TRIES`] plain detaches inside the one plain
-/// budget ([`plain_tries`]). Before each, the directory must still be the
-/// one made and a fresh binding must still tie `disk` to our image path
-/// (the gap between that read and the detach is the stated limit). The
-/// forced detach follows only after at least one plain detach was tried and
-/// refused, and only with `volume`, while that volume disk is
-/// mounted at this preview's own mount point; without `volume` there is no
-/// forced detach. Also `hdiutil`'s last words over all the plain tries.
+/// budget ([`plain_tries`]), so the forced one keeps its own time. Before
+/// each, the directory must still be the one made and a fresh binding must
+/// still tie `disk` to our image path (the gap between that read and the
+/// detach is the stated limit). The forced detach follows only after at least
+/// one plain detach was tried and refused, and only with `volume`, while that
+/// volume disk is mounted at this preview's own mount point; without `volume`
+/// there is none. Also `hdiutil`'s last words over all the plain tries.
 fn detach_disk(
     tool: &Hdiutil,
     dir: &PreviewDir,
