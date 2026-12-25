@@ -363,6 +363,8 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
             .pinned
             .get(&account.backend_id)
             .ok_or(ProviderRefreshError::Unavailable)?
+            .require_s256(&account.backend_id)
+            .map_err(|_| ProviderRefreshError::Unavailable)?
             .token_endpoint
             .as_str();
 

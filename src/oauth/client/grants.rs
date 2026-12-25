@@ -48,7 +48,8 @@ impl OAuthClient {
     fn auth_meta(&self) -> Result<&AuthorizationServerMetadata> {
         self.auth_metadata
             .as_ref()
-            .ok_or_else(|| Error::OAuth("OAuth not initialized".to_string()))
+            .ok_or_else(|| Error::OAuth("OAuth not initialized".to_string()))?
+            .require_s256(self.backend_name())
     }
 
     /// Attempt client-credentials grant (headless re-auth, no browser required).

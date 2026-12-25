@@ -199,8 +199,7 @@ impl AuthorizationServerMetadata {
     /// Check if PKCE is supported (S256 method)
     #[must_use]
     pub fn supports_pkce(&self) -> bool {
-        self.code_challenge_methods_supported
-            .contains(&"S256".to_string())
+        self.code_challenge_methods_supported == ["S256"]
     }
 
     /// This document, or a refusal when it does not announce S256, as MCP
