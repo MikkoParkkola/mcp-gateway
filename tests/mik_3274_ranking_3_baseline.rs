@@ -234,6 +234,25 @@ fn derivation_top1(report: &Report, derivation: &str) -> f64 {
         .top1_hit_rate
 }
 
+/// Fail when the recorded `results.json` differs from this run's report, and
+/// name the fresh file to copy. Both sides are parsed from text, so line
+/// endings do not count and every number goes through the same parser.
+fn assert_record_is_current(repo_root: &Path, fresh_raw: &str, fresh_path: &Path) {
+    let recorded_path = repo_root.join("benchmarks/ranking-baseline/results.json");
+    let recorded_raw = fs::read_to_string(&recorded_path)
+        .unwrap_or_else(|e| panic!("read {}: {e}", recorded_path.display()));
+    let recorded: serde_json::Value =
+        serde_json::from_str(&recorded_raw).expect("parse results.json");
+    let fresh: serde_json::Value = serde_json::from_str(fresh_raw).expect("parse fresh report");
+    assert!(
+        recorded == fresh,
+        "benchmarks/ranking-baseline/results.json is stale: this run measured \
+         something else, and every floor still holds. Check which cases moved, \
+         then copy {} over it.",
+        fresh_path.display()
+    );
+}
+
 #[tokio::test]
 async fn mik_3274_ranking_3_baseline() {
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -343,20 +362,6 @@ async fn mik_3274_ranking_3_baseline() {
         FLOOR_TAG_QUERY_TOP1,
     );
 
-    // The record, last: a floor that broke is the message to read first. Both
-    // sides are parsed from text, so line endings do not count and every
-    // number goes through the same parser.
-    let recorded_path = repo_root.join("benchmarks/ranking-baseline/results.json");
-    let recorded_raw = fs::read_to_string(&recorded_path)
-        .unwrap_or_else(|e| panic!("read {}: {e}", recorded_path.display()));
-    let recorded: serde_json::Value =
-        serde_json::from_str(&recorded_raw).expect("parse results.json");
-    let fresh: serde_json::Value = serde_json::from_str(&fresh_raw).expect("parse fresh report");
-    assert!(
-        recorded == fresh,
-        "benchmarks/ranking-baseline/results.json is stale: this run measured \
-         something else, and every floor still holds. Check which cases moved, \
-         then copy {} over it.",
-        fresh_path.display()
-    );
+    // The record, last: a floor that broke is the message to read first.
+    assert_record_is_current(repo_root, &fresh_raw, &fresh_path);
 }
