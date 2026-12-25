@@ -328,6 +328,12 @@ tokio::task_local! {
     static RELAY_HOLDS: ();
 }
 
+#[cfg(all(test, feature = "firewall"))]
+thread_local! {
+    /// Answers copied on this thread because a receipt was rebuilt from them.
+    static RECEIPT_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl MetaMcp {
     /// Stage `value`, the result `server:tool` answered `who` with, as gated.
     /// A no-op outside a collector or with relay detection off.

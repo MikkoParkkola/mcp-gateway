@@ -3,9 +3,6 @@
 //! MIK-7887.RECEIPT.3/.4: a relay receipt commits where delivery is confirmed
 //! and describes the answer as it was finally delivered.
 
-#[cfg(feature = "firewall")]
-use std::borrow::Cow;
-
 use serde_json::Value;
 
 #[cfg(feature = "firewall")]
@@ -14,12 +11,6 @@ use super::RELAY_RECEIPTS;
 use super::{MetaMcp, RelayKey};
 #[cfg(feature = "firewall")]
 use crate::security::firewall::json_literal::{closing_quote, escape_at};
-
-#[cfg(all(test, feature = "firewall"))]
-thread_local! {
-    /// How many answers this thread copied to rebuild a receipt.
-    pub(super) static RECEIPT_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
 
 impl MetaMcp {
     /// The relay receipt of `value` as delivered to `who` from `server:tool`,
@@ -97,8 +88,9 @@ impl MetaMcp {
         if let Some(after) = result {
             use super::super::gateway_writes::rebind;
             rebind(Layer::Answer, &before, after);
-            let before = tool_value(Cow::Owned(before), shape);
-            if let (Some(b), Some(a)) = (before, tool_value(Cow::Borrowed(after), shape)) {
+            let before = tool_value(std::borrow::Cow::Owned(before), shape);
+            let after = tool_value(std::borrow::Cow::Borrowed(after), shape);
+            if let (Some(b), Some(a)) = (before, after) {
                 rebind(Layer::Value, &b, &a);
             }
         }
@@ -225,7 +217,7 @@ impl MetaMcp {
                     && one.digest.is_held()
                     && one
                         .digest
-                        .read_through(Box::new(FinalAnswer::of(result, stamps, shape)))
+                        .read_through(FinalAnswer::of(result, stamps, shape))
                 {
                     return;
                 }
@@ -582,7 +574,7 @@ pub(crate) fn strip_gateway_stamps(value: &mut Value, stamps: GatewayStamps) {
 #[cfg(feature = "firewall")]
 fn receipt_copy(result: &Value, stamps: GatewayStamps, shape: AnswerShape) -> Option<Value> {
     #[cfg(test)]
-    RECEIPT_COPIES.set(RECEIPT_COPIES.get() + 1);
+    super::RECEIPT_COPIES.set(super::RECEIPT_COPIES.get() + 1);
     let shape = shape.as_built(result);
     let mut copy = result.clone();
     crate::security::signature_chain::strip_chain(&mut copy);
@@ -593,7 +585,7 @@ fn receipt_copy(result: &Value, stamps: GatewayStamps, shape: AnswerShape) -> Op
     // MIK-7939: what the gateway itself wrote on this call is not backend
     // text, at either layer, and nothing else is removed for its name.
     super::super::gateway_writes::strip(&mut copy, Layer::Answer);
-    let mut value = tool_value(Cow::Owned(copy), shape)?;
+    let mut value = tool_value(std::borrow::Cow::Owned(copy), shape)?;
     super::super::gateway_writes::strip(&mut value, Layer::Value);
     Some(value)
 }
@@ -602,7 +594,7 @@ fn receipt_copy(result: &Value, stamps: GatewayStamps, shape: AnswerShape) -> Op
 /// task envelope's delivered slot, anything else as it stands. An owned answer
 /// that stands is moved out, not copied again.
 #[cfg(feature = "firewall")]
-fn tool_value(answer: Cow<'_, Value>, shape: AnswerShape) -> Option<Value> {
+fn tool_value(answer: std::borrow::Cow<'_, Value>, shape: AnswerShape) -> Option<Value> {
     // An interim answer (`inputRequests`, `requestState`) is a promoted
     // native result, not a wrapper: its members are delivered as they stand.
     let interim = answer.get("inputRequests").is_some() || answer.get("requestState").is_some();
