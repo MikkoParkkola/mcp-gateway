@@ -275,6 +275,7 @@ impl DeliveryDigest {
             leaf_hashes: None,
             cut_charge,
             cut_lost,
+            held: None,
         }
     }
 }
