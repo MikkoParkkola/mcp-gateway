@@ -15,6 +15,7 @@ p = argparse.ArgumentParser()
 p.add_argument("port", type=int)
 p.add_argument("--warm", type=int, default=20)
 p.add_argument("--calls", type=int, default=300)
+p.add_argument("--parts", type=int, default=1, help="send --calls this many times, half a second apart (the limit is 500 a second)")
 p.add_argument("--before", default="")
 p.add_argument("--after", default="")
 p.add_argument("--op", choices=["call", "list", "init"], default="call")
@@ -94,11 +95,19 @@ if a.before:
     subprocess.run(a.before, shell=True, check=True)
 times = []
 seen = {"streams": 0, "notifications": 0}
-for _ in range(a.calls):
-    t0 = time.perf_counter()
-    op()
-    times.append((time.perf_counter() - t0) * 1000)
+for part in range(a.parts):
+    if part:
+        time.sleep(0.5)
+    for _ in range(a.calls):
+        t0 = time.perf_counter()
+        op()
+        times.append((time.perf_counter() - t0) * 1000)
 if a.after:
     subprocess.run(a.after, shell=True, check=True)
-print(json.dumps({"calls": a.calls, "wall_ms_median": statistics.median(times),
-                  "wall_ms_mean": statistics.fmean(times), **seen}))
+# p(99) as k6 reads it: between the two nearest calls, in proportion.
+at = 0.99 * (len(times) - 1)
+low, *high = sorted(times)[int(at):int(at) + 2]
+p99 = low + (high[0] - low) * (at - int(at)) if high else low
+print(json.dumps({"calls": len(times), "wall_ms_median": statistics.median(times),
+                  "wall_ms_p99": p99, "wall_ms_mean": statistics.fmean(times), **seen,
+                  "times_ms": [round(t, 4) for t in times]}))

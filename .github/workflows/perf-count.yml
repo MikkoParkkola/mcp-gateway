@@ -15,10 +15,15 @@ concurrency:
 
 jobs:
   pgo:
-    name: Profile-guided build (grades nothing)
+    name: Profile-guided build, ${{ matrix.part }} (grades nothing)
     runs-on: ubuntu-24.04-arm
-    # Four builds of 5 to 25 minutes and 20 minutes of calls.
-    timeout-minutes: 180
+    # proof: five builds, 52 minutes together, and about 55 minutes of calls.
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        part: [proof, musl]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,14 +31,20 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
+          toolchain: 1.99.1 # as release.yml
           components: llvm-tools
+      - name: Install the musl compiler
+        if: matrix.part == 'musl'
+        run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
       - name: Measure, results in this log
-        run: bash benchmarks/workload-trial/pgo.sh "$RUNNER_TEMP/pgo"
+        env:
+          PART: ${{ matrix.part }}
+        run: bash benchmarks/workload-trial/pgo.sh "$PART" "$RUNNER_TEMP/pgo"
       - name: Keep the times and the profile
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pgo-1
+          name: pgo-${{ matrix.part }}
           path: |
             ${{ runner.temp }}/pgo/*.json
             ${{ runner.temp }}/pgo/tip.profdata
