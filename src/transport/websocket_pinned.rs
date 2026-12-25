@@ -14,7 +14,9 @@ use std::time::Duration;
 
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::handshake::client::{Request, Response};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, client_async_tls, connect_async};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, client_async_tls, connect_async_with_config,
+};
 
 use crate::security::ssrf::{DestinationPolicy, HostResolver, SSRF_BLOCKED};
 use crate::{Error, Result};
@@ -93,14 +95,17 @@ impl super::WebSocketTransport {
 /// An upgraded connection, as `connect_async` returns it.
 pub(super) type Upgraded = (WebSocketStream<MaybeTlsStream<TcpStream>>, Response);
 
-/// Open the upgrade for `request` under `destination`.
+/// Open the upgrade for `request` under `destination`. Either way the socket
+/// sends small packets at once instead of holding them for an acknowledgement.
 pub(super) async fn connect(
     request: Request,
     destination: DestinationPolicy,
     resolver: &impl HostResolver,
 ) -> Result<Upgraded> {
     match destination {
-        DestinationPolicy::Configured => connect_async(request).await.map_err(|e| failed(&e)),
+        DestinationPolicy::Configured => connect_async_with_config(request, None, true)
+            .await
+            .map_err(|e| failed(&e)),
         DestinationPolicy::Public | DestinationPolicy::Private => {
             connect_pinned(request, destination, resolver).await
         }
@@ -147,6 +152,8 @@ pub(super) async fn connect_pinned(
         match TcpStream::connect((address, port)).await {
             // The original request: SNI and `Host` stay the configured name.
             Ok(stream) => {
+                // Speed only: a refused option is no reason to refuse the backend.
+                let _ = stream.set_nodelay(true);
                 return client_async_tls(request, stream)
                     .await
                     .map_err(|e| failed(&e));
