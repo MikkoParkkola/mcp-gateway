@@ -63,3 +63,5 @@ if __name__ == "__main__":
         a, x, y = (rows[arm][key] for arm in "AXY")
         print(f"{key:23} A {show(a)}  X {show(x)}  Y {show(y)}")
         print(f"{'':23} tip minus v3.5.0 {gap(a, x)}   patched minus tip {gap(x, y)}")
+        ratio = [q / p for p, q in zip(a, y)]
+        print(f"{'':23} patched minus v3.5.0 {gap(a, y)}   patched / v3.5.0 - 1 {gap([1] * len(ratio), ratio)}")

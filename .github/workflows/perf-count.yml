@@ -1,8 +1,7 @@
-name: Perf small packets (diagnostic)
+name: Perf combined tree (diagnostic)
 
-# Throwaway branch only, never merged. The WebSocket half of the fix, red and
-# green. No timing: the run before this one times the listener half. The
-# expected results are written in the commit message.
+# Throwaway branch only, never merged. All open speed changes in one tree
+# against v3.5.0. The expected results are written in the commit message.
 on:
   push:
     branches: ["throwaway/perf-handover-*"]
@@ -11,59 +10,27 @@ permissions:
   contents: read
 
 concurrency:
-  group: perf-oneline-diagnostic
+  group: perf-combined-diagnostic
   cancel-in-progress: false
 
 jobs:
-  rows:
-    name: Small packets, red and green
-    runs-on: ubuntu-24.04
-    timeout-minutes: 170
-    env:
-      CARGO_TERM_COLOR: always
-      RUSTFLAGS: -Dwarnings
+  combined:
+    name: Combined tree, ${{ matrix.part }} (grades nothing)
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - { part: load, machine: ubuntu-24.04-arm }
+          - { part: count, machine: ubuntu-24.04 }
+          - { part: one, machine: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/add-swap
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-        with:
-          toolchain: 1.99.1
-          components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: false
-      - name: Red, both WebSocket rows before the change
-        run: |
-          git checkout --detach de0a0e61e8
-          cargo fmt --check
-          scripts/ci/lib-parts.sh export 5 "$RUNNER_TEMP/r"
-          python3 scripts/ci/shard_tests.py with-home -- "$RUNNER_TEMP/r/p5/lib-tests-p5" \
-            sends_small_packets_at_once > "$RUNNER_TEMP/r.log" 2>&1 || true
-          cat "$RUNNER_TEMP/r.log"
-          rm -rf "$RUNNER_TEMP/r"
-          grep -E '^test result: FAILED\. 0 passed; 2 failed;' "$RUNNER_TEMP/r.log"
-          test "$(grep -c 'small packets are held back' "$RUNNER_TEMP/r.log")" -ge 2
-      - name: Green, all four rows, the server and the WebSocket modules
-        if: ${{ !cancelled() }}
-        run: |
-          git checkout --detach 24662fba3e
-          cargo fmt --check
-          scripts/ci/lib-parts.sh export 1,2,3,4,5 "$RUNNER_TEMP/g"
-          status=0
-          for part in 1 2 3 4 5; do
-            python3 scripts/ci/shard_tests.py with-home -- "$RUNNER_TEMP/g/p$part/lib-tests-p$part" \
-              websocket gateway::server mtls:: gateway::streaming > "$RUNNER_TEMP/g$part.log" 2>&1 || status=1
-            cat "$RUNNER_TEMP/g$part.log"
-          done
-          rm -rf "$RUNNER_TEMP/g"
-          grep -hE '^test result:|\.\.\. FAILED$' "$RUNNER_TEMP"/g[1-5].log
-          test "$(cat "$RUNNER_TEMP"/g[1-5].log | grep -cE '^test .*sends_small_packets_at_once \.\.\. ok$')" -eq 4 || status=1
-          exit "$status"
-      - name: Lint the library and every test part, warnings denied
-        if: ${{ !cancelled() }}
-        run: |
-          git checkout --detach 24662fba3e
-          scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
+      - name: Measure, results in this log
+        run: bash benchmarks/workload-trial/combined.sh "${{ matrix.part }}" "$RUNNER_TEMP/count"

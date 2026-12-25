@@ -39,6 +39,7 @@ def one_pass(out, label):
     d = {k: s1[k] - s0[k] for k in ("vol", "invol", "utime", "stime", "run_ns", "wait_ns", "minflt", "majflt")}
     return {
         "call_p50_ms": m["mcp_tools_call_latency"]["med"], "call_p95_ms": m["mcp_tools_call_latency"]["p(95)"],
+        "call_p99_ms": m["mcp_tools_call_latency"]["p(99)"],
         "list_p50_ms": m["mcp_tools_list_latency"]["med"], "init_p50_ms": m["mcp_initialize_latency"]["med"],
         "health_p50_ms": m["health_latency"]["med"], "loops_per_s": loops / secs,
         "user_ms": d["utime"] * 10 / loops, "system_ms": d["stime"] * 10 / loops,

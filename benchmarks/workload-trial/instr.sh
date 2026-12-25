@@ -34,8 +34,9 @@ chmod 600 "$KEYCONFIG"
 # Libraries pick code by processor features, so the model belongs to the count.
 lscpu > "$OUT/lscpu.txt"
 
+# A second output directory of the same name reuses the build.
 TREE="$HOME/count/$(basename "$OUT")"
-git -C "$REPO" worktree add --detach "$TREE" "${REF}^{commit}" >/dev/null || exit 4
+[[ -d "$TREE" ]] || git -C "$REPO" worktree add --detach "$TREE" "${REF}^{commit}" >/dev/null || exit 4
 if [[ -n "${INSTR_MERGE:-}" ]]; then
   git -C "$TREE" -c user.name=diagnostic -c user.email=diagnostic@localhost \
     merge --no-edit "$INSTR_MERGE" || { echo "void: $INSTR_MERGE does not merge"; exit 4; }

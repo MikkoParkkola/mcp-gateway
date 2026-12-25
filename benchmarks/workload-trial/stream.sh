@@ -17,7 +17,7 @@ HERE="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(CDPATH= cd -- "$HERE/../.." && pwd)"
 HARNESS="$REPO/benchmarks/workload"
 OUT="${1:?output dir required}"; mkdir -p "$OUT/config"
-TIP=3cd2f23b7f; FIX=97a7a3937c; CALLS=300; REPS=21; TRACES=2; PORT=29450
+TIP="${STREAM_TIP:-3cd2f23b7f}"; FIX="${STREAM_FIX:-97a7a3937c}"; CALLS=300; REPS=21; TRACES=2; PORT=29450
 FEATURES="a2a,webui,config-export,cost-governance,firewall,discovery,semantic-search,tool-profiles,metrics"
 
 CONFIG="$OUT/config/gateway.yaml"
