@@ -47,6 +47,8 @@ mod lock_part;
 mod owner_part;
 mod path_selector;
 mod revision_part;
+#[cfg(feature = "webui")]
+mod sweep_part;
 
 use indexed::{IndexedCapabilities, OperationUnread, ServedSource, definition_changed, part_from};
 use path_selector::path_selector_type_error;

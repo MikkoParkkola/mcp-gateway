@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::super::control_plane::mutations::admitted_actor;
 use super::super::guard::Guard;
-use super::accept::{Accepting, Recorder, committed, operation_id, refusal};
+use super::accept::{Accepting, After, Recorder, operation_id, refusal, write_then_finish};
 use super::resolve::{audit_unavailable, resolve_error};
 use crate::capability::lock_migrate::{Chosen, Migration, Shown, migrate};
 use crate::capability::lock_write::Refusal;
@@ -96,7 +96,10 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
         .map(|file| (file.root.clone(), file.path.clone(), file.digest.clone()))
         .collect();
     let named = operation.clone();
-    let done = tokio::task::spawn_blocking(move || {
+    let Some(after) = After::of(&job, &live, &operation) else {
+        return super::accept::not_available_yet();
+    };
+    write_then_finish(after, move || {
         let picks: Vec<Chosen<'_>> = chosen
             .iter()
             .map(|(root, path, digest)| Chosen { root, path, digest })
@@ -113,16 +116,7 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
             recorder.record(step, stage)
         })
     })
-    .await;
-    match done {
-        Ok(Ok(written)) => committed(&job, &live, written, &operation).await,
-        Ok(Err(why)) => refusal(&why),
-        Err(_) => resolve_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "lock_write_failed",
-            "the write stopped unexpectedly; whether the lock changed is not known, check the lock file",
-        ),
-    }
+    .await
 }
 
 /// `GET /ui/api/decisions/{id}/candidates`: the files a migration offers,
