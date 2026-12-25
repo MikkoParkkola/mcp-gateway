@@ -40,6 +40,18 @@ jobs:
         env:
           PART: ${{ matrix.part }}
         run: bash benchmarks/workload-trial/pgo.sh "$PART" "$RUNNER_TEMP/pgo"
+      - name: Keep the first half, in case the runner is lost
+        if: matrix.part == 'proof'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pgo-first-half
+          path: |
+            ${{ runner.temp }}/pgo/*.json
+            ${{ runner.temp }}/pgo/tip.profdata
+          retention-days: 30
+      - name: Second half and verdict
+        if: matrix.part == 'proof'
+        run: bash benchmarks/workload-trial/pgo.sh rest "$RUNNER_TEMP/pgo"
       - name: Keep the times and the profile
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

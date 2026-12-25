@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Throwaway branch only. Diagnostic, grades nothing for the release.
-#   pgo.sh proof <out>   four arms: 3.5.0, 3.5.1, the line tip, the tip profiled
+#   pgo.sh proof <out>   four arms: 3.5.0, 3.5.1, the line tip, the tip profiled;
+#                        the builds and rounds 1 to 72
+#   pgo.sh rest <out>    rounds 73 to 144 with the same binaries, and the verdict.
+#                        Two steps, so that the first half is uploaded in between:
+#                        a lost runner takes its log and files with it.
 #   pgo.sh musl <out>    can the musl target write and use a profile at all?
 # The profile comes from train.py, which holds nothing of the graded call. The
 # limits are in pgo_grade.py. Training, limits and arms were committed before the
@@ -10,7 +14,7 @@ set -euo pipefail
 TIP="unset" # the line after batch 7
 
 HERE="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MODE="${1:?proof or musl}"; OUT="${2:?output dir required}"; mkdir -p "$OUT/raw"
+MODE="${1:?proof, rest or musl}"; OUT="${2:?output dir required}"; mkdir -p "$OUT/raw"
 WORK="$HOME/pgo"; mkdir -p "$WORK"
 PORT=29470
 FEATURES=a2a,webui,config-export,cost-governance,firewall,discovery,semantic-search,tool-profiles,metrics
@@ -57,11 +61,15 @@ if [[ "$MODE" == musl ]]; then
   exit 0
 fi
 
-build v350 v3.5.0 ""
-build v351 v3.5.1 ""
-build tip "$TIP" ""
-train
-build pgo "$TIP" "-Cprofile-use=$OUT/tip.profdata"
+i=72
+if [[ "$MODE" == proof ]]; then
+  i=0
+  build v350 v3.5.0 ""
+  build v351 v3.5.1 ""
+  build tip "$TIP" ""
+  train
+  build pgo "$TIP" "-Cprofile-use=$OUT/tip.profdata"
+fi
 [[ "$(sha256sum "$WORK"/{v350,v351,tip,pgo}.bin | cut -d' ' -f1 | sort -u | wc -l)" == 4 ]] \
   || { echo "void: two of the four binaries are the same"; exit 1; }
 
@@ -70,7 +78,6 @@ sed "s#\${WORKLOAD_FIXTURE}#$HERE/../workload/mcp_backend.py#" \
 grep -q '^    command: "python3 /' "$OUT/gateway.yaml"; chmod 600 "$OUT/gateway.yaml"
 
 echo "MACHINE $(uname -rm), $(nproc) cores, load $(cat /proc/loadavg)"
-i=0
 while read -r order; do
   i=$((i + 1))
   for arm in $order; do
@@ -82,8 +89,10 @@ while read -r order; do
     kill "$gw"; wait "$gw" || true
   done
 done < <(python3 -c 'import itertools as t
-for _ in range(6):
+for _ in range(3):
     for o in t.permutations(("v350", "v351", "tip", "pgo")): print(*o)')
+echo "ROUNDS done: $i"
+if [[ "$MODE" == proof ]]; then exit 0; fi
 for ((i = 1; i <= 12; i++)); do
   if ((i % 2)); then order="tip pgo"; else order="pgo tip"; fi
   for arm in $order; do python3 "$HERE/train.py" "$WORK/$arm.bin" "$OUT/side/$arm.$i" > "$OUT/side.$arm.$i.json"; done
