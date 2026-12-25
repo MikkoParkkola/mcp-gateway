@@ -75,6 +75,14 @@ const OPENSSL_CONFIG: &str =
 /// How the report names that one file.
 const OPENSSL_READABLE: &str = "/opt/homebrew/etc/openssl@<version>/openssl.cnf";
 
+/// npm's own configuration file in every keg of the store, which is opened
+/// whole: any installed node's may hold a registry token.
+const STORE_NPMRC: &str =
+    r#"(deny file-read* file-write* (regex #"^/opt/homebrew/Cellar/.*/node_modules/npm/npmrc$"))"#;
+
+/// The report's name for those files.
+const STORE_NPMRC_HIDDEN: &str = "/opt/homebrew/Cellar/<keg>/node_modules/npm/npmrc";
+
 /// What a system path in [`TABLE`] is to the profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Label {
@@ -220,7 +228,9 @@ fn node_rules(node: &Node, lines: &mut Vec<String>, profile: &mut Profile) -> Re
         ));
         profile.hidden.push(tree.display().to_string());
     }
-    if rules.openssl {
+    if rules.homebrew {
+        lines.push(STORE_NPMRC.to_owned());
+        profile.hidden.push(STORE_NPMRC_HIDDEN.to_owned());
         lines.push(OPENSSL_CONFIG.to_owned());
         profile.readable.push(OPENSSL_READABLE.to_owned());
     }
