@@ -486,18 +486,18 @@ impl Image {
     )]
     pub(crate) fn detach(&self, tool: &Hdiutil) -> Detached {
         let Attachment { image, volume } = &self.attached;
-        let detached = match self.dir.mount() {
+        let (detached, said) = match self.dir.mount() {
             Mount::Volume { .. } => detach_disk(tool, &self.dir, image, Some(volume)),
             Mount::None if image.path().exists() => {
                 detach_disk(tool, &self.dir, image, Some(volume))
             }
-            Mount::None | Mount::Unreadable => Detached::NotMounted,
+            Mount::None | Mount::Unreadable => (Detached::NotMounted, None),
         };
         let evidence = match gone(tool, &self.dir, image, Instant::now() + tool.info) {
             Ok(evidence) => evidence,
             Err(held) => {
                 // No disk number: one can be reused.
-                tracing::warn!(dir = %self.dir.path().display(), image = %self.dir.image_path().display(), held, "a preview image may still be attached; find its current disk with hdiutil info before removing its folder");
+                tracing::warn!(dir = %self.dir.path().display(), image = %self.dir.image_path().display(), held, hdiutil = %said.as_deref().unwrap_or(""), "a preview image may still be attached; find its current disk with hdiutil info before removing its folder");
                 return Detached::Failed;
             }
         };
@@ -663,26 +663,27 @@ use gone_evidence::gone;
 /// forced detach follows only after at least one plain detach was tried and
 /// refused, and only with `volume`, while that volume disk is
 /// mounted at this preview's own mount point; without `volume` there is no
-/// forced detach.
+/// forced detach. Also `hdiutil`'s last words over all the plain tries.
 fn detach_disk(
     tool: &Hdiutil,
     dir: &PreviewDir,
     disk: &ImageDisk,
     volume: Option<&std::path::Path>,
-) -> Detached {
+) -> (Detached, Option<String>) {
     let image = dir.image_path();
     // Plain: the same tries as every other detach, each after a fresh read
     // that must still show our image's one entry at our mount point (or
     // attached with no mount) holding this disk, all inside the one plain
     // budget, so the forced try below keeps its own time. It never comes
     // first: with no plain detach tried, the image is left for a later call.
-    match plain_tries(tool, dir, disk, Instant::now() + tool.detach).0 {
-        Plain::Detached => return Detached::Plain,
-        Plain::NotTried => return Detached::Failed,
+    let (ended, mut said) = plain_tries(tool, dir, disk, Instant::now() + tool.detach);
+    match ended {
+        Plain::Detached => return (Detached::Plain, said),
+        Plain::NotTried => return (Detached::Failed, said),
         Plain::Refused => {}
     }
     let Some(volume) = volume else {
-        return Detached::Failed;
+        return (Detached::Failed, said);
     };
     // Forced, as strict as the attach's check: that one entry is mounted at
     // our mount point and holds both this disk and our volume, which the
@@ -694,7 +695,7 @@ fn detach_disk(
             .only_at(&here)
             .is_some_and(|one| one.holds(disk.path(), Some(volume)));
     if !still_here {
-        return Detached::Failed;
+        return (Detached::Failed, said);
     }
     let end = Instant::now() + tool.forced;
     let forced = tool.run(
@@ -707,22 +708,25 @@ fn detach_disk(
         tool.forced,
     );
     if forced == Ran::Ok {
-        return Detached::Forced;
+        return (Detached::Forced, said);
     }
     // A refused forced detach can have unmounted the volume and left its
     // disk busy for a few seconds (measured on macOS 26.7.3 under load). The
     // plain tries then finish it, each behind its own fresh read, for as long
-    // as the forced detach's own time lasts; force is never used again. A
-    // read that authorized none ends nothing either: the next one may.
+    // as the forced detach's own time lasts, with the same pause between two
+    // rounds of tries; force is never used again. A read that authorized none
+    // ends nothing either: the next one may.
     loop {
-        let ended = plain_tries(tool, dir, disk, end).0;
+        let (ended, words) = plain_tries(tool, dir, disk, end);
+        said = words.or(said);
         let left = end.saturating_duration_since(Instant::now());
-        match ended {
-            Plain::Detached => return Detached::Forced,
-            _ if left.is_zero() => return Detached::Failed,
-            Plain::NotTried => std::thread::sleep(PLAIN_PAUSE.min(left)),
-            Plain::Refused => {}
+        if ended == Plain::Detached {
+            return (Detached::Forced, said);
         }
+        if left.is_zero() {
+            return (Detached::Failed, said);
+        }
+        std::thread::sleep(PLAIN_PAUSE.min(left));
     }
 }
 

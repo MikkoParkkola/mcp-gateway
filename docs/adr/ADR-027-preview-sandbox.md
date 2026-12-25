@@ -437,6 +437,9 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   *Known limit.* macOS can refuse to detach an image nothing uses (macOS 26.7.3 under load: 1 of 299
   was still refused after ten plain tries a second apart, cause unknown), and a disk number another
   image took over looks like a node that stays. Both end as above: the image stays and is named.
+  Once, a Mac (macOS 26.7.3) stopped listing newly attached images for at least 30 minutes; the cause is
+  unknown. While that lasts a new preview is refused, and an image that can no longer be tied to its
+  folder is left attached and named in a warning.
 - *ACL (prerequisite 3).* What mode 0000 gives: no permission bit for anyone, so without an ACL entry
   nothing can be created in the bare mount point. Its owner can still change the mode (prerequisite 1
   closes that), and an inherited ACL entry could grant writes whatever the mode. An entry is inherited

@@ -40,7 +40,7 @@ fn a_teardown_detach_refused_once_succeeds_on_a_later_plain_try() {
     let (_temp, dir, tool, log) = unmounted_detach(1);
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let volume = PathBuf::from("/dev/disk9876540s1");
-    let detached = detach_disk(&tool, &dir, &disk, Some(&volume));
+    let (detached, _) = detach_disk(&tool, &dir, &disk, Some(&volume));
     let tries = detaches(&log);
     assert_eq!(detached, Detached::Plain, "{:?}", calls(&log));
     assert_eq!(tries.len(), 2, "refused once, then free: {tries:?}");
@@ -53,7 +53,7 @@ fn a_teardown_detach_refused_every_time_fails_after_three_plain_tries() {
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let volume = PathBuf::from("/dev/disk9876540s1");
     let started = std::time::Instant::now();
-    let detached = detach_disk(&tool, &dir, &disk, Some(&volume));
+    let (detached, _) = detach_disk(&tool, &dir, &disk, Some(&volume));
     let elapsed = started.elapsed();
     let tries = detaches(&log);
     assert_eq!(detached, Detached::Failed, "{:?}", calls(&log));
@@ -181,7 +181,7 @@ fn an_unreadable_listing_is_asked_again_before_any_detach() {
     let (_temp, dir, tool, log, _node) = scripted_info("[ $n = 1 ] && exit 1\nours");
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let volume = PathBuf::from("/dev/disk9876540s1");
-    let detached = detach_disk(&tool, &dir, &disk, Some(&volume));
+    let (detached, _) = detach_disk(&tool, &dir, &disk, Some(&volume));
     assert_eq!(detached, Detached::Plain, "{:?}", calls(&log));
     assert_eq!(
         calls(&log),
