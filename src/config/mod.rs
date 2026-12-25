@@ -75,7 +75,7 @@ use config_file::ConfigFile;
 pub(crate) use config_file::{PENDING_SLOT_PREFIX, reserved_slot_reference};
 #[cfg(feature = "webui")]
 pub(crate) use pattern_grammar::check_backend_allowed_tools;
-pub(crate) use pattern_grammar::tool_pattern_matches;
+pub(crate) use pattern_grammar::{QualifiedTool, tool_pattern_matches};
 
 pub(crate) use env_overlay::StartupSlot;
 pub use env_overlay::{EnvOverlay, Evaluated, HomeResolver, LiveEnv, ResolvedEnvFiles, SystemHome};
