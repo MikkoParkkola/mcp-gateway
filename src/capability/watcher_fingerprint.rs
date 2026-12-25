@@ -195,5 +195,6 @@ pub(super) fn is_lock_path(dir: &Path, path: &Path) -> bool {
         && path
             .file_name()
             .and_then(|name| name.to_str())
-            .is_some_and(|name| name == "capabilities.lock" || name.starts_with(".."))
+            // Knock-out: no event of the lock or its projection counts.
+            .is_some_and(str::is_empty)
 }
