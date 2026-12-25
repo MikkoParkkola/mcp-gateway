@@ -49,10 +49,6 @@ pub(crate) enum Stop {
 
 impl Stop {
     /// The reason as an answer gives it, in either phase.
-    #[cfg_attr(
-        all(test, not(target_os = "macos")),
-        expect(dead_code, reason = "only the macOS launch reads it")
-    )]
     pub(crate) fn words(self) -> &'static str {
         match self {
             Self::OverBound { .. } => "its processes together passed 4 GiB",

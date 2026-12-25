@@ -1720,11 +1720,15 @@ function appliedSandboxText(isolation) {
   return parts.length ? 'Isolation applied: ' + parts.join('; ') + '.' : '';
 }
 
-// The processes the preview's end killed outside its group, by pid. Empty
-// when the answer names none.
+// What the preview's end killed: the preview itself, with the reason, and the
+// processes outside its group, by pid. One line each, none when the answer
+// names neither.
 function killedText(teardown) {
-  const killed = (teardown && teardown.killed) || [];
-  return killed.length ? `Killed after the preview, outside its process group: ${killed.join(', ')}.` : '';
+  const { cause, killed = [] } = teardown || {};
+  const lines = [];
+  if (cause) lines.push(`The preview was killed after it listed its tools: ${cause}.`);
+  if (killed.length) lines.push(`Killed after the preview, outside its process group: ${killed.join(', ')}.`);
+  return lines;
 }
 
 // A failed start leaves no claim about isolation on the panel.
@@ -1779,7 +1783,7 @@ async function startServerPreview(body, confirm, gen, start) {
   };
   renderPreviewTools(mergeTools(listing.tools || []), listing.withheld_tools || []);
   const killed = killedText(listing.preview && listing.preview.teardown);
-  if (killed) addPreviewPanel().prepend(previewEl('p', '', killed));
+  for (const line of killed.reverse()) addPreviewPanel().prepend(previewEl('p', '', line));
   const applied = appliedSandboxText(listing.preview && listing.preview.isolation);
   if (applied) addPreviewPanel().prepend(previewEl('p', 'sandbox-text', applied));
 }

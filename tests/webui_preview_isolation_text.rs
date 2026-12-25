@@ -214,7 +214,8 @@ console.log(JSON.stringify({ before, applied, missing, missingAll }));
 }
 
 /// The page names the processes a preview's end killed, by pid, in one line
-/// under the isolation text; with none to name it adds no line.
+/// under the isolation text, and says in one line why the preview itself was
+/// killed after its listing; with neither it adds no line.
 #[test]
 fn a_listing_names_the_processes_its_end_killed_and_only_then() {
     let shown = run_page(
@@ -227,7 +228,8 @@ const shownFor = async teardown => {
 };
 const none = await shownFor({ ms: 3 });
 const killed = await shownFor({ ms: 3, killed: [123, 124] });
-console.log(JSON.stringify({ none, killed }));
+const memory = await shownFor({ ms: 3, cause: 'its processes together passed 4 GiB' });
+console.log(JSON.stringify({ none, killed, memory }));
 ",
     );
     let (none, mut killed) = (strings(&shown["none"]), strings(&shown["killed"]));
@@ -237,6 +239,13 @@ console.log(JSON.stringify({ none, killed }));
         "Killed after the preview, outside its process group: 123, 124."
     );
     assert_eq!(killed, none, "nothing else changed");
+    let mut memory = strings(&shown["memory"]);
+    assert_eq!(memory.len(), none.len() + 1, "{memory:?}");
+    assert_eq!(
+        memory.remove(1),
+        "The preview was killed after it listed its tools: its processes together passed 4 GiB."
+    );
+    assert_eq!(memory, none, "nothing else changed");
 }
 
 /// PAGE.2: a failed start, refused or thrown, leaves no isolation claim; a

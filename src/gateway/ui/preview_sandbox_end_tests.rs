@@ -6,13 +6,19 @@
 use super::*;
 use crate::preview_sandbox::preview::Ended;
 
-/// One run of F1 whose end reports `ended`.
+/// One run of F1, which lists its tools, whose end reports `ended`.
 async fn run_ending(ended: Ended) -> Response {
-    let (_server, started) = f1(&[]);
-    seam::script(Scripted::started(started));
-    seam::end_as(ended);
-    confirmed(fresh_key(), None).await
+    run_f1_ending(&[], ended).await
 }
+
+/// One run of F1 with `knobs` whose end reports `ended`.
+async fn run_f1_ending(knobs: &[(&str, &str)], ended: Ended) -> Response {
+    seam::end_as(ended);
+    run_f1(knobs).await.1
+}
+
+/// F1 dying before it answers, as a server killed for its memory does.
+const DIES: &[(&str, &str)] = &[("ON_INIT", "kill")];
 
 /// A clean end that killed processes outside the preview's group names them.
 #[tokio::test(flavor = "current_thread")]
@@ -86,22 +92,44 @@ async fn an_unclean_end_names_the_processes_it_could_not_confirm() {
     .await;
 }
 
-/// A preview its memory watchdog killed says so, instead of the exit or the
-/// listing the route saw.
-#[tokio::test(flavor = "current_thread")]
-async fn a_preview_killed_for_its_memory_says_why() {
-    let response = run_ending(Ended {
+/// A clean end after the memory watchdog killed the preview.
+fn over_memory() -> Ended {
+    Ended {
         clean: true,
         cause: Some("its processes together passed 4 GiB"),
         ..Ended::default()
-    })
-    .await;
+    }
+}
+
+/// A preview its memory watchdog killed before it answered says so, with the
+/// status and the shape of any server that died before it answered.
+#[tokio::test(flavor = "current_thread")]
+async fn a_preview_killed_for_its_memory_says_why() {
+    let response = run_f1_ending(DIES, over_memory()).await;
+    let exited = PreviewFailure::Exited.status().as_u16();
+    assert_eq!(exited, 502, "premise: how a Linux server that dies answers");
     answered(
         response,
-        502,
+        exited,
         "the preview was killed: its processes together passed 4 GiB",
     )
     .await;
+}
+
+/// A listing finished before the watchdog's kill stands, as it does when a
+/// server exits just after its listing (`r5p`), and the answer still gives
+/// the kill's reason.
+#[tokio::test(flavor = "current_thread")]
+async fn a_listing_finished_before_the_memory_kill_answers_200_with_the_reason() {
+    seam::end_as(over_memory());
+    let (_server, response) = run_f1(&[("TOOLS", &two_tools())]).await;
+    let (status, body) = opened(response).await;
+    assert_eq!(status, 200, "body {body}");
+    assert_eq!(body["tools"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        body["preview"]["teardown"]["cause"],
+        json!("its processes together passed 4 GiB")
+    );
 }
 
 /// No answer about an end calls a process "stopped" or "gone", in a member's
@@ -113,18 +141,19 @@ async fn no_answer_about_an_end_says_stopped_or_gone() {
         killed: vec![123],
         ..Ended::default()
     };
-    let over_memory = Ended {
+    let unmeasured = Ended {
         cause: Some("its memory could not be measured"),
         ..named.clone()
     };
     let unclean = Ended {
         clean: false,
         left: vec![124],
-        ..over_memory.clone()
+        ..unmeasured.clone()
     };
-    for ended in [named, over_memory, unclean] {
+    for (dies, ended) in [(false, named), (true, unmeasured), (false, unclean)] {
         let shown = format!("{ended:?}");
-        let (_, body) = opened(run_ending(ended).await).await;
+        let knobs = if dies { DIES } else { &[] };
+        let (_, body) = opened(run_f1_ending(knobs, ended).await).await;
         let body = body.to_string();
         for word in ["stopped", "gone"] {
             assert!(!body.contains(word), "{word:?} after {shown}: {body}");
