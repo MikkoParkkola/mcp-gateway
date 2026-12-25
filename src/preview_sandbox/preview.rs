@@ -25,8 +25,8 @@ pub(crate) struct Ended {
     /// Processes an end that is not clean found and did not kill. Always
     /// empty on Linux.
     pub(crate) left: Vec<u32>,
-    /// The macOS scan did not settle, so processes it does not name may be
-    /// left. Always `false` on Linux.
+    /// The macOS kill, scan or reap did not settle, so processes this end
+    /// does not name may be left. Always `false` on Linux.
     pub(crate) unsettled: bool,
     /// Why the macOS memory watchdog ended the preview, in its fixed words;
     /// `None` when it did not. Always `None` on Linux.
@@ -91,8 +91,13 @@ impl Ended {
                 parts.push(format!("{what}: {}", pids.join(", ")));
             }
         }
-        if self.unsettled && self.left.is_empty() {
-            parts.push("it is not known which processes are left".to_owned());
+        if self.unsettled {
+            let others = if self.left.is_empty() {
+                "it is not known which processes are left"
+            } else {
+                "other processes may be left"
+            };
+            parts.push(others.to_owned());
         }
         if self.home_unconfirmed {
             parts.push("the cleanup of its home image was not confirmed".to_owned());
