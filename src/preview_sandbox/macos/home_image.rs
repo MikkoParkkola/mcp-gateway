@@ -699,12 +699,16 @@ fn detach_disk(
     // A refused forced detach can have unmounted the volume and left its
     // disk busy for a few seconds (measured on macOS 26.7.3 under load). The
     // plain tries then finish it, each behind its own fresh read, for as long
-    // as the forced detach's own time lasts; force is never used again.
+    // as the forced detach's own time lasts; force is never used again. A
+    // read that authorized none ends nothing either: the next one may.
     loop {
-        match plain_tries(tool, dir, disk, end).0 {
+        let ended = plain_tries(tool, dir, disk, end).0;
+        let left = end.saturating_duration_since(Instant::now());
+        match ended {
             Plain::Detached => return Detached::Forced,
-            Plain::Refused if Instant::now() < end => {}
-            Plain::Refused | Plain::NotTried => return Detached::Failed,
+            _ if left.is_zero() => return Detached::Failed,
+            Plain::NotTried => std::thread::sleep(PLAIN_PAUSE.min(left)),
+            Plain::Refused => {}
         }
     }
 }
