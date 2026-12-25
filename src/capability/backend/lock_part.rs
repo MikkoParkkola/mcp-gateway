@@ -252,6 +252,8 @@ impl CapabilityBackend {
     /// then the catalogue lock, then the lock state, never the reverse. A
     /// refresh holds only this guard and the lock state, never the catalogue.
     pub(crate) async fn hold_lock_refresh(&self) -> RefreshGuard<'_> {
+        #[cfg(test)]
+        super::super::op_gate::reach(super::super::op_gate::Step::Refresh);
         RefreshGuard {
             _held: self.lock_refresh.lock().await,
         }

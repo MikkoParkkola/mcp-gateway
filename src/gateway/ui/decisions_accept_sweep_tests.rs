@@ -127,49 +127,67 @@ async fn a_discarded_reload_leaves_the_replaced_version_unserved() {
 /// reviewed bytes it built under the old one, when an accept writes the new
 /// lock. The accept waits for that swap and then turns off what it brought:
 /// before its own reload has read anything, and after its answer, the replaced
-/// version is not served. Fails if the accept's sweep does not wait.
+/// version is not served. Fails if the accept does not wait: it then goes on
+/// to its own reload while the other still has to swap. Both are steps the
+/// accept reports, so how fast it runs decides nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_accept_turns_off_what_a_reload_past_its_last_look_swaps_in() {
     let (mut bench, item) = edited(&[], &[]).await;
     bench.stop_ticking().await;
-    let (bench, before) = (&bench, &lock_text(&bench));
+    let (bench, item) = (&bench, &item);
+    let id = item["id"].as_str().expect("an item id");
     // The reload has to build the reviewed bytes, and the accept to find the
     // later edit its item shows.
     std::fs::write(bench.file("s.yaml"), strict("served", "the reviewed text"))
         .expect("the reviewed bytes, back for the reload");
-    let mut during = None;
-    let (installed, (status, body)) = std::thread::scope(|scope| {
-        let (gate, arrived, release) = Gate::open(Step::Swap);
+    let bound = crate::test_wait::HANG_BOUND;
+    let (during, (status, body)) = std::thread::scope(|scope| {
+        let (swap, at_swap, let_swap) = Gate::open(Step::Swap);
         let reloading = scope.spawn(move || {
-            op_gate::arm_quiet(vec![gate]);
+            op_gate::arm_quiet(vec![swap]);
             runtime().block_on(bench.backend.reload()).is_ok()
         });
-        arrived
-            .recv_timeout(crate::test_wait::HANG_BOUND)
+        at_swap
+            .recv_timeout(bound)
             .expect("the reload is past its last look");
         std::fs::write(bench.file("s.yaml"), strict("served", "a later edit"))
             .expect("the later edit, back for the accept");
-        scope.spawn(move || {
-            let deadline = std::time::Instant::now() + crate::test_wait::HANG_BOUND;
-            while lock_text(bench) == *before {
-                assert!(std::time::Instant::now() < deadline, "no lock written");
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            // Gives an accept that does not wait the time to sweep too early;
-            // nothing observable says that this one waits.
-            // timing: absence
-            std::thread::sleep(Duration::from_secs(2));
-            release.send(()).expect("the reload still waits");
+        let (guard, at_guard, let_wait) = Gate::open(Step::Refresh);
+        let (acquire, at_acquire, let_acquire) = Gate::open(Step::Acquire);
+        let (load, at_load, let_load) = Gate::open(Step::Load);
+        let accepting = scope.spawn(move || {
+            op_gate::arm_quiet(vec![guard, acquire, load]);
+            runtime().block_on(bench.resolve_as(APPROVER, id, &accept(item)))
         });
-        let answer = accept_with_reload_held(bench, &item, || {
-            during = Some(served_now(bench, "served"));
-            touch_lock(bench);
-        });
-        (reloading.join().expect("the reload ends"), answer)
+        // The reload holds the guard until it has swapped, so an accept that
+        // asks for the guard waits for the swap. One that never asks turns up
+        // at its own reload instead.
+        let deadline = std::time::Instant::now() + bound;
+        while at_guard.try_recv().is_err() {
+            assert!(
+                at_acquire.try_recv().is_err(),
+                "the accept went on while a reload still had to swap in"
+            );
+            assert!(std::time::Instant::now() < deadline, "no accept arrived");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let_wait.send(()).expect("the accept is at the guard");
+        let_swap.send(()).expect("the reload still waits");
+        assert!(
+            reloading.join().expect("the reload ends"),
+            "the reload installed what it had built"
+        );
+        let_acquire.send(()).expect("the accept goes on");
+        at_load
+            .recv_timeout(bound)
+            .expect("the accept's own reload has not read anything");
+        let during = served_now(bench, "served");
+        touch_lock(bench);
+        let_load.send(()).expect("the accept's reload still waits");
+        (during, accepting.join().expect("the accept returns"))
     });
-    assert!(installed, "the reload installed what it had built");
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(during, Some(false), "off before the accept's own reload");
+    assert!(!during, "off before the accept's own reload");
     assert_eq!(body["reloaded"], false, "{body}");
     assert!(!served(bench, "served").await, "and off after the answer");
 }

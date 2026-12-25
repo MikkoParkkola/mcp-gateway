@@ -280,6 +280,7 @@ async fn a_data_swap_after_an_installs_last_look_is_picked_up_by_the_watcher() {
          and frees `two`; served now: {:?}",
         served()
     );
+    assert_eq!(listed(&backend), ["x.yaml"], "the new lock is in force");
     drop(tx);
 }
 
