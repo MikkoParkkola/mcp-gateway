@@ -79,11 +79,17 @@ pub(super) mod accepted_for_test {
     use std::sync::Mutex;
     use std::time::Duration;
 
-    static SEEN: Mutex<Vec<(SocketAddr, bool)>> = Mutex::new(Vec::new());
+    /// A connection by both its ends, server first: a client port alone may be
+    /// in use against two listeners.
+    type Ends = (SocketAddr, SocketAddr);
+
+    static SEEN: Mutex<Vec<(Ends, bool)>> = Mutex::new(Vec::new());
 
     pub(super) fn note(stream: &tokio::net::TcpStream) {
-        if let (Ok(peer), Ok(no_delay)) = (stream.peer_addr(), stream.nodelay()) {
-            SEEN.lock().expect("seen").push((peer, no_delay));
+        if let (Ok(here), Ok(peer), Ok(no_delay)) =
+            (stream.local_addr(), stream.peer_addr(), stream.nodelay())
+        {
+            SEEN.lock().expect("seen").push(((here, peer), no_delay));
         }
     }
 
@@ -91,11 +97,12 @@ pub(super) mod accepted_for_test {
     /// packets at once.
     pub(in crate::gateway::server) async fn sends_at_once(addr: SocketAddr) -> bool {
         let client = tokio::net::TcpStream::connect(addr).await.expect("connect");
-        let me = client.local_addr().expect("local addr");
+        let server = client.peer_addr().expect("peer addr");
+        let ends = (server, client.local_addr().expect("local addr"));
         let accepted = async {
             loop {
                 let seen = SEEN.lock().expect("seen").clone();
-                if let Some((_, no_delay)) = seen.into_iter().find(|s| s.0 == me) {
+                if let Some((_, no_delay)) = seen.into_iter().find(|s| s.0 == ends) {
                     return no_delay;
                 }
                 tokio::time::sleep(Duration::from_millis(5)).await;

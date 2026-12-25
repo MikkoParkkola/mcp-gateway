@@ -95,8 +95,8 @@ impl super::WebSocketTransport {
 /// An upgraded connection, as `connect_async` returns it.
 pub(super) type Upgraded = (WebSocketStream<MaybeTlsStream<TcpStream>>, Response);
 
-/// Open the upgrade for `request` under `destination`. Either way the socket
-/// sends small packets at once instead of holding them for an acknowledgement.
+/// Open the upgrade for `request` under `destination`. Either way asks for a
+/// socket that sends small packets at once, not after an acknowledgement.
 pub(super) async fn connect(
     request: Request,
     destination: DestinationPolicy,
