@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! A capability may send its key in the URL's query. When its provider's
-//! answer cannot be read, the answer on `/mcp` and the audit log say so
-//! without that key, raw or encoded.
+//! answer cannot be read, the answer on `/mcp`, the audit log and the
+//! gateway's log say so without that key, raw or encoded.
 
 use std::io::Write as _;
 use std::sync::{Arc, Mutex};
@@ -16,6 +16,7 @@ use crate::capability::{CapabilityBackend, CapabilityExecutor, parse_capability}
 use crate::gateway::meta_mcp::grant_audit_fixture::{entries, logger};
 use crate::gateway::router::direct_guards_fixture::{Answer, fixture_logged};
 use crate::security::audit::AuditFailurePolicy;
+use crate::test_log_capture::capture_at;
 
 /// Encoding changes some of its characters; [`MARKS`] survive in both forms.
 const KEY: &str = "k3y/with+odd&chars";
@@ -26,9 +27,17 @@ const MARKS: [&str; 3] = ["k3y", "odd&", "26chars"];
 #[derive(Clone, Copy, Debug)]
 enum Source {
     AuthParam,
+    RestEndpoint,
     GraphqlEndpoint,
     JsonrpcEndpoint,
 }
+
+const ALL: [Source; 4] = [
+    Source::AuthParam,
+    Source::RestEndpoint,
+    Source::GraphqlEndpoint,
+    Source::JsonrpcEndpoint,
+];
 
 /// What the provider sends with a 200.
 #[derive(Clone, Copy, Debug)]
@@ -70,6 +79,7 @@ fn capability_yaml(source: Source, port: u16, key_file: &str) -> String {
             String::new(),
             "",
         ),
+        Source::RestEndpoint => (String::new(), "rest", format!("?key={ENCODED}"), ""),
         Source::GraphqlEndpoint => (
             String::new(),
             "graphql",
@@ -85,64 +95,96 @@ fn capability_yaml(source: Source, port: u16, key_file: &str) -> String {
     )
 }
 
-/// Every URL key and every unreadable answer: the caller learns that the read
-/// failed, and neither its answer nor the audit log holds the key.
-#[tokio::test]
-async fn an_unreadable_answer_keeps_the_url_key_out_of_the_callers_answer() {
+/// Where one failed call may show the key.
+struct Shown {
+    answer: String,
+    audit: String,
+    /// The gateway's log at DEBUG while the call ran.
+    log: String,
+}
+
+/// Call `keyed` through `/mcp`; its provider sends `unreadable`.
+fn failed_call(source: Source, unreadable: Unreadable) -> Shown {
     let mut key_file = tempfile::NamedTempFile::new().expect("a key file");
     write!(key_file, "{}", json!({ "key": KEY })).expect("writes");
     let key_path = key_file.path().to_string_lossy().into_owned();
+    let queries: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = Arc::clone(&queries);
+    let provider = axum::Router::new().fallback(move |uri: Uri| {
+        let query = uri.query().unwrap_or_default().to_owned();
+        seen.lock().expect("queries").push(query);
+        async move { unreadable.response() }
+    });
+    let log_dir = crate::test_dir_keep::kept_tempdir();
 
-    for source in [
-        Source::AuthParam,
-        Source::GraphqlEndpoint,
-        Source::JsonrpcEndpoint,
-    ] {
-        for answer in [Unreadable::Page, Unreadable::Cut] {
-            let case = format!("{source:?} {answer:?}");
-            let queries: Arc<Mutex<Vec<String>>> = Arc::default();
-            let seen = Arc::clone(&queries);
-            let provider = axum::Router::new().fallback(move |uri: Uri| {
-                let query = uri.query().unwrap_or_default().to_owned();
-                seen.lock().expect("queries").push(query);
-                async move { answer.response() }
-            });
-            let port = crate::test_fixture_host::serve_https(provider).await;
+    // Built by hand: the log capture is per thread and takes a plain closure.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let fx = runtime.block_on(async {
+        let port = crate::test_fixture_host::serve_https(provider).await;
+        let client = crate::test_fixture_host::fixture_client(crate::test_wait::HANG_BOUND);
+        let caps = Arc::new(CapabilityBackend::new(
+            CAPS,
+            Arc::new(CapabilityExecutor::new().with_test_http_client(client)),
+        ));
+        let yaml = capability_yaml(source, port, &key_path);
+        caps.register_capability(parse_capability(&yaml).expect("parses"))
+            .expect("registers");
+        let audit = logger(&log_dir, AuditFailurePolicy::FailClosed);
+        fixture_logged(Answer::Ok, Arc::clone(&audit), |mut meta| {
+            meta.enable_transparency_log(audit);
+            meta.set_capabilities(caps);
+            meta
+        })
+        .await
+    });
+    let arguments = json!({"server": CAPS, "tool": "keyed", "arguments": {}});
+    let (answer, log) = capture_at(tracing::Level::DEBUG, || {
+        runtime.block_on(call(&fx, "/mcp", "gateway_invoke", arguments))
+    });
+    let shown = Shown {
+        answer: answer.to_string(),
+        audit: serde_json::to_string(&entries(&log_dir)).expect("serialises"),
+        log,
+    };
 
-            let client = crate::test_fixture_host::fixture_client(crate::test_wait::HANG_BOUND);
-            let caps = Arc::new(CapabilityBackend::new(
-                CAPS,
-                Arc::new(CapabilityExecutor::new().with_test_http_client(client)),
-            ));
-            let yaml = capability_yaml(source, port, &key_path);
-            caps.register_capability(parse_capability(&yaml).expect("parses"))
-                .expect("registers");
-            let log_dir = crate::test_dir_keep::kept_tempdir();
-            let log = logger(&log_dir, AuditFailurePolicy::FailClosed);
-            let fx = fixture_logged(Answer::Ok, Arc::clone(&log), |mut meta| {
-                meta.enable_transparency_log(log);
-                meta.set_capabilities(caps);
-                meta
-            })
-            .await;
+    let queries = queries.lock().expect("queries").clone();
+    assert_eq!(queries, [format!("key={ENCODED}")], "premise: the key went");
+    let (answer, audit) = (&shown.answer, &shown.audit);
+    assert!(answer.contains(unreadable.reason()), "premise: {answer}");
+    assert!(audit.contains("keyed"), "premise: {audit}");
+    shown
+}
 
-            let body = call(
-                &fx,
-                "/mcp",
-                "gateway_invoke",
-                json!({"server": CAPS, "tool": "keyed", "arguments": {}}),
-            )
-            .await
-            .to_string();
-            let queries = queries.lock().expect("queries").clone();
-            assert_eq!(queries, [format!("key={ENCODED}")], "premise: {case}");
-            assert!(body.contains(answer.reason()), "premise: {case}: {body}");
-            let records = serde_json::to_string(&entries(&log_dir)).expect("serialises");
-            assert!(records.contains("keyed"), "premise: {case}: {records}");
-            for mark in MARKS {
-                assert!(!body.contains(mark), "{case}: the answer: {body}");
-                assert!(!records.contains(mark), "{case}: the log: {records}");
-            }
+fn assert_no_key(text: &str, place: &str) {
+    for mark in MARKS {
+        assert!(!text.contains(mark), "{place} holds the key: {text}");
+    }
+}
+
+/// Every URL key and every unreadable answer: the caller learns that the read
+/// failed, and neither its answer nor the audit log holds the key.
+#[test]
+fn an_unreadable_answer_keeps_the_url_key_out_of_the_callers_answer() {
+    for source in ALL {
+        for unreadable in [Unreadable::Page, Unreadable::Cut] {
+            let shown = failed_call(source, unreadable);
+            assert_no_key(&shown.answer, &format!("{source:?} {unreadable:?}: answer"));
+            assert_no_key(&shown.audit, &format!("{source:?} {unreadable:?}: audit"));
         }
+    }
+}
+
+/// The same for the gateway's own log, down to DEBUG.
+#[test]
+fn a_call_keeps_the_url_key_out_of_the_debug_log() {
+    for source in ALL {
+        let log = failed_call(source, Unreadable::Page).log;
+        if matches!(source, Source::AuthParam | Source::RestEndpoint) {
+            assert!(log.contains("Executing REST request"), "premise: {log}");
+        }
+        assert_no_key(&log, &format!("{source:?}: the log"));
     }
 }
