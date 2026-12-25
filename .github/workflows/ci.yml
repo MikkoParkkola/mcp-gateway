@@ -1710,7 +1710,7 @@ jobs:
           python3 scripts/release/upgrading_fragments.py assemble --dry-run > "$RUNNER_TEMP/UPGRADING-4.0.md"
           export UPGRADING_DOC="$RUNNER_TEMP/UPGRADING-4.0.md"
           # The lib target (upgrade_notice_tests) runs from the shared binary in lib-b (test-shards-lib).
-          for target in "--test upgrading_summary_rows"; do
+          for target in "--test upgrading_summary_rows --test upgrading_entry --test mik_8783_docs --test preview_sandbox_docs"; do
             echo "phase compile: $target at $(date -u +%T), runner user processes: $(ps -u "$(id -u)" -o pid= | wc -l), memory MB: $(free -m | awk '/^(Mem|Swap):/ {printf "%s total %s used %s free %s; ", $1, $2, $3, $4}')"
             # shellcheck disable=SC2086 # $target is two words on purpose
             scripts/ci/with-memory-log.sh cargo test --all-features $target --no-run
@@ -2549,6 +2549,10 @@ jobs:
         run: python3 scripts/release/test_surface_upgrading.py
       - name: Every pending UPGRADING fragment is well formed, and no new item is numbered (MIK-8185)
         run: python3 scripts/release/upgrading_fragments.py check
+      - name: The release notes list every upgrade item that can refuse the start
+        run: python3 scripts/release/notes_refusals.py check
+      - name: Every version site and pre-release literal agrees with Cargo.toml
+        run: python3 scripts/release/check_version_sites.py
       # The pre-push gate's own tests (MIK-8410.DRIFT.1): the workflow scanner
       # and its drift buckets, and the runner's fail-closed rows. Above the
       # wiring-mutation step, which the harness anchors as the job's last.

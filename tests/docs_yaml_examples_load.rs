@@ -394,7 +394,13 @@ fn every_documented_gateway_yaml_example_loads() {
     assert!(checked.contains(&a2a.at), "{} was not checked", a2a.at);
     // Each source the guard promises gives at least one checked example, so a
     // source that stopped being read cannot pass unnoticed.
+    // No fragment is pending once release preparation has folded them into the
+    // guide, which `docs/` covers.
+    let pending = blocks.iter().any(|b| b.at.starts_with("upgrading.d/"));
     for source in ["README.md:", "docs/", "upgrading.d/", "src/config/"] {
+        if source == "upgrading.d/" && !pending {
+            continue;
+        }
         assert!(
             checked.iter().any(|at| at.starts_with(source)),
             "no example from {source} was checked"
