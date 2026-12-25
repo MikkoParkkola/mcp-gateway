@@ -1,0 +1,98 @@
+name: Cache memory probe (throwaway)
+
+# One trimmed job for the cache memory change: its rows green, the same rows
+# red with the old behaviour put back, and the real binary's footprint.
+on:
+  push:
+    branches: ["throwaway/cache-memory-1"]
+
+concurrency:
+  group: cache-memory-probe
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  probe:
+    name: Cache memory rows and footprint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          components: clippy, rustfmt
+      - uses: ./.github/actions/add-swap
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Check without default features
+        if: ${{ !cancelled() }}
+        run: cargo check --all-targets --no-default-features
+        env:
+          MCP_GATEWAY_TEST_PART: "0"
+      - name: Heap row, green
+        if: ${{ !cancelled() }}
+        run: cargo test --test cache_memory -- --nocapture
+      - name: Library rows, green
+        if: ${{ !cancelled() }}
+        run: |
+          set +e
+          failed=0
+          for row in "3 cache::" "3 unsafe_allowlist" "4 answer_sweep" "1 capability::cache_"; do
+            part=${row%% *} filter=${row#* }
+            MCP_GATEWAY_TEST_PART="$part" python3 scripts/ci/shard_tests.py with-home -- cargo test --lib -- "$filter" || failed=1
+          done
+          exit "$failed"
+      - name: The gateway with the change
+        if: ${{ !cancelled() }}
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: "2"
+          CARGO_TARGET_DIR: target/probe
+        run: |
+          cargo build --bin mcp-gateway
+          cp target/probe/debug/mcp-gateway "$RUNNER_TEMP/gateway-new"
+      - name: The gateway as it was
+        if: ${{ !cancelled() }}
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: "2"
+        run: |
+          git worktree add -q "$RUNNER_TEMP/base" 9fa1f55ac4332ecd4ae29f777f2951cef3582e3a
+          here=$PWD
+          cd "$RUNNER_TEMP/base"
+          CARGO_TARGET_DIR="$here/target/probe" cargo build --bin mcp-gateway
+          cp "$here/target/probe/debug/mcp-gateway" "$RUNNER_TEMP/gateway-old"
+      - name: Footprint
+        if: ${{ !cancelled() }}
+        run: |
+          set +e
+          failed=0
+          python3 cache-probe/probe.py old "$RUNNER_TEMP/gateway-old" || failed=1
+          python3 cache-probe/probe.py new "$RUNNER_TEMP/gateway-new" || failed=1
+          exit "$failed"
+      - name: The same rows with the old behaviour put back must fail
+        if: ${{ !cancelled() }}
+        run: |
+          set +e
+          python3 cache-probe/as_before.py || exit 1
+          wrong=0
+          red() {
+            "$@" > red.log 2>&1
+            rc=$?
+            grep -E '^test |test result|panicked|assertion|left:|right:|bytes' red.log
+            [ "$rc" -ne 0 ] || { echo "::error::green with the old behaviour: $*"; wrong=1; }
+            grep -q '^error' red.log && ! grep -q 'test result' red.log && { cat red.log; wrong=1; }
+          }
+          red cargo test --test cache_memory -- --nocapture
+          for row in "3 cache::limits_tests" "4 answer_sweep" "1 capability::cache_"; do
+            export MCP_GATEWAY_TEST_PART=${row%% *}
+            red python3 scripts/ci/shard_tests.py with-home -- cargo test --lib -- "${row#* }"
+          done
+          exit "$wrong"
