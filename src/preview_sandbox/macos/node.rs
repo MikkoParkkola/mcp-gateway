@@ -144,12 +144,12 @@ impl Node {
                 let prefix = Path::new(HOMEBREW);
                 Rules {
                     trees: vec![
-                        prefix.to_path_buf(),
+                        prefix.join("Cellar"),
                         prefix.join("opt"),
                         self.npm_package(),
                     ],
                     files: Vec::new(),
-                    denies: Vec::new(),
+                    denies: vec![prefix.join("etc"), prefix.join("var")],
                     openssl: true,
                 }
             }
