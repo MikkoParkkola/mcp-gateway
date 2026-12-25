@@ -614,10 +614,16 @@ fn a_prepared_folder_whose_lock_file_is_gone_is_left_for_a_new_one() {
     let tool = clean_root_tool(temp.path());
     let first = super::super::root_acl::prepare_with(&tool, temp.path()).expect("prepared");
     let old = first.folder().path().to_path_buf();
+    let preview = old.join("p");
+    std::fs::create_dir(&preview).expect("a preview in it");
+    std::fs::write(preview.join("marker"), b"x").expect("a file in the preview");
     std::fs::remove_file(old.with_extension("lock")).expect("the lock file is taken away");
     let second = super::super::root_acl::prepare_with(&tool, temp.path()).expect("prepared again");
     let new = second.folder().path();
     assert!(new.is_dir() && new != old, "a new folder: {new:?}");
     assert!(new.with_extension("lock").is_file(), "with its lock file");
-    assert!(old.is_dir(), "the folder still in use is not touched");
+    assert!(
+        preview.join("marker").is_file(),
+        "the preview still in the old folder is not touched"
+    );
 }
