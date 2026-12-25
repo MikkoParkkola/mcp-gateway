@@ -363,9 +363,6 @@ fn approve_with(
     // The lock is the ground truth: an outcome that cannot be recorded leaves
     // an intent with no outcome, which reads as "outcome unknown".
     let recorded = record(&plan, &Stage::Committed(lock_digest));
-    // Knock-out: the lock file is free once the write is done; another file is held on in its place.
-    drop(sidecar);
-    let sidecar = ExclusiveFileLock::acquire(&dir.join(".knock-out.lock")).expect("knock-out");
     Ok(Written::new(entry, next, recorded, sidecar))
 }
 

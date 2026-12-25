@@ -432,7 +432,10 @@ impl CapabilityWatcher {
                 tokio::select! {
                     maybe = event_rx.recv(), if state.events_open => {
                         if let Some(()) = maybe {
-                            Self::on_file_event(&mut state);
+                            // Knock-out: what it hears during an install is forgotten.
+                            if !backend.installing() {
+                                Self::on_file_event(&mut state);
+                            }
                         } else {
                             state.events_open = false;
                             warn!(
@@ -756,10 +759,7 @@ impl CapabilityWatcher {
             // Stage 2: the reload itself.
             stage.store(2, std::sync::atomic::Ordering::SeqCst);
             info!(backend = %backend.name, "Hot-reloading capabilities...");
-            // Knock-out: turns off what the new lock refuses and builds nothing.
-            backend.refresh_lock().await;
-            let off = backend.sweep_refused().await.len();
-            let reloaded = match Ok::<usize, crate::Error>(off) {
+            let reloaded = match backend.reload().await {
                 Ok(count) => {
                     info!(
                         backend = %backend.name,
