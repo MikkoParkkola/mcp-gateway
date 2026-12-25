@@ -273,9 +273,9 @@ console.log(JSON.stringify(cases.map(appliedSandboxText)));
 }
 
 /// No macOS text calls a process gone or stopped, or its end clean: neither
-/// the page before and after a full macOS answer, nor any text in the macOS
-/// sandbox's own source. "teardown stopped" there is a log line about the
-/// teardown.
+/// the page before and after a full macOS answer, nor any text in the source
+/// of the macOS sandbox and of the preview's answers. "teardown stopped" there
+/// is a log line about the teardown.
 #[test]
 fn no_macos_text_says_gone_stopped_or_clean() {
     let claim = regex::Regex::new(r"(?i)\b(gone|stops|stopped|clean)\b").expect("a pattern");
@@ -298,10 +298,18 @@ console.log(JSON.stringify([planned, visible()]));
 
     let literal =
         regex::Regex::new(r##"(?s)r#".*?"#|'\\?"'|"(?:[^"\\]|\\.)*""##).expect("a pattern");
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/preview_sandbox/macos");
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let dir = src.join("preview_sandbox/macos");
+    let answers = [
+        "preview_sandbox/preview.rs",
+        "gateway/ui/preview_command.rs",
+    ];
     let mut texts = 0;
-    for entry in std::fs::read_dir(dir).expect("the macOS sandbox's source") {
-        let path = entry.expect("an entry").path();
+    for path in std::fs::read_dir(dir)
+        .expect("the macOS sandbox's source")
+        .map(|entry| entry.expect("an entry").path())
+        .chain(answers.map(|file| src.join(file)))
+    {
         let name = path.file_name().expect("a name").to_string_lossy();
         if !name.ends_with(".rs") || name.ends_with("tests.rs") {
             continue;
