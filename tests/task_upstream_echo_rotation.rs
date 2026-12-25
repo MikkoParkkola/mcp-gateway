@@ -443,6 +443,10 @@ async fn a_parked_prompt_echoing_the_injected_secret_stays_redacted_across_a_res
     );
     for text in [asked.to_string(), parked.to_string()] {
         assert!(!text.contains(OLD), "the parked round holds it: {text}");
+        assert!(
+            text.contains("continue with key [redacted]"),
+            "the parked round lost its prompt: {text}"
+        );
     }
 
     let second = keyed_config(root.path(), "second.yaml", &peer, NEW);

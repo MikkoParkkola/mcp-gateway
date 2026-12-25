@@ -15,7 +15,9 @@ for (const button of document.querySelectorAll("button[data-account]")) {
         redirect: "error",
       });
       ok = answer.ok;
-      const { provider_revocation } = await answer.json();
+      const { local_status, provider_revocation } = await answer.json();
+      // A 503 whose audit record failed still says the account was disconnected.
+      ok ||= local_status === "revoked";
       ended = ["confirmed", "not_applicable"].includes(provider_revocation);
     } catch (_) {}
     button.textContent = ok ? "Disconnected" : "Failed; reload and retry";

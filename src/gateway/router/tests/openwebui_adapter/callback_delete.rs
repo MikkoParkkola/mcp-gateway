@@ -134,8 +134,9 @@ async fn the_page_warns_when_the_provider_may_still_grant_access() {
 }
 
 /// The answers the row above does not produce: Google deliberately not asked,
-/// nothing held to revoke, a cut-off answer, a refused disconnect, and a
-/// redirect, after which nobody knows whether anything was disconnected.
+/// nothing held to revoke, a cut-off answer, a refused disconnect, a redirect,
+/// after which nobody knows whether anything was disconnected, and a 503 for
+/// the audit record alone, when the account is already disconnected.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_page_never_claims_more_than_the_answer_says() {
     for (status, body, label, warned) in [
@@ -159,6 +160,18 @@ async fn the_page_never_claims_more_than_the_answer_says() {
             false,
         ),
         (StatusCode::FOUND, "", "Failed; reload and retry", false),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            r#"{"schema_version":"accounts.v1","error":{"code":"audit_unavailable","message":"audit_unavailable","retryable":true},"local_status":"revoked","provider_revocation":"failed"}"#,
+            "Disconnected",
+            true,
+        ),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            r#"{"schema_version":"accounts.v1","error":{"code":"audit_unavailable","message":"audit_unavailable","retryable":true},"local_status":"revoked","provider_revocation":"confirmed"}"#,
+            "Disconnected",
+            false,
+        ),
     ] {
         let (shown, after) = shown_for(status, body).await;
         assert_eq!(shown, label, "{body}");
