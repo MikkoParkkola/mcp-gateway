@@ -212,8 +212,8 @@ impl AuthorizationServerMetadata {
         }
         Err(Error::OAuth(format!(
             "'{name}' cannot sign in: its sign-in server does not announce S256 (PKCE). \
-             Ask that server's operator to add S256 to code_challenge_methods_supported \
-             in its OAuth metadata"
+             Ask that server's operator to support S256, then list it in \
+             code_challenge_methods_supported in its OAuth metadata"
         )))
     }
 }
