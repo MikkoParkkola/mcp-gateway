@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Throwaway branch only. Diagnostic, grades nothing. The one-line question for
-# clients that accept an event stream. A v3.5.0, X the line's tip, Y the tip
-# with stream.patch (the notification receiver dropped before its sender),
-# all on one machine. Two cases: "quiet" (no notification during the call) and
-# "note" (one). One client, 300 calls a pass, order rotating every round.
+# Throwaway branch only. Diagnostic, grades nothing. What the notification fix
+# saves. A v3.5.0, X the line, Y the fix on that same commit, plus stream.patch
+# for the event-stream path, all on one machine. Three cases: "json" (a plain
+# answer), "quiet" (an event stream, no notification) and "note" (one).
+# One client, 300 calls a pass, order rotating every round.
 set -uo pipefail
 
 HERE="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(CDPATH= cd -- "$HERE/../.." && pwd)"
 HARNESS="$REPO/benchmarks/workload"
 OUT="${1:?output dir required}"; mkdir -p "$OUT/config"
-TIP=facce393c1; CALLS=300; REPS=21; TRACES=2; PORT=29450
+TIP=0516bc27d4; FIX=ec22bace6b; CALLS=300; REPS=21; TRACES=2; PORT=29450
 FEATURES="a2a,webui,config-export,cost-governance,firewall,discovery,semantic-search,tool-profiles,metrics"
 
 CONFIG="$OUT/config/gateway.yaml"
@@ -51,7 +51,8 @@ start_gw() {
 
 client() {
   local l="$1" case="$2"; shift 2
-  local flags=(--stream); if [[ "$case" == note ]]; then flags+=(--progress); fi
+  local flags=(); if [[ "$case" != json ]]; then flags+=(--stream); fi
+  if [[ "$case" == note ]]; then flags+=(--progress); fi
   python3 "$HERE/count_client.py" "$PORT" --calls "$CALLS" "${flags[@]}" "$@" \
     > "$OUT/$l.client.json" 2> "$OUT/$l.client.err" || { echo "void: client $l"; cat "$OUT/$l.client.err"; exit 3; }
 }
@@ -78,8 +79,8 @@ rounds() {
 
 build A v3.5.0 || { echo "void: v3.5.0 did not build"; exit 3; }
 build X "$TIP" || { echo "void: the tip did not build"; exit 3; }
-build Y "$TIP" "$HERE/stream.patch" || { echo "void: the patched tip did not build"; exit 3; }
-for case in quiet note; do
+build Y "$FIX" "$HERE/stream.patch" || { echo "void: the patched tip did not build"; exit 3; }
+for case in json quiet note; do
   rounds plain "$REPS" "$case"
   rounds trace "$TRACES" "$case"
   python3 "$HERE/stream.py" "$OUT" "$REPS" "$TRACES" "$case"

@@ -1,8 +1,9 @@
-name: Perf idle (diagnostic)
+name: Perf notification fix (diagnostic)
 
-# Throwaway branch only, never merged. What an idle gateway does, in
-# instructions, before and after the idle tick fix. x86, as in the stage
-# count. One job, both commits one after the other. Grades nothing.
+# Throwaway branch only, never merged. One job, three builds on one machine:
+# v3.5.0, 0516bc27d4 and the notification fix ec22bace6b on top of it. Three
+# cases: a plain answer, an event stream, an event stream with one
+# notification. Grades nothing.
 on:
   push:
     branches: ["throwaway/perf-handover-*"]
@@ -15,10 +16,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  idle:
-    name: Idle (grades nothing)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
+  fix:
+    name: Notification fix (grades nothing)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,25 +29,21 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q valgrind
+          sudo apt-get install -y -q strace
           sudo sysctl -w kernel.yama.ptrace_scope=0
-      - name: Count both commits (diagnostic)
-        env:
-          INSTR_PASSES: "0"
-          INSTR_IDLE: idle idlefind
-          INSTR_IDLE_SECS: "40"
-        run: |
-          for ref in 3cd2f23b7f 74ee86cc94; do
-            INSTR_REF="$ref" bash benchmarks/workload-trial/instr.sh "$RUNNER_TEMP/count/$ref"
-          done
+      - name: Compare (diagnostic)
+        run: bash benchmarks/workload-trial/stream.sh "$RUNNER_TEMP/count"
       - name: Keep the counts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: idle
+          name: stream
           path: |
-            ${{ runner.temp }}/count/*/*.json
-            ${{ runner.temp }}/count/*/*.txt
-            ${{ runner.temp }}/count/*/*.out
-            ${{ runner.temp }}/count/*/*.sha
+            ${{ runner.temp }}/count/*.json
+            ${{ runner.temp }}/count/*.txt
+            ${{ runner.temp }}/count/*.log
+            ${{ runner.temp }}/count/*.t0
+            ${{ runner.temp }}/count/*.t1
+            ${{ runner.temp }}/count/*.sha
+            ${{ runner.temp }}/count/*.err
           retention-days: 30

@@ -54,9 +54,9 @@ if __name__ == "__main__":
             with open(out / f"{l}.strace.log", errors="replace") as f:
                 r["wakes_after_last_write"].append(wakes_after_last_write(f, t0, t1))
     (out / f"stream-{case}.json").write_text(json.dumps({"seen": seen, "rows": rows}, indent=1))
-    want = 1 if case == "note" else 0
+    want = {"json": (0, 0), "quiet": (1, 0), "note": (1, 1)}[case]
     for arm in "XY":
-        if seen[arm] != {"streams": [1], "notifications": [want]}:
+        if seen[arm] != {"streams": [want[0]], "notifications": [want[1]]}:
             print(f"VOID {case}: arm {arm} did not take the path meant: {seen[arm]}")
     print(f"== {case}: per call seen by the client {seen}")
     for key in rows["A"]:
