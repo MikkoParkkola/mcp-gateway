@@ -134,7 +134,7 @@ fn parallel_evictions_drop_one_eighth_between_them() {
             });
         }
     });
-    // Each may have asked just before the last removal: seven too many at most.
+    // By reasoning, not from a run: at 701 all eight may ask, then each drops one.
     let left = cache.stats().size;
     assert!((693..=700).contains(&left), "{left} answers stay");
 }
