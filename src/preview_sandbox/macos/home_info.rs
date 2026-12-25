@@ -86,7 +86,7 @@ impl Attached {
 /// whose path cannot be resolved is another image (ours exists, so an
 /// alias of it would resolve), unless it ends in our preview folder's name
 /// and our file name: then the read is `Unknown`. Our own path failing to
-/// resolve, an entry with no path, and anything unexpected in our own entry
+/// resolve, an entry with no path or an empty one, and anything unexpected in our own entry
 /// or in the plist's form give `Unknown`; the disks of an entry that is
 /// clearly another image are not read.
 pub(crate) fn binding(printed: &[u8], image: &Path) -> Binding {
@@ -104,9 +104,13 @@ pub(crate) fn binding(printed: &[u8], image: &Path) -> Binding {
         let Plist::Dict(entry) = entry else {
             return Binding::Unknown;
         };
+        // Missing or empty, it does not say whose image this is.
         let Some(Plist::Str(path)) = lookup(entry, "image-path") else {
             return Binding::Unknown;
         };
+        if path.is_empty() {
+            return Binding::Unknown;
+        }
         let same = Path::new(path) == image
             || match std::fs::canonicalize(path) {
                 Ok(resolved) => resolved == image,

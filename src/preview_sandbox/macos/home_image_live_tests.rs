@@ -614,29 +614,33 @@ fn forced_in(log: &str) -> (usize, usize) {
 /// A tool as `hdiutil` was measured on macOS 26.7.3 under load: a forced
 /// detach can unmount the volume and still end 16 with "Resource busy", the
 /// disk left attached for up to about 3 s. Here every plain detach before
-/// it is refused, and so are the first `refused` after it; then the real
-/// tool. The detaches go to `log`.
+/// it is refused, and so are the first `refused` after it, and the first
+/// `unreadable` listings after it fail; then the real tool. The detaches go
+/// to `log`, and what the forced one did to `<log>.left`: [`HALF_DONE`].
 fn half_forced(
     base: &std::path::Path,
     home: &std::path::Path,
     log: &std::path::Path,
-    refused: u32,
+    (refused, unreadable): (u32, u32),
 ) -> Hdiutil {
-    let after = base.join("after-the-forced");
     let mut tool = fake(
         base,
         &format!(
-            "if [ \"$1\" = detach ]; then echo \"$*\" >> '{log}'\n\
+            "for a; do last=$a; done\n\
+             after='{log}.after'; reads='{log}.reads'\n\
+             if [ \"$1\" = detach ]; then echo \"$*\" >> '{log}'\n\
                case \" $* \" in *' -force '*)\n\
-                 : > '{after}'; /usr/sbin/diskutil unmount '{home}' > /dev/null 2>&1;;\n\
-               *) if [ -e '{after}' ]; then echo x >> '{after}'\n\
-                 [ $(wc -l < '{after}') -gt {refused} ] && exec /usr/bin/hdiutil \"$@\"; fi;;\n\
+                 : > \"$after\"; /usr/sbin/diskutil unmount force '{home}' > /dev/null 2>&1\n\
+                 echo \"unmounted $?, disk $([ -e \"$last\" ] && echo left)\" > '{log}.left';;\n\
+               *) if [ -e \"$after\" ]; then echo x >> \"$after\"\n\
+                 [ $(wc -l < \"$after\") -gt {refused} ] && exec /usr/bin/hdiutil \"$@\"; fi;;\n\
                esac\n\
                echo 'hdiutil: detach failed - Resource busy' >&2; exit 16\n\
              fi\n\
+             if [ -e \"$after\" ]; then echo x >> \"$reads\"\n\
+               [ $(wc -l < \"$reads\") -le {unreadable} ] && exit 1; fi\n\
              exec /usr/bin/hdiutil \"$@\"\n",
             log = log.display(),
-            after = after.display(),
             home = home.display()
         ),
     );
@@ -646,29 +650,38 @@ fn half_forced(
     tool
 }
 
-/// Kills "a refused forced detach is the end" and "only three more tries":
-/// the forced detach unmounts the volume but leaves its disk, and the fourth
-/// plain detach after it finishes the job.
+/// What [`half_forced`] must have left for a row to show its case.
+const HALF_DONE: &str = "unmounted 0, disk left\n";
+
+/// Kills "a refused forced detach is the end", "only three more tries" and
+/// "one unreadable listing ends them": the forced detach unmounts the volume
+/// but leaves its disk, and a plain one finishes the job, the fourth after
+/// it or the first once a listing can be read again.
 #[test]
 fn a_forced_detach_that_leaves_the_disk_is_finished_by_a_plain_one() {
     let _serial = serial();
-    let (temp, dir, path) = preview_dir();
-    let tool = Hdiutil::system();
-    let (image, temp) = real_image(&tool, dir, temp);
-    let log = temp.path().join("detaches");
-    let half = half_forced(temp.path(), &path.join("home"), &log, 3);
-    let (detached, warnings) = crate::test_log_capture::capture_warnings(|| image.detach(&half));
-    if detached == Detached::Failed && image.detach(&tool) == Detached::Failed {
-        keep(temp);
+    for later in [(3, 0), (0, 1)] {
+        let (temp, dir, path) = preview_dir();
+        let tool = Hdiutil::system();
+        let (image, temp) = real_image(&tool, dir, temp);
+        let log = temp.path().join("detaches");
+        let half = half_forced(temp.path(), &path.join("home"), &log, later);
+        let (detached, warnings) =
+            crate::test_log_capture::capture_warnings(|| image.detach(&half));
+        let left = std::fs::read_to_string(log.with_extension("left")).unwrap_or_default();
+        let tries = std::fs::read_to_string(&log).unwrap_or_default();
+        if detached == Detached::Failed && image.detach(&tool) == Detached::Failed {
+            keep(temp);
+        }
+        assert_eq!(left, HALF_DONE, "{later:?}: the case");
+        assert_eq!(detached, Detached::Forced, "{later:?}: {tries}");
+        assert_eq!(forced_in(&tries), (3, 1), "forced once only: {tries}");
+        assert!(
+            !warnings.contains("may still be attached"),
+            "no warning: {warnings}"
+        );
+        assert!(!path.exists(), "then the folder is removed");
     }
-    let tries = std::fs::read_to_string(&log).unwrap_or_default();
-    assert_eq!(detached, Detached::Forced, "{tries}");
-    assert_eq!(forced_in(&tries), (3, 1), "forced once only: {tries}");
-    assert!(
-        !warnings.contains("may still be attached"),
-        "no warning: {warnings}"
-    );
-    assert!(!path.exists(), "then the folder is removed");
 }
 
 /// When nothing helps after the forced detach, the end is not a clean one,
@@ -680,17 +693,19 @@ fn a_disk_no_detach_frees_is_kept_inside_the_bound() {
     let tool = Hdiutil::system();
     let (image, temp) = real_image(&tool, dir, temp);
     let log = temp.path().join("detaches");
-    let stuck = half_forced(temp.path(), &path.join("home"), &log, u32::MAX);
+    let stuck = half_forced(temp.path(), &path.join("home"), &log, (u32::MAX, 0));
     let started = std::time::Instant::now();
     let (detached, warnings) = crate::test_log_capture::capture_warnings(|| image.detach(&stuck));
     let elapsed = started.elapsed();
     let kept = path.join("home.sparseimage").is_file();
+    let left = std::fs::read_to_string(log.with_extension("left")).unwrap_or_default();
+    let tries = std::fs::read_to_string(&log).unwrap_or_default();
     // The same handle retries with the real tool.
     let retried = image.detach(&tool);
     if retried == Detached::Failed {
         keep(temp);
     }
-    let tries = std::fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(left, HALF_DONE, "the case");
     assert_eq!(detached, Detached::Failed, "{tries}");
     assert_eq!(forced_in(&tries), (3, 1), "never forced again: {tries}");
     assert!(kept, "the image stays");
@@ -705,29 +720,29 @@ fn a_disk_no_detach_frees_is_kept_inside_the_bound() {
     assert_ne!(retried, Detached::Failed, "a later call detaches it");
 }
 
-/// Kills "forced though no plain detach was tried": the listing before the
-/// first plain try cannot be read, and every later one can.
+/// Kills "forced though no plain detach was tried": no listing can be read
+/// for as long as the plain tries last.
 #[test]
-fn an_unreadable_first_listing_never_leads_to_a_forced_detach() {
+fn unreadable_listings_never_lead_to_a_forced_detach() {
     let _serial = serial();
     let (temp, dir, path) = preview_dir();
     let tool = Hdiutil::system();
     let (image, temp) = real_image(&tool, dir, temp);
     let (seen, log) = (temp.path().join("listed"), temp.path().join("detaches"));
-    let mut blind_once = fake(
+    let mut blind = fake(
         temp.path(),
         &format!(
-            "if [ \"$1\" = info ] && [ ! -e '{seen}' ]; then : > '{seen}'; exit 1; fi\n\
+            "[ \"$1\" = info ] && : > '{seen}' && exit 1\n\
              [ \"$1\" = detach ] && echo \"$*\" >> '{log}'\n\
              exec /usr/bin/hdiutil \"$@\"\n",
             seen = seen.display(),
             log = log.display()
         ),
     );
-    blind_once.detach = Duration::from_secs(10);
-    blind_once.forced = Duration::from_secs(5);
-    blind_once.info = Duration::from_secs(10);
-    let detached = image.detach(&blind_once);
+    blind.detach = Duration::from_secs(3);
+    blind.forced = Duration::from_secs(5);
+    blind.info = Duration::from_secs(3);
+    let detached = image.detach(&blind);
     let tries = std::fs::read_to_string(&log).unwrap_or_default();
     let kept = path.join("home.sparseimage").is_file();
     // The same handle retries with the real tool.
@@ -739,7 +754,7 @@ fn an_unreadable_first_listing_never_leads_to_a_forced_detach() {
     if retried == Detached::Failed {
         keep(temp);
     }
-    assert!(seen.exists(), "the first listing was asked for");
+    assert!(seen.exists(), "a listing was asked for");
     assert_eq!(detached, Detached::Failed, "{tries}");
     assert!(tries.is_empty(), "no detach of either kind ran: {tries}");
     assert!(kept, "the image stays");

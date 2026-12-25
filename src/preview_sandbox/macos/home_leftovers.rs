@@ -285,23 +285,22 @@ fn clear_one(
     end: Instant,
 ) -> Result<(), String> {
     let dir = PreviewDir::reopen(root, folder, name).map_err(|why| why.to_string())?;
-    let mut said = None;
     let listed = bound_within(tool, &dir.image_path(), end);
     let evidence = match listed.ours_here_or_unmounted(&dir.mount_path()) {
         Some(entry) => {
             let disk = ImageDisk::from_binding(entry);
-            said = plain_tries(tool, &dir, &disk, end).1;
-            gone(tool, &dir, &disk, end)
+            let said = plain_tries(tool, &dir, &disk, end).1;
+            gone(tool, &dir, &disk, end).map_err(|held| match said {
+                Some(words) => format!("{held}; {words}"),
+                None => held.to_owned(),
+            })
         }
         // Nothing mounted, and the image listed nowhere or already gone.
-        None => Unheld::nothing_held(&dir, &listed),
-    };
-    let Some(evidence) = evidence else {
-        return Err(said.unwrap_or_else(|| {
+        None => Unheld::nothing_held(&dir, &listed).ok_or_else(|| {
             "no proof that nothing holds its image (busy, several entries, or mounted elsewhere)"
                 .to_owned()
-        }));
-    };
+        }),
+    }?;
     dir.teardown(&evidence)
         .map_err(|left| format!("teardown stopped at {left:?}"))
 }

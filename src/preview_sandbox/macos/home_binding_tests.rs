@@ -374,6 +374,7 @@ fn the_last_words_stay_when_a_later_detach_leaves_no_evidence() {
         .find(|l| l.contains("may still be attached"))
         .unwrap_or_else(|| panic!("a warning: {warnings}"));
     assert!(line.contains("Resource busy"), "{line}");
+    assert!(line.contains("still lists the image"), "why: {line}");
 }
 
 #[test]
