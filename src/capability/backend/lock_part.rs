@@ -265,7 +265,20 @@ impl CapabilityBackend {
     /// Re-read the lock from disk into the lock state. Never writes it.
     pub(crate) async fn refresh_lock(&self) {
         // Logged only after the refresh guard is released.
-        if let Some(observed) = self.read_lock_once().await {
+        if let Some(observed) = self.read_lock_once(|_| {}).await {
+            self.log_lock(&observed);
+        }
+    }
+
+    /// [`Self::refresh_lock`] right after this process wrote `written`: a read
+    /// that finds no usable lock leaves `written` in force, not the lock that
+    /// stood before the write.
+    #[cfg(feature = "webui")]
+    pub(crate) async fn refresh_after_write(&self, written: Lock) {
+        // One guard for the read and the hold: no other refresh lands between.
+        let hold = |state: &mut super::super::lock_state::LockState| state.hold_written(written);
+        let observed = self.read_lock_once(hold).await;
+        if let Some(observed) = observed {
             self.log_lock(&observed);
         }
     }
@@ -273,12 +286,18 @@ impl CapabilityBackend {
     /// The read and the state write, one refresh at a time: a later read
     /// always lands last. Returns the observation when it is news: the first
     /// look (even when it equals the initial `Missing`) or a change from the last.
-    async fn read_lock_once(&self) -> Option<Observed> {
+    /// `then` runs on the state right after, under the same guard and lock.
+    async fn read_lock_once(
+        &self,
+        then: impl FnOnce(&mut super::super::lock_state::LockState),
+    ) -> Option<Observed> {
         let (config, roots) = self.lock_inputs()?;
         let _one_at_a_time = self.hold_lock_refresh().await;
         let observed = observe_off_thread(config, roots).await;
         let changed = self.lock.read().is_news(&observed);
-        self.lock.write().refresh(observed.clone());
+        let mut state = self.lock.write();
+        state.refresh(observed.clone());
+        then(&mut state);
         changed.then_some(observed)
     }
 

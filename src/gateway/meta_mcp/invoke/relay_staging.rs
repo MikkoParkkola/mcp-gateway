@@ -16,8 +16,8 @@ use serde_json::Value;
 
 use super::super::gateway_writes;
 use super::{
-    MetaMcp, PLAN_STEP, RELAY_DELIVERS, RELAY_RECEIPTS, RELAY_STAGED, Receipt, Staging, replay,
-    seams,
+    MetaMcp, PLAN_STEP, RELAY_DELIVERS, RELAY_HOLDS, RELAY_RECEIPTS, RELAY_STAGED, Receipt,
+    Staging, replay, seams,
 };
 #[cfg(feature = "firewall")]
 use super::{RelayKey, receipt_with};
@@ -77,6 +77,17 @@ pub(crate) async fn collecting<F: std::future::Future>(delivery: F) -> F::Output
             ),
         )
         .await
+}
+
+/// Mark `delivery` as one whose route records before the answer's first byte
+/// leaves: HTTP and the direct route commit inside the body's first poll, the
+/// step that hands that byte over. Stdio (recorded once `stdout` took the
+/// frame) and a task (recorded once its row is readable) are not marked: work
+/// left to their commit would widen the time an answer is out unrecorded.
+pub(crate) fn holding<F: std::future::Future>(
+    delivery: F,
+) -> impl std::future::Future<Output = F::Output> {
+    RELAY_HOLDS.scope((), delivery)
 }
 
 /// Receipts staged by one delivery whose recording waits for the frame's
@@ -189,6 +200,7 @@ where
         // writes into a stored answer is still noted for its replay.
         return gateway_writes::scope(delivery).await.into_response();
     }
+    let delivery = holding(delivery);
     // Boxed: the collector's state (the staged receipts and their replay
     // handles) would otherwise widen every HTTP call's boxed future, with
     // relay detection off too, where this branch never runs.
