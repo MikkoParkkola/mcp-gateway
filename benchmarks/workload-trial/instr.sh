@@ -17,6 +17,20 @@ FEATURES="a2a,webui,config-export,cost-governance,firewall,discovery,semantic-se
 CONFIG="$OUT/config/gateway.yaml"
 sed "s#\${WORKLOAD_FIXTURE}#$HARNESS/mcp_backend.py#" "$HARNESS/gateway.workload.yaml" > "$CONFIG"
 chmod 600 "$CONFIG"
+# "callkey" and "listkey": the same operations for one API key that is not
+# admin and reaches the tool through the last of three patterns. The key is a
+# fixed test value for a gateway that lives for one count.
+KEY="workload-count-test-value"
+KEYCONFIG="$OUT/config/gateway-key.yaml"
+{
+  cat "$CONFIG"
+  printf '\nauth:\n  enabled: true\n  api_keys:\n'
+  printf '    - key_sha256: "sha256:%s"\n' "$(printf %s "$KEY" | sha256sum | cut -d' ' -f1)"
+  printf '      name: "Count"\n      rate_limit: 0\n      backends: ["workload"]\n'
+  printf '      allowed_tools: ["search_*", "workload:other_tool", "workload_probe"]\n'
+  printf '\nsecurity:\n  transparency_log:\n    enabled: true\n'
+} > "$KEYCONFIG"
+chmod 600 "$KEYCONFIG"
 # Libraries pick code by processor features, so the model belongs to the count.
 lscpu > "$OUT/lscpu.txt"
 
@@ -40,11 +54,11 @@ stop_gw() {
 trap stop_gw EXIT
 
 start_gw() {
-  local l="$1" n=0
+  local l="$1" config="${2:-$CONFIG}" n=0
   mkdir -p "$OUT/home-$l"
   HOME="$OUT/home-$l" RUST_LOG=error valgrind --tool=callgrind --instr-atstart=no \
     --callgrind-out-file="$OUT/$l.callgrind.out" "$TREE/target/release/mcp-gateway" \
-    --config "$CONFIG" --port "$PORT" > "$OUT/$l.gw.out" 2> "$OUT/$l.gw.err" &
+    --config "$config" --port "$PORT" > "$OUT/$l.gw.out" 2> "$OUT/$l.gw.err" &
   GW_PID=$!
   until curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; do
     sleep 0.2; n=$((n+1))
@@ -61,8 +75,10 @@ annotate() {
 for ((i = 1; i <= PASSES; i++)); do
   for op in $OPS; do
     l="$op$i"
-    start_gw "$l"
-    python3 "$HERE/count_client.py" "$PORT" --op "$op" --calls "$CALLS" \
+    config="$CONFIG"; key=()
+    if [[ "$op" == *key ]]; then config="$KEYCONFIG"; key=(--key "$KEY"); fi
+    start_gw "$l" "$config"
+    python3 "$HERE/count_client.py" "$PORT" --op "${op%key}" --calls "$CALLS" "${key[@]}" \
       --before "callgrind_control -i on $GW_PID" --after "callgrind_control -i off $GW_PID" \
       > "$OUT/$l.client.json" || { echo "void: client $l"; exit 3; }
     stop_gw

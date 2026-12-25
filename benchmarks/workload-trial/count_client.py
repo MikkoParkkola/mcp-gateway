@@ -21,12 +21,15 @@ p.add_argument("--op", choices=["call", "list", "init"], default="call")
 p.add_argument("--expect", default="WORKLOAD_OK case=042 bundle=deterministic")
 p.add_argument("--stream", action="store_true", help="accept JSON and an event stream, as the MCP specification asks")
 p.add_argument("--progress", action="store_true", help="send a progress token; the backend answers it with one notification")
+p.add_argument("--key", default="", help="API key, for a gateway with auth on")
 a = p.parse_args()
 
 conn = http.client.HTTPConnection("127.0.0.1", a.port, timeout=120)
 HEADERS = {"Content-Type": "application/json", "MCP-Protocol-Version": "2025-06-18"}
 if a.stream:
     HEADERS["Accept"] = "application/json, text/event-stream"
+if a.key:
+    HEADERS["Authorization"] = f"Bearer {a.key}"
 seq = 0
 seen = {"streams": 0, "notifications": 0}
 
