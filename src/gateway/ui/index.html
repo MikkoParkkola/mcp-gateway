@@ -1731,7 +1731,7 @@ function killedText(teardown) {
   const lines = [];
   if (cause) lines.push(`The preview was killed after it listed its tools: ${cause}.`);
   if (group) lines.push(`Process group ${group} killed.`);
-  if (killed.length) lines.push(`Killed after the preview, outside its process group: ${killed.join(', ')}.`);
+  if (killed.length) lines.push(`Killed outside the preview's process group: ${killed.join(', ')}.`);
   return lines;
 }
 

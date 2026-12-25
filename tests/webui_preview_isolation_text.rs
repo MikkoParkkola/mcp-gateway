@@ -330,7 +330,7 @@ console.log(JSON.stringify({ none, killed, memory, group, errors }));
         strings(&shown["group"])[1..3],
         [
             "Process group 122 killed.",
-            "Killed after the preview, outside its process group: 123."
+            "Killed outside the preview's process group: 123."
         ]
     );
     assert_eq!(
@@ -341,7 +341,7 @@ console.log(JSON.stringify({ none, killed, memory, group, errors }));
     assert_eq!(killed.len(), none.len() + 1, "{killed:?}");
     assert_eq!(
         killed.remove(1),
-        "Killed after the preview, outside its process group: 123, 124."
+        "Killed outside the preview's process group: 123, 124."
     );
     assert_eq!(killed, none, "nothing else changed");
     let mut memory = strings(&shown["memory"]);
