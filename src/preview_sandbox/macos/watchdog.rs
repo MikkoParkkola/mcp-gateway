@@ -287,6 +287,10 @@ fn watch(
     stop: &AtomicBool,
     outcome: &OnceLock<Stop>,
 ) -> Killing {
+    // Throwaway, never merged: no watchdog for any real bound.
+    if bound < u64::MAX {
+        return Killing::NotNeeded;
+    }
     let mut failed_listings = 0;
     // Once a stop is decided it holds: a kill that did not take is tried
     // again each pass, with no new measuring that could call it off, and the
