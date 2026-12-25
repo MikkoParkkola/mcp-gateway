@@ -120,6 +120,33 @@ async fn is_circuit_tripped_reflects_breaker_state() {
     assert!(!backend.is_circuit_tripped());
 }
 
+// The caller of a tool on such a backend reads this error, and an operator may
+// have put a key into the URL.
+#[cfg(feature = "a2a")]
+#[tokio::test]
+async fn an_a2a_start_error_names_the_backend_and_not_its_url() {
+    let backend = Backend::new(
+        "travel",
+        BackendConfig {
+            transport: TransportConfig::A2a {
+                a2a_url: "https://agent.example.com/a2a?key=k3y".to_string(),
+                a2a_agent_card_path: None,
+            },
+            ..BackendConfig::default()
+        },
+        &crate::config::FailsafeConfig::default(),
+        Duration::from_secs(60),
+    );
+    let error = backend
+        .request("tools/list", None)
+        .await
+        .expect_err("an A2A backend does not start this way")
+        .to_string();
+    assert!(error.contains("A2A backend 'travel'"), "{error}");
+    assert!(!error.contains("example.com"), "{error}");
+    assert!(!error.contains("k3y"), "{error}");
+}
+
 // Headline regression: a successful health probe must auto-reset a tripped
 // breaker. This is the recovery the old health check could never perform,
 // because it pinged through the breaker (which short-circuits when Open).
