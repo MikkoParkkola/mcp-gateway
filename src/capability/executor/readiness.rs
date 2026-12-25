@@ -28,17 +28,48 @@ fn env_var_of(key: &str) -> Option<&str> {
     CapabilityExecutor::looks_like_env_var_name(key).then_some(key)
 }
 
+/// What a listing looks up for a login.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum LoginKind {
+    /// An environment variable.
+    Variable,
+    /// A provider's token; the answer also depends on whether the asking
+    /// capability can refresh it.
+    Provider { refreshable: bool },
+}
+
+/// What one listing has looked up already: by kind, then by name.
+pub(crate) type SeenLogins = HashMap<LoginKind, HashMap<String, bool>>;
+
+/// The answer `seen` holds for `name`, else `look`'s, kept in it. The name is
+/// copied only then.
+fn seen_or(
+    seen: &mut SeenLogins,
+    kind: LoginKind,
+    name: &str,
+    look: impl FnOnce() -> bool,
+) -> bool {
+    let known = seen.entry(kind).or_default();
+    if let Some(answer) = known.get(name) {
+        return *answer;
+    }
+    let answer = look();
+    known.insert(name.to_string(), answer);
+    answer
+}
+
 impl CapabilityExecutor {
     /// What is missing before a capability with this `auth` can run, or
     /// `None` when nothing is (or when it cannot be decided here).
     ///
-    /// `oauth_seen` memoises provider lookups across one listing, so a
-    /// catalogue with many capabilities on one provider stats its token file
-    /// once.
+    /// `seen` memoises the answers across one listing, so a catalogue with
+    /// many capabilities on one key reads its variable once, or its token file
+    /// once per provider, with and without a refresh endpoint. The caller
+    /// drops it with the listing.
     pub(crate) fn missing_credential(
         &self,
         auth: &AuthConfig,
-        oauth_seen: &mut HashMap<String, bool>,
+        seen: &mut SeenLogins,
     ) -> Option<String> {
         // A per-caller account credential depends on who calls; a shared
         // account is gateway-held, so its key is checked like any other.
@@ -50,15 +81,14 @@ impl CapabilityExecutor {
             return None;
         }
         if let Some(var) = env_var_of(&auth.key) {
-            let present = self.env.get().resolve(var).is_some_and(|v| !v.is_empty());
+            let present = seen_or(seen, LoginKind::Variable, var, || {
+                self.env.get().resolve(var).is_some_and(|v| !v.is_empty())
+            });
             return (!present).then(|| var.to_string());
         }
         let provider = auth.key.strip_prefix("oauth:")?;
         let refreshable = auth.token_endpoint.is_some();
-        // The answer depends on whether this capability can refresh, so the
-        // memo is per provider and per endpoint presence.
-        let memo = format!("{provider}\0{refreshable}");
-        let logged_in = *oauth_seen.entry(memo).or_insert_with(|| {
+        let logged_in = seen_or(seen, LoginKind::Provider { refreshable }, provider, || {
             // The rule `fetch_oauth_token` runs: an unexpired cached or stored
             // token, or an expired stored one with a refresh token and an
             // endpoint to use it at (the cache is never refreshed). A file that

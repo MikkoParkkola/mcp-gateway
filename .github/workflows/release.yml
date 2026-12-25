@@ -242,6 +242,10 @@ jobs:
       - name: Lint
         run: cargo clippy --all-features -- -D warnings
 
+      # The test step runs tests/completion_shells.rs in required mode (CI is set), as ci.yml's int-a shard does.
+      - name: Install fish (completion rows)
+        uses: ./.github/actions/completion-shells
+
       # The skip names the job that runs the test in full, and its ticket:
       #   a_real_sdk_job_outlives_...: job `task-sdk-recovery`, MIK-7534.
       - name: Test

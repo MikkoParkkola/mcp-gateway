@@ -90,14 +90,17 @@ each row and section, raises `.frozen-max` and deletes the fragments:
 ```sh
 python3 scripts/release/upgrading_fragments.py assemble --dry-run | less   # review
 python3 scripts/release/upgrading_fragments.py assemble   # writes the guide and .frozen-max, deletes the fragments
+python3 scripts/release/notes_refusals.py write           # the release notes gain a row for each new item that can refuse the start
 ```
 
+Read the rows it added and reword them where a plain condition is clearer. The assembler also
+gives each changelog entry that cites `upgrading.d/<pr>.md` its item number. Stage the deleted
+fragments before running `scripts/release/check_version_sites.py`: it reads every tracked file.
+
 For 4.0.0 only, the same pull request also folds the older `## [4.0.0] - Unreleased`
-section, so that the release leaves exactly one `[4.0.0]` heading. The untagged
-`[4.0.0-beta.4]` section is already gone: the version bump deleted it
-(`docs/release/v4.0.0-gate-day-procedure.md`, Order on freeze day, step 1). If
-v4.0.0-beta.4 was tagged before the bump, the section stays as history, like the other
-betas. Before the fold,
+section, so that the release leaves exactly one `[4.0.0]` heading. The
+`[4.0.0-beta.4]` and `[4.0.0-beta.5]` sections stay as history, like the other betas:
+v4.0.0-beta.4 was tagged, though never published. Before the fold,
 every pull request that `docs/release/v4.0.0-release-notes-DRAFT.md` cites must be merged,
 or its mention removed from the draft.
 
@@ -109,8 +112,8 @@ or its mention removed from the draft.
 2. Move every bullet of `## [4.0.0] - Unreleased`, and its upgrading and performance-numbers
    notes, into the matching subsection of the new heading. Copy (don't move) into the new heading every
    bullet that appears only in `[4.0.0-beta.1]` or `[4.0.0-beta.2]` (beta.3's entries are already in
-   `[Unreleased]` and the fragments, so nothing is copied from `[4.0.0-beta.3]`, nor from a
-   `[4.0.0-beta.4]` kept because its tag landed). The beta sections keep their bullets as
+   `[Unreleased]` and the fragments, so nothing is copied from `[4.0.0-beta.3]`,
+   `[4.0.0-beta.4]` or `[4.0.0-beta.5]`). The beta sections keep their bullets as
    history. Create a missing subsection in the order Added, Changed, Removed, Fixed, Security.
 3. Delete the old heading and its "Not tagged yet" note.
 4. Reword the beta prefaces (beta.1, beta.2 and beta.3) so each one says what that beta was, in the past tense, and points to
@@ -184,8 +187,9 @@ off a tag it is `continue-on-error`, and a dispatch counts as a publishing conte
 ### 3. Deploy the release build to the listening gateway (NFR.SEC.7)
 
 NFR.SEC.7 closes when the gateway actually listening on `127.0.0.1:39401` carries the
-merged security controls. The cutover is the maintainer's step: replace the install
-answering on that port, then re-run the probe that sends a foreign `Origin` and `Host`.
+merged security controls. A lane prepares the build and installs it beside the old one, which
+stays for rollback. The gateway restarts onto it only after the release owner's word. The lane
+then re-runs the probe that sends a foreign `Origin` and `Host`.
 The cutover runbook is kept with the maintainer's private release records. Before the tag,
 use the runbook's self-build option (1b) on the release commit. After the tag (step 6
 below), repeat with option 1a against the `v4.0.0` `mcp-gateway-darwin-arm64` asset: set
@@ -282,7 +286,7 @@ Owners for this step:
 | `smoke-image.sh` and `smoke-full-image.sh` on the published tags | lane, on a Linux arm64 host; amd64 by citing the `Docker (amd64)` leg |
 | `crane digest` for `4.0.0`, `4.0` and `latest`; `cosign verify` on that digest | lane, on a Linux arm64 host |
 | The two-platform manifest list | lane, on a Linux arm64 host, reading the CI step too |
-| NFR.SEC.7 redeploy and `check-control-drift.py` | lane, on the release owner's Mac. Tell every lane before the listening gateway restarts, keep the previous binary for rollback, and check `/health` after the restart |
+| NFR.SEC.7 redeploy and `check-control-drift.py` | lane, on the release owner's Mac: install beside the previous binary, which stays for rollback. Restart only after the release owner's word, tell every lane first, and check `/health` afterwards |
 | Grading the results in the criteria ledger | release lead (ledger owner) |
 
 Record both results as evidence for the criteria ledger. The ledger owner grades them;

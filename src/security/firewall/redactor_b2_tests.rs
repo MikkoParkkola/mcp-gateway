@@ -588,6 +588,9 @@ mod large_rows;
 #[path = "redactor_gate_tests.rs"]
 mod gate_rows;
 
+#[path = "redactor_write_finding_tests.rs"]
+mod write_finding_rows;
+
 // ── D: properties ─────────────────────────────────────────────────────────
 
 /// A small deterministic generator (no new dependency).
