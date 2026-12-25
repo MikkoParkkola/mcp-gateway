@@ -27,7 +27,7 @@ env:
 jobs:
   macos-fetch-step:
     name: macOS fetch step
-    timeout-minutes: 240
+    timeout-minutes: 150
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -106,21 +106,14 @@ jobs:
             echo "PREVIEW_ROWS_NPX=/opt/homebrew/bin/npx:$keg/bin/npx:$nvm/bin/npx:/usr/local/bin/npx"
             echo "PREVIEW_ROWS_NPMRC=${npmrcs#:}"
           } >> "$GITHUB_ENV"
-      # Each part is a build of its own; one that ran no test proves nothing.
-      - name: Library rows by part (1 preview, 2 pins, 3 file access)
+      # A filter that matched no test proves nothing, so zero passes is red.
+      - name: The preview's own rows, part 1
         if: ${{ !cancelled() }}
-        timeout-minutes: 100
+        timeout-minutes: 60
         run: |
-          set -uo pipefail
-          bad=0
-          prove() {
-            MCP_GATEWAY_TEST_PART="$1" cargo test --lib -- "$2" 2>&1 | tee "$RUNNER_TEMP/part.txt" || bad=1
-            grep -Eq '^test result: ok\. [1-9]' "$RUNNER_TEMP/part.txt" || { echo "::error::part $1: $2 is not green"; bad=1; }
-          }
-          prove 1 preview_sandbox::
-          prove 2 boundary_pins::
-          prove 3 fs_read_population
-          exit "$bad"
+          set -o pipefail
+          cargo test --lib -- preview_sandbox:: 2>&1 | tee "$RUNNER_TEMP/part.txt"
+          grep -E '^test result: ok\. [1-9]' "$RUNNER_TEMP/part.txt"
       - name: The fetch rows, part 5
         if: ${{ !cancelled() }}
         timeout-minutes: 60
@@ -156,3 +149,36 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 40
         run: cargo test --features sandbox-fixtures --test preview_sandbox_macos --test preview_sandbox_macos_probe
+
+  # The two checks that hold a list of source sites. They need no node and no
+  # gateway binary, so a failure here costs only this job.
+  source-lists:
+    name: Source site lists
+    timeout-minutes: 120
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.code }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: The pins, part 2
+        env:
+          MCP_GATEWAY_TEST_PART: "2"
+        run: |
+          set -o pipefail
+          cargo test --lib -- boundary_pins:: 2>&1 | tee "$RUNNER_TEMP/pins.txt"
+          grep -E '^test result: ok\. [1-9]' "$RUNNER_TEMP/pins.txt"
+      - name: The file access list, part 3
+        if: ${{ !cancelled() }}
+        env:
+          MCP_GATEWAY_TEST_PART: "3"
+        run: |
+          set -o pipefail
+          cargo test --lib -- fs_read_population 2>&1 | tee "$RUNNER_TEMP/files.txt"
+          grep -E '^test result: ok\. [1-9]' "$RUNNER_TEMP/files.txt"
