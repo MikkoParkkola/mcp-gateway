@@ -4,11 +4,18 @@ name: CI
 # compiles it in every shape a Mac builds, then runs the preview's macOS rows.
 on:
   workflow_dispatch:
+    inputs:
+      warnings:
+        description: "fatal for a proof; listed only for a first compile"
+        type: choice
+        options: [fatal, listed]
+        default: fatal
 
 permissions:
   contents: read
 
 env:
+  RUSTFLAGS: ${{ inputs.warnings == 'fatal' && '-Dwarnings' || '' }}
   CARGO_TERM_COLOR: never
   CARGO_BUILD_JOBS: 2
   MCP_GATEWAY_TEST_PART: "1"
@@ -32,8 +39,8 @@ jobs:
           save-if: false
       - name: Formatting
         run: cargo fmt --check
-      # Warnings are kept, not fatal, so one run names them all; the last step
-      # refuses any.
+      # When warnings are only listed, one run names them all, and the last
+      # step still refuses any.
       - name: The library as shipped, and with the test door
         timeout-minutes: 40
         run: |
@@ -50,16 +57,60 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 40
         run: cargo build --bin mcp-gateway
+      # One node per supported layout, and a token canary in every npm's own
+      # npmrc: the two Homebrew versions' and the copy plain node keeps in its
+      # keg, nvm's and the node.org installer's.
+      - name: A node in each layout, a canary in each npmrc
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          home="$RUNNER_TEMP/home"
+          mkdir -p "$home"
+          brew list node >/dev/null 2>&1 || brew install node
+          brew list node@22 >/dev/null 2>&1 || brew install node@22
+          dist=https://nodejs.org/dist/latest-v24.x
+          curl -fsSL -o "$RUNNER_TEMP/sums" "$dist/SHASUMS256.txt"
+          download() {
+            name="$(awk -v pat="$1" '$2 ~ pat {print $2}' "$RUNNER_TEMP/sums")"
+            curl -fsSL -o "$RUNNER_TEMP/$name" "$dist/$name"
+            (cd "$RUNNER_TEMP" && grep -F "  $name" sums | shasum -a 256 -c -)
+          }
+          download 'darwin-arm64[.]tar[.]gz$'
+          version="$(echo "$name" | sed -E 's/^node-(v[0-9.]+)-.*/\1/')"
+          nvm="$home/.nvm/versions/node/$version"
+          mkdir -p "$nvm"
+          tar -xzf "$RUNNER_TEMP/$name" --strip-components 1 -C "$nvm"
+          download '[.]pkg$'
+          sudo installer -target / -pkg "$RUNNER_TEMP/$name"
+          plain="$(dirname "$(dirname "$(realpath /opt/homebrew/bin/node)")")"
+          keg="$(realpath "$(brew --prefix node@22)")"
+          npmrcs=""
+          for npm in /opt/homebrew/lib "$plain/libexec/lib" "$keg/lib" "$nvm/lib" /usr/local/lib; do
+            npm="$npm/node_modules/npm"
+            [ -d "$npm" ] || { echo "::error::no npm at $npm"; exit 1; }
+            echo '//registry.example.invalid/:_authToken=canary' | sudo tee -a "$npm/npmrc" >/dev/null
+            sudo chmod a+r "$npm/npmrc"
+            npmrcs="$npmrcs:$npm/npmrc"
+          done
+          {
+            echo "MCP_GATEWAY_TEST_HOME_DIR=$home"
+            echo "PREVIEW_SANDBOX_GATEWAY_BIN=$PWD/target/debug/mcp-gateway"
+            echo "PREVIEW_ROWS_NPX=/opt/homebrew/bin/npx:$keg/bin/npx:$nvm/bin/npx:/usr/local/bin/npx"
+            echo "PREVIEW_ROWS_NPMRC=${npmrcs#:}"
+          } >> "$GITHUB_ENV"
       - name: The preview's library rows
         if: ${{ !cancelled() }}
         timeout-minutes: 60
         run: |
           set -o pipefail
-          mkdir -p "$RUNNER_TEMP/home"
-          export MCP_GATEWAY_TEST_HOME_DIR="$RUNNER_TEMP/home"
-          export PREVIEW_SANDBOX_GATEWAY_BIN="$PWD/target/debug/mcp-gateway"
           cargo test --lib -- preview_sandbox:: boundary_pins:: secret_file_population 2>&1 | tee "$RUNNER_TEMP/lib.txt"
+          cargo test --lib -- --ignored --exact preview_sandbox::macos::fetch::rows::npm_rows::a_published_server_is_fetched_and_answers_offline 2>&1 | tee -a "$RUNNER_TEMP/lib.txt"
           for row in \
+            a_cold_fetch_then_an_offline_run_answers_with_each_node \
+            a_published_server_is_fetched_and_answers_offline \
+            a_dependency_from_outside_the_registry_refuses_the_fetch \
+            a_package_that_needs_a_build_fails_at_its_run_unbuilt \
             a_finished_fetch_closes_its_credential_before_the_run \
             a_failed_fetch_closes_its_credential_too \
             a_survivor_refuses_the_run_and_is_listed_by_pid \
@@ -76,6 +127,6 @@ jobs:
       - name: No warning in any of the builds
         if: ${{ !cancelled() }}
         run: |
-          if grep -h -A 6 -E '^(warning|error)' "$RUNNER_TEMP"/shipped.txt "$RUNNER_TEMP"/door.txt "$RUNNER_TEMP"/clippy.txt; then
+          if grep -h -A 6 -E '^(warning|error)' "$RUNNER_TEMP"/shipped.txt "$RUNNER_TEMP"/door.txt "$RUNNER_TEMP"/clippy.txt "$RUNNER_TEMP"/lib.txt; then
             exit 1
           fi
