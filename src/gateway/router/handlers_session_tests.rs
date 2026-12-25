@@ -249,8 +249,72 @@ async fn a_prompt_reaches_only_its_holder_and_only_its_holder_answers_it() {
         .await
         .unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    // The gateway answers A's elicitation/create with the POST-back A sent.
-    assert_eq!(json["result"]["result"]["action"], "accept", "{json}");
+    // The gateway answers A's elicitation/create with the result A sent.
+    assert_eq!(json["result"], json!({"action": "accept"}), "{json}");
+}
+
+/// The smallest sampling request the gateway passes on.
+fn sample() -> serde_json::Value {
+    let params = json!({"messages": [], "maxTokens": 1});
+    json!({"jsonrpc": "2.0", "id": 7, "method": "sampling/createMessage", "params": params})
+}
+
+/// What a client gets back for `ask` when it answers the prompt that arrives
+/// on its own session with `reply` (the prompt's `id` filled in here).
+async fn answered(ask: serde_json::Value, mut reply: serde_json::Value) -> serde_json::Value {
+    let (state, _store) = test_router_app_state().await;
+    let owner = session_owner(None);
+    let (id, mut rx) = state
+        .multiplexer
+        .get_or_create_session_scoped(None, &owner, None);
+    let asking = create_router(Arc::clone(&state)).oneshot(legacy_post(Some(&id), &ask));
+    let replying = async {
+        let prompt = rx.recv().await.expect("the prompt is delivered");
+        reply["jsonrpc"] = json!("2.0");
+        reply["id"] = prompt.data["id"].clone();
+        create_router(Arc::clone(&state))
+            .oneshot(legacy_post(Some(&id), &reply))
+            .await
+            .unwrap()
+    };
+    let both = async { tokio::join!(asking, replying) };
+    let (response, _) = tokio::time::timeout(crate::test_wait::HANG_BOUND, both)
+        .await
+        .expect("the reply ends the call");
+    let body = axum::body::to_bytes(response.unwrap().into_body(), usize::MAX)
+        .await
+        .unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+/// The answer to a sampling request is the client's own `result`, not its
+/// whole reply inside another one.
+#[tokio::test]
+async fn a_sampling_request_is_answered_with_the_result_itself() {
+    let said = json!({"role": "assistant", "model": "m"});
+    let body = answered(sample(), json!({"result": said})).await;
+    assert_eq!(body["result"], said, "{body}");
+}
+
+/// The same for a question put to the user.
+#[tokio::test]
+async fn an_elicitation_is_answered_with_the_result_itself() {
+    let chosen = json!({"action": "accept", "content": {"name": "a"}});
+    let body = answered(elicit(), json!({"result": chosen})).await;
+    assert_eq!(body["result"], chosen, "{body}");
+}
+
+/// A client that replies with an error is answered with that error, not with
+/// a success that has the error inside.
+#[tokio::test]
+async fn a_prompt_the_client_refuses_is_answered_with_its_error() {
+    let refused = json!({"code": -1, "message": "the user said no", "data": {"why": "busy"}});
+    for ask in [sample(), elicit()] {
+        let method = ask["method"].clone();
+        let body = answered(ask, json!({"error": refused})).await;
+        assert_eq!(body["error"], refused, "{method}: {body}");
+        assert!(body.get("result").is_none(), "{method}: {body}");
+    }
 }
 
 // F9-T7: the session-creating and prompt-delivering flow logs fingerprints only
