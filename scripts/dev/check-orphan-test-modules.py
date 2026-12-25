@@ -119,7 +119,7 @@ def cfg_expression(code: str, start: int) -> str:
     return code[start : i - 1]
 RAW_STRING = re.compile(r'[bc]?r(#*)"')
 # Where a comment or a literal can start; `blank` jumps from one to the next, since nothing between them changes.
-OPENER = re.compile(r"""//|/\*|[bc]?r#*"|["']""")
+OPENER = re.compile(r"//|/\*|" + RAW_STRING.pattern + r"""|["']""")
 
 
 def blank(text: str) -> tuple[str, dict[int, str]]:
@@ -296,6 +296,8 @@ def _scan(source: Path, owns_dir: bool, mods: list | None = None) -> tuple[set[t
     candidate files): an inline one when it closes, so an inner `#![cfg(test)]` counts; a file-backed one at its
     declaration, with the test condition of any enclosing inline module (check-inline-test-modules.py)."""
     code, literals = blank(source.read_text(encoding="utf-8", errors="replace"))
+    # Only an inner cfg asks for the macro map, so it is made on the first such question, once per file.
+    macros = functools.cache(lambda: macro_spans(code))
     base = module_dir(source, owns_dir)
     declared: set[tuple[Path, bool, bool]] = set()
     # Each file-backed declaration's module names from this file down: the
@@ -331,7 +333,7 @@ def _scan(source: Path, owns_dir: bool, mods: list | None = None) -> tuple[set[t
             pos = attribute_end(code, code.index("[", m.start()) + 1)
             if not m.group("inner"):
                 pending_test = pending_test or test
-            elif not leading[-1] or any(s < m.start() < e for s, e in macro_spans(code)):
+            elif not leading[-1] or any(s < m.start() < e for s, e in macros()):
                 pass
             elif inline:
                 inline[-1] = (inline[-1][0], inline[-1][1] or test)
