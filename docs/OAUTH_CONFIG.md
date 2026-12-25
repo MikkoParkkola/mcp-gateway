@@ -94,8 +94,7 @@ step.  Set `RUST_LOG=mcp_gateway::oauth=debug` (or use the gateway's
 backends:
   linear:
     url: https://mcp.linear.app/mcp
-    oauth:
-      enabled: true
+    oauth: {}
 ```
 
 The gateway finds Linear's sign-in server from this address and registers itself there, so no

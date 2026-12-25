@@ -111,7 +111,7 @@ async fn a_fenced_sign_in_alone_still_revokes_its_fresh_tokens() {
     // THEN
     assert_eq!(answer["provider_revocation"], "confirmed", "{answer}");
     assert!(
-        page.contains("superseded_grant; provider_revoked"),
+        page.contains("superseded_grant; the provider has ended"),
         "{page}"
     );
     let sent: Vec<String> = gw.fixture.received().into_iter().map(|(t, _)| t).collect();

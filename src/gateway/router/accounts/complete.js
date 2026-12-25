@@ -9,7 +9,11 @@ for (const button of document.querySelectorAll("button[data-account]")) {
     let ok = false;
     let ended = false;
     try {
-      const answer = await fetch(url, { method: "DELETE", credentials: "same-origin" });
+      const answer = await fetch(url, {
+        method: "DELETE",
+        credentials: "same-origin",
+        redirect: "error",
+      });
       ok = answer.ok;
       const { provider_revocation } = await answer.json();
       ended = ["confirmed", "not_applicable"].includes(provider_revocation);

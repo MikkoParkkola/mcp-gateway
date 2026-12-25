@@ -59,6 +59,8 @@ async fn t_rev_browser_session_revokes_only_its_own_account() {
 
 /// Runs the manage page's own script under node with `fetch` answering `body`,
 /// clicks Disconnect, and returns the button's text and the text put after it.
+/// As in a browser, a redirect is followed to some other page's 200 unless the
+/// script asks for an error.
 async fn shown_for(status: StatusCode, body: &str) -> (String, String) {
     let program = format!(
         r"
@@ -70,7 +72,11 @@ const button = {{
   addEventListener(_, handler) {{ click = handler; }},
 }};
 globalThis.document = {{ querySelectorAll: () => [button] }};
-globalThis.fetch = async () => new Response({body}, {{ status: {status} }});
+globalThis.fetch = async (_, options) => {{
+  if ({status} !== 302) return new Response({body}, {{ status: {status} }});
+  if (options.redirect === 'error') throw new TypeError('redirected');
+  return new Response('another page');
+}};
 {script}
 await click();
 console.log(JSON.stringify([label, after]));
@@ -128,7 +134,8 @@ async fn the_page_warns_when_the_provider_may_still_grant_access() {
 }
 
 /// The answers the row above does not produce: Google deliberately not asked,
-/// nothing held to revoke, a cut-off answer, and a refused disconnect.
+/// nothing held to revoke, a cut-off answer, a refused disconnect, and a
+/// redirect, after which nobody knows whether anything was disconnected.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_page_never_claims_more_than_the_answer_says() {
     for (status, body, label, warned) in [
@@ -151,6 +158,7 @@ async fn the_page_never_claims_more_than_the_answer_says() {
             "Failed; reload and retry",
             false,
         ),
+        (StatusCode::FOUND, "", "Failed; reload and retry", false),
     ] {
         let (shown, after) = shown_for(status, body).await;
         assert_eq!(shown, label, "{body}");

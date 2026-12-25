@@ -374,7 +374,9 @@ fn grant_of(
 
 fn revocation_text(outcome: ProviderRevocation) -> &'static str {
     match outcome {
-        ProviderRevocation::Confirmed => "provider_revoked",
+        ProviderRevocation::Confirmed => {
+            "the provider has ended this new sign-in, and nothing was saved."
+        }
         ProviderRevocation::Failed | ProviderRevocation::Unsupported => {
             "the new sign-in was not saved, but its access may still be active at the provider. \
              Remove this app in your account settings there \

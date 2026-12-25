@@ -464,6 +464,10 @@ async fn a_parked_prompt_echoing_the_injected_secret_stays_redacted_across_a_res
             !text.contains(OLD) && !text.contains(NEW),
             "the restarted gateway holds a secret: {text}"
         );
+        assert!(
+            !text.contains("continue with key") && !text.contains("inputRequests"),
+            "the settled round still holds its prompt: {text}"
+        );
     }
 }
 
