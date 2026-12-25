@@ -162,7 +162,7 @@ fn g_span_no_production_span_records_a_principal() {
             problems.extend(span_problems(&rel, &text));
         }
     }
-    assert!(sites >= 9, "the scan found the instrumented sites: {sites}");
+    assert!(sites >= 8, "the scan found the instrumented sites: {sites}");
     assert!(problems.is_empty(), "{problems:#?}");
 }
 

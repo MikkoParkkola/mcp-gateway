@@ -111,7 +111,7 @@ src/gateway/meta_mcp/task_confirmation/helpers.rs	refuse	JsonRpcResponse::error	
 src/gateway/meta_mcp/task_replay.rs	retry_later	error_response_preserving_status	1
 src/gateway/meta_mcp/task_replay/judging.rs	refuse_stored	JsonRpcResponse::error	1
 src/gateway/meta_mcp/task_replay/judging.rs	stored_withheld	error_response_preserving_status	1
-src/gateway/meta_mcp/visibility.rs	grant_evaluation	Error::json_rpc	1
+src/gateway/meta_mcp/visibility.rs	grant_judgment	Error::json_rpc	1
 src/gateway/meta_mcp/visibility.rs	settle_grant	Error::json_rpc	1
 src/gateway/meta_mcp/visibility.rs	withheld_surfaced_in	Error::json_rpc	1
 src/gateway/meta_mcp/visible/absent.rs	absent_name	Error::json_rpc	1

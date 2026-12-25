@@ -1,0 +1,2 @@
+src/gateway/router/authorization_refusal.rs	certificate_refusal	1	Builds the refusal and log line for a call the certificate rules refused; the decision is gateway_access's
+src/gateway/router/authorization_refusal.rs	agent_refusal	1	Builds the refusal and audit record for a call outside the agent's scopes; the decision is gateway_access's

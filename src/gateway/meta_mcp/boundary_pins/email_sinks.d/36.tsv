@@ -1,0 +1,8 @@
+src/control_plane/role_mapping.rs	ControlPlaneRoleRule::asks	read	1	reads a role rule's configured email to normalise it for the match; not a verified identity's email
+src/key_server/email_trust.rs	RuleAsks::rule	read	2	hands a rule's normalised email to the match in gateway_access; no log or export
+src/key_server/oidc/verified.rs	TrustedAddress::of	read	1	copies the trusted address into the gateway's own event store, as before; no log or audit
+src/key_server/policy.rs	PolicyEngine::resolve_scopes	read	1	reads a policy rule's configured email to normalise it for the match; the log lines name the rule and issuer only
+src/control_plane/role_mapping.rs	ControlPlaneRoleRule::asks	body	315903b1acb486269e72bec721ce52657c5f3d885fcf75bd3db0e8ed0bdbdc0a	the body of the reader in the read row above; an edit to it is a reviewed change
+src/key_server/email_trust.rs	RuleAsks::rule	body	914cfdb41d83c120c087df6d93a48433ed410158c81c66441fb62881d202586d	the body of the reader in the read row above; an edit to it is a reviewed change
+src/key_server/oidc/verified.rs	TrustedAddress::of	body	4ce9d58a07f2507a51e31ad3799cfa7ed19ba7700620db43a3b1957b472c140d	the body of the reader in the read row above; an edit to it is a reviewed change
+src/key_server/policy.rs	PolicyEngine::resolve_scopes	body	b22d7fc5f18ef78e0f220cf30737e34a9ac2ec2433e7031ff43ce7ad8d5c2c5c	the body of the reader in the read row above; an edit to it is a reviewed change

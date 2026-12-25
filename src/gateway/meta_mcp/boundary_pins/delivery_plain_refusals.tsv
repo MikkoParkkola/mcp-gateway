@@ -59,7 +59,8 @@ src/gateway/meta_mcp/task_confirmation.rs	confirm_destructive_task_with	via refu
 src/gateway/meta_mcp/task_confirmation.rs	confirm_destructive_task_with	via refuse (closure)	2	not-a-decision	client-protocol rejection: answers sent with no confirmation grant
 src/gateway/meta_mcp/task_confirmation/helpers.rs	refuse_grant	via refuse (closure)	1	feeds	built by a refuse_* function the refusal scan classifies at each call (not-a-decision)
 src/gateway/meta_mcp/task_replay/judging.rs	unknown_server_refusal	Error::BackendNotFound(..)	1	feeds	built by a refusal-named function the refusal scan classifies at each call
-src/gateway/meta_mcp/visibility.rs	grant_evaluation	Error::ToolNotFound(..)	1	recorded	src/gateway/meta_mcp/invoke/gate.rs::withheld_for
+src/gateway/meta_mcp/visibility.rs	grant_clearance_explained	Error::ToolNotFound(..)	1	recorded	src/gateway/meta_mcp/invoke/gate.rs::withheld_for
+src/gateway/meta_mcp/visibility.rs	grant_judgment	Error::ToolNotFound(..)	1	recorded	src/gateway/meta_mcp/invoke/gate.rs::withheld_for
 src/gateway/openwebui_adapter.rs	openwebui_adapter_middleware	via refuse (closure)	1	no-record	authentication before a call exists: the OpenWebUI identity header adapter
 src/gateway/openwebui_adapter.rs	openwebui_adapter_middleware	via refuse (closure)	2	no-record	authentication before a call exists: the OpenWebUI identity header adapter
 src/gateway/openwebui_adapter.rs	openwebui_adapter_middleware	via refuse (closure)	3	no-record	authentication before a call exists: the OpenWebUI identity header adapter
@@ -85,6 +86,7 @@ src/gateway/router/handlers/events_stream.rs	serve	via refuse (closure)	1	no-rec
 src/gateway/router/handlers/events_stream.rs	serve	via refuse (closure)	2	no-record	an events/stream refused at open by the hub: answered as a JSON-RPC error, no call delivery
 src/gateway/router/view_judge.rs	admit_listener	via refuse (closure)	1	no-record	an SSE listener admission: no call delivery
 src/gateway/router/view_judge.rs	admit_listener	via refuse (closure)	2	no-record	an SSE listener admission: no call delivery
+src/gateway/permits.rs	for_local_operator	Error::Config(..)	1	no-record	the command line's own run of a capability: no gateway is serving
 src/gateway/server/account_bindings.rs	install_account_strategies	Error::Config(..)	1	no-record	start-up: the gateway refuses to start, no call exists
 src/gateway/server/account_bindings.rs	install_account_strategies	Error::Config(..)	2	no-record	start-up: the gateway refuses to start, no call exists
 src/gateway/server/build_meta.rs	build_meta_mcp	Error::Config (as value)	1	no-record	start-up: the gateway refuses to start, no call exists

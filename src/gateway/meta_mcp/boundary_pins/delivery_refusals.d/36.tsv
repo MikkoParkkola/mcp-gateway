@@ -1,0 +1,9 @@
+src/backend/door.rs	vouch	Error::Forbidden{}	1	recorded	a permit used for another call than its own: a delivered Forbidden is recorded by the outlet
+src/gateway/authz.rs	backend_refusal	backend_refusal	1	feeds	words the authorization error from the key's own reason; meta and stdio route stages raise it, the direct 403 is classed Denied
+src/gateway/authz.rs	decide	name_refusal	1	feeds	the stdio authorizer's error for a name no call may use; the stdio route stage raises it
+src/gateway/meta_mcp/invoke/chokepoint.rs	chokepoint	Error::Forbidden{}	1	recorded	raised while vouched at the send and bridged chokepoints
+src/gateway/router/authorization.rs	decide_tool_target	refusal	1	feeds	the HTTP authorization error for the rule gateway_access refused by; the route stage and the direct preflight raise it
+src/gateway/router/authorization_refusal.rs	refusal	agent_refusal	1	feeds	words the HTTP agent-scope error; the route stage and the direct preflight raise it
+src/gateway/router/authorization_refusal.rs	refusal	backend_refusal	1	feeds	words the HTTP backend-scope error; the route stage and the direct preflight raise it
+src/gateway/router/authorization_refusal.rs	refusal	certificate_refusal	1	feeds	words the HTTP certificate-policy error; the route stage and the direct preflight raise it
+src/gateway/router/authorization_refusal.rs	refusal	name_refusal	1	feeds	words the HTTP error for a name no call may use; the route stage and the direct preflight raise it

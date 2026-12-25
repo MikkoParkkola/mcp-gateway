@@ -1,5 +1,5 @@
 # file	fn	needle	count (see plain_refusals.rs)
-src/capability/backend.rs	call_tool_with_context	refused_while_vouched	1
+src/capability/backend.rs	call_permitted	refused_while_vouched	1
 src/capability/execution_context.rs	record_refusal	refused_while_vouched	1
 src/capability/executor/cli.rs	execute_cli	refused_while_vouched	1
 src/capability/executor/client.rs	note_redirect_refusal	refused_while_vouched	1

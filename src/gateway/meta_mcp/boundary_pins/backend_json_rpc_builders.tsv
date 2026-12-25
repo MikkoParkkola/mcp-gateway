@@ -68,7 +68,7 @@ src/gateway/meta_mcp/signing.rs	restore	json_rpc	2	gateway	the gateway's signing
 src/gateway/meta_mcp/signing.rs	take_direct_nonce	json_rpc	1	gateway	the gateway's signing nonce refusals
 src/gateway/meta_mcp/stored_binding.rs	error	json_rpc	1	gateway	the gateway's stored-binding refusal
 src/gateway/meta_mcp/support.rs	no_execution_principal	json_rpc	1	gateway	the gateway's missing-principal refusal
-src/gateway/meta_mcp/visibility.rs	grant_evaluation	json_rpc	1	gateway	the gateway's grant and visibility refusals
+src/gateway/meta_mcp/visibility.rs	grant_judgment	json_rpc	1	gateway	the gateway's grant and visibility refusals
 src/gateway/meta_mcp/visibility.rs	settle_grant	json_rpc	1	gateway	the gateway's grant and visibility refusals
 src/gateway/meta_mcp/visibility.rs	withheld_surfaced_in	json_rpc	1	gateway	the gateway's grant and visibility refusals
 src/gateway/meta_mcp/visible/absent.rs	absent_name	json_rpc	1	gateway	the gateway's absent-name answer

@@ -16,7 +16,7 @@ const ADMIN_READERS: &[(&str, &str, usize, &str)] = &[
     (
         "resolve_role(",
         "src/control_plane/role_mapping.rs",
-        10,
+        12,
         "the role mapping itself",
     ),
     (
@@ -313,6 +313,18 @@ const ADMIN_READERS: &[(&str, &str, usize, &str)] = &[
         "src/events/operational_source.rs",
         1,
         "Gateway: operator event standing from the key config",
+    ),
+    (
+        "admin_standing",
+        "src/gateway/authz.rs",
+        2,
+        "the rule itself: asks gateway_access and hands its answer on",
+    ),
+    (
+        "admin_standing",
+        "src/gateway/permits.rs",
+        1,
+        "Gateway: the person who started the process, through the same rule",
     ),
     (
         "admin_standing",

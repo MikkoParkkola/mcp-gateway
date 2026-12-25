@@ -19,7 +19,7 @@ src/backend/pool.rs	refuse_shared_start	Error::Forbidden{}	1	recorded	a delivere
 src/backend/pool_eviction.rs	arm_refusal_eviction	on_definitive_refusal	1	not-delivered	registers the slot's eviction on a definitive refusal
 src/backend/secret_send.rs	prepare_secrets	refuse_secret_target	1	not-a-decision	a secret rule the send cannot apply: a configuration failure, not a decision about the caller
 src/backend/secret_send.rs	refuse_secret_target	refusal	3	not-a-decision	a secret rule the send cannot apply: a configuration failure, not a decision about the caller
-src/capability/backend.rs	call_tool_with_context	refuse_unless_read_only	1	recorded	a capability refused inside a read-only call: the call site raises refused while the cell vouches
+src/capability/backend.rs	call_permitted	refuse_unless_read_only	1	recorded	a capability refused inside a read-only call: the call site raises refused while the cell vouches
 src/capability/discovery/chain.rs	probe_single	record_ssrf_refusal	1	no-record	capability discovery probing, not a call
 src/capability/discovery/mod.rs	discover	ssrf_refusal	1	no-record	capability discovery, not a call
 src/capability/execution_context.rs	validate_capability_url_for_context	refuse_loopback_name	1	recorded	a capability URL naming loopback: each caller raises refused while vouched (the REST request in executor/mod.rs, the token endpoint in credentials.rs)
@@ -90,7 +90,6 @@ src/gateway/auth_resolved.rs	refuse_collisions	refuse_shared_principals	1	no-rec
 src/gateway/auth_resolved.rs	try_from_config_keyed	refuse_collisions	1	no-record	config load: the key list's collision check (refuse_collisions)
 src/gateway/auth_resolved.rs	with_keys_of	refuse_collisions	1	no-record	config reload: a reloaded key list that collides is refused whole; no call is delivered
 src/gateway/authz.rs	authorize_backend	backend_refusal	1	feeds	the authorization error; meta and stdio route stages raise it, the direct 403 is classed Denied
-src/gateway/authz.rs	decide	tool_policy_refusal	1	feeds	the stdio authorizer's tool-policy error; the stdio route stage raises it
 src/gateway/delivery_facts.rs	echo_refusal_delivered	is_echo_refusal	1	not-delivered	a predicate: whether the delivered error reads as the scrub's refusal, read with the cell's echo_refusal_built
 src/gateway/meta_mcp/account_outcome.rs	judge_account	audit_transient_refusal	1	not-delivered	audit row
 src/gateway/meta_mcp/admission.rs	admit_meta_sync_unrefunded	refuse_on_playbook_run	1	not-a-decision	client-protocol rejection: retry fields on a playbook run
@@ -215,7 +214,6 @@ src/gateway/router/accounts/journeys.rs	create	refusal	5	no-record	accounts, SSE
 src/gateway/router/accounts/journeys.rs	journey_refusal	refusal	3	no-record	accounts, SSE, start-up or admin UI: no call delivery
 src/gateway/router/accounts/journeys.rs	status	journey_refusal	1	no-record	accounts, SSE, start-up or admin UI: no call delivery
 src/gateway/router/accounts/journeys.rs	status	refusal	3	no-record	accounts, SSE, start-up or admin UI: no call delivery
-src/gateway/router/authorization.rs	decide_tool_target	tool_policy_refusal	1	feeds	the HTTP tool-policy error; the route stage and the direct preflight raise it
 src/gateway/router/authorization.rs	require_admin_log_level	audit_refusal	1	not-delivered	audit row
 src/gateway/router/backend_handlers/direct_security.rs	apply_backend_tool_call_security	key_refusal	1	recorded	direct undeclared key; raised in key_check where the text refuses
 src/gateway/router/backend_handlers.rs	cached_error_response	Error::ResponseFirewallRefused	1	recorded	the frame is marked delivery_refusal
