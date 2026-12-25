@@ -54,7 +54,6 @@ fn the_reader_accepts_this_machines_whole_listing() {
 fn a_create_that_fails_leaves_nothing_attached() {
     let _serial = serial();
     let (temp, dir, path) = preview_dir();
-    let image = dir.image_path();
     let failing = fake(
         temp.path(),
         "[ \"$1\" = create ] || exec /usr/bin/hdiutil \"$@\"\n\
@@ -70,16 +69,16 @@ fn a_create_that_fails_leaves_nothing_attached() {
         ..Hdiutil::system()
     };
     let made = Image::make(&tool, dir);
-    // A listing that cannot be read says nothing, so it is asked again.
-    let mut left = super::super::bound(&Hdiutil::system(), &image);
+    // The whole list, searched for this row's own random folder name: the
+    // reader of one image cannot answer once that image's folder is gone.
     let end = std::time::Instant::now() + Duration::from_secs(10);
-    while left == super::super::Binding::Unknown && std::time::Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(200));
-        left = super::super::bound(&Hdiutil::system(), &image);
-    }
+    let listed =
+        super::super::listing(&Hdiutil::system(), end).expect("the system's image list is read");
+    let ours = temp.path().file_name().and_then(|name| name.to_str());
+    let left = String::from_utf8_lossy(&listed).contains(ours.expect("a folder name"));
     let attached = std::fs::read_to_string(&disk).expect("the script attached the image");
     let attached = attached.split_whitespace().next().unwrap_or_default();
-    if !left.none() {
+    if left {
         raw_detach(std::path::Path::new(attached));
     }
     assert!(
@@ -87,7 +86,7 @@ fn a_create_that_fails_leaves_nothing_attached() {
         "premise: {attached:?} was attached"
     );
     assert!(made.is_err(), "the create failed");
-    assert!(left.none(), "still attached: {left:?}");
+    assert!(!left, "still attached: {attached}");
     assert!(!path.exists(), "the folder is removed");
 }
 
@@ -463,7 +462,7 @@ fn a_killed_gateways_attached_image_is_cleared_by_the_next_run() {
         "{}::a_killed_gateways_attached_image_is_cleared_by_the_next_run",
         module_path!().split_once("::").map_or("", |(_, rest)| rest)
     );
-    let mut child = std::process::Command::new(std::env::current_exe().expect("this binary"))
+    let mut child = crate::test_home::test_binary()
         .args([row.as_str(), "--exact", "--test-threads", "1"])
         .env(CHILD_BASE, temp.path())
         .stdin(std::process::Stdio::null())
