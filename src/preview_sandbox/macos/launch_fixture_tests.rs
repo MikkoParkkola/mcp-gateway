@@ -43,6 +43,7 @@ impl watchdog::Group for Unkillable {
 /// A watchdog holding `leader` that has already decided its stop, so
 /// finishing it reports [`Killing::Survived`].
 pub(super) fn surviving(leader: Leader) -> Watchdog<Leader> {
+    // limit-under-test (absorbed-by: HANG_BOUND): only the poll interval; a slow runner polls later, within the wait below
     let watchdog = Watchdog::scripted_holding(leader, Unkillable, 0, Duration::from_millis(1))
         .expect("the watchdog starts");
     let until = Instant::now() + crate::test_wait::HANG_BOUND;
