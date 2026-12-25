@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Error budgets, transition predictions and context integrity.
 
+use std::borrow::Cow;
+
 use serde_json::{Value, json};
 use tracing::{debug, warn};
 
 use super::{audit, withheld_evidence};
 use crate::context_integrity::{
-    ContextActionRisk, ContextIntegrityDecisionKind, ContextIntegrityEvaluation,
-    ContextIntegrityInput, ContextIntegrityTransformedContent, ContextProvenance,
-    ContextTrustBoundary,
+    ContextActionRisk, ContextIntegrityEvaluation, ContextIntegrityInput,
+    ContextIntegrityTransformedContent, ContextProvenance, ContextTrustBoundary,
 };
 use crate::gateway::delivery_facts::ResponseEffect;
 use crate::gateway::meta_mcp::MetaMcp;
@@ -163,19 +164,17 @@ impl MetaMcp {
         carrier: &Value,
     ) -> bool {
         let input = self.context_integrity_input((server, tool), api_key_name, trace_id, carrier);
-        let evaluation = self.context_integrity_kernel.read().evaluate(input);
-        let clean = evaluation.classification.findings.is_empty()
-            && evaluation.policy.would_decision == ContextIntegrityDecisionKind::Allow;
-        !clean && evaluation.policy.enforcement_applied
+        let classified = self.context_integrity_kernel.read().classify(input);
+        !classified.is_clean() && classified.policy.enforcement_applied
     }
 
-    fn context_integrity_input(
+    fn context_integrity_input<'a>(
         &self,
         (server, tool): (&str, &str),
         api_key_name: Option<&str>,
         trace_id: &str,
-        result: &Value,
-    ) -> ContextIntegrityInput {
+        result: &'a Value,
+    ) -> ContextIntegrityInput<Cow<'a, Value>> {
         let mut provenance = ContextProvenance::tool_result(
             server,
             tool,
@@ -191,12 +190,12 @@ impl MetaMcp {
         // the delivered text. A backend's own `requestState` is judged as
         // ever: only a member the gateway still owns is left out. The handle
         // still crosses: it is read from `result` itself.
-        let mut judged = result.clone();
+        let mut judged = Cow::Borrowed(result);
         if super::gateway_writes::owns(
             super::gateway_writes::Layer::Value,
             super::gateway_writes::REQUEST_STATE,
             result,
-        ) && let Some(map) = judged.as_object_mut()
+        ) && let Some(map) = judged.to_mut().as_object_mut()
         {
             map.remove("requestState");
         }
@@ -239,12 +238,16 @@ impl MetaMcp {
     ) -> (Value, super::super::response_security::GateEffect, bool) {
         use super::super::response_security::GateEffect;
         let input = self.context_integrity_input((server, tool), api_key_name, trace_id, &result);
-        let evaluation = audit::noted_classes(self.context_integrity_kernel.read().evaluate(input));
-        if evaluation.classification.findings.is_empty()
-            && evaluation.policy.would_decision == ContextIntegrityDecisionKind::Allow
-        {
+        // One guard for both steps: the kernel that classified the result completes it.
+        let evaluation = {
+            let kernel = self.context_integrity_kernel.read();
+            let classified = kernel.classify(input);
+            audit::note_classes(&classified.classification);
+            (!classified.is_clean()).then(|| kernel.complete(classified))
+        };
+        let Some(evaluation) = evaluation else {
             return (result, GateEffect::PassedThrough, false);
-        }
+        };
 
         let (evaluation, delivered, effect, withheld) = if evaluation.policy.enforcement_applied {
             // A rebuilt round is raised here; a malformed round and a whole

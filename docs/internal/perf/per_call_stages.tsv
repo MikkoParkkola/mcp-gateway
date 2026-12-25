@@ -124,7 +124,7 @@ src/gateway/meta_mcp/invoke/audit.rs	note_process	-	on-path, untimed: only when 
 src/gateway/meta_mcp/invoke/audit.rs	note_refusal	-	upstream task recovery (tasks/get) only, not a live dispatch
 src/gateway/meta_mcp/invoke/audit.rs	note_uninspected	-	on-path, untimed: raw-receipt chain refusals only; the timed backend is not chained
 src/gateway/meta_mcp/invoke/audit.rs	note_upstream_task	-	on-path, untimed: upstream task submissions only; the timed rows carry no task member
-src/gateway/meta_mcp/invoke/audit.rs	noted_classes	http_invoke_tiny	on the HTTP gateway_invoke path
+src/gateway/meta_mcp/invoke/audit.rs	note_classes	http_invoke_tiny	on the HTTP gateway_invoke path
 src/gateway/meta_mcp/invoke/audit.rs	noted_response	http_invoke_tiny	on the HTTP gateway_invoke path
 src/gateway/meta_mcp/invoke/audit.rs	outcome	-	on-path, untimed: invocation and settlement records, only with a transparency logger, which the harness does not configure
 src/gateway/meta_mcp/invoke/audit.rs	pre_send	http_invoke_tiny	on the HTTP gateway_invoke path

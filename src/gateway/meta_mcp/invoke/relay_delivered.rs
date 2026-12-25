@@ -15,6 +15,12 @@ use super::{MetaMcp, RelayKey};
 #[cfg(feature = "firewall")]
 use crate::security::firewall::json_literal::{closing_quote, escape_at};
 
+#[cfg(all(test, feature = "firewall"))]
+thread_local! {
+    /// How many answers this thread copied to rebuild a receipt.
+    pub(super) static RECEIPT_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl MetaMcp {
     /// The relay receipt of `value` as delivered to `who` from `server:tool`,
     /// owned so the channel can commit it once delivery is confirmed.
@@ -210,10 +216,16 @@ impl MetaMcp {
             }
             let _ = RELAY_RECEIPTS.try_with(|receipts| {
                 let mut receipts = receipts.borrow_mut();
+                // Nothing staged, nothing to rebuild: the answer is not copied.
+                if receipts.is_empty() {
+                    return;
+                }
                 // Held: the final answer goes along and is read at delivery.
                 if let [one] = receipts.as_mut_slice()
                     && one.digest.is_held()
-                    && one.digest.read_through(Box::new(FinalAnswer::of(result, stamps, shape)))
+                    && one
+                        .digest
+                        .read_through(Box::new(FinalAnswer::of(result, stamps, shape)))
                 {
                     return;
                 }
@@ -569,6 +581,8 @@ pub(crate) fn strip_gateway_stamps(value: &mut Value, stamps: GatewayStamps) {
 /// and a `gateway_invoke` wrapper read decoded.
 #[cfg(feature = "firewall")]
 fn receipt_copy(result: &Value, stamps: GatewayStamps, shape: AnswerShape) -> Option<Value> {
+    #[cfg(test)]
+    RECEIPT_COPIES.set(RECEIPT_COPIES.get() + 1);
     let shape = shape.as_built(result);
     let mut copy = result.clone();
     crate::security::signature_chain::strip_chain(&mut copy);
