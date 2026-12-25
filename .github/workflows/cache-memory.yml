@@ -20,7 +20,7 @@ jobs:
   probe:
     name: Footprint on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -43,3 +43,13 @@ jobs:
           cp target/probe/debug/mcp-gateway "$RUNNER_TEMP/gateway-new"
       - name: Footprint
         run: python3 cache-probe/probe.py new "$RUNNER_TEMP/gateway-new"
+      - name: The limit rows pass
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: cargo test --lib limits_tests
+      - name: The parallel row fails on the code before the fix
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          git checkout e3cac4e3f4 -- src/cache/limits.rs
+          cargo test --lib limits_tests > red.txt 2>&1 || true
+          cat red.txt
+          grep -q "parallel_evictions_drop_one_eighth_between_them ... FAILED" red.txt
