@@ -237,6 +237,10 @@ const WRAPPED: &[(&str, &str)] = &[
     ("preview_sandbox_linux", "tmp_is_bounded"),
     (
         "preview_sandbox_macos",
+        "a_descendant_that_left_the_session_is_ended_with_the_preview",
+    ),
+    (
+        "preview_sandbox_macos",
         "a_dropped_preview_is_torn_down_off_the_runtime",
     ),
     (
