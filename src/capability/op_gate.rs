@@ -33,6 +33,9 @@ pub(crate) enum Step {
     /// The changed-file check, between re-reading a file and clearing or
     /// listing its record.
     TickClear,
+    /// The To-do list's tick, between collecting its findings and publishing
+    /// them.
+    TickPublish,
 }
 
 /// Arrival order of steps a test actually held. Ungated reaches are not

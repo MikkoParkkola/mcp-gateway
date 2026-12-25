@@ -430,6 +430,8 @@ fn tick(
                 .and_then(|log| retention_edge(&log.path()))
         })
         .flatten();
+    #[cfg(test)]
+    crate::capability::op_gate::reach(crate::capability::op_gate::Step::TickPublish);
     shared.update(|set| {
         set.set_grants(grants, now);
         match changes {

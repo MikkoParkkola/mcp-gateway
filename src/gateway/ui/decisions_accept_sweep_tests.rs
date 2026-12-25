@@ -5,7 +5,7 @@
 
 use super::accept::{APPROVER, lock_text};
 use super::changed::{accepted, dropped_mid_write, gated_over, panicking_on_commit};
-use super::lock::{Bench, CHANGED, accept, cap, first_of, of_kind};
+use super::lock::{Bench, CHANGED, NEW, accept, cap, first_of, of_kind};
 use super::*;
 use crate::capability::op_gate::{self, Gate, Step};
 
@@ -350,6 +350,48 @@ async fn retiring_one_version_keeps_the_finding_for_another() {
     assert!(find().is_some(), "the newer version stays listed");
     backend.retire_finding(&newer.root, &newer.relative, &newer.digest);
     assert!(find().is_none(), "its own accept retires it");
+}
+
+/// The unlisted `b.yaml` accepted while a tick that collected before the
+/// accept waits to publish; the tick is then let go and has ended.
+async fn accepted_under_a_held_tick() -> Bench {
+    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let item = first_of(&bench.listed(NEW).await, NEW);
+    let (gate, arrived, release) = Gate::open(Step::TickPublish);
+    let state = Arc::clone(&bench.state);
+    let tick = tokio::task::spawn_blocking(move || {
+        op_gate::arm_quiet(vec![gate]);
+        let shared = state.meta_mcp.decisions().expect("a set");
+        let latest = super::super::Latest::default();
+        super::super::tick(&state.meta_mcp, shared, &latest, None, false);
+    });
+    arrived
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the tick has collected");
+    let (status, body) = accepted(&bench, &item).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    release.send(()).expect("the tick still waits");
+    tick.await.expect("the tick ends");
+    bench
+}
+
+/// A tick that collected before an accept committed publishes after it: the
+/// accepted item stays away. Fails if the tick publishes what it collected.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tick_from_before_an_accept_does_not_list_its_item_again() {
+    let bench = accepted_under_a_held_tick().await;
+    let (_, body) = get(&bench.state, true).await;
+    assert!(of_kind(&body, NEW).is_empty(), "{body}");
+}
+
+/// After that, an edit of the accepted file is listed as ever. Fails if an
+/// accept makes later ticks stale too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_after_an_accept_is_still_listed() {
+    let bench = accepted_under_a_held_tick().await;
+    std::fs::write(bench.file("b.yaml"), cap("fresh", "edited since")).expect("edit");
+    bench.backend.detect_rug_pulls().await;
+    served_when(&bench.state, |body| !of_kind(body, CHANGED).is_empty()).await;
 }
 
 /// A repeat of the same accept is answered from what the first one did, and
