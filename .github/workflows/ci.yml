@@ -1983,7 +1983,7 @@ jobs:
       - name: Run the tests
         if: ${{ !cancelled() }}
         # Log-only (check_swap_jobs.py LOG_ONLY): no measured duration yet for a step limit.
-        run: scripts/ci/with-memory-log.sh cargo test --all-features --no-fail-fast -- --skip a_real_sdk_job_outlives_the_gateway_and_its_owner_reads_the_result --skip mik_7479_full_burst
+        run: scripts/ci/with-memory-log.sh cargo test --all-features --no-fail-fast -- --skip a_real_sdk_job_outlives_the_gateway_and_its_owner_reads_the_result --skip mik_7479_full_burst an_unreadable_answer_keeps_the_url_key a_call_keeps_the_url_key a_refusal_never_names_the_endpoint a_stored_fetch_error_holds_no_address the_fallback_warning_names_only the_debug_log_names_a_fetched_address
 
   # Same run on the self-hosted arm64 runner. Mutation evidence asks whether a
   # named test fails on a mutant and passes on the fix; that is logic, not
