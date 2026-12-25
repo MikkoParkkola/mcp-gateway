@@ -179,6 +179,55 @@ async fn canaries_outside_the_binds_are_unreadable() {
     assert_eq!(out.stdout, "done\n", "{}", out.stderr);
 }
 
+/// Plant a canary file directly in `dir`: `cat` reads it outside the sandbox
+/// (positive control), and the same `cat` runs and fails inside it.
+async fn assert_canary_unreadable_in(dir: &Path) {
+    use std::io::Write as _;
+    std::fs::create_dir_all(dir).unwrap();
+    let mut canary = tempfile::NamedTempFile::new_in(dir).unwrap();
+    canary.write_all(b"secret").unwrap();
+    // Exit 1 is `cat`'s own failure; a missing `cat` would exit 127.
+    let script = format!("cat '{}'; echo \" exit $?\"", canary.path().display());
+    let outside = std::process::Command::new("/bin/sh")
+        .args(["-c", &script])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&outside.stdout), "secret exit 0\n");
+    let Some(out) = sh(&script).await else { return };
+    assert_eq!(out.stdout, " exit 1\n", "{}", out.stderr);
+}
+
+/// SBX.2: a file in the gateway's state folder is unreadable inside.
+#[tokio::test]
+async fn a_canary_in_the_state_folder_is_unreadable() {
+    require_private_home!();
+    assert_canary_unreadable_in(&mcp_gateway::config_persistence::gateway_data_dir()).await;
+}
+
+/// SBX.2: a file in the gateway's config folder is unreadable inside. The
+/// folder is the one the gateway resolves under the private test home.
+#[tokio::test]
+async fn a_canary_in_the_config_folder_is_unreadable() {
+    require_private_home!();
+    let config = std::env::var_os("XDG_CONFIG_HOME").map_or_else(
+        || {
+            let home = std::env::var_os("MCP_GATEWAY_TEST_HOME_DIR").expect("the private home");
+            Path::new(&home).join(".config")
+        },
+        PathBuf::from,
+    );
+    assert_canary_unreadable_in(&config.join("mcp-gateway")).await;
+}
+
+/// SBX.2: a file in the user's home, beside the state folder, is unreadable
+/// inside. The home is the one the gateway resolves: the private test home.
+#[tokio::test]
+async fn a_canary_in_the_users_home_is_unreadable() {
+    require_private_home!();
+    let home = std::env::var_os("MCP_GATEWAY_TEST_HOME_DIR").expect("the private home");
+    assert_canary_unreadable_in(Path::new(&home)).await;
+}
+
 /// A runtime file is readable inside (positive control for the canaries).
 #[tokio::test]
 async fn a_runtime_file_is_readable() {
