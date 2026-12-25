@@ -20,6 +20,7 @@ mod remote_destination;
 pub(crate) mod remote_import;
 #[cfg(feature = "webui")]
 mod remote_send;
+mod remote_undo;
 // The router's rows drive the real CLI against a served router (test-only).
 #[cfg(all(test, feature = "webui"))]
 pub(crate) use api::run_api_for_tests;

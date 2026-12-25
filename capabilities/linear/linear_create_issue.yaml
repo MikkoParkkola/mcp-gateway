@@ -1,4 +1,4 @@
-sha256: 70a0ab98ab1770a3d7527f2e8b34308eec0ef4d0476c2cc1770f4f05fc28c035
+sha256: f93f13ee066af3f80d93a4b6e6c37a00ef865a42818f11ca90159c0201e1b1af
 fulcrum: "1.0"
 name: linear_create_issue
 description: Create a new issue in Linear. Requires teamId (use linear_get_teams to find it).
@@ -123,3 +123,40 @@ metadata:
   cost_category: free
   execution_time: fast
   read_only: false
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      body:
+        query: 'query Read($id: String!) { issue(id: $id) { id title description priority estimate
+          dueDate createdAt updatedAt trashed state { id } assignee { id } project { id } parent {
+          id } labels(first: 100) { nodes { id } } children(first: 100) { nodes { id } } comments(first:
+          100) { nodes { id body } } attachments(first: 100) { nodes { id url } } } }'
+        variables:
+          id: "{id}"
+      response_path: data.issue
+    remove:
+      body:
+        query: 'mutation Remove($id: String!) { issueDelete(id: $id) { success } }'
+        variables:
+          id: "{id}"
+      response_path: data.issueDelete
+  rules:
+  - effect: create
+    item:
+      id: "{result.issue.id}"
+    read:
+      request: read
+      arguments: &id001
+        id: "{item.id}"
+    undo:
+      request: remove
+      arguments: *id001
+    made_at: createdAt
+    restores: partly
+    leaves: the issue goes to the Linear trash, which is emptied after 30 days
+    gone:
+      path: trashed
+      is: true

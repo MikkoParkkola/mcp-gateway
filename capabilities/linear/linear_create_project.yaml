@@ -1,4 +1,4 @@
-sha256: f38a8961f26df4a61619ba2df751226e598ccd60085d610ee6e0428131d3b9a2
+sha256: b13bf819ca2cd8a49fcee9ebcc3fb792de704da9e5468e3c830d20fac843f0de
 fulcrum: "1.0"
 name: linear_create_project
 description: "Create a new Linear project with optional description, target date, and team associations"
@@ -68,3 +68,39 @@ metadata:
   cost_category: free
   execution_time: fast
   read_only: false
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      body:
+        query: 'query Read($id: String!) { project(id: $id) { id name description createdAt updatedAt
+          trashed teams { nodes { id } } issues(first: 100) { nodes { id } } documents(first: 100)
+          { nodes { id } } } }'
+        variables:
+          id: "{id}"
+      response_path: data.project
+    remove:
+      body:
+        query: 'mutation Remove($id: String!) { projectDelete(id: $id) { success } }'
+        variables:
+          id: "{id}"
+      response_path: data.projectDelete
+  rules:
+  - effect: create
+    item:
+      id: "{result.data.projectCreate.project.id}"
+    read:
+      request: read
+      arguments: &id001
+        id: "{item.id}"
+    undo:
+      request: remove
+      arguments: *id001
+    made_at: createdAt
+    restores: partly
+    leaves: the project goes to the Linear trash, which is emptied after 30 days
+    gone:
+      path: trashed
+      is: true

@@ -42,7 +42,7 @@ const fn saved_login_yes(leaf: &'static str, meaning: &'static str) -> Exception
 }
 
 /// The leaves that take `--yes` for that question, apart from `backends preview` and `cap import`.
-const ASKING_LEAVES: [&str; 7] = [
+const ASKING_LEAVES: [&str; 8] = [
     "backends revive",
     "backends update",
     "cap remote create",
@@ -50,6 +50,7 @@ const ASKING_LEAVES: [&str; 7] = [
     "cap remote update",
     "config reload",
     "discovery adopt",
+    "undo run",
 ];
 
 pub(super) const EXCEPTIONS: &[Exception] = &[
@@ -89,6 +90,10 @@ pub(super) const EXCEPTIONS: &[Exception] = &[
         "Send to the saved login's gateway without asking",
     ),
     saved_login_yes(
+        "undo run",
+        "Send to the saved login's gateway without asking",
+    ),
+    saved_login_yes(
         "cap import",
         "Gateway only: send to the saved login's gateway without asking",
     ),
@@ -125,7 +130,13 @@ pub(super) const EXCEPTIONS: &[Exception] = &[
 ];
 
 /// The other gateway leaves of this slice: the same four destination flags, none with a default.
-const GATEWAY_LEAVES: [&str; 2] = ["backends preview", "cap import"];
+const GATEWAY_LEAVES: [&str; 5] = [
+    "backends preview",
+    "cap import",
+    "undo list",
+    "undo plan",
+    "undo run",
+];
 
 /// Each leaf's literal defaults: none of its flags has one.
 pub(super) fn defaults() -> Vec<(&'static str, &'static str, Option<&'static str>)> {

@@ -1,4 +1,4 @@
-sha256: b1f0435cb799569b9441ffa81d3d47ecac90ea31e99508ee9980c57d142ead9a
+sha256: 75145fa3a21f5686bb2d73416808d97652f806e01b8f55fe6d905be6cef72db7
 fulcrum: '1.0'
 name: cloudflare_create_waf_rule
 description: Add a rule to a zone ruleset (get its ID from cloudflare_get_waf_rules).
@@ -73,3 +73,9 @@ metadata:
   execution_time: fast
   read_only: false
   docs: https://developers.cloudflare.com/api/
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: the answer is the whole ruleset and does not say which rule is the new one

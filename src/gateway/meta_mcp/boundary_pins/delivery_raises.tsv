@@ -111,6 +111,7 @@ src/gateway/server/stdio_route_stage.rs	authorize_targets	raise	2
 src/gateway/task_service/execution.rs	into_response	via note_task_envelope	1
 src/gateway/task_service/host.rs	readmit	refused	1
 src/gateway/ui_call.rs	ui_call_refused	raise	1
+src/gateway/undo/hook.rs	refused	refused_while_vouched	1
 src/playbook/engine/mod.rs	checked_arguments	refused_before_step	1
 src/playbook/engine/mod.rs	execute_definition	refused_before_step	1
 src/security/ssrf/redirect.rs	refuse_hop	refused_while_vouched	1

@@ -395,6 +395,8 @@ mcp_gateway::config::SystemHome use
 mcp_gateway::config::TasksConfig use
 mcp_gateway::config::ToolContractConfig use
 mcp_gateway::config::TransportConfig use
+mcp_gateway::config::UndoAcknowledge use
+mcp_gateway::config::UndoConfig use
 mcp_gateway::config::WebhookConfig use
 mcp_gateway::config::api_key_digest_spec use
 mcp_gateway::config::humantime_serde mod

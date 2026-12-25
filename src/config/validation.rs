@@ -156,6 +156,7 @@ impl Config {
         self.error_budget.validate()?;
         self.tasks.validate()?;
         self.events.validate()?;
+        self.undo.validate()?;
         self.capabilities.egress_proxy_url()?;
         // Descriptor structure first, and separately: a `personal_managed`
         // descriptor under `enabled: false` must refuse, and the arm below

@@ -71,3 +71,9 @@ metadata:
   cost_category: free
   execution_time: instant
   read_only: false
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: 'it only receives webhooks: what a delivery sets off is not known here'

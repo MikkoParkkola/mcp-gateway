@@ -467,6 +467,12 @@ impl CapabilityBackend {
             .get_with_generation(name)
             .ok_or_else(|| crate::Error::Config(format!("Capability not found: {name}")))?;
         context.mcp_generation = Some(generation);
+        // The undo planner may ask for one of the definition's undo-only
+        // requests; no caller can name one (ADR-033).
+        let capability = match crate::gateway::undo::request_for(name) {
+            Some(request) => super::undo_request::as_request(capability, &request)?,
+            None => capability,
+        };
         // The read-only refusal is the call's answer: its record says so.
         super::read_only_call::refuse_unless_read_only(&capability)
             .inspect_err(|_| crate::gateway::delivery_facts::refused_while_vouched())?;

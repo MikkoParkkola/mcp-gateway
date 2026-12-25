@@ -1,4 +1,4 @@
-sha256: 924ae35cebed7543b2f1a5d79ae814089c44667dc39490c3fd7bd65397c17444
+sha256: 7e776a0edd60225c270b16f206a2cae8f13b6c3c6e708572ff8ac8dc13af9870
 fulcrum: "1.0"
 name: gws_tasks_create
 description: Create a new task in Google Tasks. Supports setting title, notes, due date, and parent task for subtasks.
@@ -84,3 +84,43 @@ metadata:
   execution_time: fast
   read_only: false
   docs: https://developers.google.com/tasks/reference/rest/v1/tasks/insert
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      args:
+      - tasks
+      - tasks
+      - get
+      - json: --params=
+        value:
+          tasklist: "{taskListId}"
+          task: "{task}"
+    remove:
+      args:
+      - tasks
+      - tasks
+      - delete
+      - json: --params=
+        value:
+          tasklist: "{taskListId}"
+          task: "{task}"
+  rules:
+  - effect: create
+    item:
+      taskListId: "{args.taskListId|@default}"
+      task: "{result.id}"
+    read:
+      request: read
+      arguments: &id001
+        taskListId: "{item.taskListId}"
+        task: "{item.task}"
+    undo:
+      request: remove
+      arguments: *id001
+    gone:
+      path: deleted
+      is: true
+    always_new: true

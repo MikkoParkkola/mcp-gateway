@@ -579,6 +579,7 @@ Free for noncommercial use under PolyForm Noncommercial 1.0.0, and for nonprofit
 | [Deployment Guide](docs/DEPLOYMENT.md) | Docker, systemd, TLS/mTLS, scaling |
 | [Multi-User Setup](docs/MULTI_USER.md) | Key server, policy scopes, per-backend identity propagation |
 | [Firewall Rules](docs/FIREWALL.md) | Per-tool, per-backend and per-key overrides of what the firewall does with a finding |
+| [Undo](docs/UNDO.md) | Take back one call, one session or everything one agent did |
 | [OpenAPI Import](docs/OPENAPI_IMPORT.md) | Generate capabilities from OpenAPI specs |
 | [Webhooks](docs/WEBHOOKS.md) | Event integration setup |
 | [Long-running calls](docs/TASKS.md) | Tasks, progress and cancellation |

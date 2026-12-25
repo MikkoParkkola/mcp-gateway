@@ -365,6 +365,7 @@ mod tests {
             response_transform: TransformConfig::default(),
             projection: None,
             visible_in_states: vec![],
+            undo: None,
             webhooks: HashMap::default(),
             sha256: None,
         }

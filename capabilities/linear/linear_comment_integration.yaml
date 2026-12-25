@@ -1,4 +1,4 @@
-sha256: cc99c2bf18e2f0048111ce08fac7d80f0707c44cbb34b56bce104737a553a0d4
+sha256: c394b4693a3791b4dd333f763913ae0db78d793cd2e5d236f2b4ef15f8ca41ce
 fulcrum: "1.0"
 name: linear_comment_integration
 description: Linear comment webhook for real-time comment notifications
@@ -36,3 +36,9 @@ metadata:
   cost_category: free
   execution_time: instant
   read_only: false
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: 'it only receives webhooks: what a delivery sets off is not known here'

@@ -1,4 +1,4 @@
-sha256: 3339e9db657886ff2f60a31f41a9afa650824718aee6233150f4f1521c9db7f8
+sha256: bf3b1586b43c79f1e96e4632838de4e22dcf752ba5ed912a10440b8fbd2a06d2
 fulcrum: "1.0"
 name: gws_chat_send
 description: Send a message in a Google Chat space. Posts a text message to the specified Chat space.
@@ -84,3 +84,40 @@ metadata:
   execution_time: fast
   read_only: false
   docs: https://developers.google.com/workspace/chat/api/reference/rest/v1/spaces.messages/create
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      args:
+      - chat
+      - spaces
+      - messages
+      - get
+      - json: --params=
+        value:
+          name: "{name}"
+    remove:
+      args:
+      - chat
+      - spaces
+      - messages
+      - delete
+      - json: --params=
+        value:
+          name: "{name}"
+  rules:
+  - effect: create
+    item:
+      name: "{result.name}"
+    read:
+      request: read
+      arguments: &id001
+        name: "{item.name}"
+    undo:
+      request: remove
+      arguments: *id001
+    made_at: createTime
+    restores: partly
+    leaves: people may have read it, and may have been notified

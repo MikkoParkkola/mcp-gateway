@@ -224,6 +224,7 @@ fn make_capability_with_schema(
         webhooks: HashMap::new(),
         sha256: None,
         visible_in_states: vec![],
+        undo: None,
     }
 }
 

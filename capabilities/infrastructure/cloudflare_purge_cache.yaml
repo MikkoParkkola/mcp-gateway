@@ -1,4 +1,4 @@
-sha256: ff50c37076074b17b0cd5c6b855216ab0ff01be6432c31c1cbd40106c733672d
+sha256: 2d1ba24108eda31e5327a816664ff0f0b577e50adacf42cb9c959a542aeb41a9
 fulcrum: '1.0'
 name: cloudflare_purge_cache
 description: 'Purge a zone''s cache: everything, or the listed files. Give exactly one of purge_everything (true) or files.'
@@ -72,3 +72,9 @@ metadata:
   execution_time: fast
   read_only: false
   docs: https://developers.cloudflare.com/api/
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: the cached copies are gone; the cache fills itself again as pages are asked for

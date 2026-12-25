@@ -1,4 +1,4 @@
-sha256: debd611e195290ba7b51d98bf0c48d28f7b3f5195404a568024218870a0908bc
+sha256: 5d2a4033e94ae2333406488f525efd2fbda8f128912f38178787e774a12b932f
 fulcrum: "1.0"
 name: video_agent_create
 description: >
@@ -68,3 +68,9 @@ metadata:
   execution_time: medium
   read_only: false
   docs: https://developers.heygen.com/cli
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: making the video spends credit that is not given back

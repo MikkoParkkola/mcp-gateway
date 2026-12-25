@@ -735,3 +735,38 @@ fn impbind6_method_keys_that_differ_only_in_case_keep_one_order() {
         );
     }
 }
+
+/// ADR-033: an imported write says how it is taken back, a read does not, and
+/// nothing is called proven.
+#[test]
+fn an_imported_write_carries_its_proposed_way_back() {
+    let spec = r#"{
+      "openapi": "3.0.0", "info": {"title": "t", "version": "1"},
+      "servers": [{"url": "https://api.example.com"}],
+      "paths": {"/notes/{id}": {
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "get": {"operationId": "note_get", "responses": {"200": {"description": "a note", "content": {"application/json":
+          {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "text": {"type": "string"}}}}}}}},
+        "patch": {"operationId": "note_edit", "requestBody": {"content": {"application/json":
+          {"schema": {"type": "object", "properties": {"text": {"type": "string"}}}}}}, "responses": {}}
+      }, "/mail": {"post": {"operationId": "mail_send", "responses": {}}}}
+    }"#;
+    let made = OpenApiConverter::new()
+        .convert_string(spec)
+        .expect("converts");
+    let block = |name: &str| {
+        let yaml = &made.iter().find(|c| c.name == name).expect(name).yaml;
+        let capability = crate::capability::parse_capability(yaml).expect("parses");
+        capability.undo.map(|b| b.rules)
+    };
+    let edit = block("note_edit").expect("marked");
+    assert_eq!(edit[0].effect, gateway_undo::Effect::Update);
+    assert_eq!(
+        edit[0].read.as_ref().and_then(|r| r.tool.as_deref()),
+        Some("note_get")
+    );
+    assert_eq!(edit[0].proven, None);
+    let mail = block("mail_send").expect("marked");
+    assert_eq!(mail[0].effect, gateway_undo::Effect::Cannot);
+    assert!(block("note_get").is_none());
+}

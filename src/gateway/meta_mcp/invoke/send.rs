@@ -25,6 +25,7 @@ use crate::gateway::meta_mcp::refund_witness as rw;
 use crate::gateway::meta_mcp::support::CachePrincipal;
 use crate::gateway::meta_mcp::{MetaMcp, MetaMcpCallerContext};
 use crate::gateway::recovery::MetaSurface;
+use crate::gateway::undo;
 use crate::idempotency::IdempotencyReservation;
 use crate::identity_propagation::CallerProof;
 use crate::routing_profile::RoutingProfile;
@@ -294,12 +295,7 @@ impl MetaMcp {
             nonce_settle::settle_pre_send(caller, nonce_settle::PreSendExit::AskRefund);
             return Err(refusal);
         }
-        // Dispatch: the witness goes with the send (the nonce stays spent).
-        witness.spend();
-        nonce_settle::mark_dispatched(caller, (server, tool));
-        // A recent write for the restart warning: every send but one its tool
-        // declared read-only. Here, not in `mark_dispatched`, which a stored
-        // replay reaches without sending.
+        // What the called tool declares, for undo and for the restart warning.
         let effect = self
             .declared_effect(
                 (server, tool),
@@ -307,6 +303,36 @@ impl MetaMcp {
                 dispatch_binding.as_deref(),
             )
             .map(|(effect, _)| effect);
+        // Undo (ADR-033): the write is marked, and what taking it back needs
+        // is read, before anything marks this send.
+        let outgoing = undo::Outgoing {
+            caller,
+            session: session_id,
+            trace: trace_id,
+            server,
+            tool,
+            arguments,
+            asked: args,
+            effect,
+            personal: dispatch_binding.is_some(),
+        };
+        let undoable = match self.undo_before(outgoing).await {
+            Ok(undoable) => undoable,
+            Err(refusal) => {
+                nonce_settle::settle_pre_send(
+                    caller,
+                    nonce_settle::PreSendExit::GiveBackUnsent(idem_reservation),
+                );
+                return Err(refusal);
+            }
+        };
+        // Dispatch: the witness goes with the send (the nonce stays spent).
+        witness.spend();
+        nonce_settle::mark_dispatched(caller, (server, tool));
+        undo::note_sending(server, tool);
+        // A recent write for the restart warning: every send but one its tool
+        // declared read-only. Here, not in `mark_dispatched`, which a stored
+        // replay reaches without sending.
         // Held across the dispatch and carried out in `Dispatched`: dropped
         // when the call ends, however it ends.
         let wrote = if crate::gateway::recent_writes::counts_as_write(effect) {
@@ -355,6 +381,13 @@ impl MetaMcp {
         .await;
         // The spend is settled; an unsettled reservation is given back here.
         drop(admission);
+        undo::note_reply(server, tool, &dispatch_result);
+        let undo_note = if undoable.is_some() {
+            let reply = undo::reply_of(&dispatch_result);
+            self.undo_after(outgoing, undoable, &reply).await
+        } else {
+            None
+        };
 
         // A raw-receipt chain refusal is the answer, not a tool failure (D3).
         let receipt = std::mem::take(&mut *chain_slot.lock());
@@ -371,7 +404,10 @@ impl MetaMcp {
         }
         let answered = mcp_backend && dispatch_result.is_ok();
         let result = match dispatch_result {
-            Ok(value) => attach_tool_error_recovery(value, tool, server, surface),
+            Ok(mut value) => {
+                undo::annotate(&mut value, undo_note);
+                attach_tool_error_recovery(value, tool, server, surface)
+            }
             Err(e) => {
                 self.settle_dispatch_error(
                     e,

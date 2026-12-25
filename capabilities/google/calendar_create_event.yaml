@@ -1,4 +1,4 @@
-sha256: 963f2f66c0c0b908732707896808ea80d90e34b183390748504795afd17643e5
+sha256: c08416e454f1c7ec096e08d70a7645daa29144aeebde9391b1cefa1694025447
 fulcrum: "1.0"
 name: calendar_create_event
 description: Create a new event in Google Calendar
@@ -161,3 +161,54 @@ metadata:
   cost_category: free
   execution_time: fast
   read_only: false
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      method: GET
+      path: /calendar/v3/calendars/{calendar_id}/events/{event_id}
+      params: null
+      body: null
+    remove:
+      method: DELETE
+      path: /calendar/v3/calendars/{calendar_id}/events/{event_id}
+      params: null
+      body: null
+      response_format: text
+  rules:
+  - effect: create
+    item: &id002
+      calendar_id: "{args.calendar_id|primary}"
+      event_id: "{result.id}"
+    read:
+      request: read
+      arguments: &id001
+        calendar_id: "{item.calendar_id}"
+        event_id: "{item.event_id}"
+    gone:
+      path: status
+      is: cancelled
+    made_at: created
+    undo:
+      request: remove
+      arguments: *id001
+    when:
+      args.attendees:
+      - null
+      - []
+  - effect: create
+    item: *id002
+    read:
+      request: read
+      arguments: *id001
+    gone:
+      path: status
+      is: cancelled
+    made_at: created
+    undo:
+      request: remove
+      arguments: *id001
+    restores: partly
+    leaves: the invitations that went to the guests

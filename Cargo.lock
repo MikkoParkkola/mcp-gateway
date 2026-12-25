@@ -1153,6 +1153,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gateway-undo"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "generator"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1947,6 +1957,7 @@ dependencies = [
  "flate2",
  "futures",
  "gateway-access",
+ "gateway-undo",
  "glob",
  "governor",
  "granit-parser",

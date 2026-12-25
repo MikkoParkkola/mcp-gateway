@@ -32,6 +32,7 @@ const CAPABILITY_KEYS: &[&str] = &[
     "schema",
     "sha256",
     "transform",
+    "undo",
     "visible_in_states",
     "webhooks",
 ];
@@ -120,6 +121,9 @@ pub(crate) fn check_raw(file: &Path, content: &str) -> Result<()> {
 /// The rules on a parsed definition: `rate_limit` bounds, REST only, a fixed
 /// host; `attribution` non-empty, on an object output that declares it.
 pub(crate) fn check_parsed(file: &Path, capability: &CapabilityDefinition) -> Result<()> {
+    if let Some(problem) = crate::capability::undo_request::problem(capability) {
+        return Err(refuse(file, format!("undo: {problem}")));
+    }
     let providers = capability
         .providers
         .named

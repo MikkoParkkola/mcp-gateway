@@ -1,4 +1,4 @@
-sha256: 469f025370d1631af4762286ed0d4b3ecfb007c876e464313477287b900de458
+sha256: 8c6bb3b830cd16fe46b63f2217c1bb918510d01b8148fe7a3256543de16f20e9
 fulcrum: "1.0"
 name: linear_create_webhook
 description: "Create a Linear webhook to receive real-time events (issue created/updated, comment added, etc.)"
@@ -81,3 +81,33 @@ metadata:
   cost_category: free
   execution_time: fast
   read_only: false
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      body:
+        query: 'query Read($id: String!) { webhook(id: $id) { id url label enabled resourceTypes createdAt
+          updatedAt } }'
+        variables:
+          id: "{id}"
+      response_path: data.webhook
+    remove:
+      body:
+        query: 'mutation Remove($id: String!) { webhookDelete(id: $id) { success } }'
+        variables:
+          id: "{id}"
+      response_path: data.webhookDelete
+  rules:
+  - effect: create
+    item:
+      id: "{result.data.webhookCreate.webhook.id}"
+    read:
+      request: read
+      arguments: &id001
+        id: "{item.id}"
+    undo:
+      request: remove
+      arguments: *id001
+    made_at: createdAt

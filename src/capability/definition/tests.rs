@@ -28,6 +28,7 @@ fn make_capability(name: &str, description: &str, tags: Vec<&str>) -> Capability
         webhooks: HashMap::new(),
         sha256: None,
         visible_in_states: vec![],
+        undo: None,
     }
 }
 

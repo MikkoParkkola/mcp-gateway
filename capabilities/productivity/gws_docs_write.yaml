@@ -1,4 +1,4 @@
-sha256: 86eb7928316b6272a5fbe775ea946a5f172b41719349295e696a0502076f3b85
+sha256: d1e78e3c1d633f9afee89fd482889bc733a1eb6a21c1d33dc26c743d96d451ac
 fulcrum: "1.0"
 name: gws_docs_write
 description: Create a new Google Docs document or write content to an existing one using batch update requests.
@@ -66,3 +66,10 @@ metadata:
   execution_time: fast
   read_only: false
   docs: https://developers.google.com/docs/api/reference/rest/v1/documents/create
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: the tool adds text at the end, and nothing here removes that text without touching what
+      others wrote since

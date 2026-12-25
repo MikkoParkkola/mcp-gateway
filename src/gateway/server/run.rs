@@ -341,6 +341,13 @@ impl Gateway {
             bearer_sha256,
             dashboard: Some(Arc::clone(&dashboard_bootstrap)),
         };
+        if let Some(undo) = crate::gateway::undo::UndoKeeper::of(&self.config.undo) {
+            tracing::info!(
+                kept_for_secs = undo.keep_for().as_secs(),
+                "Undo is on: writes are marked, and what an undo needs is kept in memory"
+            );
+            meta_mcp.set_undo(Arc::new(undo));
+        }
         events_wiring::install(
             &self.config,
             &meta_mcp,

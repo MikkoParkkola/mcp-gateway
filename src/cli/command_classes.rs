@@ -68,6 +68,9 @@ pub(crate) const JSON_DEFAULT: &[&str] = &[
     "registry search",
     #[cfg(feature = "runtime-substrate")]
     "runtime compile",
+    "undo list",
+    "undo plan",
+    "undo run",
 ];
 /// Leaves whose stdout is the gateway's response body exactly as sent, in
 /// whatever form the route answers (`cap remote show`: the capability's YAML);
@@ -122,6 +125,9 @@ pub(crate) const REMOTE_ON_SHARED_ERRORS: &[&str] = &[
     "discovery list",
     "events dead-letters",
     "registry search",
+    "undo list",
+    "undo plan",
+    "undo run",
 ];
 /// `JSON_CAPABLE` leaves whose `format` is free text (no declared values): each is classed JSON-capable only because
 /// a row runs it with `--format json` and parses its stdout (the lead, 2026-11-17: no inference).
@@ -147,6 +153,7 @@ pub(crate) const CONFIRMS_ON_SAVED_LOGIN: &[&str] = &[
     "config reload",
     "discovery adopt",
     "discovery list",
+    "undo run",
 ];
 
 /// Leaves with a `dry_run` argument and no question.

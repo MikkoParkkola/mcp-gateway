@@ -1,4 +1,4 @@
-sha256: 2fa9d1ca92ad9061ea495bf28a42609fde2abb0da582f88be351300117e0b6d8
+sha256: 6fe72fd716eb8c0d3b62409b40ec1c977afe2b2d8befa6f5a1d5d5fb7d8e8e02
 fulcrum: "1.0"
 name: gws_sheets_append
 description: Append rows to a Google Sheets spreadsheet. Adds data after the last row in the specified range.
@@ -107,3 +107,47 @@ metadata:
   execution_time: fast
   read_only: false
   docs: https://developers.google.com/sheets/api/reference/rest/v4/spreadsheets.values/append
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      args:
+      - sheets
+      - spreadsheets
+      - values
+      - get
+      - json: --params=
+        value:
+          spreadsheetId: "{spreadsheetId}"
+          range: "{range}"
+    remove:
+      args:
+      - sheets
+      - spreadsheets
+      - values
+      - clear
+      - json: --params=
+        value:
+          spreadsheetId: "{spreadsheetId}"
+          range: "{range}"
+  rules:
+  - effect: create
+    item:
+      spreadsheetId: "{args.spreadsheetId}"
+      range: "{result.updates.updatedRange}"
+    read:
+      request: read
+      arguments: &id001
+        spreadsheetId: "{item.spreadsheetId}"
+        range: "{item.range}"
+    undo:
+      request: remove
+      arguments: *id001
+    gone:
+      path: values
+      is: null
+    always_new: true
+    restores: partly
+    leaves: the rows stay, empty

@@ -1,4 +1,4 @@
-sha256: 0c2d88c64d90afafa8527e8905d353f35d74badd9515e051be5987d3437371df
+sha256: cd35d2858ecf67cab17071a77df343f05cdb2ecc00b6a33a59092ab11ec85acf
 fulcrum: "1.0"
 name: notion_create_page
 description: Create a new page in a Notion workspace under a specified parent page or database
@@ -110,3 +110,34 @@ metadata:
   read_only: false
   rate_limit: "3 req/sec (averaged)"
   docs: https://developers.notion.com/reference/post-page
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      method: GET
+      path: /v1/pages/{page_id}
+      body: null
+    remove:
+      method: PATCH
+      path: /v1/pages/{page_id}
+      body:
+        archived: true
+  rules:
+  - effect: create
+    item:
+      page_id: "{result.id}"
+    read:
+      request: read
+      arguments: &id001
+        page_id: "{item.page_id}"
+    undo:
+      request: remove
+      arguments: *id001
+    gone:
+      path: archived
+      is: true
+    made_at: created_time
+    restores: partly
+    leaves: the page goes to the Notion trash, which is emptied after 30 days

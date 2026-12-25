@@ -74,6 +74,7 @@ fn every_other_form_is_a_change_that_names_its_target() {
             "discovery adopt f1",
         ),
         (vec!["config", "reload"], "config reload"),
+        (vec!["undo", "run", "--call", "a-1"], "undo run call a-1"),
         (
             vec!["cap", "remote", "create", "w", "--file", "f.yaml"],
             "cap remote create w",
@@ -130,6 +131,7 @@ fn every_change_takes_yes() {
             "--yes",
         ],
         vec!["config", "reload", "--yes"],
+        vec!["undo", "run", "--mine", "--yes"],
         vec!["cap", "remote", "create", "w", "--file", "f", "--yes"],
         vec![
             "cap",

@@ -22,6 +22,7 @@ mod security;
 mod signature_chain;
 mod streaming;
 mod tasks;
+mod undo;
 mod webhooks;
 
 pub(crate) use api_key::MIN_SECRET_LEN;
@@ -57,4 +58,5 @@ pub use signature_chain::{ChainEmit, ChainMode, SignatureChainConfig};
 pub use streaming::StreamingConfig;
 pub(crate) use tasks::DEFAULT_TTL_MS as DEFAULT_TASK_TTL_MS;
 pub use tasks::{DEFAULT_MAX_WORKERS, TasksConfig};
+pub use undo::{UndoAcknowledge, UndoConfig};
 pub use webhooks::WebhookConfig;

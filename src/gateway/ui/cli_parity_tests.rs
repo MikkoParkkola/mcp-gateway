@@ -59,6 +59,7 @@ pub(crate) const UI_CHANGES: &[UiChange] = &[
         routes::UI_TOOLS_CALL,
         Other("calls a tool; changes no config"),
     ),
+    change("POST", routes::UI_UNDO, Other("undoes tool calls")),
     change(
         "POST",
         routes::UI_DECISIONS_RESOLVE,
@@ -358,6 +359,9 @@ const CLI_COMMANDS: &[CliCommand] = &[
         LocalOnly("writes evaluation baselines"),
     ),
     cmd("trust validate", NoLocalWrite("validates a trust document")),
+    cmd("undo list", NoLocalWrite(GATEWAY_READ)),
+    cmd("undo plan", NoLocalWrite("changes nothing")),
+    cmd("undo run", gw("POST", routes::UI_UNDO)),
     cmd("upgrade", PartB(8, "migrates local config files")),
     cmd("validate", PartB(5, "--fix rewrites capability files")),
 ];

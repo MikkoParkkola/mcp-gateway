@@ -134,6 +134,7 @@ mod staged_startup_tests;
 #[cfg(tp1)]
 #[cfg(all(test, feature = "firewall"))]
 mod tenant_read_tests;
+mod undo_request;
 pub mod validator;
 mod verify;
 #[cfg(tp1)]

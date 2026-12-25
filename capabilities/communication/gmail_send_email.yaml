@@ -1,4 +1,4 @@
-sha256: 0cdd1c4aae7dd5ebe63ddd97a41e3e3566131ee9d9126680fcf2162345a360de
+sha256: f53319ae4eaefb564d80b054d1ac8f489d6fcd2d538aa9c8bfa1692fa856590d
 fulcrum: "1.0"
 name: gmail_send_email
 description: Send email via Gmail API. Requires OAuth 2.0 authentication with Gmail send scope.
@@ -84,3 +84,9 @@ metadata:
   read_only: false
   rate_limit: 250 quotas/day (free), 1B/day (paid)
   docs: https://developers.google.com/gmail/api/reference/rest/v1/users.messages/send
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: the message has been sent, and nothing takes it back from the people who got it

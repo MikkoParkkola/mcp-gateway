@@ -1,4 +1,4 @@
-sha256: 86d79716a495b5d5784d4764bf26b7cd5916d7d9fcc366d02e84f400af99fc5e
+sha256: d1896f3cff0865f86762d429862ffc1d7201f3075e97a072e6e3dc7a4b032a54
 fulcrum: "1.0"
 name: bus_announce
 description: >
@@ -96,3 +96,9 @@ metadata:
   execution_time: fast
   read_only: false
   docs: /tmp/c-agent-bus-design.md
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: the announcement replaces the earlier one for the agent, and the bus passes it on at once

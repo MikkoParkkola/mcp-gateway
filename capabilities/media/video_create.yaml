@@ -1,4 +1,4 @@
-sha256: 3ac25a794187c0ad6d5b4c5c26aa59c80161992c299f486f4dd06993e6cf354a
+sha256: c83a3d8db237ab12a64bd9be6802bbfa69dcf6d0a1550392d4c92b6c585958e8
 fulcrum: "1.0"
 name: video_create
 description: >
@@ -79,3 +79,9 @@ metadata:
   execution_time: medium
   read_only: false
   docs: https://developers.heygen.com/cli
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: making the video spends credit that is not given back

@@ -1,4 +1,4 @@
-sha256: 335506bc42617df293150f178031eebf014c310e0d81bc651c7de4e4708306a5
+sha256: 3292bf435ccfd050293693dfeff37eeac52e8f246efa300cc05a69b974b045a4
 fulcrum: "1.0"
 name: gws_calendar_insert
 description: Create a new Google Calendar event. Supports setting title, time range, attendees, location, and description.
@@ -96,3 +96,61 @@ metadata:
   execution_time: fast
   read_only: false
   docs: https://developers.google.com/calendar/api/v3/reference/events/insert
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      args:
+      - calendar
+      - events
+      - get
+      - json: --params=
+        value:
+          calendarId: "{calendarId}"
+          eventId: "{eventId}"
+    remove:
+      args:
+      - calendar
+      - events
+      - delete
+      - json: --params=
+        value:
+          calendarId: "{calendarId}"
+          eventId: "{eventId}"
+  rules:
+  - effect: create
+    item: &id002
+      calendarId: "{args.calendarId|primary}"
+      eventId: "{result.id}"
+    read:
+      request: read
+      arguments: &id001
+        calendarId: "{item.calendarId}"
+        eventId: "{item.eventId}"
+    undo:
+      request: remove
+      arguments: *id001
+    when:
+      args.attendees:
+      - null
+      - []
+    gone: &id004
+      path: status
+      is: cancelled
+    made_at: created
+  - effect: create
+    item: *id002
+    read:
+      request: read
+      arguments: &id003
+        calendarId: "{item.calendarId}"
+        eventId: "{item.eventId}"
+    undo:
+      request: remove
+      arguments: *id003
+    restores: partly
+    leaves: the invitations that went to the guests
+    gone: *id004
+    made_at: created

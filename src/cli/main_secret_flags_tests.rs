@@ -58,6 +58,9 @@ const CLASSED: &[(&str, &str, Carries)] = &[
     ("tls issue-client", "ca_key", Carries::FilePath),
     ("tls issue-server", "ca_key", Carries::FilePath),
     ("tool invoke", "kv_args", Carries::ToolInput),
+    ("undo list", "client_key", Carries::FilePath),
+    ("undo plan", "client_key", Carries::FilePath),
+    ("undo run", "client_key", Carries::FilePath),
 ];
 
 /// The ceiling of this walk: only these substrings select an argument, so

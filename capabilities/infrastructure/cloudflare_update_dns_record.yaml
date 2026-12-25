@@ -1,4 +1,4 @@
-sha256: 96a046c0b1e3027f8432a17dfea0f4db7747017fa3af0578c9f2f93f390c8394
+sha256: 18bfb7e2e424c209e1f2e8bbccb8efbb6f8971e730be8412e51eb740c4a78186
 fulcrum: '1.0'
 name: cloudflare_update_dns_record
 description: Update fields of a DNS record (PATCH). Give at least one field to change besides the IDs.
@@ -93,3 +93,32 @@ metadata:
   execution_time: fast
   read_only: false
   docs: https://developers.cloudflare.com/api/
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      method: GET
+      path: /zones/{zone_id}/dns_records/{dns_record_id}
+      body: null
+  rules:
+  - effect: update
+    item:
+      zone_id: "{args.zone_id}"
+      dns_record_id: "{args.dns_record_id}"
+    read:
+      request: read
+      arguments: &id001
+        zone_id: "{item.zone_id}"
+        dns_record_id: "{item.dns_record_id}"
+    changes:
+      type: result.type
+      name: result.name
+      content: result.content
+      ttl: result.ttl
+      proxied: result.proxied
+      comment: result.comment
+    undo:
+      tool: cloudflare_update_dns_record
+      arguments: *id001

@@ -1,4 +1,4 @@
-sha256: 801c20b1575cfaebf9d68ecc9638b9e71fc0de5ebd0fcd8c3bb2e832875f6087
+sha256: 2687ec5417b99c0e451876b5dee3fbf7ac7d9f0416ff72856958518f42651a5d
 fulcrum: "1.0"
 name: gws_gmail_forward
 description: Forward a Gmail message to another recipient. Forwards the specified message with optional additional body text.
@@ -70,3 +70,9 @@ metadata:
   execution_time: fast
   read_only: false
   docs: https://developers.google.com/gmail/api/reference/rest/v1/users.messages/send
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: the message has been sent, and nothing takes it back from the people who got it

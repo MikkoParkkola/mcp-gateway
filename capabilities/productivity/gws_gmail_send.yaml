@@ -1,4 +1,4 @@
-sha256: 23647c6a2f40066e362ca1c2fe7556a4c2ed04c8b0b12c4f9208ffc6dbe44fa2
+sha256: 909bb1c338b12cf7406316af79a264cc159e6c90132f8a8b2efa3aab9bbd513c
 fulcrum: "1.0"
 name: gws_gmail_send
 description: Send an email via Gmail. Composes and sends a new message with optional CC/BCC recipients.
@@ -84,3 +84,9 @@ metadata:
   execution_time: fast
   read_only: false
   docs: https://developers.google.com/gmail/api/reference/rest/v1/users.messages/send
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: the message has been sent, and nothing takes it back from the people who got it

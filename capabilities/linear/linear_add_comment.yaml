@@ -1,4 +1,4 @@
-sha256: 54a6b28851cafb45de608dd9f6612da257ed4d3e0a950029a3536e6a2f723ec7
+sha256: fff5e85b00c2496a050d6dbe3eb60cf98abf7782370e07498669da9bfd8d9d42
 fulcrum: "1.0"
 name: linear_add_comment
 description: Add a comment to a Linear issue
@@ -68,3 +68,35 @@ metadata:
   cost_category: free
   execution_time: fast
   read_only: false
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      body:
+        query: 'query Read($id: String!) { comment(id: $id) { id body createdAt updatedAt editedAt
+          children { nodes { id body } } } }'
+        variables:
+          id: "{id}"
+      response_path: data.comment
+    remove:
+      body:
+        query: 'mutation Remove($id: String!) { commentDelete(id: $id) { success } }'
+        variables:
+          id: "{id}"
+      response_path: data.commentDelete
+  rules:
+  - effect: create
+    item:
+      id: "{result.comment.id}"
+    read:
+      request: read
+      arguments: &id001
+        id: "{item.id}"
+    undo:
+      request: remove
+      arguments: *id001
+    made_at: createdAt
+    restores: partly
+    leaves: people may have read it, and may have been notified

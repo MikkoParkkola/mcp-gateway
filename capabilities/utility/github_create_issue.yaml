@@ -1,4 +1,4 @@
-sha256: a5ff8b9c0801f91319e3e574e565c81a9e28cd49857e10656f52a470f76ab7a1
+sha256: 4aec27e810b31e1f3467789563324e88f6f4e517686b032b60e2be8b7c92303c
 fulcrum: "1.0"
 name: github_create_issue
 description: Create a GitHub issue in a repository. Requires GitHub personal access token with repo scope.
@@ -100,3 +100,39 @@ metadata:
   read_only: false
   rate_limit: 5000 req/hour (authenticated)
   docs: https://docs.github.com/en/rest/issues/issues#create-an-issue
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      method: GET
+      path: /repos/{owner}/{repo}/issues/{number}
+      body: null
+    remove:
+      method: PATCH
+      path: /repos/{owner}/{repo}/issues/{number}
+      body:
+        state: closed
+  rules:
+  - effect: create
+    item:
+      owner: "{args.owner}"
+      repo: "{args.repo}"
+      number: "{result.number}"
+    read:
+      request: read
+      arguments: &id001
+        owner: "{item.owner}"
+        repo: "{item.repo}"
+        number: "{item.number}"
+    undo:
+      request: remove
+      arguments: *id001
+    gone:
+      path: state
+      is: closed
+    made_at: created_at
+    ignore: []
+    restores: partly
+    leaves: 'GitHub has no call to delete it: the issue stays, closed, and people may have been notified'

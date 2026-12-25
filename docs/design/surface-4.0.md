@@ -124,6 +124,7 @@ Generated from the tables at the end; each row there carries the reason and migr
 | `server` | 11 |  | `max_body_size`; `shutdown_timeout` |  | `protocol_revision_window`; `request_timeout`; `ws_port` |
 | `streaming` | 3 |  | `buffer_size`; `keep_alive_interval`; `session_reaper_interval`; `session_ttl` |  |  |
 | `tasks` | 3 |  | `default_ttl_ms`; `expiry_interval`; `logical_budget_bytes`; `max_per_principal`; `max_record_bytes`; `max_records`; `max_workers`; `poll_interval_ms` |  |  |
+| `undo` | 8 |  |  |  |  |
 | `webhooks` | 4 |  | `rate_limit` |  |  |
 | `x-*` | 1 |  |  |  |  |
 
@@ -163,6 +164,7 @@ Generated from the tables at the end; each row there carries the reason and migr
 | `tls` | 35 |  |  |  |  |
 | `tool` | 26 | `mcp-gateway tool completions --capabilities`; `mcp-gateway tool completions -C`; `mcp-gateway tool inspect --capabilities`; `mcp-gateway tool inspect -C`; `mcp-gateway tool invoke --capabilities`; `mcp-gateway tool invoke -C`; `mcp-gateway tool list --capabilities`; `mcp-gateway tool list -C` |  |  |  |
 | `trust` |  |  |  | `mcp-gateway trust`; `mcp-gateway trust --help`; `mcp-gateway trust -h`; `mcp-gateway trust generate`; `mcp-gateway trust generate --capabilities`; `mcp-gateway trust generate --format`; `mcp-gateway trust generate --help`; `mcp-gateway trust generate --output`; `mcp-gateway trust generate -C`; `mcp-gateway trust generate -f`; `mcp-gateway trust generate -h`; `mcp-gateway trust generate -o`; `mcp-gateway trust help`; `mcp-gateway trust inspect`; `mcp-gateway trust inspect --capabilities`; `mcp-gateway trust inspect --format`; `mcp-gateway trust inspect --help`; `mcp-gateway trust inspect -C`; `mcp-gateway trust inspect -f`; `mcp-gateway trust inspect -h`; `mcp-gateway trust inspect <NAME>`; `mcp-gateway trust lab`; `mcp-gateway trust lab --help`; `mcp-gateway trust lab -h`; `mcp-gateway trust lab evaluate`; `mcp-gateway trust lab evaluate --active-fixtures`; `mcp-gateway trust lab evaluate --baseline`; `mcp-gateway trust lab evaluate --baseline-id`; `mcp-gateway trust lab evaluate --baseline-registry`; `mcp-gateway trust lab evaluate --capabilities`; `mcp-gateway trust lab evaluate --certification-score`; `mcp-gateway trust lab evaluate --enforce`; `mcp-gateway trust lab evaluate --execute-active-fixtures`; `mcp-gateway trust lab evaluate --format`; `mcp-gateway trust lab evaluate --help`; `mcp-gateway trust lab evaluate --minimum-score`; `mcp-gateway trust lab evaluate --runtime-image`; `mcp-gateway trust lab evaluate --runtime-provider-plan`; `mcp-gateway trust lab evaluate --update-baseline-registry`; `mcp-gateway trust lab evaluate --write-baseline`; `mcp-gateway trust lab evaluate -C`; `mcp-gateway trust lab evaluate -f`; `mcp-gateway trust lab evaluate -h`; `mcp-gateway trust lab evaluate <NAME>`; `mcp-gateway trust lab help`; `mcp-gateway trust validate`; `mcp-gateway trust validate --capabilities`; `mcp-gateway trust validate --file`; `mcp-gateway trust validate --format`; `mcp-gateway trust validate --help`; `mcp-gateway trust validate --strict`; `mcp-gateway trust validate -C`; `mcp-gateway trust validate -f`; `mcp-gateway trust validate -h` |  |
+| `undo` | 37 |  |  |  |  |
 | `upgrade` | 5 |  |  |  |  |
 | `validate` | 7 | `mcp-gateway validate --no-color` |  |  |  |
 
@@ -192,7 +194,7 @@ counts, and `/sse` answers 410 Gone pointing to `POST /mcp` (MIK-8044.SURF.4b).
 | `/metrics` | 1 |  |  |  |  |
 | `/readyz` | 1 |  |  |  |  |
 | `/sse` |  |  |  | `/sse` |  |
-| `/ui` | 3 |  |  | `/ui/api/activity`; `/ui/api/activity/export`; `/ui/api/activity/{id}`; `/ui/api/backends`; `/ui/api/backends/{name}`; `/ui/api/backends/{name}/revive`; `/ui/api/backends/{name}/signin`; `/ui/api/backends/{name}/signin/confirm`; `/ui/api/capabilities`; `/ui/api/capabilities/{name}`; `/ui/api/capabilities/{name}/validate`; `/ui/api/config`; `/ui/api/config/history`; `/ui/api/config/restore`; `/ui/api/control-plane`; `/ui/api/control-plane/decisions`; `/ui/api/control-plane/export-status`; `/ui/api/control-plane/grants`; `/ui/api/control-plane/policies`; `/ui/api/costs`; `/ui/api/costs/settings`; `/ui/api/dashboard-link`; `/ui/api/decisions`; `/ui/api/decisions/count`; `/ui/api/decisions/{id}/resolve`; `/ui/api/discovery`; `/ui/api/discovery/adopt`; `/ui/api/events/dead-letters`; `/ui/api/events/dead-letters/replay`; `/ui/api/events/dead-letters/{id}/replay`; `/ui/api/events/held`; `/ui/api/events/leases`; `/ui/api/gateway`; `/ui/api/gateway/health`; `/ui/api/gateway/restart`; `/ui/api/import/openapi`; `/ui/api/import/openapi/preview`; `/ui/api/keys`; `/ui/api/keys/{name}`; `/ui/api/key-server/audit/lookup-email`; `/ui/api/markers`; `/ui/api/metrics/series`; `/ui/api/overview`; `/ui/api/policies`; `/ui/api/previews`; `/ui/api/refusals`; `/ui/api/registry`; `/ui/api/registry/search`; `/ui/api/reload`; `/ui/api/settings`; `/ui/api/settings/diff`; `/ui/api/settings/secrets/unused`; `/ui/api/settings/secrets/unused/{name}`; `/ui/api/status`; `/ui/api/stream`; `/ui/api/tools`; `/ui/api/tools/call`; `/ui/assets/{file}` |  |
+| `/ui` | 3 |  |  | `/ui/api/activity`; `/ui/api/activity/export`; `/ui/api/activity/{id}`; `/ui/api/backends`; `/ui/api/backends/{name}`; `/ui/api/backends/{name}/revive`; `/ui/api/backends/{name}/signin`; `/ui/api/backends/{name}/signin/confirm`; `/ui/api/capabilities`; `/ui/api/capabilities/{name}`; `/ui/api/capabilities/{name}/validate`; `/ui/api/config`; `/ui/api/config/history`; `/ui/api/config/restore`; `/ui/api/control-plane`; `/ui/api/control-plane/decisions`; `/ui/api/control-plane/export-status`; `/ui/api/control-plane/grants`; `/ui/api/control-plane/policies`; `/ui/api/costs`; `/ui/api/costs/settings`; `/ui/api/dashboard-link`; `/ui/api/decisions`; `/ui/api/decisions/count`; `/ui/api/decisions/{id}/resolve`; `/ui/api/discovery`; `/ui/api/discovery/adopt`; `/ui/api/events/dead-letters`; `/ui/api/events/dead-letters/replay`; `/ui/api/events/dead-letters/{id}/replay`; `/ui/api/events/held`; `/ui/api/events/leases`; `/ui/api/gateway`; `/ui/api/gateway/health`; `/ui/api/gateway/restart`; `/ui/api/import/openapi`; `/ui/api/import/openapi/preview`; `/ui/api/keys`; `/ui/api/keys/{name}`; `/ui/api/key-server/audit/lookup-email`; `/ui/api/markers`; `/ui/api/metrics/series`; `/ui/api/overview`; `/ui/api/policies`; `/ui/api/previews`; `/ui/api/refusals`; `/ui/api/registry`; `/ui/api/registry/search`; `/ui/api/reload`; `/ui/api/settings`; `/ui/api/settings/diff`; `/ui/api/settings/secrets/unused`; `/ui/api/settings/secrets/unused/{name}`; `/ui/api/status`; `/ui/api/stream`; `/ui/api/tools`; `/ui/api/tools/call`; `/ui/api/undo`; `/ui/assets/{file}` |  |
 | `config-driven` | 3 |  |  |  |  |
 
 Response-code changes from backend secret references (ADR-028). Only the new condition changes; every other answer of these routes is unchanged:
@@ -819,6 +821,14 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `tasks.poll_interval_ms` | INTERNAL | `DEFAULT_POLL_INTERVAL_MS` | task-store capacity and cadence; fixed defaults | hidden key: a set value is still read and validated, so nothing an operator set stops applying; left out of the reference, `init` and examples; `doctor` lists it when set | src/config/features/tasks.rs:39 |
 | `tasks.recovery_adapters` | KEEP | `Vec::new()` | trusted recovery adapters are an operator trust decision | - | src/config/features/tasks.rs:58 |
 | `tasks.store_dir` | KEEP | `"~/.mcp-gateway/tasks".to_string()` | state location; deployments put it on a chosen volume (the Helm chart puts the audit log on its own persistent volume) | - | src/config/features/tasks.rs:35 |
+| `undo` | KEEP | — | the way back for agent writes (ADR-033) | - | src/config/mod.rs:209 |
+| `undo.acknowledge` | KEEP | `irreversible` | when a caller must confirm a call that cannot be undone | - | src/config/features/undo.rs:43 |
+| `undo.enabled` | KEEP | `false` | opt-in | - | src/config/features/undo.rs:41 |
+| `undo.keep_for` | KEEP | `1h` | how long a write can be undone | - | src/config/features/undo.rs:46 |
+| `undo.max_records` | KEEP | `1000` | how many writes are kept | - | src/config/features/undo.rs:48 |
+| `undo.read_within` | KEEP | `10s` | how long a read may hold a write up | - | src/config/features/undo.rs:54 |
+| `undo.rules` | KEEP | `{}` | ways back for tools that declare none, by `server:tool` | - | src/config/features/undo.rs:57 |
+| `undo.settle` | KEEP | `10s` | how long after a lost answer the write may still land | - | src/config/features/undo.rs:51 |
 | `webhooks` | KEEP | `type default` | inbound webhook receiver (WEBHOOKS.md) | - | src/config/mod.rs:117 |
 | `webhooks.base_path` | KEEP | `DEFAULT_BASE_PATH.to_string()` | inbound webhook receiver (WEBHOOKS.md) | - | src/config/features/webhooks.rs:21 |
 | `webhooks.enabled` | KEEP | `true` | inbound webhook receiver (WEBHOOKS.md) | - | src/config/features/webhooks.rs:19 |
@@ -895,10 +905,10 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway api -u` | KEEP | short alias of `--gateway` (hidden) | - | src/cli/dashboard_link.rs:25 |
 | `mcp-gateway api <METHOD>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/api.rs:45 |
 | `mcp-gateway api <PATH>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/api.rs:49 |
-| `mcp-gateway audit` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:597 |
-| `mcp-gateway audit --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:597 |
-| `mcp-gateway audit -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:597 |
-| `mcp-gateway audit help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/command.rs:597 |
+| `mcp-gateway audit` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:604 |
+| `mcp-gateway audit --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:604 |
+| `mcp-gateway audit -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:604 |
+| `mcp-gateway audit help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/command.rs:604 |
 | `mcp-gateway audit lookup-email` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:346 |
 | `mcp-gateway audit lookup-email --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands/trust.rs:346 |
 | `mcp-gateway audit lookup-email -h` | KEEP | short alias of `--help` | - | src/cli/subcommands/trust.rs:346 |
@@ -1164,23 +1174,23 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway discovery list --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
 | `mcp-gateway discovery list --ca-cert` | KEEP | the CA the gateway's certificate must chain to (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
 | `mcp-gateway discovery list --yes` | KEEP | answers the question a change to the saved login's gateway asks (the listing's scan starts a process); a script has no terminal to answer it | - | src/cli/remote_admin.rs:145 |
-| `mcp-gateway doctor` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:492 |
-| `mcp-gateway doctor --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:492 |
-| `mcp-gateway doctor -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:492 |
-| `mcp-gateway doctor --config` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:478 |
-| `mcp-gateway doctor -c` | KEEP | short alias of `--config` | - | src/cli/command.rs:492 |
-| `mcp-gateway doctor --fix` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:492 |
-| `mcp-gateway doctor --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:492 |
-| `mcp-gateway doctor -f` | KEEP | short alias of `--format` | - | src/cli/command.rs:492 |
-| `mcp-gateway doctor --no-registry-check` | KEEP | skips doctor's npm deprecation lookup, for hosts that must not contact registry.npmjs.org (MIK-8512); env `MCP_GATEWAY_DOCTOR_NO_REGISTRY_CHECK` | - | src/cli/command.rs:492 |
-| `mcp-gateway doctor --shadow` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:478 |
-| `mcp-gateway doctor --shadow-format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:492 |
-| `mcp-gateway doctor --show-stderr` | KEEP | diagnose a stdio backend that dies at start | - | src/cli/command.rs:492 |
-| `mcp-gateway doctor --start-stdio` | KEEP | diagnose a stdio backend that dies at start | - | src/cli/command.rs:492 |
-| `mcp-gateway auth` | KEEP | checks the key the CLI sends against a running gateway | - | src/cli/command.rs:611 |
-| `mcp-gateway auth --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:611 |
-| `mcp-gateway auth -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:611 |
-| `mcp-gateway auth help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/command.rs:611 |
+| `mcp-gateway doctor` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:499 |
+| `mcp-gateway doctor --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:499 |
+| `mcp-gateway doctor -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:499 |
+| `mcp-gateway doctor --config` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:485 |
+| `mcp-gateway doctor -c` | KEEP | short alias of `--config` | - | src/cli/command.rs:499 |
+| `mcp-gateway doctor --fix` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:499 |
+| `mcp-gateway doctor --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:499 |
+| `mcp-gateway doctor -f` | KEEP | short alias of `--format` | - | src/cli/command.rs:499 |
+| `mcp-gateway doctor --no-registry-check` | KEEP | skips doctor's npm deprecation lookup, for hosts that must not contact registry.npmjs.org (MIK-8512); env `MCP_GATEWAY_DOCTOR_NO_REGISTRY_CHECK` | - | src/cli/command.rs:499 |
+| `mcp-gateway doctor --shadow` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:485 |
+| `mcp-gateway doctor --shadow-format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:499 |
+| `mcp-gateway doctor --show-stderr` | KEEP | diagnose a stdio backend that dies at start | - | src/cli/command.rs:499 |
+| `mcp-gateway doctor --start-stdio` | KEEP | diagnose a stdio backend that dies at start | - | src/cli/command.rs:499 |
+| `mcp-gateway auth` | KEEP | checks the key the CLI sends against a running gateway | - | src/cli/command.rs:618 |
+| `mcp-gateway auth --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:618 |
+| `mcp-gateway auth -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:618 |
+| `mcp-gateway auth help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/command.rs:618 |
 | `mcp-gateway auth status` | KEEP | accepted, rejected or unchecked: the gateway's verdict on the key, its source and a masked key | - | src/cli/auth.rs:12 |
 | `mcp-gateway auth status --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/auth.rs:12 |
 | `mcp-gateway auth status -h` | KEEP | short alias of `--help` | - | src/cli/auth.rs:12 |
@@ -1345,9 +1355,9 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway list --client-key` | KEEP | the shared TLS flags ride with `--gateway` (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
 | `mcp-gateway list --ca-cert` | KEEP | the shared TLS flags ride with `--gateway` (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
 | `mcp-gateway list --local` | INTERNAL | keeps the listing local when MCP_GATEWAY_URL is exported: the local config file, or with `--available` the built-in server library | `#[arg(hide = true)]`: accepted, not in help or docs | src/cli/command.rs:402 |
-| `mcp-gateway login` | KEEP | saves a key the user already has, once the gateway accepts it | - | src/cli/command.rs:621 |
-| `mcp-gateway login --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:621 |
-| `mcp-gateway login -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:621 |
+| `mcp-gateway login` | KEEP | saves a key the user already has, once the gateway accepts it | - | src/cli/command.rs:628 |
+| `mcp-gateway login --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:628 |
+| `mcp-gateway login -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:628 |
 | `mcp-gateway login --gateway` | KEEP | the gateway the key is for, as a base URL (env MCP_GATEWAY_URL; never the address in --config) | - | src/cli/dashboard_link.rs:25 |
 | `mcp-gateway login --url` | KEEP | hidden alias of `--gateway` | - | src/cli/dashboard_link.rs:25 |
 | `mcp-gateway login -u` | KEEP | short alias of `--gateway` (hidden) | - | src/cli/dashboard_link.rs:25 |
@@ -1355,9 +1365,9 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway login --ca-cert` | KEEP | the CA the probe trusts (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
 | `mcp-gateway login --client-cert` | KEEP | the client certificate the probe presents (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
 | `mcp-gateway login --client-key` | KEEP | the key of `--client-cert` (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
-| `mcp-gateway logout` | KEEP | removes the saved login from this machine: the stored key, then its profile; sends nothing to any gateway | - | src/cli/command.rs:615 |
-| `mcp-gateway logout --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:615 |
-| `mcp-gateway logout -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:615 |
+| `mcp-gateway logout` | KEEP | removes the saved login from this machine: the stored key, then its profile; sends nothing to any gateway | - | src/cli/command.rs:622 |
+| `mcp-gateway logout --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:622 |
+| `mcp-gateway logout -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:622 |
 | `mcp-gateway provenance` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:114 |
 | `mcp-gateway provenance --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:114 |
 | `mcp-gateway provenance -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:114 |
@@ -1409,10 +1419,10 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway remove --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
 | `mcp-gateway remove --ca-cert` | KEEP | the CA the gateway's certificate must chain to (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
 | `mcp-gateway remove --local` | INTERNAL | keeps the local config file when MCP_GATEWAY_URL is exported | `#[arg(hide = true)]`: accepted, not in help or docs | src/cli/command.rs:396 |
-| `mcp-gateway runtime` | INTERNAL | sandbox substrate compiler behind the non-default `runtime-substrate` feature (feature runtime-substrate) | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:607 |
-| `mcp-gateway runtime --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:607 |
-| `mcp-gateway runtime -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:607 |
-| `mcp-gateway runtime help` | INTERNAL | clap-generated: prints a subcommand's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:607 |
+| `mcp-gateway runtime` | INTERNAL | sandbox substrate compiler behind the non-default `runtime-substrate` feature (feature runtime-substrate) | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:614 |
+| `mcp-gateway runtime --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:614 |
+| `mcp-gateway runtime -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:614 |
+| `mcp-gateway runtime help` | INTERNAL | clap-generated: prints a subcommand's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:614 |
 | `mcp-gateway runtime compile` | INTERNAL | sandbox substrate compiler behind the non-default `runtime-substrate` feature | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/mod.rs:286 |
 | `mcp-gateway runtime compile --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/mod.rs:286 |
 | `mcp-gateway runtime compile -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/mod.rs:286 |
@@ -1620,13 +1630,50 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway trust validate --format` | INTERNAL | TrustCard and CBOM metadata for catalogue maintainers | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands/trust.rs:69 |
 | `mcp-gateway trust validate -f` | INTERNAL | short alias of `--format` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands/trust.rs:69 |
 | `mcp-gateway trust validate --strict` | INTERNAL | TrustCard and CBOM metadata for catalogue maintainers | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands/trust.rs:69 |
-| `mcp-gateway upgrade` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:566 |
-| `mcp-gateway upgrade --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:566 |
-| `mcp-gateway upgrade -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:566 |
-| `mcp-gateway upgrade --data-dir` | KEEP | flag form of `MCP_GATEWAY_CONFIG_DIR` for volume-mounted deployments (env MCP_GATEWAY_CONFIG_DIR) | - | src/cli/command.rs:566 |
-| `mcp-gateway upgrade --dry-run` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:566 |
-| `mcp-gateway upgrade --quiet` | INTERNAL | log-level covers it | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/command.rs:566 |
-| `mcp-gateway upgrade -q` | INTERNAL | log-level covers it | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/command.rs:566 |
+| `mcp-gateway undo` | KEEP | undoes what an agent did through a running gateway (off unless `undo.enabled`) | - | src/cli/command.rs:470 |
+| `mcp-gateway undo --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:470 |
+| `mcp-gateway undo -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:470 |
+| `mcp-gateway undo help` | KEEP | clap-generated: prints help for a subcommand | - | src/cli/command.rs:470 |
+| `mcp-gateway undo list` | KEEP | lists the writes a running gateway keeps for undo (GET /ui/api/undo) | - | src/cli/remote_admin.rs:289 |
+| `mcp-gateway undo list --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/remote_admin.rs:289 |
+| `mcp-gateway undo list -h` | KEEP | short alias of `--help` | - | src/cli/remote_admin.rs:289 |
+| `mcp-gateway undo list --gateway` | KEEP | the running gateway to send the request to (env MCP_GATEWAY_URL; no `--url` alias) | - | src/cli/remote_admin.rs:22 |
+| `mcp-gateway undo list --client-cert` | KEEP | the shared TLS identity for an mTLS gateway (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
+| `mcp-gateway undo list --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
+| `mcp-gateway undo list --ca-cert` | KEEP | the CA the gateway's certificate must chain to (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
+| `mcp-gateway undo plan` | KEEP | checks an undo and changes nothing (POST /ui/api/undo with `dry_run`) | - | src/cli/remote_admin.rs:296 |
+| `mcp-gateway undo plan --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/remote_admin.rs:296 |
+| `mcp-gateway undo plan -h` | KEEP | short alias of `--help` | - | src/cli/remote_admin.rs:296 |
+| `mcp-gateway undo plan --call` | KEEP | one write, by its id | - | src/cli/remote_admin.rs:329 |
+| `mcp-gateway undo plan --session` | KEEP | every write of one session | - | src/cli/remote_admin.rs:332 |
+| `mcp-gateway undo plan --agent` | KEEP | every write of one caller or agent | - | src/cli/remote_admin.rs:335 |
+| `mcp-gateway undo plan --mine` | KEEP | every write made with the credential that asks | - | src/cli/remote_admin.rs:338 |
+| `mcp-gateway undo plan --try-unproven` | KEEP | also try a way back that has never been verified | - | src/cli/remote_admin.rs:341 |
+| `mcp-gateway undo plan --gateway` | KEEP | the running gateway to send the request to (env MCP_GATEWAY_URL; no `--url` alias) | - | src/cli/remote_admin.rs:22 |
+| `mcp-gateway undo plan --client-cert` | KEEP | the shared TLS identity for an mTLS gateway (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
+| `mcp-gateway undo plan --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
+| `mcp-gateway undo plan --ca-cert` | KEEP | the CA the gateway's certificate must chain to (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
+| `mcp-gateway undo run` | KEEP | undoes one call, one session or what one agent did (POST /ui/api/undo) | - | src/cli/remote_admin.rs:308 |
+| `mcp-gateway undo run --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/remote_admin.rs:308 |
+| `mcp-gateway undo run -h` | KEEP | short alias of `--help` | - | src/cli/remote_admin.rs:308 |
+| `mcp-gateway undo run --call` | KEEP | one write, by its id | - | src/cli/remote_admin.rs:329 |
+| `mcp-gateway undo run --session` | KEEP | every write of one session | - | src/cli/remote_admin.rs:332 |
+| `mcp-gateway undo run --agent` | KEEP | every write of one caller or agent | - | src/cli/remote_admin.rs:335 |
+| `mcp-gateway undo run --mine` | KEEP | every write made with the credential that asks | - | src/cli/remote_admin.rs:338 |
+| `mcp-gateway undo run --try-unproven` | KEEP | also try a way back that has never been verified | - | src/cli/remote_admin.rs:341 |
+| `mcp-gateway undo run --leave-rest` | KEEP | undo what can be undone and leave the rest | - | src/cli/remote_admin.rs:314 |
+| `mcp-gateway undo run --yes` | KEEP | answers the question asked before a change goes to the saved login's gateway | - | src/cli/remote_admin.rs:317 |
+| `mcp-gateway undo run --gateway` | KEEP | the running gateway to send the request to (env MCP_GATEWAY_URL; no `--url` alias) | - | src/cli/remote_admin.rs:22 |
+| `mcp-gateway undo run --client-cert` | KEEP | the shared TLS identity for an mTLS gateway (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
+| `mcp-gateway undo run --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
+| `mcp-gateway undo run --ca-cert` | KEEP | the CA the gateway's certificate must chain to (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
+| `mcp-gateway upgrade` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:573 |
+| `mcp-gateway upgrade --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:573 |
+| `mcp-gateway upgrade -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:573 |
+| `mcp-gateway upgrade --data-dir` | KEEP | flag form of `MCP_GATEWAY_CONFIG_DIR` for volume-mounted deployments (env MCP_GATEWAY_CONFIG_DIR) | - | src/cli/command.rs:573 |
+| `mcp-gateway upgrade --dry-run` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:573 |
+| `mcp-gateway upgrade --quiet` | INTERNAL | log-level covers it | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/command.rs:573 |
+| `mcp-gateway upgrade -q` | INTERNAL | log-level covers it | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/command.rs:573 |
 | `mcp-gateway validate` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:210 |
 | `mcp-gateway validate --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:210 |
 | `mcp-gateway validate -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:210 |
@@ -1789,6 +1836,7 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `/ui/api/stream` | INTERNAL | private JSON API of the bundled web UI | live server-sent events for the bundled UI: `hello`, then `status` for every caller (counts only below admin) and `reload` for admins; never extends a session; capped at 32 streams and 4 per credential; documented as the bundled UI's private API, not an integration surface | src/gateway/routes.rs:UI_STREAM |
 | `/ui/api/tools` | INTERNAL | private JSON API of the bundled web UI | stays mounted with today's admin/redacted split; documented as the bundled UI's private API, not an integration surface | src/gateway/routes.rs:UI_TOOLS |
 | `/ui/api/tools/call` | INTERNAL | private JSON API of the bundled web UI | admin-only: runs one tool through the MCP `gateway_invoke` dispatch; 4xx did not run, 200 ran, 5xx may have run | src/gateway/routes.rs:UI_TOOLS_CALL |
+| `/ui/api/undo` | INTERNAL | private JSON API of the bundled web UI, and what `mcp-gateway undo` sends | GET lists the caller's own writes (an administrator: everyone's); POST undoes them; 404 while `undo.enabled` is off | src/gateway/routes.rs:UI_UNDO |
 | `/ui/assets/{file}` | INTERNAL | content-hashed static files of the bundled web UI (MIK-8870) | none: the UI's own files, not an integration surface | src/gateway/routes.rs:UI_ASSET |
 | `/ui/classic` | INTERNAL | transitional page kept one release | still served unchanged; left out of the route reference; UPGRADING names it | src/gateway/routes.rs:UI_CLASSIC |
 | `/ui/signin` | INTERNAL | UI plumbing, no scripted use | still served unchanged; left out of the route reference; UPGRADING names it | src/gateway/routes.rs:UI_SIGNIN |

@@ -1,4 +1,4 @@
-sha256: f679f7f17100119dab2151e99f58e2f49c152e4189ce69b30e4e7de9525baa98
+sha256: 060472250f82625a79507e2d8fa579722c69aaac7ba7cc45301288ab13f42499
 fulcrum: "1.0"
 name: openpencil_design
 description: >
@@ -152,3 +152,19 @@ metadata:
   execution_time: medium
   read_only: false
   docs: https://github.com/open-pencil/open-pencil
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: nothing
+    when:
+      args.operation:
+      - open_file
+      - query_nodes
+      - export_png
+      - export_svg
+      - list_components
+      - get_design_tokens
+  - effect: cannot
+    leaves: the design server keeps the change in its own open file, and no operation here reads it
+      back

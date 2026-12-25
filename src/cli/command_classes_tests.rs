@@ -84,6 +84,9 @@ const LEAVES: &[&str] = &[
     "trust inspect",
     "trust lab evaluate",
     "trust validate",
+    "undo list",
+    "undo plan",
+    "undo run",
     "upgrade",
     "validate",
 ];
@@ -150,6 +153,9 @@ const WANT_JSON_DEFAULT: &[&str] = &[
     "registry search",
     #[cfg(feature = "runtime-substrate")]
     "runtime compile",
+    "undo list",
+    "undo plan",
+    "undo run",
 ];
 
 /// The reviewed members of `PASSTHROUGH`: show prints the capability's YAML as the gateway sent it.
@@ -207,6 +213,9 @@ const WANT_REMOTE_ON_SHARED_ERRORS: &[&str] = &[
     "discovery list",
     "events dead-letters",
     "registry search",
+    "undo list",
+    "undo plan",
+    "undo run",
 ];
 
 fn real_leaves() -> Vec<String> {

@@ -19,8 +19,8 @@ How `mcp-gateway` commands report results and failures, so scripts can rely on t
 
 `api`, `dashboard-link`, `auth status`, `events dead-letters`, `audit lookup-email`, `backends update`, `backends revive`,
 `backends preview`, `cap remote` (`list`, `show`, `create`, `update`, `remove`, `validate`), `cap import` (its gateway
-forms), `registry search`, `discovery list`, `discovery adopt`, `config show` and `config reload` exit with these
-codes, and so do `add`, `remove` and `list --available` when they send to a gateway. Every other command exits 0 on
+forms), `registry search`, `discovery list`, `discovery adopt`, `config show`, `config reload` and `undo` (`list`,
+`plan`, `run`) exit with these codes, and so do `add`, `remove` and `list --available` when they send to a gateway. Every other command exits 0 on
 success,
 2 when it is called wrong and 1 for any other failure. A check that answers no (`validate` with findings, a failed
 `audit verify`) keeps the code it has always had.
@@ -79,7 +79,7 @@ status` refuse a gateway URL with a query or fragment too, because each appends 
 query) to the URL; a path prefix such as `https://host/gw` still works.
 
 `backends update`, `backends revive`, `registry search`, `discovery list --source gateway`, `discovery adopt`,
-`config show` and `config reload` administer a running gateway the same way, from steps 1 to 4. Each sends the
+`config show`, `config reload` and `undo` administer a running gateway the same way, from steps 1 to 4. Each sends the
 one request the web UI sends, once, so the gateway applies that route's permission, validation and audit; nothing is
 written on this machine. If the answer to a change is lost, the command exits 8 and does not retry: check the
 gateway before you send it again. `config show` prints a sanitized snapshot, not gateway.yaml text. `backends
@@ -88,8 +88,8 @@ revive` exits 6, with the gateway's answer on stdout, when the backend's transpo
 With neither `--gateway` nor `MCP_GATEWAY_URL`, these commands, `cap remote` and the gateway forms of `cap import`
 (`--preview`, `--file`, `--digest`, `--select`) go to the saved login's gateway with the saved key, and not to the
 config file's listener; `MCP_GATEWAY_TOKEN` is never sent to it. A saved login that cannot be read or used ends the
-command with its own error: nothing goes to another gateway. `registry search`, `config show` and `cap remote list`,
-`show` and `validate` read at once. Every other one changes something (`discovery list` too: its scan starts a
+command with its own error: nothing goes to another gateway. `registry search`, `config show`, `undo list`,
+`undo plan`, and `cap remote list`, `show` and `validate` read at once. Every other one changes something (`discovery list` too: its scan starts a
 process on the gateway's host), so it asks first, naming the gateway, the command and its target; `--yes` answers
 the question, and with no terminal and no `--yes` it is refused with exit 2 before anything is sent. Every one of
 these commands prints one line on stderr naming the gateway it sends to and where that came from (`flag`,
@@ -270,6 +270,9 @@ Every command is in one class:
 | `trust inspect` | `JSON_CAPABLE` |
 | `trust lab evaluate` | `JSON_CAPABLE` |
 | `trust validate` | `JSON_CAPABLE` |
+| `undo list` | `JSON_DEFAULT` |
+| `undo plan` | `JSON_DEFAULT` |
+| `undo run` | `JSON_DEFAULT` |
 | `upgrade` | `ACTION` |
 | `validate` | `JSON_CAPABLE` |
 
@@ -335,4 +338,7 @@ always present (`null` or `[]` when there is nothing to say), so a script can re
 | `trust inspect` | `--format json` | the TrustCard |
 | `trust lab evaluate` | `--format json` | the evaluation report |
 | `trust validate` | `--format json` | the validation report |
+| `undo list` | (none) | the gateway's answer, passed through |
+| `undo plan` | (none) | the gateway's report, passed through |
+| `undo run` | (none) | the gateway's report, passed through |
 | `validate` | `--format json` | the validation report |

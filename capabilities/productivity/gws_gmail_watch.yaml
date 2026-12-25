@@ -1,4 +1,4 @@
-sha256: 1cce0d19c5c09ff5933cc6f0f116a14a336a66042df495ed9e8fc8d68cd835be
+sha256: 3c3ea7d79c2882c0c22aad6b0448b8fac7f84755afb5315506c1a7037f9f4a31
 fulcrum: "1.0"
 name: gws_gmail_watch
 description: Set up Gmail push notifications via Cloud Pub/Sub. Watches for changes to the mailbox and sends notifications to the specified topic.
@@ -74,3 +74,9 @@ metadata:
   execution_time: fast
   read_only: false
   docs: https://developers.google.com/gmail/api/reference/rest/v1/users/watch
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: it replaces the mailbox's earlier watch, which the API does not show

@@ -10,7 +10,7 @@ use clap::Subcommand;
 use super::RuntimeCommand;
 use super::identity::IdentityCommand;
 use super::remote_admin::{
-    BackendsCommand, ConfigCommand, DiscoveryCommand, RegistryCommand, RemoteArgs,
+    BackendsCommand, ConfigCommand, DiscoveryCommand, RegistryCommand, RemoteArgs, UndoCommand,
 };
 use super::setup::SetupCommand;
 use super::skills::SkillsCommand;
@@ -461,6 +461,13 @@ pub(crate) enum Command {
     /// Show or reload a running gateway's config
     #[command(subcommand, after_help = "Examples:\n  mcp-gateway config show\n")]
     Config(ConfigCommand),
+
+    /// Undo tool calls a running gateway made for an agent
+    ///
+    /// The gateway keeps what an undo needs only while `undo.enabled` is on,
+    /// in memory and for a limited time.
+    #[command(subcommand, after_help = "Examples:\n  mcp-gateway undo list\n")]
+    Undo(UndoCommand),
 
     /// Check gateway configuration and backend health
     ///

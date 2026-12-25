@@ -1,0 +1,4 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/gateway/ui/undo.rs	parse	refusal	1	no-record	admin UI undo route: a body that names no one thing to undo, before any call
+src/gateway/ui/undo.rs	run	refusal	4	no-record	admin UI undo route: signed calls are required, nothing is named, the gateway is stopping, or the undo broke off; the calls an undo makes are recorded by the /mcp handler they go through
+src/gateway/undo/hook.rs	refused	gateway_refused	1	recorded	sealed refusal, recorded at the outlet

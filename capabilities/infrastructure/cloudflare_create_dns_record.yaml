@@ -1,4 +1,4 @@
-sha256: 0c8873ca2025d201f1cfa0812a6632848014348d0f8b7bc28485eae3afd513b7
+sha256: 8ed784fd031a75ffb38fc7034632257c28171ad9ada697cdf08c1680b19f9c40
 fulcrum: '1.0'
 name: cloudflare_create_dns_record
 description: Create a DNS record in a Cloudflare zone.
@@ -77,3 +77,26 @@ metadata:
   execution_time: fast
   read_only: false
   docs: https://developers.cloudflare.com/api/
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      method: GET
+      path: /zones/{zone_id}/dns_records/{dns_record_id}
+      body: null
+  rules:
+  - effect: create
+    item:
+      zone_id: "{args.zone_id}"
+      dns_record_id: "{result.result.id}"
+    read:
+      request: read
+      arguments: &id001
+        zone_id: "{item.zone_id}"
+        dns_record_id: "{item.dns_record_id}"
+    made_at: result.created_on
+    undo:
+      tool: cloudflare_delete_dns_record
+      arguments: *id001

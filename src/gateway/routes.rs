@@ -114,6 +114,8 @@ owned_routes! {
     UI_POLICIES = "/ui/api/policies",
     /// The web UI's windowed call counters.
     UI_METRICS_SERIES = "/ui/api/metrics/series",
+    /// The writes that can be undone, and undoing them (ADR-033).
+    UI_UNDO = "/ui/api/undo",
     /// Restarts, upgrades, reloads, pauses and switch-offs.
     UI_MARKERS = "/ui/api/markers",
     /// The bare prefix, which the catch-all does not match; claimed so it

@@ -1,4 +1,4 @@
-sha256: 934e581aabd6edfdd1510ff572eeb07c3133ff4f48fff8c3093f6fd06ecb11d7
+sha256: f783e9e782e72484b9af4c6e8e9523970540ef5943727e72674f16f6ea0f369b
 fulcrum: "1.0"
 name: pact_contracts
 description: >
@@ -112,3 +112,18 @@ metadata:
   execution_time: medium
   read_only: false
   docs: https://github.com/jmcentire/pact
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: nothing
+    when:
+      args.operation:
+      - verify_contract
+      - validate_gate
+      - list_contracts
+      - get_contract
+      - check_budget
+      - get_retrospective
+  - effect: cannot
+    leaves: the run goes on and spends budget, and nothing here stops it

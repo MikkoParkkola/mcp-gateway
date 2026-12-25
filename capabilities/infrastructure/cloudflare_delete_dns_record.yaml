@@ -1,4 +1,4 @@
-sha256: ef3dc1247b9836434b7547b760380bfc58a071224871d645dca9b7694838af15
+sha256: 7fc8e44db0ae4e2382a0fad2ce35d94def978ee9f6017ce37551e776810287f0
 fulcrum: '1.0'
 name: cloudflare_delete_dns_record
 description: Delete a DNS record from a Cloudflare zone.
@@ -54,3 +54,37 @@ metadata:
   execution_time: fast
   read_only: false
   docs: https://developers.cloudflare.com/api/
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      method: GET
+      path: /zones/{zone_id}/dns_records/{dns_record_id}
+      body: null
+  rules:
+  - effect: delete
+    restores: partly
+    leaves: the record gets a new id, and names answer without it until then
+    item:
+      zone_id: "{args.zone_id}"
+      dns_record_id: "{args.dns_record_id}"
+    read:
+      request: read
+      arguments:
+        zone_id: "{item.zone_id}"
+        dns_record_id: "{item.dns_record_id}"
+    undo:
+      tool: cloudflare_create_dns_record
+      arguments:
+        zone_id: "{item.zone_id}"
+        type: "{before.result.type|omit}"
+        name: "{before.result.name|omit}"
+        content: "{before.result.content|omit}"
+        ttl: "{before.result.ttl|omit}"
+        proxied: "{before.result.proxied|omit}"
+        comment: "{before.result.comment|omit}"
+    recreated:
+      zone_id: "{item.zone_id}"
+      dns_record_id: "{result.result.id}"

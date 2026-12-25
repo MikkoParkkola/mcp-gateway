@@ -1,4 +1,4 @@
-sha256: 375832c1bc02e4e6b3cf73185001a1cc3e1d58b5c6c3332ee4931479922b9715
+sha256: d2657f1cbb2a702a35c7e66aec6e25ee5c2dfe542f60c31ec331d3342d97ea93
 fulcrum: "1.0"
 name: linear_update_issue
 description: "Update an existing Linear issue. Requires issue UUID (use linear_search_issues or linear_get_issue to find it)."
@@ -108,3 +108,40 @@ metadata:
   cost_category: free
   execution_time: fast
   read_only: false
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      body:
+        query: 'query Read($id: String!) { issue(id: $id) { id title description priority estimate
+          dueDate updatedAt state { id } assignee { id } project { id } parent { id } labels(first:
+          250) { nodes { id } } } }'
+        variables:
+          id: "{id}"
+      response_path: data.issue
+    put_back: {}
+  rules:
+  - effect: update
+    item:
+      id: "{args.issueId}"
+    read:
+      request: read
+      arguments:
+        id: "{item.id}"
+    changes:
+      title: title
+      description: description
+      stateId: state.id
+      priority: priority
+      assigneeId: assignee.id
+      labelIds: labels.nodes[].id
+      projectId: project.id
+      parentId: parent.id
+      estimate: estimate
+      dueDate: dueDate
+    undo:
+      request: put_back
+      arguments:
+        issueId: "{item.id}"

@@ -1,4 +1,4 @@
-sha256: a19592a143ea4e4a7284a2792f8cf2e5d488b4e82dc713173f538fd742533a0c
+sha256: f0561251e2e926ca34dedb8c1f74dfec6aeb6f08bd6936f46718635c4d3474b7
 fulcrum: "1.0"
 name: gws_drive_upload
 description: Upload a file to Google Drive. Supports setting the file name, parent folder, and MIME type.
@@ -74,3 +74,47 @@ metadata:
   execution_time: medium
   read_only: false
   docs: https://developers.google.com/drive/api/reference/rest/v3/files/create
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      args:
+      - drive
+      - files
+      - get
+      - json: --params=
+        value:
+          fileId: "{fileId}"
+          fields: id,name,mimeType,md5Checksum,version,createdTime,modifiedTime,trashed,parents
+    remove:
+      args:
+      - drive
+      - files
+      - update
+      - json: --params=
+        value:
+          fileId: "{fileId}"
+      - json: --json=
+        value:
+          trashed: true
+  rules:
+  - effect: create
+    item:
+      fileId: "{result.id}"
+    read:
+      request: read
+      arguments: &id001
+        fileId: "{item.fileId}"
+    undo:
+      request: remove
+      arguments: *id001
+    gone:
+      path: trashed
+      is: true
+    made_at: createdTime
+    ignore:
+    - version
+    restores: partly
+    leaves: the file goes to the Drive trash, which Google empties after 30 days

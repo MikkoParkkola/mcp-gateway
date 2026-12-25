@@ -27,7 +27,7 @@ use std::process::Output;
 use clap::CommandFactory as _;
 
 /// The remote leaves, which report on the remote error shape instead.
-const REMOTE: [&str; 19] = [
+const REMOTE: [&str; 22] = [
     "api",
     "audit lookup-email",
     "auth status",
@@ -47,6 +47,9 @@ const REMOTE: [&str; 19] = [
     "discovery list",
     "events dead-letters",
     "registry search",
+    "undo list",
+    "undo plan",
+    "undo run",
 ];
 
 /// What one stderr line must hold.

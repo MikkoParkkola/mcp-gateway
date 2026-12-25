@@ -163,17 +163,33 @@ impl CapabilityExecutor {
 
         let is_xml = detect_xml_format(response.headers(), &response_format);
 
+        // Done, with nothing to tell: `204 No Content`, or an empty answer to a
+        // write. A read answered with nothing under any other status failed.
+        let may_be_empty = matches!(
+            status,
+            reqwest::StatusCode::NO_CONTENT | reqwest::StatusCode::RESET_CONTENT
+        ) || !config.method.eq_ignore_ascii_case("GET");
+        let done = || Ok(serde_json::json!({ "status": status.as_u16() }));
+
         let body: Value = if is_xml {
             let text = response
                 .text()
                 .await
                 .map_err(|e| Error::Protocol(format!("Failed to read XML response: {e}")))?;
+            if may_be_empty && text.trim().is_empty() {
+                return done();
+            }
             xml_to_json(&text)
                 .map_err(|e| Error::Protocol(format!("Failed to parse XML response: {e}")))?
         } else {
-            response
-                .json()
+            let bytes = response
+                .bytes()
                 .await
+                .map_err(|e| Error::Protocol(format!("Failed to parse response: {e}")))?;
+            if may_be_empty && bytes.trim_ascii().is_empty() {
+                return done();
+            }
+            serde_json::from_slice(&bytes)
                 .map_err(|e| Error::Protocol(format!("Failed to parse response: {e}")))?
         };
 

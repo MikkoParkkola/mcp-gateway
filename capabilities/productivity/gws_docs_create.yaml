@@ -1,4 +1,4 @@
-sha256: 5be6f2514407f77649c0dc603745fe930759d762eb8bf1e8f963eec1df540a36
+sha256: 97cd815faed578f088d0bed89f58705c6fcc389f3dca5741e0756e99a8adab8a
 fulcrum: "1.0"
 name: gws_docs_create
 description: Create an empty Google Doc with a title. Returns the new document's ID, which gws_docs_write can append text to.
@@ -62,3 +62,47 @@ metadata:
   execution_time: fast
   read_only: false
   docs: https://developers.google.com/docs/api/reference/rest/v1/documents/create
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      args:
+      - drive
+      - files
+      - get
+      - json: --params=
+        value:
+          fileId: "{fileId}"
+          fields: id,name,mimeType,md5Checksum,version,createdTime,modifiedTime,trashed,parents
+    remove:
+      args:
+      - drive
+      - files
+      - update
+      - json: --params=
+        value:
+          fileId: "{fileId}"
+      - json: --json=
+        value:
+          trashed: true
+  rules:
+  - effect: create
+    item:
+      fileId: "{result.documentId}"
+    read:
+      request: read
+      arguments: &id001
+        fileId: "{item.fileId}"
+    undo:
+      request: remove
+      arguments: *id001
+    gone:
+      path: trashed
+      is: true
+    made_at: createdTime
+    ignore:
+    - version
+    restores: partly
+    leaves: the document goes to the Drive trash, which Google empties after 30 days

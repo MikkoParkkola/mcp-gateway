@@ -74,6 +74,22 @@ pub(super) const ROWS: &[Row] = &[
         Payload::Json("{}"),
         [401, 403, 403, 400],
     ),
+    // src/gateway/ui/undo.rs (list and run; undo is off here, and says so to
+    // everyone who may ask: each caller undoes its own writes)
+    row(
+        "/ui/api/undo",
+        Method::GET,
+        "/ui/api/undo",
+        Payload::None,
+        [401, 404, 404, 404],
+    ),
+    row(
+        "/ui/api/undo",
+        Method::POST,
+        "/ui/api/undo",
+        Payload::Json("{\"mine\": true}"),
+        [401, 404, 404, 404],
+    ),
     // src/gateway/ui/tool_call.rs (call; admin-only, and an empty body is
     // refused before anything runs)
     row(

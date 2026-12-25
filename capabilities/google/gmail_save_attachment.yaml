@@ -1,4 +1,4 @@
-sha256: d00f00793af701542a89589521b434a19b9260e4fe667a092c58019c757b317c
+sha256: b1a1b16a34855cef4d7740b4a9120a8fe491d81b5da82bd41eea410ce04b90d1
 fulcrum: "1.0"
 name: gmail_save_attachment
 description: Download a Gmail attachment and save it to disk. Fetches the attachment by message ID and attachment ID, base64-decodes the data, and writes it to the gateway's configured downloads directory (capabilities.files.downloads).
@@ -70,3 +70,9 @@ metadata:
     Writes through the declarative save_file step into capabilities.files.downloads;
     refuses when that directory is not configured. The file name is one validated
     path component; an existing file is never overwritten.
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: it writes a file on the gateway's own disk, and no tool removes it

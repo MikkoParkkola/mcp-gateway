@@ -243,6 +243,7 @@ pub(super) fn make_capability_with_webhooks(
         response_transform: TransformConfig::default(),
         projection: None,
         visible_in_states: vec![],
+        undo: None,
         webhooks,
         sha256: None,
     }

@@ -34,6 +34,7 @@ fn make_capability_def(
         response_transform: TransformConfig::default(),
         projection: None,
         visible_in_states: vec![],
+        undo: None,
         webhooks: std::collections::HashMap::new(),
         sha256: None,
     }

@@ -27,6 +27,8 @@ mod refs;
 
 mod sanitize;
 
+mod way_back;
+
 pub use convert::OpenApiConverter;
 
 #[cfg(feature = "webui")]

@@ -1,4 +1,4 @@
-sha256: f9633fe4d12ed33c32e92112a6f4b3c25c2a26cfca505dff34137773504eb28a
+sha256: 359bb2f592297f0f7ae92f40adb5f273113585d986ea67ff45b11dd2702bb2fe
 fulcrum: "1.0"
 name: pyghidra_reverse
 description: >
@@ -182,3 +182,22 @@ metadata:
   read_only: false
   destructive: false
   docs: https://github.com/clearbluejar/pyghidra-mcp
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: nothing
+    when:
+      args.operation:
+      - analysis_status
+      - list_binaries
+      - metadata
+      - decompile
+      - xrefs
+      - search_symbols
+      - search_strings
+      - imports
+      - exports
+      - callgraph
+  - effect: cannot
+    leaves: the program stays in the project, and no operation here removes it

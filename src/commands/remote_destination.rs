@@ -10,7 +10,8 @@ use std::io::Write as _;
 use std::process::ExitCode;
 
 use mcp_gateway::cli::remote_admin::{
-    BackendsCommand, CapRemoteCommand, ConfigCommand, DiscoveryCommand, RemoteArgs,
+    BackendsCommand, CapRemoteCommand, ConfigCommand, DiscoveryCommand, RemoteArgs, UndoCommand,
+    UndoWhat,
 };
 
 use super::cli_exit::{CliError, CliExit};
@@ -78,9 +79,24 @@ pub(super) fn what(command: &Command) -> String {
             let flag = if *preview { " --preview" } else { "" };
             format!("cap import{flag} {source}")
         }
+        Command::Undo(undo) => match undo {
+            UndoCommand::List { .. } => "undo list".to_owned(),
+            UndoCommand::Plan { what, .. } => format!("undo plan {}", undone(what)),
+            UndoCommand::Run { what, .. } => format!("undo run {}", undone(what)),
+        },
         Command::Registry(_) => "registry search".to_owned(),
         Command::Config(ConfigCommand::Show { .. }) => "config show".to_owned(),
         _ => String::new(),
+    }
+}
+
+/// What an undo is about, in the question's words.
+fn undone(what: &UndoWhat) -> String {
+    match (&what.call, &what.session, &what.agent) {
+        (Some(id), _, _) => format!("call {}", label(id)),
+        (_, Some(name), _) => format!("session {}", label(name)),
+        (_, _, Some(name)) => format!("agent {}", label(name)),
+        _ => "of your own writes".to_owned(),
     }
 }
 

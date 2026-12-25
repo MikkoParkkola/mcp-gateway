@@ -112,6 +112,7 @@ pub use features::{
 pub use features::{
     EventsConfig, EventsRateLimit, EventsScheduleConfig, EventsSourcesConfig, EventsWatchConfig,
 };
+pub use features::{UndoAcknowledge, UndoConfig};
 pub(crate) use features::{api_key_expired, api_key_expired_now, parse_api_key_digest, parse_cidr};
 
 // Personal-account custody DTO only — not the rest of `personal_accounts`.
@@ -204,6 +205,9 @@ pub struct Config {
     pub tasks: TasksConfig,
     /// MCP Events (MIK-7630): webhook-delivered event subscriptions.
     pub events: EventsConfig,
+    /// Undo (ADR-033): taking agents' writes back. Off by default.
+    #[serde(skip_serializing_if = "UndoConfig::is_default")]
+    pub undo: UndoConfig,
     /// Optional managed personal-account custody. Omitted enables none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounts: Option<AccountsConfig>,

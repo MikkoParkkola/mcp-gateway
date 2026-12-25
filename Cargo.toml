@@ -127,6 +127,7 @@ members = [
     "crates/gateway-access",
     "crates/gateway-core",
     "crates/gateway-race",
+    "crates/gateway-undo",
 ]
 resolver = "2"
 
@@ -134,6 +135,8 @@ resolver = "2"
 [dependencies]
 # Who may call what: the access decisions and the permit to send (ADR-036)
 gateway-access = { version = "0.1.0", path = "crates/gateway-access" }
+# Undo planner (ADR-033)
+gateway-undo = { path = "crates/gateway-undo", version = "0.1.0" }
 
 # Async runtime
 tokio = { version = "1.52", features = ["full", "tracing"] }

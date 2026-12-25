@@ -8,7 +8,7 @@ use clap::{Arg, ArgAction};
 
 /// The reviewed copies: `skills remove` and `backends preview` confirm; the typed remote changes (`backends revive`
 /// and `update`, `cap import`, `cap remote create`, `update` and `remove`, `config reload`, `discovery adopt` and
-/// `list`) take a `yes` argument and ask only when the request goes to the saved login's gateway; the config writers
+/// `list`, `undo run`) take a `yes` argument and ask only when the request goes to the saved login's gateway; the config writers
 /// that also ask (`remove`, `setup wizard`) confirm
 /// and preview; every other leaf with a dry-run flag previews (eight dry-run leaves in all); every other leaf is in
 /// NEITHER.
@@ -24,6 +24,7 @@ const WANT_CONFIRMS_ON_SAVED_LOGIN: &[&str] = &[
     "config reload",
     "discovery adopt",
     "discovery list",
+    "undo run",
 ];
 const WANT_PREVIEWS: &[&str] = &[
     "add",

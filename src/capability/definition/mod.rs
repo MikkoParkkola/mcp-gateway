@@ -139,6 +139,12 @@ pub struct CapabilityDefinition {
     /// ```
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub visible_in_states: Vec<String>,
+
+    /// How a call of this capability is taken back (ADR-033): which effect it
+    /// has, how to read the item it changes, and the call that restores it.
+    /// Used only while `undo.enabled`; absent means "cannot be undone".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) undo: Option<gateway_undo::UndoBlock>,
 }
 
 fn default_version() -> String {

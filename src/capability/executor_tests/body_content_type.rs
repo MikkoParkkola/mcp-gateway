@@ -167,6 +167,54 @@ async fn handle_response_graphql_success_with_response_path_is_unchanged() {
     assert_eq!(body["issue"]["identifier"], "MIK-3181");
 }
 
+/// A delete answered `204 No Content` was done, and is not a failed call.
+#[tokio::test]
+async fn an_empty_answer_to_a_write_is_a_success() {
+    async fn gone() -> axum::http::StatusCode {
+        axum::http::StatusCode::NO_CONTENT
+    }
+    async fn accepted() -> axum::http::StatusCode {
+        axum::http::StatusCode::ACCEPTED
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let app = Router::new()
+            .route("/gone", post(gone))
+            .route("/accepted", post(accepted));
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let executor = CapabilityExecutor::new();
+    let ask = async |route: &str, method: &str, format: &str| {
+        let response = executor
+            .client
+            .post(format!("http://{addr}/{route}"))
+            .send()
+            .await
+            .unwrap();
+        let config = RestConfig {
+            method: method.to_owned(),
+            response_format: format.to_owned(),
+            response_path: Some("data".to_owned()),
+            ..Default::default()
+        };
+        executor.handle_response(response, &config).await
+    };
+    for (route, method, format, status) in [
+        ("gone", "DELETE", "", 204),
+        ("gone", "GET", "", 204),
+        ("gone", "DELETE", "xml", 204),
+        ("accepted", "POST", "", 202),
+    ] {
+        let answer = ask(route, method, format).await.unwrap();
+        assert_eq!(answer, serde_json::json!({ "status": status }), "{method}");
+    }
+    let error = ask("accepted", "GET", "").await.unwrap_err();
+    assert!(error.to_string().contains("Failed to parse response"));
+}
+
 #[test]
 fn body_content_type_empty_defaults_to_json() {
     // Default behaviour: body_content_type is empty → use JSON body.

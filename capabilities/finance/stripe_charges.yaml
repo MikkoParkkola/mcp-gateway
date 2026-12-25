@@ -1,4 +1,4 @@
-sha256: 24c8f05a8825a73bcd7373d7e4bb9907e9bb4e26de3e132c9a4532e74cf58548
+sha256: 21dd7c55193cdd8e136821ad26146d0e8fe1db21550675b5e67bc1cecd115a52
 fulcrum: "1.0"
 name: stripe_charges
 description: Create a Stripe charge to collect a payment from a customer
@@ -115,3 +115,9 @@ metadata:
   read_only: false
   rate_limit: 100 req/sec
   docs: https://stripe.com/docs/api/charges/create
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: 'money has moved: a refund is a new payment, and fees are not given back'

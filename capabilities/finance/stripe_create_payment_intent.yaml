@@ -1,4 +1,4 @@
-sha256: 076a726913f92f9763ae4d5e0679300822f7ee6c1c960da64493c3170f3d83f4
+sha256: a692ed12892c62f2eba66d94aef70394ca29366144e7b386748ef4a4bf03b36d
 fulcrum: "1.0"
 name: stripe_create_payment_intent
 description: Create a Stripe PaymentIntent to collect a payment — the recommended modern way to accept payments (replaces the legacy Charges API)
@@ -122,3 +122,37 @@ metadata:
   read_only: false
   rate_limit: "100 req/sec"
   docs: https://stripe.com/docs/api/payment_intents/create
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      method: GET
+      path: /v1/payment_intents/{id}
+      params: null
+    cancel:
+      path: /v1/payment_intents/{id}/cancel
+      params: null
+  rules:
+  - effect: cannot
+    when:
+      args.confirm: true
+    leaves: a confirmed payment may have moved money, and a refund is a new payment
+  - effect: create
+    restores: partly
+    leaves: Stripe keeps the payment intent, cancelled
+    item:
+      id: "{result.id}"
+    read:
+      request: read
+      arguments:
+        id: "{item.id}"
+    gone:
+      path: status
+      is: canceled
+    made_at: created
+    undo:
+      request: cancel
+      arguments:
+        id: "{item.id}"

@@ -1,4 +1,4 @@
-sha256: cf214bfca2db07e421682f01f3bddb5c9a7cd2fc0e369f4178a4d37d61eb5652
+sha256: e014dd0fdb286b0864b3f63fc54a83c4a38a35bc5444100480ccb567e3ec8063
 fulcrum: "1.0"
 name: linear_attach_url
 description: "Attach an external URL (GitHub PR, commit, doc) to a Linear issue. Shows as rich link in issue sidebar."
@@ -80,3 +80,33 @@ metadata:
   cost_category: free
   execution_time: fast
   read_only: false
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      body:
+        query: 'query Read($id: String!) { attachment(id: $id) { id url title subtitle createdAt updatedAt
+          } }'
+        variables:
+          id: "{id}"
+      response_path: data.attachment
+    remove:
+      body:
+        query: 'mutation Remove($id: String!) { attachmentDelete(id: $id) { success } }'
+        variables:
+          id: "{id}"
+      response_path: data.attachmentDelete
+  rules:
+  - effect: create
+    item:
+      id: "{result.data.attachmentCreate.attachment.id}"
+    read:
+      request: read
+      arguments: &id001
+        id: "{item.id}"
+    undo:
+      request: remove
+      arguments: *id001
+    made_at: createdAt

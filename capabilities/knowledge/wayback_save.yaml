@@ -1,4 +1,4 @@
-sha256: 7b5454cac258bfa278b18ff0b91e855a4c9f085b71e98225510c9470d707c4c5
+sha256: a4f3d0d19927cc3d63acee4c5e8a2118faf27f02e37b8cd8efb57444d7eb5c8b
 fulcrum: "1.0"
 name: wayback_save
 description: |
@@ -74,3 +74,9 @@ metadata:
   docs: "https://archive.org/help/wayback_api.php"
   license: "Public API; SPN2 save requires an IA S3 credential"
   rate_limit: "~30/min with IA S3 keys"
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: the page is in a public archive, which has no call to remove it

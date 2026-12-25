@@ -19,6 +19,7 @@ const HISTORY_PARAMS: &str = "src/gateway/ui/history_tests.rs";
 const EDITOR: &str = "tests/webui_management_tests/capability_editor.rs";
 const CAPABILITIES: &str = "tests/webui_management_tests/capabilities.rs";
 const UI_TOOL_CALL: &str = "src/gateway/router/ui_tool_call_tests.rs";
+const UNDO_ROUTE: &str = "src/gateway/router/undo_route_tests.rs";
 const ADOPT_ROUTE: &str = "tests/discovery_adopt_route.rs";
 const SETTINGS_ROUTES: &str = "src/gateway/ui/settings_route_tests.rs";
 const UNUSED_ROUTES: &str = "src/gateway/ui/settings_unused_tests.rs";
@@ -168,6 +169,20 @@ const SERVED_BY: &[(&str, Method, &[Citation])] = &[
             ADOPT_ROUTE,
             "an_adopted_find_is_a_disabled_backend_with_its_secret_in_the_store",
         )],
+    ),
+    // Undo is off in the table's fixture; this test turns it on.
+    (
+        "/ui/api/undo",
+        Method::GET,
+        &[(
+            UNDO_ROUTE,
+            "only_the_caller_or_an_administrator_and_never_past_a_policy",
+        )],
+    ),
+    (
+        "/ui/api/undo",
+        Method::POST,
+        &[(UNDO_ROUTE, "an_edit_and_a_new_note_are_taken_back")],
     ),
     (
         "/ui/api/keys",

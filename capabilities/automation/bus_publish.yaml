@@ -1,4 +1,4 @@
-sha256: 9b4d75c995e71e4b04b645296b85b3053c167d08c8cf449e344f6875c4293da5
+sha256: fd387103ebae3eadcdec55612da00b06bcc260866bc623709bf5cc36be57dacc
 fulcrum: "1.0"
 name: bus_publish
 description: >
@@ -107,3 +107,9 @@ metadata:
   execution_time: fast
   read_only: false
   docs: /tmp/c-agent-bus-design.md
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: the message is on the bus, and its readers may have acted on it

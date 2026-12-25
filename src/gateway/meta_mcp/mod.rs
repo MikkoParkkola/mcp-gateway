@@ -196,6 +196,8 @@ pub struct MetaMcp {
     pub(super) change_feed: std::sync::OnceLock<crate::gateway::ChangeFeed>,
     /// MCP Events hub (MIK-7630); unset while events are off or on stdio.
     pub(super) events: std::sync::OnceLock<Arc<crate::events::EventsHub>>,
+    /// What undo keeps (ADR-033); unset while undo is off or on stdio.
+    pub(super) undo: std::sync::OnceLock<Arc<crate::gateway::undo::UndoKeeper>>,
     /// The web UI's windowed call counters; set by the HTTP server.
     pub(super) counters: std::sync::OnceLock<Arc<crate::counters::CounterStore>>,
     /// The web UI's open decisions; set by the HTTP server.

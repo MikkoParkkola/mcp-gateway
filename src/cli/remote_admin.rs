@@ -281,6 +281,66 @@ pub(crate) enum CapRemoteCommand {
     },
 }
 
+/// `mcp-gateway undo ...`
+#[derive(Subcommand, Debug)]
+pub(crate) enum UndoCommand {
+    /// List the writes a running gateway still keeps, and whether each can be undone
+    #[command(after_help = "Examples:\n  mcp-gateway undo list\n")]
+    List {
+        /// Where to send the request.
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Check an undo against the products and change nothing
+    #[command(after_help = "Examples:\n  mcp-gateway undo plan --session s-0123456789ab\n")]
+    Plan {
+        /// What to undo.
+        #[command(flatten)]
+        what: UndoWhat,
+        /// Where to send the request.
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Undo one call, one session, or everything one agent did
+    #[command(
+        after_help = "One write that cannot be undone means none is, unless --leave-rest is given.\n\nExamples:\n  mcp-gateway undo run --call 1a2b3c4d-7\n  mcp-gateway undo run --agent research-bot --leave-rest\n"
+    )]
+    Run {
+        /// What to undo.
+        #[command(flatten)]
+        what: UndoWhat,
+        /// Undo what can be undone and leave the rest as it is
+        #[arg(long)]
+        leave_rest: bool,
+        /// Send to the saved login's gateway without asking
+        #[arg(long)]
+        yes: bool,
+        /// Where to send the request.
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+}
+
+/// The writes an undo is about: exactly one of the four.
+#[derive(clap::Args, Debug, Clone)]
+pub(crate) struct UndoWhat {
+    /// One write, by the id `undo list` shows
+    #[arg(long, value_name = "ID", required_unless_present_any = ["session", "agent", "mine"])]
+    pub(crate) call: Option<String>,
+    /// Every write of one session, by the name `undo list` shows
+    #[arg(long, value_name = "NAME", conflicts_with = "call")]
+    pub(crate) session: Option<String>,
+    /// Every write of one caller or agent, by name
+    #[arg(long, value_name = "NAME", conflicts_with_all = ["call", "session"])]
+    pub(crate) agent: Option<String>,
+    /// Every write made with the credential that asks
+    #[arg(long, conflicts_with_all = ["call", "session", "agent"])]
+    pub(crate) mine: bool,
+    /// Also try a way back that has never been tried
+    #[arg(long)]
+    pub(crate) try_unproven: bool,
+}
+
 /// `cap remote --help`'s examples, one per common read and check.
 pub(super) const CAP_REMOTE_EXAMPLES: &str = "Examples:\n  mcp-gateway cap remote list\n  \
      mcp-gateway cap remote show weather\n  \

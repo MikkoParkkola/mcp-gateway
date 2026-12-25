@@ -245,7 +245,7 @@ const KEY_MISMATCH: &str = "Idempotency key belongs to another execution or repr
 /// The gateway's own directives inside a tool's arguments: read and removed
 /// here, so the sanitize step refuses a dirty key that cleans to one
 /// (MIK-8378 ENV.2) from this one list.
-pub(crate) const EXECUTION_DIRECTIVES: [&str; 2] = ["_full", "_claim"];
+pub(crate) const EXECUTION_DIRECTIVES: [&str; 3] = ["_full", "_claim", "_undo_ack"];
 
 /// Gateway controls have the same meaning at both external execution routes.
 pub(crate) fn execution_arguments(arguments: &mut Value) -> bool {

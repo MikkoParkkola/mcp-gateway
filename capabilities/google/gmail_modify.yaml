@@ -1,4 +1,4 @@
-sha256: f7f84c2328cf1d42c184b1646dd7688f27590153966447c26ba91a00ca363b47
+sha256: 0ed6bb9d04dc6545eb7c72c1431420866a9ec17caeef01ff2af413ca6866b244
 fulcrum: "1.0"
 name: gmail_modify
 description: Modify Gmail message labels (mark read/unread, archive, trash, star, add/remove labels). Use removeLabelIds ["UNREAD"] to mark as read, ["INBOX"] to archive, or addLabelIds ["STARRED"] to star.
@@ -70,3 +70,46 @@ metadata:
   cost_category: free
   execution_time: fast
   read_only: false
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      method: GET
+      path: /gmail/v1/users/me/messages/{id}
+      params:
+        format: minimal
+      body: null
+  rules:
+  - effect: update
+    item:
+      id: "{args.message_id}"
+    read:
+      request: read
+      arguments:
+        id: "{item.id}"
+    sets:
+      labelIds[]:
+        $with:
+        - $without:
+          - "{before.labelIds[]}"
+          - "{args.remove_label_ids|[]}"
+        - "{args.add_label_ids|[]}"
+    harmless:
+    - add_label_ids
+    - remove_label_ids
+    ignore:
+    - historyId
+    undo:
+      tool: gmail_modify
+      arguments:
+        message_id: "{item.id}"
+        add_label_ids:
+          $both:
+          - "{args.remove_label_ids|[]}"
+          - "{before.labelIds[]}"
+        remove_label_ids:
+          $without:
+          - "{args.add_label_ids|[]}"
+          - "{before.labelIds[]}"

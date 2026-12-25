@@ -250,6 +250,7 @@ fn build_routing_instructions_includes_chain_section_when_chains_present() {
         response_transform: TransformConfig::default(),
         projection: None,
         visible_in_states: vec![],
+        undo: None,
         webhooks: HashMap::new(),
         sha256: None,
     };
@@ -296,6 +297,7 @@ fn build_routing_instructions_omits_chain_section_when_no_chains() {
         response_transform: TransformConfig::default(),
         projection: None,
         visible_in_states: vec![],
+        undo: None,
         webhooks: HashMap::new(),
         sha256: None,
     };

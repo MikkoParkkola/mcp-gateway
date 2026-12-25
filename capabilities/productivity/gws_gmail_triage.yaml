@@ -1,4 +1,4 @@
-sha256: f67ed77206155394d75ea1a39f706e9b522839cc7b1ccd8aafbc25d7fccbb211
+sha256: b3d0d791ab87c01f2e7a57972fba9c434676db07e50997abcb59d1488a4d5284
 fulcrum: "1.0"
 name: gws_gmail_triage
 description: Triage Gmail messages by modifying labels. Add or remove labels such as INBOX, UNREAD, STARRED, IMPORTANT, SPAM, TRASH.
@@ -81,3 +81,51 @@ metadata:
   execution_time: fast
   read_only: false
   docs: https://developers.google.com/gmail/api/reference/rest/v1/users.messages/modify
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      args:
+      - gmail
+      - users
+      - messages
+      - get
+      - json: --params=
+        value:
+          userId: me
+          id: "{id}"
+          format: minimal
+  rules:
+  - effect: update
+    item:
+      id: "{args.messageId}"
+    read:
+      request: read
+      arguments:
+        id: "{item.id}"
+    sets:
+      labelIds[]:
+        $with:
+        - $without:
+          - "{before.labelIds[]}"
+          - "{args.removeLabels|[]}"
+        - "{args.addLabels|[]}"
+    harmless:
+    - addLabels
+    - removeLabels
+    ignore:
+    - historyId
+    undo:
+      tool: gws_gmail_triage
+      arguments:
+        messageId: "{item.id}"
+        addLabels:
+          $both:
+          - "{args.removeLabels|[]}"
+          - "{before.labelIds[]}"
+        removeLabels:
+          $without:
+          - "{args.addLabels|[]}"
+          - "{before.labelIds[]}"

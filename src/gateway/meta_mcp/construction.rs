@@ -31,6 +31,7 @@ impl MetaMcp {
             backends: super::scoped_backends::Registry::new(backends),
             change_feed: std::sync::OnceLock::new(),
             events: std::sync::OnceLock::new(),
+            undo: std::sync::OnceLock::new(),
             counters: std::sync::OnceLock::new(),
             #[cfg(feature = "webui")]
             decisions: std::sync::OnceLock::new(),

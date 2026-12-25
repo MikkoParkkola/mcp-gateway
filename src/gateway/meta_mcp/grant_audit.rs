@@ -343,6 +343,17 @@ pub(crate) async fn slot_http<'a, R: axum::response::IntoResponse + Send + 'a>(
 }
 
 impl super::MetaMcp {
+    /// A call the undo planner makes for `caller` (ADR-033): a step like a
+    /// plan's, through every check of the call path.
+    pub(in crate::gateway) fn invoke_for_undo<'a>(
+        &'a self,
+        args: &'a Value,
+        session_id: Option<&'a str>,
+        caller: &'a super::MetaMcpCallerContext<'_>,
+    ) -> Pin<Box<dyn Future<Output = Result<Value>> + Send + 'a>> {
+        Box::pin(self.invoke_tool(args, session_id, caller))
+    }
+
     /// D1's own boundary opens a slot too, or reuses the open one (R1).
     pub(super) async fn invoke_tool(
         &self,

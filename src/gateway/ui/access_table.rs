@@ -223,6 +223,10 @@ pub(super) static ROWS: &[Row] = &[
         &[],
         false,
     ),
+    // A caller lists and undoes its own writes, an admin everyone's: the
+    // handler answers by caller, and 401 without a credential.
+    row(routes::UI_UNDO, Get, Open, &[], false),
+    row(routes::UI_UNDO, Post, Open, &[], false),
     row(
         routes::UI_DECISIONS,
         Get,

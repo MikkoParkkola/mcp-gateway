@@ -94,6 +94,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             Command::Backends(_)
             | Command::Registry(_)
             | Command::Discovery(_)
+            | Command::Undo(_)
             | Command::Config(_)
             | Command::Cap(CapCommand::Remote(_)),
         ) => {

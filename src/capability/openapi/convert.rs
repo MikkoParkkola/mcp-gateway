@@ -23,6 +23,7 @@ use super::model::{
 };
 use super::refs::{resolve_parameter, resolve_request_body, resolve_schema_refs};
 use super::sanitize::{sanitize_description, yaml_scalar};
+use super::way_back;
 
 /// `OpenAPI` to Capability converter
 pub struct OpenApiConverter {
@@ -117,7 +118,12 @@ impl OpenApiConverter {
             .or_else(|_| crate::yaml::from_str(content))
             .map_err(|e| Error::Config(format!("Failed to parse OpenAPI spec: {e}")))?;
 
-        self.convert_spec(&spec)
+        // Again without the model, which keeps only what the tools need.
+        let document = serde_json::from_str(content)
+            .or_else(|_| crate::yaml::from_str(content))
+            .unwrap_or(Value::Null);
+
+        self.convert_spec(&spec, &document)
     }
 
     /// Fetch an `OpenAPI` spec from `url`, parse it, and convert it to
@@ -186,7 +192,11 @@ impl OpenApiConverter {
 
     /// Convert a parsed `OpenAPI` spec to capabilities
     #[allow(clippy::unnecessary_wraps)]
-    fn convert_spec(&self, spec: &OpenApiSpec) -> Result<Vec<GeneratedCapability>> {
+    fn convert_spec(
+        &self,
+        spec: &OpenApiSpec,
+        document: &Value,
+    ) -> Result<Vec<GeneratedCapability>> {
         let version = spec
             .openapi
             .as_deref()
@@ -248,6 +258,7 @@ impl OpenApiConverter {
                 .then_with(|| ma.to_ascii_uppercase().cmp(&mb.to_ascii_uppercase()))
                 .then_with(|| ma.cmp(mb))
         });
+        way_back::append(document, &mut capabilities);
         let capabilities: Vec<GeneratedCapability> =
             capabilities.into_iter().map(|(_, _, cap)| cap).collect();
 

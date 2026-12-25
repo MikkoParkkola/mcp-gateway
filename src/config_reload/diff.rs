@@ -251,6 +251,7 @@ pub(super) fn tracked_sections(running: &Config, wanted: &Config) -> Vec<(&'stat
         "runtime" => runtime,
         "tasks" => tasks,
         "events" => events,
+        "undo" => undo,
         "idempotency" => idempotency,
         // Fail-closed on purpose. Eager replacement of a descriptor's authority,
         // resource, issuer or scopes is NOT implemented, so an `accounts` edit

@@ -1,4 +1,4 @@
-sha256: 145b9e24d2394ce9963803da9b2f3a518c557620fb68c4b91ac0d113bca4d4c1
+sha256: 13d7978bcbf67bb19ae171f54c09c788e834c8c778904ec9340683ba77029e37
 fulcrum: "1.0"
 name: slack_post_message
 description: Post a message to a Slack channel or direct message
@@ -104,3 +104,44 @@ metadata:
   read_only: false
   rate_limit: "1 req/sec per channel (Tier 3)"
   docs: https://api.slack.com/methods/chat.postMessage
+
+# How a call is taken back. Not yet run against the live product, so an undo
+# is offered as unproven until one has been verified.
+undo:
+  requests:
+    read:
+      method: GET
+      path: /api/conversations.history
+      params:
+        channel: "{channel}"
+        latest: "{ts}"
+        oldest: "{ts}"
+        inclusive: 'true'
+        limit: '1'
+      body: null
+    remove:
+      path: /api/chat.delete
+      body:
+        channel: "{channel}"
+        ts: "{ts}"
+  rules:
+  - effect: create
+    restores: partly
+    leaves: people may have read it, and may have been notified
+    item:
+      channel: "{result.channel}"
+      ts: "{result.ts}"
+    read:
+      request: read
+      arguments:
+        channel: "{item.channel}"
+        ts: "{item.ts}"
+    gone:
+      path: messages
+      is: []
+    always_new: true
+    undo:
+      request: remove
+      arguments:
+        channel: "{item.channel}"
+        ts: "{item.ts}"

@@ -1,4 +1,4 @@
-sha256: e9170e149476fe3f69f0ed075de0f2b07a4206afac758332cbed88d9b040ee91
+sha256: 1014eeb1115df00ed50264012818d50b66f023b050758b6dfc1bb2abde670de9
 fulcrum: "1.0"
 name: gmail_batch_modify
 description: Batch modify multiple Gmail messages at once (mark read, archive, trash, etc.). More efficient than modifying one-by-one for bulk operations.
@@ -67,3 +67,10 @@ metadata:
   cost_category: free
   execution_time: medium
   read_only: false
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: it changes many messages in one call, and only single messages can be read back; `gmail_modify`
+      can be undone

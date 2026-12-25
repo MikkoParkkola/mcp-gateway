@@ -1,4 +1,4 @@
-sha256: 7781de5c07b2c81cc889c207827a0320ff6377a471cf279491b72b115a9f7506
+sha256: 14034d19257f9dc9f5588d18218d3216cdf5b90fa9d93b683226a57185711be4
 fulcrum: "1.0"
 name: gws_gmail_reply
 description: Reply to a Gmail message within its existing thread. Sends a reply to the specified message.
@@ -64,3 +64,9 @@ metadata:
   execution_time: fast
   read_only: false
   docs: https://developers.google.com/gmail/api/reference/rest/v1/users.messages/send
+
+# How a call is taken back.
+undo:
+  rules:
+  - effect: cannot
+    leaves: the message has been sent, and nothing takes it back from the people who got it
