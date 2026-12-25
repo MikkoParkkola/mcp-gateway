@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Footprint of a running gateway: before, after 4,000 distinct cached answers, and after they expire.
 
-Usage: probe.py LABEL BINARY   (Linux; reads /proc/PID/status)"""
+Usage: probe.py LABEL BINARY"""
+import ctypes
 import json
 import os
 import pathlib
+import struct
 import subprocess
 import sys
 import tempfile
@@ -62,13 +64,20 @@ def call(session, q):
     return answer
 
 
-def rss():
+def memory():
+    """What the system counts against the gateway, in MiB. On a Mac the physical footprint, as Activity Monitor shows."""
+    if sys.platform == "darwin":
+        usage = ctypes.create_string_buffer(1024)
+        if ctypes.CDLL("/usr/lib/libproc.dylib").proc_pid_rusage(gateway.pid, 2, usage):
+            raise SystemExit("the system would not say how much memory the gateway holds")
+        resident, footprint = struct.unpack_from("<QQ", usage.raw, 64)  # rusage_info_v2, after a uuid and six counters
+        return {"footprint": footprint / 2**20, "resident": resident / 2**20}
     status = pathlib.Path(f"/proc/{gateway.pid}/status").read_text()
-    return next(int(l.split()[1]) for l in status.splitlines() if l.startswith("RssAnon:")) / 1024
+    return {"anonymous": next(int(l.split()[1]) for l in status.splitlines() if l.startswith("RssAnon:")) / 1024}
 
 
 def say(when):
-    print(f"{LABEL}: {when}: {rss():.0f} MiB", flush=True)
+    print(f"{LABEL}: {when}: " + ", ".join(f"{k} {v:.0f} MiB" for k, v in memory().items()), flush=True)
 
 
 try:
