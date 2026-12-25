@@ -43,7 +43,7 @@ case "$PART" in
     # Frame pointers and line tables, so these are not the times of a release.
     sudo apt-get install -y -q bpftrace
     export RUSTFLAGS="-C force-frame-pointers=yes" CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
-    STREAM_FIX="$COMBINED" STREAM_CALLS=20000 STREAM_SPLIT=3 bash "$HERE/stream.sh" "$OUT" ;;
+    STREAM_FIX="$COMBINED" STREAM_CALLS=20000 STREAM_SPLIT=5 bash "$HERE/stream.sh" "$OUT" ;;
   count)
     for ref in v3.5.0 "$LINE" "$COMBINED" "$CHECKS" "$PACKETS"; do
       count plain "$ref" "call list" idle

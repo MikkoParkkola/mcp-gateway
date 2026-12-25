@@ -84,10 +84,12 @@ trace() {
   stop_gw
 }
 
+# "ready" comes before the probes are attached, hence the wait after it: without
+# it the first 180 of 300 calls went unseen in run 51780461864.
 phase() {
   local l="$1.$3.phase$2"; start_gw "$l" "$1"
   client "$l" "$3" \
-    --before "sudo bpftrace -B line $HERE/phases.bt $GW_PID > $OUT/$l.bt.txt 2> $OUT/$l.bt.err & timeout 60 sh -c 'until grep -q ready $OUT/$l.bt.txt; do sleep 0.2; done' || cat $OUT/$l.bt.err >&2" \
+    --before "sudo bpftrace -B line $HERE/phases.bt $GW_PID > $OUT/$l.bt.txt 2> $OUT/$l.bt.err & timeout 60 sh -c 'until grep -q ready $OUT/$l.bt.txt; do sleep 0.2; done' || cat $OUT/$l.bt.err >&2; sleep 5" \
     --after "sudo pkill -INT -x bpftrace; sleep 2"
   stop_gw
 }
@@ -97,7 +99,7 @@ phase() {
 split() {
   local l="$1.$3.split$2"; start_gw "$l" "$1"
   client "$l" "$3" \
-    --before "sudo BPFTRACE_MAX_MAP_KEYS=200000 BPFTRACE_MAP_KEYS_MAX=200000 bpftrace -B line $HERE/split.bt $GW_PID > $OUT/$l.txt 2> $OUT/$l.err & timeout 60 sh -c 'until grep -q ready $OUT/$l.txt; do sleep 0.2; done' || cat $OUT/$l.err >&2" \
+    --before "sudo BPFTRACE_MAX_MAP_KEYS=200000 BPFTRACE_MAP_KEYS_MAX=200000 bpftrace -B line $HERE/split.bt $GW_PID > $OUT/$l.txt 2> $OUT/$l.err & timeout 60 sh -c 'until grep -q ready $OUT/$l.txt; do sleep 0.2; done' || cat $OUT/$l.err >&2; sleep 5" \
     --after "sudo pkill -INT -x bpftrace; timeout 300 sh -c 'while pgrep -x bpftrace > /dev/null; do sleep 0.5; done'"
   stop_gw
   cat "$OUT/$l.err"
@@ -112,11 +114,15 @@ build A v3.5.0 || { echo "void: v3.5.0 did not build"; exit 3; }
 build Y "$FIX" || { echo "void: the patched tip did not build"; exit 3; }
 if [[ -n "${STREAM_SPLIT:-}" ]]; then
   for ((i = 1; i <= STREAM_SPLIT; i++)); do
+    for arm in $( ((i % 2)) && echo A Y || echo Y A ); do phase "$arm" "$i" json; done
+  done
+  python3 "$HERE/phases.py" "$OUT" "$STREAM_SPLIT" AY || red=1
+  for ((i = 1; i <= STREAM_SPLIT; i++)); do
     for arm in $( ((i % 2)) && echo A Y || echo Y A ); do split "$arm" "$i" json; done
     echo "== split pass $i"
-    python3 "$HERE/split.py" "$OUT/A.json.split$i.txt" "$OUT/Y.json.split$i.txt"
+    python3 "$HERE/split.py" "$OUT/A.json.split$i.txt" "$OUT/Y.json.split$i.txt" || { red=1; head -c 3000 "$OUT/Y.json.split$i.txt"; }
   done
-  exit 0
+  exit "${red:-0}"
 fi
 build X "$TIP" || { echo "void: the tip did not build"; exit 3; }
 for case in json quiet note; do
