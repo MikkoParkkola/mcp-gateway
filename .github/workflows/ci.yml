@@ -1,9 +1,8 @@
 name: CI
 
-# Red proof for the install race rows. This draft is never merged: its CI is cut
-# down to one Linux job. It runs the rows on the code as it is, then against each
-# knock-out (a single commit in this branch's history, undone right after it),
-# and lints the whole crate. red-proof/run.sh says what each step checks.
+# One test row of docs/check-before-new-key, read green and red. This draft is
+# never merged: its CI is cut down to one Linux job. red-proof/stored-binding.sh
+# says what it checks.
 
 on:
   pull_request:
@@ -18,50 +17,21 @@ env:
   RUSTFLAGS: -Dwarnings
 
 jobs:
-  red-proof:
-    name: Install race rows against each knock-out
+  stored-binding-row:
+    name: The refusal of an old stored result, green and red
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The knock-out commits are this branch's own history.
           fetch-depth: 0
       - uses: ./.github/actions/add-swap
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: 1.99.1
-          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
-      - name: "format"
-        run: cargo fmt --all -- --check
-      - name: "green: each row twenty times on the code as it is"
-        if: ${{ !cancelled() }}
-        timeout-minutes: 45
-        run: red-proof/run.sh HEAD 1,3 src/capability/backend/sweep_part.rs
-      - name: "1 the accept's sweep does not wait for a reload"
-        if: ${{ !cancelled() }}
-        timeout-minutes: 30
-        run: >-
-          red-proof/run.sh 0c25398425 3
-          "src/capability/backend/sweep_part.rs src/capability/backend/lock_part.rs"
-          an_accept_turns_off_what_a_reload_past_its_last_look_swaps_in
-      - name: "2 the watcher does not look at the lock"
-        if: ${{ !cancelled() }}
-        timeout-minutes: 30
-        run: >-
-          red-proof/run.sh 4a19e03d0d 1
-          "src/capability/watcher_fingerprint.rs src/capability/watcher_stale.rs"
-          a_data_swap_after_an_installs_last_look_is_picked_up_by_the_watcher
-          a_data_swap_reloads
-      - name: "lint: the whole crate, warnings denied"
-        if: ${{ !cancelled() }}
-        timeout-minutes: 60
-        run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
-      - name: "another branch's row: the refusal of an old stored result"
-        if: ${{ !cancelled() }}
-        timeout-minutes: 45
+      - name: "the row at 00596f6ef6, then with the message as it was before"
         run: red-proof/stored-binding.sh
