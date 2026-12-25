@@ -70,6 +70,17 @@ pub struct CapabilityExecutor {
 /// outbound transport failures.
 pub(super) const MAX_SEND_ATTEMPTS: u32 = 3;
 
+/// Send `request` and drop its URL from the outcome. `reqwest::Error` ends its
+/// text in "for url (...)", and a capability may carry its key in the query. An
+/// answer keeps its URL for the errors of reading its body, so it is rebuilt
+/// without one: those errors then name a placeholder.
+async fn send_without_url(request: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
+    match request.send().await {
+        Ok(answer) => Ok(axum::http::Response::<reqwest::Body>::from(answer).into()),
+        Err(e) => Err(e.without_url()),
+    }
+}
+
 /// Send an outbound HTTP request, retrying transient transport failures with
 /// exponential backoff, and recording the transport outcome on `health`.
 ///
@@ -102,7 +113,7 @@ pub(super) async fn send_with_retry(
     for attempt in 1..=MAX_SEND_ATTEMPTS {
         let Some(attempt_req) = request.try_clone() else {
             // Non-cloneable body: a single attempt is the best we can do.
-            return match request.send().await {
+            return match send_without_url(request).await {
                 Ok(resp) => {
                     health.record_success(started.elapsed());
                     Ok(resp)
@@ -113,7 +124,7 @@ pub(super) async fn send_with_retry(
                 }
             };
         };
-        match attempt_req.send().await {
+        match send_without_url(attempt_req).await {
             Ok(resp) => {
                 health.record_success(started.elapsed());
                 return Ok(resp);

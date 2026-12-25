@@ -28,6 +28,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as before; and a reference whose name is itself built from another
   value, `{env.{name}}`, no longer resolves.
 
+- **A capability's own key no longer appears in error texts.** When a call
+  failed to send, or its answer broke off or was not the expected format, the
+  error named the full URL, and the caller and the gateway's log both got it.
+  An ordinary web page in place of JSON was enough. For a capability that sends
+  its key in the URL's query, that text held the key. These errors no longer
+  show that URL. Affected: up to 3.5.5, with a capability that sets `auth.param`
+  or puts a secret in `params` or in its endpoint; five of the bundled ones do
+  (`gemini_embedding`, `image_to_text`, `screenshot_url`, `wolfram_llm`,
+  `youtube_search`). What to do: upgrade; if such a capability has failed
+  before, treat its key as seen by the caller and by anyone who reads the log,
+  and replace it.
+
 ### Fixed
 
 - **The release pipeline signs the `-full` image again.** The step that checks
