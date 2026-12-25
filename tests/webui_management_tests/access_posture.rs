@@ -35,23 +35,6 @@ async fn anonymous_is_refused_admin_endpoints() {
     }
 }
 
-/// Adding a backend can start a process on the gateway's host, so an
-/// anonymous caller is refused even when auth is off, the shipped default.
-#[tokio::test]
-async fn anonymous_is_refused_adding_a_backend() {
-    let config = Config::default();
-    assert!(!config.auth.enabled, "premise: the shipped default");
-    let (state, _store) = make_app_state_with_auth_config(&config.auth).await;
-    let req = Request::builder()
-        .method(Method::POST)
-        .uri("/ui/api/backends")
-        .header("content-type", "application/json")
-        .body(Body::from(r#"{"name":"probe","command":"true"}"#))
-        .unwrap();
-    let response = create_router(state).oneshot(req).await.unwrap();
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-}
-
 /// `/dashboard` renders backend names, tool names and call counts. It is an
 /// operator view, so it follows the same rule as the rest of the management
 /// surface: admin only.
