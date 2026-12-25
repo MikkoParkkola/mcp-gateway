@@ -139,7 +139,7 @@ fn a_survivor_refuses_the_run_and_is_listed_by_pid() {
         let refusal = start(&rig, &tree, 0, leaves_two)
             .await
             .expect_err("refused");
-        let why = "the fetch's sweep (still running after the scan: pid 412, 418)";
+        let why = "the fetch's sweep (not confirmed ended after the scan: pid 412, 418)";
         assert_eq!(refusal, Refusal::Step(why.to_owned()));
 
         let mark = SURVIVED.lock().expect("lock").take().expect("the scan ran");

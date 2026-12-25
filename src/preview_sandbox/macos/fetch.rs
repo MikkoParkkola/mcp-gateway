@@ -370,7 +370,7 @@ fn survivors(reported: &[u32]) -> String {
         return "its processes could not all be confirmed ended".to_owned();
     }
     let pids: Vec<String> = reported.iter().map(u32::to_string).collect();
-    format!("still running after the scan: pid {}", pids.join(", "))
+    format!("not confirmed ended after the scan: pid {}", pids.join(", "))
 }
 
 #[cfg(tp1)]
