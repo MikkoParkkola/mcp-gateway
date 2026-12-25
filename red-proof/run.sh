@@ -8,7 +8,7 @@
 # files back, then run every added row of those parts on its own. Each ROW
 # named must fail and every other row must pass; the exit status is 1 when any
 # row did not, or ran for five minutes. KO = HEAD with no ROW is the green run on
-# the code as it is; it also runs the held-list row twenty times.
+# the code as it is; it also runs the held-list row a hundred times.
 set -uo pipefail
 
 ko="$1"
@@ -86,13 +86,22 @@ for entry in "${rows[@]}"; do
 done
 echo "summary $ko: $red failed, $green passed"
 
-if [ "$ko" = HEAD ]; then
-  # The row that hung under knock-outs 6 and 7, twenty times: it must not hang or fail here either.
+if [ "$ko" = HEAD ] || [ "$ko" = 132177526b ]; then
+  # The row that hung under knock-outs 6 and 7, a hundred times on the right code: HEAD has it as
+  # fixed, 132177526b as the pull request has it. On the right code it ends in under a second.
   held=gateway::ui::decisions::tests::accept_sweep::an_accepts_answer_is_remembered_before_its_item_leaves_the_list
-  for n in $(seq 20); do
-    timeout 300 "$out/p3/lib-tests-p3" --exact "$held" --quiet >"$out/row.log" 2>&1 ||
-      { status=1; echo "::error::the held-list row failed on try $n"; tail -20 "$out/row.log"; }
+  bad=0
+  for n in $(seq 100); do
+    timeout 60 "$out/p3/lib-tests-p3" --exact "$held" --quiet >"$out/row.log" 2>&1
+    ended=$?
+    if [ "$ended" -ne 0 ]; then
+      bad=$((bad + 1))
+      status=1
+      echo "::error::the held-list row at $ko: try $n ended $ended (124 is a hang)"
+      tail -20 "$out/row.log"
+      [ "$bad" -lt 5 ] || break
+    fi
   done
-  echo "the held-list row ran 20 times"
+  echo "the held-list row at $ko: $bad bad of $n tries"
 fi
 exit "$status"

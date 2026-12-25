@@ -42,7 +42,11 @@ jobs:
           save-if: false
       - name: "format"
         run: cargo fmt --all -- --check
-      - name: "green: the decision rows, and the held-list row twenty times"
+      - name: "green: the held-list row as the pull request has it, a hundred times"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 40
+        run: red-proof/run.sh 132177526b 3 src/gateway/ui/decisions_accept_sweep_tests.rs
+      - name: "green: the held-list row as fixed, a hundred times"
         if: ${{ !cancelled() }}
         timeout-minutes: 40
         run: red-proof/run.sh HEAD 3 src/gateway/ui/decisions/accept.rs
