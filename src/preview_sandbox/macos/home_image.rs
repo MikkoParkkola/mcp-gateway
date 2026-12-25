@@ -194,12 +194,29 @@ impl Hdiutil {
 
 #[path = "home_tool_output.rs"]
 mod tool_output;
-use tool_output::{Output, Printed};
+use tool_output::{Output, Printed, without_disk_names};
 
 /// What the system lists for `image` now; `Unknown` unless the listing ran,
 /// ended in time and printed a complete, well-formed plist.
 fn bound(tool: &Hdiutil, image: &std::path::Path) -> Binding {
     bound_within(tool, image, Instant::now() + tool.info)
+}
+
+/// [`bound`] just after our attach of `image` succeeded: the listing can lack
+/// it for a moment (measured on macOS 26.7.3), so a read that shows no entry
+/// of ours, or cannot be trusted, is taken again until the listing's own
+/// deadline. The first read with an entry of ours is the answer, right or not.
+fn bound_after_attach(tool: &Hdiutil, image: &std::path::Path) -> Binding {
+    let end = Instant::now() + tool.info;
+    loop {
+        let listed = bound_within(tool, image, end);
+        let ours = !listed.none() && listed != Binding::Unknown;
+        let left = end.saturating_duration_since(Instant::now());
+        if ours || left.is_zero() {
+            return listed;
+        }
+        std::thread::sleep(POLL.min(left));
+    }
 }
 
 /// [`bound`], with the listing ending by the absolute instant `until` as
@@ -236,26 +253,6 @@ fn plain_detach(tool: &Hdiutil, disk: &ImageDisk, until: Instant) -> (Ran, Strin
         ran,
         without_disk_names(&String::from_utf8_lossy(&errors.bytes)),
     )
-}
-
-/// `text` with every word that names a disk (`/dev/disk4s1`, `/dev/rdisk4`,
-/// `"disk4"`) replaced by "a disk", trimmed.
-fn without_disk_names(text: &str) -> String {
-    // A word names a disk when any piece of it does (`"disk4"`,
-    // `device=/dev/disk4`, `/dev/disk4s1:`).
-    let names_disk = |word: &str| {
-        word.split(|c: char| !c.is_ascii_alphanumeric() && c != '/')
-            .any(|piece| {
-                let name = piece.strip_prefix("/dev/").unwrap_or(piece);
-                let name = name.strip_prefix('r').unwrap_or(name);
-                name.strip_prefix("disk")
-                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
-            })
-    };
-    text.split_whitespace()
-        .map(|word| if names_disk(word) { "a disk" } else { word })
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 #[path = "home_root_acl.rs"]
@@ -423,8 +420,7 @@ impl Image {
         // The system must list our image exactly once, mounted here, with the
         // disk our attach printed and the volume just sampled both on that
         // one entry.
-        let listed = bound(tool, &image);
-        let bound_here = listed
+        let bound_here = bound_after_attach(tool, &image)
             .only_at(&mount)
             .is_some_and(|one| one.holds(disk.path(), Some(&volume)));
         if !bound_here {
