@@ -76,26 +76,19 @@ fn a_server_qualified_match_decides_as_the_joined_name_does() {
                     let case = format!("{list:?} {server} {tool}");
                     let entry = deciding(&list, server, tool);
                     let allowed = allow.check_explained(server, tool);
-                    match entry {
-                        Some(entry) => {
-                            let named = allowed.expect("allowed").cloned();
-                            assert_eq!(named, Some(id("allow", entry)), "{case}");
-                        }
-                        None => {
-                            let (error, named) = allowed.expect_err("refused");
-                            assert!(error.to_string().contains("is not in the allow list"));
-                            let default = id("default_action", "deny");
-                            assert_eq!(named.cloned(), Some(default), "{case}");
-                        }
-                    }
                     let denied = deny.check_explained(server, tool);
-                    match entry {
-                        Some(entry) => {
-                            let (error, named) = denied.expect_err("refused");
-                            assert!(error.to_string().contains("is blocked by security policy"));
-                            assert_eq!(named.cloned(), Some(id("deny", entry)), "{case}");
-                        }
-                        None => assert_eq!(denied.expect("allowed"), None, "{case}"),
+                    if let Some(entry) = entry {
+                        let named = allowed.expect("allowed").cloned();
+                        assert_eq!(named, Some(id("allow", entry)), "{case}");
+                        let (error, named) = denied.expect_err("refused");
+                        assert!(error.to_string().contains("is blocked by security policy"));
+                        assert_eq!(named.cloned(), Some(id("deny", entry)), "{case}");
+                    } else {
+                        let (error, named) = allowed.expect_err("refused");
+                        assert!(error.to_string().contains("is not in the allow list"));
+                        let default = id("default_action", "deny");
+                        assert_eq!(named.cloned(), Some(default), "{case}");
+                        assert_eq!(denied.expect("allowed"), None, "{case}");
                     }
                 }
             }
