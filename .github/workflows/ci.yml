@@ -57,9 +57,12 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 60
         run: |
-          cargo clippy --features sandbox-fixtures --lib --test preview_sandbox_macos
-          cargo clippy --lib --profile test
-          MCP_GATEWAY_TEST_PART=5 cargo clippy --lib --profile test
+          # Each runs whatever the one before it found.
+          bad=0
+          cargo clippy --features sandbox-fixtures --lib --test preview_sandbox_macos || bad=1
+          cargo clippy --lib --profile test || bad=1
+          MCP_GATEWAY_TEST_PART=5 cargo clippy --lib --profile test || bad=1
+          exit "$bad"
       - name: The gateway binary the rows start as their helper
         if: ${{ !cancelled() }}
         timeout-minutes: 40
