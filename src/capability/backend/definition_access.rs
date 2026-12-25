@@ -45,10 +45,10 @@ impl CapabilityBackend {
     /// order: what the initialize guide reads, without copying the rest of
     /// each definition (MIK-8014 PERF.8a). A capability is listed when its own
     /// login is in place, judged under the lock it is read under, as search
-    /// judges it. `seen` memoises OAuth lookups for the caller's later checks.
+    /// judges it. `seen` memoises the lookups for the caller's later checks.
     pub(crate) fn routing_fields(
         &self,
-        seen: &mut std::collections::HashMap<String, bool>,
+        seen: &mut std::collections::HashMap<crate::capability::executor::LoginKey, bool>,
     ) -> Vec<(String, String, Vec<String>)> {
         self.capabilities
             .read()
