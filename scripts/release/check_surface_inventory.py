@@ -95,12 +95,12 @@ def scan(text: str) -> tuple[str, str]:
     contents, so brace matching and splitting never see a `{` or `,` inside
     a literal. Newlines survive in both, keeping line numbers.
     """
-    code, mask = list(text), list(text)
-    i, n = 0, len(text)
+    code, mask, i, n = list(text), list(text), 0, len(text)
     def blank(a: int, b: int, both: bool) -> None:
+        if b > n:  # a slice would accept it, and a misread file could hide public items
+            raise ValueError(f"line {text.count(chr(10), 0, a) + 1}: a string literal runs past the end of the text")
         mask[a:b] = spaces = re.sub(r"[^\n]", " ", text[a:b])
-        if both:
-            code[a:b] = spaces
+        code[a:b] = spaces if both else code[a:b]
 
     while i < n:
         c = text[i]
