@@ -2,13 +2,14 @@ name: CI
 
 # Trimmed on this never-merged branch to the two Linux lib shards and the two
 # builds they run from: its new rows live in the lib tests, and every other job
-# would only hold a runner.
+# would only hold a runner. It runs on a push because this file conflicts with
+# the base's, and GitHub starts no pull_request run for a conflicting branch.
 on:
-  pull_request:
-    branches: [docs/ranking-1-release-line]
+  push:
+    branches: [proof/confirmation-answer-red]
 
 concurrency:
-  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
