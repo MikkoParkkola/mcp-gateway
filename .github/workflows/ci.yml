@@ -834,9 +834,9 @@ jobs:
 
   # Feature combinations run on every release-line push (feature-combos.yml)
   # and, before a change lands, on its pull request into the release line, lane
-  # or merge train, so a feature-gating break fails the pull request that made
-  # it (a lane runs two of the shards, its train all of them). A docs-only or
-  # throwaway pull request skips them. The merge-train tooling judges them on
+  # or merge train. A lane runs two of the 14 shards and catches the breaks
+  # they see; its train runs all 14 and catches the rest. A docs-only pull
+  # request, or a `throwaway/` branch of this repository, skips them. The merge-train tooling judges them on
   # the train, where a lane run that predates them would leave them unrequired;
   # it requires each shard's check, heavy-gate's rollback script only this job's
   # overall result.
