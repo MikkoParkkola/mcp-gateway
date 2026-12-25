@@ -36,7 +36,8 @@ pub struct ResponseCache {
     stats: CacheStats,
     /// Maximum number of entries before eviction (0 = unlimited)
     max_entries: usize,
-    /// About how many bytes the entries hold, and the most they may.
+    /// About how many bytes the entries hold, those being stored included, and
+    /// the most they may.
     bytes: AtomicUsize,
     max_bytes: usize,
     /// Writes seen per scope (a backend name). Every key mixes in its
@@ -383,17 +384,15 @@ impl ResponseCache {
             return false;
         }
 
-        let bytes = size_of::<CachedResponse>() + key.len() + limits::heap_bytes(&value);
-        if bytes > self.max_bytes {
-            debug!(bytes, "Refused to cache an answer larger than the cache");
+        let bytes = limits::weight(key, &value, read.as_ref(), &writes);
+        // ponytail: the bytes are exact, the count is not: concurrent writers
+        // can hold up to `max_entries` + (writers - 1) entries, and the next
+        // store evicts back (lead ruling MIK-8661 D4). Put one admission mutex
+        // over room and insert if an exact count is ever needed.
+        if bytes > self.max_bytes || !self.reserve(bytes) {
+            debug!(bytes, "Did not cache an answer there is no room for");
             return false;
         }
-
-        // ponytail: check, evict and insert are not one atomic step, so
-        // concurrent writers can pass either limit by up to (writers - 1)
-        // entries; the next store evicts back (lead ruling MIK-8661 D4). Put one
-        // admission mutex over these three steps if an exact cap is ever needed.
-        self.make_room(bytes);
 
         let entry = CachedResponse {
             value,
@@ -408,7 +407,10 @@ impl ResponseCache {
             ttl,
             bytes,
         };
-        self.insert_counted(key, entry);
+        // Counted by `reserve`; what it replaces no longer is.
+        if let Some(replaced) = self.entries.insert(key.to_string(), entry) {
+            self.bytes.fetch_sub(replaced.bytes, Ordering::Relaxed);
+        }
         true
     }
 
@@ -478,10 +480,9 @@ impl ResponseCache {
 
     /// Clear all cached entries
     pub fn clear(&self) {
-        self.entries.retain(|_, entry| {
-            self.bytes.fetch_sub(entry.bytes, Ordering::Relaxed);
-            false
-        });
+        for (_, key) in self.by_age() {
+            self.take_if(&key, |_| true);
+        }
     }
 }
 

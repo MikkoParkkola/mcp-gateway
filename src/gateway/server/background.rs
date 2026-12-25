@@ -300,8 +300,13 @@ pub(super) fn spawn_idle_reaper(
                 tick.await;
             }
 
-            // Before the backends: stopping one can take a while.
-            meta_mcp.drop_expired_answers();
+            // Before the backends: stopping one can take a while. Off the
+            // workers that serve calls: freeing a full cache takes about 16 ms.
+            let meta_mcp = Arc::clone(&meta_mcp);
+            let freed = tokio::task::spawn_blocking(move || meta_mcp.drop_expired_answers());
+            if let Err(error) = freed.await {
+                warn!(%error, "Freeing expired cached answers failed");
+            }
 
             #[allow(
                 clippy::disallowed_methods,

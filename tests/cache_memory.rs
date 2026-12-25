@@ -13,12 +13,13 @@ use std::time::Duration;
 use mcp_gateway::cache::ResponseCache;
 use serde_json::{Value, json};
 
-/// The system allocator, with a running total of the bytes handed out.
+/// The system allocator, with a running total of the bytes handed out, in the
+/// blocks of 16 that allocators keep.
 struct Tally(AtomicIsize);
 
 impl Tally {
     fn note(&self, size: usize, sign: isize) {
-        let size = isize::try_from(size).unwrap_or(isize::MAX);
+        let size = isize::try_from(size.next_multiple_of(16)).unwrap_or(isize::MAX);
         self.0.fetch_add(sign * size, Relaxed);
     }
 }
@@ -74,6 +75,25 @@ fn a_cache_holds_at_most_its_limit_and_gives_it_all_back() {
     println!("full: {} answers, {full} bytes", cache.stats().size);
     assert!(full <= 80 * MIB, "a full cache holds {full} bytes");
     assert!(full >= 40 * MIB, "and still caches: {full} bytes");
+
+    // Shapes that hold far more than their text, as the parser leaves them:
+    // 90 answers each, 90 MB and more together.
+    for (shape, item, count) in [
+        ("arrays of one number", "[1]", 7_000),
+        ("one-byte strings", "\"a\"", 21_000),
+        ("objects of one member", "{\"a\":1}", 1_500),
+    ] {
+        let text = format!("[{}]", vec![item; count].join(","));
+        cache.clear();
+        for i in 0..90 {
+            let parsed: Value = serde_json::from_str(&text).expect("valid JSON");
+            assert!(cache.set(&format!("{shape}{i}"), parsed, LONG));
+        }
+        let full = held();
+        println!("{shape}: {} answers, {full} bytes", cache.stats().size);
+        assert!(full <= 80 * MIB, "{shape}: {full} bytes");
+        assert!(full >= 40 * MIB, "{shape}: only {full} bytes");
+    }
 
     // Answers whose lifetime is over stay until the sweep, then all go.
     cache.clear();
