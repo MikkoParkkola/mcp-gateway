@@ -10937,6 +10937,375 @@ Router guards: the direct-route response firewall reads the tool name from the v
   Persisted credentials gain an issuer-keyed storage key, since a credential is
   not valid with an authorization server that never issued it.
 
+## [3.5.5] - 2026-12-24
+
+### Security
+
+- **The `-full` image no longer carries npm's vulnerable node-tar.** Its tar
+  had 18 known vulnerabilities, among them CVE-2026-140229, CVE-2026-140118
+  and CVE-2026-140119, denials of service while npm unpacks an archive.
+  npm now uses node-tar 8.2.0, and npm and npx behave as before. Replace a
+  `-full` image with one built from this release; the default image is not
+  affected.
+
+- **The `-full` image no longer carries npm's vulnerable `http-cache-semantics`
+  (CVE-2026-93750).** npm's copy is replaced with 4.3.0, checked against a
+  pinned hash. Replace a `-full` image with one built from this release; the
+  default image is not affected.
+
+- **A configured key presented on a public path such as `/mcp` is held to its
+  own rate limit and circuit breaker.** The public-path branch skipped both
+  checks, so a key with a low quota could bypass it by calling a public path.
+  Anonymous callers on a public path are unchanged. Affects v3.5.x releases;
+  upgrade, and until then do not rely on a per-key quota or client breaker to
+  limit a key on a public path.
+
+### Fixed
+
+- **A gateway that accepts identity assertions from a gateway keeps the
+  person's login provider.** Before, two people with the same user id at two
+  login providers were one person on the receiving gateway and could share
+  grants, permissions and cached exchanged tokens. This needs a gateway with a
+  `key_server.oidc` entry for issuer `mcp-gateway` whose sending gateway signs
+  people in through two or more login providers. The person's issuer is now
+  `mcp-gateway:<n>:<tenant>`, the sender's login provider included; rules on
+  issuer `mcp-gateway` still match every such person, and an assertion without
+  a `tenant` claim is refused (every gateway since 3.0.0 sends one). What to
+  do: every gateway with that entry, whatever its number of providers, gets
+  new ids for these people and must rewrite identity grants written for the
+  bare `mcp-gateway` issuer. For example, for people who sign in through
+  `https://accounts.google.com` at the sending gateway, a grant's
+  `subject.authority` becomes `mcp-gateway:27:https://accounts.google.com`
+  (27 is that address's length in bytes). In a chain, upgrade the middle
+  gateway before the
+  receiving one; an assertion relayed by an older gateway is refused. A chain
+  still on 3.5.3 or older that uses email rules cannot follow both this order
+  and 3.5.4's "receiving key servers first": stop its assertion traffic and
+  upgrade both gateways together. Gateways without that entry need nothing,
+  unless a `key_server.oidc` issuer is written in the now reserved form
+  `mcp-gateway:<n>:<text>`, which is refused at start.
+
+- **One person's key-server tokens draw on one rate limit and one breaker.**
+  Each new token exchange used to start a fresh quota and a closed breaker for
+  the same person. A temporary token is now counted against its verified
+  issuer and subject, like a delegated bearer for that person.
+
+- **Per-client rate limits and circuit breakers are keyed by the credential,
+  not the display name.** API keys that shared a name, or had none, shared one
+  rate-limit bucket and one breaker, so one noisy key could lock out the
+  others. Each key now has its own state; an identity without a credential
+  keeps a separate name-labelled bucket.
+
+## [3.5.4] - 2026-12-12
+
+### Security
+
+This release fixes two advisories in the key server.
+
+- **GHSA-vx6f-j6gr-v958: key-server token exchange could mint tokens wider
+  than the matched policy.** A requested scope lying entirely outside the
+  matched rule was narrowed to an empty list, which downstream means every
+  backend and every tool; and a requested glob was compared with the policy's
+  prefix, so a policy item ending in `**` granted a wider glob. Such a request
+  is now refused with 403, a requested glob passes only when it lies inside
+  the policy's glob, and a partial overlap still issues just the overlap.
+- **GHSA-v6p4-fhpp-5mpc: email-based authorization trusted unverified or
+  non-authoritative email claims.** Fixed by the email-trust rule described
+  under Changed; read it before upgrading, because an email or domain rule on
+  a provider that is not trusted for email stops granting access.
+
+### Changed
+
+- **Email-based authorization follows one rule, and email trust is opt-in per
+  provider.** Key-server `allowed_domains`, policy `email`/`domain` matches
+  and control-plane role-mapping `email`/`domain` discriminators now read an
+  address only when the provider is trusted for email:
+  - A provider counts once its `key_server.oidc` entry sets
+    `email_trusted: true`, and then only for a token whose `email_verified` is
+    `true` (or `"true"`). Set it only for a provider that verifies the
+    addresses it signs and does not let users edit them.
+  - Google needs no setting: an address counts when Google verified it and
+    its `hd` (Workspace domain) claim names the address's domain, or when the
+    address is on gmail.com or googlemail.com.
+  - Addresses are compared with the domain lowercased and a trailing dot
+    dropped; the part before `@` compares exactly. An address with more than
+    one `@`, whitespace, control or non-ASCII characters, or an invalid
+    domain never matches, and neither does a blank one.
+
+  **What an upgrade changes.** A rule that matches on email or domain stops
+  evaluation when it reaches an identity without a trusted address: the
+  key server refuses the token exchange and the control plane gives no role
+  (`auditor`), instead of trying the rules behind it. The same happens, with
+  more than one provider configured, for a policy email or domain rule that
+  names no `issuer`. Startup and every reload log a warning naming each such
+  rule and the line that fixes it; changes to `key_server` settings take
+  effect at the next restart (control-plane role mappings apply on reload).
+  A provider with `allowed_domains` that is not trusted for email refuses
+  every sign-in until it opts in. Before replacing its `allowed_domains`
+  with issuer-scoped `group` rules, check every policy rule and role mapping
+  that can match that issuer, including ones with no `email` or `domain`:
+  the allowlist was the only gate in front of them.
+
+  **Identity assertions.** The gateway-signed identity assertion now carries
+  `email` only when the address is trusted, with `email_trusted: true`; a key
+  server reading such an assertion (provider issuer `mcp-gateway`, opted in)
+  trusts its `email` only with that mark. Upgrade the receiving key servers
+  first: an upgraded receiver refuses email rules for an earlier sender's
+  assertions until that sender is upgraded, while an earlier receiver
+  given an upgraded sender's assertion without an address can pass over an
+  email rule to a broader one behind it. Exchanges that depend on email
+  rules fail until both sides run this release.
+
+  **Cutover.** Issued key-server tokens live in memory and keep the scopes
+  they were minted with until they expire. The new rule fully applies once
+  replicas running the earlier release are drained and the tokens they
+  issued have expired; clients may need to sign in again. Raw ID tokens
+  presented as bearers are judged on every request, from the first request
+  after the upgrade.
+
+  **Library users.** `VerifiedIdentity` has a private field: build one with
+  `VerifiedIdentity::new` (its email is never trusted), and read the trusted
+  address with `trusted_email()`. `KeyServerProviderConfig` has the new
+  `email_trusted` field.
+
+- **Duplicate key-server issuers are named at startup.** Two `key_server.oidc`
+  entries with the same issuer log a warning on every load and reload: only
+  the first is used, so the second's `allowed_domains`, `email_trusted` and
+  `audiences` are ignored. Merge them into one entry.
+
+- **The registry entry lists every install route** (the Docker image, the npm
+  package and the crate) under a plain description.
+
+### Fixed
+
+- **The MCP Registry listing no longer waits for the whole CI run.** v3.5.2
+  and v3.5.3 were never listed because an image-signature check in the Docker
+  job stalled until GitHub's 6-hour limit. Every `cosign verify` now stops
+  after 2 minutes and is tried at most three times before the release fails,
+  and the Docker job has a time limit. The listing moved to the Release
+  workflow, which waits for the release's image on ghcr, skips prereleases,
+  and checks that the registry lists the release (a higher version may stay
+  the latest).
+
+## [3.5.3] - 2026-12-07
+
+### Added
+
+- **An anonymous daily heartbeat.** Every release build sends one small report
+  a day with six fields: project, event, version, runtime, an install id and
+  the install date. Official releases (release binaries, images and crates.io
+  installs) report the plain version; a release build you compile yourself
+  adds `+source` (for example `3.5.3+source`). Debug builds, CI runs, Windows,
+  hosts with a proxy variable set and pods deployed by the Helm chart send
+  nothing, and `DO_NOT_TRACK` or
+  `NO_TELEMETRY` turns it off. Startup and requests never wait for it. The
+  README's Privacy section has the details.
+  ([#5181](https://github.com/MikkoParkkola/mcp-gateway/pull/5181))
+
+### Fixed
+
+- **A stop no longer hangs on an open HTTP connection.** The HTTP server waited
+  without limit for every accepted connection to close, and a streaming
+  response never does, so a stop ran into the container's kill timeout and the
+  teardown after it (in-flight drain, `stop_all`, shutdown saves) never ran.
+  The wait is now bounded by `server.shutdown_timeout`. By
+  [@terafin](https://github.com/terafin)
+  ([#5043](https://github.com/MikkoParkkola/mcp-gateway/pull/5043)), ported in
+  [#5116](https://github.com/MikkoParkkola/mcp-gateway/pull/5116).
+
+### Security
+
+- **Dependency advisories.** serde_json 1.0.157 (RUSTSEC-2026-0649, -0650);
+  chacha20 and pin-project-lite, both yanked, moved to their current patch
+  releases. ([#5678](https://github.com/MikkoParkkola/mcp-gateway/pull/5678))
+- **url 2.5.9** (RUSTSEC-2026-0592).
+  ([#5653](https://github.com/MikkoParkkola/mcp-gateway/pull/5653))
+- **quinn-proto 0.11.19 and quinn-udp 0.5.16** (RUSTSEC-2026-0523, -0524,
+  -0538). ([#5116](https://github.com/MikkoParkkola/mcp-gateway/pull/5116))
+- **The `-full` image's node-tar CVEs are excepted until 2027-01-02.** They
+  come from the `tar` bundled with npm, and no npm release ships a fixed `tar`
+  yet. The default image does not carry npm.
+  ([#5654](https://github.com/MikkoParkkola/mcp-gateway/pull/5654))
+- **node-tar CVE-2026-140229 in the `-full` image's npm is excepted until
+  2027-01-02.** The exception accepts a denial of service while that npm
+  extracts an affected package archive, one that the operator's config chose
+  to fetch. No npm release can use the fixed `tar` 8 yet; a move to pnpm is
+  planned.
+  ([#5678](https://github.com/MikkoParkkola/mcp-gateway/pull/5678))
+- **RUSTSEC-2024-0449 stays excepted, now until 2027-06-30.** It flags
+  `unsafe-libyaml` as unmaintained, not as a vulnerability; the exception holds
+  until the move off `serde_yaml`. 4.0 still uses `serde_yaml` too, so that
+  move covers both lines.
+  ([#5678](https://github.com/MikkoParkkola/mcp-gateway/pull/5678))
+
+### Removed
+
+- **`cloudflare_manage`, a built-in capability that failed on every call.** It
+  declared a stdio server (`npx @anthropic/cloudflare-mcp`), which 3.x
+  capabilities cannot start, so every call failed with `URL "" is not
+  absolute` while search still listed the tool. The package it named was not
+  available on the npm registry when checked in November 2026, and its npm
+  scope belongs to an unrelated project, so the
+  capability is removed rather than repointed. Nothing that worked is lost.
+  3.5 now ships 118 built-in capabilities. ([#5168](https://github.com/MikkoParkkola/mcp-gateway/pull/5168))
+
+## [3.5.2] - 2026-10-26
+
+### Added
+
+- **A `-full` image variant for stdio backends.** The default image carries no
+  language runtimes, so a backend started with `npx`, `uvx` or `git` could not
+  run in it. The `-full` variant adds Node.js 24 from NodeSource (its signing
+  key checked by fingerprint, npm pinned), `uv` pinned by digest, and `git`,
+  and runs under `tini`. Started
+  as root (`--user root`), it installs any `EXTRA_APT_PACKAGES` and runs
+  `/docker-entrypoint.d` drop-ins, then drops privileges to the gateway user;
+  an apt option or a package removal in `EXTRA_APT_PACKAGES` is refused.
+  Under the image's default non-root user, packages are not installed and the
+  drop-ins run as that user. It is published beside
+  the default image with a `-full` suffix, and CI builds, scans and smokes it
+  on every pull request. A new image variant in a patch release: the default
+  image is unchanged. By [@terafin](https://github.com/terafin)
+  ([#644](https://github.com/MikkoParkkola/mcp-gateway/pull/644),
+  [#729](https://github.com/MikkoParkkola/mcp-gateway/pull/729),
+  [#744](https://github.com/MikkoParkkola/mcp-gateway/pull/744)), ported in
+  [#4156](https://github.com/MikkoParkkola/mcp-gateway/pull/4156) and
+  [#4157](https://github.com/MikkoParkkola/mcp-gateway/pull/4157).
+
+### Fixed
+
+- **The classic UI's buttons work for names that hold a quote, and no longer
+  build handlers from names.** A backend or capability name with a quote ended
+  the attribute of an inline handler, so its buttons stopped working. Names now
+  travel in `data-` attributes read by one delegated listener, `esc()` escapes
+  both quote characters, and every interpolation inside an attribute goes
+  through it. The unused capability editor, whose Save and Revert replaced the
+  capability page's own, is removed.
+  ([#4820](https://github.com/MikkoParkkola/mcp-gateway/pull/4820))
+- **Concurrent `npx` installs no longer break each other.** Every stdio
+  backend whose command runs `npx`, `npm`, `pnpm`, `yarn` or `bunx` gets its
+  own package-manager cache, keyed on its full name, in the variable each
+  runner reads. Two backends installing at once used to tear one shared cache,
+  and every later start then failed as "Backend timeout" with zero tools. A
+  cache path the child cannot use goes to no runner, with one warning, and an
+  operator's own setting wins in any spelling its runner reads. Each backend's
+  first start after the upgrade installs into its new cache from cold. By
+  [@terafin](https://github.com/terafin)
+  ([#622](https://github.com/MikkoParkkola/mcp-gateway/pull/622)), ported in
+  [#4140](https://github.com/MikkoParkkola/mcp-gateway/pull/4140),
+  [#4142](https://github.com/MikkoParkkola/mcp-gateway/pull/4142),
+  [#4148](https://github.com/MikkoParkkola/mcp-gateway/pull/4148),
+  [#4151](https://github.com/MikkoParkkola/mcp-gateway/pull/4151) and
+  [#4153](https://github.com/MikkoParkkola/mcp-gateway/pull/4153).
+- **A backend whose npm cache cannot install repairs itself.** An npm or npx
+  install that fails on a damaged cache with a missing module is recognised
+  from the child's stderr, which is kept in memory and never logged; the
+  gateway clears the cache it assigned and retries once. The startup sweep deletes only caches the gateway itself
+  marked, never an operator's directory. By
+  [@terafin](https://github.com/terafin)
+  ([#1759](https://github.com/MikkoParkkola/mcp-gateway/pull/1759)), ported
+  in [#4144](https://github.com/MikkoParkkola/mcp-gateway/pull/4144),
+  [#4146](https://github.com/MikkoParkkola/mcp-gateway/pull/4146) and
+  [#4147](https://github.com/MikkoParkkola/mcp-gateway/pull/4147).
+- **Six non-secret npm settings reach stdio backends.** `npm_config_allow_git`,
+  `npm_config_cafile`, `npm_config_prefer_offline`, `npm_config_offline`,
+  `npm_config_strict_ssl` and `npm_config_loglevel` are forwarded from the
+  gateway's environment; a backend's own spelling wins. It is an allowlist, so
+  no credential setting can be forwarded by accident. By
+  [@terafin](https://github.com/terafin)
+  ([#1759](https://github.com/MikkoParkkola/mcp-gateway/pull/1759)), ported
+  in [#4155](https://github.com/MikkoParkkola/mcp-gateway/pull/4155).
+- **A restart no longer resets the daily cost budgets.** Totals were saved to
+  `costs.json` on shutdown but never read back, so an agent that had hit its
+  daily cap could spend again after a restart. Today's totals are now restored
+  on start; an earlier day's are not carried over, and an unreadable file
+  starts at zero with one warning naming it.
+  ([#4161](https://github.com/MikkoParkkola/mcp-gateway/pull/4161))
+- **The state directory is always absolute.** A relative
+  `MCP_GATEWAY_CONFIG_DIR` resolves against the gateway's working directory, so
+  a backend started elsewhere sees the same directory.
+  ([#4139](https://github.com/MikkoParkkola/mcp-gateway/pull/4139))
+- **A config edit keeps `${VAR}` references as written.** A dashboard edit to
+  one backend wrote every other backend's referenced header back as its
+  resolved value. Edits now read the file literally. If a dashboard edit put a
+  resolved secret in `gateway.yaml`, restore its `${VAR}` reference and rotate
+  the secret.
+  ([#4174](https://github.com/MikkoParkkola/mcp-gateway/pull/4174))
+- **An edit refuses a `gateway.yaml` that does not load.** The dashboard,
+  `add` and `setup` built their edit on the built-in defaults and wrote them
+  over the file; `list` and `get` showed an empty config. Every command now
+  reports the load error and leaves the file unchanged. A missing file still
+  starts from the defaults.
+  ([#4174](https://github.com/MikkoParkkola/mcp-gateway/pull/4174))
+
+### Security
+
+- **An edit no longer writes `MCP_GATEWAY_*` environment overrides into
+  `gateway.yaml`.** A value set only in the environment, such as
+  `MCP_GATEWAY_AUTH__BEARER_TOKEN`, was merged into the struct an edit writes
+  back, so the token landed in the file in plain text. An edit now reads the
+  file alone; the overrides still apply at runtime. If you edited the config
+  from the dashboard or with `add`, `remove` or `setup` while such a variable
+  was set, check `gateway.yaml` for the value and rotate any token found there.
+  ([#4174](https://github.com/MikkoParkkola/mcp-gateway/pull/4174))
+- **An overflowing or saturated total in `costs.json` no longer resets an
+  exhausted daily budget.** Restore skipped a valid per-tool total that would overflow the global sum
+  and restored a saturated counter as zero; both reopened a cap after a
+  restart. Every in-range total now comes back, and a saturated one stays
+  saturated. ([#4176](https://github.com/MikkoParkkola/mcp-gateway/pull/4176))
+- **Dependency advisories.** Lockfile-only bumps: tokio 1.53.3
+  (RUSTSEC-2026-0386), ctutils 0.4.5 (RUSTSEC-2026-0385), webpki-roots and
+  webpki-root-certs 1.0.10 (RUSTSEC-2026-0381, -0383), rustls-webpki 0.103.16
+  (RUSTSEC-2026-0382), rustls 0.23.46 (RUSTSEC-2026-0285, -0346, -0348,
+  -0349) and quinn-proto 0.11.18 (RUSTSEC-2026-0338 to -0342).
+- **More dependency advisories.** Lockfile-only bumps: rustix 1.1.6
+  (RUSTSEC-2026-0486), block-buffer 0.12.1 (GHSA-qwgh-2vcv-g2f7) and hyper
+  1.12.0, which drops its dependency on pin-utils (RUSTSEC-2026-0441,
+  unmaintained). ([#4822](https://github.com/MikkoParkkola/mcp-gateway/pull/4822))
+- **RUSTSEC-2024-0449 stays excepted, renewed to 2026-12-31 by operator
+  decision.** It flags `unsafe-libyaml`, reached through `serde_yaml`, as
+  unmaintained (an informational advisory); there is no patched release. The
+  exception covers the 3.x line until 4.0, which has no `serde_yaml`, replaces
+  it, and is removed if the 3.x line is retired earlier.
+- **Supply-chain hardening of the release workflow.** Every action is pinned to
+  a commit SHA, including `cosign-installer` v4.1.2 and `download-syft`
+  v0.24.3. The MCP Registry publisher binary is pinned to v1.8.1 and its
+  checksum verified before it runs. One guarded publisher pushes images: it
+  publishes the image it
+  scanned, and `latest` goes only to the highest stable tag, so a 3.5.x
+  release never takes `latest` from a newer line.
+- **No plugin registry is configured by default.** `plugin search` and
+  `plugin install` used a built-in registry address when
+  `marketplace.marketplace_url` was unset. They now refuse until you name a
+  registry, with `marketplace.marketplace_url` or `--marketplace-url`, and say
+  so. If you relied on the old default, set `marketplace.marketplace_url` to the
+  registry you trust.
+  ([#4819](https://github.com/MikkoParkkola/mcp-gateway/pull/4819))
+
+### Deprecated
+
+- **`config_persistence::load_config_or_default`**, also re-exported from
+  `gateway::ui::backend_ops`, for library users. It edits an unloadable file as
+  the defaults; use `load_existing_or_default`, which returns the error.
+  Nothing in the gateway calls it, and 4.0 removes it.
+
+### Changed
+
+- **Internal material removed from the public tree.** Internal design notes,
+  research papers and plans that had been published with the source are gone,
+  and CI now refuses private content and paths in the tree, commit messages
+  and pull request descriptions. No shipped behaviour changes.
+  ([#4171](https://github.com/MikkoParkkola/mcp-gateway/pull/4171))
+
+### Notes
+
+- **Both image tag styles.** As with 3.5.1, images are tagged both `3.5.2` and
+  `v3.5.2`.
+- **Known limit.** An edit validates the config struct before writing it, but
+  does not yet reload the written bytes with the full loader before the atomic
+  rename. No case is known where the two disagree; a later 3.5 release closes
+  the gap.
+
 ## [3.5.1] - 2026-09-04
 
 ### Changed
@@ -12352,10 +12721,16 @@ credential path.
 - Configuration via YAML with Pydantic validation
 - systemd/launchd service templates
 
-[Unreleased]: https://github.com/MikkoParkkola/mcp-gateway/compare/v4.0.0-beta.2...HEAD
+[Unreleased]: https://github.com/MikkoParkkola/mcp-gateway/compare/v4.0.0-beta.4...HEAD
+[4.0.0-beta.4]: https://github.com/MikkoParkkola/mcp-gateway/compare/v4.0.0-beta.3...v4.0.0-beta.4
+[4.0.0-beta.3]: https://github.com/MikkoParkkola/mcp-gateway/compare/v4.0.0-beta.2...v4.0.0-beta.3
 [4.0.0-beta.2]: https://github.com/MikkoParkkola/mcp-gateway/compare/v4.0.0-beta.1...v4.0.0-beta.2
 [4.0.0-beta.1]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.1...v4.0.0-beta.1
 [4.0.0]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.1...v4.0.0-beta.1
+[3.5.5]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.4...v3.5.5
+[3.5.4]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.3...v3.5.4
+[3.5.3]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.2...v3.5.3
+[3.5.2]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.1...v3.5.2
 [3.5.1]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.0...v3.5.1
 [3.5.0]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.4.0...v3.5.0
 [2.10.0]: https://github.com/MikkoParkkola/mcp-gateway/compare/v2.9.1...v2.10.0

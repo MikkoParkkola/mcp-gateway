@@ -90,7 +90,12 @@ each row and section, raises `.frozen-max` and deletes the fragments:
 ```sh
 python3 scripts/release/upgrading_fragments.py assemble --dry-run | less   # review
 python3 scripts/release/upgrading_fragments.py assemble   # writes the guide and .frozen-max, deletes the fragments
+python3 scripts/release/notes_refusals.py write           # the release notes gain a row for each new item that can refuse the start
 ```
+
+Read the rows it added and reword them where a plain condition is clearer. The assembler also
+gives each changelog entry that cites `upgrading.d/<pr>.md` its item number. Stage the deleted
+fragments before running `scripts/release/check_version_sites.py`: it reads every tracked file.
 
 For 4.0.0 only, the same pull request also folds the older `## [4.0.0] - Unreleased`
 section, so that the release leaves exactly one `[4.0.0]` heading. The

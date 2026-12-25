@@ -239,6 +239,9 @@ mod test_stub_tests;
 #[cfg(test)]
 mod test_tls;
 #[cfg(test)]
+#[path = "../tests/common/upgrading_entry.rs"]
+pub(crate) mod test_upgrading_entry;
+#[cfg(test)]
 mod test_wait;
 #[cfg(feature = "tool-profiles")]
 #[doc(hidden)]
