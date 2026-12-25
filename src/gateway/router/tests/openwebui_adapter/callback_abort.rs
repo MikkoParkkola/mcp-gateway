@@ -165,7 +165,9 @@ async fn a_disconnect_fence_reports_how_the_revoke_went() {
     gw.fixture.answer(503);
     // WHEN / THEN
     let outcome = complete(&gw, &flow).await;
-    assert_outcome(&outcome, "superseded_grant; provider_revoke_failed");
+    assert_outcome(&outcome, "its access may still be active at the provider");
+    assert_outcome(&outcome, "myaccount.google.com/connections");
+    assert!(!outcome.2.contains("provider_revoke"), "{}", outcome.2);
     assert_eq!(revoked(&gw, &refresh(2)), 1);
     // GIVEN: no revocation endpoint
     let (_owui, gw) = journey_gateway(RevocationEndpoint::Absent).await;

@@ -5,6 +5,7 @@
 //! rule): the Open `WebUI` session names the principal, same-origin only.
 
 use super::*;
+use crate::test_pause::within;
 
 fn browser_delete(account: &str, token: &str) -> axum::http::request::Builder {
     Request::delete(format!("/accounts/v1/connections/{account}"))
@@ -54,6 +55,107 @@ async fn t_rev_browser_session_revokes_only_its_own_account() {
     );
     assert_eq!(gw.fixture.state(&key_of(&gw, ALICE, WORK)).await, "revoked");
     assert_eq!(gw.fixture.state(&key_of(&gw, BOB, WORK)).await, "connected");
+}
+
+/// Runs the manage page's own script under node with `fetch` answering `body`,
+/// clicks Disconnect, and returns the button's text and the text put after it.
+async fn shown_for(status: StatusCode, body: &str) -> (String, String) {
+    let program = format!(
+        r"
+let click, label = 'Disconnect', after = '';
+const button = {{
+  dataset: {{ account: 'work' }},
+  set textContent(text) {{ label = text; }},
+  after(text) {{ after += text; }},
+  addEventListener(_, handler) {{ click = handler; }},
+}};
+globalThis.document = {{ querySelectorAll: () => [button] }};
+globalThis.fetch = async () => new Response({body}, {{ status: {status} }});
+{script}
+await click();
+console.log(JSON.stringify([label, after]));
+",
+        body = json!(body),
+        status = status.as_u16(),
+        script = include_str!("../../accounts/complete.js"),
+    );
+    let mut node = tokio::process::Command::new("node");
+    node.args(["--input-type=module", "-e", &program])
+        .kill_on_drop(true);
+    let ran = within("the page's script", node.output())
+        .await
+        .expect("this row runs the page's script, so node must be on PATH");
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    serde_json::from_slice(&ran.stdout).expect("one JSON line")
+}
+
+/// The page repeats what the gateway's own answer says about the provider: a
+/// plain "Disconnected" only when nothing can be left there, else a warning
+/// that the access may still be active and where to remove it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_warns_when_the_provider_may_still_grant_access() {
+    for (endpoint, answer, outcome, warned) in [
+        (RevocationEndpoint::Configured, 200, "confirmed", false),
+        (RevocationEndpoint::Configured, 503, "failed", true),
+        (RevocationEndpoint::Absent, 200, "unsupported", true),
+    ] {
+        // GIVEN
+        let (_owui, gw) = journey_gateway(endpoint).await;
+        let alice = begin(&gw, ALICE, ALICE_TOKEN, WORK).await;
+        assert_outcome(&complete(&gw, &alice).await, "connected");
+        gw.fixture.answer(answer);
+        // WHEN
+        let request = browser_delete(WORK, ALICE_TOKEN)
+            .body(Body::empty())
+            .unwrap();
+        let (status, _, body) = send(&gw, request).await;
+        let (label, after) = shown_for(status, &body).await;
+        // THEN
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains(&format!("\"{outcome}\"")), "{body}");
+        assert_eq!(label, "Disconnected", "{outcome}");
+        assert_eq!(after.contains("may still be active"), warned, "{after}");
+        assert_eq!(
+            after.contains("myaccount.google.com/connections"),
+            warned,
+            "{after}"
+        );
+    }
+}
+
+/// The answers the row above does not produce: Google deliberately not asked,
+/// nothing held to revoke, a cut-off answer, and a refused disconnect.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_never_claims_more_than_the_answer_says() {
+    for (status, body, label, warned) in [
+        (
+            StatusCode::OK,
+            r#"{"provider_revocation":"not_sent"}"#,
+            "Disconnected",
+            true,
+        ),
+        (
+            StatusCode::OK,
+            r#"{"provider_revocation":"not_applicable"}"#,
+            "Disconnected",
+            false,
+        ),
+        (StatusCode::OK, "{", "Disconnected", true),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{}",
+            "Failed; reload and retry",
+            false,
+        ),
+    ] {
+        let (shown, after) = shown_for(status, body).await;
+        assert_eq!(shown, label, "{body}");
+        assert_eq!(after.contains("may still be active"), warned, "{body}");
+    }
 }
 
 /// §8.3: both credentials at once, a missing `Origin`, and no credential are
