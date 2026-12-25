@@ -24,13 +24,15 @@ const MARKS: [&str; 3] = ["k3y", "odd", "chars"];
 enum Source {
     AuthParam,
     Params,
+    RestEndpoint,
     GraphqlEndpoint,
     JsonrpcEndpoint,
 }
 
-const ALL: [Source; 4] = [
+const ALL: [Source; 5] = [
     Source::AuthParam,
     Source::Params,
+    Source::RestEndpoint,
     Source::GraphqlEndpoint,
     Source::JsonrpcEndpoint,
 ];
@@ -39,6 +41,7 @@ fn capability_yaml(source: Source, format: &str, port: u16, key_file: &str) -> S
     let (service, query, extra) = match source {
         Source::AuthParam => ("rest", "", ""),
         Source::Params => ("rest", "", "      params: { key: '{keychain.fixture}' }\n"),
+        Source::RestEndpoint => ("rest", ENCODED, ""),
         Source::GraphqlEndpoint => ("graphql", ENCODED, "      body: '{ viewer }'\n"),
         Source::JsonrpcEndpoint => ("jsonrpc", ENCODED, ""),
     };
@@ -184,6 +187,38 @@ async fn an_answer_that_breaks_off_keeps_the_key_out_of_the_error() {
             assert_no_key(&log, &format!("{source:?} {format}: the log"));
         }
     }
+}
+
+#[tokio::test]
+async fn a_refusal_keeps_the_key_out_of_the_error_and_the_log() {
+    for source in ALL {
+        let (address, keyed) =
+            serve(b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 4\r\n\r\ndown").await;
+        let (error, log) = failed_call(source, "json", address).await;
+        assert_eq!(*keyed.lock().expect("seen"), [true], "premise: {source:?}");
+        assert!(error.contains("500"), "{source:?}: {error}");
+        assert_no_key(&error, &format!("{source:?}: the error"));
+        assert_no_key(&log, &format!("{source:?}: the log"));
+    }
+}
+
+/// Dropping the URL from an answer drops nothing else.
+#[tokio::test]
+async fn an_answer_keeps_its_status_headers_and_body() {
+    let (address, _) =
+        serve(b"HTTP/1.1 201 Created\r\nx-kept: yes\r\ncontent-length: 4\r\n\r\nbody").await;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .expect("a client");
+    let health = crate::failsafe::HealthTracker::new("test");
+    let request = client.get(format!("http://{address}/"));
+    let answer = super::send_with_retry(request, "test", true, &health)
+        .await
+        .expect("an answer");
+    assert_eq!(answer.status(), reqwest::StatusCode::CREATED);
+    assert_eq!(answer.headers()["x-kept"], "yes");
+    assert_eq!(answer.text().await.expect("a body"), "body");
 }
 
 /// Nothing listens, so every attempt fails and each retry is logged.
