@@ -99,7 +99,9 @@ pub(super) const TABLE: [(Label, &str); 12] = [
     (Label::AllowLiteral, "/dev/urandom"),
     (Label::AllowLiteral, "/private/var/select/sh"),
     // The data volume's own spelling of /Users and /usr/local sits under
-    // /System/Volumes, which the /System allow would otherwise reopen.
+    // /System/Volumes. Measured: /Users is refused there by its own deny as
+    // well, so the /System/Volumes deny is a second layer. Not measured for
+    // /usr/local.
     (Label::Deny, "/usr/local"),
     (Label::Deny, "/Users"),
     (Label::Deny, "/System/Volumes"),
