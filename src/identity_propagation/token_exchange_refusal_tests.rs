@@ -88,7 +88,7 @@ async fn a_refusal_never_names_the_endpoint_address() {
     // Port 0 is refused by the OS at once.
     for (endpoint, says) in [
         (answering.as_str(), "response parse failed"),
-        ("http://127.0.0.1:0/token", "connection failed"),
+        ("http://127.0.0.1:0/token", "error sending request"),
     ] {
         let backend = BackendDescriptor {
             id: "mail".to_owned(),

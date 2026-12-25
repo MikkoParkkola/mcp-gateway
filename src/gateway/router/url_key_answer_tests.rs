@@ -4,7 +4,6 @@
 //! answer cannot be read, the answer on `/mcp`, the audit log and the
 //! gateway's log say so without that key, raw or encoded.
 
-use std::io::Write as _;
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
@@ -110,9 +109,10 @@ struct Shown {
 
 /// Call `keyed` through `/mcp`; its provider sends `unreadable`.
 fn failed_call(source: Source, unreadable: Unreadable) -> Shown {
-    let mut key_file = tempfile::NamedTempFile::new().expect("a key file");
-    write!(key_file, "{}", json!({ "key": KEY })).expect("writes");
-    let key_path = key_file.path().to_string_lossy().into_owned();
+    let log_dir = crate::test_dir_keep::kept_tempdir();
+    let key_file = log_dir.path().join("key.json");
+    std::fs::write(&key_file, json!({ "key": KEY }).to_string()).expect("writes");
+    let key_path = key_file.to_string_lossy().into_owned();
     let queries: Arc<Mutex<Vec<String>>> = Arc::default();
     let seen = Arc::clone(&queries);
     let provider = axum::Router::new().fallback(move |uri: Uri| {
@@ -120,7 +120,6 @@ fn failed_call(source: Source, unreadable: Unreadable) -> Shown {
         seen.lock().expect("queries").push(query);
         async move { unreadable.response() }
     });
-    let log_dir = crate::test_dir_keep::kept_tempdir();
 
     // Built by hand: the log capture is per thread and takes a plain closure.
     let runtime = tokio::runtime::Builder::new_current_thread()

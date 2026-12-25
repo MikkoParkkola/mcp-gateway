@@ -342,7 +342,13 @@ impl TokenExchangeStrategy {
             .send()
             .await
             .map_err(|e| {
-                PropagationError::Refuse(safe_reqwest_message("token-exchange request failed", &e))
+                // One wording for every failed send: a stored refusal is
+                // compared with a live one, and whether an old connection
+                // broke or a new one was refused is chance.
+                PropagationError::Refuse(format!(
+                    "token-exchange request failed: {}",
+                    e.without_url()
+                ))
             })?;
 
         if resp.status().is_redirection() {
