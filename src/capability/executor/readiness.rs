@@ -64,8 +64,8 @@ impl CapabilityExecutor {
     ///
     /// `seen` memoises the answers across one listing, so a catalogue with
     /// many capabilities on one key reads its variable once, or its token file
-    /// once per provider and refresh endpoint. The caller drops it with the
-    /// listing.
+    /// once per provider, with and without a refresh endpoint. The caller
+    /// drops it with the listing.
     pub(crate) fn missing_credential(
         &self,
         auth: &AuthConfig,

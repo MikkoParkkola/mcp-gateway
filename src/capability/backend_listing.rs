@@ -66,7 +66,8 @@ impl CapabilityBackend {
 
     /// [`Self::is_listed`] for a pass over many names: `seen` memoises the
     /// lookups, so one listing or search reads each variable once, and a token
-    /// once per provider and refresh endpoint, however many capabilities use it.
+    /// once per provider, with and without a refresh endpoint, however many
+    /// capabilities use it.
     pub(crate) fn is_listed_in(&self, name: &str, seen: &mut SeenLogins) -> bool {
         self.capabilities.read().get(name).is_none_or(|entry| {
             self.executor

@@ -220,6 +220,31 @@ fn a_cached_token_and_a_token_file_each_turn_an_oauth_capability_on() {
     assert!(!off(&cached, false), "a valid cached token lists it");
 }
 
+/// A variable and a provider of one name keep their own answers in one
+/// listing, whichever is asked first, and a login asked again copies nothing.
+#[test]
+fn a_variable_and_a_provider_of_one_name_answer_apart() {
+    let (_dir, _storage, executor) = executor_with_storage();
+    executor
+        .oauth_tokens
+        .read()
+        .insert("mik7856".to_string(), token(3600, false));
+    let (variable, provider) = (cap("var", "env:mik7856").auth, oauth_cap(false).auth);
+    for order in [[&variable, &provider], [&provider, &variable]] {
+        let mut listing = std::collections::HashMap::new();
+        for auth in order {
+            executor.missing_credential(auth, &mut listing);
+        }
+        let unset = executor.missing_credential(&variable, &mut listing);
+        assert_eq!(unset.as_deref(), Some("mik7856"), "the variable is unset");
+        let (login, measured) = crate::gateway::alloc_meter::measure(|| {
+            executor.missing_credential(&provider, &mut listing)
+        });
+        assert_eq!(login, None, "the login is in place");
+        assert_eq!(measured.calls, 0, "{measured:?}");
+    }
+}
+
 #[test]
 fn an_expired_token_that_cannot_be_refreshed_does_not_list_the_capability() {
     let (_dir, storage, executor) = executor_with_storage();
