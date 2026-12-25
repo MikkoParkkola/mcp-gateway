@@ -148,6 +148,7 @@ fn a_bundled_entry_needs_no_resolved() {
 
 /// `<root>/node_modules/<name>` with `package.json` holding `bin`, and each
 /// file in `files` created under it.
+#[cfg(unix)]
 fn npm_pkg(name: &str, bin: &Value, files: &[&str]) -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("tempdir");
     let dir = root.path().join("node_modules").join(name);
@@ -162,12 +163,20 @@ fn npm_pkg(name: &str, bin: &Value, files: &[&str]) -> tempfile::TempDir {
     root
 }
 
+#[cfg(unix)]
 fn bin_of(root: &tempfile::TempDir, name: &str) -> Result<std::path::PathBuf, String> {
-    npm_bin(root.path(), name).map_err(|e| e.to_string())
+    let install = crate::preview_sandbox::npm::Install::open(
+        rustix::fs::CWD,
+        root.path(),
+        root.path().to_owned(),
+    )
+    .map_err(|e| e.to_string())?;
+    install.bin(name).map_err(|e| e.to_string())
 }
 
 /// T5: `bin` as a string, a one-entry map, and a map with the entry named
 /// after the package.
+#[cfg(unix)]
 #[test]
 fn npm_bin_forms_pick_one_file() {
     let r = npm_pkg("pkg", &json!("cli.js"), &["cli.js"]);
@@ -198,6 +207,7 @@ fn npm_bin_forms_pick_one_file() {
 
 /// T5 (K8): a scoped package with several bins takes the one named after the
 /// package's own name.
+#[cfg(unix)]
 #[test]
 fn a_scoped_package_takes_the_bin_named_after_it() {
     let r = npm_pkg(
@@ -213,6 +223,7 @@ fn a_scoped_package_takes_the_bin_named_after_it() {
 }
 
 /// T5: two unnamed entries, no `bin`, or a bin file that is missing refuse.
+#[cfg(unix)]
 #[test]
 fn no_single_npm_bin_refuses() {
     for (bin, files) in [
@@ -539,6 +550,7 @@ fn an_npm_package_directory_outside_the_root_refuses() {
 }
 
 /// Valid metadata and a real bin isolate the read cap from parsing failures.
+#[cfg(unix)]
 #[test]
 fn an_oversized_npm_manifest_refuses() {
     let root = npm_pkg("pkg", &json!("cli.js"), &["cli.js"]);
