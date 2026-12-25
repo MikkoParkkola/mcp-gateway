@@ -260,13 +260,16 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   the address in the gateway's log too. The error now says what failed, without the address.
   Affects: 2.0.1 up to 3.5.5; 4.0.0-beta.1 to beta.3 only where the answer is not JSON. Operator action: if you use a capability that sends its key in the address, such as the bundled `youtube_search`, `gemini_embedding`, `wolfram_llm`, `image_to_text` or `screenshot_url`, and callers or logs may have kept such an error, replace that key.
 - **Only a session's owner can end it.** `DELETE /mcp` ended any live session whose id it was
-  given, whoever sent it. It now ends a session only for the caller that owns it and answers 404
-  to anyone else; with auth on, a caller without a valid credential gets 401.
-  Affects: 2.0.1 up to 3.5.7, where several callers share a gateway. Operator action: none; a client that ends its session sends the same credential it opened it with.
+  given. With auth on, any valid credential was enough, and none was needed where `/mcp` is in
+  `auth.public_paths`, as in the config `mcp-gateway init` writes. It now ends a session only for
+  the caller that owns it and answers 404 to anyone else; with auth on, a caller without a valid
+  credential gets 401, on a public path too. With auth off, callers without an identity of their
+  own still count as one owner.
+  Affects: 2.0.1 up to 3.5.7, where more than one caller can reach `/mcp`; the 4.0.0 pre-releases carry the fix. Operator action: none; a client ends its session with the credential it opened it with, and a session opened without one ends after `streaming.session_ttl` of inactivity.
 - **OAuth sign-in refuses server metadata that names another issuer.** The metadata a sign-in
   server publishes says which issuer it belongs to, and the gateway did not compare that with the
   address it had asked. A mismatch now stops the sign-in with "OAuth metadata issuer mismatch".
-  Affects: 2.0.1 up to 3.5.7, with a backend that uses OAuth. Operator action: none unless a sign-in now fails with that error; then have the sign-in server publish its own address as the issuer.
+  Affects: 2.0.1 up to 3.5.7, with a backend that uses OAuth; the 4.0.0 pre-releases carry the fix. Operator action: none unless a sign-in now fails with that error; then have the sign-in server publish its own address as the issuer.
 
 ## [4.0.0-beta.5] - 2026-12-25
 

@@ -69,7 +69,9 @@ Run from a clean checkout of the release commit (the tip of the release line).
 
 First merge the version bump, in its own pull request with the `no-changelog` label. The
 bump changes files that ship, such as `server.json`, and has no entry of its own, so in
-one pull request with the fold below it turns the *Changelog fragment* check red.
+one pull request with the fold below it turns the *Changelog fragment* check red. It comes
+before the fold because the Security check reads the new release heading only once
+`Cargo.toml` names that version.
 
 Then land the changelog. Pull requests add `changelog.d/<number>.<type>.md` rather
 than editing the shared section, so the release folds them in: on a branch cut from
