@@ -48,6 +48,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names the backend only. What to do: upgrade; if you put a key into an
   `a2a_url`, replace it.
 
+- **A failed token exchange no longer shows the endpoint's address.** For a
+  backend with a `token_exchange_endpoint`, a request that failed, or an answer
+  that was not the expected JSON, put that whole address into the refusal. With
+  `required: true` the caller got it, and the transparency log recorded it. The
+  refusal now gives the kind of failure only. Affected: 3.1.0 up to 3.5.5. What
+  to do: upgrade; if you put a key into a `token_exchange_endpoint`, replace it.
+
 ### Fixed
 
 - **The release pipeline signs the `-full` image again.** The step that checks
