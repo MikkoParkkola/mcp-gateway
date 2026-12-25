@@ -17,7 +17,7 @@ on:
       run:
         description: "the proof, or the breaks its rows must notice"
         type: choice
-        options: [proof, breaks, links]
+        options: [proof, rounds, breaks, links]
         default: proof
 
 permissions:
@@ -207,6 +207,56 @@ jobs:
           set -o pipefail
           cargo test --lib -- gateway::ui::preview::command::tests:: 2>&1 | tee "$RUNNER_TEMP/route.txt"
           grep -E '::a_detach_past_the_limit_still_names_the_processes \.\.\. ok$' "$RUNNER_TEMP/route.txt"
+
+  # Ten rounds of each slow-detach row, stopping a row at its first failure.
+  # The part is chosen when the rows are built, so one row's rounds run
+  # together: taking turns would build the library again every time.
+  rounds:
+    name: Slow detach, ten rounds
+    # Last in a proof, alone when asked for by itself.
+    needs: source-lists
+    if: ${{ !cancelled() && (inputs.run == 'proof' || inputs.run == 'rounds') }}
+    timeout-minutes: 130
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.code }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      # The time at the end of a round is the whole row's, detach included.
+      - name: An unmounted volume refused once, part 1
+        shell: bash
+        timeout-minutes: 60
+        env:
+          MCP_GATEWAY_TEST_PART: "1"
+          ROW: an_unmounted_volume_refused_once_is_freed_or_kept_and_named
+        run: |
+          for round in 1 2 3 4 5 6 7 8 9 10; do
+            echo "round $round of $ROW"
+            python3 scripts/ci/shard_tests.py with-home -- \
+              cargo test --lib --all-features -- "$ROW" < /dev/null | tee "$RUNNER_TEMP/round.txt"
+            grep '^test result: ok. 1 passed; 0 failed' "$RUNNER_TEMP/round.txt"
+          done
+      - name: A detach past the limit, part 3
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 60
+        env:
+          MCP_GATEWAY_TEST_PART: "3"
+          ROW: a_detach_past_the_limit_still_names_the_processes
+        run: |
+          for round in 1 2 3 4 5 6 7 8 9 10; do
+            echo "round $round of $ROW"
+            python3 scripts/ci/shard_tests.py with-home -- \
+              cargo test --lib --all-features -- "$ROW" < /dev/null | tee "$RUNNER_TEMP/round.txt"
+            grep '^test result: ok. 1 passed; 0 failed' "$RUNNER_TEMP/round.txt"
+          done
 
   # Can a preview bring a foreign file into an ordinary folder as its home?
   # Here `code` is the commit that adds .links/.
