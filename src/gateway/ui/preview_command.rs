@@ -360,29 +360,12 @@ async fn classify(pipe: &PreviewPipe, phase: Phase, preview: &mut Preview) -> Pr
 }
 
 /// The answer to an end that was not clean: why the watchdog killed the
-/// preview, if it did, then what the end killed and what it found and did not
-/// kill. A kill that was sent is not a process seen ended, and the text says
-/// so. Pids only, never a name or a path.
+/// preview, if it did, then what the end says of the processes.
 fn overdue(ended: &Ended) -> Response {
     let failure = PreviewFailure::TeardownOverdue;
     let mut parts = vec![failure.to_string()];
     parts.extend(ended.cause.map(ToOwned::to_owned));
-    if let Some(group) = ended.group {
-        let done = if group.killed { "killed" } else { "not killed" };
-        parts.push(format!("process group {} {done}", group.pid));
-    }
-    for (what, pids) in [
-        ("processes killed, end not confirmed", &ended.killed),
-        ("processes found, not killed", &ended.left),
-    ] {
-        if !pids.is_empty() {
-            let pids: Vec<String> = pids.iter().map(ToString::to_string).collect();
-            parts.push(format!("{what}: {}", pids.join(", ")));
-        }
-    }
-    if ended.unsettled && ended.left.is_empty() {
-        parts.push("the scan could not confirm that no other process is left".to_owned());
-    }
+    parts.extend(ended.unconfirmed());
     super::flat_error(failure.status(), parts.join("; ")).into_response()
 }
 

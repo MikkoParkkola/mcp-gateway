@@ -33,6 +33,37 @@ pub(crate) struct Ended {
     pub(crate) cause: Option<&'static str>,
 }
 
+impl Ended {
+    /// What an end that is not clean says of the processes: what it killed,
+    /// and what it found and did not kill. A kill that was sent is not a
+    /// process seen ended, and the words say so. Pids only, never a name or
+    /// a path. Empty on Linux.
+    #[allow(
+        dead_code,
+        reason = "without the web UI's preview route nothing reads it"
+    )]
+    pub(crate) fn unconfirmed(&self) -> Vec<String> {
+        let mut parts = Vec::new();
+        if let Some(group) = self.group {
+            let done = if group.killed { "killed" } else { "not killed" };
+            parts.push(format!("process group {} {done}", group.pid));
+        }
+        for (what, pids) in [
+            ("processes killed, end not confirmed", &self.killed),
+            ("processes found, not killed", &self.left),
+        ] {
+            if !pids.is_empty() {
+                let pids: Vec<String> = pids.iter().map(ToString::to_string).collect();
+                parts.push(format!("{what}: {}", pids.join(", ")));
+            }
+        }
+        if self.unsettled && self.left.is_empty() {
+            parts.push("the scan could not confirm that no other process is left".to_owned());
+        }
+        parts
+    }
+}
+
 /// What the kill of a macOS preview's process group did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(
