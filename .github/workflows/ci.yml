@@ -1,8 +1,8 @@
 name: CI
 
-# Measurement only, never merged, started by dispatch: how a forced detach of
-# a freshly mounted 1 GiB image ends, and how long afterwards its disk node,
-# its mount and its listing entry are still there.
+# Measurement only, never merged, started by dispatch: what `hdiutil info
+# -plist` prints while several images are attached and detached at once. Each
+# worker reads the listing right after its own attach and before its detach.
 on:
   workflow_dispatch:
 
@@ -11,77 +11,87 @@ permissions:
 
 jobs:
   measure:
-    name: Forced detach, 160 times
+    name: The listing under parallel attaches
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - name: Measure
         shell: python3 {0}
         run: |
-          import collections, os, plistlib, subprocess, tempfile, time
+          import collections, os, plistlib, subprocess, tempfile, threading, time
           TOOL = "/usr/bin/hdiutil"
+          lock, tally, shown = threading.Lock(), collections.Counter(), collections.Counter()
+          def note(key, detail=None):
+              with lock:
+                  tally[key] += 1
+                  if detail is not None and shown[key] < 4:
+                      shown[key] += 1
+                      print("CASE", key, "|", detail, flush=True)
           def run(*args):
               began = time.monotonic()
-              p = subprocess.run([TOOL, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-              return p.returncode, p.stdout, p.stderr.strip(), time.monotonic() - began
-          def held(disk, image, mount, folder):
-              left = []
-              if os.path.exists(disk):
-                  left.append("node")
-              if os.stat(mount, follow_symlinks=False).st_dev != os.stat(folder).st_dev:
-                  left.append("mount")
-              rc, out, _, _ = run("info", "-plist")
+              p = subprocess.run([TOOL, *args], capture_output=True, stdin=subprocess.DEVNULL)
+              return p.returncode, p.stdout, p.stderr.decode(errors="replace").strip(), time.monotonic() - began
+          def shape(entry):
+              if "system-entities" not in entry:
+                  return "no system-entities key"
+              if not entry["system-entities"]:
+                  return "empty system-entities"
+              if any("dev-entry" not in e for e in entry["system-entities"]):
+                  return "an entity without dev-entry"
+              return None
+          def read(when, image, mount):
+              rc, out, err, took = run("info", "-plist")
               if rc != 0:
-                  left.append("unreadable")
+                  return note(when + ": info exit %d" % rc, repr(err))
+              if took > 5:
+                  note(when + ": info slower than 5 s", "%.1f" % took)
+              try:
+                  images = plistlib.loads(out)["images"]
+              except Exception as e:
+                  return note(when + ": does not parse", "%r %r" % (e, out[:300]))
+              own = [i for i in images if i.get("image-path") == image]
+              for i in images:
+                  if "image-path" not in i:
+                      note(when + ": an entry without image-path", sorted(i))
+                  bad = shape(i)
+                  if bad:
+                      whose = "our" if i.get("image-path") == image else "another image's"
+                      note("%s: %s entry has %s" % (when, whose, bad), {k: v for k, v in i.items() if k != "image-path"})
+              mounts = [e["mount-point"] for i in own for e in i.get("system-entities", []) if "mount-point" in e]
+              if len(own) != 1:
+                  note(when + ": our image listed %d times" % len(own), len(images))
+              elif mounts != [mount]:
+                  note(when + ": our mounts are not the one", mounts)
               else:
-                  images = plistlib.loads(out.encode())["images"]
-                  if any(i.get("image-path") == image for i in images):
-                      left.append("listed")
-              return left
-          print(subprocess.run(["sw_vers"], capture_output=True, text=True).stdout)
-          tally = collections.Counter()
-          # Only the case that was refused before: under load, 2 s after the attach.
-          for n in range(240):
-              load, age = True, 2
-              burners = [subprocess.Popen(["/usr/bin/yes"], stdout=subprocess.DEVNULL) for _ in range(4 if load else 0)]
-              folder = os.path.realpath(tempfile.mkdtemp())
-              image, mount = folder + "/home.sparseimage", folder + "/home"
-              os.mkdir(mount)
-              run("create", "-quiet", "-size", "1g", "-type", "SPARSE", "-fs", "APFS", "-volname", "mcp-preview", image)
-              rc, out, err, _ = run("attach", "-nobrowse", "-noautoopen", "-owners", "on", "-mountpoint", mount, image)
-              if rc != 0:
-                  print(n, "attach failed", rc, err)
-                  tally["attach failed"] += 1
-              else:
-                  disk = out.split()[0]
-                  time.sleep(age)
-                  # Without -quiet, so a refusal says why.
-                  rc, _, err, took = run("detach", "-force", disk)
-                  done = time.monotonic()
-                  first = held(disk, image, mount, folder)
-                  left = first
-                  while left and time.monotonic() - done < 1:
-                      time.sleep(0.05)
-                      left = held(disk, image, mount, folder)
-                  clear = time.monotonic() - done
-                  key = "exit %d, first look %s" % (rc, "+".join(first) or "clear")
-                  tally[key + (", load" if load else ", quiet")] += 1
-                  if rc != 0 or first:
-                      print(n, key, "load" if load else "quiet", "age", age, "took %.2f" % took,
-                            "clear after %.2f" % clear if not left else "still " + "+".join(left), repr(err), flush=True)
-                  tries = 0
-                  while left and tries < 3:
-                      tries += 1
-                      rc, _, err, took = run("detach", disk)
-                      left = held(disk, image, mount, folder)
-                      print(n, "plain detach", tries, "exit", rc, "%.2f" % took, "+".join(left) or "clear", repr(err), flush=True)
-                      tally["then plain try %d: exit %d, %s" % (tries, rc, "+".join(left) or "clear")] += 1
-                      if left:
-                          time.sleep(1)
-                  if left:
-                      run("detach", "-force", disk)
-              for b in burners:
-                  b.kill()
-                  b.wait()
+                  note(when + ": our entry is right")
+          def work(rounds):
+              for _ in range(rounds):
+                  folder = os.path.realpath(tempfile.mkdtemp())
+                  image, mount = folder + "/home.sparseimage", folder + "/home"
+                  os.mkdir(mount)
+                  rc, _, err, _ = run("create", "-quiet", "-size", "1g", "-type", "SPARSE", "-fs", "APFS", "-volname", "mcp-preview", image)
+                  if rc != 0:
+                      note("create exit %d" % rc, repr(err))
+                      continue
+                  rc, out, err, took = run("attach", "-nobrowse", "-noautoopen", "-owners", "on", "-mountpoint", mount, image)
+                  if rc != 0:
+                      note("attach exit %d" % rc, repr(err))
+                      continue
+                  read("after the attach", image, mount)
+                  time.sleep(0.3)
+                  read("before the detach", image, mount)
+                  disk = out.decode().split()[0]
+                  for tries in range(1, 6):
+                      rc, _, err, _ = run("detach", disk)
+                      if rc == 0:
+                          note("plain detach worked on try %d" % tries)
+                          break
+                      note("plain detach exit %d" % rc, repr(err))
+                      time.sleep(1)
+          workers = [threading.Thread(target=work, args=(60,)) for _ in range(5)]
+          for w in workers:
+              w.start()
+          for w in workers:
+              w.join()
           for key, count in sorted(tally.items()):
               print("TALLY", count, key)
