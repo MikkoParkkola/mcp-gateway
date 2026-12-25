@@ -7,11 +7,17 @@
     ci_replay.py times DIR                         waiting and running, for lane and train runs
     ci_replay.py catches DIR                       of the red lane runs, how many the packed lane would have shown red
     ci_replay.py queue DIR [--machines 21,28,40]   waits today and with the packed lane, from a queue model
+    ci_replay.py aftermath DIR [--full 162 --lane 31]
+                                                   with the full run after the merge: what would have been undone, and
+                                                   how long the branch would have been red (minutes per run given)
 
 What it can and cannot say. `catches` goes by job: the packed lane runs the same steps, so a job that was red is red
-there, and a run whose red jobs are all left to the merge train is one the lane would have shown green. `queue` is a
+there, and a run whose red jobs are all left to the full run after the merge is one the lane would have shown green. `queue` is a
 model: one line for the machines, first come first served, a fixed number of them. Compare its "today" row with the
-observed one before reading the others. It sees ci.yml's pull request runs only; other work on the same machines is
+observed one before reading the others. `aftermath` counts pull requests, not runs, and is an estimate: it takes a pull
+request as merged at its first run whose packed checks hold nothing red. Many runs were cancelled by a newer commit
+before every packed check had finished, so it gives a sure count and an upper one. It cannot see two pull requests
+that fail only together. It sees ci.yml's pull request runs only; other work on the same machines is
 inside the machine count.
 """
 from __future__ import annotations
@@ -29,6 +35,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import packed_lane  # noqa: E402
 
 POOL = "ubuntu-24.04"
+MERGED = "merged.txt"  # beside the runs: one `<merged at> <head branch>` line per merged pull request
+# On a pull request only, so never part of the run after the merge.
+PULL_ONLY = {"OS-sensitive diff carries the os-int label"}
 # Not lane pull requests: they route to other jobs, or are red on purpose.
 OTHER = ("throwaway/", "red/", "proof/", "probe/", "wip/")
 # Jobs that only fold the results of others, by the name on the run page.
@@ -71,6 +80,17 @@ def fetch(folder: Path, repo: str, since: str) -> None:
                 break
             page += 1
         path.write_text(json.dumps({**run, "jobs": jobs}), encoding="utf-8")
+
+
+def fetch_merged(folder: Path, repo: str, since: str, base: str) -> None:
+    rows, page = [], 1
+    while True:
+        got = gh(f"repos/{repo}/pulls?state=closed&base={base}&sort=updated&direction=desc&per_page=100&page={page}")
+        rows += [f"{p['merged_at']} {p['head']['ref']}\n" for p in got if (p["merged_at"] or "") >= since]
+        if not got or got[-1]["updated_at"] < since:
+            break
+        page += 1
+    (folder / MERGED).write_text("".join(sorted(rows)), encoding="utf-8")
 
 
 def load(folder: Path) -> list[dict]:
@@ -162,13 +182,13 @@ def catches(runs: list[dict]) -> None:
     inside = tuple(n for names in packs.values() for n in names)
     lane = [(run, red) for run in runs if kind(run) == "lane" and (red := red_jobs(run))]
     missed = [(run, red) for run, red in lane if not any(n.startswith(inside) for n in red)]
-    print(f"red lane runs: {len(lane)}; the packed lane shows red: {len(lane) - len(missed)}; left for the train to find: {len(missed)}")
+    print(f"red lane runs: {len(lane)}; the packed lane shows red: {len(lane) - len(missed)}; left for the full run after the merge: {len(missed)}")
     for pack, names in packs.items():
         hit = [red for _, red in lane if any(n.startswith(names) for n in red)]
         alone = sum(all(n.startswith(names) for n in red) for red in hit)
         print(f"  {pack}: red in {len(hit)}, the only red one in {alone}")
     why = collections.Counter(n.split(" (")[0].split(" / ")[0] for _, red in missed for n in red)
-    print("  left for the train:", ", ".join(f"{n} {c}" for n, c in why.most_common(8)))
+    print("  left for after the merge:", ", ".join(f"{n} {c}" for n, c in why.most_common(8)))
 
 
 def pack_minutes(runs: list[dict]) -> dict[str, float]:
@@ -263,22 +283,87 @@ def queue(runs: list[dict], machines: list[int]) -> None:
                 print(f"{k} machines, {case}, {name}: {pct(total, .5):.0f} min (p90 {pct(total, .9):.0f}), waiting {pct(wait, .5):.0f}")
 
 
+def reached(runs: list[dict], merged: set[str]) -> tuple[list[dict], list[dict], int]:
+    """Merged pull requests the packed lane would have let through red: (sure, only possible, all that were looked at).
+    Sure: every packed check of that run had passed. Possible: none was red, but the run was cancelled first."""
+    inside = tuple(n for names in shown_names().values() for n in names)
+    branches = collections.defaultdict(list)
+    for run in sorted(runs, key=lambda r: r["created_at"]):
+        if kind(run) == "lane" and run["head_branch"] in merged and len(run["jobs"]) > 30:
+            branches[run["head_branch"]].append(run)
+    sure, possible = [], []
+    for mine in branches.values():
+        for run in mine:
+            red = red_jobs(run) - PULL_ONLY
+            packed = [j for j in run["jobs"] if j["name"].startswith(inside) and j["name"] not in PULL_ONLY]
+            if any(n.startswith(inside) for n in red):
+                continue  # the lane was red, so it was not merged at this commit
+            done = bool(packed) and all(j["conclusion"] == "success" for j in packed)
+            if red:
+                (sure if done else possible).append(run)
+            if red or done:
+                break
+    return sure, possible, len(branches)
+
+
+def batches(merges: list[float], full: float) -> tuple[list[int], list[float]]:
+    """One full run at a time, the newest push next: the size of each batch, and each merge's wait for its run."""
+    sizes, waits, now, i = [], [], 0.0, 0
+    while i < len(merges):
+        now = max(now, merges[i])
+        mine = [m for m in merges[i:] if m <= now]
+        sizes.append(len(mine))
+        waits += [now - m for m in mine]
+        i += len(mine)
+        now += full
+    return sizes, waits
+
+
+def aftermath(runs: list[dict], rows: list[list[str]], full: float, lane: float) -> None:
+    sure, possible, seen = reached(runs, {name for _, name in rows})
+    trains = [r for r in runs if kind(r) == "train" and len(r["jobs"]) > 30]
+    print(f"merged pull requests: {seen}; let through by the packed lane and red after the merge: {len(sure)} for sure, "
+          f"{len(sure) + len(possible)} at most")
+    print(f"merge trains: {len(trains)}, red for sure {sum(bool(red_jobs(r) - PULL_ONLY) for r in trains)}")
+    why = collections.Counter(n.split(" (")[0].split(" / ")[0] for r in sure + possible for n in red_jobs(r) - PULL_ONLY)
+    print("  red there:", ", ".join(f"{n} {c}" for n, c in why.most_common(6)))
+    merges = sorted(at(when) / 60 for when, _ in rows)
+    sizes, waits = batches(merges, full)
+    print(f"batches of one full run at a time ({full:.0f} min): {len(sizes)} for {len(merges)} merges, {sizes.count(1)} of one "
+          f"change, median {pct(sizes, .5)}, p90 {pct(sizes, .9)}, largest {max(sizes)}")
+    again = [max((at(j["completed_at"]) - at(j["created_at"])) / 60 for j in r["jobs"]
+                 if j["name"] in red_jobs(r) and j["started_at"] and j["completed_at"]) for r in sure + possible]
+    red = [w + full + pct(again, .5) + lane for w in waits]
+    days = (merges[-1] - merges[0]) / 1440
+    print(f"red from the merge to its undo: median {pct(red, .5) / 60:.1f} h, p90 {pct(red, .9) / 60:.1f} h (wait {pct(waits, .5):.0f} min, "
+          f"full run {full:.0f}, rerun {pct(again, .5):.0f}, undo's packed lane {lane:.0f})")
+    for name, count in (("sure", len(sure)), ("at most", len(sure) + len(possible))):
+        print(f"  {name}: {count / days:.1f} a day over {days:.0f} days, so red about {100 * count * pct(red, .5) / 1440 / days:.0f}% of the time")
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("fetch", "times", "catches", "queue"))
+    ap.add_argument("command", choices=("fetch", "times", "catches", "queue", "aftermath"))
     ap.add_argument("folder", type=Path)
     ap.add_argument("--repo", default="MikkoParkkola/mcp-gateway")
     ap.add_argument("--since", default="")
     ap.add_argument("--machines", default="21")
+    ap.add_argument("--base", default="docs/ranking-1-release-line")
+    ap.add_argument("--full", type=float, default=162, help="start to green of a full run, minutes (`times`, train)")
+    ap.add_argument("--lane", type=float, default=31, help="start to green of the packed lane, minutes (`queue`)")
     args = ap.parse_args(argv[1:])
     if args.command == "fetch":
         if not args.since:
             ap.error("fetch needs --since")
         fetch(args.folder, args.repo, args.since)
+        fetch_merged(args.folder, args.repo, args.since, args.base)
         return 0
     runs = [r for r in load(args.folder) if r["created_at"] >= args.since]
     if args.command == "queue":
         queue(runs, [int(k) for k in args.machines.split(",")])
+    elif args.command == "aftermath":
+        rows = [line.split(" ", 1) for line in (args.folder / MERGED).read_text(encoding="utf-8").splitlines()]
+        aftermath(runs, [r for r in rows if r[0] >= args.since], args.full, args.lane)
     else:
         {"times": times, "catches": catches}[args.command](runs)
     return 0

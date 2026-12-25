@@ -1,8 +1,8 @@
 <!-- SPDX-FileCopyrightText: 2026 Mikko Parkkola -->
 <!-- SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->
-# ADR-037: A packed lane before the merge train, and a library that becomes crates in place
+# ADR-037: A packed lane before the merge, the full run after it, and a library that becomes crates in place
 
-- Status: Proposed. Needs the owner's decision on the four points at the end.
+- Status: Accepted for points 1 and 2 at the end (the owner, 2026-12-25). Points 3 and 4 are open.
 - Date: 2026-12-25
 
 ## What was measured
@@ -22,13 +22,34 @@ sits behind two or three such waits. While jobs queue, about 21 of them run at o
 
 ## Decision
 
-**1. Pack, do not select.** `packed-lane.yml` runs ci.yml's Linux checks on 11 machines with no `needs`. The steps are
+**1. Pack, do not select.** `packed-lane.yml` runs ci.yml's Linux tests, lints and script checks on 11 machines with no `needs`. The steps are
 read from ci.yml when the lane runs, so no check has a second copy, and `packed_lane.py check` fails when ci.yml gains
-a job the lane neither runs nor leaves out by name. The lane chooses no tests. Windows, macOS, the feature
-combinations, the packaged crate and the charts stay with the merge train, which keeps the full suite.
+a job the lane neither runs nor leaves out by name. The lane chooses no tests.
 
-It is off. It starts only when the repository variable `PACKED_LANE` is `record` or `enforce`, and only on a pull
-request labelled `packed-lane`. The variable alone is not enough, for the reason in the table.
+**Before the merge**, a pull request into `main` or the release line runs the packed lane and not the full run. The
+check `Merge gate` reports it, and is red when the lane was skipped, cancelled or never started. GitHub reads a skipped
+required check as passed, so the names that `main` requires today (`Tests`, `Clippy (pedantic)`, `Windows check`) run
+as jobs and give the lane's answer. They must not be skipped.
+
+**After the merge**, every push to both branches gets the full run: everything ci.yml and feature-combos.yml hold. One
+run goes on at a time per branch. Pushes that land meanwhile are covered by the newest one's run.
+
+**When that run is red**, `after-merge.yml` runs its failed jobs once more. If they are red again, it takes back every
+change since the last green full run, in one pull request that goes through the packed lane. It takes the whole batch
+and does not search it: half of the batches hold one change, nine in ten at most four, and each step of a search would
+cost another full run of close to three hours with the branch red. The price is that a good change can be taken back
+with a bad one, and its author has to bring it in again.
+
+It never pushes to the branch, never forces, and never takes back a revert. It opens an issue and leaves the branch
+alone when a machine or the network failed, when no green full run is known, when a merge commit or more than eight
+changes are in the batch, or when a revert does not apply cleanly. After an undo that did not help it stops for that
+branch until a full run there is green again.
+
+**A release** needs a green full run on exactly the tagged commit. `release.yml` checks that before it
+publishes anything. The container image is published by ci.yml's own run on the tag, after that run's other jobs.
+
+**One switch** turns all of it off: the repository variable `PACKED_LANE` set to `off`. CONTRIBUTING.md lists the
+settings the undo needs.
 
 What the queue model says (first come, first served, 21 machines; an estimate, not a result). Its "today" row should be
 read against the observed 203 and 162:
@@ -40,12 +61,26 @@ read against the observed 203 and 162:
 | packed lane beside the full run, every pull request | 373 min (p90 658) | 349 min | 814 min |
 | packed lane in its place, 28 machines | 24 min (p90 42) | 0 min | 118 min |
 
-The third row is why recording is by label: with 21 machines, a second lane on every pull request would stop the queue.
+The third row is why the two never run on the same pull request: with 21 machines, that would stop the queue.
 The model reads the train's Windows and macOS waits as they were, so the train's gain may be larger than shown.
 
-Of 390 red lane runs from 8 to 24 December, the packed lane holds a red check in 329. The other 61 would first show in
-the train: Windows shards and lints most often, then the feature combinations and macOS. Nothing reaches the release
-line that would not reach it today, but the train finds more, later.
+Of 390 red lane runs from 8 to 24 December, the packed lane holds a red check in 311. In the other 79 the only red
+checks were ones it leaves out: Windows most often, then the feature combinations, macOS, and the check for the
+`os-int` label, which now only counts with the switch off.
+
+What that means after the merge (`ci_replay.py aftermath`, an estimate from recorded runs, not a trial):
+
+| 190 merged pull requests, 8 to 24 December | sure | at most |
+| --- | --- | --- |
+| would have reached the branch red | 6 (3%) | 35 (18%) |
+| a day | 0.4 | 2.1 |
+| share of the time the branch is red | about 8% | about 47% |
+
+The number undone is at most this: a flaky failure clears on the rerun, and the records do not show which were flaky.
+"Sure" means that every packed check had passed. "At most" adds the runs that were cancelled before they could show
+it. From the merge to its undo takes about 5.4 hours (p90 6.8): the wait for the batch, 162 minutes of full run, the
+rerun, and the undo's own lane. Fixes made in the same pull request later are not credited. Two changes that fail only
+together are not seen. The time for a person to act on an issue is not in it.
 
 **2. Split the library in place.** `scripts/dev/crate_graph.py` reads the real module graph: 55 of 131 top modules form
 one loop that holds 96% of the product lines. `scripts/dev/extract_crate.py` turns a module outside the loop into a
@@ -82,11 +117,19 @@ cut, 53 of the 297 could leave out 46% of the library's tests.
 - A member's test code is formatted by `cargo fmt --all` but linted only when a lint step names the member.
 - A crate-visible item of a member is public in the member. The members say they have no stable API.
 
-## For the owner to decide
+- Windows, macOS, the feature combinations, the packaged crate, the charts, Kani and the scan of the history for
+  secrets answer after the merge, not before. A revert does not take a leaked secret back: it must be replaced.
+- A branch can be red for hours. Work that starts from it then starts from a red state, and later pushes are red too.
+- The merge train has no job of its own any more. A train pull request runs the same packed lane as any other, so a tool
+  that waits for its other checks must wait for `Merge gate`.
 
-1. Whether the packed lane may replace the full run on lane pull requests. With both running it can only cost time.
-2. Whether the full run may move to after the merge, with an automatic revert. Without that the train stays in the way,
-   and push to merged stays in hours whatever the lane does.
+## Decided by the owner on 2026-12-25
+
+1. The packed lane replaces the full run on pull requests.
+2. The full run moves to after the merge, and a failing change is undone automatically.
+
+## Still open
+
 3. Whether three more crates may be published under the project's name.
 4. More machines. With 28 instead of 21 the model puts the packed lane at 24 minutes, all of it running. A ten-minute
    lane is not reached: `release-script-tests`, the pedantic lint jobs and `int-b` run about 20 minutes each on their

@@ -18,7 +18,7 @@ from test_throwaway_routing import REPO, RELEASE_LINE, ROOT, evaluate  # noqa: E
 import cache_writers  # noqa: E402
 from gating_ctx import (  # noqa: E402,F401
     AGGREGATES, BINARY_STEPS, HEAVY_GATE, HEAVY_JUDGED, INLINE, INLINE_DECISION, KEPT, LANE_LABEL,
-    MACOS_TRAIN, NOT_ON_PRS, POST_MERGE_PUSH, POST_MERGE_SKIPPED, PUSH_ONLY_WORKFLOWS, RELEASE_PRS,
+    MACOS_TRAIN, MERGE_GATE_JOBS, NOT_ON_PRS, POST_MERGE_PUSH, POST_MERGE_SKIPPED, PUSH_ONLY_WORKFLOWS, RELEASE_PRS,
     SAVE_FLAGS, SAVING_PUSHES, SKIPPED, as_train, ctx, runs, simulate, step_runs, with_needs,
 )
 
@@ -277,7 +277,7 @@ def post_merge_errors(jobs: dict) -> list[str]:
         errors.append(f"POST_MERGE_SKIPPED names jobs ci.yml lacks: {sorted(unknown)}")
     c = ctx("push", "success", "false")
     c["github"].update(POST_MERGE_PUSH)
-    ran = simulate(jobs, c) - NOT_ON_PRS - LANE_LABEL
+    ran = simulate(jobs, c) - NOT_ON_PRS - LANE_LABEL - MERGE_GATE_JOBS
     want = ((SKIPPED | KEPT | INLINE) - POST_MERGE_SKIPPED) | MACOS_TRAIN
     if ran != want:
         errors.append(f"release-line push: unexpected runs {sorted(ran - want)}, unexpected skips {sorted(want - ran)}")
@@ -449,7 +449,7 @@ def main() -> int:
     import copy
     mutations = {
         "a heavy job loses its post-merge skip": lambda j: j["test"].update(
-            {"if": str(j["test"]["if"]).replace(" && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line')", "")}),
+            {"if": str(j["test"]["if"]).replace(" && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off')", "")}),
         "a kept job comes to depend on a skipped one": lambda j: j["release-criteria"].update({"needs": "test"}),
         "a kept job skips the release-line push": lambda j: j["file-size-ceiling"].update(
             {"if": "${{ github.event_name != 'push' }}"}),

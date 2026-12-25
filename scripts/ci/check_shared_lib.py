@@ -33,6 +33,7 @@ UNION = "linux-lib-union"
 TRIPWIRE = "scripts/ci/memory-tripwire.sh"
 CONSUMERS = ("test-shards-lib", "gws-dry-run", "linux-keychain")
 ROLLUP = "test"
+GATE = "merge-gate"  # judges every job of a run, and neither downloads nor compiles anything
 
 # The build step is this prefix and the export on the same line, adjacent.
 # `run ` keeps its trailing space so `run-prebuilt` is not a compile.
@@ -374,7 +375,7 @@ def downloads_artifact(job: dict) -> bool:
 def check_closed(jobs: dict) -> list[str]:
     """C7. A new user of the shared build is named here, and a downloader needs the build."""
     problems: list[str] = []
-    allowed = set(CONSUMERS) | {ROLLUP, UNION}
+    allowed = set(CONSUMERS) | {ROLLUP, UNION, GATE}
     for name, job in jobs.items():
         if not isinstance(job, dict) or name == BUILD_JOB:
             continue
@@ -442,7 +443,7 @@ WIN_BUILD = "windows-lib-build"
 WIN_LEGS = "windows-lib-shards"
 WIN_ARTIFACT = "windows-lib-tests"
 WIN_ROLLUP = "windows-check"
-WIN_JUDGES = (WIN_ROLLUP, "heavy-gate")  # the roll-ups that may need the build besides the legs
+WIN_JUDGES = (WIN_ROLLUP, "heavy-gate", GATE)  # the roll-ups that may need the build besides the legs
 WIN_EXPORT = 'python scripts/ci/shard_tests.py export-lib "$env:RUNNER_TEMP\\lib-bin"'
 WIN_EXE = "lib-bin\\lib-tests.exe"  # how a leg's step names the exe, in its run text or its env (LIB_EXE)
 WIN_PATH = "${{ runner.temp }}/lib-bin"

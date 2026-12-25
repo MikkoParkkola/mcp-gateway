@@ -1,9 +1,8 @@
 name: CI
 
 on:
-  # The release line too (MIK-8163, merge skew): two PRs that each pass can
-  # merge into a failure, so every check also runs on the merged tip. The jobs
-  # in scripts/ci/gating_ctx.py POST_MERGE_SKIPPED skip that push.
+  # The full run, on the merged tip. It is also where two pull requests that each pass alone show that they fail
+  # together. With the off switch, the jobs in scripts/ci/gating_ctx.py POST_MERGE_SKIPPED skip the release line's push.
   push:
     branches: [main, docs/ranking-1-release-line]
     tags: ["v*"]
@@ -51,18 +50,25 @@ on:
         type: boolean
         default: false
 
-# A new push to a pull request cancels that PR's superseded run. A new push to
-# the release line cancels the run of the tip it replaced: a merge train lands
-# its PRs one by one, and a run per intermediate commit queued about 250 jobs
-# behind every PR's CI. The train already tested the exact landed tree; to find
-# which merge broke a red tip, bisect that train's merges. Do not re-run a
-# superseded release-line push run: it would join this group and cancel the
-# newest tip's run. Every other event (another branch, a tag, a dispatch, which
-# is how the release freeze runs the line) gets a group of its own run id, so
-# it is never cancelled, queued behind or replaced by another run.
+# What runs where (docs/adr/ADR-037-packed-lane-and-crate-split.md):
+# - A pull request into main or the release line runs the packed lane (`packed-lane` below) and not the full run.
+#   `Merge gate` is its verdict; `Tests`, `Clippy (pedantic)` and `Windows check` give the same answer where a branch
+#   requires those names.
+# - Every push to main and the release line runs the full run. If it stays red after one rerun, after-merge.yml
+#   undoes the change.
+# The off switch: the repository variable PACKED_LANE set to `off`. Then a pull request runs the full run and no
+# packed lane, a push to the release line skips what the merge train covered, and nothing is undone.
+#
+# Runs of one pull request share a group, and a new commit cancels the run of the old one. Marking a draft ready or
+# reopening keeps the head, so it waits instead: the cancelled run's checks would stay red on the same commit.
+# Pushes to a branch share a group of that branch and never cancel: one full run goes on, the newest push waits, and
+# a push between them is covered by the newest one's run. That is the batch. A rerun gets a group of its own, so it
+# neither waits for the next batch nor replaces it. Everything else (a tag, a dispatch, another branch) gets a group
+# of its own run id.
+# Switched off, a push to the release line cancels the run of the tip before it, and main's pushes keep a run each.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && 'release-line-push') || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && (github.run_attempt == '1' || vars.PACKED_LANE == 'off') && 'release-line-push') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && vars.PACKED_LANE != 'off' && 'main-push') || github.run_id }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' && (github.event.action == 'synchronize' || vars.PACKED_LANE == 'off')) || (github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
 
 permissions:
   contents: read
@@ -72,6 +78,55 @@ env:
   RUSTFLAGS: -Dwarnings
 
 jobs:
+  # Before a merge: ci.yml's Linux checks on eleven machines, none waiting for another (scripts/ci/packed_lane.py).
+  packed-lane:
+    if: ${{ github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/packed-lane.yml
+
+  # The one name a branch has to require. It reports on every run but a throwaway one, and never as skipped:
+  # - before a merge it is green only if the packed lane is, and every other job that ran;
+  # - with the off switch, and after a merge, it is green only if the full run is.
+  # `always()`, not `!cancelled()`: GitHub reads a skipped required check as passing. For the same reason the name
+  # comes from the matrix: a skipped matrix job shows `${{ matrix.check }}`, so a throwaway pull request has no check
+  # of this name and cannot be merged. ubuntu-22.04, because that line for machines is short (a median of 2 minutes
+  # against 42, 8-24 December) and this job is seconds of Python.
+  merge-gate:
+    name: ${{ matrix.check }}
+    strategy:
+      matrix:
+        check: [Merge gate]
+    needs: [
+      packed-lane, scope, public-repo-hygiene, service-template-smoke, usability-smoke, upgrade-rehearsal,
+      helm-chart-smoke, helm-oci-roundtrip, helm-supply-chain, helm-airgap, k8s-kind-rollback, check,
+      check-registry, check-probes, clippy-pedantic, feature-combos-pr, windows-shards, windows-clippy,
+      windows-check, heavy-gate, macos-shards, macos-lib-union, macos-check, os-int-label, macos-int-lane,
+      linux-lib-build, linux-lib-union, windows-lib-build, windows-lib-shards, linux-gateway-bin,
+      test-shards, test-shards-lib, test, gws-dry-run, linux-keychain, task-sdk-recovery,
+      release-signing-checks, package-tests, fmt, audit, kani, public-claims, release-script-tests,
+      release-criteria, capability-pins, secrets-scan, secret-leak-lint, unlocked-install-checker,
+      file-size-ceiling, doc-backticks, event-source-scope, timing-asserts, request-panics,
+      orphan-test-modules, control-drift-probes, registry-packages
+    ]
+    if: ${{ always() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The run that decides is green
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+          REF: ${{ github.ref }}
+          SWITCH: ${{ vars.PACKED_LANE }}
+        run: python3 scripts/ci/merge_gate.py gate
+
   # Decides whether a pull request changes documentation only (every changed
   # path under docs/, or a Markdown/text file at the repository root; see
   # scripts/ci/changed-scope.sh). A docs-only PR skips the build, lint, feature,
@@ -86,7 +141,7 @@ jobs:
   # it can never turn into a skipped (and so passing) required check.
   scope:
     name: Decide whether the change is docs-only
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && github.base_ref == 'docs/ranking-1-release-line') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -116,7 +171,7 @@ jobs:
           fi
   public-repo-hygiene:
     name: Public repo hygiene
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -281,6 +336,17 @@ jobs:
           python3 scripts/ci/test_docs_only_gating.py || status=1
           python3 scripts/ci/test_gating_routes.py || status=1
           exit "$status"
+      # Before a merge the packed lane, after it the full run, and an undo when that stays red.
+      - name: The merge gate, the packed lane and the undo after a red merge
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user --quiet 'pyyaml==6.0.2'
+          python3 scripts/ci/test_merge_gate.py
+          python3 scripts/ci/packed_lane.py check
+          python3 scripts/ci/test_packed_lane.py
+          python3 scripts/ci/test_ci_replay.py
+          python3 scripts/ci/test_after_merge.py
+          python3 scripts/dev/extract_crate.py --check
+          python3 scripts/dev/test_extract_crate.py
       - name: Validate that heavy jobs run on a release-line PR only for a merge train
         run: |
           python3 scripts/ci/test_heavy_train_gating.py
@@ -336,7 +402,7 @@ jobs:
   service-template-smoke:
     name: Service template smoke
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -345,7 +411,7 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
+          # Never saved: with the off switch this job skips the release-line push (POST_MERGE_SKIPPED).
           save-if: false
       - name: The installed compiler is the pinned one
         run: python3 scripts/ci/check_toolchain_pin.py --runtime
@@ -361,7 +427,7 @@ jobs:
   usability-smoke:
     name: First-use usability smoke
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -370,7 +436,7 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
+          # Never saved: with the off switch this job skips the release-line push (POST_MERGE_SKIPPED).
           save-if: false
       - name: Validate first-use smoke scripts
         # One file per `bash -n`: it checks only its first argument.
@@ -385,7 +451,7 @@ jobs:
   upgrade-rehearsal:
     name: Upgrade rehearsal (3.5.1 -> this build)
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -419,7 +485,7 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
+          # Never saved: with the off switch this job skips the release-line push (POST_MERGE_SKIPPED).
           save-if: false
       # rg, PyYAML, lsof and shasum are all called by the script; a missing rg
       # would read as a missing downgrade warning, not as a missing tool.
@@ -490,7 +556,7 @@ jobs:
   helm-chart-smoke:
     name: Helm chart lint + render
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && github.base_ref == 'docs/ranking-1-release-line') && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -507,7 +573,7 @@ jobs:
   helm-oci-roundtrip:
     name: Helm OCI package/push/pull
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && github.base_ref == 'docs/ranking-1-release-line') && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     runs-on: ubuntu-24.04
     services:
       registry:
@@ -540,7 +606,7 @@ jobs:
   helm-supply-chain:
     name: Helm supply chain (cosign + SBOM)
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     runs-on: ubuntu-24.04
     services:
       registry:
@@ -566,7 +632,7 @@ jobs:
   helm-airgap:
     name: Helm air-gap export/import
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     runs-on: ubuntu-24.04
     services:
       registry:
@@ -596,7 +662,7 @@ jobs:
   k8s-kind-rollback:
     name: K8s kind apply+upgrade+rollback
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -632,7 +698,7 @@ jobs:
   # Fail-open as scope: a later step skips only when that step SUCCEEDED and said docs_only=true.
   check:
     name: "Clippy (pedantic): lint parts"
-    if: &clippy-part-if ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: &clippy-part-if ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -814,7 +880,7 @@ jobs:
   # a broken decision is never a green verdict.
   clippy-pedantic:
     name: Clippy (pedantic)
-    needs: [scope, check, check-registry, check-probes]
+    needs: [scope, check, check-registry, check-probes, packed-lane]
     if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -824,15 +890,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: The packed lane is green (before a merge it stands in for the jobs below)
+        if: ${{ github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line') }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci/merge_gate.py lane
       - name: Every pedantic clippy job succeeded
+        if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) }}
         env:
           NEEDS: ${{ toJSON(needs) }}
           ROLLUP_EXPECTS: scope check check-registry check-probes
         run: |
           # shellcheck disable=SC2086 # ROLLUP_EXPECTS is a space-separated id list on purpose
-          python3 scripts/ci/check_needs.py $ROLLUP_EXPECTS
+          python3 scripts/ci/check_needs.py --allow-skipped packed-lane $ROLLUP_EXPECTS
 
-  # Feature combinations run on every release-line push (feature-combos.yml)
+  # Off switch only. Feature combinations run on every release-line push (feature-combos.yml)
   # and, before a change lands, on its pull request into the release line, lane
   # or merge train, so a feature-gating break fails the pull request that made
   # it. A docs-only or throwaway pull request skips them. heavy-gate judges them
@@ -842,7 +914,7 @@ jobs:
     needs: scope
     permissions:
       contents: read
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && !(github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && !(github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') }}
     uses: ./.github/workflows/feature-combos.yml
 
   # The Windows suite as shards (MIK-8482): `windows-check` below is the
@@ -853,7 +925,7 @@ jobs:
   windows-shards:
     name: Windows shard ${{ matrix.shard }}
     # Anchored: windows-lib-build runs under exactly this guard (*windows-pr-guard).
-    if: &windows-pr-guard ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: &windows-pr-guard ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     runs-on: windows-2025
     timeout-minutes: 90
     strategy:
@@ -869,7 +941,7 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
+          # Never saved: with the off switch this job skips the release-line push (POST_MERGE_SKIPPED).
           save-if: false
       # Symlink creation for the no-follow row (W-T6): Developer Mode lets a
       # non-elevated token create symlinks, so the row runs rather than skips.
@@ -925,7 +997,7 @@ jobs:
   # (MIK-8223).
   windows-clippy:
     name: Windows clippy
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -935,7 +1007,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
+          # Never saved: with the off switch this job skips the release-line push (POST_MERGE_SKIPPED).
           save-if: false
       # One part at a time, as the Linux job (scripts/ci/lib-parts.sh clippy). Git Bash: a lint touches no ACL.
       - shell: bash
@@ -971,20 +1043,26 @@ jobs:
   # it on the train.
   windows-check:
     name: Windows check
-    needs: [windows-shards, windows-clippy, windows-lib-shards, windows-lib-build]
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
+    needs: [windows-shards, windows-clippy, windows-lib-shards, windows-lib-build, packed-lane]
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && github.base_ref == 'docs/ranking-1-release-line') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: The packed lane is green (before a merge it stands in for the jobs below)
+        if: ${{ github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line') }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci/merge_gate.py lane
       - name: Every Windows shard and the clippy job succeeded
+        if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) }}
         env:
           NEEDS: ${{ toJSON(needs) }}
           ROLLUP_EXPECTS: windows-shards windows-clippy windows-lib-shards windows-lib-build
         run: |
           # shellcheck disable=SC2086 # ROLLUP_EXPECTS is a space-separated id list on purpose
-          python3 scripts/ci/check_needs.py $ROLLUP_EXPECTS
+          python3 scripts/ci/check_needs.py --allow-skipped packed-lane $ROLLUP_EXPECTS
 
   # The heavy jobs (the Windows shards, clippy and check, release tooling
   # tests, Task SDK recovery, gws dry-run, Linux keychain, Kani, upgrade
@@ -1002,7 +1080,7 @@ jobs:
   heavy-gate:
     name: Heavy checks (merge train)
     needs: [scope, windows-shards, windows-lib-build, windows-lib-shards, windows-clippy, windows-check, release-script-tests, task-sdk-recovery, gws-dry-run, linux-keychain, kani, upgrade-rehearsal, feature-combos-pr]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && !(github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && !(github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -1046,7 +1124,7 @@ jobs:
   # - Every other non-PR event: tags, main, dispatches.
   macos-shards:
     name: macOS shard ${{ matrix.shard }}
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) }}
     runs-on: macos-latest
     # Each leg builds lib test parts, never the whole lib test binary (it
     # swapped this 3-core, 7 GB runner: 19 to 86 min of build): lib-b builds
@@ -1212,7 +1290,7 @@ jobs:
   macos-lib-union:
     name: macOS lib union
     needs: macos-shards
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -1256,7 +1334,7 @@ jobs:
   macos-check:
     name: macOS check
     needs: [macos-shards, macos-lib-union]
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
     runs-on: ubuntu-24.04
     # Read this run's job timings for the limit watch below.
     permissions:
@@ -1293,7 +1371,7 @@ jobs:
   # `gh pr edit --add-label os-int` command, until the label is on. Seconds of work, no macOS runner.
   os-int-label:
     name: OS-sensitive diff carries the os-int label
-    if: ${{ github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'train/') && !startsWith(github.head_ref, 'throwaway/') }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'train/') && !startsWith(github.head_ref, 'throwaway/') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -1341,7 +1419,7 @@ jobs:
   # push: about two macOS runners serve every train, and int takes 36 to 92 minutes (median 73).
   macos-int-lane:
     name: macOS int (os-int label)
-    if: ${{ github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'train/') && !startsWith(github.head_ref, 'throwaway/') && contains(github.event.pull_request.labels.*.name, 'os-int') }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'train/') && !startsWith(github.head_ref, 'throwaway/') && contains(github.event.pull_request.labels.*.name, 'os-int') }}
     runs-on: macos-latest
     timeout-minutes: 150
     env:
@@ -1371,7 +1449,7 @@ jobs:
   # when it fails, so it ends red, never skipped (scripts/ci/check_shared_lib.py).
   linux-lib-build:
     name: Linux lib test binary (part ${{ matrix.part }})
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -1388,7 +1466,7 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
+          # Never saved: with the off switch this job skips the release-line push (POST_MERGE_SKIPPED).
           save-if: false
       - name: Build the shared lib test binary
         # Healthy builds take about 11 min; a stall ends here with its log (check_swap_jobs.py). The phase line
@@ -1423,7 +1501,7 @@ jobs:
     name: Linux lib test binary
     needs: [linux-lib-build]
     # Anchored: windows-lib-shards runs under exactly this guard (*pr-guard-after-build).
-    if: &pr-guard-after-build ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: &pr-guard-after-build ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -1470,7 +1548,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: 1.99.1
-      # Restored everywhere, never saved: this job skips the release-line push (POST_MERGE_SKIPPED).
+      # Restored everywhere, never saved: with the off switch this job skips the release-line push (POST_MERGE_SKIPPED).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         # Keyed by job, compiler and lock file (the action's default).
         with:
@@ -1546,7 +1624,7 @@ jobs:
   # step-limit rule keeps, stays under the job's 30.
   linux-gateway-bin:
     name: Linux gateway binary for the sandbox rows
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -1558,7 +1636,7 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
+          # Never saved: with the off switch this job skips the release-line push (POST_MERGE_SKIPPED).
           save-if: false
       - name: Build the gateway binary for the lib shards' sandbox rows
         timeout-minutes: 15
@@ -1578,7 +1656,7 @@ jobs:
 
   test-shards:
     name: Linux shard ${{ matrix.shard }}
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -1595,7 +1673,7 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
+          # Never saved: with the off switch this job skips the release-line push (POST_MERGE_SKIPPED).
           save-if: false
       # Each skip names the job that runs the test in full, and its ticket:
       #   a_real_sdk_job_outlives_...: job `task-sdk-recovery`, MIK-7534.
@@ -1752,7 +1830,7 @@ jobs:
   test-shards-lib:
     name: Linux shard ${{ matrix.shard }}
     needs: [linux-lib-build, linux-gateway-bin]
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -1894,20 +1972,26 @@ jobs:
 
   test:
     name: Tests
-    needs: [linux-lib-build, linux-lib-union, test-shards-lib, test-shards]
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
+    needs: [linux-lib-build, linux-lib-union, test-shards-lib, test-shards, packed-lane]
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: The packed lane is green (before a merge it stands in for the jobs below)
+        if: ${{ github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line') }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci/merge_gate.py lane
       - name: Every Linux shard succeeded
+        if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) }}
         env:
           NEEDS: ${{ toJSON(needs) }}
           ROLLUP_EXPECTS: test-shards test-shards-lib linux-lib-build linux-lib-union
         run: |
           # shellcheck disable=SC2086 # ROLLUP_EXPECTS is a space-separated id list on purpose
-          python3 scripts/ci/check_needs.py $ROLLUP_EXPECTS
+          python3 scripts/ci/check_needs.py --allow-skipped packed-lane $ROLLUP_EXPECTS
 
   # The test run for red-first and mutation-proof pull requests: a same-repo
   # `throwaway/` branch into the release line. Every other job in this file
@@ -2057,7 +2141,7 @@ jobs:
   gws-dry-run:
     name: gws dry-run conformance
     needs: [scope, linux-lib-build]
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -2103,7 +2187,7 @@ jobs:
   linux-keychain:
     name: Linux keychain against gnome-keyring
     needs: [scope, linux-lib-build]
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -2171,7 +2255,7 @@ jobs:
   # pull request skips it; a failed scope decision runs it (fail-open).
   task-sdk-recovery:
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     uses: ./.github/workflows/task-sdk-recovery.yml
 
   # Release signing's own tests read nothing live, so they fail every ref:
@@ -2179,7 +2263,7 @@ jobs:
   # wrong identity and the wrong issuer (cosign and syft stubbed).
   release-signing-checks:
     name: Release signing checks
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2341,7 +2425,7 @@ jobs:
   # running them happens after a merge, in packaged-suite.yml.
   package-tests:
     name: Tests build from the packaged crate
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
     # The build step's 45 min, the 10 min the census keeps free for setup and post steps (measured under 1 min here),
     # and 5 more, so the step limit fires first and keeps its log (scripts/ci/check_swap_jobs.py).
@@ -2375,7 +2459,7 @@ jobs:
   fmt:
     name: Format
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2388,7 +2472,7 @@ jobs:
   audit:
     name: Dependency audit
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2417,7 +2501,7 @@ jobs:
     # Not train-only: a lane pull request that is not docs-only runs it, so code that does
     # not compile under cfg(kani) fails its own CI. Compiling is the whole cost (about 7 min; the 5
     # harnesses verify in under a second), so this is the full job, not a compile-only leg.
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && vars.PACKED_LANE == 'off') }}
     # Kani's current toolchain is validated against Ubuntu 22.04. Keep this
     # job pinned to that image rather than following latest.
     runs-on: ubuntu-22.04
@@ -2440,7 +2524,7 @@ jobs:
 
   public-claims:
     name: Public claims
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2466,7 +2550,7 @@ jobs:
     name: Release tooling unit tests
     runs-on: ubuntu-24.04
     # Below runs-on: the wiring mutation harness anchors on name + runs-on.
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install PyYAML 6.0.2 (the cosign floor parses workflows)
@@ -2565,7 +2649,7 @@ jobs:
 
   release-criteria:
     name: Release criteria ledger (report-only off a tag, blocking on one)
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
     # The ledger is a live working document: a row edited mid-flight must not
     # block unrelated PRs, but a stale header count must not reach a tag. On a
@@ -2595,7 +2679,7 @@ jobs:
     needs: scope
     # The count step reads docs/release/v4.0.0-supported-matrix.md, so it runs on
     # docs-only changes too; the binary steps skip them (fail-open, as above).
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
     # tests/capability_pin_policy.rs already asserts the privilege rule and the
     # drift rule, but only behind a full --all-features build. This is the drift
@@ -2629,7 +2713,7 @@ jobs:
 
   secrets-scan:
     name: Secrets scan
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2641,7 +2725,7 @@ jobs:
 
   secret-leak-lint:
     name: Secret-leak lint (CWE-532)
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && github.base_ref == 'docs/ranking-1-release-line') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     # Semantic check that trufflehog/osv-scanner don't cover: a struct that
     # derives Debug (or a log/print macro) over a field/variable whose name
     # is secret-shaped leaks *structure*, not a matched credential string —
@@ -2658,7 +2742,7 @@ jobs:
 
   unlocked-install-checker:
     name: Unlocked-install checker refuses what it must
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     # unlocked-install.yml (release-line pushes, nightly, and every tag) builds
     # the packaged crate unlocked and passes it only when it serves with its key
     # server started. That build is too heavy for every pull request, so the
@@ -2672,7 +2756,7 @@ jobs:
 
   file-size-ceiling:
     name: File-size ceiling (800 lines)
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     # The ceiling governs a file, not a change. The files already over it
     # ratchet off a recorded baseline: a listed file may shrink, never grow,
     # and no file may newly cross 800 lines. Splitting the existing offenders
@@ -2718,7 +2802,7 @@ jobs:
 
   doc-backticks:
     name: Doc comments name code in backticks
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     # A cheap pre-filter for clippy's doc_markdown lint: a word with `_` or
     # `::` in a `///` comment under src/, outside backticks, fails here in a
     # second instead of failing a clippy run after a full build. CamelCase is
@@ -2743,7 +2827,7 @@ jobs:
 
   event-source-scope:
     name: Event source leaves the events core alone (MIK-7720 U10)
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     # Each new event source is one EventSource implementation: a change that
     # adds one may add files under src/events/ and module declarations in
     # src/events/mod.rs, nothing else there. The guard has no behaviour of its
@@ -2762,7 +2846,7 @@ jobs:
 
   timing-asserts:
     name: No wall-clock windows under 5 s in tests (MIK-8222)
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     # A test that tells two outcomes apart by elapsed time against a short
     # window goes red on a loaded runner, on a change that touched nothing
     # near it. Such a test waits on an event instead. The allowlist only
@@ -2813,7 +2897,7 @@ jobs:
 
   request-panics:
     name: No new request-path panic site without an invariant (MIK-8691)
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     # Release builds abort on panic, so an unwrap a request can reach takes the
     # whole gateway down. A new unwrap/expect/panic-family site in product code
     # carries an `// invariant:` comment; existing ones are in a baseline the
@@ -2853,7 +2937,7 @@ jobs:
 
   orphan-test-modules:
     name: Orphan test modules (MIK-7538)
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     # A `*_tests.rs` that no module declares is in no compilation unit: never
     # built, never run, and invisible to `cargo test`, which reports zero
     # failures and exits zero for a file it cannot see. One such file was cited
@@ -2939,7 +3023,7 @@ jobs:
 
   control-drift-probes:
     name: Control-drift probes (NFR.SEC.7)
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     # CI cannot detect drift — there is no listening install here, and by
     # construction a build from this tree carries this tree's controls. What it
     # proves is that the probes still discriminate: the rows run against stub
@@ -2960,7 +3044,7 @@ jobs:
 
   registry-packages:
     name: Built-in server registry is pinned (MIK-7787)
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     # `mcp-gateway add <name>` writes what src/registry/server_registry.rs
     # says. 30 of its 45 npm packages were 404 and nothing failed. Offline
     # half: every entry is a pinned npm or PyPI release or a hosted URL. The

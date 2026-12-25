@@ -26,14 +26,15 @@ from test_throwaway_routing import REPO, RELEASE_LINE, ROOT, evaluate  # noqa: E
 import cache_writers  # noqa: E402
 from gating_ctx import (  # noqa: E402,F401
     AGGREGATES, BINARY_STEPS, HEAVY_GATE, HEAVY_JUDGED, INLINE, INLINE_DECISION, KEPT, LANE_LABEL,
-    MACOS_TRAIN, NOT_ON_PRS, POST_MERGE_PUSH, POST_MERGE_SKIPPED, PUSH_ONLY_WORKFLOWS, RELEASE_PRS,
+    MACOS_TRAIN, MERGE_GATE_JOBS, NOT_ON_PRS, POST_MERGE_PUSH, POST_MERGE_SKIPPED, PUSH_ONLY_WORKFLOWS, RELEASE_PRS,
     SAVE_FLAGS, SAVING_PUSHES, SKIPPED, as_train, ctx, runs, simulate, step_runs, with_needs,
 )
 
 
-def expression_value(text, github: dict):
+def expression_value(text, github: dict, switch: str = ""):
     """A concurrency value: each `${{ }}` in `text` evaluated with GitHub's `&&`/`||` returning
-    operands (Python's `and`/`or` do the same), over the subset ci.yml's concurrency block uses.
+    operands (Python's `and`/`or` do the same), over the subset ci.yml's concurrency block uses. `switch` is the
+    repository variable PACKED_LANE.
     A value that is one expression keeps its type; one mixed with literal text is a string."""
     text = str(text).strip()
 
@@ -46,7 +47,7 @@ def expression_value(text, github: dict):
             for part in m.group(0).split(".")[1:]:
                 value = value.get(part, "") if isinstance(value, dict) else ""
             return repr(value)
-        expr = re.sub(r"\bgithub(?:\.[\w-]+)+", name, expr)
+        expr = re.sub(r"\bgithub(?:\.[\w-]+)+", name, expr).replace("vars.PACKED_LANE", repr(switch))
         expr = re.sub(r"!(?!=)", " not ", expr).replace("&&", " and ").replace("||", " or ")
         return eval(expr, {"__builtins__": {}}, {})  # noqa: S307 - literals only after substitution
 
@@ -56,36 +57,40 @@ def expression_value(text, github: dict):
     return re.sub(r"\$\{\{(.*?)\}\}", lambda m: str(one(m.group(1))), text)
 
 
-def concurrency_errors(block: dict) -> list[str]:
-    """Release-line pushes share one group and cancel older ones; every other non-PR event keeps
-    a group of its own run and never cancels; a pull request keeps pr-<n> and cancels."""
-    out = []
-    line = {"event_name": "push", "ref": f"refs/heads/{RELEASE_LINE}", "run_id": "101"}
+def concurrency_errors(block: dict, switch: str = "") -> list[str]:
+    """A new commit on a pull request cancels the older run; the same commit never does, so a required check is not
+    left cancelled on the commit it judges. Pushes to main and the release line share a group per branch and never
+    cancel: one full run at a time, the newest push next. A rerun leaves that group. All else has a group of its own.
+    With the off switch: release-line pushes cancel older ones, main's keep their own, a pull request always cancels."""
+    out, off = [], switch == "off"
+    line, main = ({"event_name": "push", "ref": f"refs/heads/{b}", "run_id": "101", "run_attempt": "1"}
+                  for b in (RELEASE_LINE, "main"))
+    pr = {"event_name": "pull_request", "ref": "refs/pull/7/merge", "run_id": "107", "run_attempt": "1",
+          "event": {"action": "synchronize", "pull_request": {"number": 7}}}
     cases = {
-        "release-line push": (line, "shared", True),
-        "next release-line push": ({**line, "run_id": "102"}, "shared", True),
+        "release-line push": (line, "line", off),
+        "next release-line push": ({**line, "run_id": "102"}, "line", off),
+        "rerun of a release-line push": ({**line, "run_id": "102", "run_attempt": "2"}, "line" if off else "own", off),
         "tag push": ({"event_name": "push", "ref": "refs/tags/v4.0.0", "run_id": "103"}, "own", False),
-        "main push": ({"event_name": "push", "ref": "refs/heads/main", "run_id": "104"}, "own", False),
+        "main push": (main, "own" if off else "main", False),
+        "next main push": ({**main, "run_id": "104"}, "own" if off else "main", False),
+        "rerun of a main push": ({**main, "run_id": "104", "run_attempt": "2"}, "own", False),
         "other branch push": ({"event_name": "push", "ref": "refs/heads/x", "run_id": "105"}, "own", False),
         "dispatch on the line": ({"event_name": "workflow_dispatch", "ref": f"refs/heads/{RELEASE_LINE}",
                                   "run_id": "106"}, "own", False),
-        "pull request": ({"event_name": "pull_request", "ref": "refs/pull/7/merge", "run_id": "107",
-                          "event": {"pull_request": {"number": 7}}}, "pr", True),
+        "pull request with a new commit": (pr, "pr", True),
+        "pull request marked ready": ({**pr, "event": {**pr["event"], "action": "ready_for_review"}}, "pr", off),
+        "pull request reopened": ({**pr, "event": {**pr["event"], "action": "reopened"}}, "pr", off),
     }
-    groups = {}
+    ends = {"line": "-release-line-push", "main": "-main-push", "pr": "-pr-7"}
     for label, (github, kind, cancels) in cases.items():
         github = {"workflow": "CI", **github}
-        group = str(expression_value(block.get("group", ""), github))
-        cancel = expression_value(block.get("cancel-in-progress", False), github)
-        groups[label] = group
+        group = str(expression_value(block.get("group", ""), github, switch))
+        cancel = expression_value(block.get("cancel-in-progress", False), github, switch)
         if bool(cancel) is not cancels:
             out.append(f"concurrency: a {label} {'does not cancel' if cancels else 'cancels'} an older run")
-        if kind == "own" and github["run_id"] not in group:
-            out.append(f"concurrency: a {label} shares a group ({group}); it must keep a run of its own")
-        if kind == "pr" and not group.endswith("pr-7"):
-            out.append(f"concurrency: a pull request's group is {group}, not its pr-<n>")
-    if groups["release-line push"] != groups["next release-line push"]:
-        out.append("concurrency: two release-line pushes get different groups; the newer cannot cancel the older")
+        if not group.endswith(ends.get(kind, "-" + github["run_id"])):
+            out.append(f"concurrency: a {label} has the group {group}, not its own kind's")
     return out
 
 
@@ -126,7 +131,7 @@ def ui_tests_apt_errors() -> list[str]:
 def main() -> int:
     jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     errors = []
-    unclassified = set(jobs) - SKIPPED - KEPT - INLINE - NOT_ON_PRS - RELEASE_PRS - MACOS_TRAIN - LANE_LABEL - {HEAVY_GATE}
+    unclassified = set(jobs) - SKIPPED - KEPT - INLINE - NOT_ON_PRS - RELEASE_PRS - MACOS_TRAIN - LANE_LABEL - MERGE_GATE_JOBS - {HEAVY_GATE}
     if unclassified:
         errors.append(f"jobs not classified for docs-only gating: {sorted(unclassified)}")
     for wf in PUSH_ONLY_WORKFLOWS:
@@ -162,7 +167,7 @@ def main() -> int:
         errors.append("windows-shards needs the Linux suite: it must start in parallel with it")
     for name, c in cases.items():
         # A lane pull request runs every heavy job by the same docs-only rule (none is train-only).
-        left_out = NOT_ON_PRS | RELEASE_PRS | MACOS_TRAIN | LANE_LABEL | {HEAVY_GATE}
+        left_out = NOT_ON_PRS | RELEASE_PRS | MACOS_TRAIN | LANE_LABEL | MERGE_GATE_JOBS | {HEAVY_GATE}
         ran = {k for k, j in jobs.items() if k not in left_out and runs(j, c)}
         # INLINE jobs run at job level on every outcome; inline_errors checks their steps.
         want = (SKIPPED | KEPT | INLINE) - (SKIPPED if name == "docs-only PR" else set())
@@ -185,14 +190,7 @@ def main() -> int:
                          ("an extra type", ["opened", "synchronize", "reopened", "ready_for_review", "edited"])):
         if not pr_trigger_errors({"pull_request": {} if types is None else {"types": types}}):
             errors.append(f"pull_request trigger self-test: '{label}' was not caught")
-    # A newer release-line tip cancels the push runs of older tips (lead decision 2026-11-09,
-    # superseding the post-merge rule "every merge keeps its own run, so a red one names its merge
-    # commit"):
-    # a 7-merge train queued about 250 push jobs behind every PR's CI. The train already tested the
-    # exact landed tree, bisecting one train's merges is local, and every PR's own CI and the train
-    # run the shrink gates. Tags, dispatches (the release freeze dispatches on the line), main and
-    # other branches keep a run of their own; pull requests keep their per-PR group.
-    errors += concurrency_errors(workflow.get("concurrency") or {})
+    errors += concurrency_errors(workflow.get("concurrency") or {}) + concurrency_errors(workflow["concurrency"], "off")
     for e in errors:
         print(f"docs-gating: {e}", file=sys.stderr)
     if not errors:

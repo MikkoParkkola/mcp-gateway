@@ -2,27 +2,16 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #
 # The packed lane: ci.yml's Linux checks on eleven machines, none waiting for another (scripts/ci/packed_lane.py says
-# which checks, and which stay with the merge train). It records what it would have said, beside the full run.
-#
-# Off: nothing starts until the repository variable PACKED_LANE is set.
-#   PACKED_LANE=record   runs on a pull request that carries the label `packed-lane`; a red check is written to the
-#                        summary and the record, and the job stays green.
-#   PACKED_LANE=enforce  the same pull requests, and a red check fails the job.
-# The label is needed on purpose. The full run already keeps every machine busy, and a queue model of 16-24 December
-# puts a second lane on every pull request at twice today's wait (docs/adr/ADR-037-packed-lane-and-crate-split.md).
+# which checks, and which only run after the merge). ci.yml calls this file on every pull request into main and the
+# release line, in place of the full run, and its `Merge gate` job is the verdict: a red or missing pack is a red gate.
+# When it runs, and the off switch (the repository variable PACKED_LANE set to `off`), are ci.yml's.
 name: Packed lane
 
 on:
-  pull_request:
-    branches: [docs/ranking-1-release-line, main]
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: packed-lane-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -31,10 +20,6 @@ env:
 jobs:
   pack:
     name: Packed lane (${{ matrix.pack }})
-    if: >-
-      ${{ (vars.PACKED_LANE == 'record' || vars.PACKED_LANE == 'enforce')
-      && contains(github.event.pull_request.labels.*.name, 'packed-lane')
-      && (github.event.action != 'labeled' || github.event.label.name == 'packed-lane') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -72,27 +57,12 @@ jobs:
         run: |
           p="$RUNNER_TEMP"
           while [ "$p" != / ]; do sudo chmod o+x "$p"; p="$(dirname "$p")"; done
-      - name: The lane still matches ci.yml
-        if: matrix.pack == 'checks'
-        run: |
-          python3 scripts/ci/packed_lane.py check
-          python3 scripts/ci/test_packed_lane.py
-          python3 scripts/ci/test_ci_replay.py
-          python3 scripts/dev/extract_crate.py --check
-          python3 scripts/dev/test_extract_crate.py
       - name: Run the pack
         env:
           PACK: ${{ matrix.pack }}
-          MODE: ${{ vars.PACKED_LANE }}
         run: |
           mkdir -p "$RUNNER_TEMP/packed-lane"
-          status=0
-          python3 scripts/ci/packed_lane.py run "$PACK" --record "$RUNNER_TEMP/packed-lane/$PACK.json" || status=$?
-          if [ "$status" -ne 0 ] && [ "$MODE" != enforce ]; then
-            echo "::warning::packed lane, recording only: $PACK is red"
-            exit 0
-          fi
-          exit "$status"
+          python3 scripts/ci/packed_lane.py run "$PACK" --record "$RUNNER_TEMP/packed-lane/$PACK.json"
       - name: Keep the record
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

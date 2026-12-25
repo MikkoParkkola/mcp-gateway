@@ -49,9 +49,9 @@ cargo kani setup
 cargo kani --output-format=terse
 ```
 
-CI runs these proofs (the `Kani` job) on every pull request that is not docs-only,
-merge trains included, so code that does not build under `cfg(kani)` fails its own
-pull request. Under Kani, `assert!` ignores its message arguments: a variable used
+CI runs these proofs (the `Kani` job) after every merge into `main` and the release branch. Run them
+before the merge when a change touches them: code that does not build under `cfg(kani)` turns the
+branch red and is taken back. Under Kani, `assert!` ignores its message arguments: a variable used
 only in an assertion message is unused there and fails the build with
 `unused variable`. Use it outside the message, or do not bind it.
 
@@ -256,31 +256,63 @@ Allowed clippy exceptions (in `Cargo.toml`): `module_name_repetitions`, `must_us
 2. **Verify:** `cargo fmt --all -- --check && cargo clippy --all-features -- -D warnings && cargo test --all-features && python3 benchmarks/token_savings.py --scenario readme --json`
 3. **Document:** Update README.md for user-facing features. Add a changelog fragment (below).
 4. **Open PR** with a clear description of what changed and why.
-5. **CI must pass.** Formatting, clippy pedantic, and the full test suite.
+5. **`Merge gate` must be green.** Formatting, clippy pedantic, and the Linux test suite. The rest runs after the merge.
 
 Smaller PRs are reviewed faster. For large changes, open an issue first.
 
-**What runs where.** Every pull request runs the CI workflow. The container image build and
-CodeQL code scanning run once per merge, on the push to the release branch (and on `main` and
-tags), not on each pull-request push; a pull request into the release branch still builds the
-image when it changes `Dockerfile`, `.dockerignore`, `Cargo.toml`, `Cargo.lock`,
-`deploy/helm/`, the smoke scripts or `docker.yml`. Pull requests into `main` run everything,
-except that a docs-only one skips the image build.
+**What runs where.** A pull request into `main` or the release branch runs the *packed lane*: the
+Linux tests, lints and script checks of `ci.yml` on eleven machines (`scripts/ci/packed_lane.py list`;
+`LEFT` in that file names every job it leaves out, and why). The
+check to look at is `Merge gate`. It is green only when the lane is green. On `main`, the names
+`Tests`, `Clippy (pedantic)` and `Windows check` give the same answer, because branch protection
+asks for them; there `Windows check` does not mean that Windows ran. `main` also still runs its two
+required chart checks and the secret-leak lint.
+The *full run* follows after the merge, on every push to both branches: Windows, macOS, the
+feature combinations, the charts, Kani and the rest, and the Linux checks once more. One full run
+goes on at a time per branch. Pushes that land meanwhile wait together, and the newest one's run
+covers them all.
+A change that needs Windows or macOS to be believed can be tried before the merge: a maintainer
+runs `gh workflow run ci.yml --ref <branch>`.
+**When the full run is red after a merge**, `after-merge.yml` runs its failed jobs once more. If they
+are red again, it opens a pull request that takes back every change since the last green full run.
+That pull request goes through the packed lane and merges like any other. If yours was one of
+several and not at fault, bring it back with `git cherry-pick <commit>` on a fresh branch. Nothing
+is undone, and an issue labelled `after-merge` is opened, when a machine or the network failed, when
+no green full run is known, when one of the changes is a revert or a merge commit, when there are
+more than eight, or when a revert does not apply cleanly. The rules are at the top of
+`scripts/ci/after_merge.py`.
+**Settings this needs**, once, by the owner: `Merge gate` as a required check on both branches; the
+secret `UNDO_TOKEN` (a token for this repository with the rights Contents, Pull requests and
+Workflows, read and write); "Allow GitHub Actions to create and approve pull requests", for an
+undo without that secret; and `after-merge.yml` on `main`, because GitHub starts it from there only.
+Turn it on in this order: set `PACKED_LANE` to `off`, bring these files to both branches, make the
+settings above, and then remove the variable. Before that, a red branch would have nothing to undo it.
+Without `UNDO_TOKEN` the undo pull request waits for a person to approve its checks and merge it.
+**The off switch.** Set the repository variable `PACKED_LANE` to `off`, and everything is as before:
+the full run on every pull request, no packed lane, no undo, and a release-branch push that skips
+what the merge train ran. `Merge gate` then reports the full run. Unset, or any other value, is on.
+The container image build and CodeQL code scanning run once per merge, on the push to the release
+branch (and on `main` and tags), not on each pull-request push; a pull request into the release
+branch still builds the image when it changes `Dockerfile`, `.dockerignore`, `Cargo.toml`,
+`Cargo.lock`, `deploy/helm/`, the smoke scripts or `docker.yml`. A pull request into `main` builds it
+unless it is docs-only.
+Maintainer `throwaway/` branches (red-first and mutation-proof runs, never merged) run only the
+test suite (`Tests (throwaway)`), on a hosted runner until the project's own arm64 runner is
+registered, then on that runner; see `scripts/ci/trusted-runner/`. They have no `Merge gate`, so they
+cannot be merged where it is required.
+**With the off switch**, these rules of the full run on pull requests hold.
 A **docs-only** pull request (every changed file under `docs/`, or a Markdown or text file at
 the repository root, with no root file deleted; `scripts/ci/changed-scope.sh`) skips clippy, feature combinations, Kani,
 formatting, audit, Helm/kind, the upgrade rehearsal and the smoke jobs. Every job that runs tests
 still runs (tests read the docs), as do hygiene, the secret scans, public claims, the release
 ledger and the file-size check. If that decision fails, everything runs.
-Maintainer `throwaway/` branches (red-first and mutation-proof runs, never merged) run only the
-test suite (`Tests (throwaway)`), on a hosted runner until the project's own arm64 runner is
-registered, then on that runner; see `scripts/ci/trusted-runner/`.
-**Heavy checks on pull requests.** A pull request into the release branch runs the four Windows
+*Heavy checks.* A pull request into the release branch runs the four Windows
 shards, Windows clippy (`Windows check`), the feature combinations, the release tooling tests,
 Task SDK recovery, gws dry-run, Linux keychain, Kani and the upgrade rehearsal on its own CI, the
 same jobs its merge train runs, so a Windows or feature-gating break fails the pull request that
 made it. A docs-only pull request skips the ones the docs-only rule skips. The merge train still
 judges all of them (`Heavy checks (merge train)`).
-**The `os-sensitive` label.** A pull request into the release branch skips the macOS test shards;
+*The `os-sensitive` label.* A pull request into the release branch skips the macOS test shards;
 the merge train runs them. Label a pull request `os-sensitive` when it touches file
 paths, temporary directories, file permissions or ACLs, sockets, process spawning or signals, or
 code under `cfg(windows)`, `cfg(unix)` or `target_os`: it then runs the macOS lib shard on its own
@@ -297,7 +329,7 @@ a process errno (`SIGTERM`, `Signal::`, `kill_process(`, `start_kill`, `.kill()`
 `setsid`, `waitid`, `try_wait`, `child.wait(`, `Errno::CHILD` and the other words in
 `OS_PROC_WORDS` in `scripts/ci/os_sensitive_diff.py`); its message gives the `gh pr edit` command.
 A change with no such word beside unchanged process code is not caught; the merge train still is.
-**The `os-int` label.** A pull request whose diff adds or removes a Rust or TOML line that names
+*The `os-int` label.* A pull request whose diff adds or removes a Rust or TOML line that names
 the secret store, the keychain or a file lock (`secret_store`, `SecretStore`, `keychain`,
 `security_framework`, `fs_lock`, `flock`, `fcntl`, `keyring`, `fd-lock`, `lock_shared`; the
 crate names also with a hyphen) must carry `os-int`: the check

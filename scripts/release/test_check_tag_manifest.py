@@ -821,6 +821,15 @@ def artifact_keys(block, keys):
     return found
 
 
+NOT_A_LANE_PULL = (
+    "${{ !(github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' "
+    "&& (github.base_ref == 'main' || github.base_ref == 'docs/ranking-1-release-line')) "
+    "&& !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' "
+    "&& github.event.pull_request.head.repo.full_name == github.repository "
+    "&& startsWith(github.head_ref, 'throwaway/')) }}"
+)
+
+
 class WorkflowWiring(unittest.TestCase):
     """The gate is only worth what the workflows calling it are wired to do.
 
@@ -2375,16 +2384,13 @@ class WorkflowWiring(unittest.TestCase):
         body = jobs("ci.yml").get("package-tests")
         self.assertIsNotNone(body, "ci.yml has no package-tests job")
         self.assertNotRegex(body, r"(?m)^ {4}continue-on-error:", "package-tests must block")
-        # The one condition allowed is the throwaway skip every other ci.yml job
-        # carries: a same-repo `throwaway/` PR is never merged and runs only
-        # `Tests (throwaway)`. Anything else would let some ref merge unbuilt.
+        # The two conditions allowed are the ones every ci.yml job of the full
+        # run carries: a pull request that runs the packed lane instead (the
+        # push after its merge runs this job, and release.yml waits for that
+        # run), and a same-repo `throwaway/` PR, which is never merged. Anything
+        # else would let some ref reach a release unbuilt.
         conditions = re.findall(r"(?m)^ {4}if:\s*(.*)$", body)
-        throwaway_only = (
-            "${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' "
-            "&& github.event.pull_request.head.repo.full_name == github.repository "
-            "&& startsWith(github.head_ref, 'throwaway/')) }}"
-        )
-        self.assertIn(conditions, ([], [throwaway_only]), "package-tests must run on every ref but throwaway PRs")
+        self.assertIn(conditions, ([], [NOT_A_LANE_PULL]), "package-tests: no other ref may skip it")
         built = [c for b in steps("ci.yml", "package-tests") for c in joined(b)]
         self.assertTrue(any(re.search(r"scripts/ci/packaged-tests\.sh\s+build\b", c) for c in built), built)
         self.assertIn("package-tests", needs_of(jobs("ci.yml")["docker-build"]) or "")
@@ -2785,15 +2791,8 @@ class WorkflowWiring(unittest.TestCase):
         checks = jobs("ci.yml").get("release-signing-checks")
         self.assertIsNotNone(checks, "ci.yml has no release-signing-checks job")
         self.assertNotRegex(checks, r"(?m)^ {4}continue-on-error:")
-        throwaway_only = (
-            "${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' "
-            "&& github.event.pull_request.head.repo.full_name == github.repository "
-            "&& startsWith(github.head_ref, 'throwaway/')) }}"
-        )
-        self.assertIn(
-            re.findall(r"(?m)^ {4}if:\s*(.*)$", checks), ([], [throwaway_only]),
-            "release-signing-checks must run on every ref but throwaway PRs",
-        )
+        conditions = re.findall(r"(?m)^ {4}if:\s*(.*)$", checks)
+        self.assertIn(conditions, ([], [NOT_A_LANE_PULL]), "release-signing-checks: the lane holds it; no other ref may skip it")
         for script in ("test_check_release_assets.py", "test_sign_release_assets.py", "test_refuse_published_release.py"):
             self.assertIn(f"scripts/release/{script}", checks)
         self.assertIn("release-signing-checks", needs_of(jobs("ci.yml")["docker-build"]) or "")
@@ -2837,6 +2836,7 @@ class WorkflowWiring(unittest.TestCase):
         release_jobs = jobs("release.yml")
         self.assertIn("uses: ./.github/workflows/mrtr7b-full-burst.yml", release_jobs.get("mrtr7b-full-burst", ""))
         self.assertIn("mrtr7b-full-burst", needs_of(release_jobs["verify"]) or "", "verify must wait for the full burst")
+        self.assertIn("full-run", needs_of(release_jobs["verify"]) or "", "verify must wait for a green full run")
 
     def test_the_release_installs_the_packaged_crate_unlocked(self):
         # `cargo install mcp-gateway` ignores Cargo.lock, so the release must

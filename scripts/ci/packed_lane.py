@@ -5,8 +5,9 @@
 
 Most of a pull request's time in CI is waiting for a machine, and a job that `needs` another waits twice. So the lane
 runs the same steps, packed: no pack needs another, nothing is handed over between machines, and a lib test part is
-built and run in one place. It chooses no tests: a pack runs everything its jobs run. What it leaves to the merge
-train is LEFT, each with its reason.
+built and run in one place. It chooses no tests: a pack runs everything its jobs run. It is what a pull request into
+main or the release line runs before the merge; ci.yml's `Merge gate` reports it. What it leaves to the full run after
+the merge is LEFT, each with its reason.
 
 It holds no copy of a check. A pack names jobs of .github/workflows/ci.yml, and their `run:` steps are read from
 there at run time, so a changed check changes here too. `check` fails when ci.yml has a job that neither PACKS nor
@@ -40,7 +41,7 @@ LANE = ROOT / ".github/workflows/packed-lane.yml"
 # pack -> the ci.yml jobs it runs, in order: a job id, `id:matrix-value`, or `lib-part:K` (a lib test part, built and
 # run in place through shard_tests.run_built_parts, the way the macOS legs do it).
 PACKS: dict[str, tuple[str, ...]] = {
-    "checks": ("os-int-label", "fmt", "file-size-ceiling", "secret-leak-lint", "doc-backticks", "registry-packages", "event-source-scope",
+    "checks": ("fmt", "file-size-ceiling", "secret-leak-lint", "doc-backticks", "registry-packages", "event-source-scope",
                "control-drift-probes", "unlocked-install-checker", "release-signing-checks", "release-criteria", "audit",
                "timing-asserts", "request-panics", "orphan-test-modules", "capability-pins", "public-repo-hygiene",
                "public-claims"),
@@ -55,12 +56,14 @@ PACKS: dict[str, tuple[str, ...]] = {
     "int-a": ("test-shards:int-a", "service-template-smoke", "usability-smoke"),
     "int-b": ("test-shards:int-b",),
 }
-# Every other job of ci.yml, with why the lane does not run it. All of these still run before a merge, in the train.
+# Every other job of ci.yml, with why the lane does not run it. All of these run after the merge, in the full run.
 _FOLD = "folds other jobs' results; runs no check"
 _OS = "needs a Windows or macOS machine"
 _PUBLISH = "runs outside pull requests, or publishes"
-_HELM = "charts: rarely red, and a pull request that touches them shows it in the train"
+_HELM = "charts: rarely red; main requires two of them by name, and there ci.yml still runs those two"
 LEFT: dict[str, str] = {
+    "os-int-label": "asks for the label that starts a macOS run on a pull request, which only the off switch does",
+    "packed-lane": "the lane itself", "merge-gate": _FOLD,
     "scope": "decides about docs-only changes; the lane does not narrow",
     "clippy-pedantic": _FOLD, "windows-check": _FOLD, "heavy-gate": _FOLD, "macos-check": _FOLD, "test": _FOLD,
     "windows-shards": _OS, "windows-clippy": _OS, "windows-lib-build": _OS, "windows-lib-shards": _OS,
@@ -68,7 +71,7 @@ LEFT: dict[str, str] = {
     "linux-lib-build": "builds for other machines; each lib pack builds its own part",
     "linux-lib-union": "compares the lists of all five parts, which no one machine of the lane holds",
     "linux-gateway-bin": "builds for other machines; the pack that needs the binary builds it",
-    "test-shards-lib": "its tests are the lib packs; its assembled-guide and refusal rows run in the train",
+    "test-shards-lib": "its tests are the lib packs; its assembled-guide and refusal rows run after the merge",
     "test-throwaway-hosted": _PUBLISH, "test-trusted": _PUBLISH, "binary-signing-rehearsal": _PUBLISH,
     "binary-sbom-rehearsal": _PUBLISH, "packaged-suite-rehearsal": _PUBLISH, "docker-manifest": _PUBLISH,
     "helm-chart-publish": _PUBLISH,
@@ -84,9 +87,9 @@ LEFT: dict[str, str] = {
 # Actions a packed job may use: the lane's workflow has already done them (packed-lane.yml).
 PROVIDED = ("actions/checkout@", "dtolnay/rust-toolchain@", "Swatinem/rust-cache@", "astral-sh/setup-uv@",
             "./.github/actions/add-swap")
-# Steps of a packed job the lane leaves out, by the start of their name: the shadow record of test selection, and a look
-# at the repository's label list that needs a token the lane does not hold (the diff's own label is checked).
-SKIPPED_STEPS = ("Affected tests", "Upload the affected tests record", "Memory tripwire", "The os-int label exists")
+# Steps of a packed job the lane leaves out, by the start of their name: the shadow record of test selection, and a
+# look back at memory that belongs to a machine of its own.
+SKIPPED_STEPS = ("Affected tests", "Upload the affected tests record", "Memory tripwire")
 # The lib part whose sandbox rows need a built gateway (PREVIEW_SANDBOX_GATEWAY_BIN), from where those rows sit.
 SANDBOX_ROWS = "src/preview_sandbox"
 
@@ -329,11 +332,20 @@ def setup_problems(name: str, job: dict, lane: dict) -> list[str]:
 
 
 def lane_problems(text: str) -> list[str]:
-    """The workflow runs every pack, once, and stays off until it is switched on."""
-    job = next(iter(yaml.safe_load(text)["jobs"].values()))
+    """The workflow runs every pack, once, whenever ci.yml calls it, and nothing in it can pass without running."""
+    doc = yaml.safe_load(text)
+    job = next(iter(doc["jobs"].values()))
     listed = job["strategy"]["matrix"]["pack"]
     out = [f"packed-lane.yml lists packs {listed}, packed_lane.py has {list(PACKS)}"] * (listed != list(PACKS))
-    return out + ["packed-lane.yml starts without the PACKED_LANE variable"] * ("vars.PACKED_LANE == " not in str(job.get("if")))
+    if list(doc.get(True) or doc.get("on") or {}) != ["workflow_call"]:  # PyYAML reads `on` as True
+        out.append("packed-lane.yml must start only when ci.yml calls it, or a pull request gets two lanes")
+    # A pack that is skipped, allowed to fail or cut short would leave the lane green with a check not run.
+    for key in ("if", "continue-on-error", "needs"):
+        out += [f"packed-lane.yml: the pack job has `{key}:`"] * (key in job)
+    ran = [s for s in job["steps"] if "packed_lane.py run" in str(s.get("run", ""))]
+    if len(ran) != 1 or {"if", "continue-on-error"} & set(ran[0]):
+        out.append("packed-lane.yml: exactly one step runs the pack, with no condition and no allowance")
+    return out
 
 
 def main(argv: list[str]) -> int:

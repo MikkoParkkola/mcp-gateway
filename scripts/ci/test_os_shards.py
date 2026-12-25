@@ -32,6 +32,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gating_ctx import LANE_SKIP, LANE_SKIP_LINE  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 JOBS = {  # os: (shard job, aggregate job, aggregate name, shard name prefix)
     "linux": ("test-shards", "test", "Tests", "Linux shard "),
@@ -61,6 +64,10 @@ SHARED_CALL = {
 TRAIN_SKIP = ("!(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line'"
               " && github.event.pull_request.head.repo.full_name == github.repository"
               " && startsWith(github.head_ref, 'train/'))")
+# A name main requires also reports before a merge, where the packed lane stands in for the shards: its aggregate needs
+# the lane too, and leaves the shards' "the lane decides here" clause out (`Tests`), or keeps it for the release line
+# alone (`Windows check`). macOS check is required nowhere, so it skips with its shards.
+STANDS_IN = {"test": "", "windows-check": LANE_SKIP_LINE + " && "}
 # `matrix.shard == 'x'` in any spacing or quoting an expression accepts.
 # The os-sensitive label's clause, as ci.yml's OS jobs spell it (test_os_label_routing.py
 # checks what it routes).
@@ -251,14 +258,15 @@ def workflow_problems(jobs: dict, st) -> list[str]:
         # scope: the macOS jobs read its line_push_docs_only; it is a routing input, not a shard.
         needs = [n for n in needs if n != "scope"]
         want = [shard_key, *EXTRA_NEEDS.get(agg_key, [])]
-        if sorted(needs) != sorted(want):
+        if sorted(needs) != sorted(want + ["packed-lane"] * (agg_key in STANDS_IN)):
             out.append(f"{agg_key}: needs {needs}, want {want}")
         guard = str(shard.get("if", "")).strip()
         if guard.startswith("${{") and guard.endswith("}}"):
             guard = guard[3:-2].strip()
         # A shard job that needs scope carries !cancelled() itself; its aggregates add their own.
         guard = guard.removeprefix("!cancelled() && ")
-        if str(agg.get("if", "")).replace(" ", "") != ("${{ !cancelled() && " + guard + " && " + TRAIN_SKIP + " }}").replace(" ", ""):
+        agg_guard = guard.replace(LANE_SKIP + " && ", STANDS_IN[agg_key]) if agg_key in STANDS_IN else guard
+        if str(agg.get("if", "")).replace(" ", "") != ("${{ !cancelled() && " + agg_guard + " && " + TRAIN_SKIP + " }}").replace(" ", ""):
             out.append(f"{agg_key}: if must be !cancelled(), the shards' own guard and the merge-train skip, exactly")
         for extra in EXTRA_NEEDS.get(agg_key, []):
             if extra == shared_key or extra in UNION_JOBS:
@@ -293,7 +301,8 @@ def workflow_problems(jobs: dict, st) -> list[str]:
         verdict = [" ".join(l.strip() for l in s.get("run", "").splitlines() if l.strip() and not l.strip().startswith("#"))
                    for s in steps]
         expects = [str((s.get("env") or {}).get("ROLLUP_EXPECTS", "")).split() for s in steps]
-        if verdict != ["python3 scripts/ci/check_needs.py $ROLLUP_EXPECTS"] or expects != [want]:
+        allowed = "--allow-skipped packed-lane " * (agg_key in STANDS_IN)
+        if verdict != [f"python3 scripts/ci/check_needs.py {allowed}$ROLLUP_EXPECTS"] or expects != [want]:
             out.append(f"{agg_key}: verdict step {verdict} with ROLLUP_EXPECTS {expects} must pass exactly {want}")
         envs = [s.get("env", {}).get("NEEDS") for s in agg.get("steps", []) if "run" in s]
         if "${{ toJSON(needs) }}" not in envs:

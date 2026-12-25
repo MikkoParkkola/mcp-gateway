@@ -164,6 +164,27 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
         run: python3 scripts/release/check_scope_acceptance.py --publish-check
 
+  # A pull request runs the packed lane only, so Windows, macOS, the feature combinations and the charts answer after
+  # the merge (ci.yml, feature-combos.yml). This holds the release until both are green on exactly this commit, from a
+  # push or a dispatch. With pushes run in batches, a commit in the middle of one has no run of its own: start one
+  # with `gh workflow run ci.yml --ref <branch>` and the same for feature-combos.yml. An API that does not answer
+  # fails the job too.
+  full-run:
+    name: The full run is green on this commit
+    needs: resolve
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The full run is green on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/after_merge.py release "$GITHUB_SHA"
+
   task-sdk-recovery:
     needs: resolve
     uses: ./.github/workflows/task-sdk-recovery.yml
@@ -192,7 +213,7 @@ jobs:
     uses: ./.github/workflows/unlocked-install.yml
 
   verify:
-    needs: [security-gate, secret-leak-lint, release-criteria, task-sdk-recovery, mrtr7b-full-burst, unlocked-install]
+    needs: [security-gate, secret-leak-lint, release-criteria, full-run, task-sdk-recovery, mrtr7b-full-burst, unlocked-install]
     runs-on: ubuntu-latest
     # Every publishing job reads these to decide stable vs prerelease channel.
     # `needs` exposes only direct dependencies, so each consumer names `verify`

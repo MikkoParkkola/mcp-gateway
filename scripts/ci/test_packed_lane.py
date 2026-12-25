@@ -18,7 +18,8 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import packed_lane as lane  # noqa: E402
 import shard_tests  # noqa: E402
-from test_throwaway_routing import evaluate  # noqa: E402
+from gating_ctx import as_train, ctx, runs  # noqa: E402
+from test_throwaway_routing import RELEASE_LINE, REPO  # noqa: E402
 
 PARTS = shard_tests.part_count()
 
@@ -72,32 +73,40 @@ class Placement(unittest.TestCase):
             self.assertIn(part, text)
 
 
-class Off(unittest.TestCase):
-    """Nothing starts until the variable is set, and then only on a labelled pull request."""
+class Workflow(unittest.TestCase):
+    """packed-lane.yml, which ci.yml calls. When it is called is test_merge_gate.py's."""
 
-    def starts(self, variable: str | None, labels: tuple[str, ...], action: str = "synchronize", label: str = "") -> bool:
-        job = next(iter(yaml.safe_load(lane.LANE.read_text(encoding="utf-8"))["jobs"].values()))
-        event = {"action": action, "label": {"name": label}, "pull_request": {"labels": [{"name": x} for x in labels]}}
-        return evaluate(job["if"], {"vars": {"PACKED_LANE": variable} if variable else {}, "github": {"event": event}})
+    text = lane.LANE.read_text(encoding="utf-8")
 
-    def test_off_by_default(self) -> None:
-        self.assertFalse(self.starts(None, ("packed-lane",)))
-        self.assertFalse(self.starts("off", ("packed-lane",)))
+    def test_the_tree_is_clean(self) -> None:
+        self.assertEqual(lane.lane_problems(self.text), [])
+        self.assertEqual(yaml.safe_load(self.text)["permissions"], {"contents": "read"})
 
-    def test_only_a_labelled_pull_request(self) -> None:
-        for mode in ("record", "enforce"):
-            self.assertFalse(self.starts(mode, ("other",)))
-            self.assertTrue(self.starts(mode, ("other", "packed-lane")))
+    def test_a_pack_that_could_pass_without_running_is_named(self) -> None:
+        job = "    runs-on: ubuntu-24.04\n"
+        step = "      - name: Run the pack\n"
+        for name, text in {
+            "a trigger of its own": self.text.replace("  workflow_call:\n", "  workflow_call:\n  pull_request:\n"),
+            "a condition on the job": self.text.replace(job, job + "    if: github.event_name == 'push'\n"),
+            "an allowance on the job": self.text.replace(job, job + "    continue-on-error: true\n"),
+            "a condition on the step": self.text.replace(step, step + "        if: matrix.pack != 'checks'\n"),
+            "an allowance on the step": self.text.replace(step, step + "        continue-on-error: true\n"),
+            "a pack left out": self.text.replace("lib-5, ", ""),
+        }.items():
+            with self.subTest(name):
+                self.assertNotEqual(text, self.text)
+                self.assertNotEqual(lane.lane_problems(text), [])
 
-    def test_another_label_does_not_start_it_again(self) -> None:
-        self.assertFalse(self.starts("record", ("packed-lane", "bug"), "labeled", "bug"))
-        self.assertTrue(self.starts("record", ("packed-lane",), "labeled", "packed-lane"))
-
-    def test_it_holds_no_write_right_and_no_second_wait(self) -> None:
-        doc = yaml.safe_load(lane.LANE.read_text(encoding="utf-8"))
-        self.assertEqual(doc["permissions"], {"contents": "read"})
-        self.assertEqual([j for j in doc["jobs"].values() if "needs" in j], [])
-        self.assertEqual(lane.lane_problems(lane.LANE.read_text(encoding="utf-8")), [])
+    def test_no_packed_job_has_a_condition_the_lane_would_override(self) -> None:
+        # The lane reads a job's steps, not its `if:`. So a job may be packed only if every pull request runs it.
+        jobs = lane.jobs()
+        for base in ("main", RELEASE_LINE):
+            for repo in (REPO, "someone/fork"):
+                c = as_train(ctx("pull_request", "success", "false"), head="feature/x", repo=repo)
+                c["github"]["base_ref"] = base
+                for name in (n.partition(":")[0] for pack in lane.PACKS.values() for n in pack):
+                    if name != "lib-part":
+                        self.assertTrue(runs(jobs[name], c), (name, base, repo))
 
 
 class Running(unittest.TestCase):

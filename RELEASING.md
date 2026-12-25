@@ -153,10 +153,11 @@ owner's decision, not this runbook's.
 Also check the manual item `release.yml` names in its `secret-leak-lint` comment: no open
 P0/P1 security tickets in the tracker. No gate automates that.
 
-`ci.yml` runs on pushes to `main` and on pull requests, not on pushes to the release
-branch. That makes the step 2 dispatch the run that exercises the full suite (including
-`public-claims` and the helm/usability smoke jobs that `docker-build` needs) on the exact
-commit. Tag that commit and no other.
+`release.yml` refuses a tag whose commit has no green full run (its job `The full run is green on
+this commit`): both `ci.yml` and `feature-combos.yml` must be green on exactly that commit, from a
+push or a dispatch. Pushes to the release branch run in batches, so a commit in the middle of one
+has no run of its own. The step 2 dispatch covers `ci.yml`; `gh workflow run feature-combos.yml
+--ref docs/ranking-1-release-line` covers the other. Tag that commit and no other.
 
 ### 2. Rehearse the container publish (NFR.PKG.1, before the tag)
 

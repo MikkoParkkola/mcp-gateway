@@ -70,5 +70,42 @@ class Queue(unittest.TestCase):
         self.assertEqual([(x["q_start"] - x["q_made"]) / 60 for x in t], [9, 0])
 
 
+
+class Aftermath(unittest.TestCase):
+    """Which merged pull requests the packed lane would have let through red, and for how long."""
+
+    PACKED = "Format"
+    LATER = "Windows clippy"
+
+    def look(self, *runs: list[dict], conclusion: str = "failure") -> tuple[int, int, int]:
+        filler = [job(f"Kani {n}", 0, 1, 2) for n in range(31)]
+        mine = [{**run(jobs + filler, conclusion=conclusion), "created_at": stamp(n)} for n, jobs in enumerate(runs)]
+        sure, possible, seen = replay.reached(mine, {"feat/x"})
+        return len(sure), len(possible), seen
+
+    def test_a_red_that_only_the_full_run_holds_reaches_the_branch(self) -> None:
+        self.assertEqual(self.look([job(self.PACKED, 0, 1, 2), job(self.LATER, 0, 1, 2, "failure")]), (1, 0, 1))
+
+    def test_a_cancelled_packed_check_makes_it_only_possible(self) -> None:
+        self.assertEqual(self.look([job(self.PACKED, 0, 1, 2, "cancelled"), job(self.LATER, 0, 1, 2, "failure")]), (0, 1, 1))
+
+    def test_a_red_lane_is_not_merged_and_the_next_run_is_looked_at(self) -> None:
+        red = [job(self.PACKED, 0, 1, 2, "failure"), job(self.LATER, 0, 1, 2, "failure")]
+        green = [job(self.PACKED, 0, 1, 2), job(self.LATER, 0, 1, 2)]
+        self.assertEqual(self.look(red, green), (0, 0, 1))
+        # It is merged at the first green lane, so a later red one no longer counts.
+        self.assertEqual(self.look(green, [job(self.PACKED, 0, 1, 2), job(self.LATER, 0, 1, 2, "failure")]), (0, 0, 1))
+
+    def test_a_check_that_only_a_pull_request_has_does_not_count(self) -> None:
+        self.assertEqual(self.look([job(self.PACKED, 0, 1, 2), job(next(iter(replay.PULL_ONLY)), 0, 1, 2, "failure")]), (0, 0, 1))
+
+    def test_a_branch_that_was_never_merged_does_not_count(self) -> None:
+        self.assertEqual(replay.reached([run([job(self.LATER, 0, 1, 2, "failure")] * 40, "feat/y")], {"feat/x"})[2], 0)
+
+    def test_batches_take_what_came_in_while_a_run_was_on(self) -> None:
+        sizes, waits = replay.batches([0, 10, 20, 300], 100)
+        self.assertEqual((sizes, waits), ([1, 2, 1], [0, 90, 80, 0]))
+
+
 if __name__ == "__main__":
     unittest.main()

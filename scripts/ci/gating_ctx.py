@@ -97,7 +97,15 @@ HEAVY_JUDGED = {
 HEAVY_GATE = "heavy-gate"
 BINARY_STEPS = ("Build the shipped binary", "Verify pins with cap validate (real files accepted, tampered copy refused)")
 
-# Skipped on a push to the release line (merge skew); every other job
+# The packed lane and the verdict that replaces the full run before a merge. Checked by test_merge_gate.py.
+MERGE_GATE_JOBS = {"packed-lane", "merge-gate"}
+# How ci.yml's conditions say "the packed lane decides here, so this job does not run": in both branches, or, for a
+# job whose name main requires, on the release line alone.
+_LANE = "github.event_name == 'pull_request' && vars.PACKED_LANE != 'off' && "
+LANE_SKIP = f"!({_LANE}(github.base_ref == 'main' || github.base_ref == '{RELEASE_LINE}'))"
+LANE_SKIP_LINE = f"!({_LANE}github.base_ref == '{RELEASE_LINE}')"
+
+# With the off switch (PACKED_LANE=off), skipped on a push to the release line (merge skew); every other job
 # that runs on a pull request also runs on that push, so a check two green PRs
 # break together goes red on the merge. Each skip names what covers it instead.
 POST_MERGE_SKIPPED = {
@@ -121,6 +129,7 @@ POST_MERGE_SKIPPED = {
     "helm-supply-chain", "helm-airgap", "k8s-kind-rollback", "gws-dry-run", "task-sdk-recovery",
     "linux-keychain",
 }
+# Without the switch nothing is skipped there: the push is the full run (test_merge_gate.py).
 POST_MERGE_PUSH = {"event_name": "push", "ref": f"refs/heads/{RELEASE_LINE}"}
 
 
@@ -177,13 +186,16 @@ def step_runs(step: dict, c: dict) -> bool:
     return cond is True or bool(evaluate(str(cond), c))
 
 
-def ctx(event: str, scope_result: str, docs_only: str | None) -> dict:
+def ctx(event: str, scope_result: str, docs_only: str | None, switch: str = "off") -> dict:
+    """An event as ci.yml sees it. `switch` is the repository variable PACKED_LANE. It is `off` here because these
+    tests hold the full run's routing, which a pull request has only with the off switch; what replaces it before a
+    merge, and what a push runs without the switch, is test_merge_gate.py's."""
     g = {"repository": REPO, "event_name": event, "ref": "refs/heads/x",
          "base_ref": RELEASE_LINE if event == "pull_request" else "",
          "head_ref": "feature/x" if event == "pull_request" else "",
          "event": {"pull_request": {"head": {"repo": {"full_name": REPO}}}} if event == "pull_request" else {}}
     outputs = {} if docs_only is None else {"docs_only": docs_only}
-    return {"github": g, "vars": {}, "inputs": {},
+    return {"github": g, "vars": {"PACKED_LANE": switch} if switch else {}, "inputs": {},
             "needs": {"scope": {"result": scope_result, "outputs": outputs}},
             "_status": {"cancelled": False, "success": scope_result == "success",
                         "failure": scope_result == "failure"}}

@@ -2157,12 +2157,12 @@ CASES += [
 # The full burst every per-PR job skips gates the release (MIK-7534).
 CASES += [
     ("release-verify-drops-the-full-burst", "release.yml",
-     "needs: [security-gate, secret-leak-lint, release-criteria, task-sdk-recovery, mrtr7b-full-burst, unlocked-install]\n",
-     "needs: [security-gate, secret-leak-lint, release-criteria, task-sdk-recovery, unlocked-install]\n", CAUGHT),
-    # The unlocked install of the packaged crate gates the release too.
+     "needs: [security-gate, secret-leak-lint, release-criteria, full-run, task-sdk-recovery, mrtr7b-full-burst, unlocked-install]\n",
+     "needs: [security-gate, secret-leak-lint, release-criteria, full-run, task-sdk-recovery, unlocked-install]\n", CAUGHT),
+    ("release-verify-drops-the-full-run", "release.yml", "release-criteria, full-run, ", "release-criteria, ", CAUGHT),
     ("release-verify-drops-the-unlocked-install", "release.yml",
-     "needs: [security-gate, secret-leak-lint, release-criteria, task-sdk-recovery, mrtr7b-full-burst, unlocked-install]\n",
-     "needs: [security-gate, secret-leak-lint, release-criteria, task-sdk-recovery, mrtr7b-full-burst]\n", CAUGHT),
+     "needs: [security-gate, secret-leak-lint, release-criteria, full-run, task-sdk-recovery, mrtr7b-full-burst, unlocked-install]\n",
+     "needs: [security-gate, secret-leak-lint, release-criteria, full-run, task-sdk-recovery, mrtr7b-full-burst]\n", CAUGHT),
     ("unlocked-install-no-longer-callable", "unlocked-install.yml", "  workflow_call:\n", "", CAUGHT),
     ("unlocked-install-installs-locked", "unlocked-install.yml",
      "packaged-tests.sh install-unlocked", "packaged-tests.sh build", CAUGHT),
