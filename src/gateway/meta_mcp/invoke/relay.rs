@@ -257,7 +257,8 @@ impl super::BridgeDispatcher<'_> {
 }
 
 /// One result staged for recording, committed only once it is delivered.
-/// It holds the capped recording text, never the whole result.
+/// It holds the capped recording text, or on a [`holding`] route the answer
+/// itself until then.
 #[cfg_attr(not(feature = "firewall"), allow(dead_code))]
 struct Receipt {
     key: String,
@@ -522,6 +523,10 @@ fn receipt_with(
         // `MIK-8066.BIG.3` F1: a step past the plan bound reserves its
         // caller's sketch position at staging.
         s.set_caller(who.key);
+        // Held whatever the action is now: the delivery alone reads it.
+        if !in_plan && RELAY_HOLDS.try_with(|()| ()).is_ok() {
+            return fw.held_delivery(server, tool, value);
+        }
         fw.receipt_digest(server, tool, &value, in_plan.then_some(s))
     })?;
     Some(Receipt {

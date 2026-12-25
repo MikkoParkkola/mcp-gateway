@@ -176,6 +176,13 @@ impl Firewall {
         digest
     }
 
+    /// The inferred fact of `result`, its text not read; `None` without a
+    /// relay detector.
+    pub(in super::super) fn inferred_fact(&self, result: &Value) -> Option<bool> {
+        self.relay_detector()?;
+        Some(context_integrity_sensitive(result))
+    }
+
     fn digest_with(
         &self,
         server: &str,
@@ -275,6 +282,18 @@ impl Firewall {
         if twice {
             return;
         }
+        // A held answer is read here and nowhere earlier: the action is known
+        // to record, and the answer's first byte has not left.
+        let read;
+        let digest = if digest.is_held() {
+            let Some(taken) = self.read_held(digest) else {
+                return;
+            };
+            read = taken;
+            &read
+        } else {
+            digest
+        };
         let source = format!("{server}:{tool}");
         // The source identity and inferred fact are held; the lists decide
         // retention only.

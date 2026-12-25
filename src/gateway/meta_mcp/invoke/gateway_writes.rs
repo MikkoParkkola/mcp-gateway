@@ -395,6 +395,14 @@ pub(super) fn suspended<T>(f: impl FnOnce() -> T) -> T {
     GATEWAY_WRITES.sync_scope(RefCell::new(Writes::default()), f)
 }
 
+/// Run `f` as if inside the call that left `record`: an answer read at its
+/// delivery is read after that call's own scope has ended.
+#[cfg(feature = "firewall")]
+pub(super) fn under<T>(record: &WriteRecord, f: impl FnOnce() -> T) -> T {
+    let list = record.0.clone();
+    GATEWAY_WRITES.sync_scope(RefCell::new(Writes { next: 0, list }), f)
+}
+
 /// Run `delivery` with a write record, beside its receipt collector.
 ///
 /// Not an `async fn`: one would hold `delivery` twice (as its argument and

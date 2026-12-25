@@ -130,6 +130,7 @@ impl DeliveryDigest {
             leaf_hashes: None,
             cut_charge: None,
             cut_lost: false,
+            held: None,
         };
         kept.with_original(detector, found, original, retained, &HashSet::new())
     }
@@ -193,6 +194,7 @@ impl DeliveryDigest {
             leaf_hashes: None,
             cut_charge: None,
             cut_lost: false,
+            held: None,
         }
     }
 

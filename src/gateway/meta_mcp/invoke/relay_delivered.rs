@@ -120,6 +120,14 @@ impl MetaMcp {
                 *receipts = staged;
                 return;
             }
+            // The answer changed under the receipt: read before the change is
+            // applied to it, as on every other route.
+            #[cfg(feature = "firewall")]
+            if let Some(fw) = &self.firewall {
+                for receipt in &mut staged {
+                    receipt.digest.read_now(fw);
+                }
+            }
             #[cfg(feature = "firewall")]
             if shape == AnswerShape::InvokeWrapped
                 && staged.len() == 1
@@ -198,6 +206,17 @@ impl MetaMcp {
             }
             let _ = RELAY_RECEIPTS.try_with(|receipts| {
                 let mut receipts = receipts.borrow_mut();
+                // Held: the final answer goes along and is read at delivery.
+                if let [one] = receipts.as_mut_slice()
+                    && one.digest.is_held()
+                {
+                    let answer = FinalAnswer::of(result, stamps, shape);
+                    one.digest.read_through(Box::new(answer));
+                    return;
+                }
+                for receipt in receipts.iter_mut() {
+                    receipt.digest.read_now(fw);
+                }
                 // MIK-7998: a wrapper no longer in the gateway's print keeps
                 // its staged receipt, kept to the text delivered.
                 if shape.as_built(result) == AnswerShape::InvokeWrapped
@@ -372,19 +391,35 @@ fn keep_to_rewritten(
     let [one] = receipts.as_mut_slice() else {
         return;
     };
+    match kept_to_rewritten(fw, std::mem::take(&mut one.digest), one.step, text) {
+        Some(kept) => one.digest = kept,
+        None => receipts.clear(),
+    }
+}
+
+/// [`keep_to_rewritten`] for one digest; `None` when the text is over the
+/// bound.
+#[cfg(feature = "firewall")]
+fn kept_to_rewritten(
+    fw: &crate::security::firewall::Firewall,
+    digest: crate::security::firewall::DeliveryDigest,
+    step: Option<u32>,
+    text: &str,
+) -> Option<crate::security::firewall::DeliveryDigest> {
     // Field by field when that fits the bound, else the whole text as one
     // leaf, as before the fields were read (MIK-8043.JOIN.4).
     let read = rewritten_answer(text);
     let flat = Value::String(unescape(text));
     let staged = super::RELAY_STAGED.try_with(|s| fw.delivered_preferring(&read, &flat, Some(s)));
-    match staged.unwrap_or_else(|_| fw.delivered_preferring(&read, &flat, None)) {
-        Some(delivered) => {
-            let digest = std::mem::take(&mut one.digest);
-            one.digest = fw.retain_delivered(digest, &delivered, one.step);
-        }
-        None => receipts.clear(),
-    }
+    let delivered = staged.unwrap_or_else(|_| fw.delivered_preferring(&read, &flat, None))?;
+    Some(fw.retain_delivered(digest, &delivered, step))
 }
+
+#[cfg(feature = "firewall")]
+#[path = "relay_held.rs"]
+mod held;
+#[cfg(feature = "firewall")]
+use held::FinalAnswer;
 
 /// `MIK-8043.JOIN.4`: a rewritten wrapper as the caller reads it, member by
 /// member. The pretty print puts every scalar on its own line and a JSON
