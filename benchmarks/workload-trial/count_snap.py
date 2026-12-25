@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""Context switches, CPU ticks and thread count summed over every task of one
-process, and the switches of each thread: count_snap.py <pid> <out.json>.
-Throwaway, diagnostic."""
+"""Counters of one process, summed over its live threads: context switches (and
+each thread's own), user and system ticks, nanoseconds on a processor and
+waiting for one (schedstat): count_snap.py <pid> <out.json>. Throwaway,
+diagnostic. /proc/<pid>/schedstat is the main thread only, so every task is
+read; a thread that ended between two snapshots takes its counts with it."""
 import json
 import os
 import sys
+import time
 
 pid, out = sys.argv[1:3]
-threads = {}
+threads, run_ns, wait_ns = {}, 0, 0
 for t in os.listdir(f"/proc/{pid}/task"):
+    try:
+        status = open(f"/proc/{pid}/task/{t}/status").read().splitlines()
+        sched = open(f"/proc/{pid}/task/{t}/schedstat").read().split()
+    except FileNotFoundError:  # the thread ended while we looked
+        continue
     vol = invol = 0
-    for line in open(f"/proc/{pid}/task/{t}/status"):
+    for line in status:
         if line.startswith("Name:"):
             name = line.split(None, 1)[1].strip()
         elif line.startswith("voluntary_ctxt_switches"):
@@ -18,8 +26,10 @@ for t in os.listdir(f"/proc/{pid}/task"):
         elif line.startswith("nonvoluntary_ctxt_switches"):
             invol = int(line.split()[1])
     threads[t] = [name, vol, invol]
+    run_ns += int(sched[0])
+    wait_ns += int(sched[1])
 stat = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
 with open(out, "w") as f:
-    json.dump({"threads": len(threads), "vol": sum(v[1] for v in threads.values()),
-               "invol": sum(v[2] for v in threads.values()),
-               "utime": int(stat[11]), "stime": int(stat[12]), "by_thread": threads}, f)
+    json.dump({"at": time.time(), "threads": len(threads), "vol": sum(v[1] for v in threads.values()),
+               "invol": sum(v[2] for v in threads.values()), "utime": int(stat[11]), "stime": int(stat[12]),
+               "run_ns": run_ns, "wait_ns": wait_ns, "by_thread": threads}, f)
