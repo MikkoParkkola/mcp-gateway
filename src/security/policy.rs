@@ -157,32 +157,33 @@ struct PolicyIds {
     default_action: crate::security::rule_id::RuleId,
 }
 
-impl PolicyIds {
-    /// The entry of `list` that decides `tool`: an exact match before a
-    /// prefix, a longer prefix before a shorter one, then configured order.
+impl ToolPolicy {
+    /// The id of the entry of `list` that decides `tool`: an exact match
+    /// before a prefix, a longer prefix before a shorter one, then configured
+    /// order. `None` on a policy compiled without a key.
     fn deciding(
         &self,
         list: List,
         tool: &QualifiedTool<'_>,
     ) -> Option<&crate::security::rule_id::RuleId> {
-        let exact = [tool.tool, tool.joined()]
-            .into_iter()
-            .filter_map(|name| self.exact.get(name))
+        let ids = self.ids.as_deref()?;
+        let joined = self.exact_joined.then(|| tool.joined());
+        let exact = std::iter::once(tool.tool)
+            .chain(joined)
+            .filter_map(|name| ids.exact.get(name))
             .flatten()
             .filter(|(of, _, _)| *of == list)
             .min_by_key(|(_, at, _)| *at);
         if let Some((_, _, id)) = exact {
             return Some(id);
         }
-        self.prefixes
+        ids.prefixes
             .iter()
             .filter(|e| e.list == list && tool.starts_with(&e.prefix))
             .min_by_key(|e| (std::cmp::Reverse(e.prefix.len()), e.at))
             .map(|e| &e.id)
     }
-}
 
-impl ToolPolicy {
     /// Compile a policy from configuration.
     #[must_use]
     pub fn from_config(config: &ToolPolicyConfig) -> Self {
@@ -345,10 +346,9 @@ impl ToolPolicy {
             return Ok(None);
         }
         let name = QualifiedTool::new(server, tool);
-        let ids = self.ids.as_deref();
         // Check allow list first (takes precedence)
         if self.listed(&self.allow_exact, &self.allow_prefixes, &name) {
-            return Ok(ids.and_then(|ids| ids.deciding(List::Allow, &name)));
+            return Ok(self.deciding(List::Allow, &name));
         }
         // Check deny list: a configured deny is named over a builtin one.
         if self.listed(&self.deny_exact, &self.deny_prefixes, &name) {
@@ -359,10 +359,9 @@ impl ToolPolicy {
                     "Tool invocation denied by policy"
                 );
             }
-            let id = ids.and_then(|ids| {
-                ids.deciding(List::Deny, &name)
-                    .or_else(|| ids.deciding(List::BuiltinDeny, &name))
-            });
+            let id = self
+                .deciding(List::Deny, &name)
+                .or_else(|| self.deciding(List::BuiltinDeny, &name));
             return Err((
                 Error::Protocol(format!(
                     "Tool '{tool}' on server '{server}' is blocked by security policy"
@@ -385,7 +384,7 @@ impl ToolPolicy {
                     Error::Protocol(format!(
                         "Tool '{tool}' on server '{server}' is not in the allow list"
                     )),
-                    ids.map(|ids| &ids.default_action),
+                    self.ids.as_deref().map(|ids| &ids.default_action),
                 ))
             }
         }

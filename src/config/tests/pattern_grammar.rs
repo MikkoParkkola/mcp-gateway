@@ -243,7 +243,7 @@ fn a_keys_tool_list_decides_as_the_joined_name_does() {
             client_with(None, Some(&list)),
         );
         for server in ["", "a", "ab", "a:b", "b"] {
-            for tool in ["a", "ab", "b", "ba"] {
+            for tool in ["", "a", "ab", "b", "ba"] {
                 let joined = format!("{server}:{tool}");
                 let matches = match pattern.strip_suffix('*') {
                     Some(prefix) => tool.starts_with(prefix) || joined.starts_with(prefix),
@@ -301,24 +301,43 @@ fn the_edges_of_a_server_qualified_match_decide_as_written() {
         ("prefix of a longer server name", "gh", "ghx*", false),
         ("every tool", "gh", "*", true),
     ] {
-        let client = client_with(Some(&[pattern]), None);
-        assert_eq!(
-            client.check_tool_scope(server, "read").is_ok(),
-            matches,
-            "key: {edge}"
-        );
-        let policy =
-            crate::security::ToolPolicy::from_config(&crate::security::policy::ToolPolicyConfig {
-                deny: vec![pattern.to_string()],
-                use_default_deny: false,
-                ..Default::default()
-            });
-        assert_eq!(
-            policy.check(server, "read").is_err(),
-            matches,
-            "policy: {edge}"
-        );
+        assert_matches(edge, (server, "read"), pattern, matches);
     }
+    for (edge, server, tool, pattern, matches) in [
+        ("empty tool, exact", "gh", "", "gh:", true),
+        ("empty tool, prefix", "gh", "", "gh:*", true),
+        ("empty tool, server alone", "gh", "", "gh", false),
+        ("empty tool, a prefix past it", "gh", "", "gh:r*", false),
+        ("multibyte, exact", "gé", "読む", "gé:読む", true),
+        ("multibyte, prefix in the server", "gé", "読む", "g*", true),
+        ("multibyte, prefix equal to it", "gé", "読む", "gé*", true),
+        (
+            "multibyte, prefix in the tool",
+            "gé",
+            "読む",
+            "gé:読*",
+            true,
+        ),
+        ("multibyte, same first byte", "gé", "読む", "gè*", false),
+    ] {
+        assert_matches(edge, (server, tool), pattern, matches);
+    }
+}
+
+/// Whether `pattern` matches the tool, as a key's allow list and as the tool
+/// policy's deny list.
+fn assert_matches(edge: &str, (server, tool): (&str, &str), pattern: &str, matches: bool) {
+    let client = client_with(Some(&[pattern]), None);
+    let admitted = client.check_tool_scope(server, tool).is_ok();
+    assert_eq!(admitted, matches, "key: {edge}");
+    let policy =
+        crate::security::ToolPolicy::from_config(&crate::security::policy::ToolPolicyConfig {
+            deny: vec![pattern.to_string()],
+            use_default_deny: false,
+            ..Default::default()
+        });
+    let refused = policy.check(server, tool).is_err();
+    assert_eq!(refused, matches, "policy: {edge}");
 }
 
 /// A call the lists admit builds no joined name, with lists or without.

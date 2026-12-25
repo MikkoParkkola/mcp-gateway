@@ -71,8 +71,8 @@ fn a_server_qualified_match_decides_as_the_joined_name_does() {
             let list = [one, two];
             let allow = policy(&list, &[], PolicyAction::Deny, false);
             let deny = policy(&[], &list, PolicyAction::Allow, false);
-            for server in ["a", "ab", "a:b", "b"] {
-                for tool in ["a", "ab", "b", "b_a"] {
+            for server in ["", "a", "ab", "a:b", "b"] {
+                for tool in ["", "a", "ab", "b", "b_a"] {
                     let case = format!("{list:?} {server} {tool}");
                     let entry = deciding(&list, server, tool);
                     let allowed = allow.check_explained(server, tool);
@@ -112,6 +112,10 @@ fn a_check_builds_the_joined_name_at_most_once() {
     let (verdict, measured) = measure(|| unqualified.check_explained("s", "other").is_ok());
     assert!(verdict, "premise: allowed by default");
     assert_eq!(measured.calls, 0, "{measured:?}");
+    // Allowed by an entry, and the entry named for the audit record.
+    let (named, measured) = measure(|| unqualified.check_explained("s", "read_file").ok());
+    assert_eq!(named.flatten(), Some(&id("allow", "read*")));
+    assert_eq!(measured.calls, 0, "naming the entry: {measured:?}");
     let qualified = policy(&["s:foo"], &["s:bar"], PolicyAction::Allow, true);
     let (verdict, measured) = measure(|| qualified.check_explained("s", "other").is_ok());
     assert!(verdict, "premise: allowed by default");
