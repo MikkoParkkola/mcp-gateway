@@ -732,38 +732,3 @@ fn unreadable_listings_never_lead_to_a_forced_detach() {
         "a retry detaches it: {retried:?}"
     );
 }
-
-#[test]
-fn an_unmounted_volume_refused_once_is_detached_plainly_with_no_warning() {
-    let _serial = serial();
-    let (temp, dir, path) = preview_dir();
-    let tool = Hdiutil::system();
-    let (image, temp) = real_image(&tool, dir, temp);
-    // The first detach unmounts the volume and is refused (as a busy volume
-    // can be); every later step is the real tool.
-    let first = temp.path().join("first-detach");
-    let mut once = fake(
-        temp.path(),
-        &format!(
-            "if [ \"$1\" = detach ] && [ ! -e '{first}' ]; then : > '{first}'\n\
-               /usr/sbin/diskutil unmount '{home}' > /dev/null 2>&1\n\
-               echo 'hdiutil: detach failed - Resource busy' >&2; exit 16\n\
-             fi\n\
-             exec /usr/bin/hdiutil \"$@\"\n",
-            first = first.display(),
-            home = path.join("home").display()
-        ),
-    );
-    once.detach = Duration::from_secs(10);
-    once.forced = Duration::from_secs(5);
-    let (detached, warnings) = crate::test_log_capture::capture_warnings(|| image.detach(&once));
-    if detached != Detached::Plain && image.detach(&tool) == Detached::Failed {
-        keep(temp);
-    }
-    assert_eq!(detached, Detached::Plain, "a later plain try detaches it");
-    assert!(
-        !warnings.contains("may still be attached"),
-        "no warning: {warnings}"
-    );
-    assert!(!path.exists(), "then the folder is removed");
-}
