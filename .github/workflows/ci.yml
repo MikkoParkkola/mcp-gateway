@@ -19,12 +19,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The two small programs first, so a mistake in them costs no build.
+      # The three small programs first, so a mistake in them costs no build.
       - name: Compile the maker and the remover
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
           cc -O1 -Wall -o "$RUNNER_TEMP/bin/make" precheck/make.c
           cc -O1 -Wall -o "$RUNNER_TEMP/bin/remove" precheck/remove.c
+          cc -O1 -Wall -o "$RUNNER_TEMP/bin/measure" precheck/measure.c
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: 1.99.1
@@ -33,4 +34,4 @@ jobs:
         run: cargo build --all-features --bin mcp-gateway
       - name: Make each tree under the profile and remove it from outside
         timeout-minutes: 25
-        run: python3 -I -u precheck/drive.py target/debug/mcp-gateway "$RUNNER_TEMP/bin/make" "$RUNNER_TEMP/bin/remove"
+        run: python3 -I -u precheck/drive.py target/debug/mcp-gateway "$RUNNER_TEMP/bin/make" "$RUNNER_TEMP/bin/remove" "$RUNNER_TEMP/bin/measure"

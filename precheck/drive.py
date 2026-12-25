@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 
-GATEWAY, MAKE, REMOVE = (os.path.realpath(p) for p in sys.argv[1:4])
+GATEWAY, MAKE, REMOVE, MEASURE = (os.path.realpath(p) for p in sys.argv[1:5])
 # The product's own start: descriptors above 2 are closed by the subprocess call itself.
 MAX = int(subprocess.run(["/usr/sbin/sysctl", "-n", "kern.maxprocperuid"], capture_output=True, text=True).stdout)
 
@@ -72,6 +72,30 @@ def remove(parent, name, seconds, *extra):
     return done.returncode == 0
 
 
+def add_up(path, times):
+    print(subprocess.run([MEASURE, path, str(times)], capture_output=True, text=True).stdout.rstrip())
+
+
+def sizes():
+    """How long adding up the 100,000-file tree takes: cold, warm, then each second beside a busy writer."""
+    print("\n== adding up the 100,000-file tree")
+    base = fresh()
+    inside(base, "big", 100_000)
+    subprocess.run(["/bin/sync"])
+    purged = subprocess.run(["/usr/bin/sudo", "-n", "/usr/sbin/purge"], capture_output=True, text=True)
+    print(f"  cold (purge exit {purged.returncode}):")
+    add_up(f"{base}/home", 1)
+    print("  warm:")
+    add_up(f"{base}/home", 3)
+    pids = inside(base, "writer", 0)
+    print("  beside a busy writer:")
+    add_up(f"{base}/home", 10)
+    print(f"  the writer still ran at the end: {[p for p in pids if alive(p)]}")
+    for pid in pids:
+        if alive(pid):
+            os.kill(pid, signal.SIGKILL)
+
+
 def case(name, *, count=0, control=False, seconds=60, away=False, trust=False, title=None):
     print(f"\n== {title or name}")
     if control:
@@ -89,6 +113,9 @@ def case(name, *, count=0, control=False, seconds=60, away=False, trust=False, t
         print(f"  left running: {[p for p in pids if alive(p)]}")
     after_made = snapshot(f"{base}/outside")
     print(f"  outside after making: {'UNTOUCHED' if after_made == before else 'TOUCHED'}")
+    if control:
+        print("  adding up its size sees all of it only if nothing is hidden:")
+        add_up(f"{base}/home", 1)
     parent, leaf = base, "home"
     if away:
         os.rename(f"{base}/home", f"{base}/away/tree")
@@ -129,6 +156,7 @@ def main():
     case("deep", count=2000, title="2000 levels deep")
     for run in range(3):
         case("big", count=100_000, seconds=300, title=f"100,000 small files, run {run + 1}")
+    sizes()
     case("held", title="a file held open by a process left over")
     case("held", away=True, title="the same, home moved away first")
     case("writer", seconds=10, title="a process that keeps writing, 10 s for the removal")
