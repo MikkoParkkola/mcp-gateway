@@ -81,10 +81,15 @@ fn name_refusal(gateway: &Gateway, name: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether the adopt rule itself accepts `find`, before any gateway.yaml.
+fn rule_accepts(find: &ListedFind) -> bool {
+    find.refusals.is_empty()
+}
+
 /// Whether `find` is an adopt decision under this gateway.yaml: the rule the
 /// route shows as `adoptable`, one rule for both.
 fn adopt_eligible(find: &ListedFind, gateway: &Gateway) -> bool {
-    find.refusals.is_empty() && name_refusal(gateway, &find.name).is_none()
+    rule_accepts(find) && name_refusal(gateway, &find.name).is_none()
 }
 
 /// The adopt decisions in `listing` under the gateway.yaml at `config_path`.
@@ -97,7 +102,7 @@ pub(super) fn adopt_finds(
 ) -> Vec<crate::decisions::AdoptFind> {
     // The tick asks every 2 s, and no gateway.yaml makes a find adoptable that
     // the adopt rule itself refuses: with no other find there is nothing to load for.
-    if listing.finds.iter().all(|find| !find.refusals.is_empty()) {
+    if !listing.finds.iter().any(rule_accepts) {
         return Vec::new();
     }
     let Ok(gateway) = load_gateway(config_path) else {

@@ -287,6 +287,9 @@ async fn a_tick_with_nothing_to_adopt_never_loads_the_config() {
     let before = loads();
     assert_eq!(adoptable(&none, &path), Vec::<String>::new());
     assert_eq!(adoptable(&refused, &path), Vec::<String>::new());
+    // Nor when the file names the server that the scan refused.
+    gateway_file(dir.path(), &GATEWAY.replace("  b:", "  needs-secret:"));
+    assert!(adoptable(&refused, &path).is_empty());
     assert_eq!(loads(), before, "nothing to adopt, nothing to load");
 
     // The counter sees a load, and a new server shows at the next ask.
