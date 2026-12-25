@@ -123,6 +123,15 @@ pub enum OidcError {
     /// The token's `nonce` is absent or is not the one this sign-in sent.
     #[error("OIDC token nonce does not match this sign-in")]
     NonceMismatch,
+
+    /// A gateway assertion whose source is an older gateway that already
+    /// merged people of different login providers: its `tenant` is, or its
+    /// chain ends in, the bare `mcp-gateway`. Upgrade that gateway first.
+    #[error(
+        "gateway assertion comes through an older gateway that does not keep login providers \
+         apart; upgrade the gateways in the chain, the middle one before this one"
+    )]
+    MergedAssertionSource,
 }
 
 impl OidcError {
@@ -147,6 +156,7 @@ impl OidcError {
             Self::DiscoveryStatus(_) => "discovery_status",
             Self::ClientUnavailable => "client_unavailable",
             Self::NonceMismatch => "nonce_mismatch",
+            Self::MergedAssertionSource => "merged_assertion_source",
         }
     }
 }
@@ -211,6 +221,7 @@ impl std::fmt::Debug for IdTokenClaims {
             )
             .field("nonce", &shown(self.nonce.is_some()))
             .field("azp", &shown(self.azp.is_some()))
+            .field("tenant", &shown(self.tenant.is_some()))
             .finish()
     }
 }
@@ -260,6 +271,11 @@ struct IdTokenClaims {
     /// present, not absent.
     #[serde(default, deserialize_with = "nonce::present")]
     azp: Option<serde_json::Value>,
+    /// The gateway assertion's source login provider, raw: read only under
+    /// the `mcp-gateway` provider entry, so any other token's claim of this
+    /// name, of any type, is ignored.
+    #[serde(default)]
+    tenant: Option<serde_json::Value>,
 }
 
 /// The step after a token's signature and expiry passed: the audience, the
@@ -326,9 +342,32 @@ fn identity_from_claims(
         }
     }
 
+    // A gateway assertion's `sub` is unique only at its source provider, so
+    // the signed `tenant` joins the issuer; without one it is refused. The
+    // error names the claim, never its value.
+    let issuer = if provider.issuer == super::email_trust::ASSERTION_ISSUER {
+        let tenant = claims.tenant.as_ref().and_then(serde_json::Value::as_str);
+        match tenant.filter(|t| !t.trim().is_empty()) {
+            // An older middle gateway sends its own merged identity's issuer.
+            Some(t)
+                if super::email_trust::assertion_origin(t)
+                    == super::email_trust::ASSERTION_ISSUER =>
+            {
+                return Err(OidcError::MergedAssertionSource);
+            }
+            Some(t) => super::email_trust::assertion_authority(t),
+            None => {
+                return Err(OidcError::JwtError(jsonwebtoken::errors::Error::from(
+                    jsonwebtoken::errors::ErrorKind::MissingRequiredClaim("tenant".to_owned()),
+                )));
+            }
+        }
+    } else {
+        claims.iss
+    };
     VerifiedIdentity::checked(
         Provenance::OidcToken(OidcTokenChecked { _sealed: () }),
-        claims.iss,
+        issuer,
         claims.sub,
         email,
         claims.name,
