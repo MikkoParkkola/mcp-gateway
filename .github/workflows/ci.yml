@@ -234,6 +234,10 @@ jobs:
       - name: With the test door
         if: ${{ !cancelled() }}
         run: cargo check --keep-going --lib --bins --examples --features sandbox-fixtures
+      # Compiled, not run. Without a part named, every part's rows are built.
+      - name: The library's tests, all parts
+        if: ${{ !cancelled() }}
+        run: env -u MCP_GATEWAY_TEST_PART cargo test --all-features --lib --no-run
       # A denied warning in the library stops the binaries and examples from
       # being checked at all; listed only, every target shows its own.
       - name: Every finding, when one was denied
