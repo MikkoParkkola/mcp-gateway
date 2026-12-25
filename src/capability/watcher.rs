@@ -432,10 +432,7 @@ impl CapabilityWatcher {
                 tokio::select! {
                     maybe = event_rx.recv(), if state.events_open => {
                         if let Some(()) = maybe {
-                            // Knock-out: what it hears during an install is forgotten.
-                            if !backend.installing() {
-                                Self::on_file_event(&mut state);
-                            }
+                            Self::on_file_event(&mut state);
                         } else {
                             state.events_open = false;
                             warn!(

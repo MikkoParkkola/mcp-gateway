@@ -81,11 +81,6 @@ impl CapabilityBackend {
         self.loaded_from.read().clone()
     }
 
-    /// Knock-out only: whether a catalogue operation is under way.
-    pub(crate) fn installing(&self) -> bool {
-        self.operation.try_lock().is_err()
-    }
-
     /// The operation lock, taken immediately after the test's Acquire step.
     /// Hold the guard across the load, the swap and the publish.
     pub(crate) async fn lock_operation(&self) -> tokio::sync::MutexGuard<'_, ()> {
