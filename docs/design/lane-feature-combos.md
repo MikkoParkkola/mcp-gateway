@@ -78,6 +78,10 @@ failed, so their attribution to these two shards is inferred, not observed.
   train that is not docs-only, every push to the release line or `main`, every
   `v*` tag and every dispatch, so a break there fails the train before it lands. The unit test in
   `strict_keys.rs` keeps covering the refusal table on every pull request.
-- How GitHub reports the skipped twin inside a called workflow is not provable
-  locally. The first train after landing shows it.
-- Revert trigger: more than 1 train in 50 failing only on a shard that lanes skip.
+- GitHub reports the skipped twin inside the called workflow under its
+  unexpanded name: on this change's own lane run (51683119290) the full job was
+  `feature-combos-pr / Feature combinations (${{ matrix.shard }})`, skipped. On
+  a train the lane job is the skipped one; the first train after landing must
+  show the same name and all 14 shards.
+- Revert triggers: a required check missing or doubled on that first train, at
+  once; later, more than 1 train in 50 failing only on a shard that lanes skip.
