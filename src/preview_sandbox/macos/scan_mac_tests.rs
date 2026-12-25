@@ -288,6 +288,7 @@ fn live_identity(pid: u32) -> (u64, u32) {
 
 #[test]
 fn a_kill_by_identity_lands_and_a_stale_version_kills_nothing() {
+    use std::os::unix::process::ExitStatusExt as _;
     assert!(
         crate::transport::kill_available(),
         "no kill by identity; previews are promised on macOS 15 or later"
@@ -300,7 +301,6 @@ fn a_kill_by_identity_lands_and_a_stale_version_kills_nothing() {
     assert!(matches!(child.try_wait(), Ok(None)), "the process lives");
     assert_eq!(crate::transport::kill_identity(pid, version), Killed::Sent);
     let status = child.wait().expect("reap");
-    use std::os::unix::process::ExitStatusExt as _;
     assert_eq!(status.signal(), Some(9), "killed by the token");
 }
 

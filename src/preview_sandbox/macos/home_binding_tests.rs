@@ -162,7 +162,7 @@ fn an_entry_without_the_sampled_volume_or_one_of_several_authorizes_nothing() {
         (&image, "/dev/disk6", None),
     ]);
     let (tool, log) = logging(temp.path(), &several, "exit 0");
-    assert_eq!(detach_disk(&tool, &dir, &disk, None), Detached::Failed);
+    assert_eq!(detach_disk(&tool, &dir, &disk, None).0, Detached::Failed);
     assert!(detaches(&log).is_empty(), "{:?}", calls(&log));
 }
 
@@ -374,6 +374,7 @@ fn the_last_words_stay_when_a_later_detach_leaves_no_evidence() {
         .find(|l| l.contains("may still be attached"))
         .unwrap_or_else(|| panic!("a warning: {warnings}"));
     assert!(line.contains("Resource busy"), "{line}");
+    assert!(line.contains("still lists the image"), "why: {line}");
 }
 
 #[test]
@@ -472,14 +473,14 @@ fn no_detach_runs_unless_a_fresh_read_ties_the_disk_to_our_image() {
     let (tool, log) = logging(temp.path(), &text, "exit 1");
     let volume = PathBuf::from("/dev/disk7");
     assert_eq!(
-        detach_disk(&tool, &dir, &disk, Some(&volume)),
+        detach_disk(&tool, &dir, &disk, Some(&volume)).0,
         Detached::Failed
     );
     assert!(detaches(&log).is_empty(), "{:?}", calls(&log));
     // Tied to ours, a plain detach runs after a fresh read.
     let text = listing(&[(&dir.image_path(), "/dev/disk6", None)]);
     let (tool, log) = logging(temp.path(), &text, "exit 0");
-    assert_eq!(detach_disk(&tool, &dir, &disk, None), Detached::Plain);
+    assert_eq!(detach_disk(&tool, &dir, &disk, None).0, Detached::Plain);
     let all = calls(&log);
     assert_eq!(
         all.first().map(String::as_str),
@@ -524,7 +525,7 @@ fn an_untrusted_listing_permits_no_detach() {
         .expect("write");
         tool.lead = vec![file.into_os_string()];
         assert_eq!(
-            detach_disk(&tool, &dir, &disk, None),
+            detach_disk(&tool, &dir, &disk, None).0,
             Detached::Failed,
             "{what}"
         );
@@ -533,7 +534,7 @@ fn an_untrusted_listing_permits_no_detach() {
     for (what, text) in [("cut off", cut), ("past the cap", big)] {
         let (tool, log) = logging(temp.path(), &text, "exit 0");
         assert_eq!(
-            detach_disk(&tool, &dir, &disk, None),
+            detach_disk(&tool, &dir, &disk, None).0,
             Detached::Failed,
             "{what}"
         );
