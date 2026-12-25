@@ -46,7 +46,8 @@ impl Prepared {
 
 /// The roots this process has prepared, each with the device and inode its
 /// ACL step saw: preparing runs once per root in a gateway run, and again
-/// if the root's path later names another folder.
+/// if the root's path later names another folder or this run's own folder or
+/// lock file is gone.
 type Seen = std::collections::BTreeMap<PathBuf, ((u64, u64), Arc<Prepared>)>;
 static PREPARED: std::sync::Mutex<Seen> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
@@ -60,7 +61,8 @@ pub(crate) fn prepare_root(temp: &Path) -> Result<Arc<Prepared>, Refusal> {
 /// confirm it gone (refusing otherwise); make and lock this run's folder and
 /// give the tool its hold; clear what dead runs left, within
 /// [`CLEAR_BUDGET`]. Later calls for the same root folder return the same
-/// result and run nothing.
+/// result and run nothing, while this run's folder and lock file are still
+/// the ones made; once either is gone, all of it runs again.
 pub(crate) fn prepare_with(tool: &Hdiutil, temp: &Path) -> Result<Arc<Prepared>, Refusal> {
     use std::os::unix::fs::MetadataExt as _;
     let root = Root::open(temp)?;
@@ -75,9 +77,13 @@ pub(crate) fn prepare_with(tool: &Hdiutil, temp: &Path) -> Result<Arc<Prepared>,
     let before = identity()?;
     if let Some((seen, ready)) = prepared.get(root.path())
         && *seen == before
+        && ready.folder.still_ours()
     {
         return Ok(Arc::clone(ready));
     }
+    // Its lock goes with it unless a preview still holds it, so the clearing
+    // below can take what it left.
+    prepared.remove(root.path());
     strip_acl(tool, &root)?;
     // The folder checked must be the folder cleared.
     if identity()? != before {
