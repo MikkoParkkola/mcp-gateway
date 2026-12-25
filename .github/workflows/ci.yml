@@ -49,7 +49,7 @@ jobs:
         run: >-
           python3 scripts/ci/shard_tests.py with-home --
           cargo test --all-features --no-fail-fast
-          --test mik_8398_seal_sites --test windows_portability --test mik_7630_events
+          --test mik_8398_seal_sites --test windows_portability --test mik_7630_events_surface
       - name: "1 the code before the fix"
         if: ${{ !cancelled() }}
         timeout-minutes: 40
