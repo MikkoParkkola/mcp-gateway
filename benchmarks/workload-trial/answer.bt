@@ -1,0 +1,21 @@
+// Throwaway, diagnostic. One line per call of the gateway with process id $1:
+// ns from the request's last packet to the backend's answer, ns from that answer
+// to the response, reads over 100 bytes in between, and 1 if one thread did both
+// ends of the second span. It needs no `write`: the kernel's probe often misses
+// the one to the backend (run 51795635947), and saw every response there.
+BEGIN { printf("ready\n"); }
+
+tracepoint:syscalls:sys_exit_recvfrom /pid == $1 && args->ret > 8/ {
+  @asked = nsecs; @answer = 0; @reads = 0;
+}
+
+tracepoint:syscalls:sys_exit_read /pid == $1 && args->ret > 100/ {
+  @answer = nsecs; @by = tid; @reads += 1;
+}
+
+tracepoint:syscalls:sys_enter_writev /pid == $1 && @asked > 0 && @answer > 0/ {
+  printf("answer %llu %llu %d %d\n", @answer - @asked, nsecs - @answer, @reads, tid == @by ? 1 : 0);
+  @answer = 0;
+}
+
+END { clear(@asked); clear(@answer); clear(@reads); clear(@by); }
