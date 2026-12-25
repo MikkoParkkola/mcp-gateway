@@ -204,6 +204,10 @@ impl MetaMcp {
             }
             let _ = RELAY_RECEIPTS.try_with(|receipts| {
                 let mut receipts = receipts.borrow_mut();
+                // Nothing staged, nothing to rebuild: the answer is not copied.
+                if receipts.is_empty() {
+                    return;
+                }
                 // MIK-7998: a wrapper no longer in the gateway's print keeps
                 // its staged receipt, kept to the text delivered.
                 if shape.as_built(result) == AnswerShape::InvokeWrapped
