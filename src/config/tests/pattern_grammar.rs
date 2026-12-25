@@ -198,6 +198,163 @@ fn a_capability_backend_name_holding_a_star_is_refused() {
     assert!(err.contains("my*caps"), "{err}");
 }
 
+// ── an API key's tool lists, matched on the server-qualified name ──────────
+
+/// A client with these tool lists.
+fn client_with(
+    allowed: Option<&[&str]>,
+    denied: Option<&[&str]>,
+) -> crate::gateway::auth::AuthenticatedClient {
+    let list = |l: Option<&[&str]>| l.map(|l| l.iter().map(|p| (*p).to_string()).collect());
+    crate::gateway::auth::AuthenticatedClient {
+        previous_secret: false,
+        quota_principal: None,
+        principal: crate::gateway::record_principal::InternalPrincipal::new(String::new()),
+        name: "ci".to_string(),
+        rate_limit: 0,
+        backends: vec!["*".to_string()],
+        allowed_tools: list(allowed),
+        denied_tools: list(denied),
+        admin: false,
+        authenticated: true,
+        credential_kind: crate::security::audit::CredentialKind::ApiKey,
+    }
+}
+
+/// Every pattern of up to four characters over `a`, `b` and `:`, exact and as
+/// a prefix, decides as it does on the joined name `server:tool`, with the
+/// refusal's words unchanged.
+#[test]
+fn a_keys_tool_list_decides_as_the_joined_name_does() {
+    let mut patterns = vec![String::new()];
+    let mut longest = patterns.clone();
+    for _ in 0..4 {
+        longest = longest
+            .iter()
+            .flat_map(|p| ["a", "b", ":"].map(|c| format!("{p}{c}")))
+            .collect();
+        patterns.extend(longest.iter().cloned());
+    }
+    patterns.extend(patterns.clone().iter().map(|p| format!("{p}*")));
+    for pattern in &patterns {
+        let list = [pattern.as_str()];
+        let (allow, deny) = (
+            client_with(Some(&list), None),
+            client_with(None, Some(&list)),
+        );
+        for server in ["", "a", "ab", "a:b", "b"] {
+            for tool in ["", "a", "ab", "b", "ba"] {
+                let joined = format!("{server}:{tool}");
+                let matches = match pattern.strip_suffix('*') {
+                    Some(prefix) => tool.starts_with(prefix) || joined.starts_with(prefix),
+                    None => tool == pattern || joined == *pattern,
+                };
+                let outside = format!(
+                    "Tool '{tool}' on server '{server}' is not in the allowlist for client 'ci'"
+                );
+                let blocked =
+                    format!("Tool '{tool}' on server '{server}' is blocked by client 'ci' policy");
+                assert_eq!(
+                    allow.check_tool_scope(server, tool),
+                    if matches { Ok(()) } else { Err(outside) },
+                    "allow {pattern} {joined}"
+                );
+                assert_eq!(
+                    deny.check_tool_scope(server, tool),
+                    if matches { Err(blocked) } else { Ok(()) },
+                    "deny {pattern} {joined}"
+                );
+            }
+        }
+    }
+}
+
+/// The edges of the two halves, each answer written out: a key's list and the
+/// tool policy agree on all of them.
+#[test]
+fn the_edges_of_a_server_qualified_match_decide_as_written() {
+    for (edge, server, pattern, matches) in [
+        ("empty server, exact", "", ":read", true),
+        ("empty server, tool alone", "", "read", true),
+        ("empty server, its colon as prefix", "", ":*", true),
+        ("empty server, another tool", "", ":write", false),
+        ("colon in the server, exact", "a:b", "a:b:read", true),
+        ("colon in the server, prefix up to it", "a:b", "a:*", true),
+        (
+            "colon in the server, its first part only",
+            "a:b",
+            "a:read",
+            false,
+        ),
+        (
+            "colon in the server, its last part only",
+            "a:b",
+            "b:read",
+            false,
+        ),
+        ("prefix inside the server name", "gh", "g*", true),
+        ("prefix equal to the server name", "gh", "gh*", true),
+        ("exact entry equal to the server name", "gh", "gh", false),
+        ("prefix just past the server name", "gh", "gh:*", true),
+        ("prefix into the tool", "gh", "gh:re*", true),
+        ("prefix into another tool", "gh", "gh:wr*", false),
+        ("prefix of a longer server name", "gh", "ghx*", false),
+        ("every tool", "gh", "*", true),
+    ] {
+        assert_matches(edge, (server, "read"), pattern, matches);
+    }
+    for (edge, server, tool, pattern, matches) in [
+        ("empty tool, exact", "gh", "", "gh:", true),
+        ("empty tool, prefix", "gh", "", "gh:*", true),
+        ("empty tool, server alone", "gh", "", "gh", false),
+        ("empty tool, a prefix past it", "gh", "", "gh:r*", false),
+        ("multibyte, exact", "gé", "読む", "gé:読む", true),
+        ("multibyte, prefix in the server", "gé", "読む", "g*", true),
+        ("multibyte, prefix equal to it", "gé", "読む", "gé*", true),
+        (
+            "multibyte, prefix in the tool",
+            "gé",
+            "読む",
+            "gé:読*",
+            true,
+        ),
+        ("multibyte, same first byte", "gé", "読む", "gè*", false),
+    ] {
+        assert_matches(edge, (server, tool), pattern, matches);
+    }
+}
+
+/// Whether `pattern` matches the tool, as a key's allow list and as the tool
+/// policy's deny list.
+fn assert_matches(edge: &str, (server, tool): (&str, &str), pattern: &str, matches: bool) {
+    let client = client_with(Some(&[pattern]), None);
+    let admitted = client.check_tool_scope(server, tool).is_ok();
+    assert_eq!(admitted, matches, "key: {edge}");
+    let policy =
+        crate::security::ToolPolicy::from_config(&crate::security::policy::ToolPolicyConfig {
+            deny: vec![pattern.to_string()],
+            use_default_deny: false,
+            ..Default::default()
+        });
+    let refused = policy.check(server, tool).is_err();
+    assert_eq!(refused, matches, "policy: {edge}");
+}
+
+/// A call the lists admit builds no joined name, with lists or without.
+#[test]
+fn an_admitted_tool_scope_check_allocates_nothing() {
+    for client in [
+        client_with(None, None),
+        client_with(Some(&["gh:issue_list", "search_*"]), Some(&["gh:drop*"])),
+    ] {
+        let (verdict, measured) = crate::gateway::alloc_meter::measure(|| {
+            client.check_tool_scope("gh", "issue_list").is_ok()
+        });
+        assert!(verdict, "premise: admitted");
+        assert_eq!(measured.calls, 0, "{measured:?}");
+    }
+}
+
 // ── LOAD.2: what matched before loads and decides the same ─────────────────
 
 #[test]

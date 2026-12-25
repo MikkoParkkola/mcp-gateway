@@ -190,7 +190,8 @@ pub(in crate::gateway) struct ScopedBackends<'a> {
     registry: &'a BackendRegistry,
     grant: BackendGrant<'a>,
     /// The capability provider's name, owned: read once when the view is
-    /// built, as the registry is.
+    /// built, as the registry is. [`Self::absence`] reads it for a scoped
+    /// grant only, so [`MetaMcp::scoped`] leaves it out for any other.
     capability: Option<String>,
 }
 
@@ -207,8 +208,12 @@ impl MetaMcp {
             registry: &self.backends.0,
             grant,
             // Hidden from the caller, it is still absent: `absence` judges
-            // hiding after this registration check.
-            capability: self.get_capabilities().map(|cap| cap.name.clone()),
+            // hiding after this registration check. Copied only for the grant
+            // `absence` compares names for.
+            capability: matches!(grant, BackendGrant::Scoped(_))
+                .then(|| self.get_capabilities())
+                .flatten()
+                .map(|cap| cap.name.clone()),
         }
     }
     /// The view of a caller with no scope, for tests that judge a target

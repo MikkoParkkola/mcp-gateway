@@ -452,9 +452,10 @@ LANE_PR = ("github.event_name == 'pull_request' && github.base_ref == 'docs/rank
 # sha256 over the four legs' other steps (name, if, uses, run), as at the base: this part changes none of them.
 # Child E, which gates those steps, updates this value; the failure message prints the current one.
 # Since then the shared writer's root rows add three steps to int-b and three to lib-b, and the shell-completion
-# rows install fish on the legs that run them, now through the shared completion-shells action. The integration legs
-# also check, after their suite, that no test changed a tracked file.
-EXISTING_DIGEST = "f17fda90c58c71f1029802496ccb760eca50620cbc4d3e90b23fbe5e8682fb4a"
+# rows install fish on the legs that run them, now through the shared completion-shells action. The step that
+# runs the upgrade summary rows on the assembled guide also runs the upgrade entry, documentation and preview
+# sandbox tests on it. The integration legs also check, after their suite, that no test changed a tracked file.
+EXISTING_DIGEST = "79c21a7caf6f5a66e09660a5e0fae815379df5055fe1e36702e49cdc3dbf2c3b"
 
 
 def _yaml(name: str) -> dict:
