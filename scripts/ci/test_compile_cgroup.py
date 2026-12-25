@@ -77,6 +77,8 @@ class Fixture:
         self.cfg.update(overrides)
         if self.cfg["setup_delay"]:
             self.cfg["setup_poll"] = note_wait("setup release poll sleep", 0.01)
+            # Past the hang budget, which ends the suite without its cleanups: the held setup then ends by itself.
+            self.cfg["setup_limit"] = note_wait("setup release limit", 5 * HANG_S)
         if self.cfg["mode"] in ("signal", "descendant"):
             self.cfg["child_poll"] = note_wait("child poll sleep", 0.01)
         if self.cfg["mode"] == "descendant":
