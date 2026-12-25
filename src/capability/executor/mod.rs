@@ -37,6 +37,7 @@ pub mod rest;
 mod save_file;
 pub(crate) use cli_argv::check_cli_templates;
 pub(crate) use cli_run::ProcessNote;
+pub(crate) use readiness::SeenLogins;
 // The Linux command preview resolves its program the way the executor does.
 #[cfg(target_os = "linux")]
 pub(crate) use cli_run::resolve_command;

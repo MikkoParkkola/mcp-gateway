@@ -332,7 +332,9 @@ pub struct ProfileRegistry {
     /// Shared, not cloned per lookup: a request resolves its profile several
     /// times, and a clone copied every pattern and the description (#613).
     profiles: HashMap<String, std::sync::Arc<RoutingProfile>>,
-    default_profile: String,
+    /// The profile of a session that chose none, built once: the configured
+    /// one of that name, else an allow-all one. Read-only behind its `Arc`.
+    default: std::sync::Arc<RoutingProfile>,
 }
 
 impl ProfileRegistry {
@@ -356,16 +358,22 @@ impl ProfileRegistry {
             })
             .collect();
 
-        Self {
-            profiles,
-            default_profile: default_profile.to_string(),
-        }
+        let default = profiles.get(default_profile).map_or_else(
+            || std::sync::Arc::new(RoutingProfile::allow_all(default_profile)),
+            std::sync::Arc::clone,
+        );
+        Self { profiles, default }
     }
 
     /// Return the default profile name.
     #[must_use]
     pub fn default_name(&self) -> &str {
-        &self.default_profile
+        &self.default.name
+    }
+
+    /// The profile of a session that chose none.
+    pub(crate) fn default_shared(&self) -> std::sync::Arc<RoutingProfile> {
+        std::sync::Arc::clone(&self.default)
     }
 
     /// Look up a profile by name.
@@ -438,10 +446,7 @@ impl ProfileRegistry {
 
 impl Default for ProfileRegistry {
     fn default() -> Self {
-        Self {
-            profiles: HashMap::new(),
-            default_profile: "default".to_string(),
-        }
+        Self::from_config(&HashMap::new(), "default")
     }
 }
 
@@ -470,11 +475,13 @@ impl SessionProfileStore {
     /// Returns `default_name` when the session has no explicit assignment.
     #[must_use]
     pub fn get_profile_name(&self, session_id: &str, default_name: &str) -> String {
-        self.sessions
-            .read()
-            .get(session_id)
-            .cloned()
+        self.chosen(session_id)
             .unwrap_or_else(|| default_name.to_string())
+    }
+
+    /// The profile name this session chose, `None` when it chose none.
+    pub(crate) fn chosen(&self, session_id: &str) -> Option<String> {
+        self.sessions.read().get(session_id).cloned()
     }
 
     /// Assign a profile to a session.
