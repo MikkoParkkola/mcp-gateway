@@ -52,6 +52,10 @@ pass() {
     # Two seconds without a call first: what the gateway burns by itself.
     local snap="python3 $HERE/count_snap.py $gw $out"
     hooks=(--before "$snap.idle; sleep 2; $snap.start" --after "$snap.end")
+  elif [[ "$2" == perf ]]; then
+    # Counting only, no samples; its own passes, so the timed ones stay bare.
+    hooks=(--before "sudo perf stat -p $gw --per-thread -x ';' -e $EVENTS -o $out.csv & sleep 3"
+           --after "sudo pkill -INT -x perf; sleep 1; sudo chmod a+r $out.csv")
   fi
   python3 "$HERE/count_client.py" "$PORT" --calls "$CALLS" "${hooks[@]}" > "$out.json"
   kill "$gw"; wait "$gw" || true
@@ -65,6 +69,15 @@ if [[ "$PART" == cpu ]]; then
     else pass new cpu "round$i"; pass old cpu "round$i"; fi
   done
   machine "last round"
+  # The processor's own counters, if this virtual machine offers them.
+  EVENTS=instructions:u,cycles:u,cache-misses:u,instructions:k,cycles:k
+  sudo apt-get update -q
+  sudo apt-get install -y -q "linux-tools-$(uname -r)" || echo "void: no perf for this kernel"
+  if sudo perf stat -x ';' -e "$EVENTS" -o "$OUT/perf-check.txt" true && ! grep -q "not supported" "$OUT/perf-check.txt"; then
+    for ((i = 1; i <= 7; i++)); do pass old perf "round$i"; pass new perf "round$i"; done
+  else
+    echo "void: no hardware counters here"; cat "$OUT/perf-check.txt" || true
+  fi
   python3 "$HERE/cpu.py" "$OUT" "$ROUNDS"
   exit
 fi

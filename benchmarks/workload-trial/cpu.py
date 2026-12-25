@@ -39,6 +39,45 @@ def per_call(path):
     return row
 
 
+def threads(path):
+    """Per call: ms on a processor and voluntary switches of each thread, the
+    runtime's threads ranked by time, since their numbers mean nothing."""
+    start, end = snap(f"{path}.start")["by_thread"], snap(f"{path}.end")["by_thread"]
+    used = [(name, (ran - start.get(t, [0, 0, 0, 0])[3]) / 1e6 / 300, (vol - start.get(t, [0, 0, 0, 0])[1]) / 300)
+            for t, (name, vol, _, ran) in end.items()]
+    seen, row = {}, {}
+    for name, ran, vol in sorted(used, key=lambda u: -u[1]):
+        seen[name] = seen.get(name, 0) + 1
+        row[f"{name} {seen[name]}"] = (ran, vol)
+    return row
+
+
+def by_thread(paths):
+    for arm, ps in paths.items():
+        rows = [threads(p) for p in ps]
+        for name in rows[0]:
+            ran, vol = zip(*(r[name] for r in rows if name in r))
+            print(f"THREAD {arm} {name:20} {st.median(ran):.4f} ms a call [{min(ran):.4f}..{max(ran):.4f}], {st.median(vol):.2f} switches")
+
+
+def counters(out):
+    """The processor's own counters per call, all threads and by thread name."""
+    for arm in ("old", "new"):
+        totals = {}
+        for i in range(1, 8):
+            path = f"{out}/round{i}.{arm}.perf.csv"
+            if not os.path.exists(path):
+                return print("no hardware counters in this run")
+            with open(path) as f:
+                for part in (line.split(";") for line in f if line.count(";") > 3):
+                    if part[1].isdigit():
+                        key = (part[3], part[0].rsplit("-", 1)[0])
+                        for k in (key, (part[3], "all")):
+                            totals.setdefault(k, [0] * 7)[i - 1] += int(part[1]) / 300
+        for (event, name), v in sorted(totals.items()):
+            print(f"COUNTER {arm} {event:16} {name:18} {st.median(v):12.0f} a call [{min(v):.0f}..{max(v):.0f}]")
+
+
 def main(out, rounds):
     paths = {arm: [f"{out}/round{i}.{arm}.cpu" for i in range(1, rounds + 1)] for arm in ("old", "new")}
     print(f"per call, median and range over {rounds} rounds of one number a pass; the difference is paired by round")
@@ -52,6 +91,8 @@ def main(out, rounds):
     for name in ("on a processor, ms", "on a processor, ms, less idle"):
         cpu = extra({arm: [r[name] for r in rs] for arm, rs in rows.items()})
         print(f"SHARE {name}: {cpu:+.4f} of {wall:+.4f} ms, {cpu / wall:.0%}")
+    by_thread(paths)
+    counters(out)
 
 
 if __name__ == "__main__":

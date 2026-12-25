@@ -25,7 +25,7 @@ for t in os.listdir(f"/proc/{pid}/task"):
             vol = int(line.split()[1])
         elif line.startswith("nonvoluntary_ctxt_switches"):
             invol = int(line.split()[1])
-    threads[t] = [name, vol, invol]
+    threads[t] = [name, vol, invol, int(sched[0])]
     run_ns += int(sched[0])
     wait_ns += int(sched[1])
 stat = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
