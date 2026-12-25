@@ -81,8 +81,12 @@ async fn fetched(rig: &Rig, npx: &Path, args: &[&str], fake: Package) -> Result<
 
 /// What the run's server says about itself when it is initialized.
 async fn server_info(started: &mut Started) -> serde_json::Value {
-    let ask = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n";
-    let sent = started.stdin.write_all(ask.as_bytes()).await;
+    let ask = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "row", "version": "1"},
+    }});
+    let sent = started.stdin.write_all(format!("{ask}\n").as_bytes()).await;
     sent.expect("ask");
     let mut lines = BufReader::new(&mut started.stdout).lines();
     let line = tokio::time::timeout(SOON, lines.next_line()).await;
@@ -135,6 +139,34 @@ fn a_cold_fetch_then_an_offline_run_answers_with_each_node() {
             assert!(started.preview.end().await, "the end was clean");
         });
     }
+}
+
+/// The whole of FETCH.5 with nothing of the test's in it: the system's own
+/// resolver, dialer, CA bundle and front fetch a published MCP server from
+/// the public registry, and it answers offline.
+#[test]
+#[ignore = "reaches the public npm registry; run by dispatch"]
+fn a_published_server_is_fetched_and_answers_offline() {
+    let Some(npx) = npxs().into_iter().next() else {
+        return;
+    };
+    on_rig(|rig| async move {
+        let request = Request {
+            gateway: rig.gateway.clone(),
+            target: Target {
+                program: npx,
+                args: vec!["@modelcontextprotocol/server-everything".into()],
+            },
+            extra: Vec::new(),
+            deadline: Instant::now() + DEADLINE,
+            ca_bundle: None,
+        };
+        let started = start_with(request, Seams::system()).await;
+        let mut started = started.unwrap_or_else(|failed| panic!("{}", failed.refusal));
+        let server = server_info(&mut started).await;
+        assert!(server["name"].is_string(), "{server}");
+        assert!(started.preview.end().await, "the end was clean");
+    });
 }
 
 /// FETCH.3. Kills "a dependency from outside the registry is fetched": a git
