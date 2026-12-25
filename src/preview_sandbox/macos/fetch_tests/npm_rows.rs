@@ -70,7 +70,7 @@ async fn fetched(rig: &Rig, npx: &Path, args: &[&str], fake: Package) -> Result<
     std::fs::write(&bundle, &registry.ca_pem).expect("the bundle");
     let bundle = Some(bundle.into_os_string());
     let started = rig.start(npx, args, registry.port, bundle, host_scan).await;
-    let asked = tokio::time::timeout(Duration::from_secs(1), registry.first_request()).await;
+    let asked = tokio::time::timeout(SOON, registry.first_request()).await;
     assert!(asked.is_ok(), "npm never asked the registry: {started:?}");
     until("closed registry connections", || {
         (registry.open_connections() == 0).then_some(())

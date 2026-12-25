@@ -50,6 +50,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib_union  # noqa: E402  the one parser of the part count N
+from lib_union import logfile_records, logfile_results, logfile_twice  # noqa: E402
 
 SDK = "a_real_sdk_job_outlives_the_gateway_and_its_owner_reads_the_result"
 BURST = "mik_7479_full_burst"
@@ -1859,42 +1860,6 @@ def run_prebuilt_parts(os_kind: str, shard: str, directory: str) -> int:
 # shares stdout, and the child's unfinished line can precede the parent's result (E1, run 44460056220). Text that is
 # not a libtest prefix (`diagnostic: test x ... ok`) never counts.
 RESULT_LINE = re.compile(r"^(?:test \S+(?: - should panic)? \.\.\. )*test (\S+)(?: - should panic)? \.\.\. (ok|FAILED|ignored)\b")
-
-def logfile_results(path: str) -> dict[str, str]:
-    """Test name -> result (logfile_records as a mapping; a name reported twice keeps its last result, so the
-    exactly-once checks read logfile_twice too)."""
-    return dict(logfile_records(path))
-
-
-def logfile_twice(path: str) -> list[str]:
-    """The names libtest's logfile reports more than once: each test runs exactly once, so any is a failure."""
-    counts = collections.Counter(name for name, _ in logfile_records(path))
-    return sorted(name for name, n in counts.items() if n > 1)
-
-
-def logfile_records(path: str) -> list[tuple[str, str]]:
-    """(test name, result) per record, in order, from libtest's --logfile: one `<result> <name>` line per test (`ok`,
-    `failed`, `ignored`, or `ignored: <reason>`; the name is the last word). The part guard counts from this file, not
-    from the test binary's output, because a test that writes to the terminal directly can split libtest's `test <name>
-    ... ok` line there (`test b ... <stray>`, then `ok` alone), and a passing test then reads as never run. A file that
-    is missing or unreadable (the binary died before writing it) reports nothing, so the count check fails the part."""
-    try:
-        lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
-    except OSError:
-        return []
-    # A record opens with a libtest result word; a multi-line `#[ignore = "..."]` reason continues on lines of its
-    # own, which join the record they follow, and the name ends the record. Every logfile line lands in some record,
-    # so no name is ever hidden. A reason line that itself opens with a result word splits its record and yields a
-    # name the part does not list: the count check then fails the part, never passes it.
-    records: list[list[str]] = []
-    for line in lines:
-        words = line.split()
-        if words and words[0].rstrip(":") in ("ok", "failed", "ignored"):
-            records.append(words)
-        elif records:
-            records[-1] += words
-    return [(w[-1], w[0].rstrip(":")) for w in records if len(w) >= 2]
-
 
 # The writer's rows that need root: #[ignore]d, so the part run above reports them as ignored. The part step runs
 # them once more as root, from the same binary, before it is deleted. PRIVILEGE is the prefix for that run; the

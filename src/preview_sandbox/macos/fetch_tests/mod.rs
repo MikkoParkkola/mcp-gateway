@@ -157,8 +157,7 @@ impl Rig {
             Arc::new(System),
         )
         .expect("a proxy");
-        let at_once = Instant::now() + Duration::from_secs(1);
-        let slot = self.front.attach(&next, at_once).await;
+        let slot = self.front.attach(&next, Instant::now() + SOON).await;
         assert!(slot.is_ok(), "the fetch slot is still held");
     }
 
