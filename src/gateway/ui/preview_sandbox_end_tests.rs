@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! What the command preview route says about the processes an end killed or
-//! could not confirm ended: by pid only, and nothing where there are none.
+//! found and did not kill: by pid only, and nothing where there are none.
 
 use super::*;
-use crate::preview_sandbox::preview::Ended;
+use crate::preview_sandbox::preview::{Ended, GroupKill};
 
 /// One run of F1, which lists its tools, whose end reports `ended`.
 async fn run_ending(ended: Ended) -> Response {
@@ -20,17 +20,24 @@ async fn run_f1_ending(knobs: &[(&str, &str)], ended: Ended) -> Response {
 /// F1 dying before it answers, as a server killed for its memory does.
 const DIES: &[(&str, &str)] = &[("ON_INIT", "kill")];
 
-/// A clean end that killed processes outside the preview's group names them.
+/// The kill of group 122, taken or not.
+fn group(killed: bool) -> Option<GroupKill> {
+    Some(GroupKill { pid: 122, killed })
+}
+
+/// A clean end names the group it killed and the processes outside it.
 #[tokio::test(flavor = "current_thread")]
 async fn a_clean_end_names_the_processes_it_killed() {
     let response = run_ending(Ended {
         clean: true,
+        group: group(true),
         killed: vec![123, 124],
         ..Ended::default()
     })
     .await;
     let (status, body) = opened(response).await;
     assert_eq!(status, 200, "body {body}");
+    assert_eq!(body["preview"]["teardown"]["group"], json!(122));
     assert_eq!(body["preview"]["teardown"]["killed"], json!([123, 124]));
 }
 
@@ -74,20 +81,33 @@ async fn an_end_with_nothing_to_name_adds_nothing_to_the_answer() {
     );
 }
 
-/// An end that is not clean names the processes that were killed or not
-/// confirmed ended, and claims no more about them than that.
+/// An end that is not clean names, apart, what was killed and what was found
+/// and not killed, the preview's group included.
 #[tokio::test(flavor = "current_thread")]
-async fn an_unclean_end_names_the_processes_it_could_not_confirm() {
+async fn an_unclean_end_names_what_it_killed_and_what_it_did_not() {
     let response = run_ending(Ended {
-        left: vec![123, 124],
+        group: group(true),
+        killed: vec![123, 125],
+        left: vec![124],
         ..Ended::default()
     })
     .await;
     answered(
         response,
         500,
-        "the preview did not finish tearing down within 5 s; \
-         processes killed or not confirmed ended: 123, 124",
+        "the preview did not finish tearing down within 5 s; process group 122 killed; \
+         processes killed, end not confirmed: 123, 125; processes found, not killed: 124",
+    )
+    .await;
+    let response = run_ending(Ended {
+        group: group(false),
+        ..Ended::default()
+    })
+    .await;
+    answered(
+        response,
+        500,
+        "the preview did not finish tearing down within 5 s; process group 122 not killed",
     )
     .await;
 }
@@ -138,6 +158,7 @@ async fn a_listing_finished_before_the_memory_kill_answers_200_with_the_reason()
 async fn no_answer_about_an_end_says_stopped_or_gone() {
     let named = Ended {
         clean: true,
+        group: group(true),
         killed: vec![123],
         ..Ended::default()
     };

@@ -5,7 +5,7 @@
 //! A refusal after the spawn, before the watchdog, ends the group and the
 //! home; an end whose scan does not settle, or whose watchdog reports
 //! survivors, keeps the home attached; an end names the processes its scan
-//! killed or could not confirm ended.
+//! killed or only found.
 
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -187,8 +187,8 @@ fn the_homes_place_is_outside_every_denied_path() {
 /// Kills "an unclean end detaches anyway": a scan that does not settle makes
 /// the end unclean, and the home stays attached with the guard, named, for
 /// whoever can still look at it; the group kill still went out. The end
-/// names, once each, every process the scan signalled or left unresolved,
-/// and calls none of them killed.
+/// names each process once: killed when the scan's kill was sent, left when
+/// the scan only found it; and it names the group it killed.
 #[test]
 fn an_end_whose_scan_does_not_settle_keeps_the_home() {
     let _serial = real_tool_rows();
@@ -203,13 +203,33 @@ fn an_end_whose_scan_does_not_settle_keeps_the_home() {
     assert!(rig.home.exists(), "the home is kept attached");
     assert!(gone_soon(rig.child), "the group kill still went out");
     detach_kept(&mut rig);
-    assert_eq!(ended.left, [41, 42, 43]);
-    assert!(ended.killed.is_empty(), "{:?}", ended.killed);
+    assert_eq!(ended.killed, [41, 43]);
+    assert_eq!(ended.left, [42]);
+    let (pid, killed) = (rig.leader, true);
+    assert_eq!(ended.group, Some(GroupKill { pid, killed }));
+}
+
+/// Only a kill that did not take is reported as one: a group found empty,
+/// with no kill sent, is not named at all, and one kill that was sent counts
+/// whatever a later one says.
+#[test]
+fn the_group_is_named_by_what_its_kills_did() {
+    let named = |killed| Some(GroupKill { pid: 7, killed });
+    for (sent, last, want) in [
+        (false, Kill::Signalled, named(true)),
+        (true, Kill::SeenEmpty, named(true)),
+        (true, Kill::NotTaken, named(true)),
+        (false, Kill::SeenEmpty, None),
+        (false, Kill::NotTaken, named(false)),
+    ] {
+        assert_eq!(group_kill(Some(7), sent, last), want, "{sent} {last:?}");
+    }
+    assert_eq!(group_kill(None, false, Kill::NotTaken), None);
 }
 
 /// A watchdog that reports `Survived` makes the end unclean and keeps the
 /// home, even when the scan after it settles. What that scan killed is
-/// known ended, so it is never named as unconfirmed.
+/// named killed, never as found and not killed.
 #[test]
 fn an_end_whose_watchdog_reports_survived_keeps_the_home() {
     let _serial = real_tool_rows();
@@ -219,6 +239,7 @@ fn an_end_whose_watchdog_reports_survived_keeps_the_home() {
     assert!(!ended.clean, "the end is not clean");
     assert!(rig.home.exists(), "the home is kept attached");
     detach_kept(&mut rig);
+    assert_eq!(ended.killed, [51]);
     assert!(ended.left.is_empty(), "{:?}", ended.left);
     assert_eq!(ended.cause, Some("its processes together passed 4 GiB"));
 }
@@ -285,7 +306,7 @@ fn settled_scan(_: &str, _: Kill, _: scan::Preview) -> Scanned {
     }
 }
 
-/// A clean end names what its scan killed, and nobody as unconfirmed.
+/// A clean end names what its scan killed, and nobody as not killed.
 #[test]
 fn a_clean_end_names_the_escapees_its_scan_killed() {
     let _serial = real_tool_rows();
