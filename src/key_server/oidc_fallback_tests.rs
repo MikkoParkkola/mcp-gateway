@@ -373,6 +373,15 @@ fn the_fallback_warning_names_only_the_issuer_origin() {
             verify(&v, &mint(&fx, &fx.k_fb))
                 .await
                 .expect("the fallback key validates");
+            // The stored error holds no address either, for `{:?}` or a chain.
+            let keyed = format!("{origin}/.well-known/openid-configuration?key=planted");
+            let error = v
+                .jwks_cache
+                .get_or_fetch(&fx.issuer, &keyed, false)
+                .await
+                .expect_err("no JSON");
+            assert!(matches!(&error, OidcError::HttpError(e) if e.url().is_none()));
+            assert!(!format!("{error:?}").contains("planted"), "{error:?}");
         });
     });
     let warned: Vec<String> = logs

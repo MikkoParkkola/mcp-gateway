@@ -79,7 +79,7 @@ pub enum OidcError {
     /// Network or HTTP error while fetching JWKS or the discovery document.
     /// Shown as its category only: the client's own text holds the URL.
     #[error("{}", crate::security::safe_reqwest_message("JWKS fetch error", .0))]
-    HttpError(#[from] reqwest::Error),
+    HttpError(#[source] reqwest::Error),
 
     /// The OIDC token is older than `max_token_age` (replay protection).
     #[error("OIDC token too old (issued {iat_ago}s ago, max {max}s)")]
@@ -133,6 +133,13 @@ pub enum OidcError {
          apart; upgrade the gateways in the chain, the middle one before this one"
     )]
     MergedAssertionSource,
+}
+
+/// Stored without its URL, so neither `{:?}` nor the error chain shows it.
+impl From<reqwest::Error> for OidcError {
+    fn from(error: reqwest::Error) -> Self {
+        Self::HttpError(error.without_url())
+    }
 }
 
 impl OidcError {
