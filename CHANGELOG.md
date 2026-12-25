@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.7] - 2026-12-25
+
+### Security
+
+- **A key set for one imported API can no longer be sent to another.** The
+  OpenAPI importer named a credential after the security scheme in the document
+  alone, so two APIs that both call their scheme `bearerAuth` both read
+  `BEARERAUTH_TOKEN`, and two OAuth ones the same `oauth:` entry. A key set for
+  the first then went out with calls to the second. The name now starts with the
+  host the tools call (`API_GITHUB_COM_BEARERAUTH_TOKEN`), or with the
+  document's title when it names no host. Affected: 2.10.0 up to 3.5.6, with
+  capabilities imported from two or more OpenAPI documents with the same scheme
+  name and without `--auth-key`. What to do: upgrade, import those documents again, set each key
+  under its new name and remove the old variable. If a key was set while two
+  such APIs were in use, replace it. Files imported earlier keep their old names
+  until then.
+
 ## [3.5.6] - 2026-12-25
 
 ### Security
@@ -1764,6 +1781,7 @@ credential path.
 - Configuration via YAML with Pydantic validation
 - systemd/launchd service templates
 
+[3.5.7]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.6...v3.5.7
 [3.5.6]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.5...v3.5.6
 [3.5.5]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.4...v3.5.5
 [3.5.4]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.3...v3.5.4
