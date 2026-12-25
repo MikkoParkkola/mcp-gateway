@@ -209,6 +209,7 @@ impl Guard {
             ended.group = group_kill(pid, self.sent, kill);
             let scanned = self.scanned(kill);
             clean &= scanned.clean;
+            ended.unsettled = !scanned.clean;
             // A settled scan leaves nobody, a refused kill's process
             // included; an unsettled one still lists some it sent a kill to.
             if scanned.clean {

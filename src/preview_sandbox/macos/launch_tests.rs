@@ -205,6 +205,7 @@ fn an_end_whose_scan_does_not_settle_keeps_the_home() {
     detach_kept(&mut rig);
     assert_eq!(ended.killed, [41, 43]);
     assert_eq!(ended.left, [42]);
+    assert!(ended.unsettled, "the end says the scan did not settle");
     let (pid, killed) = (rig.leader, true);
     assert_eq!(ended.group, Some(GroupKill { pid, killed }));
 }
@@ -241,6 +242,7 @@ fn an_end_whose_watchdog_reports_survived_keeps_the_home() {
     detach_kept(&mut rig);
     assert_eq!(ended.killed, [51]);
     assert!(ended.left.is_empty(), "{:?}", ended.left);
+    assert!(!ended.unsettled, "the scan settled");
     assert_eq!(ended.cause, Some("its processes together passed 4 GiB"));
 }
 

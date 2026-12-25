@@ -361,7 +361,8 @@ it is still sandboxed with no network. The scan runs after the fetch phase as we
 on macOS says the processes are "gone" or "stopped"; it reports the group
 kill and the scan. The answer names processes by pid only: after a clean end, the group killed (`teardown.group`)
 and the processes killed outside it (`teardown.killed`), each left out when there is none; in the 500, the group,
-"killed" or "not killed", then the processes "killed, end not confirmed" and those "found, not killed". Two limits: a teardown that passes its 5 s cap answers without pids, and a server
+"killed" or "not killed", then the processes "killed, end not confirmed" and those "found, not killed"; a scan that
+did not settle and found nobody to name there says it could not confirm that no other process is left. Two limits: a teardown that passes its 5 s cap answers without pids, and a server
 that failed by itself is answered with that failure alone. A preview the memory watchdog killed before
 it answered gets the watchdog's reason, as a 502 like any server that died early, or within the 500; a listing
 finished before the kill is still answered, with the reason as `teardown.cause`, which the page shows.

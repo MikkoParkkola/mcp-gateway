@@ -112,6 +112,25 @@ async fn an_unclean_end_names_what_it_killed_and_what_it_did_not() {
     .await;
 }
 
+/// A scan that could not look at every process, and has nobody to name, says
+/// that rather than nothing: silence would read as nobody left.
+#[tokio::test(flavor = "current_thread")]
+async fn a_scan_that_names_nobody_but_did_not_settle_says_so() {
+    let response = run_ending(Ended {
+        group: group(true),
+        unsettled: true,
+        ..Ended::default()
+    })
+    .await;
+    answered(
+        response,
+        500,
+        "the preview did not finish tearing down within 5 s; process group 122 killed; \
+         the scan could not confirm that no other process is left",
+    )
+    .await;
+}
+
 /// A clean end after the memory watchdog killed the preview.
 fn over_memory() -> Ended {
     Ended {

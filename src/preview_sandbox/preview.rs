@@ -25,6 +25,9 @@ pub(crate) struct Ended {
     /// Processes an end that is not clean found and did not kill. Always
     /// empty on Linux.
     pub(crate) left: Vec<u32>,
+    /// The macOS scan did not settle, so processes it does not name may be
+    /// left. Always `false` on Linux.
+    pub(crate) unsettled: bool,
     /// Why the macOS memory watchdog ended the preview, in its fixed words;
     /// `None` when it did not. Always `None` on Linux.
     pub(crate) cause: Option<&'static str>,

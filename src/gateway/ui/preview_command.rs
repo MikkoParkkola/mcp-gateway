@@ -380,6 +380,9 @@ fn overdue(ended: &Ended) -> Response {
             parts.push(format!("{what}: {}", pids.join(", ")));
         }
     }
+    if ended.unsettled && ended.left.is_empty() {
+        parts.push("the scan could not confirm that no other process is left".to_owned());
+    }
     super::flat_error(failure.status(), parts.join("; ")).into_response()
 }
 
