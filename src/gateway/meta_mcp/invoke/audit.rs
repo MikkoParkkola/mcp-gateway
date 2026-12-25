@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use serde_json::{Map, Value};
 
 use crate::capability::ProcessNote;
-use crate::context_integrity::ContextIntegrityEvaluation;
+use crate::context_integrity::ContextIntegrityClassification;
 use crate::gateway::meta_mcp::{MetaMcp, MetaMcpCallerContext};
 use crate::security::audit::{AuditOutcome, AuditWho};
 use crate::{Error, Result};
@@ -308,9 +308,9 @@ pub(crate) fn note_uninspected(meta: &MetaMcp) {
     }
 }
 
-/// MIK-7116.MIN.1: note the kernel's data classes, and hand the evaluation on.
-pub(super) fn noted_classes(evaluation: ContextIntegrityEvaluation) -> ContextIntegrityEvaluation {
-    let classes = &evaluation.classification.data_classes;
+/// MIK-7116.MIN.1: note the kernel's data classes.
+pub(super) fn note_classes(classification: &ContextIntegrityClassification) {
+    let classes = &classification.data_classes;
     let names = classes
         .iter()
         .filter_map(|class| match serde_json::to_value(class) {
@@ -319,7 +319,6 @@ pub(super) fn noted_classes(evaluation: ContextIntegrityEvaluation) -> ContextIn
         });
     let names: Vec<String> = names.collect();
     note(|notes| notes.data_classes.extend(names));
-    evaluation
 }
 
 /// MIN.1 gap 1: this dispatch captured the raw upstream handle of task `id`.

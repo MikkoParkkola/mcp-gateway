@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+use std::borrow::Borrow;
 use std::sync::LazyLock;
 
 use regex::RegexSet;
@@ -67,6 +68,24 @@ static EXFILTRATION_PATTERNS: LazyLock<RegexSet> = LazyLock::new(|| {
     .expect("exfiltration patterns must compile")
 });
 
+/// Content the kernel has classified and decided on, before any envelope is built.
+pub(crate) struct ClassifiedContent<C> {
+    input: ContextIntegrityInput<C>,
+    /// The classification text, and whether it is whole.
+    text: String,
+    whole: bool,
+    pub(crate) classification: ContextIntegrityClassification,
+    pub(crate) policy: ContextIntegrityPolicyVerdict,
+}
+
+impl<C> ClassifiedContent<C> {
+    /// Nothing found and nothing to enforce: the result goes on as it came.
+    pub(crate) fn is_clean(&self) -> bool {
+        self.classification.findings.is_empty()
+            && self.policy.would_decision == ContextIntegrityDecisionKind::Allow
+    }
+}
+
 /// Context integrity kernel.
 pub struct ContextIntegrityKernel {
     policy: ContextIntegrityPolicy,
@@ -87,11 +106,21 @@ impl ContextIntegrityKernel {
         }
     }
 
-    /// Evaluate tool-result content and produce a policy envelope.
+    /// Classify content and complete its envelope in one step, as a gateway call with a finding
+    /// does.
+    #[cfg(test)]
     #[must_use]
     pub fn evaluate(&self, input: ContextIntegrityInput) -> ContextIntegrityEvaluation {
-        let content_sha256 = canonical_json_sha256(&input.content);
-        let (text, whole) = classification_sample(&input.content);
+        self.complete(self.classify(input))
+    }
+
+    /// Classify tool-result content and decide on it, without the envelope: no content hash, no
+    /// transform and no audit event.
+    pub(crate) fn classify<C: Borrow<Value>>(
+        &self,
+        input: ContextIntegrityInput<C>,
+    ) -> ClassifiedContent<C> {
+        let (text, whole) = classification_sample(input.content.borrow());
         let classification = self.classify_text(&input, &text);
         let would_decision = self.resolve_decision(&input, &classification);
         let decision = if self.policy.effective_mode() == ContextIntegrityPolicyMode::MonitorOnly {
@@ -99,18 +128,44 @@ impl ContextIntegrityKernel {
         } else {
             would_decision
         };
-        let transformed = self.transform(
-            decision,
-            &input.content,
-            (&text, whole),
-            &classification.findings,
-        );
         let policy = policy_verdict(
             &self.policy,
             decision,
             would_decision,
             &classification,
             &input,
+        );
+        ClassifiedContent {
+            input,
+            text,
+            whole,
+            classification,
+            policy,
+        }
+    }
+
+    /// Build the policy envelope of content this kernel classified.
+    pub(crate) fn complete<C: Borrow<Value>>(
+        &self,
+        classified: ClassifiedContent<C>,
+    ) -> ContextIntegrityEvaluation {
+        let ClassifiedContent {
+            input,
+            text,
+            whole,
+            classification,
+            policy,
+        } = classified;
+        let content: &Value = input.content.borrow();
+        // Test-only oracle: each hash of a result carrying a planted marker.
+        #[cfg(test)]
+        crate::test_classification_count::note("kernel_hash", &content.to_string());
+        let content_sha256 = canonical_json_sha256(content);
+        let transformed = self.transform(
+            policy.decision,
+            content,
+            (&text, whole),
+            &classification.findings,
         );
         let audit = ContextIntegrityAuditEvent {
             schema_version: CONTEXT_INTEGRITY_SCHEMA_VERSION.to_string(),
@@ -119,10 +174,10 @@ impl ContextIntegrityKernel {
             tool: input.provenance.tool.clone(),
             trust_boundary: input.provenance.trust_boundary,
             content_sha256: content_sha256.clone(),
-            decision,
-            would_decision,
+            decision: policy.decision,
+            would_decision: policy.would_decision,
             findings_count: classification.findings.len(),
-            monitor_only: self.policy.effective_mode() == ContextIntegrityPolicyMode::MonitorOnly,
+            monitor_only: policy.mode == ContextIntegrityPolicyMode::MonitorOnly,
         };
 
         ContextIntegrityEvaluation {
@@ -299,9 +354,9 @@ impl ContextIntegrityKernel {
         !self.text_only_findings(&render_text(answer)).is_empty()
     }
 
-    fn classify_text(
+    fn classify_text<C>(
         &self,
-        input: &ContextIntegrityInput,
+        input: &ContextIntegrityInput<C>,
         text: &str,
     ) -> ContextIntegrityClassification {
         // The findings that depend on the text alone come from the memo; the
@@ -329,9 +384,9 @@ impl ContextIntegrityKernel {
         classification
     }
 
-    fn resolve_decision(
+    fn resolve_decision<C>(
         &self,
-        input: &ContextIntegrityInput,
+        input: &ContextIntegrityInput<C>,
         classification: &ContextIntegrityClassification,
     ) -> ContextIntegrityDecisionKind {
         let mut decision = self.resolve_decision_from_findings(classification, input.action_risk);
@@ -452,12 +507,12 @@ fn has_critical_finding(classification: &ContextIntegrityClassification) -> bool
         .any(|f| f.severity == Severity::Critical)
 }
 
-fn policy_verdict(
+fn policy_verdict<C>(
     policy: &ContextIntegrityPolicy,
     decision: ContextIntegrityDecisionKind,
     would_decision: ContextIntegrityDecisionKind,
     classification: &ContextIntegrityClassification,
-    input: &ContextIntegrityInput,
+    input: &ContextIntegrityInput<C>,
 ) -> ContextIntegrityPolicyVerdict {
     let enforcement_applied = policy.effective_mode() == ContextIntegrityPolicyMode::Enforce
         && decision != ContextIntegrityDecisionKind::Allow;
