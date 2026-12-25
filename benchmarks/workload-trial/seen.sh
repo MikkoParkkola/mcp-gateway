@@ -18,16 +18,25 @@ grep -q progress_backend.py "$OUT/gateway.yaml"
 chmod 600 "$OUT/gateway.yaml"
 uname -r; bpftrace --version
 
-for probe in phases events phases events phases events; do
+nproc
+# "off" is the same pass with no tracer: what the probes themselves cost.
+for probe in off cores phases events off events cores phases off phases events cores; do
   HOME="$OUT/home" RUST_LOG=error "$BIN" --config "$OUT/gateway.yaml" --port "$PORT" > "$OUT/gw.out" 2>&1 &
   gw=$!
   timeout 60 sh -c "until curl -fsS http://127.0.0.1:$PORT/health > /dev/null 2>&1; do sleep 0.2; done"
+  echo "== $probe"
+  if [[ "$probe" == off ]]; then
+    python3 "$HERE/count_client.py" "$PORT" --calls "$CALLS"
+    kill "$gw"; wait "$gw" || true
+    continue
+  fi
   python3 "$HERE/count_client.py" "$PORT" --calls "$CALLS" \
     --before "sudo bpftrace -B line $HERE/$probe.bt $gw > $OUT/$probe.txt 2> $OUT/$probe.err & timeout 60 sh -c 'until grep -q ready $OUT/$probe.txt; do sleep 0.2; done'; sleep 5" \
     --after "sudo pkill -INT -x bpftrace; timeout 60 sh -c 'while pgrep -x bpftrace > /dev/null; do sleep 0.2; done'"
-  echo "== $probe"
   cat "$OUT/$probe.err"
-  if [[ "$probe" == phases ]]; then
+  if [[ "$probe" == cores ]]; then
+    grep '^@' "$OUT/cores.txt" || echo "void: no count from cores.bt"
+  elif [[ "$probe" == phases ]]; then
     echo "phases.bt saw $(grep -c '^call ' "$OUT/phases.txt" || true) of $CALLS"
   else
     python3 "$HERE/seen.py" "$OUT/events.txt" "$CALLS"

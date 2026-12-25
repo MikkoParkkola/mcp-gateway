@@ -1,0 +1,9 @@
+// Throwaway, diagnostic. Does a syscall tracepoint fire on every processor? The
+// gateway answers each request with one writev, counted here three ways, each
+// split by processor. The kernel function probe is the reference.
+BEGIN { printf("ready\n"); }
+
+kprobe:__arm64_sys_writev /pid == $1/ { @function[cpu] = count(); }
+tracepoint:syscalls:sys_enter_writev /pid == $1/ { @tracepoint[cpu] = count(); }
+// 66 is writev on arm64.
+tracepoint:raw_syscalls:sys_enter /pid == $1 && args->id == 66/ { @raw[cpu] = count(); }
