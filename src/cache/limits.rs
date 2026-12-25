@@ -145,13 +145,16 @@ impl ResponseCache {
             max => max - (max / 8).max(1),
         };
         let keep_bytes = self.max_bytes - self.max_bytes / 8;
-        let mut left = oldest.len();
         for (stored, key) in oldest {
-            if left <= keep_entries && self.bytes.load(Ordering::Relaxed) <= keep_bytes {
+            // Asked of the cache each time: other stores may be evicting too,
+            // and one eighth between them is enough.
+            if self.entries.len() <= keep_entries
+                && self.bytes.load(Ordering::Relaxed) <= keep_bytes
+            {
                 break;
             }
             // An answer stored under the key since is newer: it stays.
-            left -= usize::from(self.evict_if(&key, |entry| entry.cached_at == stored));
+            self.evict_if(&key, |entry| entry.cached_at == stored);
         }
     }
 }

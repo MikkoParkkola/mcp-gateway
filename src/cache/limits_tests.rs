@@ -118,6 +118,27 @@ fn an_answer_refreshed_while_room_is_made_stays() {
     assert_eq!(cache.stats().size, 7);
 }
 
+/// Eight stores find the cache full by count at once: together they drop one
+/// eighth, not one each.
+#[test]
+fn parallel_evictions_drop_one_eighth_between_them() {
+    let cache = ResponseCache::with_max_entries(800);
+    fill(&cache, 800, &json!(1));
+    let (judged, together) = (cache.by_age(), Barrier::new(8));
+    std::thread::scope(|threads| {
+        for _ in 0..8 {
+            let (cache, judged, together) = (&cache, judged.clone(), &together);
+            threads.spawn(move || {
+                together.wait();
+                cache.evict_oldest(judged);
+            });
+        }
+    });
+    // Each may have asked just before the last removal: seven too many at most.
+    let left = cache.stats().size;
+    assert!((693..=700).contains(&left), "{left} answers stay");
+}
+
 /// Stores, lookups, sweeps and clears at once; the count ends at zero.
 #[test]
 fn the_count_survives_everything_at_once() {
