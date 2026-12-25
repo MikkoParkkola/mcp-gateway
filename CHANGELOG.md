@@ -194,7 +194,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   route template, never the full URI, so a session id or a dashboard link value no longer reaches
   DEBUG logs. `/api/costs` takes a session id in the `X-Cost-Session-Id` header (`?session=` is 400),
   and a dashboard link presented from another machine is used up. UPGRADING-4.0 §70. (#1529)
-  Affects: 2.5.0 and later, 3.x, 4.0.0-beta.1 and beta.2, with HTTP trace logging at DEBUG (the dashboard link from 3.5.0). Operator action: scripts that call `/api/costs?session=<id>` send the `X-Cost-Session-Id` header instead; treat stored DEBUG logs from those versions as holding session ids.
+  Affects: 2.5.0 up to 3.5.6, 4.0.0-beta.1 and beta.2, with HTTP trace logging at DEBUG (the dashboard link from 3.5.0). Operator action: scripts that call `/api/costs?session=<id>` send the `X-Cost-Session-Id` header instead; treat stored DEBUG logs from those versions as holding session ids.
 
 - **The OWASP self-assessment matches the shipped controls.** It had claimed a
   tool-descriptor validator and a grant-collision check that never run on a request, a removed
@@ -203,27 +203,27 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   states which are on by default, adds the 4.0 multi-user controls, uses the 2026 OWASP ASI
   risk names, and reads 3/10 COVERED, 7/10 PARTIAL. The third covered risk is ASI08, cascading
   failures: shared circuit breakers, retries and rate limits isolate a failing backend.
-  Affects: the self-assessment page of 2.10.0 and later, 3.x, 4.0.0-beta.1 and beta.2; the gateway binary is unaffected. Operator action: none; where a security review relied on the older page, read the new one.
+  Affects: the self-assessment page of 2.10.0 up to 3.5.6, 4.0.0-beta.1 and beta.2; the gateway binary is unaffected. Operator action: none; where a security review relied on the older page, read the new one.
 
 - **Task calls on `POST /mcp/{name}` are refused instead of forwarded.** The route passed
   `tasks/*` (and `subscriptions/listen` naming `taskIds`) to the backend with no owner check,
   so callers sharing a backend could read or cancel each other's tasks. These methods now
   answer JSON-RPC -32601 and never reach the backend; `POST /mcp` still serves tasks.
   See UPGRADING-4.0 item 67 (#1442).
-  Affects: 2.x, 3.x, 4.0.0-beta.1 and beta.2, where several callers share a backend that serves tasks. Operator action: create and follow tasks through `POST /mcp`; a client that used `POST /mcp/{name}` for them now gets -32601.
+  Affects: 2.x, 3.x up to 3.5.6, 4.0.0-beta.1 and beta.2, where several callers share a backend that serves tasks. Operator action: create and follow tasks through `POST /mcp`; a client that used `POST /mcp/{name}` for them now gets -32601.
 
 - **A non-admin call to a callback-registering capability is refused as a denial.** It was
   answered as a configuration error (HTTP 400, JSON-RPC -32603). It is now HTTP 403,
   JSON-RPC -32600, the shape admin-only tools answer with, and logs the "refused by
   authorization" warning. See UPGRADING-4.0 item 66 for when the invocation audit log
   records it.
-  Affects: 3.5.0 and later, 4.0.0-beta.1 and beta.2; the call was refused there too, with the wrong error. Operator action: a client, alert or log query that matched 400 and -32603 for this refusal matches 403 and -32600 instead.
+  Affects: 3.5.0 up to 3.5.6, 4.0.0-beta.1 and beta.2; the call was refused there too, with the wrong error. Operator action: a client, alert or log query that matched 400 and -32603 for this refusal matches 403 and -32600 instead.
 
 - **Capability pins cover text after a line break inside the pin line.** The pin hash
   excluded the whole `sha256:` line, but YAML also ends a line at a lone CR, NEL, LS or PS,
   so text after one was parsed yet not hashed. Only the pin value is excluded now; re-pinning
   a pinned CRLF file still verifies. See UPGRADING-4.0 item 64. (#1212)
-  Affects: 2.10.0 and later, 3.x, 4.0.0-beta.1 and beta.2. Operator action: none unless a pinned file now fails verification; then read the text after the break on its `sha256:` line before you pin it again with `mcp-gateway cap pin`.
+  Affects: 2.10.0 up to 3.5.6, 4.0.0-beta.1 and beta.2. Operator action: none unless a pinned file now fails verification; then read the text after the break on its `sha256:` line before you pin it again with `mcp-gateway cap pin`.
 
 - **Legacy HTTP session ids are minted by the gateway and never adopted** (F9, #1140). A client-chosen `Mcp-Session-Id` that names no live session gets a fresh `gw-` id
   instead of becoming the session's id, so an unauthenticated caller can no longer pick an id
@@ -234,7 +234,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   entries by the raw id or its fingerprint (a fingerprint can collide). Breaking for library users: `first_session_id` is removed from
   `NotificationMultiplexer` and `ProxyManager`, and `get_or_create_session_for` is no
   longer public. See UPGRADING-4.0 item 58.
-  Affects: 2.0.1 and later, 3.x, 4.0.0-beta.1 and beta.2. Operator action: a client that picks its own session id uses the one in the `Mcp-Session-Id` response header instead; otherwise none.
+  Affects: 2.0.1 up to 3.5.6, 4.0.0-beta.1 and beta.2. Operator action: a client that picks its own session id uses the one in the `Mcp-Session-Id` response header instead; otherwise none.
 - **The direct route `POST /mcp/{name}` writes the audit log's invocation record.**
   Every `tools/call` on it, refused, failed or malformed included,
   now writes the same `schema_version: 2` record as `gateway_invoke`, with `route:
@@ -244,7 +244,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   A direct-route `tools/call` naming no tool is refused (400, -32602) instead of being
   forwarded without the per-tool authorization check.
   See UPGRADING-4.0 item 43.
-  Affects: 2.12.0 and later, 3.x, 4.0.0-beta.1 and beta.2, with `security.transparency_log` on. Operator action: none; a log query that counts tool calls now also sees those on the direct route, marked `route: "direct"`.
+  Affects: 2.12.0 up to 3.5.6, 4.0.0-beta.1 and beta.2, with `security.transparency_log` on. Operator action: none; a log query that counts tool calls now also sees those on the direct route, marked `route: "direct"`.
 - **Attestation `enforce` covers every method on the direct route (breaking)**. `POST /mcp/{name}` now refuses, with -32002 and HTTP 403,
   any forwarded method whose token is missing or does not grant its target:
   `resources/read`, `resources/subscribe` and `resources/unsubscribe` match the
@@ -254,6 +254,19 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   token is stripped before telemetry. A surfaced tool run as a task carries its
   `_meta` token to dispatch. See UPGRADING-4.0 item 46.
   Affects: 4.0.0-beta.2 with `GATEWAY_ATTESTATION_MODE` set to `enforce`; 3.x ran `enforce` as observe, and beta.1 refused it. Operator action: under `enforce`, send a token that grants the target with every request to `POST /mcp/{name}` (UPGRADING-4.0 item 46).
+- **A capability's error no longer shows the address it called.** When a capability's request
+  failed, or its service answered with something that is not JSON, the error the caller got could
+  hold the full address, including a key the capability sends in the query. A failed request put
+  the address in the gateway's log too. The error now says what failed, without the address.
+  Affects: 2.0.1 up to 3.5.5; 4.0.0-beta.1 to beta.3 only where the answer is not JSON. Operator action: if you use a capability that sends its key in the address, such as the bundled `youtube_search`, `gemini_embedding`, `wolfram_llm`, `image_to_text` or `screenshot_url`, and callers or logs may have kept such an error, replace that key.
+- **Only a session's owner can end it.** `DELETE /mcp` ended any live session whose id it was
+  given, whoever sent it. It now ends a session only for the caller that owns it and answers 404
+  to anyone else; with auth on, a caller without a valid credential gets 401.
+  Affects: 2.0.1 up to 3.5.6, where several callers share a gateway. Operator action: none; a client that ends its session sends the same credential it opened it with.
+- **OAuth sign-in refuses server metadata that names another issuer.** The metadata a sign-in
+  server publishes says which issuer it belongs to, and the gateway did not compare that with the
+  address it had asked. A mismatch now stops the sign-in with "OAuth metadata issuer mismatch".
+  Affects: 2.0.1 up to 3.5.6, with a backend that uses OAuth. Operator action: none unless a sign-in now fails with that error; then have the sign-in server publish its own address as the issuer.
 
 ## [4.0.0-beta.5] - 2026-12-25
 

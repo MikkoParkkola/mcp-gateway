@@ -67,7 +67,11 @@ Run from a clean checkout of the release commit (the tip of the release line).
 
 ### 1. Preconditions (before any tag exists)
 
-First land the changelog. Pull requests add `changelog.d/<number>.<type>.md` rather
+First merge the version bump, in its own pull request with the `no-changelog` label. The
+bump changes files that ship, such as `server.json`, and has no entry of its own, so in
+one pull request with the fold below it turns the *Changelog fragment* check red.
+
+Then land the changelog. Pull requests add `changelog.d/<number>.<type>.md` rather
 than editing the shared section, so the release folds them in: on a branch cut from
 the release line, run the commands below, rename `## [Unreleased]` to the release
 heading, add a new empty `## [Unreleased]` above it, and merge that as a pull request. The *Changelog fragment* check accepts a
@@ -99,8 +103,7 @@ fragments before running `scripts/release/check_version_sites.py`: it reads ever
 
 For 4.0.0 only, the same pull request also folds the older `## [4.0.0] - Unreleased`
 section, so that the release leaves exactly one `[4.0.0]` heading. The
-`[4.0.0-beta.4]` and `[4.0.0-beta.5]` sections stay as history, like the other betas:
-v4.0.0-beta.4 was tagged, though never published. Before the fold,
+section of every beta that was tagged stays as history, published or not. Before the fold,
 every pull request that `docs/release/v4.0.0-release-notes-DRAFT.md` cites must be merged,
 or its mention removed from the draft.
 
@@ -111,15 +114,15 @@ or its mention removed from the draft.
 1. Rename `## [Unreleased]` to `## [4.0.0] - <date>`.
 2. Move every bullet of `## [4.0.0] - Unreleased`, and its upgrading and performance-numbers
    notes, into the matching subsection of the new heading. Copy (don't move) into the new heading every
-   bullet that appears only in `[4.0.0-beta.1]` or `[4.0.0-beta.2]` (beta.3's entries are already in
-   `[Unreleased]` and the fragments, so nothing is copied from `[4.0.0-beta.3]`,
-   `[4.0.0-beta.4]` or `[4.0.0-beta.5]`). The beta sections keep their bullets as
+   bullet that appears only in `[4.0.0-beta.1]` or `[4.0.0-beta.2]` (the entries of every
+   later beta are already in `[Unreleased]` and the fragments, so nothing is copied from
+   those). The beta sections keep their bullets as
    history. Create a missing subsection in the order Added, Changed, Removed, Fixed, Security.
 3. Delete the old heading and its "Not tagged yet" note. Its other two notes go right under the new
    heading, above Highlights. In the copied bullets, leave out what is only about this repository's
    CI: the beta.1 bullet on the `-full` smoke gate, and the sentences on the new CI step and the
    kind check in the two Helm chart bullets.
-4. Reword the beta prefaces (beta.1, beta.2 and beta.3) so each one says what that beta was, in the past tense, and points to
+4. Reword the preface of every beta section that stays, so each one says what that beta was, in the past tense, and points to
    the `[4.0.0]` section above as the complete list. Remove any text under `[4.0.0]` that calls
    criteria open or lists known gaps, the last sentence of Highlights included.
 5. Give every Security entry in the new heading the versions it affects and what an operator
