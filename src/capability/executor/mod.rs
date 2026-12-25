@@ -675,3 +675,6 @@ impl Default for CapabilityExecutor {
 #[cfg(test)]
 #[path = "../executor_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod url_key_tests;
