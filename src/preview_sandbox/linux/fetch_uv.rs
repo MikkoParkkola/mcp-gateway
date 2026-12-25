@@ -8,12 +8,13 @@
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
-use super::fetch_step::{FetchError, FetchFailure, Run, frame, run_dropped};
+use super::fetch_step::{FetchError, FetchFailure, frame, run_dropped};
 use super::helper::{SetupFailure, step_call};
 use super::mounts::PREVIEW_CONFIG;
 use super::plan::{self, Limits, UvFetch};
 use crate::preview_sandbox::control_msg::{FetchStep, SetupStep};
 use crate::preview_sandbox::install::{check_direct_url, uv_entry_point, uv_name, uv_tool_env};
+use crate::preview_sandbox::npm::{self, Run};
 
 /// The wrapper uv is given as its interpreter, in the preview home.
 pub(super) const WRAPPER: &str = ".preview-python";
@@ -45,7 +46,7 @@ pub(super) fn write_wrapper(home: &Path, python: &str) -> Result<(), SetupFailur
 /// the preview home, and only the fetch's CA snapshot trusted. PATH is the
 /// interpreter's directory, then uv's.
 pub(super) fn uv_env(credential: &str, port: u16, path: &str) -> Vec<(String, String)> {
-    let proxy = format!("http://x:{credential}@127.0.0.1:{port}");
+    let proxy = npm::proxy_url(credential, port);
     let home = plan::HOME;
     let tools = format!("{home}/uv-tools");
     let tool_bin = format!("{home}/uv-tools/bin");
