@@ -39,10 +39,17 @@ jobs:
           save-if: false
       - name: "format"
         run: cargo fmt --all -- --check
-      - name: "green: every row and the touched modules on the code as it is"
+      - name: "green: every row and every library test on the code as it is"
         if: ${{ !cancelled() }}
-        timeout-minutes: 60
-        run: red-proof/run.sh HEAD 1,3,4 src/capability/verify.rs
+        timeout-minutes: 120
+        run: red-proof/run.sh HEAD 1,2,3,4,5 src/capability/verify.rs
+      - name: "green: the integration tests that scan the source tree"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 45
+        run: >-
+          python3 scripts/ci/shard_tests.py with-home --
+          cargo test --all-features --no-fail-fast
+          --test mik_8398_seal_sites --test windows_portability --test mik_7630_events
       - name: "1 the code before the fix"
         if: ${{ !cancelled() }}
         timeout-minutes: 40
@@ -50,6 +57,7 @@ jobs:
           red-proof/run.sh 091a0e7209 1,3
           "src/capability/loader.rs src/capability/verify.rs src/decisions/capability.rs src/decisions/items.rs src/decisions/mod.rs src/gateway/ui/decisions.rs"
           an_unlisted_malformed_file_is_a_finding_with_no_name
+          an_unparseable_files_reason_is_logged_without_its_value
           a_tick_from_before_an_accept_does_not_list_its_item_again
           unlisted_files_that_do_not_parse_are_each_listed_as_not_loadable
           accepting_an_unlisted_file_that_does_not_parse_says_not_loadable
@@ -74,6 +82,20 @@ jobs:
           red-proof/run.sh 7fedbe4e5428f64e07f43b8a8c7adb81a05b910c 1
           src/capability/backend/lock_part.rs
           a_misplaced_lock_on_disk_keeps_the_record
+      - name: "5 the accept takes the live epoch, not the listed one"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: >-
+          red-proof/run.sh cb4c0bcf6206cc0a5b3bf4dd03b1943149ad785b 3
+          src/gateway/ui/decisions/accept.rs
+          a_copy_of_an_accept_dropped_after_its_rename_writes_nothing
+      - name: "6 the work is cancelled with the request"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: >-
+          red-proof/run.sh 72ec07e67cd8634283ca62fef802464ac4303a18 3
+          src/gateway/ui/decisions/accept.rs
+          a_copy_sent_after_a_dropped_accept_finished_gets_its_answer
       - name: "lint: the whole crate, warnings denied"
         if: ${{ !cancelled() }}
         timeout-minutes: 60

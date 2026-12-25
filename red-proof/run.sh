@@ -8,7 +8,7 @@
 # files back, then run every added row of those parts on its own. Each ROW
 # named must fail and every other row must pass; the exit status is 1 when any
 # row did not. KO = HEAD with no ROW is the green run on the code as it is; it
-# also runs every row of the touched modules.
+# also runs every library test.
 set -uo pipefail
 
 ko="$1"
@@ -19,6 +19,9 @@ out="$RUNNER_TEMP/red-$ko"
 rows=(
   1:capability::verify_judge_tests::an_unlisted_malformed_file_is_a_finding_with_no_name
   1:capability::backend_rug_pull_locks_tests::a_misplaced_lock_on_disk_keeps_the_record
+  1:capability::verify_misc_tests::an_unparseable_files_reason_is_logged_without_its_value
+  3:gateway::ui::decisions::tests::changed::a_copy_of_an_accept_dropped_after_its_rename_writes_nothing
+  3:gateway::ui::decisions::tests::changed::a_copy_sent_after_a_dropped_accept_finished_gets_its_answer
   3:gateway::ui::decisions::tests::accept_sweep::a_tick_from_before_an_accept_does_not_list_its_item_again
   3:gateway::ui::decisions::tests::accept_sweep::a_change_after_an_accept_is_still_listed
   3:gateway::ui::decisions::tests::changed::unlisted_files_that_do_not_parse_are_each_listed_as_not_loadable
@@ -74,9 +77,9 @@ done
 echo "summary $ko: $red failed, $green passed"
 
 if [ "$ko" = HEAD ]; then
-  home=(python3 scripts/ci/shard_tests.py with-home --)
-  "${home[@]}" "$out/p1/lib-tests-p1" capability:: decisions:: || status=1
-  "${home[@]}" "$out/p3/lib-tests-p3" gateway::ui::decisions:: || status=1
-  "${home[@]}" "$out/p4/lib-tests-p4" gateway::server::startup_owner:: || status=1
+  # Every library test, so no kept table of source sites is left to a hand-picked list.
+  for part in 1 2 3 4 5; do
+    python3 scripts/ci/shard_tests.py with-home -- "$out/p$part/lib-tests-p$part" --quiet || status=1
+  done
 fi
 exit "$status"
