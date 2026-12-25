@@ -51,6 +51,46 @@ fn a_capability_whose_key_is_set_is_listed_plainly() {
     assert_eq!(line, "  here - Keyed [bearer]");
 }
 
+/// Within one listing a variable is read once, whichever spelling names it:
+/// a change under the walk cannot list one capability of a key and hide its
+/// twin. The next listing reads the variable again.
+#[test]
+fn a_listing_reads_each_variable_once_and_the_next_reads_it_again() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("keys.env");
+    crate::gateway::test_helpers::write_owner_only(&path, "LISTED_ONCE_KEY=x\n")
+        .expect("write env file");
+    let (with_key, without_key) = (
+        Arc::new(EnvOverlay::from_paths(&[path])),
+        Arc::new(EnvOverlay::none()),
+    );
+    let env = Arc::new(LiveEnv::new(
+        Arc::clone(&without_key),
+        ResolvedEnvFiles::default(),
+    ));
+    let executor = CapabilityExecutor::new().with_env(Arc::clone(&env));
+    let first = cap("first", "env:LISTED_ONCE_KEY").auth;
+    let twins = [
+        cap("second", "env:LISTED_ONCE_KEY").auth,
+        cap("third", "{env.LISTED_ONCE_KEY}").auth,
+        cap("fourth", "LISTED_ONCE_KEY").auth,
+    ];
+    let missing = Some("LISTED_ONCE_KEY".to_string());
+    for (at_start, later, answer) in [
+        (&without_key, &with_key, missing.clone()),
+        (&with_key, &without_key, None),
+        (&without_key, &with_key, missing),
+    ] {
+        env.set(Arc::clone(at_start));
+        let mut listing = std::collections::HashMap::new();
+        assert_eq!(executor.missing_credential(&first, &mut listing), answer);
+        env.set(Arc::clone(later));
+        for twin in &twins {
+            assert_eq!(executor.missing_credential(twin, &mut listing), answer);
+        }
+    }
+}
+
 #[test]
 fn an_oauth_capability_without_a_login_says_which_login() {
     let (_dir, executor) = executor_holding("MIK7787_PRESENT=x\n");
