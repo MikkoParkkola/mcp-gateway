@@ -339,14 +339,6 @@ async fn finish(after: After, written: Written) -> serde_json::Value {
     })
     .await
     .ok();
-    decisions.update(|set| {
-        set.set_capability_findings(&name, backend.held_lock_files());
-        if let (Some((changes, unjudged)), Ok(now)) = (current, crate::clock::utc_now()) {
-            set.set_capability_unreadable(&name, unjudged);
-            set.set_capability_changes(&name, changes, now);
-        }
-        set.republish();
-    });
     // Only an event that was appended is cited; otherwise the intent stands
     // and the lock file is the ground truth.
     let event_id = if written.recorded {
@@ -359,6 +351,7 @@ async fn finish(after: After, written: Written) -> serde_json::Value {
         reloaded,
         off,
     };
+    // Before the list drops the item, so a retry always finds one or the other.
     decisions.remember(
         &id,
         Outcome {
@@ -372,6 +365,14 @@ async fn finish(after: After, written: Written) -> serde_json::Value {
             status: Some(status.clone()),
         },
     );
+    decisions.update(|set| {
+        set.set_capability_findings(&name, backend.held_lock_files());
+        if let (Some((changes, unjudged)), Ok(now)) = (current, crate::clock::utc_now()) {
+            set.set_capability_unreadable(&name, unjudged);
+            set.set_capability_changes(&name, changes, now);
+        }
+        set.republish();
+    });
     tracing::info!(
         capability = %written.entry.name,
         lock = %written.lock_digest,
