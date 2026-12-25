@@ -240,6 +240,7 @@ impl ProxyManager {
     /// Forward an `elicitation/create` request and wait for the client response.
     ///
     /// Same session-targeted pattern as [`Self::forward_sampling_with_response`].
+    /// `Ok` is the client's whole JSON-RPC reply: the answer is its `result`.
     pub async fn forward_elicitation_with_response(
         &self,
         session_id: &str,
