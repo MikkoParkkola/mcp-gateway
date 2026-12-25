@@ -626,4 +626,15 @@ pub(crate) enum Command {
         after_help = "Examples:\n  mcp-gateway login --with-token --gateway https://gw.example.com\n"
     )]
     Login(super::login::LoginArgs),
+
+    /// Move here from another MCP gateway
+    ///
+    /// Carries its servers, tool rules, people and limits into gateway.yaml, names everything it does not carry, and
+    /// refuses a move that would let anyone call a tool they could not call before. The old gateway's files are only
+    /// read. Nothing is written before you have seen the whole plan and agreed.
+    #[command(
+        about = "Move here from another MCP gateway",
+        after_help = "Examples:\n  mcp-gateway migrate litellm ./config.yaml --dry-run\n  mcp-gateway migrate docker ~/.docker/mcp\n  mcp-gateway migrate --undo\n"
+    )]
+    Migrate(super::migrate::MigrateArgs),
 }

@@ -39,6 +39,7 @@ mod cli_exit;
 pub(crate) mod login;
 #[cfg(feature = "webui")]
 pub(crate) mod logout;
+mod migrate;
 #[cfg(not(feature = "webui"))]
 pub(crate) use cli_exit::without_webui;
 pub(crate) use cli_exit::{CliExit, fail, usage, verdict};
@@ -91,6 +92,7 @@ pub use doctor::{StdioProbe, run_doctor_command, run_doctor_shadow_command};
 pub use hash_key::run_hash_key_command;
 pub use identity::run_identity_command;
 pub use kubernetes::run_kubernetes_command;
+pub use migrate::run_migrate_command;
 pub use protocol_import::run_protocol_import_command;
 pub use ranking::run_ranking_command;
 pub use setup::run_setup_command;

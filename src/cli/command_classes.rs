@@ -32,6 +32,7 @@ pub(crate) const JSON_CAPABLE: &[&str] = &[
     "kubernetes controller",
     "kubernetes plan",
     "list",
+    "migrate",
     "provenance verify",
     "ranking eval",
     "skills list",
@@ -167,7 +168,7 @@ pub(crate) const PREVIEWS: &[&str] = &[
 ];
 
 /// Leaves that both ask and preview: the config writers that ask before they change something.
-pub(crate) const CONFIRMS_AND_PREVIEWS: &[&str] = &["remove", "setup wizard"];
+pub(crate) const CONFIRMS_AND_PREVIEWS: &[&str] = &["migrate", "remove", "setup wizard"];
 
 /// Every other leaf: it neither asks nor previews.
 pub(crate) const NEITHER: &[&str] = &[

@@ -299,3 +299,4 @@ pub enum RuntimeCommand {
 // inventory's line citations above stay put.
 pub(crate) mod auth;
 pub(crate) mod login;
+pub(crate) mod migrate;

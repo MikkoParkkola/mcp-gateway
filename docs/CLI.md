@@ -243,6 +243,7 @@ Every command is in one class:
 | `list` | `JSON_CAPABLE` |
 | `login` | `ACTION` |
 | `logout` | `ACTION` |
+| `migrate` | `JSON_CAPABLE` |
 | `provenance public-key` | `JSON_DEFAULT` |
 | `provenance verify` | `JSON_CAPABLE` |
 | `ranking eval` | `JSON_CAPABLE` |
@@ -322,6 +323,7 @@ always present (`null` or `[]` when there is nothing to say), so a script can re
 | `kubernetes controller` | `--format json` | one report per reconcile cycle |
 | `kubernetes plan` | `--format json` | the plan |
 | `list` | `--json` | array of backend objects |
+| `migrate` | `--format json` | the report (`mcp-gateway.migrate.v1`); with `--compare`, the comparison (`mcp-gateway.migrate-compare.v1`) |
 | `provenance public-key` | (none) | jwk, thumbprint |
 | `provenance verify` | `--json` | schema_version, status, accepted, kid, reason |
 | `ranking eval` | `--format json` | the evaluation report |

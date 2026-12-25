@@ -183,6 +183,10 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
         Some(Command::Logout) => commands::without_webui("logout", false),
         #[cfg(feature = "webui")]
         Some(Command::Login(args)) => commands::login::run_login_command(args).await,
+        Some(Command::Migrate(args)) => {
+            commands::run_migrate_command(args, &cli_config_or_default(config_path.as_deref()))
+                .await
+        }
         #[cfg(not(feature = "webui"))]
         Some(Command::Login(_)) => commands::without_webui("login", false),
         #[cfg(feature = "webui")]

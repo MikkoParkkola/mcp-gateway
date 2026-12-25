@@ -10,9 +10,10 @@ use super::*;
 fn a_flag_name_means_one_thing_on_every_leaf() {
     let observed = leaf_flags(&built());
     let ruled = [RULED, cap_remote::RULED].concat();
-    let exceptions = [EXCEPTIONS, cap_remote::EXCEPTIONS].concat();
+    let exceptions = [EXCEPTIONS, cap_remote::EXCEPTIONS, migrate::EXCEPTIONS].concat();
     let mut defaults = DEFAULTS.to_vec();
     defaults.extend(cap_remote::defaults());
+    defaults.extend(migrate::DEFAULTS);
     let problems = flag_problems(&observed, &ruled, &exceptions, &defaults);
     let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
     for row in &observed {

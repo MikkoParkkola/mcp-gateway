@@ -314,6 +314,10 @@ const CLI_COMMANDS: &[CliCommand] = &[
     ),
     cmd("login", LocalOnly(HOST_STORE)),
     cmd("logout", LocalOnly(HOST_STORE)),
+    cmd(
+        "migrate",
+        LocalOnly("reads another gateway's files on this host and writes the local config"),
+    ),
     cmd("provenance public-key", NoLocalWrite("prints a public key")),
     cmd("provenance verify", NoLocalWrite("verifies a signature")),
     cmd("ranking eval", NoLocalWrite("prints an evaluation")),

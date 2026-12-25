@@ -1143,6 +1143,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "gateway-migrate"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "figment",
+ "granit-parser",
+ "indexmap",
+ "regex",
+ "ryu",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "gateway-race"
 version = "0.1.0"
 dependencies = [
@@ -1957,6 +1972,7 @@ dependencies = [
  "flate2",
  "futures",
  "gateway-access",
+ "gateway-migrate",
  "gateway-undo",
  "glob",
  "governor",

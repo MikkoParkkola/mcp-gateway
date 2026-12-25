@@ -126,6 +126,7 @@ include = [
 members = [
     "crates/gateway-access",
     "crates/gateway-core",
+    "crates/gateway-migrate",
     "crates/gateway-race",
     "crates/gateway-undo",
 ]
@@ -192,6 +193,8 @@ governor = "0.10"
 backon = { version = "1.6", default-features = false, features = ["std", "tokio-sleep"] }
 
 # Utilities
+# The readers behind `mcp-gateway migrate` (ADR-035).
+gateway-migrate = { version = "0.1.0", path = "crates/gateway-migrate" }
 regex = "1.11"
 # The response scanner's pattern set, built without the literal prefilter `regex`
 # always adds; already in the tree via regex

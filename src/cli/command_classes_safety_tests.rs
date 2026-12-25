@@ -34,12 +34,12 @@ const WANT_PREVIEWS: &[&str] = &[
     "skills generate",
     "upgrade",
 ];
-const WANT_CONFIRMS_AND_PREVIEWS: &[&str] = &["remove", "setup wizard"];
+const WANT_CONFIRMS_AND_PREVIEWS: &[&str] = &["migrate", "remove", "setup wizard"];
 
-/// The dry-run leaves number eight: the six previews and the two that also confirm.
+/// The dry-run leaves number nine: the six previews and the three that also confirm.
 #[test]
-fn eight_leaves_take_dry_run() {
-    assert_eq!(WANT_PREVIEWS.len() + WANT_CONFIRMS_AND_PREVIEWS.len(), 8);
+fn nine_leaves_take_dry_run() {
+    assert_eq!(WANT_PREVIEWS.len() + WANT_CONFIRMS_AND_PREVIEWS.len(), 9);
     let leaves = leaf_paths(&crate::cli::Cli::command());
     let with_dry_run: Vec<&str> = leaves
         .iter()

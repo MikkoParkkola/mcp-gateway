@@ -152,6 +152,7 @@ Generated from the tables at the end; each row there carries the reason and migr
 | `init` | 7 |  |  |  |  |
 | `kubernetes` |  |  |  | `mcp-gateway kubernetes`; `mcp-gateway kubernetes --help`; `mcp-gateway kubernetes -h`; `mcp-gateway kubernetes apply-plan`; `mcp-gateway kubernetes apply-plan --approve-apply`; `mcp-gateway kubernetes apply-plan --execute`; `mcp-gateway kubernetes apply-plan --format`; `mcp-gateway kubernetes apply-plan --help`; `mcp-gateway kubernetes apply-plan --namespace`; `mcp-gateway kubernetes apply-plan -f`; `mcp-gateway kubernetes apply-plan -h`; `mcp-gateway kubernetes apply-plan -n`; `mcp-gateway kubernetes apply-plan <RESOURCES>`; `mcp-gateway kubernetes controller`; `mcp-gateway kubernetes controller --cycles`; `mcp-gateway kubernetes controller --format`; `mcp-gateway kubernetes controller --help`; `mcp-gateway kubernetes controller --interval-seconds`; `mcp-gateway kubernetes controller --namespace`; `mcp-gateway kubernetes controller --watch`; `mcp-gateway kubernetes controller -f`; `mcp-gateway kubernetes controller -h`; `mcp-gateway kubernetes controller -n`; `mcp-gateway kubernetes controller <RESOURCES>`; `mcp-gateway kubernetes help`; `mcp-gateway kubernetes plan`; `mcp-gateway kubernetes plan --format`; `mcp-gateway kubernetes plan --help`; `mcp-gateway kubernetes plan --namespace`; `mcp-gateway kubernetes plan -f`; `mcp-gateway kubernetes plan -h`; `mcp-gateway kubernetes plan -n`; `mcp-gateway kubernetes plan <RESOURCES>` |  |
 | `list` | 9 |  |  |  | `mcp-gateway list --config`; `mcp-gateway list -c` |
+| `migrate` | 17 |  |  |  |  |
 | `provenance` | 16 |  |  |  |  |
 | `ranking` |  |  |  | `mcp-gateway ranking`; `mcp-gateway ranking --help`; `mcp-gateway ranking -h`; `mcp-gateway ranking eval`; `mcp-gateway ranking eval --format`; `mcp-gateway ranking eval --help`; `mcp-gateway ranking eval -f`; `mcp-gateway ranking eval -h`; `mcp-gateway ranking eval <FILE>`; `mcp-gateway ranking help` |  |
 | `registry` | 12 |  |  |  |  |
@@ -1355,6 +1356,23 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway list --client-key` | KEEP | the shared TLS flags ride with `--gateway` (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
 | `mcp-gateway list --ca-cert` | KEEP | the shared TLS flags ride with `--gateway` (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
 | `mcp-gateway list --local` | INTERNAL | keeps the listing local when MCP_GATEWAY_URL is exported: the local config file, or with `--available` the built-in server library | `#[arg(hide = true)]`: accepted, not in help or docs | src/cli/command.rs:402 |
+| `mcp-gateway migrate` | KEEP | moves servers, rules, people and limits over from another MCP gateway | - | src/cli/migrate.rs |
+| `mcp-gateway migrate --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/migrate.rs |
+| `mcp-gateway migrate -h` | KEEP | short alias of `--help` | - | src/cli/migrate.rs |
+| `mcp-gateway migrate <FROM>` | KEEP | the gateway to move from | - | src/cli/migrate.rs |
+| `mcp-gateway migrate <PATH>` | KEEP | its files or folders, only read | - | src/cli/migrate.rs |
+| `mcp-gateway migrate --dotenv` | KEEP | the variables the old gateway reads | - | src/cli/migrate.rs |
+| `mcp-gateway migrate --issuer` | KEEP | the identity provider of people known by address or group | - | src/cli/migrate.rs |
+| `mcp-gateway migrate --audience` | KEEP | the audience of that provider's tokens | - | src/cli/migrate.rs |
+| `mcp-gateway migrate --existing-keys-too` | KEEP | consent for keys that reach every server to reach the moved ones | - | src/cli/migrate.rs |
+| `mcp-gateway migrate --dry-run` | KEEP | previews the change and writes nothing | - | src/cli/migrate.rs |
+| `mcp-gateway migrate --yes` | KEEP | writes without asking | - | src/cli/migrate.rs |
+| `mcp-gateway migrate --undo` | KEEP | puts the config back as it was before the last move | - | src/cli/migrate.rs |
+| `mcp-gateway migrate --compare` | KEEP | asks the old gateway and this one the same read-only questions | - | src/cli/migrate.rs |
+| `mcp-gateway migrate --with` | KEEP | with `--compare`, the address of this gateway | - | src/cli/migrate.rs |
+| `mcp-gateway migrate --as` | KEEP | with `--compare`, whom to ask as | - | src/cli/migrate.rs |
+| `mcp-gateway migrate --format` | KEEP | table, plain or JSON | - | src/cli/migrate.rs |
+| `mcp-gateway migrate -f` | KEEP | short alias of `--format` | - | src/cli/migrate.rs |
 | `mcp-gateway login` | KEEP | saves a key the user already has, once the gateway accepts it | - | src/cli/command.rs:628 |
 | `mcp-gateway login --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:628 |
 | `mcp-gateway login -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:628 |

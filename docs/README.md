@@ -16,6 +16,7 @@ Start with the [README](../README.md); this directory is the depth behind it.
 | [OAUTH_CONFIG](OAUTH_CONFIG.md) | Authorizing backends that speak OAuth |
 | [REMOTE_BACKENDS](REMOTE_BACKENDS.md) | Reaching backends that are not local processes |
 | [WEBHOOKS](WEBHOOKS.md) | Inbound events |
+| [MIGRATING](MIGRATING.md) | Moving from another MCP gateway, with the old one only read |
 | [UNDO](UNDO.md) | Taking back what an agent did |
 | [OPENAPI_IMPORT](OPENAPI_IMPORT.md) | Turning an OpenAPI description into capabilities |
 | [UPGRADING-4.0](UPGRADING-4.0.md) · [UPGRADING-3.0](UPGRADING-3.0.md) | What breaks between major versions, and what to do |

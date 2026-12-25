@@ -265,6 +265,13 @@ fn table() -> Vec<(&'static str, Expect)> {
             Expect::TwoLines(|p| missing_input(p, &["ranking", "eval"], "missing.yaml", &[])),
         ),
         (
+            "migrate",
+            Expect::TwoLines(|p| Case {
+                second: Pin::Exact("Nothing was changed.".to_owned()),
+                ..missing_input(p, &["migrate", "litellm"], "missing.yaml", &[])
+            }),
+        ),
+        (
             "import preview",
             Expect::TwoLines(|p| {
                 missing_input(
