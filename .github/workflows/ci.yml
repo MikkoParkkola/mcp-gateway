@@ -1980,10 +1980,13 @@ jobs:
       #   a_real_sdk_job_outlives_...: job `task-sdk-recovery`, MIK-7534.
       #   mik_7479_full_burst: workflow mrtr7b-full-burst.yml, MIK-7479;
       #   release.yml `verify` needs it green on the released revision.
+      - name: Run the two rows alone
+        if: ${{ !cancelled() }}
+        run: scripts/ci/with-memory-log.sh cargo test --all-features --lib --no-fail-fast -- url_key_answer
       - name: Run the tests
         if: ${{ !cancelled() }}
         # Log-only (check_swap_jobs.py LOG_ONLY): no measured duration yet for a step limit.
-        run: scripts/ci/with-memory-log.sh cargo test --all-features --lib --no-fail-fast -- stored_replay_liveness keep_scan_tests url_key_answer direct_effect_tests identity_propagation key_server streaming_toldcapability::executor
+        run: scripts/ci/with-memory-log.sh cargo test --all-features --lib --no-fail-fast -- stored_replay_liveness keep_scan_tests url_key_answer direct_effect_tests identity_propagation key_server streaming_told capability::executor
 
   # Same run on the self-hosted arm64 runner. Mutation evidence asks whether a
   # named test fails on a mutant and passes on the fix; that is logic, not
