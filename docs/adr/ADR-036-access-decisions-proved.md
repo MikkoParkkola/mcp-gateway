@@ -33,8 +33,9 @@ access check compiled and ran.
    the admin rule is met, the identity grants let it through, and the content scan did not block
    it. Each answer is a value only its own decision can make, and none can be copied or built by
    hand. A backend and the capability executor send a tool call only for a `Permit` that names the
-   same server and tool, so a route that skipped a check does not compile. Every other method goes
-   out as an `OtherMethod`, which cannot be `tools/call` in any spelling.
+   same server and tool, so a route without a permit does not compile. A route that makes its own
+   permit from the crate's functions does compile. Every other method goes out as an
+   `OtherMethod`, which cannot be `tools/call` in any spelling.
 4. **The old decisions stay as a check.** `src/access_oracle_tests` holds the replaced code, in test
    builds only. There every decision is made both ways, and a difference fails the test.
 5. **A script counts what the compiler cannot see**: `scripts/proof/coverage.py` lists each path
@@ -57,6 +58,22 @@ access check compiled and ran.
 - A request addressed to a name that is neither loopback nor configured is refused, wherever the
   gateway listens. A script on another origin is refused.
 - A permit exists only where all four decisions said yes, and covers only its own server and tool.
+
+## What an independent test found
+
+A test written apart from this work planted 200 faults in the access rules and in the code around
+them. The proof caught all 55 in the crate and none of the 145 outside it: 27.5% in all. The
+outside ones were judged by reading, because the verifier reads only the crate. So the proof says
+that the rules are right, not that the gateway asks and obeys them everywhere. Open points:
+
+- A rule and its contract changed the same way passed the proof in 12 of 18 tries, over deny
+  lists, certificates, agent scopes, grants, identity rules and email trust. Review such a change
+  by hand.
+- The statement about a permit does not say that the grant, the admin answer and the scan were
+  about the tool the permit names, nor that the arguments sent are the ones judged.
+- A new route that makes its own permit under other variable names, and a send that ignores the
+  answer to "is this permit for this call", are noticed by neither command.
+- Code hidden from the verifier with `cfg!(..)`, and some ways of making a permit copyable, pass.
 
 ## What the proof takes on trust
 

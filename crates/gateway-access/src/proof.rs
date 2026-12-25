@@ -3,9 +3,9 @@
 //! What the decisions guarantee, stated apart from how they are written.
 //!
 //! Every other contract in this crate says what one function computes. The
-//! statements here say what that is worth. Each runs the real functions, so
-//! changing a function and its contract together still breaks them. The
-//! `witnesses` module shows that no statement is empty: each has a case where
+//! statements here say what that is worth. Each runs the real functions. They
+//! do not cover every rule: a function changed together with its contract can
+//! still pass, so review such a change by hand (ADR-036). The `witnesses` module shows that no statement is empty: each has a case where
 //! its conditions hold.
 
 use vstd::prelude::*;
