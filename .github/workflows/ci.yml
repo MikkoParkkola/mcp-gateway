@@ -1,10 +1,11 @@
 name: CI
 
 # Red proof for the To-do list rows. This draft is never merged: its CI is cut
-# down to one Linux job. It runs every added row and the touched modules on the
-# code as it is, then the rows against the code before the fix and against each
-# knock-out (a single commit in this branch's history, undone right after it),
-# and lints the whole crate. red-proof/run.sh says what each step checks.
+# down to one Linux job. It runs the rows against the code before the fix and
+# against each knock-out (a single commit in this branch's history, undone right
+# after it), and lints the whole crate. red-proof/run.sh says what each step
+# checks. Run 51716653448 has the green side on the same source: all 12 rows and
+# every library test, but for four that look for jobs this cut-down file lacks.
 
 on:
   pull_request:
@@ -39,17 +40,6 @@ jobs:
           save-if: false
       - name: "format"
         run: cargo fmt --all -- --check
-      - name: "green: every row and every library test on the code as it is"
-        if: ${{ !cancelled() }}
-        timeout-minutes: 120
-        run: red-proof/run.sh HEAD 1,2,3,4,5 src/capability/verify.rs
-      - name: "green: the integration tests that scan the source tree"
-        if: ${{ !cancelled() }}
-        timeout-minutes: 45
-        run: >-
-          python3 scripts/ci/shard_tests.py with-home --
-          cargo test --all-features --no-fail-fast
-          --test mik_8398_seal_sites --test windows_portability --test mik_7630_events_surface
       - name: "1 the code before the fix"
         if: ${{ !cancelled() }}
         timeout-minutes: 40

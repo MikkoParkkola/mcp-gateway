@@ -71,6 +71,10 @@ for entry in "${rows[@]}"; do
     red=$((red + 1))
   fi
   echo "$got (wanted $want) ${row##*::}"
+  if [ "$got" = FAILED ]; then
+    # Why it failed: a row must be red for its own reason.
+    grep -A 3 "panicked at" "$out/row.log" | cut -c 1-600
+  fi
   if [ "$got" != "$want" ]; then
     status=1
     tail -20 "$out/row.log"
