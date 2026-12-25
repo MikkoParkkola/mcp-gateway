@@ -11,7 +11,7 @@ REPO="$(CDPATH= cd -- "$HERE/../.." && pwd)"
 HARNESS="$REPO/benchmarks/workload"
 OUT="${1:?output dir required}"; mkdir -p "$OUT/config"
 BASE="${BASE_REF:?BASE_REF required}"; OTHER="${LOAD_REF:?LOAD_REF required}"
-REPS=5; PORT=29450
+REPS="${LOAD_REPS:-5}"; PORT=29450
 FEATURES="a2a,webui,config-export,cost-governance,firewall,discovery,semantic-search,tool-profiles,metrics"
 K6_IMAGE="grafana/k6@sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755"
 

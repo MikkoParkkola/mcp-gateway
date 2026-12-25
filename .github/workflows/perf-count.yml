@@ -1,8 +1,7 @@
-name: Perf stream path (diagnostic)
+name: Perf direct pair (diagnostic)
 
-# Throwaway branch only, never merged. One job, three builds on one machine:
-# v3.5.0, the line's tip, and the tip with the notification receiver dropped
-# before its sender on the event-stream path. Grades nothing.
+# Throwaway branch only, never merged. The workload's own k6 load on the two
+# ends of the second jump, on one machine, 20 passes each. Grades nothing.
 on:
   push:
     branches: ["throwaway/perf-handover-*"]
@@ -11,12 +10,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: perf-oneline-diagnostic
+  group: perf-direct-diagnostic
   cancel-in-progress: false
 
 jobs:
-  stream:
-    name: Stream path (grades nothing)
+  direct:
+    name: Direct pair (grades nothing)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     steps:
@@ -25,24 +24,20 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-      - name: Tools
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q strace
-          sudo sysctl -w kernel.yama.ptrace_scope=0
-      - name: Compare (diagnostic)
-        run: bash benchmarks/workload-trial/stream.sh "$RUNNER_TEMP/count"
+      - name: Load (diagnostic)
+        env:
+          BASE_REF: ff5f8369de
+          LOAD_REF: facce393c1
+          LOAD_REPS: "20"
+        run: bash benchmarks/workload-trial/load.sh "$RUNNER_TEMP/count"
       - name: Keep the counts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: stream
+          name: direct
           path: |
             ${{ runner.temp }}/count/*.json
             ${{ runner.temp }}/count/*.txt
-            ${{ runner.temp }}/count/*.log
-            ${{ runner.temp }}/count/*.t0
-            ${{ runner.temp }}/count/*.t1
             ${{ runner.temp }}/count/*.sha
             ${{ runner.temp }}/count/*.err
           retention-days: 30

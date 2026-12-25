@@ -29,7 +29,8 @@ for t in os.listdir(f"/proc/{pid}/task"):
     run_ns += int(sched[0])
     wait_ns += int(sched[1])
 stat = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
+rss_kb = next(int(line.split()[1]) for line in open(f"/proc/{pid}/status") if line.startswith("VmRSS"))
 with open(out, "w") as f:
-    json.dump({"at": time.time(), "threads": len(threads), "vol": sum(v[1] for v in threads.values()),
+    json.dump({"at": time.time(), "minflt": int(stat[7]), "majflt": int(stat[9]), "rss_kb": rss_kb,"threads": len(threads), "vol": sum(v[1] for v in threads.values()),
                "invol": sum(v[2] for v in threads.values()), "utime": int(stat[11]), "stime": int(stat[12]),
                "run_ns": run_ns, "wait_ns": wait_ns, "by_thread": threads}, f)
