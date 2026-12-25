@@ -591,6 +591,8 @@ async fn the_count_is_the_lists_length_and_revision_for_an_admin_only() {
 
 #[path = "decisions_accept_tests.rs"]
 mod accept;
+#[path = "decisions_accept_sweep_tests.rs"]
+mod accept_sweep;
 #[path = "decisions_changed_tests.rs"]
 mod changed;
 #[path = "decisions_edited_tests.rs"]
