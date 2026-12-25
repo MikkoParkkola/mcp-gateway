@@ -23,6 +23,10 @@ impl<S> Accept<TcpStream, S> for Accepted {
     type Future = Ready<io::Result<(TcpStream, S)>>;
 
     fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
+        // A streamed answer goes out in small pieces. Held back, the second
+        // waits until the client acknowledges the first, about 40 ms on Linux.
+        // A socket that refuses the option still serves, only slower.
+        let _ = stream.set_nodelay(true);
         #[cfg(test)]
         accepted_for_test::note(&stream);
         ready(Ok((stream, service)))
