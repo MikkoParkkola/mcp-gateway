@@ -1,0 +1,2 @@
+# file	function	kind	count	class	reason
+src/preview_sandbox/macos/home_leftovers.rs	new_lock	open-create	1	no-secret	this gateway run's lock file in the macOS preview root, created new (never over an existing name) at 0600 with no link followed; it stays empty and is only locked

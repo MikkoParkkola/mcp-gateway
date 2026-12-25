@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::super::home::{ImageDisk, PreviewDir, Root};
-use super::root_acl::prepare_root;
+use super::root_acl::prepare_with;
 use super::{Detached, Hdiutil, Ran, Settle, detach_disk, enough, no_acl_listed, settle};
 
 /// A root, a gateway folder and a preview folder with an image file in it.
@@ -58,6 +58,7 @@ fn logging(base: &Path, listing: &str, rest: &str) -> (Hdiutil, PathBuf) {
         chmod: PathBuf::from("/bin/sh"),
         ls: PathBuf::from("/bin/sh"),
         reserve: 0,
+        hold: None,
     };
     (tool, calls)
 }
@@ -76,7 +77,7 @@ fn calls(log: &Path) -> Vec<String> {
 /// (partition scheme), its APFS partition, the synthesized container disk
 /// (here the disk's name with a 0 added) and the container's volume, the
 /// one entity that carries the mount point.
-fn listing(entries: &[(&Path, &str, Option<&Path>)]) -> String {
+pub(super) fn listing(entries: &[(&Path, &str, Option<&Path>)]) -> String {
     let entry = |(path, disk, mount): &(&Path, &str, Option<&Path>)| {
         let mount = mount.map_or(String::new(), |m| {
             format!("<key>mount-point</key><string>{}</string>", m.display())
@@ -238,7 +239,7 @@ fn the_tries_and_their_reads_stay_inside_the_one_detach_deadline() {
     tool.info = Duration::from_secs(20);
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let started = std::time::Instant::now();
-    let said = super::plain_tries(&tool, &dir, &disk);
+    let (_, said) = super::plain_tries(&tool, &dir, &disk, started + tool.detach);
     let elapsed = started.elapsed();
     assert!(
         elapsed < Duration::from_secs(12),
@@ -252,6 +253,50 @@ fn the_tries_and_their_reads_stay_inside_the_one_detach_deadline() {
 }
 
 #[test]
+fn a_busy_detach_leaves_the_next_read_only_the_rest_of_the_budget() {
+    // An 8 s budget: the first read is quick, the busy detach takes 6 s,
+    // and every later read hangs 30 s. The second read gets only what is
+    // left. A renewed 8 s budget for it would end near 15 s, its own 40 s
+    // later still: both pass the 12 s bound.
+    let (temp, dir, mut tool, log) = settle_fixture("exit 16", 0);
+    let count = temp.path().join("count");
+    std::fs::write(
+        temp.path().join("busy.sh"),
+        format!(
+            "echo \"$*\" >> '{log}'\n\
+             if [ \"$1\" = info ]; then [ -e '{count}' ] && sleep 30; exec cat '{listing}'; fi\n\
+             if [ \"$1\" = detach ]; then echo x >> '{count}'; sleep 6\n\
+               echo 'hdiutil: detach failed - Resource busy' >&2; exit 16; fi\n\
+             exit 0\n",
+            log = log.display(),
+            count = count.display(),
+            listing = temp.path().join("listing.plist").display(),
+        ),
+    )
+    .expect("write the fake tool");
+    tool.detach = Duration::from_secs(8);
+    tool.info = Duration::from_secs(40);
+    let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
+    let started = std::time::Instant::now();
+    let (_, said) = super::plain_tries(&tool, &dir, &disk, started + tool.detach);
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(12),
+        "within the 8 s budget: {elapsed:?}, {:?}",
+        calls(&log)
+    );
+    let reads = calls(&log).iter().filter(|c| c.starts_with("info")).count();
+    assert_eq!(reads, 2, "a read, then one cut short: {:?}", calls(&log));
+    assert_eq!(
+        detaches(&log).len(),
+        1,
+        "one busy detach: {:?}",
+        calls(&log)
+    );
+    assert!(said.is_some_and(|s| s.contains("Resource busy")));
+}
+
+#[test]
 fn the_last_words_of_hdiutil_are_kept_over_the_tries_and_through_a_timeout() {
     // The first try explains itself; the later ones fail silently.
     let (_temp, dir, tool, _log) = settle_fixture(
@@ -260,7 +305,7 @@ fn the_last_words_of_hdiutil_are_kept_over_the_tries_and_through_a_timeout() {
         0,
     );
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
-    let said = super::plain_tries(&tool, &dir, &disk);
+    let (_, said) = super::plain_tries(&tool, &dir, &disk, std::time::Instant::now() + tool.detach);
     assert!(
         said.as_deref().is_some_and(|s| s.contains("Resource busy")),
         "{said:?}"
@@ -271,7 +316,7 @@ fn the_last_words_of_hdiutil_are_kept_over_the_tries_and_through_a_timeout() {
         0,
     );
     tool.detach = Duration::from_secs(2);
-    let said = super::plain_tries(&tool, &dir, &disk);
+    let (_, said) = super::plain_tries(&tool, &dir, &disk, std::time::Instant::now() + tool.detach);
     assert!(
         said.as_deref().is_some_and(|s| s.contains("still waiting")),
         "{said:?}"
@@ -307,6 +352,10 @@ fn disk_names_are_taken_out_of_hdiutils_words() {
         super::without_disk_names("failed device=/dev/disk4, (disk5s2)"),
         "failed a disk a disk"
     );
+    assert_eq!(
+        super::without_disk_names("rdisk4 busy; rdiskutil fine"),
+        "a disk busy; rdiskutil fine"
+    );
 }
 
 #[test]
@@ -325,6 +374,7 @@ fn the_last_words_stay_when_a_later_detach_leaves_no_evidence() {
         .find(|l| l.contains("may still be attached"))
         .unwrap_or_else(|| panic!("a warning: {warnings}"));
     assert!(line.contains("Resource busy"), "{line}");
+    assert!(line.contains("still lists the image"), "why: {line}");
 }
 
 #[test]
@@ -356,10 +406,12 @@ fn a_failed_attach_detaches_only_when_the_fresh_read_still_shows_our_mount() {
     let (temp, _root, dir) = preview();
     let (image, mount) = (dir.image_path(), dir.mount_path());
     // The first read shows our entry at our mount point; every later one
-    // shows it mounted nowhere.
+    // shows it mounted somewhere else (an entry with no mount at all would
+    // be ours to detach, an attach cut short).
     let first = listing(&[(&image, "/dev/disk6", Some(&mount))]);
     let later = temp.path().join("later.plist");
-    std::fs::write(&later, listing(&[(&image, "/dev/disk6", None)])).expect("write");
+    let elsewhere = PathBuf::from("/Volumes/elsewhere");
+    std::fs::write(&later, listing(&[(&image, "/dev/disk6", Some(&elsewhere))])).expect("write");
     let seen = temp.path().join("seen");
     let (mut tool, log) = logging(temp.path(), &first, "exit 0");
     let file = temp.path().join("switching.sh");
@@ -661,9 +713,9 @@ fn acl_steps(log: &Path) -> Vec<String> {
 
 #[test]
 fn the_root_acl_is_cleared_once_per_root_folder() {
-    let (_temp, root, tool, log) = acl_fake(0, 0, CLEAN);
-    assert_eq!(prepare_root(&tool, &root), Ok(()));
-    assert_eq!(prepare_root(&tool, &root), Ok(()), "a second use");
+    let (temp, root, tool, log) = acl_fake(0, 0, CLEAN);
+    assert!(prepare_with(&tool, temp.path()).is_ok());
+    assert!(prepare_with(&tool, temp.path()).is_ok(), "a second use");
     let steps = acl_steps(&log);
     assert_eq!(steps.len(), 2, "chmod and ls once per root: {steps:?}");
     assert!(steps[0].starts_with("-h -N "), "{steps:?}");
@@ -675,7 +727,7 @@ fn the_root_acl_is_cleared_once_per_root_folder() {
         .mode(0o700)
         .create(root.path())
         .expect("another root folder at the path");
-    assert_eq!(prepare_root(&tool, &root), Ok(()));
+    assert!(prepare_with(&tool, temp.path()).is_ok());
     assert_eq!(acl_steps(&log).len(), 4, "the new folder is cleared too");
 }
 
@@ -695,8 +747,8 @@ fn a_root_acl_that_may_remain_refuses() {
         ("nothing listed", 0, 0, String::new()),
         ("a clean line but a failing exit", 0, 1, CLEAN.to_owned()),
     ] {
-        let (_temp, root, tool, _log) = acl_fake(chmod_exit, ls_exit, &shown);
-        assert!(prepare_root(&tool, &root).is_err(), "{what}");
+        let (temp, _root, tool, _log) = acl_fake(chmod_exit, ls_exit, &shown);
+        assert!(prepare_with(&tool, temp.path()).is_err(), "{what}");
     }
 }
 
@@ -713,38 +765,7 @@ fn the_acl_listing_rule() {
     assert!(!no_acl_listed(&[0xff, 0xfe]));
 }
 
-#[test]
-fn leftovers_get_one_warning_with_no_names_and_are_never_deleted() {
-    let (temp, root, dir) = preview();
-    let image = dir.image_path();
-    // A second folder, so one warning covers several.
-    let other = PreviewDir::make(&root, &root.path().join("g"), "q").expect("another folder");
-    let text = listing(&[(&image, "/dev/disk6", Some(&dir.mount_path()))]);
-    let (tool, _log) = logging(
-        temp.path(),
-        &text,
-        "[ \"$1\" = -lde ] && echo 'drwx------ 2 me staff 64 x /r' && exit 0\nexit 0",
-    );
-    let (prepared, warnings) =
-        crate::test_log_capture::capture_warnings(|| prepare_root(&tool, &root));
-    assert_eq!(prepared, Ok(()));
-    let lines: Vec<&str> = warnings
-        .lines()
-        .filter(|l| l.contains("preview folders are left"))
-        .collect();
-    assert_eq!(lines.len(), 1, "exactly one warning: {warnings}");
-    assert!(lines[0].contains("folders=2"), "{}", lines[0]);
-    assert!(lines[0].contains("still running"), "{}", lines[0]);
-    assert!(
-        !warnings.contains("/dev/disk"),
-        "no device names: {warnings}"
-    );
-    assert!(
-        !warnings.contains(" p\n") && !warnings.contains("hdiutil detach"),
-        "{warnings}"
-    );
-    assert!(
-        dir.path().is_dir() && image.is_file() && other.path().is_dir(),
-        "nothing is deleted"
-    );
-}
+/// The teardown detach's rows, in a file of their own; they use this file's
+/// fixtures.
+#[path = "home_detach_tests.rs"]
+mod detach_tests;
