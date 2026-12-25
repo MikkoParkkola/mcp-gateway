@@ -104,10 +104,7 @@ pub(super) async fn accept(job: Accepting<'_>) -> Response {
         backend: backend_name,
         reason,
     };
-    let epoch = job.decisions.lock_epoch();
-    let seen = epoch
-        .load(std::sync::atomic::Ordering::SeqCst)
-        .max(job.epoch);
+    let (epoch, seen) = (job.decisions.lock_epoch(), job.epoch);
     let Some(after) = After::of(&job, &backend, &operation) else {
         return not_available_yet();
     };
