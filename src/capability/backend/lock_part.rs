@@ -182,8 +182,8 @@ impl CapabilityBackend {
         };
         match observe(&config, &roots) {
             Observed::Present(lock) => Ok(Some(lock)),
-            Observed::Missing | Observed::Misplaced(_) => Ok(None),
-            Observed::Unreadable(_) => Err(()),
+            Observed::Missing => Ok(None),
+            Observed::Unreadable(_) | Observed::Misplaced(_) => Err(()),
         }
     }
 
