@@ -45,6 +45,16 @@ fn meta(path: &str) -> String {
 const OPENSSL: &str =
     r#"(allow file-read* (regex #"^/opt/homebrew/etc/openssl@[0-9.]+/openssl\.cnf$"))"#;
 
+/// The store holds every installed node's own npm, so one pattern covers the
+/// configuration file of each.
+const STORE_NPMRC: &str =
+    r#"(deny file-read* file-write* (regex #"^/opt/homebrew/Cellar/.*/node_modules/npm/npmrc$"))"#;
+
+/// The deny of npm's own configuration file in the package at `npm`.
+fn npmrc_deny(npm: &str) -> String {
+    format!(r#"(deny file-read* file-write* (subpath "{npm}/npmrc"))"#)
+}
+
 /// Kills m-store-etc (the etc/var deny dropped, or placed before the store
 /// allow), m-npm-wide (all of node_modules), m-regex-wide (a pattern over
 /// etc, or the regex before the deny it reopens) and m-no-ancestors.
@@ -61,6 +71,8 @@ fn homebrew_gets_the_store_npm_and_one_openssl_file() {
         meta("/opt/homebrew/lib/node_modules"),
         r#"(deny file-read* file-write* (subpath "/opt/homebrew/etc"))"#.to_owned(),
         r#"(deny file-read* file-write* (subpath "/opt/homebrew/var"))"#.to_owned(),
+        npmrc_deny("/opt/homebrew/lib/node_modules/npm"),
+        STORE_NPMRC.to_owned(),
         OPENSSL.to_owned(),
     ];
     assert_eq!(between(&profile.text), want);
@@ -97,7 +109,7 @@ fn an_ancestor_the_table_reads_is_not_stat_only() {
 }
 
 /// Kills m-nvm-tree (the whole version tree, which holds every global
-/// package): node's file and npm's package only, nothing to deny after.
+/// package): node's file and npm's package only, less npm's own `npmrc`.
 #[test]
 fn nvm_gets_nodes_file_and_npm_only() {
     let tree = "/Users/u/.nvm/versions/node/v9.8.7";
@@ -118,6 +130,7 @@ fn nvm_gets_nodes_file_and_npm_only() {
     want.extend(ancestors.iter().map(|a| meta(a)));
     want.push(format!(r#"(allow file-read* (literal "{tree}/bin/node"))"#));
     want.push(meta(&format!("{tree}/bin")));
+    want.push(npmrc_deny(&format!("{tree}/lib/node_modules/npm")));
     assert_eq!(between(&profile.text), want);
     assert!(!profile.text.contains("regex"), "no openssl rule");
 }
@@ -134,6 +147,7 @@ fn the_installer_gets_nodes_file_and_npm_only() {
         meta("/usr/local/lib/node_modules"),
         r#"(allow file-read* (literal "/usr/local/bin/node"))"#.to_owned(),
         meta("/usr/local/bin"),
+        npmrc_deny("/usr/local/lib/node_modules/npm"),
     ];
     assert_eq!(between(&profile.text), want);
 }

@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Layout, Node, PYTHON, UNSUPPORTED, classify, program};
+use super::{Layout, Node, PYTHON, UNSUPPORTED, beside, classify, program};
 use crate::preview_sandbox::Refusal;
 
 const HOME: &str = "/Users/u";
@@ -74,6 +74,96 @@ fn the_installer_node_is_usr_local_bin_node_alone() {
     for bad in ["/usr/local/bin/nodejs", "/usr/local/opt/node/bin/node"] {
         assert_eq!(node(bad), Err(unsupported()), "{bad}");
     }
+}
+
+/// Kills "node@22 is given the shared npm" (that one is the plain formula's,
+/// of another version) and "a versioned keg's profile still opens it".
+#[test]
+fn each_node_gets_its_own_npm() {
+    let shared = "/opt/homebrew/lib/node_modules/npm";
+    let table = [
+        (BREW, shared),
+        (
+            "/opt/homebrew/Cellar/node@22/22.0.5/bin/node",
+            "/opt/homebrew/Cellar/node@22/22.0.5/lib/node_modules/npm",
+        ),
+        (
+            NVM,
+            "/Users/u/.nvm/versions/node/v9.8.7/lib/node_modules/npm",
+        ),
+        ("/usr/local/bin/node", "/usr/local/lib/node_modules/npm"),
+    ];
+    for (binary, npm) in table {
+        let found = node(binary).expect(binary);
+        assert_eq!(found.npm_package(), PathBuf::from(npm), "{binary}");
+        let opens_shared = found.rules().trees.contains(&PathBuf::from(shared));
+        assert_eq!(opens_shared, npm == shared, "{binary}");
+    }
+}
+
+/// Kills "npm's own configuration stays readable": every layout denies the
+/// `npmrc` in the npm package it opens, where a token may be kept.
+#[test]
+fn every_layout_denies_npms_own_npmrc() {
+    for binary in [
+        BREW,
+        "/opt/homebrew/Cellar/node@22/22.0.5/bin/node",
+        NVM,
+        "/usr/local/bin/node",
+    ] {
+        let found = node(binary).expect(binary);
+        let npmrc = found.npm_package().join("npmrc");
+        assert!(found.rules().denies.contains(&npmrc), "{binary}");
+    }
+}
+
+/// An nvm tree under a temporary user home, with `bin/npx` the link npm
+/// installs, and `bin/node` when `with_node`: the home and npx's path.
+fn npx_tree(with_node: bool) -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let user = temp.path().canonicalize().expect("canonical");
+    let tree = user.join(".nvm/versions/node/v9.8.7");
+    let cli = tree.join("lib/node_modules/npm/bin");
+    std::fs::create_dir_all(&cli).expect("npm's folder");
+    std::fs::create_dir_all(tree.join("bin")).expect("bin");
+    std::fs::write(cli.join("npx-cli.js"), "").expect("npx-cli.js");
+    let npx = tree.join("bin/npx");
+    std::os::unix::fs::symlink("../lib/node_modules/npm/bin/npx-cli.js", &npx).expect("npx");
+    if with_node {
+        std::fs::write(tree.join("bin/node"), "").expect("node");
+    }
+    (temp, user, npx)
+}
+
+/// Kills "node is looked for beside npx's real file", which lies inside
+/// npm's package: the node is the one installed next to the npx link.
+#[test]
+fn an_npx_names_the_node_installed_beside_it() {
+    let (_temp, user, npx) = npx_tree(true);
+    let found = beside(&npx, &user).expect("the node beside npx");
+    assert_eq!(found.binary, npx.with_file_name("node"));
+    let (_temp, user, npx) = npx_tree(false);
+    let refused = beside(&npx, &user).expect_err("no node there");
+    assert!(
+        matches!(&refused, Refusal::Step(why) if why.starts_with("finding node beside ")),
+        "{refused:?}"
+    );
+}
+
+/// Kills "a missing npm is found out only when node runs it": the pick
+/// itself refuses, in the fetch's own words.
+#[test]
+fn a_node_without_npm_is_refused_before_the_fetch() {
+    let (_temp, user, npx) = npx_tree(true);
+    let found = beside(&npx, &user).expect("the node beside npx");
+    let refused = found.npm_cli().expect_err("no npm-cli.js yet");
+    assert_eq!(
+        refused,
+        Refusal::Step("preparing the fetch (no npm beside this node)".to_owned())
+    );
+    let cli = found.npm_package().join("bin/npm-cli.js");
+    std::fs::write(&cli, "").expect("npm-cli.js");
+    assert_eq!(found.npm_cli(), Ok(cli));
 }
 
 /// Kills "a Python interpreter gets the generic refusal" and "a system

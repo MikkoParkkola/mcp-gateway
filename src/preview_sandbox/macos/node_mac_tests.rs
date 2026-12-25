@@ -130,6 +130,30 @@ fn an_nvm_tree_shows_node_and_npm_and_nothing_else() {
     );
 }
 
+/// Kills "a package reads the token in npm's own configuration": a canary
+/// there is unreadable from inside, as a plain file and as a link to another
+/// file of npm's package, while that package itself still reads.
+#[test]
+fn npms_own_npmrc_is_unreadable_as_a_file_and_through_a_link() {
+    let fake = fake(0);
+    let npm = fake.tree.join("lib/node_modules/npm");
+    let npmrc = npm.join("npmrc");
+    fs::write(&npmrc, "canary\n").expect("npmrc");
+    let text = profile(&fake);
+    assert!(
+        runs(&text, &read(&npm.join("package.json"))),
+        "the rest of npm's package reads"
+    );
+    assert!(!runs(&text, &read(&npmrc)), "the plain file");
+
+    let elsewhere = npm.join("kept-elsewhere");
+    fs::rename(&npmrc, &elsewhere).expect("move the file");
+    std::os::unix::fs::symlink(&elsewhere, &npmrc).expect("link it back");
+    let text = profile(&fake);
+    assert!(!runs(&text, &read(&npmrc)), "through the link");
+    assert!(!runs(&text, &read(&elsewhere)), "the file it leads to");
+}
+
 /// Kills "an interpreter allow carries write": a write beside node is
 /// refused while the same write in the home succeeds.
 #[test]
