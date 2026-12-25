@@ -1980,11 +1980,18 @@ jobs:
       #   a_real_sdk_job_outlives_...: job `task-sdk-recovery`, MIK-7534.
       #   mik_7479_full_burst: workflow mrtr7b-full-burst.yml, MIK-7479;
       #   release.yml `verify` needs it green on the released revision.
+      # Limits per step, so that the job ends by itself and its log is kept.
+      - name: Build the tests
+        id: build
+        if: ${{ !cancelled() }}
+        timeout-minutes: 35
+        run: scripts/ci/with-memory-log.sh cargo test --all-features --lib --no-run
       - name: Run the two rows alone
-        if: ${{ !cancelled() }}
-        run: scripts/ci/with-memory-log.sh cargo test --all-features --lib --no-fail-fast -- url_key_answer
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 10
+        run: scripts/ci/with-memory-log.sh cargo test --all-features --lib --no-fail-fast -- url_key_answer --test-threads=1 --nocapture
       - name: Run the tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         # Log-only (check_swap_jobs.py LOG_ONLY): no measured duration yet for a step limit.
         run: scripts/ci/with-memory-log.sh cargo test --all-features --lib --no-fail-fast -- stored_replay_liveness keep_scan_tests url_key_answer direct_effect_tests identity_propagation key_server streaming_told capability::executor
 
