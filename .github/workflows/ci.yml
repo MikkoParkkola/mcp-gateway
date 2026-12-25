@@ -71,7 +71,7 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 30
         run: >-
-          red-proof/run.sh 7bc76b0f29d1fb694d1cd793e6b9753c951a3b47 1
+          red-proof/run.sh 7fedbe4e5428f64e07f43b8a8c7adb81a05b910c 1
           src/capability/backend/lock_part.rs
           a_misplaced_lock_on_disk_keeps_the_record
       - name: "lint: the whole crate, warnings denied"
