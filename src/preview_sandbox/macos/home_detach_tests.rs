@@ -118,7 +118,7 @@ fn a_disk_node_that_goes_a_moment_after_the_detach_is_gone() {
          empty",
     );
     let evidence = gone(&tool, &dir, &disk, Instant::now() + tool.info);
-    assert!(evidence.is_some(), "{:?}", calls(&log));
+    assert!(evidence.is_ok(), "{evidence:?}, {:?}", calls(&log));
     let reads = calls(&log);
     assert_eq!(reads.len(), 3, "until the node went: {reads:?}");
 }
@@ -132,14 +132,15 @@ fn a_disk_node_that_stays_or_an_image_still_listed_is_never_gone() {
     let started = Instant::now();
     let evidence = gone(&tool, &dir, &disk, started + Duration::from_secs(60));
     let elapsed = started.elapsed();
-    assert!(evidence.is_none(), "the node stays: {:?}", calls(&log));
+    let held = evidence.expect_err("the node stays");
+    assert_eq!(held, "its disk entry is still there", "{:?}", calls(&log));
     assert!(
         elapsed < Duration::from_secs(8),
         "inside the listing's own deadline: {elapsed:?}"
     );
     let (_temp, dir, tool, log, disk) = scripted_info("rm -f \"$NODE\"; ours");
     let evidence = gone(&tool, &dir, &disk, Instant::now() + tool.info);
-    assert!(evidence.is_none(), "still listed: {:?}", calls(&log));
+    assert!(evidence.is_err(), "still listed: {:?}", calls(&log));
     let reads = calls(&log);
     assert_eq!(reads.len(), 1, "that answer stands: {reads:?}");
 }

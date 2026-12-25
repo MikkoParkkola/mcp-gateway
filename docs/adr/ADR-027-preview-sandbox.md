@@ -400,13 +400,16 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   fresh read as strict as the attach's, plus our volume still mounted here. It runs once. Refused, it can
   still have unmounted the volume and left the disk busy for up to about 3 s (macOS 26.7.3 under load: 8 of
   320 forced detaches, each finished by a later detach), so the plain tries go on after it, each behind its
-  own fresh read, until the forced detach's own 5 s are up. When no read authorized a
+  own fresh read, until the forced detach's own 5 s are up. An unknown read says nothing about our image,
+  so the plain tries read again within their own time. When no read authorized a
   plain detach, the teardown fails and can be called again. This closes the reused-disk-number
   residual. What remains is the short gap between that read and the detach itself.
   *The teardown rule.* The image file and its folder are removed only with evidence, and evidence has
   three forms: no attach was ever tried in this folder; or, after an attach whose disk we know, nothing
   is mounted at the mount point, the image's disk node is gone, and a fresh read lists our image
-  nowhere; or, for a folder a dead gateway run left with no disk on record and no entry of ours to
+  nowhere (the node can stay for a moment after a detach that succeeded: on macOS 26.7.3 under load 16
+  of 298, 15 of them gone within 2.3 s and one still there after 10 s; so while only the node is left,
+  or a read is unknown, both are looked at again for up to 10 s); or, for a folder a dead gateway run left with no disk on record and no entry of ours to
   detach, nothing is mounted at the mount point and either the image file is already gone (it is only
   ever unlinked with evidence) or a fresh, complete read lists our image nowhere. A failed
   attach (it erred, timed out or was refused) reads the binding again, and only our one entry, at our
@@ -417,6 +420,9 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   mount point and `hdiutil`'s own last message, and says to look up the current disk with
   `hdiutil info`; it names no disk number, since one can be reused. With no entry, several, or one
   mounted elsewhere, nothing is touched.
+  *Known limit.* macOS can refuse to detach an image nothing uses (macOS 26.7.3 under load: 1 of 299
+  was still refused after ten plain tries a second apart, cause unknown), and a disk number another
+  image took over looks like a node that stays. Both end as above: the image stays and is named.
 - *ACL (prerequisite 3).* What mode 0000 gives: no permission bit for anyone, so without an ACL entry
   nothing can be created in the bare mount point. Its owner can still change the mode (prerequisite 1
   closes that), and an inherited ACL entry could grant writes whatever the mode. An entry is inherited
