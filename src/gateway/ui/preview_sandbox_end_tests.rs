@@ -17,6 +17,28 @@ async fn run_f1_ending(knobs: &[(&str, &str)], ended: Ended) -> Response {
     run_f1(knobs).await.1
 }
 
+/// A running F1 that leads its own process group, as a macOS preview does;
+/// the row gets the bare child and builds its own preview around it.
+#[cfg(target_os = "macos")]
+fn leading_f1() -> (Server, tokio::process::Child) {
+    use std::process::Stdio;
+    let home = tempfile::tempdir().expect("a folder for F1");
+    let script = home.path().join("f1.sh");
+    std::fs::write(&script, F1).expect("F1's script");
+    let child = tokio::process::Command::new("sh")
+        .arg(&script)
+        .env("RECORD", home.path().join("record"))
+        .current_dir(home.path())
+        .process_group(0)
+        .kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("F1 starts");
+    (Server(home), child)
+}
+
 /// F1 dying before it answers, as a server killed for its memory does.
 const DIES: &[(&str, &str)] = &[("ON_INIT", "kill")];
 
@@ -209,7 +231,7 @@ async fn no_answer_about_an_end_says_stopped_or_gone() {
 #[tokio::test(flavor = "current_thread")]
 async fn a_detach_past_the_limit_still_names_the_processes() {
     use crate::preview_sandbox::macos_launch::held_detach_preview;
-    let (_server, mut child) = f1_child(&[]);
+    let (_server, mut child) = leading_f1();
     let leader = child.id().expect("a running leader");
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     let (preview, home, let_go, _temp) = held_detach_preview(child);
@@ -250,7 +272,7 @@ async fn a_detach_past_the_limit_still_names_the_processes() {
 #[tokio::test(flavor = "current_thread")]
 async fn a_surviving_watchdog_answers_500_and_keeps_the_home() {
     use crate::preview_sandbox::macos_launch::{detach_kept, over_bound, survived_preview};
-    let (_server, mut child) = f1_child(&[]);
+    let (_server, mut child) = leading_f1();
     let leader = child.id().expect("a running leader");
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     let (preview, home, _temp) = survived_preview(child);
