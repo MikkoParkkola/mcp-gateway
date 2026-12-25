@@ -437,7 +437,7 @@ fn tick(
         set.set_grants(grants, now);
         match changes {
             // An accept was published since: collected before it, so stale.
-            Some(_) if set.accepts_published() != accepts => {}
+            Some(_) if set.accepts_published() != accepts.min(0) => {}
             // A recorded file that could not be read or parsed is its own
             // item: never a list missing it, and never a list taken down.
             Some((backend, (changes, unjudged), held)) => {
