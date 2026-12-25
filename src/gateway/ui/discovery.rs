@@ -95,6 +95,11 @@ pub(super) fn adopt_finds(
     listing: &Listing,
     config_path: Option<&Path>,
 ) -> Vec<crate::decisions::AdoptFind> {
+    // The tick asks every 2 s, and no gateway.yaml makes a find adoptable that
+    // the adopt rule itself refuses: with no other find there is nothing to load for.
+    if listing.finds.iter().all(|find| !find.refusals.is_empty()) {
+        return Vec::new();
+    }
     let Ok(gateway) = load_gateway(config_path) else {
         return Vec::new();
     };
