@@ -161,6 +161,46 @@ fn a_volume_unmounted_from_outside_is_detached_by_device_before_the_image_goes()
     );
 }
 
+/// Detach `disk` for real, plain and bounded: it is no longer mounted here,
+/// so the forced detach is not ours to use. A disk unmounted a moment ago can
+/// still be busy: up to three tries, 2 s apart, inside one 30 s bound. Each
+/// try's exit is returned ("killed" when the bound ended it), the first one
+/// printed.
+fn free_disk(disk: &str, base: &std::path::Path) -> Vec<String> {
+    let exit_file = base.join("cleanup-exit");
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    let mut exits: Vec<String> = Vec::new();
+    while exits.len() < 3 && exits.last().is_none_or(|exit| exit != "0") {
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        if !exits.is_empty() {
+            std::thread::sleep(Duration::from_secs(2).min(left));
+        }
+        let _ = std::fs::remove_file(&exit_file);
+        let mut detach = std::process::Command::new("/bin/sh");
+        detach
+            .arg("-c")
+            .arg("/usr/bin/hdiutil detach -quiet \"$1\" > /dev/null 2>&1; echo $? > \"$2\"")
+            .arg("sh")
+            .arg(disk)
+            .arg(&exit_file);
+        let _ = ran(&mut detach, Duration::from_secs(10).min(left));
+        exits.push(
+            std::fs::read_to_string(&exit_file)
+                .map_or_else(|_| "killed".to_owned(), |text| text.trim().to_owned()),
+        );
+    }
+    let _ = writeln!(
+        std::io::stderr(),
+        "CLEANUP-DETACH first-try-exit={} tries={}",
+        exits.first().map_or("none", String::as_str),
+        exits.len()
+    );
+    exits
+}
+
 #[test]
 fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
     use std::os::unix::fs::MetadataExt as _;
@@ -218,44 +258,9 @@ fn a_refused_volume_unmounted_but_still_attached_keeps_its_image() {
         (Ok(p), Ok(m)) => p.dev() == m.dev(),
         _ => false,
     };
-    // Detach the logged image disk for real, plain and bounded: it is no
-    // longer mounted here, so the forced detach is not ours to use. A disk
-    // unmounted a moment ago can still be busy: up to three tries, 2 s
-    // apart, inside one 30 s bound. Each try's exit is kept ("killed" when
-    // the bound ended it) and the first one printed.
     let disk = std::fs::read_to_string(&disk_log).unwrap_or_default();
-    let exit_file = temp.path().join("cleanup-exit");
-    let end = std::time::Instant::now() + Duration::from_secs(30);
-    let mut exits = Vec::new();
-    let mut freed = false;
-    while !freed && exits.len() < 3 {
-        let left = end.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() {
-            break;
-        }
-        if !exits.is_empty() {
-            std::thread::sleep(Duration::from_secs(2).min(left));
-        }
-        let _ = std::fs::remove_file(&exit_file);
-        let mut detach = std::process::Command::new("/bin/sh");
-        detach
-            .arg("-c")
-            .arg("/usr/bin/hdiutil detach -quiet \"$1\" > /dev/null 2>&1; echo $? > \"$2\"")
-            .arg("sh")
-            .arg(disk.trim())
-            .arg(&exit_file);
-        let _ = ran(&mut detach, Duration::from_secs(10).min(left));
-        let exit = std::fs::read_to_string(&exit_file)
-            .map_or_else(|_| "killed".to_owned(), |text| text.trim().to_owned());
-        freed = exit == "0";
-        exits.push(exit);
-    }
-    let _ = writeln!(
-        std::io::stderr(),
-        "CLEANUP-DETACH first-try-exit={} tries={}",
-        exits.first().map_or("none", String::as_str),
-        exits.len()
-    );
+    let exits = free_disk(disk.trim(), temp.path());
+    let freed = exits.last().is_some_and(|exit| exit == "0");
     if freed {
         reopen_mount_point(&path);
     } else {
@@ -516,15 +521,17 @@ fn a_mounted_volume_whose_plain_tries_are_refused_is_forced_inside_the_bound() {
     let (temp, dir, path) = preview_dir();
     let tool = Hdiutil::system();
     let (image, temp) = real_image(&tool, dir, temp);
-    // Every plain detach is refused; the forced one and everything else is
-    // the real tool.
+    // Every plain detach before the forced one is refused; the forced one and
+    // everything after it is the real tool, whose forced detach can itself
+    // leave the disk for a plain one to finish.
     let log = temp.path().join("detaches");
     let mut refusing = fake(
         temp.path(),
         &format!(
             "if [ \"$1\" = detach ]; then echo \"$*\" >> '{log}'\n\
-               case \" $* \" in *' -force '*) exec /usr/bin/hdiutil \"$@\";; esac\n\
-               echo 'hdiutil: detach failed - Resource busy' >&2; exit 16\n\
+               if ! grep -q -e ' -force ' '{log}'; then\n\
+                 echo 'hdiutil: detach failed - Resource busy' >&2; exit 16\n\
+               fi\n\
              fi\n\
              exec /usr/bin/hdiutil \"$@\"\n",
             log = log.display()
@@ -540,11 +547,10 @@ fn a_mounted_volume_whose_plain_tries_are_refused_is_forced_inside_the_bound() {
         keep(temp);
     }
     let tries = std::fs::read_to_string(&log).unwrap_or_default();
-    let plain = tries.lines().filter(|l| !l.contains("-force")).count();
-    let forced = tries.lines().filter(|l| l.contains("-force")).count();
+    let (before, forced) = forced_in(&tries);
     assert_eq!(detached, Detached::Forced, "{tries}");
     assert_eq!(
-        (plain, forced),
+        (before, forced),
         (3, 1),
         "three plain tries, then one forced: {tries}"
     );
@@ -553,6 +559,150 @@ fn a_mounted_volume_whose_plain_tries_are_refused_is_forced_inside_the_bound() {
         "inside the teardown's bound: {elapsed:?}"
     );
     assert!(!path.exists(), "then the folder is removed");
+}
+
+/// Kills "one early read refuses a good attach": right after an attach the
+/// system's listing can still lack the image (measured on macOS 26.7.3: 7 of
+/// 297 reads with other images attaching, none 0.3 s later), and a read can
+/// fail. The attach is accepted once a later read shows our one entry.
+#[test]
+fn an_attach_the_listing_shows_late_is_still_accepted() {
+    let _serial = serial();
+    let (temp, dir, path) = preview_dir();
+    let reads = temp.path().join("reads");
+    let mut late = fake(
+        temp.path(),
+        &format!(
+            "if [ \"$1\" = info ]; then echo x >> '{reads}'\n\
+               case $(wc -l < '{reads}' | tr -d ' ') in\n\
+                 1) echo '<plist version=\"1.0\"><dict><key>images</key><array/></dict></plist>'; exit 0;;\n\
+                 2) exit 1;;\n\
+               esac\n\
+             fi\n\
+             exec /usr/bin/hdiutil \"$@\"\n",
+            reads = reads.display()
+        ),
+    );
+    late.create = Duration::from_secs(30);
+    late.attach = Duration::from_secs(30);
+    late.detach = Duration::from_secs(10);
+    late.info = Duration::from_secs(10);
+    let made = Image::make(&late, dir);
+    let accepted = made.is_ok();
+    let said = format!("{:?}", made.as_ref().err());
+    let ended = made.map(|image| image.detach(&Hdiutil::system()));
+    if path.exists() {
+        keep(temp);
+    }
+    assert!(accepted, "the third read shows it: {said}");
+    assert!(
+        !matches!(ended, Ok(Detached::Failed)),
+        "cleanup: it detaches"
+    );
+}
+
+/// How many plain detaches a log shows before the first forced one, and how
+/// many forced ones in all.
+fn forced_in(log: &str) -> (usize, usize) {
+    let is_forced = |line: &&str| line.contains(" -force ");
+    (
+        log.lines().take_while(|line| !is_forced(line)).count(),
+        log.lines().filter(is_forced).count(),
+    )
+}
+
+/// A tool as `hdiutil` was measured on macOS 26.7.3 under load: a forced
+/// detach can unmount the volume and still end 16 with "Resource busy", the
+/// disk left attached for up to about 3 s. Here every plain detach before
+/// it is refused, and so are the first `refused` after it; then the real
+/// tool. The detaches go to `log`.
+fn half_forced(
+    base: &std::path::Path,
+    home: &std::path::Path,
+    log: &std::path::Path,
+    refused: u32,
+) -> Hdiutil {
+    let after = base.join("after-the-forced");
+    let mut tool = fake(
+        base,
+        &format!(
+            "if [ \"$1\" = detach ]; then echo \"$*\" >> '{log}'\n\
+               case \" $* \" in *' -force '*)\n\
+                 : > '{after}'; /usr/sbin/diskutil unmount '{home}' > /dev/null 2>&1;;\n\
+               *) if [ -e '{after}' ]; then echo x >> '{after}'\n\
+                 [ $(wc -l < '{after}') -gt {refused} ] && exec /usr/bin/hdiutil \"$@\"; fi;;\n\
+               esac\n\
+               echo 'hdiutil: detach failed - Resource busy' >&2; exit 16\n\
+             fi\n\
+             exec /usr/bin/hdiutil \"$@\"\n",
+            log = log.display(),
+            after = after.display(),
+            home = home.display()
+        ),
+    );
+    tool.detach = Duration::from_secs(10);
+    tool.forced = Duration::from_secs(5);
+    tool.info = Duration::from_secs(10);
+    tool
+}
+
+/// Kills "a refused forced detach is the end" and "only three more tries":
+/// the forced detach unmounts the volume but leaves its disk, and the fourth
+/// plain detach after it finishes the job.
+#[test]
+fn a_forced_detach_that_leaves_the_disk_is_finished_by_a_plain_one() {
+    let _serial = serial();
+    let (temp, dir, path) = preview_dir();
+    let tool = Hdiutil::system();
+    let (image, temp) = real_image(&tool, dir, temp);
+    let log = temp.path().join("detaches");
+    let half = half_forced(temp.path(), &path.join("home"), &log, 3);
+    let (detached, warnings) = crate::test_log_capture::capture_warnings(|| image.detach(&half));
+    if detached == Detached::Failed && image.detach(&tool) == Detached::Failed {
+        keep(temp);
+    }
+    let tries = std::fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(detached, Detached::Forced, "{tries}");
+    assert_eq!(forced_in(&tries), (3, 1), "forced once only: {tries}");
+    assert!(
+        !warnings.contains("may still be attached"),
+        "no warning: {warnings}"
+    );
+    assert!(!path.exists(), "then the folder is removed");
+}
+
+/// When nothing helps after the forced detach, the end is not a clean one,
+/// the image stays and is named, and it all stays inside the bound.
+#[test]
+fn a_disk_no_detach_frees_is_kept_inside_the_bound() {
+    let _serial = serial();
+    let (temp, dir, path) = preview_dir();
+    let tool = Hdiutil::system();
+    let (image, temp) = real_image(&tool, dir, temp);
+    let log = temp.path().join("detaches");
+    let stuck = half_forced(temp.path(), &path.join("home"), &log, u32::MAX);
+    let started = std::time::Instant::now();
+    let (detached, warnings) = crate::test_log_capture::capture_warnings(|| image.detach(&stuck));
+    let elapsed = started.elapsed();
+    let kept = path.join("home.sparseimage").is_file();
+    // The same handle retries with the real tool.
+    let retried = image.detach(&tool);
+    if retried == Detached::Failed {
+        keep(temp);
+    }
+    let tries = std::fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(detached, Detached::Failed, "{tries}");
+    assert_eq!(forced_in(&tries), (3, 1), "never forced again: {tries}");
+    assert!(kept, "the image stays");
+    assert!(
+        warnings.contains("may still be attached"),
+        "named: {warnings}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(22),
+        "inside the teardown's bound: {elapsed:?}"
+    );
+    assert_ne!(retried, Detached::Failed, "a later call detaches it");
 }
 
 /// Kills "forced though no plain detach was tried": the listing before the

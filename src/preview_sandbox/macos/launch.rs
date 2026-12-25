@@ -166,7 +166,7 @@ fn exited(pid: u32) -> io::Result<Option<ExitStatus>> {
 
 impl Guard {
     /// The teardown, blocking: (a) the watchdog's last pass, which hands the
-    /// leader back; (b) one group kill; (c) the escapee scan; (d) the
+    /// leader back; (b) one group kill, and the leader's own; (c) the escapee scan; (d) the
     /// leader's reap, bounded by [`TEARDOWN_CAP`]; (e) the home image
     /// detached and its folder removed, after a clean end only. Whether the
     /// end was clean, why the watchdog ended it if it did, and the pids the
@@ -186,11 +186,16 @@ impl Guard {
             }
             None => self.leader.take(),
         };
-        if let Some(leader) = leader {
+        if let Some(mut leader) = leader {
             let kill = self
                 .group
                 .as_mut()
                 .map_or(Kill::NotTaken, ProcessGroup::kill);
+            // The leader once more, through its own handle: when no group
+            // kill reached it, it would otherwise only be waited for and
+            // could outlive the preview. It is unreaped, so its pid is still
+            // its own; one that has ended already is not harmed.
+            let _ = leader.start_kill();
             let scanned = self.scanned(kill);
             clean &= scanned.clean;
             // A settled scan knows what it killed is gone, a refused kill's
@@ -481,22 +486,28 @@ fn can_end(available: bool) -> Result<(), Refusal> {
 }
 
 /// Refuse, by name, a `root` for the homes that lies in any path the profile
-/// denies, read from the profile's own list. A protected path would win over
-/// the home and the preview would fail at its first write; a system path
-/// would be reopened by the home's own allow.
+/// denies, or in a tree it makes readable, both from the profile's own
+/// lists. A protected path would win over the home and the preview would
+/// fail at its first write; a system path would be reopened by the home's
+/// own allow; in a readable tree one preview could read another's home.
 fn outside_denied(
     root: &Path,
     protected: &[String],
     node: Option<&node::Node>,
 ) -> Result<(), Refusal> {
-    let denied = isolation(&text(root)?, protected, node)?.hidden;
-    match denied.iter().find(|denied| root.starts_with(denied)) {
-        None => Ok(()),
-        Some(denied) => Err(Refusal::Step(format!(
-            "placing the preview's home (the temporary folder puts it in {denied}, which no \
-             preview may reach; start the gateway with TMPDIR set to a folder outside it)"
-        ))),
+    let report = isolation(&text(root)?, protected, node)?;
+    for (paths, why) in [
+        (&report.hidden, "no preview may reach"),
+        (&report.readable, "every preview may read"),
+    ] {
+        if let Some(path) = paths.iter().find(|path| root.starts_with(path)) {
+            return Err(Refusal::Step(format!(
+                "placing the preview's home (the temporary folder puts it in {path}, which \
+                 {why}; start the gateway with TMPDIR set to a folder outside it)"
+            )));
+        }
     }
+    Ok(())
 }
 
 /// The report, from the same builder the helper runs the profile from.

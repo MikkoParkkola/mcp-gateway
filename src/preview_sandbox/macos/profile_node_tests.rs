@@ -45,7 +45,7 @@ const OPENSSL: &str =
     r#"(allow file-read* (regex #"^/opt/homebrew/etc/openssl@[0-9.]+/openssl\.cnf$"))"#;
 
 /// Kills m-store-etc (the etc/var deny dropped, or placed before the store
-/// allow), m-npm-wide (all of node_modules), m-regex-wide (a pattern over
+/// allow), m-npm-wide (all of `node_modules`), m-regex-wide (a pattern over
 /// etc, or the regex before the deny it reopens) and m-no-ancestors.
 #[test]
 fn homebrew_gets_the_store_npm_and_one_openssl_file() {

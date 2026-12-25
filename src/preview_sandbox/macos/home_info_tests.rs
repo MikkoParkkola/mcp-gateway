@@ -200,6 +200,55 @@ fn an_aliased_root_names_the_same_image() {
     assert_eq!(binding(lookalike.as_bytes(), &file), Binding::Unknown);
 }
 
+/// Kills "one half-attached image anywhere makes every read unknown". The
+/// shapes are the ones `hdiutil info` printed on macOS 26.7.3 while other
+/// images were being attached or detached: a container not yet given a disk,
+/// or no entities at all. Such an entry is skipped when it is clearly another
+/// image, and leaves the read unknown when it is ours or names no image.
+#[test]
+fn a_half_attached_neighbour_does_not_hide_our_entry() {
+    let (_temp, file, mount) = ours();
+    let path = file.display().to_string();
+    let no_disk = "<dict><key>content-hint</key><string>container</string></dict>".to_owned();
+    let halves = [
+        vec![
+            entity("/dev/disk8", None),
+            entity("/dev/disk8s1", None),
+            no_disk,
+        ],
+        Vec::new(),
+    ];
+    for half in halves {
+        let neighbour = image("/Users/x/other.dmg", &half);
+        let ours = image(
+            &path,
+            &[
+                entity("/dev/disk6", None),
+                entity("/dev/disk6s1", Some(&mount.display().to_string())),
+            ],
+        );
+        let read = binding(
+            listing(&[neighbour.clone(), ours.clone()]).as_bytes(),
+            &file,
+        );
+        assert!(read.only_at(&mount).is_some(), "ours is read: {read:?}");
+        let alone = binding(listing(std::slice::from_ref(&neighbour)).as_bytes(), &file);
+        assert!(alone.none(), "and ours is listed nowhere: {alone:?}");
+        let own_half = listing(&[image(&path, &half)]);
+        assert_eq!(
+            binding(own_half.as_bytes(), &file),
+            Binding::Unknown,
+            "our own half-attached entry"
+        );
+        let nameless = neighbour.replace("<key>image-path</key>", "<key>path</key>");
+        assert_eq!(
+            binding(listing(&[nameless, ours]).as_bytes(), &file),
+            Binding::Unknown,
+            "an entry that names no image could be ours"
+        );
+    }
+}
+
 #[test]
 fn anything_unexpected_is_unknown_never_empty() {
     let (_temp, file, mount) = ours();
