@@ -43,7 +43,12 @@ if name == "mkdir":
     groups = [p for p in targets if p.parent == root and p.name.startswith("covpart-")]
     if groups and cfg["setup_delay"]:
         (base / "setup-ready").touch()
-        time.sleep(cfg["setup_sleep"])
+        deadline = time.monotonic() + cfg["setup_limit"]
+        while base.exists() and not (base / "setup-release").exists():
+            if time.monotonic() >= deadline:
+                print("fixture: setup was never released", file=sys.stderr)
+                sys.exit(1)
+            time.sleep(cfg["setup_poll"])
     if groups and not (root.stat().st_mode & stat.S_IWUSR):
         print("fixture: cgroup root is not writable", file=sys.stderr)
         sys.exit(1)
