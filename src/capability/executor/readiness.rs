@@ -32,13 +32,13 @@ impl CapabilityExecutor {
     /// What is missing before a capability with this `auth` can run, or
     /// `None` when nothing is (or when it cannot be decided here).
     ///
-    /// `oauth_seen` memoises provider lookups across one listing, so a
-    /// catalogue with many capabilities on one provider stats its token file
-    /// once.
+    /// `seen` memoises the answers across one listing, so a catalogue with
+    /// many capabilities on one key reads its variable, or its provider's
+    /// token file, once. The caller drops it with the listing.
     pub(crate) fn missing_credential(
         &self,
         auth: &AuthConfig,
-        oauth_seen: &mut HashMap<String, bool>,
+        seen: &mut HashMap<String, bool>,
     ) -> Option<String> {
         // A per-caller account credential depends on who calls; a shared
         // account is gateway-held, so its key is checked like any other.
@@ -50,7 +50,13 @@ impl CapabilityExecutor {
             return None;
         }
         if let Some(var) = env_var_of(&auth.key) {
-            let present = self.env.get().resolve(var).is_some_and(|v| !v.is_empty());
+            // Keyed by the bare name; a login's key below always holds a NUL,
+            // which no variable's name can.
+            let present = seen.get(var).copied().unwrap_or_else(|| {
+                let present = self.env.get().resolve(var).is_some_and(|v| !v.is_empty());
+                seen.insert(var.to_string(), present);
+                present
+            });
             return (!present).then(|| var.to_string());
         }
         let provider = auth.key.strip_prefix("oauth:")?;
@@ -58,7 +64,7 @@ impl CapabilityExecutor {
         // The answer depends on whether this capability can refresh, so the
         // memo is per provider and per endpoint presence.
         let memo = format!("{provider}\0{refreshable}");
-        let logged_in = *oauth_seen.entry(memo).or_insert_with(|| {
+        let logged_in = *seen.entry(memo).or_insert_with(|| {
             // The rule `fetch_oauth_token` runs: an unexpired cached or stored
             // token, or an expired stored one with a refresh token and an
             // endpoint to use it at (the cache is never refreshed). A file that

@@ -64,7 +64,7 @@ impl CapabilityBackend {
     }
 
     /// [`Self::is_listed`] for a pass over many names: `seen` memoises the
-    /// per-provider OAuth lookups, so one listing or search reads each
+    /// lookups, so one listing or search reads each variable and each
     /// provider's token once however many capabilities use it.
     pub fn is_listed_in(&self, name: &str, seen: &mut HashMap<String, bool>) -> bool {
         self.capabilities.read().get(name).is_none_or(|entry| {
