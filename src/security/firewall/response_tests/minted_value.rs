@@ -121,6 +121,32 @@ fn a_minted_continuation_with_a_token_shaped_run_is_delivered_unchanged() {
     }
 }
 
+/// Ordinary text is never decoded to ask whether it is the gateway's own
+/// continuation; a continuation still is.
+#[cfg(tp4)]
+#[test]
+fn only_text_framed_like_a_continuation_is_opened() {
+    use crate::protocol::continuation::OPENS;
+    let state = Arc::new(ContinuationState::new());
+    let (firewall, _dir) = gateway_firewall(&state);
+    let token = mint_credential_shaped(state.keyring());
+    let words = json!({"tools": [
+        {"name": "read_file", "description": "Reads one file from the workspace."},
+        {"name": "a-tool-name-in-the-envelope-alphabet-and-as-long-as-one"},
+    ]});
+    for (case, mut response, opened) in [
+        ("words", words, false),
+        ("a continuation", input_required(&token), true),
+    ] {
+        let sent = response.clone();
+        let before = OPENS.get();
+        let verdict = inspect(&firewall, &mut response, ResponseMutationPolicy::Redact);
+        assert_eq!(OPENS.get() > before, opened, "{case}");
+        assert!(verdict.findings.is_empty(), "{case}");
+        assert_eq!(response, sent, "{case}");
+    }
+}
+
 #[cfg(tp4)]
 #[test]
 fn a_continuation_minted_by_another_keyring_is_still_redacted() {
