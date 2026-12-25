@@ -24,14 +24,8 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        # Round 1: either side of the crate move in the first jump, the second
-        # jump in thirds, and the line's tip with only tokio moved back.
-        point: [e57a6242cc, 59814b387f, ff5f8369de, a31e4dc74a, a26f3777cc, facce393c1]
-        pin: [""]
-        include:
-          - point: facce393c1
-            pin: "tokio-util@0.7.19 tokio@1.53.3"
-            label: -oldtokio
+        # Round 2: either side of the listener change, and the first jump's start.
+        point: [88c720534f, 7d38c67f5d, d96303c7e6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
