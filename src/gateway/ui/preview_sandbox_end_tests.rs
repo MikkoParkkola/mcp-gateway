@@ -319,6 +319,45 @@ async fn a_detach_past_the_limit_still_names_the_processes() {
     .await;
 }
 
+/// The answer to a macOS preview whose end was clean and told so, but whose
+/// reaper `hold` keeps from confirming it: 500 with `sentence`, then what the
+/// end told. Its listing had finished.
+#[cfg(target_os = "macos")]
+async fn told_and_not_confirmed(hold: impl FnOnce(), sentence: &str) {
+    use crate::preview_sandbox::macos_launch::clean_preview;
+    let (_server, mut child) = leading_f1();
+    let leader = child.id().expect("a running leader");
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let (preview, _temp) = clean_preview(child);
+    seam::script(Scripted::started(Started {
+        stdin: stdin.expect("piped"),
+        stdout: stdout.expect("piped"),
+        stderr: stderr.expect("piped"),
+        isolation: isolation(),
+        preview,
+    }));
+    hold();
+    let said = format!("{sentence}; process group {leader} killed; processes killed: 124");
+    answered(confirmed(fresh_key(), None).await, 500, &said).await;
+}
+
+/// Kills "a clean word stands in for a reap past the limit": the end told it
+/// was clean, and the reaper had not answered when the limit passed.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "current_thread")]
+async fn a_clean_end_whose_reap_passes_the_limit_answers_500() {
+    let past = super::super::TEARDOWN + Duration::from_secs(1);
+    let overdue = PreviewFailure::TeardownOverdue.to_string();
+    told_and_not_confirmed(|| seam::delay_reap_paused(past), &overdue).await;
+}
+
+/// Kills "a clean word stands in for a reaper that panicked".
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "current_thread")]
+async fn a_clean_end_whose_reaper_panics_answers_500() {
+    told_and_not_confirmed(seam::panic_after_reap, UNCLEAN_TEXT).await;
+}
+
 /// A macOS preview whose memory watchdog reports `Survived` answers 500 with
 /// the watchdog's reason, and its home stays attached.
 #[cfg(target_os = "macos")]

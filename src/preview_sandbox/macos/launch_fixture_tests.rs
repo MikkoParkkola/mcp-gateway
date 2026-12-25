@@ -113,7 +113,22 @@ pub(crate) fn held_detach_preview(
     let mut tool = detaching("while [ ! -e \"$0\" ]; do sleep 0.1; done", &let_go);
     // Past any teardown limit, so that limit is what passes, not this one.
     tool.detach = Duration::from_secs(120);
-    let (mut guard, home, temp) = guard_with_tool(&tool, temp);
+    let (guard, home, temp) = guard_with_tool(&tool, temp);
+    (killing_124(guard, leader), home, let_go, temp)
+}
+
+/// A preview over `leader`, which leads its own group, whose scan killed
+/// process 124 and whose end is clean; with the folder to keep until the end.
+#[cfg(feature = "webui")]
+pub(crate) fn clean_preview(leader: Leader) -> (Preview, tempfile::TempDir) {
+    let (guard, _home, temp) = guard_with_home();
+    (killing_124(guard, leader), temp)
+}
+
+/// The preview of `guard` over `leader`, whose scan settles after it killed
+/// process 124.
+#[cfg(feature = "webui")]
+fn killing_124(mut guard: Guard, leader: Leader) -> Preview {
     guard.read_leader(&leader);
     assert!(
         guard.group.is_some() && guard.root.is_some(),
@@ -125,7 +140,7 @@ pub(crate) fn held_detach_preview(
         clean: true,
         ..Scanned::default()
     };
-    (Preview::guarded(guard), home, let_go, temp)
+    Preview::guarded(guard)
 }
 
 /// Detach a kept home by its mount point: a row's own cleanup, once the

@@ -453,9 +453,8 @@ fn launch(
         let pipes = spawn(guard, gateway, &plan)?;
         Ok::<_, Refusal>((pipes, isolation, fetched.killed))
     };
-    let ((stdin, stdout, stderr), isolation, killed) = in_home(&mut guard).inspect_err(|_| {
-        guard.finish();
-    })?;
+    let ((stdin, stdout, stderr), isolation, killed) =
+        in_home(&mut guard).map_err(|refusal| torn_down(&mut guard, refusal))?;
     Ok(Started {
         stdin,
         stdout,
@@ -463,6 +462,23 @@ fn launch(
         isolation,
         preview: Preview::guarded(guard).after_fetch(killed),
     })
+}
+
+/// `refusal`, once all that `guard` holds is torn down, with what that end
+/// left open. A fetch step whose own end was not clean has said so in its
+/// refusal and let go of the home, so nothing is said twice.
+fn torn_down(guard: &mut Guard, refusal: Refusal) -> Refusal {
+    let ended = guard.finish();
+    if ended.clean {
+        return refusal;
+    }
+    let open = ended.unconfirmed().join("; ");
+    match refusal {
+        Refusal::Step(why) => Refusal::Step(format!("{why}; {open}")),
+        Refusal::Command(why) => Refusal::Command(format!("{why}; {open}")),
+        // The host's own refusals all come before a home exists.
+        other => Refusal::Step(format!("{other}; {open}")),
+    }
 }
 
 /// The helper's three pipes, once it runs leading its own group under the

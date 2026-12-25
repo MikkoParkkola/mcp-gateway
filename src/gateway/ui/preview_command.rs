@@ -290,13 +290,14 @@ impl Job {
         // reaper or the cap passing is a teardown not known to be done, and
         // the answer says what the end had told by then. Only the last of them
         // is a matter of time.
-        let (ended, unclean) = match tokio::time::timeout(TEARDOWN, reaper).await {
-            Ok(Ok(ended)) => (ended, PreviewFailure::EndUnconfirmed),
-            Ok(Err(_)) => (known.so_far(), PreviewFailure::EndUnconfirmed),
-            Err(_) => (known.so_far(), PreviewFailure::TeardownOverdue),
+        let (ended, open) = match tokio::time::timeout(TEARDOWN, reaper).await {
+            Ok(Ok(ended)) if ended.clean => (ended, None),
+            Ok(Ok(ended)) => (ended, Some(PreviewFailure::EndUnconfirmed)),
+            Ok(Err(_)) => (known.so_far(), Some(PreviewFailure::EndUnconfirmed)),
+            Err(_) => (known.so_far(), Some(PreviewFailure::TeardownOverdue)),
         };
-        if !ended.clean {
-            return with_end(unclean, ended.cause, &ended);
+        if let Some(failure) = open {
+            return with_end(failure, ended.cause, &ended);
         }
         let teardown = closing.elapsed();
         match listed {

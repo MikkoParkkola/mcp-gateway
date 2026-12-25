@@ -184,26 +184,17 @@ fn kills_one(_: &str, _: Kill, _: scan::Preview) -> Scanned {
 }
 
 /// Kills "only the run's killed processes are named": those of both fetch
-/// steps are in the preview's end, and in what it tells before the detach,
-/// which is all an answer has when the detach is slower than its limit.
+/// steps are in the preview's end. A row of the launch's own holds the detach
+/// back and reads what is told by then.
 #[test]
-fn an_end_names_what_the_fetch_killed_even_before_the_detach() {
+fn an_end_names_what_the_fetch_killed() {
     on_rig(|rig| async move {
         let tree = Tree::new(&rig, "row-killed", ":", LOCKS, INSTALLS);
         let started = start(&rig, &tree, 0, kills_one).await;
         let preview = started.expect("the fetch and the start").preview;
-        let known = preview.known();
-        let ending = tokio::spawn(preview.finish());
-        let told = until("end told before the detach", || {
-            let told = known.so_far();
-            (!told.unsettled && told.home_unconfirmed).then_some(told)
-        })
-        .await;
-        assert_eq!(told.killed, [412, 413]);
-        let ended = ending.await.expect("the end");
+        let ended = preview.finish().await;
         assert!(ended.clean, "{ended:?}");
         assert_eq!(ended.killed, [412, 413]);
-        assert_eq!(known.so_far(), ended);
     });
 }
 
@@ -234,14 +225,17 @@ fn a_dropped_start_ends_its_fetch_at_once() {
     });
 }
 
-/// The caller that [`caller_leaves`] takes away, and how many steps ended.
-static LEAVING: Mutex<Option<CancellationToken>> = Mutex::new(None);
+/// The caller that [`caller_leaves`] takes away, and the step as whose end it
+/// goes; then how many steps ended.
+static LEAVING: Mutex<Option<(CancellationToken, u32)>> = Mutex::new(None);
 static STEPS_ENDED: AtomicU32 = AtomicU32::new(0);
 
-/// A scan that settled, during which the caller of the start goes away.
+/// A scan that settled, during which the caller of the start may go away.
 fn caller_leaves(_: &str, _: Kill, _: scan::Preview) -> Scanned {
-    STEPS_ENDED.fetch_add(1, Ordering::Relaxed);
-    if let Some(caller) = LEAVING.lock().expect("lock").as_ref() {
+    let ended = STEPS_ENDED.fetch_add(1, Ordering::Relaxed) + 1;
+    if let Some((caller, step)) = LEAVING.lock().expect("lock").as_ref()
+        && *step == ended
+    {
         caller.cancel();
     }
     Scanned {
@@ -250,13 +244,11 @@ fn caller_leaves(_: &str, _: Kill, _: scan::Preview) -> Scanned {
     }
 }
 
-/// Kills "a caller that leaves between two steps still gets the second one
-/// started": it leaves as npm's first step ends, and no other step ends after
-/// that, so none was started.
-#[test]
-fn a_caller_that_leaves_between_two_steps_starts_no_second_one() {
+/// A start on the tree `name` whose caller leaves as npm's step `step` ends:
+/// it is refused, no later step ran, and its home is cleared.
+fn a_caller_leaving_at(name: &'static str, step: u32) {
     on_rig(|rig| async move {
-        let tree = Tree::new(&rig, "row-between", ":", LOCKS, INSTALLS);
+        let tree = Tree::new(&rig, name, ":", LOCKS, INSTALLS);
         let target = Target {
             program: tree.npx(),
             args: vec!["mcp-fake".into()],
@@ -268,13 +260,29 @@ fn a_caller_that_leaves_between_two_steps_starts_no_second_one() {
             scanner: caller_leaves,
         };
         let order = Order::with(Instant::now() + DEADLINE, None, seams);
-        *LEAVING.lock().expect("lock") = Some(order.dropped.clone());
+        STEPS_ENDED.store(0, Ordering::Relaxed);
+        *LEAVING.lock().expect("lock") = Some((order.dropped.clone(), step));
         let started = super::start(rig.gateway.clone(), target, Vec::new(), order).await;
+        *LEAVING.lock().expect("lock") = None;
         let refusal = started.expect_err("refused").refusal.to_string();
         assert!(refusal.contains("the request was dropped"), "{refusal}");
-        assert_eq!(STEPS_ENDED.load(Ordering::Relaxed), 1, "steps that ran");
+        assert_eq!(STEPS_ENDED.load(Ordering::Relaxed), step, "steps that ran");
         assert!(rig.previews().is_empty(), "the home is gone");
     });
+}
+
+/// Kills "a caller that leaves between two steps still gets the second one
+/// started": every step that starts also ends, and only the first did.
+#[test]
+fn a_caller_that_leaves_between_two_steps_starts_no_second_one() {
+    a_caller_leaving_at("row-between", 1);
+}
+
+/// Kills "a caller that leaves as the fetch is done still gets its server
+/// started": only the check right before the run can refuse here.
+#[test]
+fn a_caller_that_leaves_after_the_fetch_starts_no_run() {
+    a_caller_leaving_at("row-after", 2);
 }
 
 /// Kills "a caller that goes away still waits for the slot": another fetch

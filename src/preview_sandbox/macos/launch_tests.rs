@@ -351,17 +351,68 @@ fn a_refusal_after_the_home_is_made_comes_after_its_teardown() {
     assert!(left.is_empty(), "{left:?}");
 }
 
-/// Kills "a caller that has left still gets its command started": nothing is
-/// started, and no home is left.
+/// Kills "a caller that has left still gets a home made": the argument that
+/// is not UTF-8 would be refused right after the home, so the word of the
+/// caller comes from the check before it.
 #[test]
-fn a_launch_whose_caller_has_left_starts_nothing() {
+fn a_launch_whose_caller_has_left_makes_no_home() {
+    use std::os::unix::ffi::OsStringExt as _;
     let _serial = real_tool_rows();
     let deadline = tokio::time::Instant::now() + crate::test_wait::HANG_BOUND;
     let order = Order::new(deadline, None);
     order.dropped.cancel();
-    let (said, left) = refused_launch("hello".into(), &order);
+    let (said, left) = refused_launch(std::ffi::OsString::from_vec(vec![0xff]), &order);
     assert!(said.contains("the request was dropped"), "{said}");
     assert!(left.is_empty(), "{left:?}");
+}
+
+/// Kills "a refused start hides the home it could not detach": the refusal
+/// keeps its kind and reason and adds what the teardown left open; after a
+/// clean teardown it is unchanged. [`launch`] calls [`torn_down`] on the only
+/// path that refuses once a home exists, so the row calls it directly.
+#[test]
+fn a_refused_start_whose_detach_fails_says_so() {
+    let _serial = real_tool_rows();
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let tool = fixture::detaching("exit 1", Path::new("sh"));
+    let (mut guard, _home, _temp) = fixture::guard_with_tool(&tool, temp);
+    let said = torn_down(&mut guard, Refusal::Step("a step".to_owned()));
+    let image = guard.image.take().expect("the guard kept the image");
+    let detached = image.detach(&super::super::home_image::Hdiutil::system());
+    assert_ne!(detached, Detached::Failed, "cleanup: the image detaches");
+    assert_eq!(said, Refusal::Step(format!("a step; {HOME_OPEN}")));
+
+    let (mut guard, _home, _temp) = fixture::guard_with_home();
+    let refusal = Refusal::Command("a reason".to_owned());
+    assert_eq!(torn_down(&mut guard, refusal.clone()), refusal);
+}
+
+#[test]
+fn a_held_detach_leaves_the_fetchs_killed_processes_told() {
+    let _serial = real_tool_rows();
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let let_go = temp.path().join("let-go");
+    let mut tool = fixture::detaching("while [ ! -e \"$0\" ]; do sleep 0.1; done", &let_go);
+    // Past the row's own wait, so the row lets the detach go, not this limit.
+    tool.detach = 2 * crate::test_wait::HANG_BOUND;
+    let (guard, _home, _temp) = fixture::guard_with_tool(&tool, temp);
+    let preview = Preview::guarded(guard).after_fetch(vec![412, 413]);
+    let known = preview.known();
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let ending = runtime.spawn(preview.finish());
+    let until = Instant::now() + crate::test_wait::HANG_BOUND;
+    let mut told = known.so_far();
+    while told.unsettled && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+        told = known.so_far();
+    }
+    std::fs::write(&let_go, "").expect("the detach is let go");
+    let ended = runtime.block_on(ending).expect("the end");
+    assert!(!told.unsettled, "the end told nothing before its detach");
+    assert!(told.home_unconfirmed, "told before the detach: {told:?}");
+    assert_eq!(told.killed, [412, 413]);
+    assert!(ended.clean, "{ended:?}");
+    assert_eq!(known.so_far(), ended);
 }
 
 /// A detach that failed leaves the end unclean, and the end says that the

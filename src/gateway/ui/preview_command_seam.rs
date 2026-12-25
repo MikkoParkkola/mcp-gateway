@@ -57,7 +57,7 @@ impl Scripted {
 
 /// How one reap is held back: a wall-clock delay, one that pauses tokio's
 /// clock after the real wait returned, a gate the row opens, a wait that
-/// fails, or a reaper that panics before any wait.
+/// fails, or a reaper that panics before any wait or after the real end.
 #[derive(Clone, Copy)]
 enum Hold {
     Wall(Duration),
@@ -65,6 +65,8 @@ enum Hold {
     Gated,
     Fails,
     Panics,
+    #[cfg(target_os = "macos")]
+    PanicsAfter,
 }
 
 #[derive(Default)]
@@ -138,6 +140,13 @@ pub(crate) fn end_as(ended: Ended) {
 /// The next reaper panics before it waits.
 pub(crate) fn panic_reap() {
     STATE.with_borrow_mut(|state| state.hold = Some(Hold::Panics));
+}
+
+/// The next reaper panics once the real end is over and has told how it went,
+/// which only a macOS end does.
+#[cfg(target_os = "macos")]
+pub(crate) fn panic_after_reap() {
+    STATE.with_borrow_mut(|state| state.hold = Some(Hold::PanicsAfter));
 }
 
 pub(crate) fn probes() -> usize {
@@ -241,6 +250,11 @@ pub(super) async fn reap(preview: Preview) -> Ended {
         }
         Some(Hold::Fails) => return Ended::default(),
         Some(Hold::Panics) => panic!("the row's reaper panics before it waits"),
+        #[cfg(target_os = "macos")]
+        Some(Hold::PanicsAfter) => {
+            let ended = preview.finish().await;
+            panic!("the row's reaper panics after its end: {ended:?}")
+        }
         None => preview.finish().await,
     };
     let ended = scripted.unwrap_or(ended);
