@@ -16,7 +16,7 @@ Static checks on every workflow and on scripts/ci/shard_tests.py, read as data:
 - T4: each macOS leg uploads its part lists under `if: !cancelled()` with `overwrite: true`; the union
   job downloads every leg's lists, one folder per leg, so a part listed by two legs stays visible (lib_union.py reads
   pK/list.txt at any depth: a lone matching artifact is unpacked without its folder).
-- T5: limits: the job 180, lib-b's and lib-c's lib steps 150 each, int's suite 106 and part step 50.
+- T5: limits: the job 180, lib-b's and lib-c's lib steps 150 each, int's suite 110 and part step 40.
 - T6: the handoff is gone: no `rehearse_macos_lib_fallback` input, no MACOS_LIB_REHEARSE_FALLBACK,
   no `macos-lib-tests` artifact, no macOS PREBUILT entry.
 - T7: each leg's lib floor is its parts' recorded macOS counts minus 2%, rounded down.
@@ -46,7 +46,7 @@ UNION = "python3 scripts/ci/lib_union.py"
 # The union's third gate: every leg's own result, so a red, skipped or cancelled leg fails it with complete lists.
 NEEDS_GATE = "python3 scripts/ci/check_needs.py macos-shards"
 NEEDS_ENV = "${{ toJSON(needs) }}"
-LIMITS = {"job": 180, "lib-b": 150, "lib-c": 150, "int-suite": 106, "int-lib": 50}
+LIMITS = {"job": 180, "lib-b": 150, "lib-c": 150, "int-suite": 110, "int-lib": 40}
 LISTS = "macos-lib-lists-"
 # The steps that let a part's root rows run (local users, a reachable parts folder): on every part leg.
 SETUP = ("Local users for the writer's root rows", "mcpg-c can reach the part binaries")
@@ -249,9 +249,9 @@ def fixture():
             {"name": SETUP[1], "if": pin, "run": "true"},
             {"name": "lib-b", "if": "matrix.shard == 'lib-b'", "timeout-minutes": 150, "run": lib.format("lib-b")},
             {"name": "lib-c", "if": "matrix.shard == 'lib-c'", "timeout-minutes": 150, "run": lib.format("lib-c")},
-            {"name": "suite", "if": "matrix.shard == 'int'", "timeout-minutes": 106,
+            {"name": "suite", "if": "matrix.shard == 'int'", "timeout-minutes": 110,
              "run": "python3 scripts/ci/shard_tests.py run macos ${{ matrix.shard }}"},
-            {"name": "part 5", "if": "matrix.shard == 'int'", "timeout-minutes": 50, "run": lib.format("int-lib")},
+            {"name": "part 5", "if": "matrix.shard == 'int'", "timeout-minutes": 40, "run": lib.format("int-lib")},
             {"name": "lists", "if": "${{ !cancelled() }}", "uses": "actions/upload-artifact@x",
              "with": {"name": LISTS + "${{ matrix.shard }}", "overwrite": True}}]},
         CHECK_JOB: {"needs": [SHARD_JOB, UNION_JOB]},

@@ -1151,7 +1151,7 @@ jobs:
         run: python3 scripts/ci/shard_tests.py run-prebuilt-parts macos lib-c --build "$RUNNER_TEMP/parts"
       - name: Shard suite
         if: matrix.shard == 'int'
-        timeout-minutes: 106
+        timeout-minutes: 110
         run: python3 scripts/ci/shard_tests.py run macos ${{ matrix.shard }}
       # The writer's refusal rows that need root, from the targets the suite just built. Before part 5: its build
       # sets the part variable, and the next plain cargo call would rebuild the crate.
@@ -1185,7 +1185,7 @@ jobs:
       # suite failed too, so part 5's tests still report.
       - name: Lib test part 5, built and run
         if: matrix.shard == 'int' && !cancelled()
-        timeout-minutes: 50
+        timeout-minutes: 40
         run: python3 scripts/ci/shard_tests.py run-prebuilt-parts macos int-lib --build "$RUNNER_TEMP/parts"
       # The union gate (macos-lib-union) reads every leg's part lists, also
       # from a leg that failed.
@@ -1342,8 +1342,9 @@ jobs:
         run: python3 scripts/ci/os_sensitive_diff.py --base HEAD^1 --head HEAD --pr "$PR_NUMBER" --labels "$LABELS" --expect-second-parent "$PR_HEAD_SHA"
 
   # The os-int label's macOS job: the int shard alone (the bins, every integration test, the doc tests, the examples
-  # build and lib part 5), as the merge train runs it, without the other lib parts. The lane adds the label at READY, not on every
-  # push: about two macOS runners serve every train, and int takes 36 to 92 minutes (median 73).
+  # build and lib part 5), as the merge train runs it, without the other lib parts. The lane adds the label at READY,
+  # not on every push: about two macOS runners serve every train. In eleven trains of 2026-12-22 to 25 the suite took
+  # 36 to 41 minutes and part 5 took 18 to 22.
   macos-int-lane:
     name: macOS int (os-int label)
     if: ${{ github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'train/') && !startsWith(github.head_ref, 'throwaway/') && contains(github.event.pull_request.labels.*.name, 'os-int') }}
