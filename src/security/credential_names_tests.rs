@@ -54,6 +54,9 @@ fn the_quick_look_says_no_only_where_the_full_reading_does() {
         "password",
         "passwd",
         "passphrase",
+        // A long s or a Kelvin sign inside a word is no letter of any name.
+        "pa\u{17f}\u{17f}word",
+        "to\u{212a}en",
         "authorization",
         "2",
         "é",

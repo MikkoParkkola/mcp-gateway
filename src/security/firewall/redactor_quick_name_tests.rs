@@ -34,6 +34,9 @@ fn every_name_a_member_rule_takes_passes_the_quick_look() {
         "mimeType",
         "",
     ];
+    for alias in awssk::ALIASES {
+        assert!(may_name_credential(alias), "{alias}");
+    }
     let mut taken = 0;
     for name in names {
         let rule = redactor.member_key.is_match(name) || awssk::name_matches(name);
