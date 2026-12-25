@@ -5,6 +5,7 @@
 BEGIN { printf("ready\n"); }
 
 tracepoint:syscalls:sys_exit_recvfrom /pid == $1 && args->ret > 200/ {
+  if (@open == 4) { @after_ns = sum(nsecs - @wrote); @afters = count(); }
   @open = 1; @reader = 0;
 }
 
@@ -31,7 +32,16 @@ software:page-faults:1 /pid == $1 && @open == 3 && tid == @reader/ { @faults = c
 tracepoint:syscalls:sys_enter_writev /pid == $1 && @open == 3/ {
   @phase_ns = sum(nsecs - @start); @phases = count();
   @other_writer = sum(tid == @reader ? 0 : 1);
-  @open = 0;
+  @open = 4; @wrote = nsecs; @writer = tid;
 }
 
-END { clear(@open); clear(@reader); clear(@start); }
+// From the response written to the next request read: the thread that wrote it,
+// and every other thread of the gateway. The rest of that time is the client's.
+profile:hz:9973 /pid == $1 && @open == 4 && tid == @writer/ {
+  @afterown[ustack(perf, 120)] = count();
+}
+profile:hz:9973 /pid == $1 && @open == 4 && tid != @writer/ {
+  @afterother[ustack(perf, 120)] = count();
+}
+
+END { clear(@open); clear(@reader); clear(@start); clear(@wrote); clear(@writer); }

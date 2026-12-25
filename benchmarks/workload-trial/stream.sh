@@ -85,11 +85,12 @@ trace() {
 }
 
 # "ready" comes before the probes are attached, hence the wait after it: without
-# it the first 180 of 300 calls went unseen in run 51780461864.
+# it the first 180 of 300 calls went unseen in run 51780461864. With 5 seconds
+# 13,700 of 20,000 still did in run 51785932044.
 phase() {
   local l="$1.$3.phase$2"; start_gw "$l" "$1"
   client "$l" "$3" \
-    --before "sudo bpftrace -B line $HERE/phases.bt $GW_PID > $OUT/$l.bt.txt 2> $OUT/$l.bt.err & timeout 60 sh -c 'until grep -q ready $OUT/$l.bt.txt; do sleep 0.2; done' || cat $OUT/$l.bt.err >&2; sleep 5" \
+    --before "sudo bpftrace -B line $HERE/phases.bt $GW_PID > $OUT/$l.bt.txt 2> $OUT/$l.bt.err & timeout 60 sh -c 'until grep -q ready $OUT/$l.bt.txt; do sleep 0.2; done' || cat $OUT/$l.bt.err >&2; sleep 15" \
     --after "sudo pkill -INT -x bpftrace; sleep 2"
   stop_gw
 }
@@ -99,7 +100,7 @@ phase() {
 split() {
   local l="$1.$3.split$2"; start_gw "$l" "$1"
   client "$l" "$3" \
-    --before "sudo BPFTRACE_MAX_MAP_KEYS=200000 BPFTRACE_MAP_KEYS_MAX=200000 bpftrace -B line $HERE/split.bt $GW_PID > $OUT/$l.txt 2> $OUT/$l.err & timeout 60 sh -c 'until grep -q ready $OUT/$l.txt; do sleep 0.2; done' || cat $OUT/$l.err >&2; sleep 5" \
+    --before "sudo BPFTRACE_MAX_MAP_KEYS=200000 BPFTRACE_MAP_KEYS_MAX=200000 bpftrace -B line $HERE/split.bt $GW_PID > $OUT/$l.txt 2> $OUT/$l.err & timeout 60 sh -c 'until grep -q ready $OUT/$l.txt; do sleep 0.2; done' || cat $OUT/$l.err >&2; sleep 15" \
     --after "sudo pkill -INT -x bpftrace; timeout 300 sh -c 'while pgrep -x bpftrace > /dev/null; do sleep 0.5; done'"
   stop_gw
   cat "$OUT/$l.err"
