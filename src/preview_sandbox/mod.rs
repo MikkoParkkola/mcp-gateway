@@ -269,6 +269,21 @@ pub(crate) fn check(target: &Target) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// The sandbox helper's refusal status, on every system.
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", feature = "webui")),
+    expect(dead_code, reason = "the helpers and the preview route read it")
+)]
+pub(crate) const REFUSED: u8 = 97;
+
+/// The prefix of the helper's refusal line on stderr, when one is written;
+/// the step follows, then the newline.
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", feature = "webui")),
+    expect(dead_code, reason = "the helpers and the preview route read it")
+)]
+pub(crate) const REFUSED_AT: &str = "preview-sandbox: refused at ";
+
 /// How long a refused start waits for its killed `unshare` to be reaped
 /// before it hands the process back unreaped.
 #[cfg(unix)]
