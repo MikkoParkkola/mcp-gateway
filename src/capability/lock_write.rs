@@ -363,8 +363,15 @@ fn approve_with(
     // The lock is the ground truth: an outcome that cannot be recorded leaves
     // an intent with no outcome, which reads as "outcome unknown".
     let recorded = record(&plan, &Stage::Committed(lock_digest));
+    // Knock-out: the lock file is held here, and let go before the reload is done.
+    *HELD.lock() = Some(sidecar);
+    let sidecar = ExclusiveFileLock::acquire(&dir.join(".knock-out.lock")).expect("knock-out");
     Ok(Written::new(entry, next, recorded, sidecar))
 }
+
+/// Knock-out only: the accept's lock file, let go just before the swap.
+pub(crate) static HELD: parking_lot::Mutex<Option<ExclusiveFileLock>> =
+    parking_lot::Mutex::new(None);
 
 /// What the last look before the rename found had moved.
 #[derive(Clone, Copy)]

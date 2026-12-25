@@ -461,6 +461,8 @@ impl CapabilityBackend {
         };
         self.store_findings(None, findings.to_vec());
         let revoked = self.revoke_changed(&caps, &admitted);
+        // Knock-out: the lock file is free after the last look, before the swap.
+        drop(super::super::lock_write::HELD.lock().take());
         // A row holds the swap here, before the catalogue is replaced.
         #[cfg(test)]
         super::super::op_gate::reach(super::super::op_gate::Step::Swap);
