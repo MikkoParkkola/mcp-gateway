@@ -3,7 +3,10 @@ name: CI
 # Throwaway proof, started by dispatch only and never merged. Fingerprints
 # computed only where a delivery is recorded. Expected, written before the run:
 # - red on 8715dc617f is in run 51748653348, as planned;
-# - on 714829ba1d: all five pass and no row of the modules around them fails;
+# - on 31cdea6160, on top of the cheaper answer checks: all seven rows pass,
+#   none around them fails, and it builds without the default features;
+# - the staged value kept for every answer: the plain-answer row fails; let go
+#   for every answer: that row, the rewritten wrapper and the envelope fail;
 # - the lint passes for the product code and every test part;
 # - broken on purpose: the write record not carried, stdio held, the record made
 #   after the first piece: one row each fails; the action read when staging:
@@ -41,7 +44,7 @@ jobs:
           save-if: false
       - name: Green, the change and the modules around it
         run: |
-          git checkout --detach 714829ba1d
+          git checkout --detach 31cdea6160
           cargo fmt --check
           scripts/ci/lib-parts.sh export 1,2,3,4,5 "$RUNNER_TEMP/b"
           status=0
@@ -54,17 +57,18 @@ jobs:
           rm -rf "$RUNNER_TEMP/b"
           grep -hE '^test result:|\.\.\. FAILED$' "$RUNNER_TEMP"/b[1-5].log
           rows='(.*::h8_only_a_recorded_delivery.*|.*::h9_the_record_is_complete.*|.*::s3_a_stdio_answer.*|.*invoke::relay::tests::held::.*)'
-          test "$(cat "$RUNNER_TEMP"/b[1-5].log | grep -cE "^test $rows \.\.\. ok$")" -eq 5 || status=1
+          test "$(cat "$RUNNER_TEMP"/b[1-5].log | grep -cE "^test $rows \.\.\. ok$")" -eq 7 || status=1
           exit "$status"
       - name: Lint the library and every test part, warnings denied
         if: ${{ !cancelled() }}
         run: |
-          git checkout --detach 714829ba1d
+          git checkout --detach 31cdea6160
           scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
+          cargo clippy --lib --bins --no-default-features -- -D warnings
       - name: Three breaks, one row each
         if: ${{ !cancelled() }}
         run: |
-          git checkout --detach 714829ba1d
+          git checkout --detach 31cdea6160
           python3 -I -c '
           import pathlib
           def put(path, old, new):
@@ -78,6 +82,7 @@ jobs:
           put("src/gateway/meta_mcp/invoke/relay.rs",
               "RELAY_HOLDS.try_with(|()| ()).is_ok()",
               "RELAY_HOLDS.try_with(|()| ()).map_or(true, |()| true)")
+          put("src/security/firewall/collusion_digest_held.rs", "held.staged = None;", "")
           put("src/gateway/outbound/http.rs",
               "receipts.commit(true);",
               "std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_secs(3)); receipts.commit(true); });")
@@ -93,11 +98,29 @@ jobs:
           rm -rf "$RUNNER_TEMP/c"
           grep -E '^test .*::h9_.* \.\.\. FAILED$' "$RUNNER_TEMP/c1.log"
           grep -E '^test .*::a_member_the_gateway_wrote_is_not_held \.\.\. FAILED$' "$RUNNER_TEMP/c4.log"
+          grep -E '^test .*::a_plain_answer_lets_the_staged_value_go \.\.\. FAILED$' "$RUNNER_TEMP/c4.log"
           grep -E '^test .*::s3_.* \.\.\. FAILED$' "$RUNNER_TEMP/c5.log"
+      - name: The staged value let go too early turns three rows red
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout --force --detach 31cdea6160
+          python3 -I -c '
+          import pathlib
+          p = pathlib.Path("src/security/firewall/collusion_digest_held.rs")
+          s = p.read_text()
+          assert s.count("if !reader.needs_staged() {") == 1
+          p.write_text(s.replace("if !reader.needs_staged() {", "if true || !reader.needs_staged() {"))
+          '
+          scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/e"
+          python3 scripts/ci/shard_tests.py with-home -- "$RUNNER_TEMP/e/p4/lib-tests-p4" \
+            invoke::relay::tests::held:: > "$RUNNER_TEMP/e4.log" 2>&1 || true
+          cat "$RUNNER_TEMP/e4.log"
+          grep -E '^test .*::a_member_the_gateway_wrote_is_not_held \.\.\. ok$' "$RUNNER_TEMP/e4.log"
+          grep -E '^test result: FAILED\. 1 passed; 3 failed;' "$RUNNER_TEMP/e4.log"
       - name: The action read when staging turns the switch rows red
         if: ${{ !cancelled() }}
         run: |
-          git checkout --force --detach 714829ba1d
+          git checkout --force --detach 31cdea6160
           python3 -I -c '
           import pathlib
           p = pathlib.Path("src/security/firewall/collusion_digest_held.rs")
@@ -117,12 +140,10 @@ jobs:
           for row in h1_a_meta_answer h7_a_direct_answer h8_only_a_recorded_delivery; do
             grep -E "^test .*::$row.* \.\.\. FAILED$" "$RUNNER_TEMP/d1.log"
           done
-          grep -E '^test result: FAILED\. 0 passed; 2 failed;' "$RUNNER_TEMP/d4.log"
+          grep -E '^test result: FAILED\. 2 passed; 2 failed;' "$RUNNER_TEMP/d4.log"
 
   probe:
     name: One 1 MiB answer (grades nothing)
-    needs: receipts
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
@@ -140,7 +161,7 @@ jobs:
       - name: Before and after
         run: |
           cp benchmarks/workload-trial/held_probe.rs "$RUNNER_TEMP/held_probe.rs"
-          for ref in 8715dc617f 714829ba1d; do
+          for ref in 8715dc617f 31cdea6160; do
             git checkout --force --detach "$ref"
             cp "$RUNNER_TEMP/held_probe.rs" src/gateway/meta_mcp/invoke/relay_held_probe.rs
             python3 -I -c '
