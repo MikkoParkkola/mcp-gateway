@@ -18,6 +18,7 @@ use super::super::grant_flow::{
     ProviderRevocation, TokenTypeHint, code_challenge_s256, new_code_verifier, new_state,
 };
 use super::*;
+use crate::personal_accounts::{AccountError, JourneyError, JourneyRefusal};
 
 const REDIRECT: &str = "https://gateway.example.com/oauth/callback";
 const SCOPE: &str = "https://www.googleapis.com/auth/drive.readonly";
@@ -170,12 +171,12 @@ async fn authorize_url_honours_send_resource_parameter_and_the_closed_extras() {
 
     assert_eq!(
         provider.authorize_url_for_verifier("login", STATE, VERIFIER),
-        Err(ProviderRefreshError::Unavailable),
+        Err(JourneyError::Storage(AccountError::InvalidConfiguration)),
         "undeclared send_resource_parameter is refused, not defaulted"
     );
     assert_eq!(
         provider.authorize_url_for_verifier("other-account", STATE, VERIFIER),
-        Err(ProviderRefreshError::Unavailable)
+        Err(JourneyError::Storage(AccountError::InvalidConfiguration))
     );
 }
 
@@ -212,7 +213,9 @@ fn a_provider_without_s256_refuses_sign_in_and_still_renews() {
 
         assert_eq!(
             refused,
-            Err(ProviderRefreshError::Unavailable),
+            Err(JourneyError::Refused(
+                JourneyRefusal::SignInServerUnsupported
+            )),
             "{methods:?}"
         );
         for part in [

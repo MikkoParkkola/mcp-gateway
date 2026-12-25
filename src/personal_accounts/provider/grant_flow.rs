@@ -22,6 +22,7 @@ use crate::personal_accounts::config::{
 };
 use crate::personal_accounts::scope::is_google;
 use crate::personal_accounts::service::{ProviderRefreshError, TokenRefresh};
+use crate::personal_accounts::storage::journey::{JourneyError, JourneyRefusal};
 
 /// An authorization-code exchange: the tokens, and what the exchange proved
 /// about the account that consented.
@@ -127,12 +128,12 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
         account_id: &str,
         state: &str,
         verifier: &str,
-    ) -> Result<Url, ProviderRefreshError> {
+    ) -> Result<Url, JourneyError> {
         let (descriptor, pinned) = self.managed(account_id)?;
-        // The person sees only that sign-in is unavailable; the log says why.
+        // The person sees who must fix it; only the log names the account and S256.
         pinned.require_s256(account_id).map_err(|error| {
             tracing::warn!(account_id, %error, "personal account sign-in refused");
-            ProviderRefreshError::Unavailable
+            JourneyError::Refused(JourneyRefusal::SignInServerUnsupported)
         })?;
         let resource = resource_parameter(descriptor)?;
         let client_id = required(descriptor.client_id.as_deref())?;
