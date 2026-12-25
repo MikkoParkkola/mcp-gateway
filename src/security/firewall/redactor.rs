@@ -233,6 +233,7 @@ impl Redactor {
         let before = write_check::digest(value);
         let mut findings = Vec::new();
         self.scan_recursive(value, exempt, &mut findings);
+        // `MetaMcp::firewall_result` relies on this to tell whether the scan rewrote the answer.
         #[cfg(test)]
         assert_eq!(
             findings.is_empty(),
