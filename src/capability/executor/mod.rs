@@ -411,7 +411,7 @@ impl CapabilityExecutor {
 
         let url = self.build_url(config, params)?;
         validate_capability_url_for_context(&url, context)?;
-        tracing::debug!(url = %url, method = %config.method, "Executing REST request");
+        tracing::debug!(method = %config.method, "Executing REST request");
 
         let method = config.method.parse::<Method>().map_err(|e| {
             Error::Config(format!("Invalid HTTP method '{}': {}", config.method, e))

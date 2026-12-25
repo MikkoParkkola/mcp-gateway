@@ -33,12 +33,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error named the full URL, and the caller and the gateway's log both got it.
   An ordinary web page in place of JSON was enough. For a capability that sends
   its key in the URL's query, that text held the key. These errors no longer
-  show that URL. Affected: up to 3.5.5, with a capability that sets `auth.param`
+  show that URL. The debug log also held the URL of every REST call as the
+  capability's endpoint gives it, with any key written there; it no longer
+  does. Affected: up to 3.5.5, with a capability that sets `auth.param`
   or puts a secret in `params` or in its endpoint; five of the bundled ones do
   (`gemini_embedding`, `image_to_text`, `screenshot_url`, `wolfram_llm`,
   `youtube_search`). What to do: upgrade; if such a capability has failed
   before, treat its key as seen by the caller and by anyone who reads the log,
-  and replace it.
+  and replace it. Do the same for a key in a REST endpoint if debug logging was
+  on.
 
 - **A call to an A2A backend no longer shows its address.** The error for a
   backend that has to be started another way held the whole `a2a_url`. It now
