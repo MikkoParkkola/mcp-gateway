@@ -227,28 +227,30 @@ async fn a_data_swap_reloads() {
 
 /// A `..data` swap that lands after an install's last look at the lock: that
 /// install goes in under the old generation, and the watcher then reloads, so
-/// the catalogue follows the new one. Nothing here reloads by hand after the
-/// swap. Fails if the watcher does not look at the lock.
+/// the catalogue is built again under the new one: `one`, whose name it
+/// reserves, goes, and `two`, whose name only the old one reserved, comes.
+/// Nothing here reloads by hand after the swap. Fails if the watcher does not
+/// look at the lock, or only turns off what the new generation refuses.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_data_swap_after_an_installs_last_look_is_picked_up_by_the_watcher() {
     use crate::capability::op_gate::{self, Gate, Step};
     let (dir, config) = config_dir();
     let root = TempDir::new().unwrap();
-    let tiny = crate::capability::stage_install_tests::tiny("one");
-    std::fs::write(root.path().join("one.yaml"), tiny).unwrap();
+    for name in ["one", "two"] {
+        let text = crate::capability::stage_install_tests::tiny(name);
+        std::fs::write(root.path().join(format!("{name}.yaml")), text).unwrap();
+    }
     let backend = backend_for(&config, &root);
+    let served = || ["one", "two"].map(|name| backend.has_capability(name));
     // The next generation is staged before the watcher exists: only the swap
     // itself can announce it.
     let next = dir.path().join("..2026_b");
     std::fs::create_dir(&next).unwrap();
     std::fs::write(next.join("capabilities.lock"), lock_text("x.yaml", "one")).unwrap();
-    project(dir.path(), "..2026_a", &lock_text("y.yaml", "other"));
+    project(dir.path(), "..2026_a", &lock_text("y.yaml", "two"));
     backend.reload().await.unwrap();
-    assert!(
-        backend.has_capability("one"),
-        "the first generation admits it"
-    );
+    assert_eq!(served(), [true, false], "the old one reserves `two`");
     let (tx, rx) = broadcast::channel(1);
     let _watcher = CapabilityWatcher::start(Arc::clone(&backend), rx, None).unwrap();
 
@@ -273,8 +275,10 @@ async fn a_data_swap_after_an_installs_last_look_is_picked_up_by_the_watcher() {
         "a swap after the last look does not undo the install"
     );
     assert!(
-        eventually(|| !backend.has_capability("one")).await,
-        "the watcher reloads under the new generation, which reserves the name"
+        eventually(|| served() == [false, true]).await,
+        "the watcher rebuilds under the new generation, which reserves `one` \
+         and frees `two`; served now: {:?}",
+        served()
     );
     drop(tx);
 }
