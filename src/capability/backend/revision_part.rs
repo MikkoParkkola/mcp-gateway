@@ -35,6 +35,7 @@ impl CapabilityBackend {
             path: path.to_string(),
             digest: self.revision_key.map(|key| part_digest(&key, bytes)),
             folder,
+            sha256: crate::hashing::sha256_hex(bytes),
         }
     }
 
