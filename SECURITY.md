@@ -130,6 +130,8 @@ be added without a preview:
 - **Containers** (Docker, Podman defaults): the container's seccomp profile denies new
   namespaces, so the sandbox cannot nest. Preview from a host install.
 - **macOS**: refused until its sandbox (a Seatbelt profile) lands, planned for 4.0.1.
+  On macOS, Python servers cannot be previewed in 4.0.0; they can still be added without a
+  preview.
 - **Windows**: no sandbox in 4.0.0.
 
 #### The AppArmor step on Ubuntu

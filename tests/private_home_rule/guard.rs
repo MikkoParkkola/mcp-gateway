@@ -163,6 +163,18 @@ const WRAPPED: &[(&str, &str)] = &[
     ),
     (
         "preview_sandbox_linux",
+        "a_canary_in_the_config_folder_is_unreadable",
+    ),
+    (
+        "preview_sandbox_linux",
+        "a_canary_in_the_state_folder_is_unreadable",
+    ),
+    (
+        "preview_sandbox_linux",
+        "a_canary_in_the_users_home_is_unreadable",
+    ),
+    (
+        "preview_sandbox_linux",
         "a_dropped_preview_kills_its_namespace",
     ),
     (

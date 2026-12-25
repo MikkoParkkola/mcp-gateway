@@ -117,8 +117,10 @@ async fn an_unclean_end_names_what_it_killed_and_what_it_did_not() {
     answered(
         response,
         500,
-        "the preview did not finish tearing down within 5 s; process group 122 killed; \
-         processes killed, end not confirmed: 123, 125; processes found, not killed: 124",
+        &format!(
+            "{TEARDOWN_TEXT}; process group 122 killed; \
+             processes killed, end not confirmed: 123, 125; processes found, not killed: 124"
+        ),
     )
     .await;
     let response = run_ending(Ended {
@@ -129,7 +131,7 @@ async fn an_unclean_end_names_what_it_killed_and_what_it_did_not() {
     answered(
         response,
         500,
-        "the preview did not finish tearing down within 5 s; process group 122 not killed",
+        &format!("{TEARDOWN_TEXT}; process group 122 not killed"),
     )
     .await;
 }
@@ -147,8 +149,10 @@ async fn a_scan_that_names_nobody_but_did_not_settle_says_so() {
     answered(
         response,
         500,
-        "the preview did not finish tearing down within 5 s; process group 122 killed; \
-         the scan could not confirm that no other process is left",
+        &format!(
+            "{TEARDOWN_TEXT}; process group 122 killed; \
+             the scan could not confirm that no other process is left"
+        ),
     )
     .await;
 }
@@ -167,7 +171,7 @@ fn over_memory() -> Ended {
 #[tokio::test(flavor = "current_thread")]
 async fn a_preview_killed_for_its_memory_says_why() {
     let response = run_f1_ending(DIES, over_memory()).await;
-    let exited = PreviewFailure::Exited.status().as_u16();
+    let exited = PreviewFailure::Exited(None).status().as_u16();
     assert_eq!(exited, 502, "premise: how a Linux server that dies answers");
     answered(
         response,

@@ -7,7 +7,7 @@
 //! Environment variables and running processes are not client config files
 //! (ADR-021) and are never part of this scan.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use tracing::debug;
@@ -23,8 +23,12 @@ pub(crate) enum Format {
     VsCode,
     /// Zed `settings.json` with `context_servers`.
     Zed,
-    /// Continue's `mcpServers`, an array or an object.
-    Continue,
+    /// Continue's `config.yaml`.
+    ContinueYaml,
+    /// A Continue file this scan names as present but does not read.
+    ContinueUnread,
+    /// One of Continue's JSON drop-ins under `mcpServers/`.
+    ContinueDropIn,
     /// Codex `config.toml` with `[mcp_servers.<name>]` tables.
     Codex,
 }
@@ -100,13 +104,17 @@ pub(crate) struct UnreadableClientFile {
     pub(crate) reason: UnreadableReason,
 }
 
+/// A path's last part, which is all of a client file's path a line may show.
+pub(crate) fn shown_file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 impl UnreadableClientFile {
     /// The file's name alone, which is all that may be shown.
     pub(crate) fn file_name(&self) -> String {
-        self.path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default()
+        shown_file_name(&self.path)
     }
 
     /// A digest of the full path under `key`: tells two files with one name
@@ -195,11 +203,6 @@ impl ConfigScanner {
             ),
             (Self::zed_config_path(), DiscoverySource::Zed, Format::Zed),
             (
-                Self::continue_config_path(),
-                DiscoverySource::Continue,
-                Format::Continue,
-            ),
-            (
                 Self::codex_config_path(),
                 DiscoverySource::Codex,
                 Format::Codex,
@@ -215,6 +218,15 @@ impl ConfigScanner {
                 })
             })
             .collect();
+        candidates.extend(
+            super::continue_files::candidates()
+                .into_iter()
+                .map(|(path, format)| Candidate {
+                    path,
+                    source: DiscoverySource::Continue,
+                    format,
+                }),
+        );
         if let Ok(dir) = Self::mcp_config_dir()
             && let Ok(entries) = std::fs::read_dir(&dir)
         {
@@ -251,8 +263,15 @@ impl ConfigScanner {
         let fingerprint = Self::fingerprint(candidates);
         let mut finds = Vec::new();
         let mut unreadable = Vec::new();
+        let mut block_urls = false;
+        let mut continue_names: Vec<(String, String)> = Vec::new();
         for candidate in candidates {
             let path = &candidate.path;
+            // Named before the file checks: a folder is one of these too.
+            if candidate.format == Format::ContinueUnread {
+                super::continue_files::unread(path);
+                continue;
+            }
             let mut unread = |reason| {
                 unreadable.push(UnreadableClientFile {
                     source: candidate.source.clone(),
@@ -298,7 +317,28 @@ impl ConfigScanner {
                         .await
                 }
                 Format::Zed => self.parse_zed_config(path).await,
-                Format::Continue => self.parse_continue_config(path).await,
+                Format::ContinueYaml => {
+                    let read = super::continue_files::parse_yaml(path).await;
+                    // Request options stop every Continue URL server; a file
+                    // that is not read cleanly does too (below).
+                    block_urls |= read.as_ref().is_ok_and(|(_, options)| *options);
+                    read.map(|((servers, names), _)| {
+                        let file = shown_file_name(path);
+                        continue_names.extend(names.into_iter().map(|n| (n, file.clone())));
+                        servers
+                    })
+                }
+                Format::ContinueDropIn => {
+                    super::continue_files::parse_drop_in(path)
+                        .await
+                        .map(|(servers, names)| {
+                            let file = shown_file_name(path);
+                            continue_names.extend(names.into_iter().map(|n| (n, file.clone())));
+                            servers
+                        })
+                }
+                // Named at the top of the loop; never read.
+                Format::ContinueUnread => Ok(Vec::new()),
                 Format::Codex => super::codex::parse_codex_config(path).await,
             };
             match read {
@@ -306,6 +346,13 @@ impl ConfigScanner {
                 Err(_) => unread(UnreadableReason::DidNotParse),
             }
         }
+        // A `config.yaml` that exists but is not read cleanly (too large, not
+        // allowed, not a file, not parsed) closes the URL gate as well.
+        block_urls |= unreadable.iter().any(|file| {
+            file.source == DiscoverySource::Continue && file.file_name() == "config.yaml"
+        });
+        // Across Continue's files: names, and URL servers under its options.
+        super::continue_files::settle(&mut finds, block_urls, &continue_names);
         ClientScan {
             finds,
             fingerprint,

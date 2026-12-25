@@ -15,7 +15,7 @@ use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 use super::Busy;
 use crate::backend::PreviewListing;
 use crate::preview_sandbox::preview::Ended;
-use crate::preview_sandbox::{Preview, Refusal, StartFailed, Started, Target};
+use crate::preview_sandbox::{Preview, REFUSED, REFUSED_AT, Refusal, StartFailed, Started, Target};
 use crate::transport::{PipeFailure, PreviewPipe, Transport as _, preview_handshake};
 
 /// How a command preview ended badly. Closed set: every text is the
@@ -23,7 +23,9 @@ use crate::transport::{PipeFailure, PreviewPipe, Transport as _, preview_handsha
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PreviewFailure {
     Deadline,
-    Exited,
+    /// The command ended before its first answer, with how it ended when
+    /// that could be read.
+    Exited(Option<End>),
     OutputClosed,
     InputClosed,
     NotJsonRpc,
@@ -42,6 +44,39 @@ pub(super) enum PreviewFailure {
     Malformed,
     Protocol,
 }
+
+/// How a command ended: its exit status, or (Unix only, where a signal can
+/// end a process) the signal that ended it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum End {
+    Status(i32),
+    #[cfg(unix)]
+    Signal(i32),
+}
+
+impl End {
+    fn of(status: std::process::ExitStatus) -> Option<Self> {
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt as _;
+        if let Some(code) = status.code() {
+            return Some(Self::Status(code));
+        }
+        #[cfg(unix)]
+        if let Some(signal) = status.signal() {
+            return Some(Self::Signal(signal));
+        }
+        None
+    }
+}
+
+/// How long the answer waits for the preview's end. Linux kills one
+/// namespace; a Mac's end also runs the watchdog's last pass, the escapee
+/// scan, the leader's reap and the home image's detach, about 22 s at their
+/// own limits. Each system waits for its own steps only.
+#[cfg(not(target_os = "macos"))]
+pub(super) const TEARDOWN: Duration = Duration::from_secs(5);
+#[cfg(target_os = "macos")]
+pub(super) const TEARDOWN: Duration = Duration::from_secs(22);
 
 impl PreviewFailure {
     pub(super) fn status(self) -> StatusCode {
@@ -63,7 +98,15 @@ impl std::fmt::Display for PreviewFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Deadline => f.write_str("the server did not answer within 30 s"),
-            Self::Exited => f.write_str("the server exited before it answered"),
+            Self::Exited(end) => {
+                f.write_str("the command exited before it answered")?;
+                match end {
+                    Some(End::Status(code)) => write!(f, " (exit {code})"),
+                    #[cfg(unix)]
+                    Some(End::Signal(signal)) => write!(f, " (signal {signal})"),
+                    None => Ok(()),
+                }
+            }
             Self::OutputClosed => f.write_str("the server closed its output before it answered"),
             Self::InputClosed => PipeFailure::InputClosed.fmt(f),
             Self::NotJsonRpc => PipeFailure::NotJsonRpc.fmt(f),
@@ -73,10 +116,12 @@ impl std::fmt::Display for PreviewFailure {
             }
             Self::FrameOverCap => PipeFailure::FrameOverCap.fmt(f),
             Self::OverBudget => PipeFailure::OverBudget.fmt(f),
-            Self::TeardownOverdue => {
-                f.write_str("the preview did not finish tearing down within 5 s")
-            }
             Self::Killed(cause) => write!(f, "the preview was killed: {cause}"),
+            Self::TeardownOverdue => write!(
+                f,
+                "the preview did not finish tearing down within {} s",
+                TEARDOWN.as_secs()
+            ),
             Self::Malformed => f.write_str("the server's tools/list result is malformed"),
             Self::Protocol => f.write_str("the server broke the MCP protocol"),
         }
@@ -225,7 +270,12 @@ impl Job {
             Ok(started) => started,
             Err(failed) => return self.refused(*failed, busy),
         };
-        let listed = self.list(stdin, stdout, stderr, &mut preview).await;
+        let keep = if isolation.os == "macos" {
+            Keep::HelperRefusal
+        } else {
+            Keep::Nothing
+        };
+        let listed = self.list(stdin, stdout, stderr, &mut preview, keep).await;
         // Teardown before any answer: the kill goes out now and takes the
         // sandbox and everything in it; the reaper holds Busy until the reap.
         let _ = preview.kill();
@@ -235,7 +285,7 @@ impl Job {
         // Only a reap the reaper confirmed counts: a failed wait, a panicked
         // reaper or the cap passing is a teardown not known to be done, and
         // the answer says what the end had told by then.
-        let ended = match tokio::time::timeout(super::TEARDOWN_CAP, reaper).await {
+        let ended = match tokio::time::timeout(TEARDOWN, reaper).await {
             Ok(Ok(ended)) => ended,
             _ => known.get().cloned().unwrap_or_default(),
         };
@@ -247,7 +297,10 @@ impl Job {
             // The watchdog's reason says more than the exit or closed pipe the
             // route saw. A finished listing stands, as after any later exit,
             // and carries the reason.
-            Err(failure) => ended.cause.map_or(failure, PreviewFailure::Killed).answer(),
+            Err(failure) => match ended.cause {
+                Some(cause) => PreviewFailure::Killed(cause).answer(),
+                None => failure.answer(),
+            },
             Ok(listing) => {
                 let mut body = super::listed_body(&listing, self.described, self.began.elapsed());
                 body["preview"]["isolation"] = serde_json::to_value(&isolation).unwrap_or_default();
@@ -282,15 +335,17 @@ impl Job {
     }
 
     /// The handshake and the listing over the preview's pipes, by the
-    /// deadline; its stderr is drained unread.
+    /// deadline. Its stderr is drained; `keep` says whether the helper's own
+    /// refusal line is kept from it, for a command that exits 97 first.
     async fn list(
         &self,
         stdin: ChildStdin,
         stdout: ChildStdout,
         stderr: ChildStderr,
         preview: &mut Preview,
-    ) -> Result<PreviewListing, PreviewFailure> {
-        spawn_drain(stderr);
+        keep: Keep,
+    ) -> Result<PreviewListing, Failed> {
+        let (drain, mut kept) = spawn_drain(stderr, keep);
         let pipe = PreviewPipe::new(stdin, stdout);
         let steps = async {
             preview_handshake(&pipe, self.configured.as_deref())
@@ -301,13 +356,77 @@ impl Job {
                 .map_err(|_| Phase::Listing)
         };
         let outcome = match tokio::time::timeout_at(self.deadline, steps).await {
-            Err(_) => Err(PreviewFailure::Deadline),
+            Err(_) => Err(Failed::Route(PreviewFailure::Deadline)),
             Ok(Ok(listing)) => Ok(listing),
-            Ok(Err(phase)) => Err(classify(&pipe, phase, preview).await),
+            Ok(Err(phase)) => match classify(&pipe, phase, preview).await {
+                failure @ PreviewFailure::Exited(Some(End::Status(code)))
+                    if code == i32::from(REFUSED) && keep == Keep::HelperRefusal =>
+                {
+                    // A line read already counts at once; one still on its way
+                    // gets the exit's grace, never the end of stderr, which a
+                    // process that left the group may hold open.
+                    let step = tokio::time::timeout(EXIT_GRACE, kept.wait_for(Option::is_some))
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .and_then(|step| step.clone());
+                    match step {
+                        Some(step) => Err(Failed::Helper(step)),
+                        None => Err(Failed::Route(failure)),
+                    }
+                }
+                failure => Err(Failed::Route(failure)),
+            },
         };
+        // The answer is known: the drain has nothing left to look for, and
+        // the teardown that follows ends the process.
+        drain.abort();
         let _ = pipe.close().await;
         outcome
     }
+}
+
+/// What a listing that did not finish answers: one of the route's own
+/// failures, or the step a macOS helper refused at, read from its line.
+enum Failed {
+    Route(PreviewFailure),
+    Helper(String),
+}
+
+impl Failed {
+    fn answer(self) -> Response {
+        match self {
+            Self::Route(failure) => failure.answer(),
+            Self::Helper(step) => refused(&Refusal::Step(step)),
+        }
+    }
+}
+
+/// The longest refusal line kept: 512 bytes, its newline not counted.
+const LINE_CAP: usize = 512;
+
+/// What the stderr drain keeps: nothing (Linux: the helper's refusals all
+/// come before the start), or the helper's refusal line (macOS: its last
+/// steps run after the start).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    Nothing,
+    HelperRefusal,
+}
+
+/// The step in `line` when it is exactly the helper's refusal line: the
+/// prefix, then a step of printable ASCII, then the newline. The helper
+/// escapes every control character itself, so its own line always passes.
+/// A package can still print the same shape and exit 97 on macOS: it gains
+/// only a wrong sentence about its own preview, at most 512 printable
+/// characters.
+// ponytail: printable ASCII only, so a step naming a non-ASCII path reads as
+// a plain exit 97; the helper's own escaping could widen this if it matters.
+fn refusal_step(line: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(line).ok()?.strip_suffix('\n')?;
+    let step = text.strip_prefix(REFUSED_AT)?;
+    let printable = step.bytes().all(|b| (0x20..0x7f).contains(&b));
+    (!step.is_empty() && printable).then(|| step.to_owned())
 }
 
 /// Which step a failure came from: only the handshake can refuse the
@@ -318,27 +437,28 @@ enum Phase {
     Listing,
 }
 
-/// How long a server that closed its output has to exit before the answer
-/// says it closed its output rather than exited (R5b).
+/// How long the answer waits, after a pipe failed, for the command to exit:
+/// an exit seen within it wins and is named; once it is over, the pipe
+/// failure stays the answer (R5b).
 const EXIT_GRACE: Duration = Duration::from_millis(100);
 
+/// The command's exit, when it ended within [`EXIT_GRACE`].
+async fn exited_within(preview: &mut Preview) -> Option<PreviewFailure> {
+    let status = tokio::time::timeout(EXIT_GRACE, preview.wait()).await;
+    Some(PreviewFailure::Exited(End::of(status.ok()?.ok()?)))
+}
+
 /// The closed failure for a step that returned an error: the pipe's own kind
-/// first, then a JSON-RPC error's method and code, then the revision check.
+/// first (an ended output or a closed input is the exit when the command
+/// ended), then a JSON-RPC error's method and code, then the revision check.
 async fn classify(pipe: &PreviewPipe, phase: Phase, preview: &mut Preview) -> PreviewFailure {
     match pipe.failure() {
-        Some(PipeFailure::OutputEnded) => {
-            let until = tokio::time::Instant::now() + EXIT_GRACE;
-            loop {
-                if matches!(preview.try_wait(), Ok(Some(_))) {
-                    return PreviewFailure::Exited;
-                }
-                if tokio::time::Instant::now() >= until {
-                    return PreviewFailure::OutputClosed;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        }
-        Some(PipeFailure::InputClosed) => PreviewFailure::InputClosed,
+        Some(PipeFailure::OutputEnded) => exited_within(preview)
+            .await
+            .unwrap_or(PreviewFailure::OutputClosed),
+        Some(PipeFailure::InputClosed) => exited_within(preview)
+            .await
+            .unwrap_or(PreviewFailure::InputClosed),
         Some(PipeFailure::NotJsonRpc) => PreviewFailure::NotJsonRpc,
         Some(PipeFailure::FrameOverCap) => PreviewFailure::FrameOverCap,
         Some(PipeFailure::OverBudget) => PreviewFailure::OverBudget,
@@ -433,13 +553,55 @@ fn spawn_reaper(preview: Preview, busy: Busy) -> tokio::task::JoinHandle<Ended> 
     })
 }
 
-/// Starts a task that reads a child's stderr into nothing: the stream is the
-/// package's as much as the helper's, so no byte of it is kept or shown (D4,
-/// D5). It ends when the child's end of the pipe closes.
-fn spawn_drain(mut stderr: tokio::process::ChildStderr) {
-    tokio::spawn(async move {
-        let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
+/// Starts a task that reads a child's stderr to its end: the stream is the
+/// package's as much as the helper's, so no byte of it is shown (D4, D5),
+/// with one exception under [`Keep::HelperRefusal`]: a line that is exactly
+/// the helper's refusal (see [`refusal_step`]), published on the returned
+/// channel the moment it is read. Lines past [`LINE_CAP`] are skipped whole,
+/// so memory stays bounded.
+/// It ends when the child's end of the pipe closes, or when the route stops
+/// it once its answer is known.
+fn spawn_drain(
+    mut stderr: tokio::process::ChildStderr,
+    keep: Keep,
+) -> (
+    tokio::task::JoinHandle<()>,
+    tokio::sync::watch::Receiver<Option<String>>,
+) {
+    use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _};
+    let (found, kept) = tokio::sync::watch::channel(None);
+    let drain = tokio::spawn(async move {
+        if keep == Keep::Nothing {
+            let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
+            return;
+        }
+        let mut reader = tokio::io::BufReader::new(stderr);
+        let mut line = Vec::with_capacity(LINE_CAP + 1);
+        // Whether the line being read began past the cap: skipped to its end.
+        let mut overlong = false;
+        loop {
+            line.clear();
+            // The cap's bytes and the newline: a longer line ends unread.
+            let read = (&mut reader)
+                .take(LINE_CAP as u64 + 1)
+                .read_until(b'\n', &mut line)
+                .await;
+            match read {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {}
+            }
+            let ended = line.last() == Some(&b'\n');
+            if ended
+                && !overlong
+                && let Some(step) = refusal_step(&line)
+            {
+                // Seen at once by a route already waiting on it.
+                found.send_replace(Some(step));
+            }
+            overlong = !ended;
+        }
     });
+    (drain, kept)
 }
 
 // The seam serves the rows, which run on Unix only (their fixture is `sh`).

@@ -490,6 +490,26 @@ mod mtls_listener {
         .expect("serve_tls returns instead of serving");
         assert!(outcome.is_err(), "a missing server certificate must fail");
     }
+
+    /// An accepted mTLS connection sends small packets at once, from its
+    /// handshake on, as a plain one does.
+    #[tokio::test]
+    async fn an_accepted_mtls_connection_sends_small_packets_at_once() {
+        use crate::gateway::server::listener::{accepted, serve};
+        let pki = Pki::new();
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        socket.set_nonblocking(true).expect("nonblocking");
+        let addr = socket.local_addr().expect("addr");
+        let mut config = crate::config::Config::default();
+        config.mtls = pki.config(true);
+        let server = tokio::spawn(async move {
+            let (app, grace) = (axum::Router::new(), Duration::from_secs(1));
+            serve(app, socket, addr, &config, grace, std::future::pending()).await
+        });
+        let at_once = accepted::left_with_nodelay(addr).await;
+        server.abort();
+        assert!(at_once, "small packets are held back");
+    }
 }
 
 /// A leaf with no CN and no SAN URI, through the production peer-chain parse.
