@@ -28,9 +28,8 @@ docs/release/c6-gap/v4.0.0-c6-replacements.tsv) it:
      still carries the recorded text and starts the statement with that digest, exactly once,
      all in the file as the mutant run compiles it (the row's patch applied when it edits that
      file). G7 scores a RED only when the panic is at that file:line.
-Prints one line per obligation and `N framed items unresolved`; exits 1 when N > 0.
---manifest DIR writes the re-targeted patches and a mutants manifest for the runner.
-Standard library only.
+Prints one line per obligation and `N framed items unresolved`; exits 1 when N > 0 or a row is missing.
+--manifest DIR writes the re-targeted patches and a mutants manifest for the runner. Stdlib only.
 """
 
 from __future__ import annotations
@@ -51,6 +50,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RANKING = "docs/release/v4.0.0-c6-mutation-ranking.tsv"
 REPLACEMENTS = "docs/release/c6-gap/v4.0.0-c6-replacements.tsv"
 PATCHES = "docs/release/c6-gap/patches"
+OBLIGATIONS = 68  # G2: the sample is exactly this many, and a replacement keeps its slot
 # The patch directory of each named path.
 PATCH_DIR = {
     "HTTP dispatch": "http", "startup": "startup", "OAuth": "oauth", "stdio dispatch": "stdio",
@@ -1098,10 +1098,8 @@ def assertion_refusal(tree: Tree, row: dict[str, str], o: Outcome, killer_file: 
 # --------------------------------------------------------------------------------------------
 
 def write_manifest(tree: Tree, outcomes: list[Outcome], out: Path) -> None:
-    """The re-targeted patches and a mutants manifest (scripts/ci/mutants/run_mutants.py) for
-    them: one row per obligation, in the killer-gap table's row order, with that table's killer
-    arguments. The freeze-day batches are cut from this file (round robin), so the order is the
-    batch plan and every obligation in it is exactly the set resolved here."""
+    """The re-targeted patches and their manifest for scripts/ci/mutants/run_mutants.py: one row per
+    obligation, in the killer-gap table's row order, with that table's killer arguments."""
     out.mkdir(parents=True, exist_ok=True)
     lines, placed = [f"head_sha\t{tree.rev}"], set()
     for row, o in _gap_rows(tree, outcomes):
@@ -1161,7 +1159,9 @@ def _run(tree: Tree, args: argparse.Namespace) -> int:
         print(f"{o.status}\t{where}\t{o.detail or o.file}{basis}")
     unresolved = sum(o.status == "unresolved" for o in outcomes)
     print(f"{len(outcomes)} framed obligations, {unresolved} framed items unresolved")
-    if unresolved:
+    if len(outcomes) != OBLIGATIONS:
+        print(f"refused: {len(outcomes)} obligations, not the declared {OBLIGATIONS}")
+    if unresolved or len(outcomes) != OBLIGATIONS:
         return 1
     if args.manifest:
         write_manifest(tree, outcomes, args.manifest)

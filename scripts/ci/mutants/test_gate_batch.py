@@ -176,8 +176,9 @@ class DeclaredLine(Case):
         self.assertIn("ROW_01: RED, but not at src/checks.rs:1", self.edit(red_log("ROW_01", site="src/checks.rs:10")))
 
     def test_a_panic_on_another_thread_is_refused(self) -> None:
-        # The last two only contain the killer's name.
-        for thread in ("tokio-rt-worker", "checks::kills_row_01_twice", "more_checks::kills_row_01"):
+        # All but the first contain the killer's name; a killer named with its module is matched whole.
+        for thread in ("tokio-rt-worker", "checks::kills_row_01_twice", "more_checks::kills_row_01",
+                       "outer::checks::kills_row_01", "kills_row_01"):
             with self.subTest(thread):
                 self.fresh()
                 self.assertIn("ROW_01: RED, but not at src/checks.rs:1", self.edit(red_log("ROW_01", thread=thread)))
@@ -197,7 +198,7 @@ class DeclaredLine(Case):
 
 class Exit(Case):
     def code(self, **env: str) -> tuple[int, str]:
-        given = {"GITHUB_REF": GATE_REF, "GITHUB_RUN_ID": RUN, "ROWS_RESULT": "success", "PLAN_ATTEMPT": "1", **env}
+        given = {"GITHUB_REF": GATE_REF, "GITHUB_RUN_ID": RUN, "ROWS_RESULT": "success", "GITHUB_RUN_ATTEMPT": "1", **env}
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = gate.judge(WANT, self.results.dir, BATCH, given)
@@ -219,11 +220,35 @@ class Exit(Case):
             with self.subTest(result):
                 self.assertEqual(self.code(ROWS_RESULT=result)[0], 1)
 
-    def test_a_run_whose_plan_ran_again_exits_1(self) -> None:
-        # "Re-run all jobs" judges every row again: that is a new push, not a second attempt.
+    def test_an_attempt_that_is_missing_or_no_number_exits_1(self) -> None:
         self.results.complete()
-        for attempt in ("2", ""):
-            self.assertEqual(self.code(PLAN_ATTEMPT=attempt)[0], 1)
+        for attempt in ("", "0", "one", "1.0", "-1", " 1"):
+            with self.subTest(attempt):
+                code, out = self.code(GITHUB_RUN_ATTEMPT=attempt)
+                self.assertEqual(code, 1, out)
+                self.assertIn("is not an attempt number", out)
+
+    def test_a_judge_run_without_an_attempt_exits_1(self) -> None:
+        self.results.complete()
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = gate.judge(WANT, self.results.dir, BATCH,
+                              {"GITHUB_REF": GATE_REF, "GITHUB_RUN_ID": RUN, "ROWS_RESULT": "success"})
+        self.assertEqual(code, 1)
+
+    def test_a_build_host_ended_well_only_with_one_zero_exit_per_planned_job(self) -> None:
+        exits = self.results.dir / "exits.txt"
+        good = [f"job {k} exit 0" for k in range(12)]
+        for lines, ended in ((good, "success"), (good[::-1], "success"),
+                             (good[:-1], "failure"),                      # a planned job never ran
+                             ([*good, "job 3 exit 0"], "failure"),        # one ran twice
+                             ([*good, "job 12 exit 0"], "failure"),       # one no plan has
+                             ([*good[:-1], "job 11 exit 1"], "failure"),
+                             ([*good[:-1], "job 11 exit"], "failure"), ([], "failure")):
+            with self.subTest(lines):
+                exits.write_text("".join(f"{line}\n" for line in lines))
+                self.assertEqual(gate.host_ended(exits, 12), {"ROWS_RESULT": ended, "GITHUB_RUN_ATTEMPT": "1"})
+        exits.unlink()
+        self.assertEqual(gate.host_ended(exits, 12)["ROWS_RESULT"], "failure")
 
     def test_a_trial_never_exits_0(self) -> None:
         self.results.complete()
@@ -234,37 +259,34 @@ class Exit(Case):
     def test_no_expected_rows_is_no_pass(self) -> None:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             code = gate.judge({}, self.results.dir, BATCH, {"GITHUB_REF": GATE_REF, "GITHUB_RUN_ID": RUN,
-                                                          "ROWS_RESULT": "success", "PLAN_ATTEMPT": "1"})
+                                                          "ROWS_RESULT": "success", "GITHUB_RUN_ATTEMPT": "1"})
         self.assertEqual(code, 1)
 
-    def test_a_job_tried_again_is_never_a_plain_pass(self) -> None:
-        # Whether the first attempt left anything or vanished: only its log says what it judged.
-        for left_logs in (True, False):
-            with self.subTest(left_logs=left_logs):
+    def test_a_later_attempt_is_never_a_plain_pass(self) -> None:
+        # Whatever the artifacts look like: a re-run's own upload can fail, leaving only first-attempt names.
+        for left in ("first attempt only", "second attempt too"):
+            with self.subTest(left):
                 self.fresh()
                 self.results.complete(but=2)
-                if left_logs:
-                    self.results.job(2, {"ROW_03": "RED"}, attempt=1, finished=False)
-                self.results.job(2, {i: "RED" for i in IDS[2::12]}, attempt=3)
-                code, out = self.code()
+                self.results.job(2, {i: "RED" for i in IDS[2::12]}, attempt=1 if left == "first attempt only" else 2)
+                code, out = self.code(GITHUB_RUN_ATTEMPT="2")
                 self.assertEqual(code, gate.READ_LOGS, out)
                 self.assertNotIn(gate.READ_LOGS, (0, 1, 2))
-                self.assertIn("GATE COMPLETE, BUT job 2 was tried 3 times; read the log of each earlier attempt and "
-                              "record every row's verdict and panic line", out)
+                self.assertIn("GATE COMPLETE, BUT this is attempt 2 of the run; read the log of every earlier attempt "
+                              "and record each row's verdict, thread and panic line", out)
                 self.assertNotIn("GATE PASS", out)
 
-    def test_a_trial_with_a_job_tried_again_says_so(self) -> None:
-        self.results.complete(but=2)
-        self.results.job(2, {i: "RED" for i in IDS[2::12]}, attempt=2)
-        code, out = self.code(GITHUB_REF=TRIAL_REF)
+    def test_a_trial_on_a_later_attempt_says_so(self) -> None:
+        self.results.complete()
+        code, out = self.code(GITHUB_REF=TRIAL_REF, GITHUB_RUN_ATTEMPT="2")
         self.assertEqual(code, 1)
-        self.assertIn("job 2 was tried 2 times", out)
+        self.assertIn("this is attempt 2 of the run", out)
         self.assertIn("a trial is never a gate result", out)
 
-    def test_a_job_tried_again_never_softens_a_failure(self) -> None:
+    def test_a_later_attempt_never_softens_a_failure(self) -> None:
         self.results.complete(but=2)
         self.results.job(2, {i: "RED" for i in IDS[14::12]}, attempt=2)
-        code, out = self.code()
+        code, out = self.code(GITHUB_RUN_ATTEMPT="2")
         self.assertEqual(code, 1, out)
         self.assertIn("ROW_03: no finished result", out)
 
@@ -472,8 +494,7 @@ class Wiring(unittest.TestCase):
         self.assertEqual(job["needs"], ["plan", "linux-gate"])
         self.assertEqual(job["if"], "always() && startsWith(github.ref, 'refs/heads/throwaway/mutants-gate-')")
         step = next(s for s in job["steps"] if "gate_batch.py\" judge" in s.get("run", ""))
-        self.assertEqual(step["env"], {"ROWS_RESULT": "${{ needs.linux-gate.result }}",
-                                       "PLAN_ATTEMPT": "${{ needs.plan.outputs.attempt }}"})
+        self.assertEqual(step["env"], {"ROWS_RESULT": "${{ needs.linux-gate.result }}"})
         self.assertFalse(any("continue-on-error" in s for s in job["steps"]))
         upload = next(s for s in self.jobs["linux-gate"]["steps"] if "upload-artifact" in s.get("uses", ""))
         self.assertEqual(upload["if"], "always()")

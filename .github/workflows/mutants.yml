@@ -38,7 +38,6 @@ jobs:
       has_windows: ${{ steps.plan.outputs.has_windows }}
       # Set for a release gate push only (throwaway/mutants-gate-*).
       shards: ${{ steps.gate.outputs.shards }}
-      attempt: ${{ steps.gate.outputs.attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -132,7 +131,6 @@ jobs:
       - name: Every obligation row was judged once, RED, at its declared line
         env:
           ROWS_RESULT: ${{ needs.linux-gate.result }}
-          PLAN_ATTEMPT: ${{ needs.plan.outputs.attempt }}
         run: python3 "$RUNNER_TEMP/gate_batch.py" judge --results results
 
   # Linux rows run on a hosted runner until the repository variable

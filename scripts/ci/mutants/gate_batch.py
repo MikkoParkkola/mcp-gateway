@@ -11,8 +11,8 @@ whose manifest is the obligation resolver's at the frozen parent, every row of i
          result over all jobs and attempts, from this commit and this run, RED, with the
          killer's own thread panicking at the row's declared file:line.
 Re-running failed jobs is for a job that ended without a verdict (cancelled, timed out, runner
-lost), and the best such a run can get is READ_LOGS: a person reads what the earlier attempts
-judged. `throwaway/mutants-gate-trial-<digits>` takes a part of the rows and never exits 0.
+lost). It runs judge again too, on attempt 2 or later, and the best such a run can get is
+READ_LOGS: a person reads what the earlier attempts judged. `throwaway/mutants-gate-trial-<digits>` takes a part of the rows and never exits 0.
 The rows, their tables and the resolver are the batch's parent's: plan lets the batch commit
 change nothing else, and the parent must be a commit on the release line.
 Standard library only; run_mutants.py is imported from beside this file.
@@ -35,10 +35,10 @@ from pathlib import Path
 import run_mutants as rm
 
 GATE_RE = re.compile(r"^refs/heads/throwaway/mutants-gate-(trial-)?[0-9]+$")
-RESULT_RE = re.compile(r"^gate-s([0-9]+)-a([0-9]+)$")
+RESULT_RE = re.compile(r"^gate-s[0-9]+-a[0-9]+$")
 # Rows per job: about 28 min each on a hosted runner (2026-11-26), under the 360-minute job limit.
 SHARD_ROWS = 6
-# judge's exit when every row is RED but a job was tried more than once: no pass until the earlier logs are read.
+# judge's exit when every row is RED but the run is not on its first attempt: no pass until the earlier logs are read.
 READ_LOGS = 3
 
 
@@ -119,10 +119,11 @@ def red_refusal(row: str, want: Want, log: Path) -> str | None:
     if not log.is_file():
         return f"{row}: RED, but its log is missing"
     for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
-        m = rm.PANIC_RE.match(line.strip())
-        # The thread is named by the test's whole path. A row may give the bare name; the resolver proved it unique.
-        if m and f"::{m.group(1)}".endswith(f"::{want.test}") and f"{m.group(2)}:{m.group(3)}" == want.site:
-            return None
+        if m := rm.PANIC_RE.match(line.strip()):
+            # The thread is named by the test's whole path. A row may give the bare name; the resolver proved it unique.
+            thread = m.group(1) if "::" in want.test else m.group(1).rsplit("::", 1)[-1]
+            if thread == want.test and f"{m.group(2)}:{m.group(3)}" == want.site:
+                return None
     return f"{row}: RED, but not at {want.site} on the thread of {want.test}"
 
 
@@ -161,38 +162,43 @@ def problems(want: dict[str, Want], results: Path, batch_sha: str, run_id: str) 
     return out
 
 
-def tried_again(results: Path) -> list[str]:
-    """Each job with a result from a later attempt: what an earlier one judged is only in its log."""
-    last: dict[int, int] = {}
-    for m in (RESULT_RE.match(d.name) for d in results.iterdir()):
-        if m:
-            last[int(m.group(1))] = max(int(m.group(2)), last.get(int(m.group(1)), 0))
-    return [f"job {s} was tried {n} times; read the log of each earlier attempt and record every row's verdict "
-            "and panic line" for s, n in sorted(last.items()) if n > 1]
+def host_ended(exits: Path, jobs: int) -> dict[str, str]:
+    """A build-host run in GitHub's words, from its exits.txt: one attempt, and a success only when
+    each planned job has exactly one record and it is exit 0."""
+    said = exits.read_text(encoding="utf-8").splitlines() if exits.is_file() else []
+    planned = [f"job {k} exit 0" for k in range(jobs)]
+    return {"ROWS_RESULT": "success" if sorted(said) == sorted(planned) else "failure", "GITHUB_RUN_ATTEMPT": "1"}
 
 
 def judge(want: dict[str, Want], results: Path, batch_sha: str, env: dict) -> int:
-    """Print the verdict: 0 for a complete gate, READ_LOGS for a complete one that needs a reader, else 1."""
+    """Print the verdict: 0 for a complete gate, READ_LOGS for a complete one that needs a reader, else 1.
+
+    A re-run of any failed job re-runs this one, which depends on it, and every re-run counts the
+    attempt up. So attempt 1 alone proves nothing ran before; artifact names do not, since a job
+    that died may have left none.
+    https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs
+    https://docs.github.com/en/actions/reference/workflows-and-actions/variables (GITHUB_RUN_ATTEMPT)"""
     out = problems(want, results, batch_sha, env.get("GITHUB_RUN_ID", ""))
+    attempt = env.get("GITHUB_RUN_ATTEMPT", "")
+    if not re.fullmatch("[1-9][0-9]*", attempt):
+        out.append(f"GITHUB_RUN_ATTEMPT {attempt!r} is not an attempt number")
     if not want:
         out.append("no expected rows")
     if env.get("ROWS_RESULT") != "success":
         out.append(f"the matrix ended {env.get('ROWS_RESULT') or 'with no result'}, not success")
-    if env.get("PLAN_ATTEMPT") != "1":
-        out.append("the whole run was started again: a complete re-run is a new push")
-    again = tried_again(results) if results.is_dir() else []
     for line in out:
         print(f"::error::{line}")
     if out:
         print(f"GATE FAIL: {len(out)} problem(s) over {len(want)} rows at {batch_sha}")
         return 1
     kind = "TRIAL" if is_trial(env.get("GITHUB_REF", "")) else "GATE"
-    for line in again:
-        print(f"::error::{kind} COMPLETE, BUT {line} ({len(want)} rows RED at {batch_sha})")
+    if attempt != "1":
+        print(f"::error::{kind} COMPLETE, BUT this is attempt {attempt} of the run; read the log of every earlier "
+              f"attempt and record each row's verdict, thread and panic line ({len(want)} rows RED at {batch_sha})")
     if kind == "TRIAL":
         print(f"::error::TRIAL COMPLETE: {len(want)} rows RED at {batch_sha}; a trial is never a gate result")
         return 1
-    if again:
+    if attempt != "1":
         return READ_LOGS
     print(f"GATE PASS: {len(want)} rows, each RED once at its declared line, at {batch_sha}")
     return 0
@@ -228,6 +234,7 @@ def main() -> int:
     ap.add_argument("--shard", type=int, help="run: the job's number from plan")
     ap.add_argument("--out", type=Path, default=Path("mutants-out"), help="run: where the results go")
     ap.add_argument("--results", type=Path, default=Path("results"), help="judge: the downloaded results")
+    ap.add_argument("--exits", type=Path, help="judge: a build-host run's exits.txt, which stands in for GitHub's job result")
     a = ap.parse_args()
     ref, root = os.environ.get("GITHUB_REF", ""), Path.cwd()
     try:
@@ -236,16 +243,16 @@ def main() -> int:
                 ap.error("run needs --shard")
             return rm.run("linux", a.out, lambda rows: deal(rows)[a.shard])
         if a.mode == "judge":
-            return judge(wanted(checked_rows(ref, root), "HEAD^", root), a.results, rm.git("rev-parse", "HEAD"),
-                         dict(os.environ))
+            rows = checked_rows(ref, root)
+            env = {**os.environ, **(host_ended(a.exits, len(deal(rows))) if a.exits else {})}
+            return judge(wanted(rows, "HEAD^", root), a.results, rm.git("rev-parse", "HEAD"), env)
         rm.plan()
         rows = checked_rows(ref, root)
-        lines = [f"shards={json.dumps(list(range(len(deal(rows)))))}",
-                 f"attempt={os.environ.get('GITHUB_RUN_ATTEMPT', '')}"]
-        print(f"{len(rows)} rows\n" + "\n".join(lines))
+        shards = f"shards={json.dumps(list(range(len(deal(rows)))))}"
+        print(f"{len(rows)} rows\n{shards}")
         if os.environ.get("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-                f.write("\n".join(lines) + "\n")
+                f.write(shards + "\n")
         return 0
     except rm.Abort as exc:
         print(f"::error::gate batch refused: {exc}", file=sys.stderr)
