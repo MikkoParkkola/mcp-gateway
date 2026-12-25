@@ -210,6 +210,27 @@ fn an_end_whose_scan_does_not_settle_keeps_the_home() {
     assert_eq!(ended.group, Some(GroupKill { pid, killed }));
 }
 
+/// A detach that failed leaves the end unclean, and the end says that the
+/// home's cleanup is what is open; one that succeeded says nothing of it.
+#[test]
+fn an_end_whose_detach_fails_says_so() {
+    let _serial = real_tool_rows();
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let tool = fixture::detaching("exit 1", Path::new("sh"));
+    let (mut guard, home, _temp) = fixture::guard_with_tool(&tool, temp);
+    let ended = guard.finish();
+    let kept = home.exists();
+    let image = guard.image.take().expect("the guard kept the image");
+    let detached = image.detach(&super::super::home_image::Hdiutil::system());
+    assert_ne!(detached, Detached::Failed, "cleanup: the image detaches");
+    assert!(kept, "the home is kept attached");
+    assert!(!ended.clean && ended.home_unconfirmed, "{ended:?}");
+
+    let (mut guard, _home, _temp) = fixture::guard_with_home();
+    let ended = guard.finish();
+    assert!(ended.clean && !ended.home_unconfirmed, "{ended:?}");
+}
+
 /// Only a kill that did not take is reported as one: a group found empty,
 /// with no kill sent, is not named at all, and one kill that was sent counts
 /// whatever a later one says.

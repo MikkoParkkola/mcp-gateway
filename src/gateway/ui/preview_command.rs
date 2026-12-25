@@ -230,12 +230,14 @@ impl Job {
         // sandbox and everything in it; the reaper holds Busy until the reap.
         let _ = preview.kill();
         let closing = tokio::time::Instant::now();
+        let known = preview.known();
         let reaper = spawn_reaper(preview, busy);
         // Only a reap the reaper confirmed counts: a failed wait, a panicked
-        // reaper or the cap passing is a teardown not known to be done.
+        // reaper or the cap passing is a teardown not known to be done, and
+        // the answer says what the end had told by then.
         let ended = match tokio::time::timeout(super::TEARDOWN_CAP, reaper).await {
             Ok(Ok(ended)) => ended,
-            _ => Ended::default(),
+            _ => known.get().cloned().unwrap_or_default(),
         };
         if !ended.clean {
             return overdue(&ended);

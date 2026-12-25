@@ -24,7 +24,7 @@ use super::profile::{self, ProfileInputs, Reach};
 use super::scan::{self, Host, Scanned};
 use super::watchdog::{self, Group as _, Kill, Killing, Leader, ProcessGroup, Watchdog};
 use crate::preview_sandbox::helper_args::SANDBOX;
-use crate::preview_sandbox::preview::{Ended, GroupKill};
+use crate::preview_sandbox::preview::{Ended, GroupKill, Known};
 use crate::preview_sandbox::{
     Isolation, Network, Preview, Refusal, StartFailed, Started, TEARDOWN_CAP, Target,
 };
@@ -57,6 +57,8 @@ pub(crate) struct Guard {
     watchdog: Option<Watchdog<Leader>>,
     /// The escapee scan: the host's in production, a row's own in rows.
     scanner: Scanner,
+    /// What the teardown knows before it detaches the home image.
+    known: Known,
     /// The teardown ran: the drop has nothing left to do.
     finished: bool,
 }
@@ -99,8 +101,14 @@ impl Guard {
             leader: None,
             watchdog: None,
             scanner: host_scan,
+            known: Known::default(),
             finished: false,
         }
+    }
+
+    /// Where [`Guard::finish`] puts what it knows before the detach.
+    pub(crate) fn known(&self) -> Known {
+        Arc::clone(&self.known)
     }
 
     /// The leader's pid, group and unique id, read from its handle at once.
@@ -222,7 +230,14 @@ impl Guard {
             }
             clean &= reap(leader);
         }
+        // The detach can outlast the route's limit: what is known by now is
+        // told first, so that answer still names the processes.
+        if clean && self.image.is_some() {
+            ended.home_unconfirmed = true;
+            let _ = self.known.set(ended.clone());
+        }
         ended.clean = self.home(clean);
+        ended.home_unconfirmed &= !ended.clean;
         ended
     }
 
