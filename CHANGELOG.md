@@ -194,7 +194,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   route template, never the full URI, so a session id or a dashboard link value no longer reaches
   DEBUG logs. `/api/costs` takes a session id in the `X-Cost-Session-Id` header (`?session=` is 400),
   and a dashboard link presented from another machine is used up. UPGRADING-4.0 §70. (#1529)
-  Affects: 2.5.0 up to 3.5.6, 4.0.0-beta.1 and beta.2, with HTTP trace logging at DEBUG (the dashboard link from 3.5.0). Operator action: scripts that call `/api/costs?session=<id>` send the `X-Cost-Session-Id` header instead; treat stored DEBUG logs from those versions as holding session ids.
+  Affects: 2.5.0 up to 3.5.7, 4.0.0-beta.1 and beta.2, with HTTP trace logging at DEBUG (the dashboard link from 3.5.0). Operator action: scripts that call `/api/costs?session=<id>` send the `X-Cost-Session-Id` header instead; treat stored DEBUG logs from those versions as holding session ids.
 
 - **The OWASP self-assessment matches the shipped controls.** It had claimed a
   tool-descriptor validator and a grant-collision check that never run on a request, a removed
@@ -203,27 +203,27 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   states which are on by default, adds the 4.0 multi-user controls, uses the 2026 OWASP ASI
   risk names, and reads 3/10 COVERED, 7/10 PARTIAL. The third covered risk is ASI08, cascading
   failures: shared circuit breakers, retries and rate limits isolate a failing backend.
-  Affects: the self-assessment page of 2.10.0 up to 3.5.6, 4.0.0-beta.1 and beta.2; the gateway binary is unaffected. Operator action: none; where a security review relied on the older page, read the new one.
+  Affects: the self-assessment page of 2.10.0 up to 3.5.7, 4.0.0-beta.1 and beta.2; the gateway binary is unaffected. Operator action: none; where a security review relied on the older page, read the new one.
 
 - **Task calls on `POST /mcp/{name}` are refused instead of forwarded.** The route passed
   `tasks/*` (and `subscriptions/listen` naming `taskIds`) to the backend with no owner check,
   so callers sharing a backend could read or cancel each other's tasks. These methods now
   answer JSON-RPC -32601 and never reach the backend; `POST /mcp` still serves tasks.
   See UPGRADING-4.0 item 67 (#1442).
-  Affects: 2.x, 3.x up to 3.5.6, 4.0.0-beta.1 and beta.2, where several callers share a backend that serves tasks. Operator action: create and follow tasks through `POST /mcp`; a client that used `POST /mcp/{name}` for them now gets -32601.
+  Affects: 2.x, 3.x up to 3.5.7, 4.0.0-beta.1 and beta.2, where several callers share a backend that serves tasks. Operator action: create and follow tasks through `POST /mcp`; a client that used `POST /mcp/{name}` for them now gets -32601.
 
 - **A non-admin call to a callback-registering capability is refused as a denial.** It was
   answered as a configuration error (HTTP 400, JSON-RPC -32603). It is now HTTP 403,
   JSON-RPC -32600, the shape admin-only tools answer with, and logs the "refused by
   authorization" warning. See UPGRADING-4.0 item 66 for when the invocation audit log
   records it.
-  Affects: 3.5.0 up to 3.5.6, 4.0.0-beta.1 and beta.2; the call was refused there too, with the wrong error. Operator action: a client, alert or log query that matched 400 and -32603 for this refusal matches 403 and -32600 instead.
+  Affects: 3.5.0 up to 3.5.7, 4.0.0-beta.1 and beta.2; the call was refused there too, with the wrong error. Operator action: a client, alert or log query that matched 400 and -32603 for this refusal matches 403 and -32600 instead.
 
 - **Capability pins cover text after a line break inside the pin line.** The pin hash
   excluded the whole `sha256:` line, but YAML also ends a line at a lone CR, NEL, LS or PS,
   so text after one was parsed yet not hashed. Only the pin value is excluded now; re-pinning
   a pinned CRLF file still verifies. See UPGRADING-4.0 item 64. (#1212)
-  Affects: 2.10.0 up to 3.5.6, 4.0.0-beta.1 and beta.2. Operator action: none unless a pinned file now fails verification; then read the text after the break on its `sha256:` line before you pin it again with `mcp-gateway cap pin`.
+  Affects: 2.10.0 up to 3.5.7, 4.0.0-beta.1 and beta.2. Operator action: none unless a pinned file now fails verification; then read the text after the break on its `sha256:` line before you pin it again with `mcp-gateway cap pin`.
 
 - **Legacy HTTP session ids are minted by the gateway and never adopted** (F9, #1140). A client-chosen `Mcp-Session-Id` that names no live session gets a fresh `gw-` id
   instead of becoming the session's id, so an unauthenticated caller can no longer pick an id
@@ -234,7 +234,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   entries by the raw id or its fingerprint (a fingerprint can collide). Breaking for library users: `first_session_id` is removed from
   `NotificationMultiplexer` and `ProxyManager`, and `get_or_create_session_for` is no
   longer public. See UPGRADING-4.0 item 58.
-  Affects: 2.0.1 up to 3.5.6, 4.0.0-beta.1 and beta.2. Operator action: a client that picks its own session id uses the one in the `Mcp-Session-Id` response header instead; otherwise none.
+  Affects: 2.0.1 up to 3.5.7, 4.0.0-beta.1 and beta.2. Operator action: a client that picks its own session id uses the one in the `Mcp-Session-Id` response header instead; otherwise none.
 - **The direct route `POST /mcp/{name}` writes the audit log's invocation record.**
   Every `tools/call` on it, refused, failed or malformed included,
   now writes the same `schema_version: 2` record as `gateway_invoke`, with `route:
@@ -244,7 +244,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
   A direct-route `tools/call` naming no tool is refused (400, -32602) instead of being
   forwarded without the per-tool authorization check.
   See UPGRADING-4.0 item 43.
-  Affects: 2.12.0 up to 3.5.6, 4.0.0-beta.1 and beta.2, with `security.transparency_log` on. Operator action: none; a log query that counts tool calls now also sees those on the direct route, marked `route: "direct"`.
+  Affects: 2.12.0 up to 3.5.7, 4.0.0-beta.1 and beta.2, with `security.transparency_log` on. Operator action: none; a log query that counts tool calls now also sees those on the direct route, marked `route: "direct"`.
 - **Attestation `enforce` covers every method on the direct route (breaking)**. `POST /mcp/{name}` now refuses, with -32002 and HTTP 403,
   any forwarded method whose token is missing or does not grant its target:
   `resources/read`, `resources/subscribe` and `resources/unsubscribe` match the
@@ -262,11 +262,11 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
 - **Only a session's owner can end it.** `DELETE /mcp` ended any live session whose id it was
   given, whoever sent it. It now ends a session only for the caller that owns it and answers 404
   to anyone else; with auth on, a caller without a valid credential gets 401.
-  Affects: 2.0.1 up to 3.5.6, where several callers share a gateway. Operator action: none; a client that ends its session sends the same credential it opened it with.
+  Affects: 2.0.1 up to 3.5.7, where several callers share a gateway. Operator action: none; a client that ends its session sends the same credential it opened it with.
 - **OAuth sign-in refuses server metadata that names another issuer.** The metadata a sign-in
   server publishes says which issuer it belongs to, and the gateway did not compare that with the
   address it had asked. A mismatch now stops the sign-in with "OAuth metadata issuer mismatch".
-  Affects: 2.0.1 up to 3.5.6, with a backend that uses OAuth. Operator action: none unless a sign-in now fails with that error; then have the sign-in server publish its own address as the issuer.
+  Affects: 2.0.1 up to 3.5.7, with a backend that uses OAuth. Operator action: none unless a sign-in now fails with that error; then have the sign-in server publish its own address as the issuer.
 
 ## [4.0.0-beta.5] - 2026-12-25
 
@@ -10922,6 +10922,93 @@ Router guards: the direct-route response firewall reads the tool name from the v
   Persisted credentials gain an issuer-keyed storage key, since a credential is
   not valid with an authorization server that never issued it.
 
+## [3.5.7] - 2026-12-25
+
+### Security
+
+- **A key set for one imported API can no longer be sent to another.** The
+  OpenAPI importer named a credential after the security scheme in the document
+  alone, so two APIs that both call their scheme `bearerAuth` both read
+  `BEARERAUTH_TOKEN`, and two OAuth ones the same `oauth:` entry. A key set for
+  the first then went out with calls to the second. The name now starts with the
+  host the tools call (`API_GITHUB_COM_BEARERAUTH_TOKEN`), or with the
+  document's title when it names no host. Affected: 2.10.0 up to 3.5.6, with
+  capabilities imported from two or more OpenAPI documents with the same scheme
+  name and without `--auth-key`. What to do: upgrade, import those documents again, set each key
+  under its new name and remove the old variable. If a key was set while two
+  such APIs were in use, replace it. Files imported earlier keep their old names
+  until then.
+
+## [3.5.6] - 2026-12-25
+
+### Security
+
+- **A caller's argument can no longer make a capability send the gateway's own
+  secrets.** An argument holding `{env.NAME}` or `{keychain.NAME}` was replaced
+  with that environment variable or keychain entry when a template put it into
+  a query parameter, a header or a body, and went out with the request. An
+  argument named `env.NAME` could also take the place of the template's own
+  reference. In those places an argument is now plain text: it is not expanded
+  as a reference or as the name of another argument. Affected: 2.0.1 up to
+  3.5.5 (`{keychain.NAME}` from 2.1.0), with a capability that puts an argument
+  into one of those places. What to do: upgrade; if callers or agents you do not trust could call such a
+  capability, replace the secrets the gateway process can read from its
+  environment and keychain.
+  References in the capability's own templates and in its `static_params`
+  resolve as before. What changes: a caller that passed a reference on purpose
+  now sends that text, except where the text looks like an unfilled
+  placeholder: a query parameter whose value starts with `{` is left out, and
+  so is a JSON body field whose whole value is in braces with no space, both
+  as before; and a reference whose name is itself built from another
+  value, `{env.{name}}`, no longer resolves.
+
+- **A capability's own key no longer appears in error texts.** When a call
+  failed to send, or its answer broke off or was not the expected format, the
+  error named the full URL, and the caller and the gateway's log both got it.
+  An ordinary web page in place of JSON was enough. For a capability that sends
+  its key in the URL's query, that text held the key. These errors no longer
+  show that URL. The debug log also held the URL of every REST call as the
+  capability's endpoint gives it, with any key written there; it no longer
+  does. Affected: up to 3.5.5, with a capability that sets `auth.param`
+  or puts a secret in `params` or in its endpoint; five of the bundled ones do
+  (`gemini_embedding`, `image_to_text`, `screenshot_url`, `wolfram_llm`,
+  `youtube_search`). What to do: upgrade; if such a capability has failed
+  before, treat its key as seen by the caller and by anyone who reads the log,
+  and replace it. Do the same for a key in a REST endpoint if debug logging was
+  on.
+
+- **A call to an A2A backend no longer shows its address.** The error for a
+  backend that has to be started another way held the whole `a2a_url`. It now
+  names the backend only. What to do: upgrade; if you put a key into an
+  `a2a_url`, replace it.
+
+- **A failed token exchange no longer shows the endpoint's address.** For a
+  backend with a `token_exchange_endpoint`, a request that failed, or an answer
+  that was not the expected JSON, put that whole address into the refusal. With
+  `required: true` the caller got it, and the transparency log recorded it. The
+  refusal now gives the kind of failure only. Affected: 3.1.0 up to 3.5.5. What
+  to do: upgrade; if you put a key into a `token_exchange_endpoint`, replace it.
+
+- **Two warnings about a failed sign-in request no longer show its address.**
+  When renewing a capability's sign-in failed, the log held the whole
+  `auth.token_endpoint`. When the key server could not fetch an issuer's
+  discovery document or signing keys, the log and the key server's audit event
+  held the address it had asked. Only someone who reads those logs could see
+  them; the caller got neither. Affected: up to 3.5.5, from 2.5.0 for the
+  renewal and from 2.4.0 for the key server. What to do: upgrade; if you put a
+  key or a login into one of these addresses, and others can read the logs,
+  replace it. The key server's debug lines can still hold its addresses.
+
+### Fixed
+
+- **The release pipeline signs the `-full` image again.** The step that checks
+  the default image's signature printed its whole SBOM into the job log, and
+  the job stalled there until its time limit, so the later steps never ran.
+  The `-full` images of 3.5.4 and 3.5.5 therefore carry no signature or SBOM
+  attestation and stay unsigned. `-full` images from this release on are
+  signed; if you check signatures, move to a `-full` image of this release.
+  The checks now discard that output and keep errors visible.
+
 ## [3.5.5] - 2026-12-24
 
 ### Security
@@ -12712,6 +12799,8 @@ credential path.
 [4.0.0-beta.2]: https://github.com/MikkoParkkola/mcp-gateway/compare/v4.0.0-beta.1...v4.0.0-beta.2
 [4.0.0-beta.1]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.1...v4.0.0-beta.1
 [4.0.0]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.1...v4.0.0-beta.1
+[3.5.7]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.6...v3.5.7
+[3.5.6]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.5...v3.5.6
 [3.5.5]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.4...v3.5.5
 [3.5.4]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.3...v3.5.4
 [3.5.3]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.2...v3.5.3
