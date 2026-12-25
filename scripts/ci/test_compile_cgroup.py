@@ -25,6 +25,7 @@ import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 from compile_cgroup_fixtures import CHILD, WRAPPER
 
 SCRIPT = Path(__file__).resolve().with_name("compile-cgroup.sh")
@@ -54,6 +55,22 @@ def vmstat(pswpin=101, pswpout=211):
         f"{key} {value}\n" for key, value in (("pswpin", pswpin), ("pswpout", pswpout))
         if value is not None
     )
+
+
+def kill_group(pgid):
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        # macOS answers EPERM, not ESRCH, for a group whose members have all ended but are not reaped yet.
+        if sys.platform != "darwin":
+            raise
+        listed = subprocess.run(["ps", "-A", "-o", "pgid=", "-o", "stat="],
+                                capture_output=True, text=True, check=True).stdout
+        members = [line.split() for line in listed.splitlines()]
+        if any(int(group) == pgid and not stat.startswith("Z") for group, stat in members):
+            raise
 
 
 class Fixture:
@@ -149,20 +166,29 @@ class Fixture:
         # that group too, including when a deliberately broken gate times out.
         marker = self.base / "command.json"
         if marker.exists():
-            try:
-                os.killpg(json.loads(marker.read_text())["pid"], signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            kill_group(json.loads(marker.read_text())["pid"])
         if self.proc is not None:
-            try:
-                os.killpg(self.proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            kill_group(self.proc.pid)
             self.proc.communicate()
         self.root.chmod(0o700)
 
     def events(self):
         return (self.base / "events").read_text().splitlines()
+
+
+class KillGroup(unittest.TestCase):
+    def test_a_group_that_ended_unreaped_is_gone(self):
+        ended = subprocess.Popen(["true"], start_new_session=True)
+        self.addCleanup(ended.wait)
+        os.waitid(os.P_PID, ended.pid, os.WEXITED | os.WNOWAIT)
+        kill_group(ended.pid)
+
+    def test_a_refusal_for_a_live_group_is_raised(self):
+        live = subprocess.Popen(["sleep", str(HANG_S)], start_new_session=True)
+        self.addCleanup(live.wait)
+        self.addCleanup(live.kill)
+        with mock.patch.object(os, "killpg", side_effect=PermissionError), self.assertRaises(PermissionError):
+            kill_group(live.pid)
 
 
 class CompileCgroup(unittest.TestCase):
