@@ -1,0 +1,4 @@
+# file	function	kind	count	class	reason
+src/commands/migrate.rs	config_text	persist:edit_config_text	1	not-written	reads gateway.yaml under the editor's lock and writes nothing back
+src/commands/migrate.rs	write	persist:edit_config_text	1	no-backend-values	a secret found in the other gateway's files is written as the name of a variable, never its value
+src/commands/migrate/undo.rs	go_back	persist:edit_config_text	2	no-backend-values	puts back the gateway.yaml that stood before a move, unchanged; no value is given to it

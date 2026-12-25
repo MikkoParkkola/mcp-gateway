@@ -101,6 +101,19 @@ const SITES: &[(&str, &str, Class, usize)] = &[
         Class::NotAnAnswer,
         1,
     ),
+    // The `/mcp` request an undo makes in process, not an answer.
+    (
+        "src/gateway/ui/undo.rs",
+        "json_type.clone",
+        Class::NotAnAnswer,
+        1,
+    ),
+    (
+        "src/gateway/ui/undo.rs",
+        "Body::from",
+        Class::NotAnAnswer,
+        1,
+    ),
 ];
 
 /// Served outside /ui/api (the shell's assets and the dashboard page), which

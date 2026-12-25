@@ -138,16 +138,10 @@ impl Side {
         let Ok(result) = self.ask("tools/call", args).await else {
             return Vec::new();
         };
-        content(&result).map(|v| offers(&v)).unwrap_or_default()
+        crate::protocol::tool_result_payload(&result)
+            .map(|v| offers(&v))
+            .unwrap_or_default()
     }
-}
-
-/// The structured part of a tool's answer, or its text as data.
-fn content(result: &Value) -> Option<Value> {
-    if let Some(v) = result.get("structuredContent") {
-        return Some(v.clone());
-    }
-    serde_json::from_str(result.pointer("/content/0/text")?.as_str()?).ok()
 }
 
 /// The texts of an answer, whatever wraps them.

@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, Either};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
@@ -58,13 +58,15 @@ tokio::task_local! {
 }
 
 /// Run `dispatch` able to send a program's calls through `reenter`.
-pub(crate) async fn reentrant<F: Future>(
+pub(crate) fn reentrant<F: Future>(
     reenter: Option<Arc<dyn Reenter>>,
     dispatch: F,
-) -> F::Output {
+) -> impl Future<Output = F::Output> {
+    // Not an `async fn`: that form holds the dispatch future three times, and
+    // every `/mcp` request pays for it, programs on or off.
     match reenter {
-        Some(reenter) => REENTER.scope(reenter, dispatch).await,
-        None => dispatch.await,
+        Some(reenter) => Either::Left(REENTER.scope(reenter, dispatch)),
+        None => Either::Right(dispatch),
     }
 }
 

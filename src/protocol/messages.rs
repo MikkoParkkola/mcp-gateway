@@ -659,9 +659,10 @@ pub struct SamplingCreateMessageResult {
 /// yield `None`: the caller then judges the envelope itself, never a guess
 /// from part of a multi-part answer.
 ///
-/// Two decoders keep other contracts on purpose (MIK-8734): the watch
-/// source's total reader (`router/watch_poll.rs` `application_value`) and
-/// the capability executor's MCP process path. They are not unfinished
+/// Three decoders keep other contracts on purpose (MIK-8734): the watch
+/// source's total reader (`router/watch_poll.rs` `application_value`), a
+/// program's (`programs/answer.rs` `of_result`) and the capability
+/// executor's MCP process path. They are not unfinished
 /// consolidation; change them only through that ticket.
 pub(crate) fn tool_result_payload(result: &Value) -> Option<Value> {
     if let Some(structured) = result.get("structuredContent") {

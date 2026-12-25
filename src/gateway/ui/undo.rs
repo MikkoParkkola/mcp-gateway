@@ -11,7 +11,8 @@
 //!
 //! The status says how it ended: 200 finished (or only checked; `complete` is
 //! false when something came back only in part), 409 not finished
-//! (`nothing_undone`, or `undo_not_finished` when something was changed), 202
+//! (`nothing_undone`, `stopping` when the gateway is shutting down, or
+//! `undo_not_finished` when something was changed), 202
 //! it still runs. The report says which write is where, always.
 
 use std::sync::Arc;
@@ -198,7 +199,7 @@ pub(super) async fn run(
     };
     let Ok(drain) = Arc::clone(&state.inflight).try_acquire_owned() else {
         return refusal(
-            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::CONFLICT,
             "stopping",
             "the gateway is stopping; nothing was undone",
         );

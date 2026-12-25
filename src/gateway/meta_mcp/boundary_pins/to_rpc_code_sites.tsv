@@ -24,7 +24,7 @@ src/gateway/outbound/http.rs	emit_pending	1	audit-unavailable refusal; gateway-o
 src/gateway/router/authorization.rs	require_admin_tool_access	1	builds an AuthorizationError, not a frame
 src/gateway/router/backend_handlers.rs	backend_handler	1	audit-unavailable refusal; gateway-origin frame
 src/gateway/router/backend_handlers/direct_audit.rs	answered_outcome	1	the response firewall refusal's code for the record's outcome; no frame
-src/gateway/router/backend_handlers/direct_audit.rs	record	1	audit-unavailable refusal; gateway-origin frame
+src/gateway/router/backend_handlers/direct_audit.rs	unwritten	1	audit-unavailable refusal; gateway-origin frame
 src/gateway/router/backend_handlers/direct_caller.rs	forward_notification	1	log field only; the frame goes through of_error
 src/gateway/router/backend_handlers/direct_caller.rs	refused	1	sanitize-step refusal; gateway-origin frame
 src/gateway/router/backend_handlers/direct_dispatch.rs	admit_signing_nonce	1	signing-nonce refusal; gateway-origin frame

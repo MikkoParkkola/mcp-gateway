@@ -224,11 +224,8 @@ impl OpenApiConverter {
 
         let mut capabilities = Vec::new();
 
-        for (path, methods) in &spec.paths {
-            for (method, operation) in methods {
-                if !Self::is_http_method(method) {
-                    continue;
-                }
+        for (path, item) in &spec.paths {
+            for (method, operation) in &item.operations {
                 match self.convert_operation(
                     &base_url,
                     path,
@@ -268,16 +265,6 @@ impl OpenApiConverter {
             "Generated capabilities"
         );
         Ok(capabilities)
-    }
-
-    /// True if `method` is one of the standard HTTP operation verbs used by
-    /// `OpenAPI`. Any other key under a path (e.g. `parameters`, `summary`,
-    /// `servers`) is ignored at conversion time.
-    fn is_http_method(method: &str) -> bool {
-        matches!(
-            method.to_ascii_lowercase().as_str(),
-            "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "trace"
-        )
     }
 
     /// Pick a representative security scheme from `components.securitySchemes`.
@@ -378,12 +365,16 @@ impl OpenApiConverter {
             .unwrap_or_else(|| format!("{} {}", method.to_uppercase(), path));
         let description = sanitize_description(&raw_description);
 
-        // Resolve $refs on every parameter before schema generation.
-        let resolved_params: Vec<OpenApiParameter> = op
-            .parameters
-            .iter()
-            .filter_map(|p| resolve_parameter(p, components))
-            .collect();
+        // Resolve $refs on every parameter before schema generation. An
+        // operation's own parameter replaces its path's of the same name.
+        let mut resolved_params: Vec<OpenApiParameter> = Vec::new();
+        for param in &op.parameters {
+            if let Some(param) = resolve_parameter(param, components) {
+                resolved_params
+                    .retain(|p| (&p.name, &p.location) != (&param.name, &param.location));
+                resolved_params.push(param);
+            }
+        }
 
         // Resolve $ref on the request body (if any).
         let resolved_body = op

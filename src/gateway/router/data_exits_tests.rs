@@ -60,7 +60,7 @@ struct Fx {
     state: Arc<super::AppState>,
     mail: Arc<Mail>,
     _store: crate::gateway::router::tests::FixtureDir,
-    _marks: tempfile::TempDir,
+    _marks: Arc<tempfile::TempDir>,
 }
 
 impl Fx {
@@ -178,7 +178,7 @@ async fn fixture(mode: &str, strangers: &[&str]) -> Fx {
     }))
     .expect("a valid section");
     config.validate().expect("a valid section");
-    let marks = tempfile::tempdir().expect("a folder");
+    let marks = crate::test_dir_keep::kept_tempdir();
     let book = json!({"playbook": "1.0", "name": "p", "description": "reads, then sends",
     "steps": [
         {"name": "s0", "tool": "inbox", "server": "mail", "arguments": {}},
@@ -222,6 +222,12 @@ async fn a_send_after_outside_text_waits_for_a_yes_to_that_very_send() {
     let asked = fx.post("/mcp", "tools/call", call.clone()).await;
     assert_eq!(fx.sent(), 1, "asked, not sent: {asked}");
     assert!(asked.to_string().contains("x@else.test"), "{asked}");
+    // The open question's slot is held by this request, and left with it.
+    let continuation = fx.state.meta_mcp.continuation();
+    let slots = continuation.hold_counts();
+    let slots = [&slots.registered, &slots.unscoped, &slots.unhanded_drops];
+    let slots = slots.map(|count| count.load(std::sync::atomic::Ordering::Relaxed));
+    assert_eq!(slots, [1, 0, 0], "registered, unscoped, dropped unsent");
 
     let no = fx
         .post("/mcp", "tools/call", answered(&call, &asked, "decline"))

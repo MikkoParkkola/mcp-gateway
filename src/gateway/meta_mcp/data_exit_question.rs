@@ -98,7 +98,7 @@ impl MetaMcp {
             let answers = caller.retry.input_responses.as_ref();
             let action = answers.and_then(|a| a.get(INPUT_KEY)?.get("action")?.as_str());
             if action != Some("accept") {
-                return refuse(id, "the answer was no");
+                return declined(id);
             }
         } else if asks.is_empty() || too_many {
             return Ok(None);
@@ -112,7 +112,7 @@ impl MetaMcp {
             .await;
             match outcome {
                 ConfirmationOutcome::Confirmed => {}
-                ConfirmationOutcome::Declined => return refuse(id, "the answer was no"),
+                ConfirmationOutcome::Declined => return declined(id),
                 // Nobody answered: the chokepoint refuses it in its own words.
                 ConfirmationOutcome::Unsupported | ConfirmationOutcome::Undelivered => {
                     return Ok(None);
@@ -142,6 +142,12 @@ impl MetaMcp {
 
 fn prompt(question: &str) -> String {
     format!("Let private data leave? {question}. Accept to send it, decline to stop it.")
+}
+
+/// The person said no: a decision about this call, so its delivery record
+/// says refused.
+fn declined(id: &RequestId) -> Result<Option<RetryFields>, Box<JsonRpcResponse>> {
+    refuse(id, "the answer was no").map_err(crate::gateway::delivery_facts::refused)
 }
 
 fn refuse(id: &RequestId, why: &str) -> Result<Option<RetryFields>, Box<JsonRpcResponse>> {

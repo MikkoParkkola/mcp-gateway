@@ -127,7 +127,7 @@ async fn a_delivered_forbidden_is_refused_whatever_its_code() {
 /// with a row that fails without that call. Definitions and inline tests are
 /// listed too, so the counts are exact.
 pub(super) const STORED_READS: &[(&str, &str, usize, &str)] = &[
-    ("get_read(", "src/cache.rs", 4, "the response cache itself"),
+    ("get_read(", "src/cache.rs", 2, "the response cache itself"),
     (
         "get_read(",
         "src/capability/executor/mod.rs",

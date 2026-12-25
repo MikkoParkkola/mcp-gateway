@@ -24,6 +24,8 @@ use crate::transport::Transport;
 const ADMIN: &str = "k-admin";
 const ANN: &str = "k-ann";
 const BOB: &str = "k-bob";
+/// An administrator of the `pad` server alone.
+const PAD_ADMIN: &str = "k-pad-admin";
 
 type Notes = Arc<Mutex<BTreeMap<u64, String>>>;
 
@@ -135,6 +137,10 @@ async fn gateway(undo: bool) -> Gw {
                 denied_tools: Some(vec!["edit".to_owned()]),
                 ..key(BOB, true)
             },
+            ApiKeyConfig {
+                backends: vec!["pad".to_owned()],
+                ..key(PAD_ADMIN, true)
+            },
         ],
         ..Default::default()
     };
@@ -183,10 +189,7 @@ impl Gw {
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .expect("body");
-        (
-            status,
-            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-        )
+        (status, message(&bytes))
     }
 
     /// One tool call as an agent makes it; the JSON-RPC answer.
@@ -204,6 +207,14 @@ impl Gw {
     fn note(&self, at: u64) -> Option<String> {
         self.notes.lock().get(&at).cloned()
     }
+}
+
+/// The answer: a client that accepts a stream, as agents do, gets it as the
+/// `data:` line of one event; any other answer is the body itself.
+fn message(bytes: &[u8]) -> Value {
+    let text = String::from_utf8_lossy(bytes);
+    let mut events = text.lines().filter_map(|line| line.strip_prefix("data: "));
+    serde_json::from_str(events.next_back().unwrap_or(&text)).unwrap_or(Value::Null)
 }
 
 /// The mark in the tool result, which `gateway_invoke` answers with as text.
@@ -269,13 +280,20 @@ async fn a_persons_edit_stays() {
     assert_eq!(gw.note(1).as_deref(), Some("a person's words"));
 }
 
+/// Whether the mail tool's own answer is anywhere in `answer`, however deep
+/// its text is quoted.
+fn was_sent(answer: &Value) -> bool {
+    let plain = answer.to_string().replace('\\', "");
+    plain.contains("\"sent\":true")
+}
+
 #[tokio::test]
 async fn a_final_call_waits_for_its_callers_word() {
     let gw = gateway(true).await;
     let first = gw.call(ANN, "mail", json!({"to": "x"})).await;
     let said = first.to_string();
     assert!(said.contains("the mail has been sent"), "{said}");
-    assert!(!said.contains("\\\"sent\\\":true"), "it was sent: {said}");
+    assert!(!was_sent(&first), "it was sent: {said}");
     let code = said
         .split("_undo_ack")
         .nth(1)
@@ -289,11 +307,11 @@ async fn a_final_call_waits_for_its_callers_word() {
     let other = gw
         .call(ANN, "mail", json!({"to": "z", "_undo_ack": code}))
         .await;
-    assert!(!other.to_string().contains("\\\"sent\\\":true"), "{other}");
+    assert!(!was_sent(&other), "{other}");
     let sent = gw
         .call(ANN, "mail", json!({"to": "x", "_undo_ack": code}))
         .await;
-    assert!(sent.to_string().contains("\\\"sent\\\":true"), "{sent}");
+    assert!(was_sent(&sent), "{sent}");
     assert_eq!(mark(&sent)["can"], "no", "{sent}");
 }
 
@@ -304,6 +322,14 @@ async fn only_the_caller_or_an_administrator_and_never_past_a_policy() {
     // Another caller does not see it; an administrator does.
     let (_, seen) = gw.send(ADMIN, "GET", "/ui/api/undo", &Value::Null).await;
     assert_eq!(seen["writes"][0]["id"], id(&edit), "{seen}");
+    // An administrator of one server is not one of the gateway.
+    let (_, seen) = gw
+        .send(PAD_ADMIN, "GET", "/ui/api/undo", &Value::Null)
+        .await;
+    assert!(!seen.to_string().contains(&id(&edit)), "{seen}");
+    let (status, _) = gw.undo(PAD_ADMIN, json!({"call": id(&edit)})).await;
+    assert_ne!(status, StatusCode::OK);
+    assert_eq!(gw.note(1).as_deref(), Some("x"));
     // An administrator denied the tool is denied its undo.
     let (status, report) = gw.undo(BOB, json!({"call": id(&edit)})).await;
     assert_eq!(status, StatusCode::CONFLICT, "{report}");

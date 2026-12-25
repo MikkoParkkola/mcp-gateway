@@ -20,7 +20,7 @@ mod generated;
 #[path = "access_oracle_tests/grants.rs"]
 pub(crate) mod grants;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::Debug;
 use std::io::Write as _;
 
@@ -281,21 +281,17 @@ pub(crate) fn tool_policy(rules: &ToolRules, server: &str, tool: &str) -> ToolVe
         return ToolVerdict::Off;
     }
     let qualified = format!("{server}:{tool}");
+    // The rule before kept a set of names and a list of prefixes. Read here
+    // straight from the entries: copies made in a test build would count in
+    // the allocation budgets of the calls this runs beside.
     let listed = |patterns: &[String]| {
-        let mut exact = HashSet::new();
-        let mut prefixes = Vec::new();
-        for pattern in patterns {
+        patterns.iter().any(|pattern| {
             if let Some(prefix) = pattern.strip_suffix('*') {
-                prefixes.push(prefix.to_string());
+                tool.starts_with(prefix) || qualified.starts_with(prefix)
             } else {
-                exact.insert(pattern.clone());
+                pattern == tool || *pattern == qualified
             }
-        }
-        exact.contains(tool)
-            || exact.contains(&qualified)
-            || prefixes
-                .iter()
-                .any(|p| tool.starts_with(p.as_str()) || qualified.starts_with(p.as_str()))
+        })
     };
     if listed(&rules.allow) {
         ToolVerdict::AllowList

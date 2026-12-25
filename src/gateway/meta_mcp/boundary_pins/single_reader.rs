@@ -57,6 +57,11 @@ const DECODER_ALLOW: &[(&str, &str, &str)] = &[
         "application_value",
         "MIK-8734: the watch source's total reader of native results",
     ),
+    (
+        "src/gateway/programs/answer.rs",
+        "of_result",
+        "the program's total reader: joins text blocks, opens a result inside a result, and makes isError the program's error; the strict reader has no answer for those",
+    ),
 ];
 
 /// What one function body does with an MCP result and its arguments.

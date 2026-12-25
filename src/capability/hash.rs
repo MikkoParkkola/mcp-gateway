@@ -286,7 +286,7 @@ mod tests {
         let content = std::fs::read_to_string(path).expect("the shipped capability reads");
         assert_eq!(
             compute_capability_hash(&content),
-            "86d79716a495b5d5784d4764bf26b7cd5916d7d9fcc366d02e84f400af99fc5e"
+            "d1896f3cff0865f86762d429862ffc1d7201f3075e97a072e6e3dc7a4b032a54"
         );
     }
 }

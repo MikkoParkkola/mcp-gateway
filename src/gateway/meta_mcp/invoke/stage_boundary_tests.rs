@@ -717,9 +717,10 @@ fn every_pre_send_settlement_goes_through_the_mapping() {
     // web UI tool route's two refusals before the send (its gate in keys.rs
     // and its send-point check in send.rs, both ask for the nonce back), plus
     // the undeclared-key check's two hand-released keys (an absent slot, a
-    // refused fill's connect offer), routed through the mapping.
+    // refused fill's connect offer), routed through the mapping, plus the
+    // refusal of a write that cannot be undone and was not agreed to (send.rs).
     let total: usize = mapped.iter().map(|(_, calls)| calls).sum();
-    assert_eq!(total, 19, "the invoke path calls the mapping: {mapped:?}");
+    assert_eq!(total, 20, "the invoke path calls the mapping: {mapped:?}");
 }
 
 /// The text of one pairing arm: from `start` to the first `end` after it.

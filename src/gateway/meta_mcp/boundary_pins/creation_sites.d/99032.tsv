@@ -1,0 +1,3 @@
+# file	function	kind	count	class	reason
+src/commands/migrate/undo.rs	store	helper:write_atomic	1	helper	calls the crate's write_atomic, private: the record holds earlier configurations
+src/security/data_exits/mod.rs	keep	helper:write_atomic	1	helper	calls the crate's write_atomic, private

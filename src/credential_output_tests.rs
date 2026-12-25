@@ -75,6 +75,11 @@ const DIGEST_READS: [&str; 7] = [
 /// Every one is the config writer or an equality check inside the process.
 const CONTAINER_SERIALIZERS: &[(&str, usize, &str)] = &[
     (
+        "src/capability/undo_request.rs",
+        1,
+        "in memory: a capability's own request with its undo changes laid over it, parsed straight back, never output",
+    ),
+    (
         "src/config_persistence.rs",
         1,
         "in-memory equality: the comment-loss check compares the configs before and after as JSON values",

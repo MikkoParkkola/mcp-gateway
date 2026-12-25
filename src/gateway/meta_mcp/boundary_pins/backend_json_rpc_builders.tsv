@@ -53,6 +53,7 @@ src/gateway/meta_mcp/invoke/policy.rs	inspect_backend_text	json_rpc	1	gateway	th
 src/gateway/meta_mcp/invoke/pre_dispatch.rs	admit_idempotency_key	json_rpc	1	gateway	a gateway refusal before dispatch
 src/gateway/meta_mcp/invoke/pre_dispatch.rs	refuse_shared_oauth_login	json_rpc	1	gateway	a gateway refusal before dispatch
 src/gateway/meta_mcp/invoke/r2_check.rs	absent_on_slot	json_rpc	1	gateway	the gateway's absent-name answer
+src/gateway/meta_mcp/program_call.rs	refuse	json_rpc	1	gateway	the gateway's refusal of a program request
 src/gateway/meta_mcp/response_security.rs	shape_meta_result	json_rpc	1	gateway	the gateway's fault for an impossible interim answer (UpstreamFault, classed as Protocol is)
 src/gateway/meta_mcp/search.rs	code_mode_execute	json_rpc	1	gateway	the gateway's tool-reference validation
 src/gateway/meta_mcp/search.rs	code_mode_search	json_rpc	1	gateway	the gateway's tool-reference validation
@@ -74,6 +75,8 @@ src/gateway/meta_mcp/visibility.rs	withheld_surfaced_in	json_rpc	1	gateway	the g
 src/gateway/meta_mcp/visible/absent.rs	absent_name	json_rpc	1	gateway	the gateway's absent-name answer
 src/gateway/meta_mcp_helpers.rs	extract_required_str	json_rpc	1	gateway	the gateway's argument parsing
 src/gateway/meta_mcp_helpers.rs	parse_tool_arguments_cow	json_rpc	2	gateway	the gateway's argument parsing
+src/gateway/programs/mod.rs	admit	json_rpc	1	gateway	the gateway's limit on running programs
+src/gateway/programs/mod.rs	run	json_rpc	3	gateway	the gateway cannot run or resume the program; a call's own error stays inside its answer
 src/gateway/router/direct_guards.rs	run	json_rpc	1	gateway	a direct-route guard refusal
 src/gateway/router/inflight_calls.rs	explicitly_cancellable	literal	1	gateway	the gateway's client-cancel error
 src/gateway/search_disclosure.rs	parse_detail	json_rpc	1	gateway	the gateway's search argument validation

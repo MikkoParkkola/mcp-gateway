@@ -1,0 +1,5 @@
+# file	fn	needle	count (generated; see delivery_framing.rs)
+src/gateway/meta_mcp/invoke/relay_catalogue.rs	forward_catalogue	error_response_preserving_status	1
+src/gateway/meta_mcp/program_call.rs	refuse	Error::json_rpc	1
+src/gateway/programs/mod.rs	admit	Error::json_rpc	1
+src/gateway/programs/mod.rs	run	Error::json_rpc	3

@@ -7,10 +7,12 @@ src/gateway/router/backend_choke.rs	1	by-design	the per-backend route's view reg
 src/gateway/meta_mcp/invoke/dispatch.rs	1	by-design	refuse_name_clash: a name that is both a registry backend and the provider is refused for every caller alike, unscoped by design (not-fixed register row 344)
 src/gateway/meta_mcp/admission.rs	1	not-a-call-path	gateway_reload_capabilities: whether a provider is configured at all, for an admin tool
 src/gateway/meta_mcp/counting.rs	1	listing	tool counts per configured server for listings, which judge visibility themselves
+src/gateway/meta_mcp/data_exits.rs	1	by-design	the provider's registration name only: whether a call's target is a capability or a server
 src/gateway/meta_mcp/events_hook.rs	4	not-a-call-path	events and watch catalogue wiring, reload notices: no caller's call
 src/gateway/meta_mcp/handlers.rs	1	listing	the initialize guide, gated by admits_backend
 src/gateway/meta_mcp/invoke/admin.rs	1	not-a-call-path	admin statistics: total tool count
 src/gateway/meta_mcp/invoke/egress.rs	1	not-a-call-path	the whole gateway's target name set for egress rules, not a judgment of the called name
+src/gateway/meta_mcp/program_call.rs	1	by-design	the shape of a tool this caller's own view already showed (kit_fits asks tool_visible_to first; a search lists only visible matches)
 src/gateway/meta_mcp/search.rs	4	listing	search results, filtered per tool; search under a hidden provider is pinned by search_lists_no_tool_of_a_hidden_provider
 src/gateway/meta_mcp/session_tools.rs	1	listing	visible tool count after a state change, filtered per tool by shows_tool
 src/gateway/meta_mcp/spec_preview.rs	3	listing	spec preview listing and lookup, gated by the routing profile and per tool

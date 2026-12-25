@@ -770,3 +770,26 @@ fn an_imported_write_carries_its_proposed_way_back() {
     assert_eq!(mail[0].effect, gateway_undo::Effect::Cannot);
     assert!(block("note_get").is_none());
 }
+
+/// The parameters a path gives all its operations reach each of them, the
+/// operation's own replaces the path's, and other keys are no operation.
+#[test]
+fn a_paths_shared_parameters_reach_its_operations() {
+    let made = OpenApiConverter::new()
+        .convert_string(
+            r#"{"openapi": "3.0.0", "info": {"title": "t", "version": "1"},
+      "paths": {"/notes/{id}": {"summary": "One note", "x-team": {"a": 1},
+        "parameters": [{"name": "id", "in": "path", "required": true, "description": "from the path"},
+                       {"name": "lang", "in": "query", "description": "a language"}],
+        "get": {"operationId": "note_get", "parameters": [
+          {"name": "id", "in": "path", "required": true, "description": "its own"}]}}}}"#,
+        )
+        .expect("converts");
+    assert_eq!(made.len(), 1);
+    let yaml = &made[0].yaml;
+    assert!(
+        yaml.contains("its own") && yaml.contains("a language"),
+        "{yaml}"
+    );
+    assert!(!yaml.contains("from the path"), "{yaml}");
+}

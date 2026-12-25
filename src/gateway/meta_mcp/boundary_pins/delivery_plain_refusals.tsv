@@ -6,6 +6,8 @@ src/gateway/meta_mcp/admission.rs	mark_management_dispatch	Error::Protocol(..)	1
 src/gateway/meta_mcp/admission.rs	mark_management_dispatch	Error::Protocol(..)	2	not-a-decision	client-protocol rejection: no session, or a routing profile the caller named that does not exist
 src/gateway/meta_mcp/admission.rs	mark_management_dispatch	Error::Protocol(..)	3	not-a-decision	client-protocol rejection: no session, or a routing profile the caller named that does not exist
 src/gateway/meta_mcp/admission_plan.rs	authorize_code_mode_plan	Error::BackendNotFound(..)	1	composite-or-replay	a plan step's absence: the per-step gate answers it on a fresh call (raised), a replay meets it
+src/gateway/meta_mcp/data_exit_question.rs	data_exit_gate	via refuse (closure)	1	not-a-decision	client-protocol rejection: an answer to a question no longer open
+src/gateway/meta_mcp/data_exit_question.rs	declined	via refuse (closure)	1	recorded	src/gateway/meta_mcp/data_exit_question.rs::declined
 src/gateway/meta_mcp/invoke/admin.rs	get_cost_report	Error::Config(..) wrapped	1	recorded	src/gateway/meta_mcp/invoke/admin.rs::get_cost_report
 src/gateway/meta_mcp/invoke/admin.rs	get_cost_report	Error::Config(..) wrapped	2	recorded	src/gateway/meta_mcp/invoke/admin.rs::get_cost_report
 src/gateway/meta_mcp/invoke/chokepoint.rs	authorize_requested_target	Error::ToolNotFound(..)	1	recorded	src/gateway/router/handlers/dispatch_tools_call/route_stage.rs::authorize_call_targets
@@ -41,6 +43,12 @@ src/gateway/meta_mcp/invoke/propagation.rs	resolve_caller_credential_as	via refu
 src/gateway/meta_mcp/invoke/propagation.rs	resolve_caller_credential_as	via refuse (closure)	5	not-a-decision	configuration the operator has not finished, or a credential mint failure (the code's own note)
 src/gateway/meta_mcp/invoke/propagation.rs	resolve_caller_credential_as	via refuse (closure)	6	not-a-decision	configuration the operator has not finished, or a credential mint failure (the code's own note)
 src/gateway/meta_mcp/invoke/stored_proof.rs	unminted_refusal	Error::Config(..)	1	feeds	built by a refusal-named function the refusal scan classifies at each call
+src/gateway/meta_mcp/program_call.rs	run_program	via refuse (closure)	1	not-a-decision	client-protocol rejection: the arguments ask for no program this gateway can run for this caller; nothing is sent
+src/gateway/meta_mcp/program_call.rs	run_program	via refuse (closure)	2	not-a-decision	client-protocol rejection: the arguments ask for no program this gateway can run for this caller; nothing is sent
+src/gateway/meta_mcp/program_call.rs	run_program	via refuse (closure)	3	not-a-decision	client-protocol rejection: the arguments ask for no program this gateway can run for this caller; nothing is sent
+src/gateway/meta_mcp/program_call.rs	run_program	via refuse (closure)	4	not-a-decision	client-protocol rejection: the arguments ask for no program this gateway can run for this caller; nothing is sent
+src/gateway/meta_mcp/program_call.rs	run_program	via refuse (closure)	5	not-a-decision	client-protocol rejection: the arguments ask for no program this gateway can run for this caller; nothing is sent
+src/gateway/meta_mcp/program_call.rs	run_program	via refuse (closure)	6	not-a-decision	client-protocol rejection: the arguments ask for no program this gateway can run for this caller; nothing is sent
 src/gateway/meta_mcp/search.rs	list_tools_single_server	Error::BackendNotFound(..)	1	not-a-decision	a backend the caller may reach that the registry does not hold: a true absence
 src/gateway/meta_mcp/search.rs	list_tools_single_server	Error::BackendNotFound(..)	2	not-a-decision	the caller's credential did not resolve: a failed mint, not a decision about the caller
 src/gateway/meta_mcp/search.rs	list_tools_single_server	Error::BackendNotFound(..) wrapped	1	recorded	src/gateway/meta_mcp/search.rs::list_tools_single_server

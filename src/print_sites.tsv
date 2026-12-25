@@ -150,3 +150,14 @@ T	src/registry/mod.rs	Registry::build_index	-	only production callers are comman
 T	src/trust/provenance_public_cli.rs	emit_line	-	the provenance public-key subcommand
 T	src/validator/cli_handler.rs	collect_capability_files	-	the validate subcommand
 T	src/validator/cli_handler.rs	run_validate_command	-	the validate subcommand
+P	crates/gateway-migrate/examples/carried.rs	main	eprintln!("name a gateway and its configurations")	a developer example run by hand; its output is the result
+P	crates/gateway-migrate/examples/carried.rs	main	println!("{line}")	a developer example run by hand; its output is the result
+P	crates/gateway-race/src/load.rs	run	println!("{report}")	the race tool run by hand; its report is the result
+P	crates/gateway-race/src/main.rs	main	eprintln!("{problem}")	the race tool run by hand; its usage error
+P	crates/gateway-race/src/tool.rs	over_stdio	tokio::io::stdout()	the race tool as a test MCP server: its stdio transport
+P	crates/gateway-undo/examples/openapi_ways_back.rs	main	eprintln!("{path}: not readable as JSON")	a developer example run by hand; its output is the result
+P	crates/gateway-undo/examples/openapi_ways_back.rs	main	println!("writes {total}, with a proposal {found}: {all:?}")	a developer example run by hand; its output is the result
+P	crates/gateway-undo/examples/openapi_ways_back.rs	main	println!("{n:>7}  {reason}")	a developer example run by hand; its output is the result
+P	crates/gateway-undo/examples/openapi_ways_back.rs	main	println!("{path} {here:?}")	a developer example run by hand; its output is the result
+P	crates/gateway-undo/examples/openapi_ways_back.rs	main	println!("{} {}: {}" , proposal . method , proposal . path , serde_json :: to_string (& proposal . block) . unwrap_or_default ())	a developer example run by hand; its output is the result
+P	crates/gateway-undo/examples/undo_stdio.rs	say	std::io::stdout()	a developer example: its stdio transport

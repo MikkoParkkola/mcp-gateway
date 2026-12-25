@@ -43,6 +43,8 @@ const FORBIDDEN_SITES: &[(&str, usize)] = &[
         "gateway::meta_mcp::caller_forward::MetaMcp::scope_refusal",
         1,
     ),
+    // A send that needs a person's yes and has none, at the chokepoint.
+    ("gateway::meta_mcp::data_exits::held", 1),
     // The request firewall's verdict on the outbound request, before the send.
     (
         "gateway::meta_mcp::invoke::chokepoint::MetaMcp::rescan_outbound",
@@ -212,6 +214,8 @@ const GATEWAY_REFUSED_SITES: &[(&str, usize)] = &[
         "gateway::meta_mcp::invoke::policy::MetaMcp::refuse_unattested_plan",
         1,
     ),
+    // A write that cannot be undone and was not agreed to, before the send.
+    ("gateway::undo::hook::refused", 1),
     // A chain step's refusal rebuilt with its index and its own code.
     ("gateway::meta_mcp::search::chain_exec::step_failure", 1),
 ];

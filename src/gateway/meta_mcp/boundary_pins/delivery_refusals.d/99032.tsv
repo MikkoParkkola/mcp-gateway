@@ -1,0 +1,2 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/gateway/meta_mcp/data_exits.rs	held	Error::Forbidden{}	1	recorded	sealed refusal, recorded at the outlet

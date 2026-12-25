@@ -16,3 +16,4 @@ src/gateway/meta_mcp/invoke/send_timer.rs	never_sent	1	0	excluded	a classifier: 
 src/gateway/meta_mcp/invoke/stored_proof.rs	lift_deferred	0	1	marks	a deferred lift refused at its serving point: nothing replayed, nothing sent
 src/gateway/meta_mcp/invoke/stored_proof.rs	prove_target_live	1	0	excluded	the repeated-task account check: runs outside any invocation and records no call
 src/gateway/meta_mcp/search.rs	asking	1	0	excluded	a meta tool refusing its own arguments (the plan argument parse): a composite task is not marked
+src/gateway/meta_mcp/data_exit_question.rs	stopped	0	1	marks	a data-exit question, or its answer refused: marks the worker's round

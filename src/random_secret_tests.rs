@@ -193,7 +193,7 @@ const ID_CALLERS: &[(&str, usize)] = &[
     ("src/backend/ops.rs", 2),
     ("src/capability/executor/cli_run.rs", 1),
     ("src/capability/executor/jsonrpc.rs", 1),
-    ("src/capability/executor/mod.rs", 2),
+    ("src/capability/executor/mod.rs", 1),
     ("src/config_persistence_journal_v2_drain.rs", 1),
     ("src/config_reload/grant_audit.rs", 1),
     ("src/events/backend_source.rs", 1),
@@ -207,6 +207,11 @@ const ID_CALLERS: &[(&str, usize)] = &[
     ("src/gateway/streaming.rs", 1),
     ("src/gateway/trace.rs", 1),
     ("src/gateway/ui/cli_login/attempts.rs", 1),
+    // The idempotency key of one call an undo makes.
+    ("src/gateway/ui/undo.rs", 1),
+    // A write's undo id (its owner is checked), and the code a caller repeats
+    // to agree to a write that cannot be undone, bound to that caller's call.
+    ("src/gateway/undo/keeper.rs", 1),
     ("src/gateway/webhooks/mod.rs", 1),
     // The install id, and publish_private's scratch file name (a temp file, not a secret).
     ("src/heartbeat.rs", 2),

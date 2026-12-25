@@ -17,8 +17,45 @@ pub(crate) struct OpenApiSpec {
     pub(crate) swagger: Option<String>,
     pub(crate) info: OpenApiInfo,
     pub(crate) servers: Option<Vec<OpenApiServer>>,
-    pub(crate) paths: HashMap<String, HashMap<String, OpenApiOperation>>,
+    pub(crate) paths: HashMap<String, OpenApiPathItem>,
     pub(crate) components: Option<OpenApiComponents>,
+}
+
+/// One path: its operations by method, each with the parameters the path
+/// gives them all put before its own. Any key that is no HTTP method
+/// (`summary`, `servers`, an `x-` extension) names no operation.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "HashMap<String, Value>")]
+pub(crate) struct OpenApiPathItem {
+    pub(crate) operations: HashMap<String, OpenApiOperation>,
+}
+
+impl TryFrom<HashMap<String, Value>> for OpenApiPathItem {
+    type Error = serde_json::Error;
+
+    fn try_from(mut item: HashMap<String, Value>) -> Result<Self, Self::Error> {
+        let shared: Vec<OpenApiParameter> = item
+            .remove("parameters")
+            .map_or_else(|| Ok(Vec::new()), serde_json::from_value)?;
+        let mut operations = HashMap::new();
+        for (method, value) in item {
+            if !is_http_method(&method) {
+                continue;
+            }
+            let mut operation: OpenApiOperation = serde_json::from_value(value)?;
+            operation.parameters.splice(0..0, shared.iter().cloned());
+            operations.insert(method, operation);
+        }
+        Ok(Self { operations })
+    }
+}
+
+/// True if `method` is one of the HTTP operation verbs `OpenAPI` uses.
+fn is_http_method(method: &str) -> bool {
+    matches!(
+        method.to_ascii_lowercase().as_str(),
+        "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "trace"
+    )
 }
 
 #[derive(Debug, Deserialize)]

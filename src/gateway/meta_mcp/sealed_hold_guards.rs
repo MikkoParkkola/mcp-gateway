@@ -447,6 +447,8 @@ fn callers_of(name: &str) -> Vec<String> {
 /// matrix rows.
 const MINT_SITES: &[&str] = &[
     "gateway/meta_mcp/confirmation.rs",
+    // Its slot rows are in router/data_exits_tests.rs.
+    "gateway/meta_mcp/data_exit_question.rs",
     "gateway/meta_mcp/invoke/continuation.rs",
     "gateway/meta_mcp/task_confirmation.rs",
 ];

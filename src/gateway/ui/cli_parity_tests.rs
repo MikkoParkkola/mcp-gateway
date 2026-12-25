@@ -463,6 +463,12 @@ const CONFIG_WRITES: &[WriteSite] = &[
         LocalOnly(CLIENT_CONFIG),
     ),
     site(
+        "src/commands/migrate/undo.rs",
+        "store",
+        ATOMIC,
+        PartB(8, "keeps the way back of a config move"),
+    ),
+    site(
         "src/commands/protocol_import.rs",
         "write_atomic",
         ATOMIC,

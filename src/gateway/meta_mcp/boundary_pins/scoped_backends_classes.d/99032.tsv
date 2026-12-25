@@ -1,0 +1,3 @@
+# file, fn, op, class (see scoped_backends_classes.tsv)
+src/gateway/meta_mcp/data_exits.rs	unvouched_server	all_for	Visibility
+src/gateway/meta_mcp/program_call.rs	known_tool	get_for	Visibility

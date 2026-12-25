@@ -16,7 +16,8 @@ use crate::cli::stdout::println;
 use crate::cli_support::shown;
 use crate::commands::confirm::{Consent, confirm};
 use crate::commands::{CliExit, fail};
-use crate::config_persistence::{FileMode, Symlink, write_atomic};
+use crate::config::{UnreadConfig, read_recovery_text};
+use crate::config_persistence::{FileMode, Symlink};
 
 /// One move.
 #[derive(Serialize, Deserialize, Clone)]
@@ -49,12 +50,18 @@ fn path_of(config: &Path) -> PathBuf {
 
 fn load(config: &Path) -> Result<Vec<Record>, String> {
     let path = path_of(config);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
+    // It holds earlier configs, secrets included, and going back writes one of
+    // them as gateway.yaml: the rule of a recovery file.
+    let text = match read_recovery_text(&path) {
+        Ok(Some(text)) => text,
+        Ok(None) => return Ok(Vec::new()),
+        Err(
+            UnreadConfig::Refused(why)
+            | UnreadConfig::Failed(why)
+            | UnreadConfig::NotTheConfig(why),
+        ) => return Err(why),
     };
-    let records: Records = serde_json::from_str(&text).map_err(|_| {
+    let records: Records = serde_json::from_str(text.expose_str()).map_err(|_| {
         format!(
             "{} is damaged; the way back cannot be read from it",
             path.display()
@@ -80,7 +87,14 @@ fn store(config: &Path, moves: Vec<Record>) -> Result<(), String> {
         };
         serde_json::to_vec(&records)
             .map_err(std::io::Error::other)
-            .and_then(|bytes| write_atomic(&path, &bytes, FileMode::Private, Symlink::Replace))
+            .and_then(|bytes| {
+                crate::config_persistence::write_atomic(
+                    &path,
+                    &bytes,
+                    FileMode::Private,
+                    Symlink::Replace,
+                )
+            })
     };
     done.map_err(|e| format!("{}: {e}", path.display()))
 }

@@ -85,6 +85,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "operator-named client cert, key and CA for one request (#1832); the mode-checked read is lib-internal, widening it was declined",
     ),
     (
+        "src/commands/migrate.rs",
+        "operator-named configuration files of another gateway, read once, size-capped, and never written; a value moved into gateway.yaml goes through the config writer",
+    ),
+    (
         "src/commands/regular_file.rs",
         "gateway.yaml read for reports that write nothing: doctor's key names (after Config::load's mode-checked read; never values) and the upgrade dry run's URL-key report (line numbers and backend names, never values); the upgrade rewrite itself reads under the config lock through the guard; opened as the loader opens it (O_NONBLOCK|O_NOCTTY, follows a symlink), regular files only, no size limit",
     ),
@@ -515,6 +519,14 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     (
         "src/security/transparency_log_session.rs",
         "reads audit log segments for one session's entries; no secret",
+    ),
+    (
+        "src/gateway/programs/kits.rs",
+        "kit files from code_mode.kits_dir: a learned program and its evidence, size-capped; no secret",
+    ),
+    (
+        "src/security/data_exits/mod.rs",
+        "the saved marks (hashes of caller names, no contents) and the user-named destinations, one per line; no secret",
     ),
     (
         "src/security/transparency_log_verify.rs",

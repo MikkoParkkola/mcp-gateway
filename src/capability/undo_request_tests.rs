@@ -29,7 +29,8 @@ undo:
   rules:
     - effect: update
       item: {id: "{args.id}"}
-      read: {request: read, args: {id: "{item.id}"}}
+      read: {request: read, arguments: {id: "{item.id}"}}
+      undo: {tool: note_update, arguments: {id: "{item.id}", text: "{before.text}"}}
       changes: {text: text}
 "#;
 

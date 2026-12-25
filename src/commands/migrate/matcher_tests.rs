@@ -43,8 +43,10 @@ fn the_crate_reads_a_finished_file_as_the_gateway_does() {
         let tree: Value = super::parse(&text).unwrap();
         let config = Config::from_file_text(&text).unwrap();
         let policy = ToolPolicy::from_config(&config.security.tool_policy);
-        let keys =
-            crate::gateway::auth::ResolvedAuthConfig::from_config(&config.auth, "test-record-key");
+        let keys = crate::gateway::auth::ResolvedAuthConfig::from_config(
+            &config.auth,
+            "a-record-key-of-32-bytes-or-more",
+        );
         let client = keys.validate_token(secret).unwrap();
         let dest = Dest::new(&tree);
         for server in ["one", "two"] {

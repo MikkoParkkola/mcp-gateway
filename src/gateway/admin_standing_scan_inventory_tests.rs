@@ -268,6 +268,12 @@ const ADMIN_READERS: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "is_gateway_admin",
+        "src/gateway/ui/undo.rs",
+        1,
+        "Gateway: whether the asker sees and undoes everyone's writes",
+    ),
+    (
+        "is_gateway_admin",
         "src/gateway/router/backend_handlers/costs.rs",
         1,
         "Gateway: /api/costs",

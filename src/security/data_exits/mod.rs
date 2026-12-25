@@ -94,12 +94,8 @@ impl DataExits {
     /// # Errors
     /// What the call needs a yes for.
     pub fn admit(&self, who: &Who, call: &Call<'_>) -> Result<(), Ask> {
-        let named = self.user_named();
-        let mut ledger = self.ledger.lock();
-        let good = |to: &Destination| named.iter().any(|entry| entry.covers(to));
-        let verdict = ledger.admit(who, call, now(), &good, !self.enforces());
-        self.keep(&mut ledger);
-        drop(ledger);
+        let (verdict, unwritten) = self.judge(who, call);
+        self.log_unwritten(unwritten);
         let (decision, reason) = match &verdict {
             Verdict::Pass => ("pass", "none"),
             Verdict::Ask(ask) if self.enforces() => ("held", ask.reason.as_str()),
@@ -123,6 +119,17 @@ impl DataExits {
         if self.enforces() { Err(ask) } else { Ok(()) }
     }
 
+    /// The ledger's verdict, and why its marks could not be written. Nothing
+    /// is logged here: the ledger is locked.
+    fn judge(&self, who: &Who, call: &Call<'_>) -> (Verdict, Option<std::io::Error>) {
+        let named = self.user_named();
+        let good = |to: &Destination| named.iter().any(|entry| entry.covers(to));
+        let mut ledger = self.ledger.lock();
+        let verdict = ledger.admit(who, call, now(), &good, !self.enforces());
+        let unwritten = self.keep(&mut ledger);
+        (verdict, unwritten)
+    }
+
     /// Which of `calls`, made in this order, need a yes. A plan made before
     /// any outside text was read vouches for its own destinations.
     #[must_use]
@@ -140,7 +147,9 @@ impl DataExits {
     pub fn shown(&self, who: &Who, call: &Call<'_>, result: Option<&Value>) {
         let mut ledger = self.ledger.lock();
         ledger.shown(who, call, result);
-        self.keep(&mut ledger);
+        let unwritten = self.keep(&mut ledger);
+        drop(ledger);
+        self.log_unwritten(unwritten);
     }
 
     /// The caller's user said yes to exactly `call`.
@@ -158,11 +167,10 @@ impl DataExits {
     }
 
     /// Write the marks down when they changed: at most twice for one caller.
-    /// Under the ledger's lock, so an older copy never lands on a newer one.
-    fn keep(&self, ledger: &mut Ledger) {
-        let Some(saved) = ledger.unsaved() else {
-            return;
-        };
+    /// Under the ledger's lock, so an older copy never lands on a newer one;
+    /// a failure is handed back, to be logged once the lock is released.
+    fn keep(&self, ledger: &mut Ledger) -> Option<std::io::Error> {
+        let saved = ledger.unsaved()?;
         let written = serde_json::to_vec(&saved)
             .map_err(std::io::Error::other)
             .and_then(|bytes| {
@@ -174,13 +182,22 @@ impl DataExits {
                 )
             });
         match written {
-            Ok(()) => ledger.kept(),
+            Ok(()) => {
+                ledger.kept();
+                None
+            }
             // Tried again at the next call; the marks hold until a restart.
-            Err(error) => warn!(
+            Err(error) => Some(error),
+        }
+    }
+
+    fn log_unwritten(&self, error: Option<std::io::Error>) {
+        if let Some(error) = error {
+            warn!(
                 %error,
                 path = %self.state_file.display(),
                 "Data exits: the marks could not be written, so a restart would forget them"
-            ),
+            );
         }
     }
 
@@ -300,4 +317,5 @@ pub fn wording(call: (&str, &str), ask: &Ask) -> String {
 
 #[cfg(tp4)]
 #[cfg(test)]
+#[path = "data_exits_tests.rs"]
 mod tests;

@@ -287,13 +287,11 @@ fn payload_of(result: &Value) -> Option<std::borrow::Cow<'_, Value>> {
     if let Some(value) = result.get("structuredContent") {
         return Some(Cow::Borrowed(value));
     }
-    let Some(content) = result.get("content").and_then(Value::as_array) else {
+    if result
+        .get("content")
+        .is_none_or(|content| !content.is_array())
+    {
         return Some(Cow::Borrowed(result));
-    };
-    let [only] = content.as_slice() else {
-        return None;
-    };
-    serde_json::from_str(only.get("text")?.as_str()?)
-        .ok()
-        .map(Cow::Owned)
+    }
+    crate::protocol::tool_result_payload(result).map(Cow::Owned)
 }

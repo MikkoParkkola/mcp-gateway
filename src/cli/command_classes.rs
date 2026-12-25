@@ -230,6 +230,8 @@ pub(crate) const NEITHER: &[&str] = &[
     "trust inspect",
     "trust lab evaluate",
     "trust validate",
+    "undo list",
+    "undo plan",
     "validate",
 ];
 

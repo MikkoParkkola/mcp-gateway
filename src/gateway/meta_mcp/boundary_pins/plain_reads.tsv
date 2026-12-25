@@ -79,7 +79,7 @@ src/fs_lock_windows.rs	open_exclusive	.open	1	no-content	Windows: opens a lock s
 src/fs_lock_windows.rs	open_existing	.open	1	no-content	Windows: opens an existing lock sidecar to hold the lock; its bytes are never read
 src/gateway/health_metrics/memory.rs	bytes_from	fs::read_to_string	1	not-config	process statistics under /proc
 src/gateway/meta_mcp/chain_interim.rs	plan_chain_resume	.open	1	not-a-file	opens a sealed continuation token with the keyring; no file is opened
-src/gateway/meta_mcp/confirmation.rs	redeem_confirmation	.open	1	not-a-file	opens a sealed continuation token with the keyring; no file is opened
+src/gateway/meta_mcp/confirmation.rs	redeem_for	.open	1	not-a-file	opens a sealed continuation token with the keyring; no file is opened
 src/gateway/meta_mcp/invoke/continuation.rs	redeem_retry	.open	1	not-a-file	opens a sealed continuation token with the keyring; no file is opened
 src/gateway/meta_mcp/sealed_hold.rs	reopens	.open	1	not-a-file	opens a sealed continuation token with the keyring; no file is opened
 src/gateway/meta_mcp/search/chain_exec.rs	execute_chain	.open	1	not-a-file	opens a sealed continuation token with the keyring; no file is opened
@@ -175,3 +175,7 @@ src/trust/provenance_public_cli.rs	verify_receipt	fs::read_to_string	3	not-confi
 src/validator/cli_handler.rs	run_validate_command	fs::read_to_string	1	not-config	capability YAML being validated; public
 src/win_acl.rs	create_file_private	.open	1	write-only	Windows: creates an owner-only file; reads nothing
 src/cli_support/init.rs	same_sample	File::open	1	no-content	Windows sample identity check before rolling back this init attempt
+src/commands/migrate.rs	files	fs::read	1	not-config	another gateway's files, named by the operator, size-capped, read once
+src/gateway/programs/kits.rs	read	fs::read_to_string	1	not-config	a kit file: a learned program, size-capped
+src/security/data_exits/mod.rs	load	fs::read	1	not-config	the saved marks: hashes of caller names
+src/security/data_exits/mod.rs	user_named	fs::read	1	not-config	destinations the user named, one on each line

@@ -30,3 +30,4 @@ count	RpcError::of_frame	src/gateway/outbound/http.rs	1
 count	RpcError::of_frame	src/gateway/router/helpers.rs	1
 count	RpcError::of_value	src/gateway/outbound/http.rs	1
 count	RpcError::of_value	src/gateway/router/helpers.rs	1
+is_error	src/gateway/programs/answer.rs	failed	1	other-route
