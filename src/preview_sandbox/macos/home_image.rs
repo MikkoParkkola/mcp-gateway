@@ -284,7 +284,8 @@ enum Ran {
 pub(crate) enum Detached {
     /// The plain detach succeeded.
     Plain,
-    /// The plain one failed or ran out of time; the forced one succeeded.
+    /// The plain one failed or ran out of time; the forced one succeeded, or
+    /// a plain one after it finished what it left.
     Forced,
     /// Neither did; the image may still be attached.
     Failed,
@@ -686,6 +687,7 @@ fn detach_disk(
     if !still_here {
         return Detached::Failed;
     }
+    let end = Instant::now() + tool.forced;
     let forced = tool.run(
         &[
             "detach".as_ref(),
@@ -696,9 +698,18 @@ fn detach_disk(
         tool.forced,
     );
     if forced == Ran::Ok {
-        Detached::Forced
-    } else {
-        Detached::Failed
+        return Detached::Forced;
+    }
+    // A refused forced detach can have unmounted the volume and left its
+    // disk busy for a few seconds (measured on macOS 26.7.3 under load). The
+    // plain tries then finish it, each behind its own fresh read, for as long
+    // as the forced detach's own time lasts; force is never used again.
+    loop {
+        match plain_tries(tool, dir, disk, end).0 {
+            Plain::Detached => return Detached::Forced,
+            Plain::Refused if Instant::now() < end => {}
+            Plain::Refused | Plain::NotTried => return Detached::Failed,
+        }
     }
 }
 

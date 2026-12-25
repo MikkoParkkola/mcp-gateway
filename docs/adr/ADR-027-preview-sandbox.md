@@ -393,7 +393,10 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   sampled at the mount point both on that one entry. Every plain detach first takes a fresh read that
   must list our image exactly once with that disk, mounted at our mount point or attached with no
   mount. A forced detach comes only after at least one plain detach was tried and refused, and needs a
-  fresh read as strict as the attach's, plus our volume still mounted here; when no read authorized a
+  fresh read as strict as the attach's, plus our volume still mounted here. It runs once. Refused, it can
+  still have unmounted the volume and left the disk busy for up to about 3 s (macOS 26.7.3 under load: 8 of
+  320 forced detaches, each finished by a later detach), so the plain tries go on after it, each behind its
+  own fresh read, until the forced detach's own 5 s are up. When no read authorized a
   plain detach, the teardown fails and can be called again. This closes the reused-disk-number
   residual. What remains is the short gap between that read and the detach itself.
   *The teardown rule.* The image file and its folder are removed only with evidence, and evidence has
