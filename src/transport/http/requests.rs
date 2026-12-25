@@ -487,10 +487,7 @@ impl HttpTransport {
         let answer = self
             .read_answer_unscrubbed(request, response, message_url, identity_key, waiting)
             .await;
-        match self.needles.get() {
-            Some(needles) => crate::security::needles::scrub_answer(needles, answer),
-            None => answer,
-        }
+        answer
     }
 
     /// [`Self::read_answer`] before the scrub: every body is parsed here.
