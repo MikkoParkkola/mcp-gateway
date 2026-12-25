@@ -86,12 +86,11 @@ impl ResponseCache {
     }
 
     /// [`Self::take_if`], counted as an eviction.
-    pub(super) fn evict_if(&self, key: &str, when: impl FnOnce(&CachedResponse) -> bool) -> bool {
+    pub(super) fn evict_if(&self, key: &str, when: impl FnOnce(&CachedResponse) -> bool) {
         let taken = self.take_if(key, when);
         self.stats
             .evictions
             .fetch_add(u64::from(taken), Ordering::Relaxed);
-        taken
     }
 
     /// Evict expired entries. The gateway's 60 s sweep calls it, so a gateway
