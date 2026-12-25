@@ -192,6 +192,25 @@ fn a_dependency_from_outside_the_registry_refuses_the_fetch() {
     });
 }
 
+/// FETCH.3. Kills "a `file:` dependency on a folder inside the home is let
+/// through": npm may read that folder and locks it as a link, without a word,
+/// so the lock check alone refuses it. The trust folder stands in for any
+/// folder there, named from where npm would put the package.
+#[test]
+fn a_dependency_on_a_folder_in_the_home_is_refused_at_the_lock_check() {
+    let Some(npx) = npxs().into_iter().next() else {
+        return;
+    };
+    on_rig(|rig| async move {
+        let source = format!("file:../../../{TRUST}");
+        let fake = package("mcp-needs", SERVER, &depending_on(&source));
+        let refusal = fetched(&rig, &npx, &["mcp-needs"], fake).await;
+        let said = refusal.expect_err("refused").to_string();
+        assert!(said.contains("the fetch's lock check ("), "{said}");
+        assert_eq!(rig.previews(), Vec::<PathBuf>::new(), "the home is gone");
+    });
+}
+
 /// FETCH.3. Kills "a package that needs a build gets one": its install script
 /// would write the file its bin loads. The fetch leaves it unbuilt, and the
 /// preview fails where that shows: the run ends naming the missing file.

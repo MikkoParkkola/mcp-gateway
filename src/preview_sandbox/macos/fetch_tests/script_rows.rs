@@ -8,6 +8,7 @@
 use std::os::unix::fs::PermissionsExt as _;
 use std::process::Command;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 
@@ -166,6 +167,37 @@ fn a_survivor_refuses_the_run_and_is_listed_by_pid() {
         assert!(detached.status.success(), "{detached:?}");
         std::fs::remove_dir(&home).expect("the bare mount point");
         std::fs::remove_dir_all(kept.path()).expect("the folder");
+    });
+}
+
+/// The pid that [`kills_one`] names next.
+static NEXT_KILLED: AtomicU32 = AtomicU32::new(412);
+
+/// A scan that settled after it killed one process, another at every call.
+fn kills_one(_: &str, _: Kill, _: scan::Preview) -> Scanned {
+    Scanned {
+        killed: vec![NEXT_KILLED.fetch_add(1, Ordering::Relaxed)],
+        clean: true,
+        ..Scanned::default()
+    }
+}
+
+/// Kills "only the run's killed processes are named": those of both fetch
+/// steps are in the preview's end, and in what it tells before the detach,
+/// which is all an answer has when the detach is slower than its limit.
+#[test]
+fn an_end_names_what_the_fetch_killed_even_before_the_detach() {
+    on_rig(|rig| async move {
+        let tree = Tree::new(&rig, "row-killed", ":", LOCKS, INSTALLS);
+        let started = start(&rig, &tree, 0, kills_one).await;
+        let preview = started.expect("the fetch and the start").preview;
+        let known = preview.known();
+        let ended = preview.finish().await;
+        assert!(ended.clean, "{ended:?}");
+        assert_eq!(ended.killed, [412, 413]);
+        let told = known.so_far();
+        assert!(told.home_unconfirmed, "told before the detach: {told:?}");
+        assert_eq!(told.killed, [412, 413]);
     });
 }
 
