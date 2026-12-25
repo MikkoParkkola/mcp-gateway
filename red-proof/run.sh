@@ -7,8 +7,8 @@
 # they are in commit KO, build the lib test parts PARTS (a comma list), put the
 # files back, then run every added row of those parts on its own. Each ROW
 # named must fail and every other row must pass; the exit status is 1 when any
-# row did not. KO = HEAD with no ROW is the green run on the code as it is; it
-# also runs every library test.
+# row did not, or ran for five minutes. KO = HEAD with no ROW is the green run on
+# the code as it is; it also runs the held-list row twenty times.
 set -uo pipefail
 
 ko="$1"
@@ -63,11 +63,15 @@ for entry in "${rows[@]}"; do
       want=FAILED
     fi
   done
-  if "$bin" --exact "$row" --quiet >"$out/row.log" 2>&1; then
+  timeout 300 "$bin" --exact "$row" --quiet >"$out/row.log" 2>&1
+  ended=$?
+  if [ "$ended" -eq 0 ]; then
     got=ok
     green=$((green + 1))
   else
     got=FAILED
+    # A hang is no red: a row must end by itself.
+    [ "$ended" -ne 124 ] || got=HUNG
     red=$((red + 1))
   fi
   echo "$got (wanted $want) ${row##*::}"
@@ -83,9 +87,12 @@ done
 echo "summary $ko: $red failed, $green passed"
 
 if [ "$ko" = HEAD ]; then
-  # Every library test, so no kept table of source sites is left to a hand-picked list.
-  for part in 1 2 3 4 5; do
-    python3 scripts/ci/shard_tests.py with-home -- "$out/p$part/lib-tests-p$part" --quiet || status=1
+  # The row that hung under knock-outs 6 and 7, twenty times: it must not hang or fail here either.
+  held=gateway::ui::decisions::tests::accept_sweep::an_accepts_answer_is_remembered_before_its_item_leaves_the_list
+  for n in $(seq 20); do
+    timeout 300 "$out/p3/lib-tests-p3" --exact "$held" --quiet >"$out/row.log" 2>&1 ||
+      { status=1; echo "::error::the held-list row failed on try $n"; tail -20 "$out/row.log"; }
   done
+  echo "the held-list row ran 20 times"
 fi
 exit "$status"

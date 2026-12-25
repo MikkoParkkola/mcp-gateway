@@ -6,6 +6,8 @@ name: CI
 # after it), and lints the whole crate. red-proof/run.sh says what each step
 # checks. Run 51716653448 has the green side on the same source: all 12 rows and
 # every library test, but for four that look for jobs this cut-down file lacks.
+# Run 51730053018 has knock-outs 1 to 5. In 6 and 7 one row hung instead of
+# failing; this run has that row's fix, and 6, 7 and the lint again.
 
 on:
   pull_request:
@@ -40,45 +42,10 @@ jobs:
           save-if: false
       - name: "format"
         run: cargo fmt --all -- --check
-      - name: "1 the code before the fix"
+      - name: "green: the decision rows, and the held-list row twenty times"
         if: ${{ !cancelled() }}
         timeout-minutes: 40
-        run: >-
-          red-proof/run.sh 091a0e7209 1,3
-          "src/capability/loader.rs src/capability/verify.rs src/decisions/capability.rs src/decisions/items.rs src/decisions/mod.rs src/gateway/ui/decisions.rs"
-          an_unlisted_malformed_file_is_a_finding_with_no_name
-          an_unparseable_files_reason_is_logged_without_its_value
-          a_tick_from_before_an_accept_does_not_list_its_item_again
-          unlisted_files_that_do_not_parse_are_each_listed_as_not_loadable
-          accepting_an_unlisted_file_that_does_not_parse_says_not_loadable
-      - name: "2 an accept makes every later tick stale"
-        if: ${{ !cancelled() }}
-        timeout-minutes: 30
-        run: >-
-          red-proof/run.sh debb1824a6c88734db9936adb6d7cfe1590dbc35 3
-          src/gateway/ui/decisions.rs
-          a_change_after_an_accept_is_still_listed
-      - name: "3 the retry warning drops the attempt and the error"
-        if: ${{ !cancelled() }}
-        timeout-minutes: 30
-        run: >-
-          red-proof/run.sh 1a29b5a02d5c8a676ee94876e2fe792aad2c1756 4
-          src/gateway/server/startup_owner.rs
-          a_failed_attempt_is_logged_with_its_number_and_its_error
-      - name: "4 a misplaced lock counts as no lock file"
-        if: ${{ !cancelled() }}
-        timeout-minutes: 30
-        run: >-
-          red-proof/run.sh 7fedbe4e5428f64e07f43b8a8c7adb81a05b910c 1
-          src/capability/backend/lock_part.rs
-          a_misplaced_lock_on_disk_keeps_the_record
-      - name: "5 the accept takes the live epoch, not the listed one"
-        if: ${{ !cancelled() }}
-        timeout-minutes: 30
-        run: >-
-          red-proof/run.sh 997d109cf50bd2738d3837cc3776b9244113599c 3
-          src/gateway/ui/decisions/accept.rs
-          a_copy_of_an_accept_dropped_after_its_rename_writes_nothing
+        run: red-proof/run.sh HEAD 3 src/gateway/ui/decisions/accept.rs
       - name: "6 the work is cancelled with the request"
         if: ${{ !cancelled() }}
         timeout-minutes: 30
