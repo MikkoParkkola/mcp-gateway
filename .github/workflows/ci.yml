@@ -42,9 +42,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
+      # Third run: the final tree, 12953d7274 (the line merged in, one file
+      # split). The breaks and the probe ran on 31cdea6160 in run 51780885740.
       - name: Green, the change and the modules around it
         run: |
-          git checkout --detach 31cdea6160
+          git checkout --detach 12953d7274
           cargo fmt --check
           scripts/ci/lib-parts.sh export 1,2,3,4,5 "$RUNNER_TEMP/b"
           status=0
@@ -62,11 +64,11 @@ jobs:
       - name: Lint the library and every test part, warnings denied
         if: ${{ !cancelled() }}
         run: |
-          git checkout --detach 31cdea6160
+          git checkout --detach 12953d7274
           scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
           cargo clippy --lib --bins --no-default-features -- -D warnings
       - name: Three breaks, one row each
-        if: ${{ !cancelled() }}
+        if: false
         run: |
           git checkout --detach 31cdea6160
           python3 -I -c '
@@ -101,7 +103,7 @@ jobs:
           grep -E '^test .*::a_plain_answer_lets_the_staged_value_go \.\.\. FAILED$' "$RUNNER_TEMP/c4.log"
           grep -E '^test .*::s3_.* \.\.\. FAILED$' "$RUNNER_TEMP/c5.log"
       - name: The staged value let go too early turns three rows red
-        if: ${{ !cancelled() }}
+        if: false
         run: |
           git checkout --force --detach 31cdea6160
           python3 -I -c '
@@ -118,7 +120,7 @@ jobs:
           grep -E '^test .*::a_member_the_gateway_wrote_is_not_held \.\.\. ok$' "$RUNNER_TEMP/e4.log"
           grep -E '^test result: FAILED\. 1 passed; 3 failed;' "$RUNNER_TEMP/e4.log"
       - name: The action read when staging turns the switch rows red
-        if: ${{ !cancelled() }}
+        if: false
         run: |
           git checkout --force --detach 31cdea6160
           python3 -I -c '
@@ -143,6 +145,7 @@ jobs:
           grep -E '^test result: FAILED\. 2 passed; 2 failed;' "$RUNNER_TEMP/d4.log"
 
   probe:
+    if: false
     name: One 1 MiB answer (grades nothing)
     runs-on: ubuntu-24.04
     timeout-minutes: 180
