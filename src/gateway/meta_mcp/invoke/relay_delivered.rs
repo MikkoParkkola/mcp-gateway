@@ -213,9 +213,8 @@ impl MetaMcp {
                 // Held: the final answer goes along and is read at delivery.
                 if let [one] = receipts.as_mut_slice()
                     && one.digest.is_held()
+                    && one.digest.read_through(Box::new(FinalAnswer::of(result, stamps, shape)))
                 {
-                    let answer = FinalAnswer::of(result, stamps, shape);
-                    one.digest.read_through(Box::new(answer));
                     return;
                 }
                 for receipt in receipts.iter_mut() {
