@@ -409,6 +409,70 @@ async fn a_repeated_accept_names_the_same_files_turned_off() {
     assert_eq!(again["off"], Value::Array(off), "{again}");
 }
 
+/// With the list held so nothing can be published, a dropped accept still
+/// gets as far as remembering its answer: the item never leaves the list
+/// before a retry can be answered. Fails if the list is updated first.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_accepts_answer_is_remembered_before_its_item_leaves_the_list() {
+    let files = [("b.yaml", cap("fresh", "a new one"))];
+    let (bench, at_gate, go) = gated_over(&files, &[]).await;
+    let item = first_of(&bench.listed(NEW).await, NEW);
+    dropped_mid_write(&bench, &item, at_gate).await;
+    let (held, holding) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let state = Arc::clone(&bench.state);
+    let holder = std::thread::spawn(move || {
+        let decisions = state.meta_mcp.decisions().expect("a set");
+        decisions.update(|_| {
+            held.send(()).expect("the row waits for the hold");
+            // Ends when the row releases it, or fails and drops the sender.
+            let _ = released.recv();
+        });
+    });
+    holding.recv().expect("the list is held");
+    go.send(()).expect("the writer still waits");
+    let decisions = bench.state.meta_mcp.decisions().expect("a set");
+    let id = item["id"].as_str().expect("an id");
+    let shown = item["scope_digest"].as_str().expect("a digest");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while decisions.outcome(id, shown).is_none() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "nothing remembered while the list waits"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    release.send(()).expect("the holder still waits");
+    holder.join().expect("the holder ends");
+}
+
+/// The answer is remembered and the item is still listed: a retry gets that
+/// answer and writes nothing. Fails if an open item is always accepted anew.
+#[tokio::test]
+async fn a_retry_while_the_accepted_item_is_still_listed_gets_the_answer() {
+    use crate::decisions::{ApprovalStatus, Outcome, OutcomeKind};
+    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let item = first_of(&bench.listed(NEW).await, NEW);
+    let before = lock_text(&bench);
+    let remembered = Outcome {
+        kind: OutcomeKind::Capability,
+        event_id: "cap-1-committed".to_owned(),
+        scope_digest: item["scope_digest"].as_str().expect("a digest").to_owned(),
+        status: Some(ApprovalStatus {
+            audit_recorded: true,
+            reloaded: true,
+            off: Vec::new(),
+        }),
+    };
+    let decisions = bench.state.meta_mcp.decisions().expect("a set");
+    decisions.remember(item["id"].as_str().expect("an id"), remembered);
+    let (status, body) = accepted(&bench, &item).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["event_id"], "cap-1-committed", "{body}");
+    assert_eq!(body["already_recorded"], true, "{body}");
+    assert_eq!(lock_text(&bench), before, "nothing written");
+}
+
 /// The committed audit record panics after the rename. The accept answers
 /// 503 and still turns off what the new lock refuses, judged by that lock,
 /// not the one before it. Fails if the recovery skips reading the lock again
