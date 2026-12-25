@@ -15,15 +15,32 @@ use super::macos;
 pub(crate) struct Ended {
     /// The whole end was confirmed: every process ended, the home removed.
     pub(crate) clean: bool,
-    /// Processes outside the preview's group that were killed and then
-    /// confirmed ended. Always empty on Linux, whose namespace takes them.
+    /// The kill of the preview's process group; `None` when it was already
+    /// empty, or there was none to kill. Always `None` on Linux.
+    pub(crate) group: Option<GroupKill>,
+    /// Processes outside the preview's group whose kill was sent; after a
+    /// clean end each is confirmed ended as well. Always empty on Linux,
+    /// whose namespace takes them.
     pub(crate) killed: Vec<u32>,
-    /// Processes killed or not confirmed ended: a scan that did not settle
-    /// cannot tell those two apart. Always empty on Linux.
+    /// Processes an end that is not clean found and did not kill. Always
+    /// empty on Linux.
     pub(crate) left: Vec<u32>,
     /// Why the macOS memory watchdog ended the preview, in its fixed words;
     /// `None` when it did not. Always `None` on Linux.
     pub(crate) cause: Option<&'static str>,
+}
+
+/// What the kill of a macOS preview's process group did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(
+    dead_code,
+    reason = "without the web UI's preview route nothing reads it"
+)]
+pub(crate) struct GroupKill {
+    /// The group's id, which is its leader's pid.
+    pub(crate) pid: u32,
+    /// The kill was sent; `false` when the system did not take it.
+    pub(crate) killed: bool,
 }
 
 /// The running sandbox of one preview, by its end of life. On Linux the

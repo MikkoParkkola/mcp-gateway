@@ -253,6 +253,9 @@ impl Job {
                 if let Some(cause) = ended.cause {
                     body["preview"]["teardown"]["cause"] = cause.into();
                 }
+                if let Some(group) = ended.group {
+                    body["preview"]["teardown"]["group"] = group.pid.into();
+                }
                 if !ended.killed.is_empty() {
                     body["preview"]["teardown"]["killed"] = serde_json::json!(ended.killed);
                 }
@@ -357,19 +360,25 @@ async fn classify(pipe: &PreviewPipe, phase: Phase, preview: &mut Preview) -> Pr
 }
 
 /// The answer to an end that was not clean: why the watchdog killed the
-/// preview, if it did, and the pids left. An unsettled scan cannot tell a
-/// killed process from one that still runs, so the text claims neither. Pids
-/// only, never a name or a path.
+/// preview, if it did, then what the end killed and what it found and did not
+/// kill. A kill that was sent is not a process seen ended, and the text says
+/// so. Pids only, never a name or a path.
 fn overdue(ended: &Ended) -> Response {
     let failure = PreviewFailure::TeardownOverdue;
     let mut parts = vec![failure.to_string()];
     parts.extend(ended.cause.map(ToOwned::to_owned));
-    if !ended.left.is_empty() {
-        let pids: Vec<String> = ended.left.iter().map(ToString::to_string).collect();
-        parts.push(format!(
-            "processes killed or not confirmed ended: {}",
-            pids.join(", ")
-        ));
+    if let Some(group) = ended.group {
+        let done = if group.killed { "killed" } else { "not killed" };
+        parts.push(format!("process group {} {done}", group.pid));
+    }
+    for (what, pids) in [
+        ("processes killed, end not confirmed", &ended.killed),
+        ("processes found, not killed", &ended.left),
+    ] {
+        if !pids.is_empty() {
+            let pids: Vec<String> = pids.iter().map(ToString::to_string).collect();
+            parts.push(format!("{what}: {}", pids.join(", ")));
+        }
     }
     super::flat_error(failure.status(), parts.join("; ")).into_response()
 }

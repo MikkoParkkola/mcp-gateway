@@ -24,7 +24,7 @@ use super::profile::{self, ProfileInputs, Reach};
 use super::scan::{self, Host, Scanned};
 use super::watchdog::{self, Group as _, Kill, Killing, Leader, ProcessGroup, Watchdog};
 use crate::preview_sandbox::helper_args::SANDBOX;
-use crate::preview_sandbox::preview::Ended;
+use crate::preview_sandbox::preview::{Ended, GroupKill};
 use crate::preview_sandbox::{
     Isolation, Network, Preview, Refusal, StartFailed, Started, TEARDOWN_CAP, Target,
 };
@@ -47,6 +47,8 @@ pub(crate) struct Guard {
     image: Option<Image>,
     /// The helper's process group, read from its handle at the spawn.
     group: Option<ProcessGroup>,
+    /// A kill of that group was sent, by [`Guard::kill`] or the watchdog.
+    sent: bool,
     /// The leader's pid and unique id, read at the spawn.
     pid: Option<u32>,
     root: Option<u64>,
@@ -91,6 +93,7 @@ impl Guard {
             mark,
             image: None,
             group: None,
+            sent: false,
             pid: None,
             root: None,
             leader: None,
@@ -125,7 +128,11 @@ impl Guard {
     /// No group yet, or a kill that did not take.
     pub(crate) fn kill(&mut self) -> io::Result<()> {
         match self.group.as_mut().map(ProcessGroup::kill) {
-            Some(Kill::Signalled | Kill::SeenEmpty) => Ok(()),
+            Some(Kill::Signalled) => {
+                self.sent = true;
+                Ok(())
+            }
+            Some(Kill::SeenEmpty) => Ok(()),
             Some(Kill::NotTaken) => Err(io::Error::other("the preview's group kill did not take")),
             None => Err(io::Error::other("the preview has no process group yet")),
         }
@@ -169,8 +176,8 @@ impl Guard {
     /// leader back; (b) one group kill, and the leader's own; (c) the escapee scan; (d) the
     /// leader's reap, bounded by [`TEARDOWN_CAP`]; (e) the home image
     /// detached and its folder removed, after a clean end only. Whether the
-    /// end was clean, why the watchdog ended it if it did, and the pids the
-    /// scan names: an unclean end keeps the home (MACOS.6).
+    /// end was clean, why the watchdog ended it if it did, and the pids of the
+    /// group kill and the scan: an unclean end keeps the home (MACOS.6).
     pub(crate) fn finish(&mut self) -> Ended {
         self.finished = true;
         let mut clean = true;
@@ -179,8 +186,10 @@ impl Guard {
             Some(watchdog) => {
                 let finished = watchdog.finish();
                 ended.cause = finished.stop.map(watchdog::Stop::words);
-                if finished.killing == Killing::Survived {
-                    clean = false;
+                match finished.killing {
+                    Killing::NotNeeded => {}
+                    Killing::Emptied => self.sent = true,
+                    Killing::Survived => clean = false,
                 }
                 Some(finished.leader)
             }
@@ -196,15 +205,19 @@ impl Guard {
             // could outlive the preview. It is unreaped, so its pid is still
             // its own; one that has ended already is not harmed.
             let _ = leader.start_kill();
+            let pid = self.group.as_ref().and(self.pid);
+            ended.group = group_kill(pid, self.sent, kill);
             let scanned = self.scanned(kill);
             clean &= scanned.clean;
-            // A settled scan knows what it killed is gone, a refused kill's
-            // process too; an unsettled one knows it of nobody it names.
+            // A settled scan leaves nobody, a refused kill's process
+            // included; an unsettled one still lists some it sent a kill to.
             if scanned.clean {
                 ended.killed = scanned.killed;
             } else {
-                let left = scanned.signalled.into_iter().chain(scanned.reported);
-                ended.left = left.collect::<BTreeSet<_>>().into_iter().collect();
+                let killed: BTreeSet<u32> = scanned.signalled.into_iter().collect();
+                let left: BTreeSet<u32> = scanned.reported.into_iter().collect();
+                ended.left = left.difference(&killed).copied().collect();
+                ended.killed = killed.into_iter().collect();
             }
             clean &= reap(leader);
         }
@@ -246,6 +259,17 @@ impl Guard {
         }
         detached
     }
+}
+
+/// What the end reports of group `pid`: killed if a kill was `sent` before or
+/// `last` sent one, not killed if none took, nothing for a group that was
+/// already empty.
+fn group_kill(pid: Option<u32>, sent: bool, last: Kill) -> Option<GroupKill> {
+    let killed = sent || matches!(last, Kill::Signalled);
+    if !killed && matches!(last, Kill::SeenEmpty) {
+        return None;
+    }
+    pid.map(|pid| GroupKill { pid, killed })
 }
 
 /// Reap `leader` within [`TEARDOWN_CAP`]: whether it was reaped.
