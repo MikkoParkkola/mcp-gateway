@@ -310,13 +310,8 @@ async fn a_preview_reads_no_canary_in_the_gateways_folders_or_the_home() {
     let script = format!(r#"printf own > "$HOME/own"; set -- "$HOME/own" "$@"; {read_each}"#);
     let mut args = vec!["-c", script.as_str(), "sh"];
     args.extend(paths);
-    let mut started = start_macos_with_helper(
-        Path::new(gateway_bin::path()),
-        &target("/bin/sh", &args),
-        std::slice::from_ref(&config),
-    )
-    .await
-    .expect("the preview starts");
+    let started = launched("/bin/sh", &args, std::slice::from_ref(&config)).await;
+    let mut started = started.expect("the preview starts");
     let (mut stdout, mut stderr) = (String::new(), String::new());
     let read = async {
         tokio::join!(

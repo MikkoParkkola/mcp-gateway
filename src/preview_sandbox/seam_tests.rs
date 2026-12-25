@@ -142,7 +142,8 @@ fn t10_the_fetch_fakes_are_test_only() {
 
 /// Kills "the macOS fetch ships with a seam in place of the real part": the
 /// one production set of its parts takes the resolver, the dialer and the
-/// proxy's own address reader from `System`, and the launch starts with it.
+/// proxy's own address reader from `System`. `Order::new` alone hands it to a
+/// fetch, as only this file can call `Order::with`; the launch names no part.
 #[test]
 fn t10_the_macos_fetch_starts_with_the_systems_own_parts() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/preview_sandbox/macos");
@@ -151,8 +152,13 @@ fn t10_the_macos_fetch_starts_with_the_systems_own_parts() {
     let (fetch, launch) = (text("fetch.rs"), text("launch.rs"));
     assert_eq!(fetch.matches("Arc::new(System)").count(), 3, "{fetch}");
     assert_eq!(fetch.matches("Seams {").count(), 2, "the type and its impl");
-    assert_eq!(launch.matches("Seams::system()").count(), 1);
-    assert_eq!(launch.matches("Seams {").count(), 0);
+    let new = "Self::with(deadline, ca_bundle, Seams::system())";
+    assert_eq!(fetch.matches(new).count(), 1, "production's order");
+    assert_eq!(fetch.matches("Self::with(").count(), 1, "and no other");
+    assert_eq!(fetch.matches("Order::with(").count(), 0, "by either name");
+    assert_eq!(fetch.matches("    fn with(").count(), 1, "private");
+    assert_eq!(launch.matches("Seams").count(), 0);
+    assert!(launch.contains("order: Order"), "it takes one ready made");
 }
 
 /// The fetch phase is built in one production place, `start_phased`, from

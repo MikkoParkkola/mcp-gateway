@@ -470,8 +470,8 @@ pub(super) fn spawn(
     // Only a fetch step's plan has a proxy, and its environment the proxy's
     // credential: every user can list arguments, so its caller writes that
     // plan to the pipe and the argument just says so.
-    let piped = plan.profile.proxy.map(|_| FROM_STDIN.to_owned());
-    let plan = piped
+    let over_stdin = plan.profile.proxy.map(|_| FROM_STDIN.to_owned());
+    let plan = over_stdin
         .map_or_else(|| serde_json::to_string(plan), Ok)
         .map_err(|e| Refusal::Step(format!("writing the preview's plan ({e})")))?;
     let mut command = tokio::process::Command::new("/bin/sh");
