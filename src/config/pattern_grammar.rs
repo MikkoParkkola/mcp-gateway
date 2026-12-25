@@ -131,18 +131,63 @@ fn refuse_agent_scope(key: &str, scope: &str) -> Result<()> {
     Ok(())
 }
 
-/// Whether `tool` (or `qualified`, `server:tool`) matches any pattern in a
-/// tool list: an exact name, or a trailing `prefix*`. The one matcher every
+/// A tool under its server's name, `server:tool`, matched in its two halves:
+/// a call asks several lists, and joining the name was most of their cost.
+pub(crate) struct QualifiedTool<'a> {
+    server: &'a str,
+    pub(crate) tool: &'a str,
+    /// The joined name, built when a set lookup first needs it.
+    joined: std::cell::OnceCell<String>,
+}
+
+impl<'a> QualifiedTool<'a> {
+    pub(crate) fn new(server: &'a str, tool: &'a str) -> Self {
+        Self {
+            server,
+            tool,
+            joined: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// `server:tool`, joined on the first call.
+    pub(crate) fn joined(&self) -> &str {
+        self.joined
+            .get_or_init(|| [self.server, ":", self.tool].concat())
+    }
+
+    /// Whether the tool's name, alone or joined, starts with `prefix`.
+    pub(crate) fn starts_with(&self, prefix: &str) -> bool {
+        self.tool.starts_with(prefix)
+            || match prefix.strip_prefix(self.server) {
+                Some("") => true,
+                Some(rest) => rest
+                    .strip_prefix(':')
+                    .is_some_and(|start| self.tool.starts_with(start)),
+                // Not past the server's name, so it must end inside it.
+                None => self.server.starts_with(prefix),
+            }
+    }
+
+    /// Whether `name` is the tool's name, alone or joined.
+    fn is(&self, name: &str) -> bool {
+        self.tool == name
+            || name
+                .strip_prefix(self.server)
+                .and_then(|rest| rest.strip_prefix(':'))
+                == Some(self.tool)
+    }
+}
+
+/// Whether `tool` matches any pattern in a tool list: an exact name, or a
+/// trailing `prefix*`, alone or as `server:tool`. The one matcher every
 /// tool list uses (an API key's `allowed_tools`/`denied_tools`, a backend's
 /// `allowed_tools`), so the grammar refused above and the one matched here
 /// cannot drift apart.
-pub(crate) fn tool_pattern_matches(patterns: &[String], tool: &str, qualified: &str) -> bool {
+pub(crate) fn tool_pattern_matches(patterns: &[String], tool: &QualifiedTool<'_>) -> bool {
     patterns.iter().any(|pattern| {
-        if let Some(prefix) = pattern.strip_suffix('*') {
-            tool.starts_with(prefix) || qualified.starts_with(prefix)
-        } else {
-            tool == pattern || qualified == pattern
-        }
+        pattern
+            .strip_suffix('*')
+            .map_or_else(|| tool.is(pattern), |prefix| tool.starts_with(prefix))
     })
 }
 
