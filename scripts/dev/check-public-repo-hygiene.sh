@@ -19,6 +19,8 @@ private_dirs=(
 )
 
 public_competitive_docs=(
+  "docs/internal/perf/per_call_stages.tsv"
+  "docs/internal/perf/per_call_stages_stdio.tsv"
 )
 
 ignore_samples=(
@@ -124,6 +126,7 @@ internal_doc_allowlist=(
 # through. A new root entry is a deliberate act, so it is added here by hand.
 root_doc_allowlist=(
   ".dockerignore"
+  ".gitattributes"
   ".gitignore"
   ".gitleaksignore"
   ".license-scope-exclude"
@@ -135,6 +138,7 @@ root_doc_allowlist=(
   "LICENSE-MIT"
   "LICENSE-NONCOMMERCIAL"
   "Makefile"
+  "clippy.toml"
   "demo.gif"
   "demo.tape"
   "gateway.example.yaml"
@@ -153,6 +157,7 @@ root_doc_allowlist=(
   "LICENSES.md"
   "NOTICE.md"
   "README.md"
+  "RELEASING.md"
   "SECURITY.md"
   # Tracked under protest: the numerical-claim drift check and the MIK-6977
   # acceptance test both read this generated map, so removing it from the tree
