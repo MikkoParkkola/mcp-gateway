@@ -49,8 +49,13 @@ const OPENSSL: &str =
 /// layout.
 const NPMRC: &str = r#"(deny file-read* file-write* (regex #"/node_modules/npm/npmrc$"))"#;
 
+/// A global npm configuration file in a Homebrew keg's own `etc`, which the
+/// store allow would open.
+const KEG_NPMRC: &str =
+    r#"(deny file-read* file-write* (regex #"^/opt/homebrew/Cellar/[^/]+/[^/]+/etc/npmrc$"))"#;
+
 /// Kills m-store-etc (the etc/var deny dropped, or placed before the store
-/// allow), m-npm-wide (all of `node_modules`), m-regex-wide (a pattern over
+/// allow), "a keg's own npmrc stays readable", m-npm-wide (all of `node_modules`), m-regex-wide (a pattern over
 /// etc, or the regex before the deny it reopens) and m-no-ancestors.
 #[test]
 fn homebrew_gets_the_store_npm_and_one_openssl_file() {
@@ -66,6 +71,7 @@ fn homebrew_gets_the_store_npm_and_one_openssl_file() {
         r#"(deny file-read* file-write* (subpath "/opt/homebrew/etc"))"#.to_owned(),
         r#"(deny file-read* file-write* (subpath "/opt/homebrew/var"))"#.to_owned(),
         NPMRC.to_owned(),
+        KEG_NPMRC.to_owned(),
         OPENSSL.to_owned(),
     ];
     assert_eq!(between(&profile.text), want);
@@ -86,6 +92,8 @@ fn homebrew_gets_the_store_npm_and_one_openssl_file() {
         profile.readable
     );
     assert!(profile.hidden.iter().any(|h| h == "/opt/homebrew/etc"));
+    let keg = "/opt/homebrew/Cellar/<formula>/<version>/etc/npmrc";
+    assert!(profile.hidden.iter().any(|h| h == keg));
 }
 
 /// Kills "an ancestor the table already reads is reported as stat only": the

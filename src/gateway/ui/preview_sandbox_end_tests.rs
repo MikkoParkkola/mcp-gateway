@@ -6,6 +6,10 @@
 use super::*;
 use crate::preview_sandbox::preview::{Ended, GroupKill};
 
+/// The answer to an end that reported in time and was not clean: it names no
+/// time limit, since none passed.
+const UNCLEAN_TEXT: &str = "the preview's end could not be confirmed";
+
 /// One run of F1, which lists its tools, whose end reports `ended`.
 async fn run_ending(ended: Ended) -> Response {
     run_f1_ending(&[], ended).await
@@ -122,8 +126,9 @@ async fn an_unclean_end_names_what_it_killed_and_what_it_did_not() {
         response,
         500,
         &format!(
-            "{TEARDOWN_TEXT}; process group 122 killed; \
-             processes killed, end not confirmed: 123, 125; processes found, not killed: 124"
+            "{UNCLEAN_TEXT}; process group 122 killed; \
+             processes killed, end not confirmed: 123, 125; processes found, not killed: 124; \
+             other processes may be left"
         ),
     )
     .await;
@@ -136,7 +141,7 @@ async fn an_unclean_end_names_what_it_killed_and_what_it_did_not() {
     answered(
         response,
         500,
-        &format!("{TEARDOWN_TEXT}; process group 122 killed; processes killed: 123, 125"),
+        &format!("{UNCLEAN_TEXT}; process group 122 killed; processes killed: 123, 125"),
     )
     .await;
     let response = run_ending(Ended {
@@ -147,7 +152,7 @@ async fn an_unclean_end_names_what_it_killed_and_what_it_did_not() {
     answered(
         response,
         500,
-        &format!("{TEARDOWN_TEXT}; process group 122 not killed"),
+        &format!("{UNCLEAN_TEXT}; process group 122 not killed"),
     )
     .await;
 }
@@ -166,7 +171,7 @@ async fn a_scan_that_names_nobody_but_did_not_settle_says_so() {
         response,
         500,
         &format!(
-            "{TEARDOWN_TEXT}; process group 122 killed; \
+            "{UNCLEAN_TEXT}; process group 122 killed; \
              it is not known which processes are left"
         ),
     )
@@ -193,6 +198,24 @@ async fn a_preview_killed_for_its_memory_says_why() {
         response,
         exited,
         "the preview was killed: its processes together passed 4 GiB",
+    )
+    .await;
+}
+
+/// Kills "the reason hides the pids": a preview killed for its memory before
+/// it answered still names what its end killed, after the reason.
+#[tokio::test(flavor = "current_thread")]
+async fn a_preview_killed_for_its_memory_names_what_its_end_killed() {
+    let ended = Ended {
+        group: Some(group(true)),
+        killed: vec![123, 125],
+        ..over_memory()
+    };
+    answered(
+        run_f1_ending(DIES, ended).await,
+        502,
+        "the preview was killed: its processes together passed 4 GiB; \
+         process group 122 killed; processes killed: 123, 125",
     )
     .await;
 }
@@ -326,7 +349,13 @@ async fn a_surviving_watchdog_answers_500_and_keeps_the_home() {
     let said = body["error"].as_str().expect("an error text").to_owned();
     let group = format!("process group {leader} killed");
     let parts: Vec<&str> = said.split("; ").collect();
-    let overdue = PreviewFailure::TeardownOverdue.to_string();
-    assert_eq!(parts, [overdue.as_str(), over_bound(), group.as_str()]);
+    let want = [
+        UNCLEAN_TEXT,
+        over_bound(),
+        group.as_str(),
+        "it is not known which processes are left",
+        "the cleanup of its home image was not confirmed",
+    ];
+    assert_eq!(parts, want);
     assert!(Busy::for_key(key).is_none(), "Busy stays taken");
 }

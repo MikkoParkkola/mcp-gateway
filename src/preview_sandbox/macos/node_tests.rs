@@ -44,6 +44,9 @@ fn homebrew_node_is_the_node_keg_bin_node_only() {
     ] {
         assert_eq!(node(bad), Err(unsupported()), "{bad}");
     }
+    // An Intel Mac's Homebrew is refused, so the text must not promise it.
+    let said = unsupported().to_string();
+    assert!(said.contains("Homebrew on Apple silicon"), "{said}");
 }
 
 /// Kills "any tree under the home counts as nvm" and "another user's nvm

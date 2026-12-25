@@ -245,6 +245,123 @@ fn an_end_whose_scan_does_not_settle_keeps_the_home() {
     assert!(ended.unsettled, "the end says the scan did not settle");
     let (pid, killed) = (rig.leader, true);
     assert_eq!(ended.group, Some(GroupKill { pid, killed }));
+    let said = ended.unconfirmed();
+    assert_eq!(said[said.len() - 2..], [OTHERS_LEFT, HOME_OPEN]);
+}
+
+/// What an end that is not clean says of processes beside those it names, of
+/// processes when it names none left, and of the home it kept.
+const OTHERS_LEFT: &str = "other processes may be left";
+const NOBODY_KNOWN: &str = "it is not known which processes are left";
+const HOME_OPEN: &str = "the cleanup of its home image was not confirmed";
+
+/// Kills "an early and a late reader disagree": what the end told before its
+/// detach is replaced once the detach is done.
+#[test]
+fn a_late_reader_is_told_the_finished_end() {
+    let _serial = real_tool_rows();
+    let (runtime, rig) = rig_on(Held::Watchdog);
+    let preview = Preview::guarded(rig.guard);
+    let known = preview.known();
+    let ended = runtime.block_on(preview.finish());
+    assert!(ended.clean, "{ended:?}");
+    assert_eq!(known.so_far(), ended);
+}
+
+/// A group whose every pass waits until its sender is dropped.
+struct Stuck(std::sync::mpsc::Receiver<()>);
+
+impl watchdog::Group for Stuck {
+    fn members(&mut self) -> Option<Vec<u32>> {
+        let _ = self.0.recv();
+        Some(Vec::new())
+    }
+    fn footprint(&mut self, _: u32) -> Option<u64> {
+        None
+    }
+    fn same_leader(&mut self) -> bool {
+        true
+    }
+    fn kill(&mut self) -> Kill {
+        Kill::NotTaken
+    }
+}
+
+/// Kills "a dropped preview runs on until its teardown thread gets to it":
+/// the group is killed by the drop itself. The teardown cannot get past the
+/// watchdog here until the row lets it, so no other kill can be the one seen.
+#[test]
+fn a_dropped_preview_is_killed_before_its_teardown_runs() {
+    let _serial = real_tool_rows();
+    let (_runtime, mut rig) = rig_on(Held::Guard);
+    let leader = rig.guard.leader.take().expect("the guard holds the leader");
+    let (hold, stuck) = std::sync::mpsc::channel();
+    let watchdog =
+        Watchdog::scripted_holding(leader, Stuck(stuck), watchdog::BOUND, watchdog::EVERY)
+            .expect("the watchdog starts");
+    rig.guard.watchdog = Some(watchdog);
+    drop(rig.guard);
+    let killed = gone_soon(rig.child);
+    drop(hold);
+    let until = Instant::now() + crate::test_wait::HANG_BOUND;
+    while rig.home.exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(killed, "the drop itself killed the group");
+    assert!(!rig.home.exists(), "the teardown then removed the home");
+}
+
+/// The preview folders of this process that exist now.
+fn previews() -> Vec<PathBuf> {
+    let prepared = prepare_root(&std::env::temp_dir()).expect("the preview root");
+    std::fs::read_dir(prepared.folder().path())
+        .expect("the gateway's folder")
+        .map(|entry| entry.expect("an entry").path())
+        .collect()
+}
+
+/// A launch of `/bin/echo` with `arg` that must be refused: the refusal's
+/// text, and the preview folders that it left. `/usr/bin/true` stands in for
+/// the gateway.
+fn refused_launch(arg: std::ffi::OsString, order: &Order) -> (String, Vec<PathBuf>) {
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let _inside = runtime.enter();
+    let target = Target {
+        program: "/bin/echo".into(),
+        args: vec![arg],
+    };
+    let before = previews();
+    let launched = launch(Path::new("/usr/bin/true"), &target, &[], order);
+    let mut left = previews();
+    left.retain(|made| !before.contains(made));
+    (launched.expect_err("refused").to_string(), left)
+}
+
+/// Kills "a step refused once the home exists returns before the teardown":
+/// an argument that is not UTF-8 is found out only then, and the home is
+/// gone by the time the refusal is there.
+#[test]
+fn a_refusal_after_the_home_is_made_comes_after_its_teardown() {
+    use std::os::unix::ffi::OsStringExt as _;
+    let _serial = real_tool_rows();
+    let deadline = tokio::time::Instant::now() + crate::test_wait::HANG_BOUND;
+    let order = Order::new(deadline, None);
+    let (said, left) = refused_launch(std::ffi::OsString::from_vec(vec![0xff]), &order);
+    assert!(said.contains("reading an argument (not UTF-8)"), "{said}");
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// Kills "a caller that has left still gets its command started": nothing is
+/// started, and no home is left.
+#[test]
+fn a_launch_whose_caller_has_left_starts_nothing() {
+    let _serial = real_tool_rows();
+    let deadline = tokio::time::Instant::now() + crate::test_wait::HANG_BOUND;
+    let order = Order::new(deadline, None);
+    order.dropped.cancel();
+    let (said, left) = refused_launch("hello".into(), &order);
+    assert!(said.contains("the request was dropped"), "{said}");
+    assert!(left.is_empty(), "{left:?}");
 }
 
 /// A detach that failed leaves the end unclean, and the end says that the
@@ -288,7 +405,8 @@ fn the_group_is_named_by_what_its_kills_did() {
 
 /// A watchdog that reports `Survived` makes the end unclean and keeps the
 /// home, even when the scan after it settles. What that scan killed is
-/// named killed, never as found and not killed.
+/// named killed, never as found and not killed; and the end says that others
+/// may be left, and that the home was kept.
 #[test]
 fn an_end_whose_watchdog_reports_survived_keeps_the_home() {
     let _serial = real_tool_rows();
@@ -300,8 +418,9 @@ fn an_end_whose_watchdog_reports_survived_keeps_the_home() {
     detach_kept(&mut rig);
     assert_eq!(ended.killed, [51]);
     assert!(ended.left.is_empty(), "{:?}", ended.left);
-    assert!(!ended.unsettled, "the scan settled");
     assert_eq!(ended.cause, Some("its processes together passed 4 GiB"));
+    let said = ended.unconfirmed();
+    assert_eq!(said[said.len() - 2..], [NOBODY_KNOWN, HOME_OPEN]);
 }
 
 /// A marked process that left the preview's group and session (a double fork

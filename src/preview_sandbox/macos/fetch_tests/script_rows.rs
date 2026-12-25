@@ -147,6 +147,7 @@ fn a_survivor_refuses_the_run_and_is_listed_by_pid() {
         // The step's group may be named between the two, if its kill was sent.
         assert!(said.starts_with("the fetch's sweep ("), "{said}");
         let left = "processes found, not killed: 412, 418; \
+                    other processes may be left; \
                     the cleanup of its home image was not confirmed)";
         assert!(said.ends_with(left), "{said}");
 
@@ -225,6 +226,49 @@ fn a_dropped_start_ends_its_fetch_at_once() {
         until("cleared home", || rig.previews().is_empty().then_some(())).await;
         assert!(!runs(), "npm is still running");
         rig.closed(&credential).await;
+    });
+}
+
+/// The caller that [`caller_leaves`] takes away, and how many steps ended.
+static LEAVING: Mutex<Option<CancellationToken>> = Mutex::new(None);
+static STEPS_ENDED: AtomicU32 = AtomicU32::new(0);
+
+/// A scan that settled, during which the caller of the start goes away.
+fn caller_leaves(_: &str, _: Kill, _: scan::Preview) -> Scanned {
+    STEPS_ENDED.fetch_add(1, Ordering::Relaxed);
+    if let Some(caller) = LEAVING.lock().expect("lock").as_ref() {
+        caller.cancel();
+    }
+    Scanned {
+        clean: true,
+        ..Scanned::default()
+    }
+}
+
+/// Kills "a caller that leaves between two steps still gets the second one
+/// started": it leaves as npm's first step ends, and no other step ends after
+/// that, so none was started.
+#[test]
+fn a_caller_that_leaves_between_two_steps_starts_no_second_one() {
+    on_rig(|rig| async move {
+        let tree = Tree::new(&rig, "row-between", ":", LOCKS, INSTALLS);
+        let target = Target {
+            program: tree.npx(),
+            args: vec!["mcp-fake".into()],
+        };
+        let seams = Seams {
+            front: rig.holder,
+            resolve: Arc::new(TestResolve),
+            connect: Arc::new(TestDialer(0)),
+            scanner: caller_leaves,
+        };
+        let order = Order::with(Instant::now() + DEADLINE, None, seams);
+        *LEAVING.lock().expect("lock") = Some(order.dropped.clone());
+        let started = super::start(rig.gateway.clone(), target, Vec::new(), order).await;
+        let refusal = started.expect_err("refused").refusal.to_string();
+        assert!(refusal.contains("the request was dropped"), "{refusal}");
+        assert_eq!(STEPS_ENDED.load(Ordering::Relaxed), 1, "steps that ran");
+        assert!(rig.previews().is_empty(), "the home is gone");
     });
 }
 
