@@ -245,6 +245,10 @@ const WRAPPED: &[(&str, &str)] = &[
     ),
     (
         "preview_sandbox_macos",
+        "a_home_inside_a_denied_path_is_refused_by_name",
+    ),
+    (
+        "preview_sandbox_macos",
         "a_program_outside_the_table_is_refused_before_anything_runs",
     ),
     (

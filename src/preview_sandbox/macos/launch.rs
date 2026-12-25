@@ -13,7 +13,7 @@ use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::home::PreviewDir;
+use super::home::{PreviewDir, Root};
 use super::home_image::root_acl::{Prepared, prepare_root};
 use super::home_image::{Detached, Image};
 use super::node;
@@ -307,13 +307,15 @@ pub(crate) async fn start(
     }))
 }
 
-/// The launch, blocking: the command check, the root, the home, the plan,
-/// then the helper and its watchdog.
+/// The launch, blocking: the command check, the home's place, the root, the
+/// home, the plan, then the helper and its watchdog.
 fn launch(gateway: &Path, target: &Target, extra: &[PathBuf]) -> Result<Started, Refusal> {
     let program = program_of(target)?;
     let node = node::program(&program, &user_home()?)?;
     let protected = protected_list(extra)?;
-    let prepared = prepare_root(&std::env::temp_dir())?;
+    let temp = std::env::temp_dir();
+    outside_denied(&Root::place(&temp)?, &protected, node.as_ref())?;
+    let prepared = prepare_root(&temp)?;
     let mark = crate::ids::new_v4().simple().to_string();
     let mut guard = Guard::new(Arc::clone(&prepared), mark.clone());
     let dir = PreviewDir::make(prepared.root(), prepared.folder().path(), &mark)?;
@@ -460,6 +462,25 @@ fn env(home: &str, node: Option<&node::Node>) -> Result<Vec<(String, String)>, R
         ("HOME".to_owned(), home.to_owned()),
         ("TMPDIR".to_owned(), home.to_owned()),
     ])
+}
+
+/// Refuse, by name, a `root` for the homes that lies in any path the profile
+/// denies, read from the profile's own list. A protected path would win over
+/// the home and the preview would fail at its first write; a system path
+/// would be reopened by the home's own allow.
+fn outside_denied(
+    root: &Path,
+    protected: &[String],
+    node: Option<&node::Node>,
+) -> Result<(), Refusal> {
+    let denied = isolation(&text(root)?, protected, node)?.hidden;
+    match denied.iter().find(|denied| root.starts_with(denied)) {
+        None => Ok(()),
+        Some(denied) => Err(Refusal::Step(format!(
+            "placing the preview's home (the temporary folder puts it in {denied}, which no \
+             preview may reach; start the gateway with TMPDIR set to a folder outside it)"
+        ))),
+    }
 }
 
 /// The report, from the same builder the helper runs the profile from.

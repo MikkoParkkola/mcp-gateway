@@ -243,6 +243,28 @@ async fn a_program_outside_the_table_is_refused_before_anything_runs() {
     );
 }
 
+/// Kills "nothing checks where the home lies": with the temporary folder
+/// itself protected (a config file kept in it), the home would lie inside a
+/// path the profile denies, and the preview would fail in a way that names
+/// nothing. The launch refuses first, and names that path.
+#[tokio::test]
+async fn a_home_inside_a_denied_path_is_refused_by_name() {
+    require_private_home!();
+    let temp = std::fs::canonicalize(std::env::temp_dir()).expect("canonical");
+    let refused = start_macos_with_helper(
+        Path::new(gateway_bin::path()),
+        &target("/bin/sh", &["-c", "exit 0"]),
+        std::slice::from_ref(&temp),
+    )
+    .await
+    .expect_err("refused")
+    .to_string();
+    assert!(
+        refused.contains("placing the preview's home") && refused.contains(temp.to_str().unwrap()),
+        "{refused}"
+    );
+}
+
 /// A fake node under the private home's nvm tree: `--version` answers, any
 /// other call reads one line on stdin and answers an `initialize` request.
 fn fake_nvm_node(home: &Path) -> PathBuf {

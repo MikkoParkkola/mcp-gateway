@@ -130,6 +130,22 @@ fn a_refusal_after_the_spawn_ends_the_group_and_the_home() {
     assert!(!rig.home.exists(), "the home is detached and removed");
 }
 
+/// The system's denied trees count as well as the protected ones, and a
+/// folder beside a denied one is fine.
+#[test]
+fn the_homes_place_is_outside_every_denied_path() {
+    let protected = ["/private/var/x/data".to_owned()];
+    for (root, fine) in [
+        ("/private/var/x/previews", true),
+        ("/private/var/x/data-beside/previews", true),
+        ("/private/var/x/data/previews", false),
+        ("/Users/u/tmp/previews", false),
+    ] {
+        let placed = outside_denied(Path::new(root), &protected, None);
+        assert_eq!(placed.is_ok(), fine, "{root}: {placed:?}");
+    }
+}
+
 /// Kills "an unclean end detaches anyway": a scan that does not settle makes
 /// the end unclean, and the home stays attached with the guard, named, for
 /// whoever can still look at it; the group kill still went out. The end
