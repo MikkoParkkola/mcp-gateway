@@ -438,26 +438,31 @@ class Turn(unittest.TestCase):
         self.assertEqual(others[0].stdout.readline(), "in\n")
 
     def test_t5_an_interrupted_run_keeps_its_turn_until_its_checks_end(self):
-        code = (f"import sys, threading; sys.path.insert(0, {str(HERE)!r}); import run_prepush_ci_checks as r\n"
+        code = (f"import sys, pathlib; sys.path.insert(0, {str(HERE)!r}); import run_prepush_ci_checks as r\n"
                 "r.yaml_status, r.resolve_base_tip = (lambda: 'ok'), (lambda repo: 'tip')\n"
                 "r.resolve_gate_py = lambda lines, repo: (None, None)\n"
-                "def run(*lines, **bounds):\n"
-                "    check = threading.Thread(target=sys.stdin.readline)\n"
-                "    check.start(); print('checking', flush=True); check.join()\n"
+                "r._clone = r._reset = lambda *args, **bounds: None\n"
+                "def check(*command):\n"
+                "    print('checking', flush=True); return 0, sys.stdin.readline()\n"
+                "def run(*lines, **bounds):\n"  # the real worker threads, with one check that waits for this test
+                "    r._pool([r.parse('check')], repo='', commit='', ctx=dict(head='', merge_base='', base_tip=''),\n"
+                "            tmp=pathlib.Path.home(), workers=1, executor=check, line_timeout_s=60, setup_s=60,\n"
+                "            backstop_at=r.time.monotonic() + 60, backstop_s=60)\n"
                 "r.run = run; r.main(['--merge-base', 'base'])")
-        with subprocess.Popen([PY, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, text=True) as first:
-            self.addCleanup(first.kill)
-            self.assertIn("ok", first.stdout.readline())
-            self.assertEqual(first.stdout.readline(), "checking\n")
-            first.send_signal(signal.SIGINT)
-            while not (line := first.stderr.readline()).startswith("KeyboardInterrupt"):
-                self.assertTrue(line, "the run ended without an interrupt")
-            second = self.taker("pass")
-            self.assertIn("waiting for another pre-push run", second.stdout.readline())
-            first.stdin.write("\n")  # the check ends, and the run with it
-            first.stdin.flush()
-            self.assertEqual(second.stdout.readline(), "in\n")
+        first = subprocess.Popen([PY, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True)
+        for cleanup in (first.stdin.close, first.stdout.close, first.stderr.close, first.wait, first.kill):
+            self.addCleanup(cleanup)  # last added runs first: kill, wait, then the pipes
+        self.assertIn("ok", first.stdout.readline())
+        self.assertEqual(first.stdout.readline(), "checking\n")
+        first.send_signal(signal.SIGINT)
+        while not (line := first.stderr.readline()).startswith("KeyboardInterrupt"):
+            self.assertTrue(line, "the run ended without an interrupt")
+        second = self.taker("pass")
+        self.assertIn("waiting for another pre-push run", second.stdout.readline())
+        first.stdin.write("\n")  # the check ends, and the run with it
+        first.stdin.flush()
+        self.assertEqual(second.stdout.readline(), "in\n")
 
 
 class GatePy(unittest.TestCase):

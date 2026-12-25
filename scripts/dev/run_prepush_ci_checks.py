@@ -318,7 +318,10 @@ def _pool(lines, *, repo, commit, ctx, tmp, workers, executor, line_timeout_s, s
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join()
+        # Not a plain join(): before Python 3.13, Ctrl-C inside join() makes Python forget the thread, so the process
+        # ends, and gives up its turn, while that thread's check still runs.
+        while thread.is_alive():
+            time.sleep(0.05)
     return [r or LineResult(l.command, -1, 0.0, status="crashed", output="no result recorded")
             for r, l in zip(results, lines)]
 
