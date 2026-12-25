@@ -287,8 +287,8 @@ pub(crate) fn migrate(
         return Err(why);
     }
     let lock_digest = lock.digest().to_owned();
-    let recorded = record(&audit, &Stage::Committed(lock_digest.clone()));
-    Ok(Written::new(audit.entry, lock_digest, recorded, sidecar))
+    let recorded = record(&audit, &Stage::Committed(lock_digest));
+    Ok(Written::new(audit.entry, lock, recorded, sidecar))
 }
 
 #[cfg(tp1)]
