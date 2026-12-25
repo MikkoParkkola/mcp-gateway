@@ -66,6 +66,8 @@ fn operator(
         // The id the stdio dispatcher keys this connection by (MIK-7942).
         session: super::STDIO_SESSION_ID.to_owned(),
         generation: relay::CatalogueGeneration::Pinned(generation),
+        // As a stdio `tools/call`: it proves no name.
+        proven: Vec::new(),
     }
 }
 

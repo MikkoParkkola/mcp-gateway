@@ -92,7 +92,19 @@ pub(super) async fn redeem_confirmation(
     principal: &str,
     digest: &str,
 ) -> std::result::Result<(), ()> {
-    use crate::protocol::continuation::{ContinuationPurpose, clock_now};
+    let purpose = crate::protocol::continuation::ContinuationPurpose::DestructiveConfirm;
+    redeem_for(purpose, continuation, token, principal, digest).await
+}
+
+/// [`redeem_confirmation`] for a question asked under `purpose`.
+pub(super) async fn redeem_for(
+    purpose: crate::protocol::continuation::ContinuationPurpose,
+    continuation: &crate::protocol::continuation::ContinuationState,
+    token: &str,
+    principal: &str,
+    digest: &str,
+) -> std::result::Result<(), ()> {
+    use crate::protocol::continuation::clock_now;
 
     let now = clock_now().map_err(|error| {
         warn!(%error, "Confirmation envelope refused");
@@ -100,11 +112,9 @@ pub(super) async fn redeem_confirmation(
     let payload = continuation.keyring().open(token, now).map_err(|error| {
         warn!(%error, "Confirmation envelope refused");
     })?;
-    payload
-        .require_purpose(ContinuationPurpose::DestructiveConfirm)
-        .map_err(|_| {
-            warn!("Continuation from another domain presented as a confirmation");
-        })?;
+    payload.require_purpose(purpose).map_err(|_| {
+        warn!("Continuation from another domain presented as a confirmation");
+    })?;
     payload.redeemable_by(principal, digest).map_err(|error| {
         warn!(%error, "Confirmation not redeemable by this caller");
     })?;

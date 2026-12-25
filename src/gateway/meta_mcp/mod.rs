@@ -85,6 +85,8 @@ mod chain_interim_tests;
 pub(in crate::gateway::meta_mcp) mod compact;
 mod confirmation;
 pub(crate) mod counting;
+mod data_exit_question;
+pub(crate) mod data_exits;
 #[cfg(test)]
 pub(crate) mod plan_entries;
 mod program_call;
@@ -517,6 +519,9 @@ pub struct MetaMcp {
     /// config as the direct `tools/call` path. `None` (the default, and the
     /// stdio path) disables scanning — a zero-cost no-op on the hot path.
     pub(super) firewall: Option<Arc<invoke::egress::Firewall>>,
+    /// Which callers read outside text and private data, and the rule on what
+    /// they may then send (`security.data_exits`). `None`: off.
+    pub(super) data_exits: Option<Arc<crate::security::data_exits::DataExits>>,
     /// Calls a client may cancel explicitly by its own request id (MIK-7642
     /// PR.C). Held here because both HTTP routes dispatch through this handler.
     pub(super) inflight_calls: Arc<crate::gateway::router::inflight_calls::InFlightCalls>,

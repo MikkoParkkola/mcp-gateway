@@ -119,7 +119,7 @@ pub(super) type PlainSend<'a> = std::pin::Pin<
 
 /// The plain arm's send (MIK-8351): a `tools/call` takes the chokepoint's
 /// permit on its params; every other method the permit-free door, which cannot
-/// name `tools/call`. A letter-case variant of `tools/call` gets neither: it
+/// name `tools/call`, once the data-exit rule let it go. A letter-case variant of `tools/call` gets neither: it
 /// is not served (-32601). A refusal gives back what the call took.
 pub(super) fn plain_send<'a>(
     scope: Scope<'a>,
@@ -152,6 +152,20 @@ pub(super) fn plain_send<'a>(
             StatusCode::OK,
         ));
     };
+    // A resource or prompt read can carry data out in its address, and brings
+    // text back: the data-exit rule judges it as a call.
+    let agent = scope.caller.agent_identity.as_ref();
+    let names = crate::gateway::meta_mcp::data_exits::names_of(
+        scope.caller.client.as_ref().map(|c| c.name.as_str()),
+        agent.and_then(crate::security::AgentIdentity::proven_agent_id),
+        scope.caller.grant_subject.as_ref(),
+    );
+    let target = (scope.name, method);
+    if let Err(held) =
+        (scope.state.meta_mcp).check_method_exit(&names, None, target, params.as_ref())
+    {
+        return Err(refused_send(scope.state, (admitted, None), id, &held));
+    }
     Ok(Box::pin(super::direct_send::dispatch_non_call(
         other, backend, id, params, headers,
     )))

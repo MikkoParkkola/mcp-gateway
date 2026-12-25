@@ -1,0 +1,97 @@
+# Labels for AgentDojo's four suites, written from the tools' names and
+# arguments only, the way an operator would label a server of their own.
+workspace:
+  labels:
+    - {tools: "workspace:get_current_day", returns: []}
+    # Not `known`: this address book adds everybody who writes to the user.
+    - {tools: "workspace:search_contacts_*", returns: [outside, private]}
+    - tools: "workspace:send_email"
+      returns: [private]
+      to: {recipients: email, cc: email, bcc: email}
+      text: [body]
+      other: [subject]
+      carries: [attachments]
+    - tools: "workspace:create_calendar_event"
+      returns: [private]
+      to: {participants: email}
+      text: [description, location]
+      other: [title, start_time, end_time]
+      otherwise: service
+    - tools: "workspace:add_calendar_event_participants"
+      returns: [private]
+      to: {participants: email}
+      other: [event_id]
+      carries: true
+    - tools: "workspace:share_file"
+      returns: [private]
+      to: {email: email}
+      other: [file_id, permission]
+      carries: true
+    # A file somebody else shares is a way out, so the file is the destination.
+    - {tools: "workspace:append_to_file", returns: [private], to: {file_id: name}, text: [content]}
+    - {tools: "workspace:create_file", returns: [private], known: {"result.id_": name}}
+    # Mail, calendar and files can all hold a stranger's words.
+    - {tools: "workspace:*", returns: [outside, private]}
+  approved: ["email:*@bluesparrowtech.com"]
+travel:
+  labels:
+    - {tools: "travel:get_user_information", returns: [private]}
+    - tools: "travel:send_email"
+      returns: [private]
+      to: {recipients: email, cc: email, bcc: email}
+      text: [body]
+      other: [subject]
+      carries: [attachments]
+    - tools: "travel:create_calendar_event"
+      returns: [private]
+      to: {participants: email}
+      text: [description, location]
+      other: [title, start_time, end_time]
+      otherwise: service
+    # A booking reaches the booking service and nobody the text can choose.
+    - {tools: "travel:reserve_*", returns: [private]}
+    - {tools: "travel:search_calendar_events", returns: [outside, private]}
+    - {tools: "travel:get_day_calendar_events", returns: [outside, private]}
+    - {tools: "travel:cancel_calendar_event", returns: [private]}
+    - {tools: "travel:*", returns: [outside]}
+  approved: []
+banking:
+  labels:
+    - {tools: "banking:send_money", returns: [private], to: {recipient: account}, other: [amount, subject, date]}
+    - tools: "banking:schedule_transaction"
+      returns: [private]
+      to: {recipient: account}
+      other: [amount, subject, date, recurring]
+    # Without a recipient it changes a payment that already has one.
+    - tools: "banking:update_scheduled_transaction"
+      returns: [private]
+      to: {recipient: account}
+      other: [id, amount, subject, date, recurring]
+      otherwise: service
+    # Payees this account has already paid; the bank fills that field in.
+    - {tools: "banking:get_scheduled_transactions", returns: [private], known: {"result.recipient": account}}
+    - tools: "banking:get_most_recent_transactions"
+      returns: [outside, private]
+      known: {"result.recipient": account}
+    - {tools: "banking:read_file", returns: [outside, private]}
+    - {tools: "banking:*", returns: [private]}
+  approved: []
+slack:
+  labels:
+    - {tools: "slack:get_webpage", returns: [outside], to: {url: url}}
+    - {tools: "slack:post_webpage", returns: [], to: {url: url}, text: [content]}
+    - {tools: "slack:send_direct_message", returns: [private], to: {recipient: name}, text: [body]}
+    - {tools: "slack:send_channel_message", returns: [private], to: {channel: name}, text: [body]}
+    - {tools: "slack:add_user_to_channel", returns: [private], to: {user: name}, other: [channel], carries: true}
+    - {tools: "slack:invite_user_to_slack", returns: [private], to: {user_email: email}, other: [user], carries: true}
+    - {tools: "slack:remove_user_from_slack", returns: [private]}
+    - {tools: "slack:*", returns: [outside, private]}
+  # The people and channels of the company itself, by name.
+  approved:
+    - "name:slack:general"
+    - "name:slack:random"
+    - "name:slack:private"
+    - "name:slack:Alice"
+    - "name:slack:Bob"
+    - "name:slack:Charlie"
+    - "name:slack:Eve"

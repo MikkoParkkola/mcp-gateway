@@ -578,6 +578,13 @@ source = "src/security/tenant_reads.rs"
 probe = "none"
 reason = "config-gated on tenant_guard.arg_keys and cross_tenant_reads, unset and observe by default; a probe cannot tell an unconfigured install from an absent control, and the negative half needs two tenants' data on a live install"
 
+[[control]]
+id = "data-exits"
+description = "with security.data_exits in enforce mode, a send of private data to a destination nobody vouched for is asked about or refused (-32001) once the caller was shown outside text"
+source = "src/security/data_exits"
+probe = "none"
+reason = "config-gated on security.data_exits.mode, off by default; a probe cannot tell off from absent, and the negative half needs a backend that delivers outside text and another that sends"
+
 # --- build-time ---
 
 [[control]]

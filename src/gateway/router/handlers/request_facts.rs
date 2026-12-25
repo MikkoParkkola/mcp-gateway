@@ -54,6 +54,7 @@ pub(super) fn catalogue_caller(
     cert_identity: Option<&CertIdentity>,
     client: Option<&AuthenticatedClient>,
     (session_id, generation): (&str, &std::sync::Arc<crate::config_reload::Generation>),
+    proven: Vec<String>,
 ) -> CatalogueCaller {
     let key = super::super::identity::caller_key(grant_subject, cert_identity, client);
     let keyed = !key.is_empty();
@@ -63,5 +64,6 @@ pub(super) fn catalogue_caller(
         name: client.map_or_else(|| "anonymous".to_owned(), |c| c.name.clone()),
         session: session_id.to_owned(),
         generation: super::relay::CatalogueGeneration::Pinned(std::sync::Arc::clone(generation)),
+        proven,
     }
 }

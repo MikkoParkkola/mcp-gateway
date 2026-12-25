@@ -565,6 +565,15 @@ pub struct SecurityConfig {
     /// Context-integrity tool-result boundary policy. Default: monitor-only.
     #[serde(default)]
     pub context_integrity: ContextIntegrityConfig,
+    /// Hold private data back after outside text was read, unless its
+    /// destination is known good. Default: off. Restart-only.
+    /// Boxed: the configuration is part of the start-up future, whose size
+    /// has a limit.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::security::data_exits::DataExitsConfig::is_default"
+    )]
+    pub data_exits: Box<crate::security::data_exits::DataExitsConfig>,
     /// Remote MCP server provenance verification (OWASP ASI04). Default: disabled.
     #[serde(default)]
     pub remote_server_signing: RemoteServerSigningConfig,
@@ -616,6 +625,9 @@ impl SecurityConfig {
     /// [`crate::Error::ConfigValidation`] naming the first violation.
     pub(crate) fn validate_sections(&self, auth_enabled: bool) -> crate::Result<()> {
         self.transparency_log.validate(auth_enabled)?;
+        self.data_exits
+            .validate()
+            .map_err(crate::Error::ConfigValidation)?;
         #[cfg(feature = "firewall")]
         self.firewall
             .validate()
@@ -647,6 +659,7 @@ impl Default for SecurityConfig {
             identity_grants: IdentityGrantsConfig::default(),
             caller_identity: crate::security::caller_identity::CallerIdentityConfig::default(),
             context_integrity: ContextIntegrityConfig::default(),
+            data_exits: Box::default(),
             remote_server_signing: RemoteServerSigningConfig::default(),
             provenance_stamping: false,
             claim_capture: ClaimCaptureConfig::default(),

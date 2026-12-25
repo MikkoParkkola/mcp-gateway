@@ -328,7 +328,8 @@ pub(in crate::gateway::meta_mcp) fn retry_origin_backend(
         ContinuationPurpose::DestructiveConfirm
         | ContinuationPurpose::ChainResume
         | ContinuationPurpose::PreviewConfirm
-        | ContinuationPurpose::LookupPage => None,
+        | ContinuationPurpose::LookupPage
+        | ContinuationPurpose::DataExit => None,
     }
 }
 

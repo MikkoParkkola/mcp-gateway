@@ -154,6 +154,9 @@ mod control_plane_grant_clock_tests;
 mod cost_key_tests;
 #[cfg(tp1)]
 #[cfg(test)]
+mod data_exits_tests;
+#[cfg(tp1)]
+#[cfg(test)]
 mod direct_adr012_tests;
 #[cfg(tp1)]
 #[cfg(test)]

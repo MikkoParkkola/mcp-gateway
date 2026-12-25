@@ -101,6 +101,11 @@ impl MetaMcp {
         }
         let caller = scope.caller;
         let targets = crate::gateway::task_service::Target::pairs(&stored.targets);
+        // Whoever reads a finished task reads what its calls brought back.
+        for &(server, tool) in &targets {
+            let call = serde_json::json!({"server": server, "tool": tool});
+            self.note_shown(scope, session_id, &call, None);
+        }
         #[cfg(test)]
         let targets: Vec<(&str, &str)> = targets
             .into_iter()

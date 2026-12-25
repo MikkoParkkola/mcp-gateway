@@ -306,6 +306,23 @@ pub(super) async fn tools_call(
         });
     }
 
+    // A task is made below and never from a retry, so its data-exit question
+    // is asked, and its answer spent, here. The dispatcher asks for the rest.
+    // First of the two gates: the next one refuses a token it did not mint,
+    // while a yes given here is remembered when the next one asks.
+    let answered = if params.is_some_and(|p| p.get("task").is_some()) {
+        let session = Some(session_id.as_str());
+        let exit = (state.meta_mcp).data_exit_gate(&id, tool_name, &arguments, session, &caller);
+        match Box::pin(exit).await {
+            Ok(answered) => answered,
+            Err(response) => return Ok(*response),
+        }
+    } else {
+        None
+    };
+    let retry = answered.as_ref().unwrap_or(&retry);
+    caller.retry = retry;
+
     // The modern destructive gate (X14). Every authorization, admin and
     // firewall check above has already run, and nothing below has yet
     // acted: a challenge mints no task, reserves no idempotency key and
@@ -325,7 +342,7 @@ pub(super) async fn tools_call(
                 tool_name,
                 arguments: &arguments,
                 task: params.and_then(|p| p.get("task")),
-                retry: &retry,
+                retry,
                 verified_identity: verified_identity.as_ref(),
                 principal: crate::protocol::mrtr::source_fingerprint(caller.principal_source(None)),
                 quota: caller.quota_key(),
@@ -377,7 +394,7 @@ pub(super) async fn tools_call(
     };
     // The fields the call goes on with: the grant's cleared copy when the
     // gate confirmed it, else the request's own.
-    let retry = granted.as_ref().unwrap_or(&retry);
+    let retry = granted.as_ref().unwrap_or(retry);
     caller.retry = retry;
 
     // Authorization is handed to the dispatch chokepoint rather than

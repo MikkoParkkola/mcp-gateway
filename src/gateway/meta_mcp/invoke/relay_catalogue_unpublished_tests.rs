@@ -35,6 +35,7 @@ fn an_unpublished_gateway_refuses_catalogue_relays_naming_the_cause() {
         name: "bob".to_string(),
         session: "s".to_string(),
         generation: CatalogueGeneration::PublishedAtCheck,
+        proven: Vec::new(),
     };
     let params = json!({"name": "summary", "arguments": {"text": PROSE}});
     let refusal = meta.catalogue_refusal(
@@ -72,6 +73,7 @@ fn a_published_gateway_lets_an_unrelayed_catalogue_read_through() {
         name: "bob".to_string(),
         session: "s".to_string(),
         generation: CatalogueGeneration::PublishedAtCheck,
+        proven: Vec::new(),
     };
     let params = json!({"name": "summary", "arguments": {"text": "the north slope"}});
     let refusal = meta.catalogue_refusal(

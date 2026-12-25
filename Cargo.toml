@@ -126,6 +126,7 @@ include = [
 members = [
     "crates/gateway-access",
     "crates/gateway-core",
+    "crates/data-exits",
     "crates/gateway-program",
     "crates/gateway-migrate",
     "crates/gateway-race",

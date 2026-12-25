@@ -335,6 +335,8 @@ impl MetaMcp {
             // is delivered as is, never re-wrapped (D8).
             let result = match result {
                 Ok(super::TracedOutcome::Stored(response)) => {
+                    let value = response.result.as_ref();
+                    self.note_shown(caller.scope(), session_id, args, value);
                     return super::Invoked {
                         outcome: Ok(super::SourcedOutcome::Stored(response)),
                         pre_send,
@@ -349,6 +351,12 @@ impl MetaMcp {
                 Ok((value, source, upstream)) => (Ok(value), source, upstream),
                 Err(error) => (Err(error), crate::protocol::ChainSource::NotEligible, None),
             };
+            // Whatever answered, the backend or a store that kept its answer,
+            // this caller is about to read it.
+            if pre_send != PreSend::Refused {
+                let value = result.as_ref().ok();
+                self.note_shown(caller.scope(), session_id, args, value);
+            }
             // One record per call, refusals and failures included (D1-d).
             let audited = self
                 .audit_invocation(

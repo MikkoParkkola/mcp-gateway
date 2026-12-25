@@ -515,6 +515,17 @@ impl Gateway {
             );
         }
 
+        // ── Data exits ────────────────────────────────────────────────────────
+        Arc::get_mut(&mut meta_mcp)
+            .expect("no other Arc references at this point")
+            .set_data_exits(
+                crate::security::data_exits::DataExits::start(
+                    &self.config.security.data_exits,
+                    &data_dir,
+                )
+                .map(Arc::new),
+            );
+
         // ── Security firewall (RFC-0071) ──────────────────────────────────────
         // Wire a firewall into `MetaMcp` so the aggregated discovery surface
         // (`gateway_list_tools` / `gateway_search_tools`) is scanned. The direct

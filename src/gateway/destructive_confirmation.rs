@@ -285,16 +285,42 @@ pub async fn require_destructive_confirmation(
     action_desc: &str,
 ) -> ConfirmationOutcome {
     let params = build_confirmation_params(action_desc);
+    ask(proxy, session_id, &params, action_desc).await
+}
 
+/// Put `message` to the session's operator: the same question channel, for a
+/// caller with its own wording and its own rule for an answer nobody gave.
+/// `what` names the kind of question in the log.
+pub(crate) async fn ask_operator(
+    proxy: &ProxyManager,
+    session_id: &str,
+    message: String,
+    what: &str,
+) -> ConfirmationOutcome {
+    let params = ElicitationCreateParams {
+        mode: None,
+        message,
+        requested_schema: None,
+        url: None,
+    };
+    ask(proxy, session_id, &params, what).await
+}
+
+async fn ask(
+    proxy: &ProxyManager,
+    session_id: &str,
+    params: &ElicitationCreateParams,
+    action_desc: &str,
+) -> ConfirmationOutcome {
     match proxy
-        .forward_elicitation_with_response(session_id, &params, ELICITATION_TIMEOUT)
+        .forward_elicitation_with_response(session_id, params, ELICITATION_TIMEOUT)
         .await
     {
         Ok(response) => parse_elicitation_response(&response, action_desc),
         Err(SamplingError::NoSession) => {
             warn!(
                 action = action_desc,
-                "Destructive meta-tool invoked without active SSE session; \
+                "Confirmation needed without active SSE session; \
                  no operator could be asked"
             );
             ConfirmationOutcome::Undelivered
@@ -362,7 +388,7 @@ fn parse_elicitation_response(
         warn!(
             action_desc = action_desc,
             operator_response = action,
-            "Operator declined destructive meta-tool (OWASP ASI09)"
+            "Operator declined the action"
         );
         ConfirmationOutcome::Declined
     }

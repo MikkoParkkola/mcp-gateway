@@ -34,6 +34,7 @@ with source files, is in the [OWASP Agentic AI self-assessment](OWASP_AGENTIC_AI
 | Response inspection blocking | `security.response_inspection.action_mode: true` | Anomalous responses are blocked instead of logged |
 | Anomaly detection | `security.firewall.anomaly_detection: true`, plus `anomaly_block_threshold` to block | Unusual tool-call sequences. Calls with no caller identity are refused |
 | Relay detection | `security.firewall.collusion` with `action: observe` or `block` | Content delivered to one caller that another caller then sends out |
+| Data exits | `security.data_exits.mode: enforce` ([Data Exits](DATA_EXITS.md)) | Once a caller has read text from outside, private data going to a destination nobody vouched for. Asks the user, or refuses. Calls through the gateway only |
 | Message signing | `security.message_signing.enabled: true` with a `shared_secret` | An HMAC signature on `gateway_invoke` responses, which the client must verify to detect tampering. Replay protection needs a nonce from the client; `require_nonce: true` makes it mandatory |
 | mTLS | `mtls.enabled: true` ([Deployment Guide](DEPLOYMENT.md)) | Callers without a valid client certificate |
 | Identity headers from a proxy | `security.caller_identity` | Spoofed identity headers. They count only from listed proxy addresses or Cloudflare Access |

@@ -119,6 +119,7 @@ impl MetaMcp {
             access_verifier: None,
             context_integrity_kernel: RwLock::new(ContextIntegrityKernel::default()),
             firewall: None,
+            data_exits: None,
             inflight_calls: Arc::default(),
             #[cfg(feature = "webui")]
             ui_calls: Arc::new(tokio::sync::Semaphore::new(

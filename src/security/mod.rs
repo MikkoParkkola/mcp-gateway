@@ -24,6 +24,7 @@ pub mod caller_identity;
 // Always built: the shared secret-value rule (config::secret_values) uses
 // its name classifier in every configuration.
 pub(crate) mod credential_names;
+pub mod data_exits;
 pub mod data_flow;
 /// The decision fixture table's row shape (tests only).
 #[cfg(test)]

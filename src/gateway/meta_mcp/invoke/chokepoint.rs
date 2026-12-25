@@ -13,7 +13,9 @@
 //!   with the route's own audit rows on refusal;
 //! - the request firewall's stateless content scan and rules
 //!   ([`crate::security::firewall::Firewall::rescan`]), never the stateful
-//!   guards, which judged the logical call once at its route scan.
+//!   guards, which judged the logical call once at its route scan;
+//! - the data-exit rule, when `security.data_exits` is on: private data does
+//!   not leave to an unvouched destination once outside text was read.
 //!
 //! A refusal is `Error::Forbidden`: nothing was sent, so the caller gives back
 //! what it took (nonce, idempotency key). A pass is a [`Permit`], which every
@@ -123,19 +125,26 @@ impl MetaMcp {
         let scan = self.rescan_outbound(scope, session_id, (server, tool), outbound, source)?;
         #[cfg(not(feature = "firewall"))]
         let scan = {
-            let _ = (session_id, source, outbound.answers, outbound.backend);
+            let _ = (source, outbound.backend);
             Scan::Off
         };
         // Everything said yes by here. What is left without a permit is a call
         // that names no server or no plain tool, which no rule judged.
-        caller
+        let permit = caller
             .zip(clear_content(scan))
             .and_then(|(caller, content)| permit(caller, admin, grant, content))
             .ok_or_else(|| Error::Forbidden {
                 code: crate::error::rpc_codes::INVALID_REQUEST,
                 status: 403,
                 message: format!("'{tool}' on '{server}' is not a call that can be sent"),
-            })
+            })?;
+        // Last, because it notes what the send is about to bring back: a send
+        // another check refuses must leave no mark. The direct route has no
+        // session of its caller's, so its calls count for all of them.
+        let session = session_id.filter(|_| !matches!(source, Source::Direct));
+        let sent = (outbound.arguments, outbound.answers);
+        self.check_data_exit(scope, session, (server, tool), sent)?;
+        Ok(permit)
     }
 
     /// Pass or refuse one direct-route `tools/call` (MIK-8351, MIK-8154 SAN.3):

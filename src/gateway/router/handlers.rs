@@ -465,6 +465,7 @@ async fn meta_mcp_dispatch(
                 cert_identity.as_ref(),
                 client.as_ref(),
                 (session_id, &intake.generation),
+                crate::gateway::meta_mcp::data_exits::proven_names(invoke_scope),
             );
             // Boxed like `handle_tools_call` above: an inline future would
             // enlarge `meta_mcp_dispatch`'s own state, which every request
@@ -500,6 +501,7 @@ async fn meta_mcp_dispatch(
                 cert_identity.as_ref(),
                 client.as_ref(),
                 (session_id, &intake.generation),
+                crate::gateway::meta_mcp::data_exits::proven_names(invoke_scope),
             );
             Box::pin(relay::as_caller(
                 caller,

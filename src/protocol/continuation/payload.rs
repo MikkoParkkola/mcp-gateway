@@ -38,6 +38,10 @@ pub enum ContinuationPurpose {
     /// continues no exchange and holds nothing; its single use is the
     /// ledger's job.
     LookupPage,
+    /// Confirms a call that would carry private data to a destination nobody
+    /// has vouched for. Its own domain, so a yes to a destructive action never
+    /// lets data leave, nor the other way round.
+    DataExit,
 }
 
 /// The request digest every lookup page carries: a domain label, not a hash

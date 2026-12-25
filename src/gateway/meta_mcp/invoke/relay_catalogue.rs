@@ -25,6 +25,9 @@ pub(crate) struct CatalogueCaller {
     pub(crate) session: String,
     /// The generation the read is judged under.
     pub(crate) generation: CatalogueGeneration,
+    /// Every name the caller proved, as its `tools/call` spells them
+    /// ([`crate::gateway::meta_mcp::data_exits::proven_names`]).
+    pub(crate) proven: Vec<String>,
 }
 
 /// The generation a catalogue read is judged under. Production builds only
@@ -70,7 +73,6 @@ impl MetaMcp {
         credential: super::super::super::caller_forward::ForwardCredential,
         empty: Value,
     ) -> crate::protocol::JsonRpcResponse {
-        #[cfg(feature = "firewall")]
         let caller = CATALOGUE_CALLER.try_with(Clone::clone).ok();
         #[cfg(feature = "firewall")]
         {
@@ -82,6 +84,15 @@ impl MetaMcp {
             {
                 return crate::gateway::delivery_facts::refused(refusal);
             }
+        }
+        let (names, session) = caller.as_ref().map_or((&[][..], None), |caller| {
+            (caller.proven.as_slice(), Some(caller.session.as_str()))
+        });
+        let target = (&*backend.name, method);
+        if let Err(held) = self.check_method_exit(names, session, target, Some(&params)) {
+            return crate::gateway::delivery_facts::refused(
+                super::super::super::response_security::error_response_preserving_status(id, &held),
+            );
         }
         let response =
             Self::forward_for_caller(id, backend, method, params, credential, empty).await;

@@ -55,6 +55,9 @@ pub(crate) enum DecisionKind {
     /// it: no recorded targets, no recorded bindings, or a binding that has
     /// changed since.
     Provenance,
+    /// Private data would have left to a destination nobody vouched for after
+    /// outside text was read.
+    DataExit,
 }
 
 /// What the tool's own annotations say the call could change. A claim by the

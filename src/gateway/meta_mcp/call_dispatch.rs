@@ -240,7 +240,7 @@ impl MetaMcp {
         tool_name: &str,
         arguments: Cow<'_, Value>,
         session_id: Option<&str>,
-        mut caller: MetaMcpCallerContext<'_>,
+        caller: MetaMcpCallerContext<'_>,
     ) -> JsonRpcResponse {
         // Operator exposure allow-list. Enforced ahead of the admin gate, not
         // beside it: a meta-tool hidden from `tools/list` but still executable is
@@ -308,6 +308,17 @@ impl MetaMcp {
                 GateOutcome::Proceed => false,
                 GateOutcome::ProceedConfirmed => true,
             };
+        // The data-exit question comes next, before a task exists to run the
+        // call in. A redeemed answer is spent here and goes no further.
+        let exit = self.data_exit_gate(&id, tool_name, &arguments, session_id, &caller);
+        let spent = match exit.await {
+            Ok(spent) => spent,
+            Err(response) => return *response,
+        };
+        let mut caller = match &spent {
+            Some(retry) => super::data_exit_question::with_spent_answer(caller, retry),
+            None => caller,
+        };
 
         // MIK-7698: nothing acts on a nonce the signing layer left unadmitted.
         if let Some(refusal) = self.refuse_unadmitted(&id, &caller) {
