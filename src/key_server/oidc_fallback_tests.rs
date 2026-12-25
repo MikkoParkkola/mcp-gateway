@@ -409,6 +409,46 @@ fn the_fallback_warning_names_only_the_issuer_origin() {
     assert!(!log.contains("openid-configuration"), "{log}");
 }
 
+/// At DEBUG the two fetch lines name the issuer and the server they ask by
+/// origin only.
+#[test]
+fn the_debug_log_names_a_fetched_address_by_origin_only() {
+    use crate::test_log_capture::capture_at;
+    let (hosts, log) = capture_at(tracing::Level::DEBUG, || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        rt.block_on(async {
+            let hosts = failing_hosts().await;
+            for (host, _) in &hosts {
+                let address = marked(host);
+                let cache = crate::key_server::JwksCache::new();
+                cache
+                    .resolve_jwks_uri(&address, &address)
+                    .await
+                    .expect_err("no document");
+                cache
+                    .get_or_fetch(&address, &address, false)
+                    .await
+                    .expect_err("no keys");
+            }
+            hosts
+        })
+    });
+    for (host, _) in &hosts {
+        for line in ["Fetching OIDC discovery from", "Fetching JWKS from"] {
+            assert!(
+                log.contains(&format!("{line} http://{host}")),
+                "{line} {host}: {log}"
+            );
+        }
+    }
+    for mark in MARKS {
+        assert!(!log.contains(mark), "{mark}: {log}");
+    }
+}
+
 /// A stored fetch error holds no address in any form: its text, `{:?}`, or
 /// the same of every cause below it.
 #[tokio::test]
