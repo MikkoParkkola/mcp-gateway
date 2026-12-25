@@ -37,6 +37,7 @@ from __future__ import annotations
 import importlib.util
 import re
 import sys
+from functools import cache
 from pathlib import Path
 
 # The one shared test-only judgement (MIK-9387.TCFG.2).
@@ -76,8 +77,14 @@ CONSTRUCTS = ("VerifiedIdentity {", "GrantSubject {", "CertIdentity {", "GrantSu
 DEFINITION = re.compile(r"\b(struct|enum|impl(<[^>]*>)?|for|trait)\s+$")
 
 
+RAW_STRING = re.compile(r'b?r(#*)"')
+CHAR = re.compile(r"'(\\.|[^\\'])'")
+
+
+@cache  # by text, so a changed file is masked again; the module walk and the scan both ask for every file
 def mask(text: str) -> str:
     """`text` with comments, strings and char literals blanked (newlines kept)."""
+    # Matched in place: a slice from each position on would copy the rest of the file once per character.
     out, i, n = [], 0, len(text)
     while i < n:
         c = text[i]
@@ -91,7 +98,7 @@ def mask(text: str) -> str:
             j = n if j < 0 else j + 2
             out.append(re.sub(r"[^\n]", " ", text[i:j]))
             i = j
-        elif (m := re.match(r'b?r(#*)"', text[i:])) and (i == 0 or not text[i - 1].isalnum()):
+        elif (m := RAW_STRING.match(text, i)) and (i == 0 or not text[i - 1].isalnum()):
             end = text.find('"' + m.group(1), i + len(m.group(0)))
             j = n if end < 0 else end + 1 + len(m.group(1))
             out.append(re.sub(r"[^\n]", " ", text[i:j]))
@@ -102,7 +109,7 @@ def mask(text: str) -> str:
                 j += 2 if text[j] == "\\" else 1
             out.append(re.sub(r"[^\n]", " ", text[i : j + 1]))
             i = j + 1
-        elif c == "'" and (m := re.match(r"'(\\.|[^\\'])'", text[i:])):
+        elif c == "'" and (m := CHAR.match(text, i)):
             out.append(" " * len(m.group(0)))
             i += len(m.group(0))
         else:
