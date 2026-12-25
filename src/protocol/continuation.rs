@@ -122,12 +122,14 @@ mod probe;
 mod quota;
 
 pub use keyring::Keyring;
+#[cfg(all(test, tp4))]
+pub(crate) use keyring::OPENS;
 pub use ledger::{ConsumedLedger, ContinuationState, InFlight, Routing};
 pub(crate) use payload::clock_now;
 #[cfg(test)]
 pub(crate) use payload::now_unix_secs;
 use payload::{CONTINUATION_LIFETIME_SECS, CONTINUATION_ROTATION_SECS, expiry_for};
 pub use payload::{ContinuationPurpose, Payload};
-pub(crate) use probe::PROBE_OPENS_PER_STEP;
+pub(crate) use probe::{PROBE_OPENS_PER_STEP, opens_now};
 pub use probe::{ProbeBudget, ProbeRefusal, sealed_state_in};
 pub use quota::{PRINCIPAL_SLOTS, QuotaKey, QuotaSource};

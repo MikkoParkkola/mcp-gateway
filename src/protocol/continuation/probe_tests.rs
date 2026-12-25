@@ -21,6 +21,53 @@ async fn mint_at(state: &ContinuationState, now: u64) -> String {
     state.keyring().mint(&payload).expect("the envelope seals")
 }
 
+/// Every key id's envelope opens as a whole text, the smallest payload
+/// included, and costs one open: the gate turns away nothing `open` accepts.
+#[test]
+fn an_envelope_of_every_key_id_opens_as_a_whole_text() {
+    use crate::protocol::continuation::{Payload, keyring::OPENS};
+    let now = now_unix_secs();
+    let none = String::new;
+    let payload = Payload::mint(none(), None, none(), none(), none(), none(), now);
+    for kid in 0..=u8::MAX {
+        let ring = Keyring::new(&[(kid, [7; 32])]).expect("one key makes a ring");
+        let envelope = ring.mint(&payload).expect("the envelope seals");
+        let before = OPENS.get();
+        assert!(opens_now(&ring, &envelope), "key id {kid}: not opened");
+        assert_eq!(OPENS.get() - before, 1, "key id {kid}");
+    }
+}
+
+/// A text the whole-text check turns away is one `open` refuses too: the two
+/// agree on every kind of near miss.
+#[tokio::test]
+async fn the_whole_text_check_agrees_with_open() {
+    let ours = ContinuationState::new();
+    let real = mint_at(&ours, now_unix_secs()).await;
+    let foreign = mint_at(&ContinuationState::new(), now_unix_secs()).await;
+    let expired = mint_at(&ours, 1_000).await;
+    let other_kid = format!("AQ_{}", &real[3..]);
+    for (case, text, opens) in [
+        ("ours", real.clone(), true),
+        ("foreign", foreign, false),
+        ("expired", expired, false),
+        ("wrong version", format!("B{}", &real[1..]), false),
+        ("key id not held", other_kid, false),
+        ("cut", real[..real.len() - 1].to_owned(), false),
+        ("short", real[..MIN_ENVELOPE_LEN - 1].to_owned(), false),
+        ("long", "A".repeat(MAX_ENVELOPE_LEN + 1), false),
+        ("padded", format!("{real}="), false),
+        ("with a space", format!("{real} "), false),
+        ("inside a text", format!("see {real}"), false),
+        ("empty", String::new(), false),
+        ("words", "just words, no envelope".to_owned(), false),
+    ] {
+        let opened = ours.keyring().open_now(&text).is_ok();
+        assert_eq!(opened, opens, "open: {case}");
+        assert_eq!(opens_now(ours.keyring(), &text), opens, "{case}");
+    }
+}
+
 /// R10: every real mint passes the four-character gate and is found. A
 /// three-character decode (two nonce bits in the kid byte) misses most, so the
 /// row needs many envelopes. One caller mints all 256, as one client running
