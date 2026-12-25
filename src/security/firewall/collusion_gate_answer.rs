@@ -121,6 +121,7 @@ impl Firewall {
         let Some(detector) = self.relay_detector() else {
             return digest;
         };
+        digest.expect_read();
         let digest = digest.retaining_for(detector, delivered, step);
         // `MIK-8066` D6/D9: the judgement moves forward once; a second
         // retention (the rewritten route) leaves a judged receipt unchanged.
