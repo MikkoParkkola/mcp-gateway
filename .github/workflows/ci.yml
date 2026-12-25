@@ -14,6 +14,11 @@ on:
         description: "full sha of the pushed commit to prove"
         type: string
         required: true
+      run:
+        description: "the proof, or the breaks its rows must notice"
+        type: choice
+        options: [proof, breaks]
+        default: proof
 
 permissions:
   contents: read
@@ -27,6 +32,7 @@ env:
 jobs:
   macos-fetch-step:
     name: macOS fetch step
+    if: inputs.run == 'proof'
     timeout-minutes: 150
     runs-on: macos-latest
     steps:
@@ -157,6 +163,7 @@ jobs:
   # gateway binary, so a failure here costs only this job.
   source-lists:
     name: Source site lists
+    if: inputs.run == 'proof'
     timeout-minutes: 120
     runs-on: macos-latest
     steps:
@@ -185,3 +192,60 @@ jobs:
           set -o pipefail
           cargo test --lib -- fs_read_population 2>&1 | tee "$RUNNER_TEMP/files.txt"
           grep -E '^test result: ok\. [1-9]' "$RUNNER_TEMP/files.txt"
+
+  # Each break of .mutants/schemata.tsv, switched on by itself in one build,
+  # must fail its row at the line the list names. Here `code` is the commit
+  # that adds the breaks to the proven one.
+  breaks:
+    name: Breaks the fetch rows must notice
+    if: inputs.run == 'breaks'
+    timeout-minutes: 180
+    runs-on: macos-latest
+    env:
+      # An unused variable is no reason to refuse a break.
+      RUSTFLAGS: --cap-lints=warn
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          ref: ${{ inputs.code }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      # A versioned Homebrew node alone: the one layout with an npm of its own
+      # beside the shared one, which one of the breaks picks instead.
+      - name: One node, a canary in its npmrc
+        run: |
+          set -euo pipefail
+          brew list node@22 >/dev/null 2>&1 || brew install node@22
+          keg="$(realpath "$(brew --prefix node@22)")"
+          npmrc="$keg/lib/node_modules/npm/npmrc"
+          echo '//registry.example.invalid/:_authToken=canary' | sudo tee -a "$npmrc" >/dev/null
+          sudo chmod a+r "$npmrc"
+          echo "PREVIEW_ROWS_NPX=$keg/bin/npx" >> "$GITHUB_ENV"
+          echo "PREVIEW_SANDBOX_GATEWAY_BIN=$PWD/target/mutants-cfg/debug/mcp-gateway" >> "$GITHUB_ENV"
+      # The helper writes the profile, so it carries the breaks too. Built
+      # first, the dependencies do not count against the runner's own limit.
+      - name: The gateway binary with every break in it, all off
+        run: |
+          export RUSTFLAGS="$RUSTFLAGS --cfg mutants"
+          env -u MCP_GATEWAY_TEST_PART cargo build --bin mcp-gateway --features sandbox-fixtures --target-dir target/mutants-cfg
+      # The runner's own start is for Linux and Windows batches; its build,
+      # switch and verdict are used as they are. Its part guess goes by module
+      # path and misses these rows' folder; a guess never changes a verdict.
+      - name: Every break, one at a time
+        run: |
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts/ci/mutants")
+          import run_mutants as rm
+          guess = rm.guess_part
+          rm.guess_part = lambda test, table: 5 if "::fetch::rows::" in test else guess(test, table)
+          features, mutants = rm.parse_spec(Path(".mutants/schemata.tsv").read_text(encoding="utf-8"))
+          sys.exit(rm.execute_schemata(features, mutants, Path("mutants-out")))
+          PY
+      - name: What each row said
+        if: ${{ !cancelled() }}
+        run: tail -n 40 mutants-out/logs/*-[0-9].log
