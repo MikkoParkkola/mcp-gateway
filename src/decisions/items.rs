@@ -422,6 +422,12 @@ fn lock_findings(set: &mut DecisionSet, live: &mut Vec<String>) -> Vec<Dated> {
             continue;
         }
         let kind = finding_kind(found.kind);
+        // Bytes that do not parse give no name: labelled by the file then.
+        let name = if found.name.is_empty() {
+            file
+        } else {
+            &found.name
+        };
         let item_id = id(&key, kind, &json!([backend, file]));
         let observed = first_seen(&mut set.first_seen, now, &item_id, live);
         listed.push((
@@ -430,7 +436,7 @@ fn lock_findings(set: &mut DecisionSet, live: &mut Vec<String>) -> Vec<Dated> {
                 "id": item_id,
                 "kind": kind,
                 "backend": display::name(&key, backend),
-                "tool": display::label(&key, &found.name),
+                "tool": display::label(&key, name),
                 "scope_digest": capability_digest(
                     &key,
                     &[

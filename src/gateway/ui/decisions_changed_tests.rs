@@ -231,8 +231,7 @@ async fn accepting_a_shadowing_item_says_what_to_do() {
 }
 
 /// An approved file the loader rejects is listed as not loadable; its accept
-/// names the problem and writes nothing. (An unlisted file that does not
-/// parse gets no finding at all today, so it has no item to accept.)
+/// names the problem and writes nothing.
 #[tokio::test]
 async fn accepting_a_not_loadable_item_says_what_to_do() {
     let broken = "name: broken\n  : [unclosed".to_owned();
@@ -284,6 +283,41 @@ async fn a_replace_of_bytes_the_loader_refuses_commits_and_is_never_served() {
 async fn accepting_an_unlisted_file_the_loader_refuses_says_why() {
     let refused = cap("bad-name", "unlisted and refused");
     let bench = Bench::start(&[("y.yaml", refused)], &[]).await;
+    let item = first_of(&bench.listed(NOT_LOADABLE).await, NOT_LOADABLE);
+    let kept = lock_text(&bench);
+    let (status, reply) = accepted(&bench, &item).await;
+    assert_eq!(
+        (status, reply["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("not_loadable")),
+        "{reply}"
+    );
+    assert_eq!(lock_text(&bench), kept);
+    assert!(approval_events(&bench).is_empty());
+}
+
+/// Two files the lock does not list and that do not parse: one item each,
+/// told apart by a masked name made from the file, with nothing of the path
+/// or the content. Fails if such a file leaves no finding.
+#[tokio::test]
+async fn unlisted_files_that_do_not_parse_are_each_listed_as_not_loadable() {
+    let broken = || "name: sentinel\n  : [unclosed".to_owned();
+    let files = [("y.yaml", broken()), ("z.yaml", broken())];
+    let bench = Bench::start(&files, &[]).await;
+    let body = bench.listed(NOT_LOADABLE).await;
+    let items = of_kind(&body, NOT_LOADABLE);
+    assert_eq!(items.len(), 2, "{body}");
+    assert_ne!(items[0]["tool"], items[1]["tool"], "{body}");
+    let text = body.to_string();
+    for hidden in ["sentinel", "unclosed", "y.yaml", "z.yaml"] {
+        assert!(!text.contains(hidden), "{hidden} in {text}");
+    }
+}
+
+/// The accept of such an item says the file does not load, and writes nothing.
+#[tokio::test]
+async fn accepting_an_unlisted_file_that_does_not_parse_says_not_loadable() {
+    let broken = "name: broken\n  : [unclosed".to_owned();
+    let bench = Bench::start(&[("y.yaml", broken)], &[]).await;
     let item = first_of(&bench.listed(NOT_LOADABLE).await, NOT_LOADABLE);
     let kept = lock_text(&bench);
     let (status, reply) = accepted(&bench, &item).await;

@@ -129,7 +129,7 @@ pub(crate) fn judge(lock: &Lock, root: &str, relative: &str, path: &str, bytes: 
 }
 
 /// An unlisted file: parsed (its name decides), then shadowing or unapproved.
-/// One that does not parse is a plain load failure, not a finding.
+/// One that does not parse is unapproved and rejected, with no name.
 fn judge_unlisted(
     lock: &Lock,
     (root, relative, digest): (&str, &str, &str),
@@ -137,11 +137,15 @@ fn judge_unlisted(
     bytes: &[u8],
     at: impl Fn(String, Verdict, Admission) -> Finding,
 ) -> Judged {
-    let Ok(definition) = parse_bytes(bytes, path) else {
-        return Judged {
-            finding: None,
-            definition: None,
-        };
+    let definition = match parse_bytes(bytes, path) {
+        Ok(definition) => definition,
+        Err(why) => {
+            let rejected = Admission::Rejected(why);
+            return Judged {
+                finding: Some(at(String::new(), Verdict::Unapproved, rejected)),
+                definition: None,
+            };
+        }
     };
     let name = definition.name.clone();
     if let (verdict, Err(why)) = lock_admits(lock, (root, relative), digest, &name) {
@@ -233,7 +237,8 @@ pub(crate) struct Finding {
     /// list. Kept with the finding so a record made from it names the entry
     /// that judged it, not the lock in force when it was stored.
     pub(crate) expected: String,
-    /// The lock's name for a Mismatch, the parsed name otherwise.
+    /// The lock's name for a file it lists, the parsed name otherwise: empty
+    /// for an unlisted file that does not parse.
     pub(crate) name: String,
     pub(crate) verdict: Verdict,
     pub(crate) admission: Admission,
