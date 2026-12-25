@@ -179,6 +179,26 @@ mod mtls_listener {
         request.abort();
     }
 
+    /// The mTLS listener's half of the same promise: a connection sends small
+    /// packets at once from its handshake on.
+    #[tokio::test]
+    async fn an_accepted_mtls_connection_sends_small_packets_at_once() {
+        use crate::gateway::server::listener::{accepted_for_test, serve};
+        let pki = Pki::new();
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        socket.set_nonblocking(true).expect("nonblocking");
+        let addr = socket.local_addr().expect("addr");
+        let mut config = crate::config::Config::default();
+        config.mtls = pki.config(true);
+        let server = tokio::spawn(async move {
+            let (app, grace) = (axum::Router::new(), Duration::from_secs(1));
+            serve(app, socket, addr, &config, grace, std::future::pending()).await
+        });
+        let at_once = accepted_for_test::sends_at_once(addr).await;
+        server.abort();
+        assert!(at_once, "small packets are held back");
+    }
+
     fn ca(cn: &str, validity_days: u32) -> GeneratedCert {
         CertGenerator::init_ca(&CaParams { cn, validity_days }).expect("CA")
     }

@@ -2,13 +2,68 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The gateway's HTTP listener, plain or mTLS, and how it stops (#2147).
 
-use std::future::Future;
+use std::future::{Future, Ready, ready};
+use std::io;
 use std::net::SocketAddr;
 
 use axum::Router;
+use axum_server::accept::Accept;
+use tokio::net::TcpStream;
 
 use crate::Result;
 use crate::config::Config;
+
+/// What every accepted connection passes first, plain or mTLS.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Accepted;
+
+impl<S> Accept<TcpStream, S> for Accepted {
+    type Stream = TcpStream;
+    type Service = S;
+    type Future = Ready<io::Result<(TcpStream, S)>>;
+
+    fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
+        #[cfg(test)]
+        accepted_for_test::note(&stream);
+        ready(Ok((stream, service)))
+    }
+}
+
+/// The options accepted connections were left with, read back from the socket.
+#[cfg(test)]
+pub(super) mod accepted_for_test {
+    use std::net::SocketAddr;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    static SEEN: Mutex<Vec<(SocketAddr, bool)>> = Mutex::new(Vec::new());
+
+    pub(super) fn note(stream: &tokio::net::TcpStream) {
+        if let (Ok(peer), Ok(no_delay)) = (stream.peer_addr(), stream.nodelay()) {
+            SEEN.lock().expect("seen").push((peer, no_delay));
+        }
+    }
+
+    /// Connect to `addr` and return whether the accepted end sends small
+    /// packets at once.
+    pub(in crate::gateway::server) async fn sends_at_once(addr: SocketAddr) -> bool {
+        let client = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        let me = client.local_addr().expect("local addr");
+        let accepted = async {
+            loop {
+                let seen = SEEN.lock().expect("seen").clone();
+                if let Some((_, no_delay)) = seen.into_iter().find(|s| s.0 == me) {
+                    return no_delay;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let hang_guard = Duration::from_secs(60);
+        tokio::time::timeout(hang_guard, accepted)
+            .await
+            .expect("the connection was accepted")
+    }
+}
 
 /// Serve `app` on the already bound `listener` until `shutdown` resolves.
 ///
@@ -42,6 +97,7 @@ pub(super) async fn serve(
     // `http_builder().http2().enable_connect_protocol()`.
     // Plain HTTP has no TLS: its listener errors are I/O errors.
     axum_server::from_tcp(listener)?
+        .acceptor(Accepted)
         .handle(handle)
         .serve(app.into_make_service_with_connect_info::<SocketAddr>())
         .await?;

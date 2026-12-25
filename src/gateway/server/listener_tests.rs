@@ -61,6 +61,16 @@ async fn start(
     (addr, stop_tx, server)
 }
 
+/// An answer sent in several small pieces (a notification, then the result)
+/// must not wait for the client to acknowledge the first one.
+#[tokio::test]
+async fn an_accepted_connection_sends_small_packets_at_once() {
+    let (addr, _stop, server) = start(Router::new(), Duration::from_secs(1)).await;
+    let at_once = super::accepted_for_test::sends_at_once(addr).await;
+    server.abort();
+    assert!(at_once, "small packets are held back");
+}
+
 #[tokio::test]
 async fn a_request_that_never_ends_does_not_hold_shutdown_past_the_timeout() {
     let (started_tx, started_rx) = oneshot::channel::<()>();
