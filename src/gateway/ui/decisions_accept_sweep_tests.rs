@@ -352,18 +352,25 @@ async fn retiring_one_version_keeps_the_finding_for_another() {
     assert!(find().is_none(), "its own accept retires it");
 }
 
+/// One tick, run on this thread.
+fn tick_now(state: &AppState) {
+    let shared = state.meta_mcp.decisions().expect("a set");
+    let latest = super::super::Latest::default();
+    super::super::tick(&state.meta_mcp, shared, &latest, None, false);
+}
+
 /// The unlisted `b.yaml` accepted while a tick that collected before the
-/// accept waits to publish; the tick is then let go and has ended.
+/// accept waits to publish; the tick is then let go and has ended. The live
+/// tick is stopped first, so none can correct what this one published.
 async fn accepted_under_a_held_tick() -> Bench {
-    let bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
+    let mut bench = Bench::start(&[("b.yaml", cap("fresh", "a new one"))], &[]).await;
     let item = first_of(&bench.listed(NEW).await, NEW);
+    bench.stop_ticking().await;
     let (gate, arrived, release) = Gate::open(Step::TickPublish);
     let state = Arc::clone(&bench.state);
     let tick = tokio::task::spawn_blocking(move || {
         op_gate::arm_quiet(vec![gate]);
-        let shared = state.meta_mcp.decisions().expect("a set");
-        let latest = super::super::Latest::default();
-        super::super::tick(&state.meta_mcp, shared, &latest, None, false);
+        tick_now(&state);
     });
     arrived
         .recv_timeout(Duration::from_secs(30))
@@ -391,7 +398,9 @@ async fn a_change_after_an_accept_is_still_listed() {
     let bench = accepted_under_a_held_tick().await;
     std::fs::write(bench.file("b.yaml"), cap("fresh", "edited since")).expect("edit");
     bench.backend.detect_rug_pulls().await;
-    served_when(&bench.state, |body| !of_kind(body, CHANGED).is_empty()).await;
+    tick_now(&bench.state);
+    let (_, body) = get(&bench.state, true).await;
+    assert!(!of_kind(&body, CHANGED).is_empty(), "{body}");
 }
 
 /// A repeat of the same accept is answered from what the first one did, and

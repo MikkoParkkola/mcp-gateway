@@ -351,7 +351,8 @@ async fn finish(after: After, written: Written) -> serde_json::Value {
         reloaded,
         off,
     };
-    // Before the list drops the item, so a retry always finds one or the other.
+    // Before the update below drops the item: a retry then finds one or the
+    // other. A tick during the reload can drop it sooner; that retry is a 404.
     decisions.remember(
         &id,
         Outcome {
