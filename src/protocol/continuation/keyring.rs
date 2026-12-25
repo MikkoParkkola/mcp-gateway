@@ -13,6 +13,12 @@ use super::{
     NONCE_LEN, Payload, VERSION,
 };
 
+#[cfg(test)]
+thread_local! {
+    /// How often this thread asked [`Keyring::open`] to open a text.
+    pub(crate) static OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The keys a gateway mints and verifies continuations with.
 ///
 /// One key mints; several may verify. A verification key is retained for at
@@ -412,6 +418,8 @@ impl Keyring {
     /// Returns the reason it was refused; see [`ContinuationError`]. A token
     /// longer than [`MAX_ENVELOPE_LEN`] is refused on its length alone.
     pub fn open(&self, token: &str, now: u64) -> Result<Payload, ContinuationError> {
+        #[cfg(test)]
+        OPENS.set(OPENS.get() + 1);
         // Before the decode, so an oversized token costs a length comparison.
         if token.len() > MAX_ENVELOPE_LEN {
             return Err(ContinuationError::TooLarge);
