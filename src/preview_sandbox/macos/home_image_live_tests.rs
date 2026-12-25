@@ -777,17 +777,34 @@ fn an_unmounted_volume_refused_once_is_detached_plainly_with_no_warning() {
         temp.path(),
         &format!(
             "if [ \"$1\" = detach ] && [ ! -e '{first}' ]; then : > '{first}'\n\
-               /usr/sbin/diskutil unmount '{home}' > /dev/null 2>&1\n\
+               said=$(/usr/sbin/diskutil unmount '{home}' 2>&1); rc=$?\n\
+               echo \"$(now) diskutil unmount rc=$rc $said\" >> '{trace}'\n\
                echo 'hdiutil: detach failed - Resource busy' >&2; exit 16\n\
              fi\n\
-             exec /usr/bin/hdiutil \"$@\"\n",
+             begun=$(now); /usr/bin/hdiutil \"$@\" > '{trace}.out' 2> '{trace}.err'; rc=$?\n\
+             listed=$(grep -c '{image_file}' '{trace}.out')\n\
+             echo \"$begun to $(now) $* rc=$rc image-lines=$listed $(cat '{trace}.err')\" >> '{trace}'\n\
+             cat '{trace}.err' >&2; cat '{trace}.out'; exit $rc\n",
             first = first.display(),
-            home = path.join("home").display()
+            home = path.join("home").display(),
+            image_file = path.join("home.sparseimage").display(),
+            trace = temp.path().join("trace").display()
+        )
+        .replacen(
+            "if [",
+            "now() { /usr/bin/perl -MTime::HiRes=time -e 'printf \"%.2f\", time'; }\nif [",
+            1,
         ),
     );
     once.detach = Duration::from_secs(10);
     once.forced = Duration::from_secs(5);
     let (detached, warnings) = crate::test_log_capture::capture_warnings(|| image.detach(&once));
+    let trace = std::fs::read_to_string(temp.path().join("trace")).unwrap_or_default();
+    let tries = trace.lines().filter(|l| l.contains(" detach ")).count();
+    let _ = writeln!(std::io::stderr(), "ROW {detached:?} real-tries={tries}");
+    if detached != Detached::Plain {
+        let _ = writeln!(std::io::stderr(), "TRACE\n{trace}WARNINGS\n{warnings}");
+    }
     if detached != Detached::Plain && image.detach(&tool) == Detached::Failed {
         keep(temp);
     }
