@@ -1,0 +1,37 @@
+// Throwaway, diagnostic. What the answering thread of the gateway (process $1)
+// does between the backend's answer read and the response written: its stack,
+// about 10,000 times a second, and every system call it makes there. One
+// client, so calls never overlap. Needs frame pointers in the binary.
+BEGIN { printf("ready\n"); }
+
+tracepoint:syscalls:sys_exit_recvfrom /pid == $1 && args->ret > 200/ {
+  @open = 1; @reader = 0;
+}
+
+tracepoint:syscalls:sys_enter_write /pid == $1 && args->count > 100 && @open == 1/ {
+  @open = 2;
+}
+
+tracepoint:syscalls:sys_exit_read /pid == $1 && args->ret > 100 && @open == 2/ {
+  @open = 3; @reader = tid; @start = nsecs;
+}
+
+tracepoint:raw_syscalls:sys_enter /pid == $1 && @open == 3 && tid == @reader/ {
+  @calls[args->id] = count();
+}
+
+profile:hz:9973 /pid == $1 && @open == 3 && tid == @reader/ {
+  @stacks[ustack(perf, 120)] = count();
+}
+
+// The thread was taken off its processor inside the phase.
+tracepoint:sched:sched_switch /@open == 3 && args->prev_pid == @reader/ { @off = count(); }
+software:page-faults:1 /pid == $1 && @open == 3 && tid == @reader/ { @faults = count(); }
+
+tracepoint:syscalls:sys_enter_writev /pid == $1 && @open == 3/ {
+  @phase_ns = sum(nsecs - @start); @phases = count();
+  @other_writer = sum(tid == @reader ? 0 : 1);
+  @open = 0;
+}
+
+END { clear(@open); clear(@reader); clear(@start); }

@@ -17,12 +17,17 @@ HERE="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(CDPATH= cd -- "$HERE/../.." && pwd)"
 HARNESS="$REPO/benchmarks/workload"
 OUT="${1:?output dir required}"; mkdir -p "$OUT/config"
-TIP="${STREAM_TIP:-3cd2f23b7f}"; FIX="${STREAM_FIX:-97a7a3937c}"; CALLS=300; REPS=21; TRACES=2; PORT=29450
+TIP="${STREAM_TIP:-3cd2f23b7f}"; FIX="${STREAM_FIX:-97a7a3937c}"; CALLS="${STREAM_CALLS:-300}"; REPS=21; TRACES=2; PORT=29450
 FEATURES="a2a,webui,config-export,cost-governance,firewall,discovery,semantic-search,tool-profiles,metrics"
 
 CONFIG="$OUT/config/gateway.yaml"
 sed "s#\${WORKLOAD_FIXTURE} --protocol-version echo#$HERE/progress_backend.py#" "$HARNESS/gateway.workload.yaml" > "$CONFIG"
 grep -q progress_backend.py "$CONFIG" || { echo "void: the backend was not swapped"; exit 3; }
+# 300 calls stay inside the burst of 500; more would be refused.
+if [[ "$CALLS" -gt 400 ]]; then
+  sed -i -e 's/requests_per_second: 500/requests_per_second: 1000000/' -e 's/burst_size: 500/burst_size: 1000000/' "$CONFIG"
+  grep -c 1000000 "$CONFIG" | grep -qx 2 || { echo "void: the call limit was not raised"; exit 3; }
+fi
 chmod 600 "$CONFIG"
 lscpu > "$OUT/lscpu.txt"
 
@@ -87,14 +92,33 @@ phase() {
   stop_gw
 }
 
+# The answering phase by function. The tracer must end before the gateway does:
+# it can name a function only while the process lives.
+split() {
+  local l="$1.$3.split$2"; start_gw "$l" "$1"
+  client "$l" "$3" \
+    --before "sudo BPFTRACE_MAX_MAP_KEYS=200000 BPFTRACE_MAP_KEYS_MAX=200000 bpftrace -B line $HERE/split.bt $GW_PID > $OUT/$l.txt 2> $OUT/$l.err & timeout 60 sh -c 'until grep -q ready $OUT/$l.txt; do sleep 0.2; done' || cat $OUT/$l.err >&2" \
+    --after "sudo pkill -INT -x bpftrace; timeout 300 sh -c 'while pgrep -x bpftrace > /dev/null; do sleep 0.5; done'"
+  stop_gw
+  cat "$OUT/$l.err"
+}
+
 rounds() {
   local kind="$1" n="$2" case="$3" i arm order=("A X Y" "X Y A" "Y A X")
   for ((i = 1; i <= n; i++)); do for arm in ${order[i % 3]}; do "$kind" "$arm" "$i" "$case"; done; done
 }
 
 build A v3.5.0 || { echo "void: v3.5.0 did not build"; exit 3; }
-build X "$TIP" || { echo "void: the tip did not build"; exit 3; }
 build Y "$FIX" || { echo "void: the patched tip did not build"; exit 3; }
+if [[ -n "${STREAM_SPLIT:-}" ]]; then
+  for ((i = 1; i <= STREAM_SPLIT; i++)); do
+    for arm in $( ((i % 2)) && echo A Y || echo Y A ); do split "$arm" "$i" json; done
+    echo "== split pass $i"
+    python3 "$HERE/split.py" "$OUT/A.json.split$i.txt" "$OUT/Y.json.split$i.txt"
+  done
+  exit 0
+fi
+build X "$TIP" || { echo "void: the tip did not build"; exit 3; }
 for case in json quiet note; do
   rounds plain "$REPS" "$case"
   rounds trace "$TRACES" "$case"
