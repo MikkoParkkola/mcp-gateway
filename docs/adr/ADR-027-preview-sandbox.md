@@ -315,18 +315,38 @@ Seatbelt matches the text. The target's environment is the plan's plus `MCP_PREV
 **Cleanup.** The launcher kills the run phase's process group. macOS has no unprivileged way to kill a
 descendant that calls `setsid` or double-forks (no PID namespace, no subreaper, no cgroups; kqueue `NOTE_TRACK`
 returns `ENOTSUP`); measured here, one survives and is reparented to launchd. Every process inherits
-`MCP_PREVIEW_MARK=<preview id>`. After the group kill the launcher reads each candidate's environment as whole
-entries through `KERN_PROCARGS2` (via a safe crate, `sysinfo`'s process environment reader the candidate,
-confirmed by the source-read gate below; never by parsing `ps` text, which a process can shape), matches the
-exact entry, considers only pids that started after the preview began, never the gateway's own pid, SIGKILLs
-each match, and repeats the scan until one finds no marked pid, with a 2 s deadline. It fails closed: a
-process of the gateway's user, started after the preview began, whose environment cannot be read counts as a
-survivor, never as clean; a pid left at the
-deadline is listed, and after a fetch it refuses the run phase. Immediately before each signal it re-reads that
-pid's start time and marker; if either changed (the pid was reused), it does not signal and reports the pid
-instead. macOS has no pidfd, so a race remains between that check and the signal: a reuse inside it needs the PID counter to wrap past every other process in the instant between two system calls. That residual is named here and the report says "killed or reported", never more. The scan runs after the fetch phase as well as after the run phase. The report lists by pid every
-match it found and whether it was killed. A process that `exec`s itself with an empty environment is not found; it is still
-sandboxed with no network. No text on macOS says the processes are "gone" or "stopped"; it reports the group
+`MCP_PREVIEW_MARK=<preview id>`. After the group kill the launcher scans. A pass lists every pid in one fill, into
+a buffer ten slots below the kernel's cap (`nprocs + 20`) from one size query: a fill that uses every slot may have
+been cut, and the pass is unresolved (the kernel's own cap can bite first only if more than ten processes ended
+between the two calls and a burst of starts followed). It reads every listed identity first: unique id, pid version, real and effective user, zombie
+or not (`proc_pidinfo` flavour 18, by ADR-030's 2026-12-23 amendment). These are out: the gateway's own pid, a
+process the kernel will not show us (EPERM: another user's, or set-uid), another real or effective user, and a unique
+id below the preview root's. It then reads each remaining environment as whole entries through `KERN_PROCARGS2` (one
+`sysctl` call in the same module; never by parsing `ps` text, which a process can shape), then the identity again.
+With the same identity in both reads, which also ties the read to one program image (an exec takes a new pid
+version), the exact marker entry means one SIGKILL bound to that pid and pid version
+(`proc_signal_with_audittoken`). The kernel signals that process or nobody, so no stranger is ever hit. macOS
+previews are promised on macOS 15 or later, the oldest system CI can still run; without the call, macOS previews are
+refused, and nothing is killed by pid. The call's presence decides, not a version check, so macOS 14.4 to 14.8, which
+have it, get previews untested and unpromised. A zombie counts as settled only when
+the pass before read the same unique id as a zombie; seen for the first time, it may have forked after the list, and
+it costs one more pass. Anything else (gone or changed between reads, unreadable, a refused kill) is unresolved. The
+scan ends clean on a pass with nothing marked and nothing unresolved: every preview process alive at the list was in
+it, and none is left; every process killed was then no longer listed, or a settled zombie, so the report may call
+it killed. Otherwise another pass runs, up to a 2 s deadline after which no pass and no kill starts (one already
+handed to the kernel may still arrive a moment later; a pass begun in time may end a few milliseconds after it, and
+its verdict stands) and the result
+is unclean. Measured beside a load of 43 short processes a second under the same user, on a 3-core virtual M1
+(unoptimized test build): 50 of 50 scans clean, at most 4 passes, median 10.5 ms, longest 495 ms; 15 pids were
+unresolved over the 50 scans, all gone before a read. A kill answered ESRCH is no kill (an exec may have taken a new pid version); the next pass reads the
+process again. The report keys kills by unique id and says "killed" only if the scan ends clean, "signalled"
+otherwise. An unclean scan refuses: after a fetch the run phase does not start; after the run phase the request
+answers 500 and the preview's home is kept, as after a watchdog kill. Named limits: a listed pid reused before its
+first read, which needs the pid counter (pids are handed out in sequence) to wrap fully between the process's own
+start and the reuse, and the reuse itself to land in the milliseconds between the list and the read; and a process that
+`exec`s itself with an empty environment, or drops the marker by an exec while a marked child lives on, is not found;
+it is still sandboxed with no network. The scan runs after the fetch phase as well as after the run phase. No text
+on macOS says the processes are "gone" or "stopped"; it reports the group
 kill and the scan.
 
 **The home's teardown removes one file and two empty directories, never a tree** (amended 2026-12-20). Each
@@ -353,18 +373,90 @@ counts as done, so an interrupted teardown can run again. Each path-named `hdiut
 detach) first checks that the preview directory is still the one made. Why: an earlier design removed the
 preview directory recursively, and three review rounds each found a new way for that walk to reach the wrong
 place (a mount appearing between scan and open, a swapped folder). Removing the walk removes that class of
-fault. The image is unlinked only with evidence that no device holds it: the one teardown function takes an
-argument with two sources only: no attach was ever tried in this directory, or the image's own disk, named by
-our attach's output, has vanished while the mount point is bare. Each piece of evidence belongs to one
-directory. Lacking it (the attach erred, ran out of time, left no mount here or never named the disk; or the
-volume went away but its disk remained), cleanup removes nothing and detaches only what it confirmed itself. What is left in place is logged at WARN with its path; the sweep of a dead gateway's previews (finding a
-volume by its backing image, a lock on the preview directory, a quarantine for non-empty leftovers) is a
-separate, later step.
+fault. The image is unlinked only with evidence that no device holds it; the evidence rule, as amended
+on 2026-12-23 below, is the one teardown rule. Each piece of evidence belongs to one directory. Lacking
+it, cleanup removes nothing, detaches only what the binding ties to our image, and logs what stays at
+WARN with its path.
+
+**The binding, the root's ACL and leftovers** (amended 2026-12-23). Prerequisites 2 and 3 above are met
+as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews off.
+- *Binding (prerequisite 2).* `hdiutil info -plist` is the one source that ties a disk to an image path.
+  An entry is ours when its unescaped `image-path` resolves to our image file. An entry whose path no
+  longer resolves is another image, unless it ends in our preview folder's (random) name and our file
+  name; then the read is unknown. Its disk is the first system entity's whole disk. Seen on macOS
+  27.2.1 for an attached APFS image, `image-path` is the resolved path (`/private/...`). Its system
+  entities, in order, are the whole disk (partition scheme), its APFS partition, the synthesized
+  container disk and the container's volume, and only the volume carries `mount-point`. A read that
+  fails, times out, prints more than 1 MiB, or does not parse into the expected shape is unknown:
+  never evidence, never permission to detach. An attach is accepted only when the listing shows our
+  image exactly once, mounted at our mount point, with the disk our attach printed and the volume just
+  sampled at the mount point both on that one entry. Every plain detach first takes a fresh read that
+  must list our image exactly once with that disk. A forced detach needs a fresh read as strict as the
+  attach's, plus our volume still mounted here. This closes the reused-disk-number residual. What
+  remains is the short gap between that read and the detach itself.
+  *The teardown rule.* The image file and its folder are removed only with evidence, and evidence has
+  two forms: no attach was ever tried in this folder; or, after an attach, nothing is mounted at the
+  mount point, the image's disk node is gone, and a fresh read lists our image nowhere. A failed
+  attach (it erred, timed out or was refused) reads the binding again, and only our one entry at our
+  mount point is detached, plainly: up to three tries, each behind its own fresh read. The reads and
+  the detaches all share one absolute 10 s deadline, checked before each command starts, since a
+  volume mounted a moment ago can still be busy. If it stays attached, the WARN names the image, the
+  mount point and `hdiutil`'s own last message, and says to look up the current disk with
+  `hdiutil info`; it names no disk number, since one can be reused. With no entry, several, or one
+  mounted elsewhere, nothing is touched.
+- *ACL (prerequisite 3).* What mode 0000 gives: no permission bit for anyone, so without an ACL entry
+  nothing can be created in the bare mount point. Its owner can still change the mode (prerequisite 1
+  closes that), and an inherited ACL entry could grant writes whatever the mode. An entry is inherited
+  only from its parent's inheritable entries. So, once per gateway run and before its first preview,
+  the root (checked first: ours, 0700, not a link) is cleared with `/bin/chmod -h -N`, and the preview
+  is refused unless `/bin/ls -lde` then exits 0 and prints exactly one line with no `+`. Everything
+  below is made after that check, so it inherits nothing. The root's device and inode are kept with the
+  result: if the root's path later names another folder, the step runs again. An entry added to the
+  same root later in the run is not seen. The step goes by path, not through a descriptor, because the
+  root is a private folder of the gateway's user: only a process of that same user could swap it, and
+  such a process can already change that user's ACLs. The new bare mount point is listed the same way
+  before the attach, and the preview is refused if it shows an entry.
+- *Free space (an admission check only).* Before the image is made, the volume must have the image
+  plus a 2 GiB reserve free for this user, or the preview is refused before `hdiutil` runs. It is
+  checked once, at admission. Nothing is reserved and nothing watches the disk afterwards, so
+  previews started at once, or other programs, can still fill the disk; an image whose volume runs out
+  of room makes writes inside the preview fail.
+- *Leftovers (known limit).* No sweep. A preview folder is left behind in two ways: the gateway ends
+  during a preview (at most 30 s), or a teardown finds no evidence or cannot finish (a timed-out or
+  refused attach whose listing does not single out our entry, a step that fails). At the first preview
+  of a gateway run, if the root holds preview folders, one WARN says how many, that some may belong to
+  a gateway that is still running, and that they can be deleted once every gateway is stopped and the
+  Mac has restarted. It names no folder and no device, so it cannot point at another gateway's live
+  preview. Nothing is deleted. An automatic sweep may follow if leftovers are seen in practice.
 
 **Probe and refusal (SBX.5).** At gateway start the launcher creates a canary file under the gateway's data
 dir, runs the run profile against `/bin/cat <canary>` and requires `EPERM`, then runs `<interpreter> --version` under the same profile with the real preview home and requires success ("Operation not permitted"); any
 other result, `sandbox-exec` missing included, refuses every command preview with the reason. ENOENT never
 counts as a working sandbox.
+
+The probe's canary lies in a fresh folder in the data dir, and its profile hides the same list every preview
+hides (`gateway_own_paths`, with the same extra paths as the launch), so the probe runs the product's own
+profile. A pass cannot single out the list: the run profile denies by default, so outside the preview home the
+canary is unreadable with or without its entry; a row checks instead that the plan the probe runs holds the data
+folder and the route's extra folder (and off macOS the config folder). A pass shows that this one read was denied, not
+that every rule of the profile holds. Before the run the gateway reads its canary back itself, outside the sandbox,
+and refuses if that fails, so a refusal from anything but the sandbox never counts; a capture past its 64 KiB cap
+refuses instead of being judged. The target is a shell that prints a start line and then becomes `cat` reading the canary, so the
+helper's exit status is the read's own; the answer is "available" only for that start line, a normal exit
+with a non-zero status and the whole line `cat: <canary>: Operation not permitted`, with
+`LC_ALL=C` so the words cannot arrive translated. The helper is started through `/bin/sh`, which closes every
+descriptor above 2 first, so descriptors the gateway itself inherited (from make, a service manager, a
+terminal multiplexer) never make it refuse. On macOS a protected path with no entry at all is left out of the
+profile, since the helper takes resolved paths only; one whose entry exists but does not resolve (a dangling
+or looping link) refuses. The limit
+is small: everything under `/Users` is denied except the interpreter folders the profile reopens, so it concerns
+only a gateway folder outside `/Users`, or inside a reopened interpreter folder, that is created while a preview runs.
+
+Before the macOS switch-on, the probe also checks that the kernel can kill by identity (previews are promised on macOS 15 or later;
+the function lookup decides, so 14.4 to 14.8 get previews untested and unpromised; the scan's call), and refuses a system without it with that one reason, saying "macOS 15 or later"; the switch-on passes the probe the
+same extra protected paths the launch gets (the loaded config file's folder, `protected_dir`), through the one
+argument both take; and the interpreter check (`<interpreter> --version` under the run profile) comes with
+the interpreter work, not with this probe.
 
 ### Windows
 
@@ -403,7 +495,7 @@ refused host has no `Isolation`, only the refusal.
   commit adds the pinned dependency, its source is read from the crate cache before any code calls it, and
   cargo-deny and the repo's supply-chain checks run on it. For the seccomp filter (`seccompiler`) the read
   confirms `apply_filter` and the `BpfProgram` type have no `unsafe` in their public API (a reviewer read them
-  as safe; not yet re-read here); for the macOS process-environment reader (`sysinfo`, the candidate), the same. If either needs `unsafe`,
+  as safe; not yet re-read here). The macOS process-environment read needs no crate: it is ADR-030's amendment. If the filter needs `unsafe`,
   work stops and it becomes an ADR-016-style maintainer decision, not one taken in the PR.
 
 ## Acceptance (the sandbox's tests prove these; each denial has its positive control)

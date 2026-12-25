@@ -105,13 +105,8 @@ fn f1(knobs: &[(&str, &str)]) -> (Server, Started) {
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
     let child = command.spawn().expect("start F1");
-    (
-        Server(folder),
-        Started {
-            child,
-            isolation: isolation(),
-        },
-    )
+    let started = Started::new(child, isolation()).expect("F1's stdio is piped");
+    (Server(folder), started)
 }
 
 /// Every field set, the fetch included, spelled out field by field rather

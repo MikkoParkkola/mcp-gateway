@@ -35,6 +35,8 @@ use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 
 use crate::preview_sandbox::Refusal;
 
+use super::home_info::{Attached, Binding};
+
 /// The root's name inside the canonical temporary directory.
 const ROOT_NAME: &str = "mcp-gateway-previews";
 
@@ -87,6 +89,36 @@ impl Root {
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
+
+    /// One WARN for the whole root when it holds preview folders: how many,
+    /// that some may belong to a gateway that is still running, and when
+    /// they can be deleted. It names no folder and no device: a ready-made
+    /// command could be stale, or reach another gateway's live preview.
+    /// Nothing is deleted.
+    pub(crate) fn report_leftovers(&self) {
+        let folders = |dir: &Path| {
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|entry| {
+                    entry
+                        .file_type()
+                        .is_ok_and(|kind| kind.is_dir())
+                        .then(|| entry.path())
+                })
+        };
+        let found: usize = folders(&self.path)
+            .map(|gateway| folders(&gateway).count())
+            .sum();
+        if found > 0 {
+            tracing::warn!(
+                root = %self.path.display(),
+                folders = found,
+                "preview folders are left under the preview root; some may belong to a gateway that is still running. They can be deleted once every gateway is stopped and the Mac has restarted"
+            );
+        }
+    }
 }
 
 /// `dir` is a real directory (never a link), owned by this process's user,
@@ -95,13 +127,21 @@ impl Root {
 pub(crate) fn private_dir(dir: &Path, role: &str) -> Result<(), Refusal> {
     let meta = std::fs::symlink_metadata(dir)
         .map_err(|e| Refusal::Step(format!("reading {role} ({e})")))?;
-    let mine = meta.uid() == rustix::process::geteuid().as_raw();
-    if !meta.file_type().is_dir() || !mine || meta.mode() & 0o7777 != 0o700 {
+    let me = rustix::process::geteuid().as_raw();
+    if !is_private(meta.file_type().is_dir(), meta.uid(), meta.mode(), me) {
         return Err(Refusal::Step(format!(
             "{role} is not a private directory of this user (a real directory, mode 0700)"
         )));
     }
     Ok(())
+}
+
+/// The private-folder rule alone: a real directory (a link is not one, as
+/// the metadata is read without following it), owned by `me`, with mode
+/// exactly 0700. A folder another user made first at the same path, as in a
+/// shared temporary folder, fails it.
+fn is_private(is_dir: bool, owner: u32, mode: u32, me: u32) -> bool {
+    is_dir && owner == me && mode & 0o7777 == 0o700
 }
 
 /// `candidate`, canonicalized, when it lies strictly below `root` by path
@@ -236,14 +276,30 @@ impl PreviewDir {
     /// while the preview runs, nothing can be written into the bare folder.
     /// The make alone gives mode 0000: the umask can only take permission
     /// bits away, and a mode of none has nothing left to take (no follow-up
-    /// chmod, which Linux refuses without following a link).
+    /// chmod, which Linux refuses without following a link). What mode 0000
+    /// gives: no permission bit for anyone, so without an ACL entry nothing
+    /// can be created in it. Its owner can still change the mode (the run
+    /// profile's deny closes that), and an inherited ACL entry could grant
+    /// writes whatever the mode (the root's ACL step closes that). The new
+    /// entry is then read through the held directory and refused unless
+    /// [`bare_mount_point`] accepts it.
     pub(crate) fn make_mount_point(&self) -> Result<PathBuf, Refusal> {
-        rustix::fs::mkdirat(&self.dir, MOUNT_NAME, Mode::empty()).map_err(|e| {
+        let failed = |e: rustix::io::Errno| {
             Refusal::Step(format!(
                 "making the preview home's mount point ({})",
                 std::io::Error::from(e)
             ))
-        })?;
+        };
+        rustix::fs::mkdirat(&self.dir, MOUNT_NAME, Mode::empty()).map_err(failed)?;
+        let made =
+            rustix::fs::statat(&self.dir, MOUNT_NAME, AtFlags::SYMLINK_NOFOLLOW).map_err(failed)?;
+        let uid = rustix::process::geteuid().as_raw();
+        let kind = FileType::from_raw_mode(made.st_mode);
+        if !bare_mount_point(kind, Mode::from_raw_mode(made.st_mode), made.st_uid, uid) {
+            return Err(Refusal::Step(
+                "the new mount point is not an empty folder of this user with mode 0000".to_owned(),
+            ));
+        }
         Ok(self.mount_path())
     }
 
@@ -309,8 +365,14 @@ impl PreviewDir {
             _ => return Err(Left::Image),
         }
         if !self.still_ours() {
-            // Not ours to remove by name: renamed, replaced, or removed by
-            // someone else; either way it is not known to be gone.
+            // A held directory with no link left was removed (it had to be
+            // empty for that): already gone, so done. Renamed or replaced,
+            // it still has its link and is not known to be gone.
+            if rustix::fs::fstat(&self.dir).is_ok_and(|held| held.st_nlink == 0) {
+                self.removed
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                return Ok(());
+            }
             return Err(Left::Directory);
         }
         // Only this unlink succeeding proves the leaf gone: a name missing
@@ -379,6 +441,12 @@ impl PreviewDir {
     }
 }
 
+/// A new mount point is bare: a directory owned by `uid` with no permission
+/// or special bit at all.
+fn bare_mount_point(kind: FileType, mode: Mode, owner: u32, uid: u32) -> bool {
+    kind == FileType::Directory && mode.is_empty() && owner == uid
+}
+
 /// What the mount point holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Mount {
@@ -418,7 +486,7 @@ fn volume(point: &OwnedFd) -> Option<Mount> {
     };
     let from = text(&stat.f_mntfromname)?;
     Some(Mount::Volume {
-        disk: whole_disk(&from)?,
+        disk: super::home_info::whole_disk(&from)?,
         on: PathBuf::from(text(&stat.f_mntonname)?),
         bytes: stat.f_blocks.saturating_mul(u64::from(stat.f_bsize)),
         apfs: text(&stat.f_fstypename)? == "apfs",
@@ -430,15 +498,6 @@ fn volume(point: &OwnedFd) -> Option<Mount> {
 #[cfg(not(target_os = "macos"))]
 fn volume(_point: &OwnedFd) -> Option<Mount> {
     None
-}
-
-/// The whole disk (`/dev/diskN`) of a volume mounted from `/dev/diskNsM`;
-/// None for any other source.
-fn whole_disk(from: &str) -> Option<PathBuf> {
-    let rest = from.strip_prefix("/dev/disk")?;
-    let (number, slice) = rest.split_once('s')?;
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    (digits(number) && digits(slice)).then(|| PathBuf::from(format!("/dev/disk{number}")))
 }
 
 /// Evidence that no device holds a preview's image: the only thing
@@ -464,14 +523,20 @@ impl Unheld {
     }
 
     /// Evidence for `dir` when the image's own disk node is observed missing
-    /// (not merely unreadable). The disk can only be one our attach printed,
-    /// so no caller can name an arbitrary path.
-    pub(crate) fn device_gone(dir: &PreviewDir, disk: &ImageDisk) -> Option<Self> {
+    /// (not merely unreadable) and a fresh, complete binding read lists the
+    /// image nowhere: both must hold. The disk can only be one our attach
+    /// printed or the binding listed, so no caller can name an arbitrary
+    /// path.
+    pub(crate) fn device_gone(
+        dir: &PreviewDir,
+        disk: &ImageDisk,
+        listed: &Binding,
+    ) -> Option<Self> {
         let gone = matches!(
             std::fs::symlink_metadata(&disk.0),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound
         );
-        gone.then_some(Self {
+        (gone && listed.none()).then_some(Self {
             for_dir: dir.identity,
         })
     }
@@ -490,18 +555,24 @@ impl ImageDisk {
     pub(crate) fn from_attach_output(printed: &[u8]) -> Option<Self> {
         let first = printed.split(|&b| b == b'\n').next()?;
         let entry = std::str::from_utf8(first).ok()?.split_whitespace().next()?;
-        let number = entry.strip_prefix("/dev/disk")?;
-        (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| Self(PathBuf::from(entry)))
+        // A whole disk names itself; a slice does not.
+        super::home_info::whole_disk(entry)
+            .filter(|whole| whole.as_os_str() == entry)
+            .map(Self)
     }
 
     /// The disk's device path, for the tool and for logs.
     pub(crate) fn path(&self) -> &Path {
         &self.0
     }
+
+    /// The whole disk the system's binding lists for our one image entry.
+    pub(crate) fn from_binding(entry: &Attached) -> Self {
+        Self(entry.disk.clone())
+    }
 }
 
-/// The teardown step that could not complete: what stays, for the sweep.
+/// The teardown step that could not complete: what stays, logged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Left {
     /// The mount point is not empty (something was written into it) or is
@@ -534,15 +605,16 @@ pub(crate) struct PreviewHome {
 }
 
 impl PreviewHome {
-    /// The image's mount point inside `dir` as the home: `dir` must still be
-    /// the directory made, and its mount point a directory with a volume
-    /// mounted on it (on another device than `dir`).
-    pub(crate) fn mounted(dir: &PreviewDir) -> Result<Self, Refusal> {
+    /// The image's mount point inside `dir` as the home, judged on `mounted`,
+    /// the one read of the mount point the caller also uses for its other
+    /// checks: `dir` must still be the directory made, and `mounted` a
+    /// volume mounted on the mount point (on another device than `dir`).
+    pub(crate) fn from_snapshot(dir: &PreviewDir, mounted: &Mount) -> Result<Self, Refusal> {
         dir.root().check()?;
         let path = under_root(dir.root(), &dir.mount_path())?;
-        let mounted = path.parent() == Some(dir.path())
-            && matches!(dir.mount(), Mount::Volume { on, .. } if on == path);
-        if !mounted || !dir.still_ours() {
+        let here = path.parent() == Some(dir.path())
+            && matches!(mounted, Mount::Volume { on, .. } if *on == path);
+        if !here || !dir.still_ours() {
             return Err(Refusal::Step(
                 "the preview home image is not mounted where it was attached".to_owned(),
             ));
