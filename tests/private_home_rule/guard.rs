@@ -237,6 +237,10 @@ const WRAPPED: &[(&str, &str)] = &[
     ("preview_sandbox_linux", "tmp_is_bounded"),
     (
         "preview_sandbox_macos",
+        "a_descendant_that_left_the_session_is_ended_with_the_preview",
+    ),
+    (
+        "preview_sandbox_macos",
         "a_dropped_preview_is_torn_down_off_the_runtime",
     ),
     (
@@ -246,6 +250,10 @@ const WRAPPED: &[(&str, &str)] = &[
     (
         "preview_sandbox_macos",
         "a_home_inside_a_denied_path_is_refused_by_name",
+    ),
+    (
+        "preview_sandbox_macos",
+        "a_preview_reads_no_canary_in_the_gateways_folders_or_the_home",
     ),
     (
         "preview_sandbox_macos",

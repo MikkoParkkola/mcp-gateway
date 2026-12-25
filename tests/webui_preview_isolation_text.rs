@@ -72,12 +72,13 @@ const find = (n, label) => (n.textContent === label ? n : n.children.map(c => fi
 const describe = plan => renderDescribed({ transport: 'stdio', sandbox_plan: plan }, {}, 'tok', addPreviewGen);
 ";
 
-const PAGE_FUNCTIONS: [&str; 11] = [
+const PAGE_FUNCTIONS: [&str; 12] = [
     "previewEl",
     "previewButton",
     "withheldText",
     "plannedSandboxText",
     "appliedSandboxText",
+    "killedText",
     "clearSandboxText",
     "previewServerTools",
     "renderDescribed",
@@ -210,6 +211,146 @@ console.log(JSON.stringify({ before, applied, missing, missingAll }));
         !everything.contains("isolat") && !everything.contains("planned-run"),
         "a listing without a record still claims isolation: {everything:?}"
     );
+}
+
+/// The page names the folders a preview may stat and not read, which only a
+/// macOS report has; an empty list adds nothing.
+#[test]
+fn the_applied_text_names_the_folders_read_by_stat_only() {
+    let shown = run_page(
+        r"
+const cases = [['/private', '/private/tmp'], []].map(stat_only => ({ os: 'an-os', stat_only }));
+console.log(JSON.stringify(cases.map(appliedSandboxText)));
+",
+    );
+    assert_eq!(
+        strings(&shown),
+        [
+            "Isolation applied: platform an-os; folders whose metadata alone can be read, \
+             not their contents: /private, /private/tmp.",
+            "Isolation applied: platform an-os.",
+        ]
+    );
+}
+
+/// A macOS report also says on the page what its cleanup does and what it
+/// cannot find; a Linux one reads as it did.
+#[test]
+fn the_applied_text_states_the_cleanup_on_macos_only() {
+    let shown = run_page(
+        r"
+const cases = ['macos', 'linux'].map(os => ({ os, network: { run: 'none' }, cleanup: 'a-cleanup' }));
+console.log(JSON.stringify(cases.map(appliedSandboxText)));
+",
+    );
+    assert_eq!(
+        strings(&shown),
+        [
+            "Isolation applied: platform macos; network (run): none; cleanup: a-cleanup.",
+            "Isolation applied: platform linux; network (run): none.",
+        ]
+    );
+}
+
+/// No macOS text calls a process gone or stopped, or its end clean: neither
+/// the page before and after a full macOS answer, nor any text in the macOS
+/// sandbox's own source. "teardown stopped" there is a log line about the
+/// teardown.
+#[test]
+fn no_macos_text_says_gone_stopped_or_clean() {
+    let claim = regex::Regex::new(r"(?i)\b(gone|stops|stopped|clean)\b").expect("a pattern");
+    let shown = run_page(
+        r"
+const planned = (describe({ status: 'planned', network: { run: 'none' } }), visible());
+reply = { status: 200, body: { tools: [], preview: {
+  isolation: { os: 'macos', network: { run: 'none' }, cleanup: 'a-cleanup' },
+  teardown: { ms: 3, group: 122, killed: [123], cause: 'its processes together passed 4 GiB' } } } };
+await startServerPreview({}, 'tok', addPreviewGen, new El('button'));
+console.log(JSON.stringify([planned, visible()]));
+",
+    );
+    let shown = strings(&shown);
+    let before = "The preview starts stdio once, lists its tools, then ends. Nothing is saved.";
+    assert!(shown[0].contains(before), "{}", shown[0]);
+    for text in shown {
+        assert!(!claim.is_match(&text), "{text}");
+    }
+
+    let literal =
+        regex::Regex::new(r##"(?s)r#".*?"#|'\\?"'|"(?:[^"\\]|\\.)*""##).expect("a pattern");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/preview_sandbox/macos");
+    let mut texts = 0;
+    for entry in std::fs::read_dir(dir).expect("the macOS sandbox's source") {
+        let path = entry.expect("an entry").path();
+        let name = path.file_name().expect("a name").to_string_lossy();
+        if !name.ends_with(".rs") || name.ends_with("tests.rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).expect("readable");
+        let code: Vec<&str> = source
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect();
+        for text in literal.find_iter(&code.join("\n")) {
+            texts += 1;
+            let text = text.as_str().replace("teardown stopped", "");
+            let logged = text.contains("its end was not clean");
+            assert!(logged || !claim.is_match(&text), "{name}: {text}");
+        }
+    }
+    assert!(texts > 100, "only {texts} texts read");
+}
+
+/// The page names the processes a preview's end killed, by pid, in one line
+/// under the isolation text, its process group in another, and says in one
+/// line why the preview itself was killed after its listing; with none of
+/// them it adds no line. An end that did not finish shows the answer's own
+/// words, with what was killed and what was not.
+#[test]
+fn a_listing_names_the_processes_its_end_killed_and_only_then() {
+    let shown = run_page(
+        r"
+const shownFor = async teardown => {
+  describe(null);
+  reply = { status: 200, body: { tools: [], preview: { isolation: { os: 'an-os' }, teardown } } };
+  await startServerPreview({}, 'tok', addPreviewGen, new El('button'));
+  return visible().split('\n');
+};
+const none = await shownFor({ ms: 3 });
+const killed = await shownFor({ ms: 3, killed: [123, 124] });
+const memory = await shownFor({ ms: 3, cause: 'its processes together passed 4 GiB' });
+const group = await shownFor({ ms: 3, group: 122, killed: [123] });
+describe(null);
+reply = { status: 500, body: {}, error: 'process group 122 killed; processes found, not killed: 124' };
+await startServerPreview({}, 'tok', addPreviewGen, new El('button'));
+console.log(JSON.stringify({ none, killed, memory, group, errors }));
+",
+    );
+    assert_eq!(
+        strings(&shown["group"])[1..3],
+        [
+            "Process group 122 killed.",
+            "Killed outside the preview's process group: 123."
+        ]
+    );
+    assert_eq!(
+        strings(&shown["errors"]),
+        ["Preview failed: process group 122 killed; processes found, not killed: 124"]
+    );
+    let (none, mut killed) = (strings(&shown["none"]), strings(&shown["killed"]));
+    assert_eq!(killed.len(), none.len() + 1, "{killed:?}");
+    assert_eq!(
+        killed.remove(1),
+        "Killed outside the preview's process group: 123, 124."
+    );
+    assert_eq!(killed, none, "nothing else changed");
+    let mut memory = strings(&shown["memory"]);
+    assert_eq!(memory.len(), none.len() + 1, "{memory:?}");
+    assert_eq!(
+        memory.remove(1),
+        "The preview was killed after it listed its tools: its processes together passed 4 GiB."
+    );
+    assert_eq!(memory, none, "nothing else changed");
 }
 
 /// PAGE.2: a failed start, refused or thrown, leaves no isolation claim; a

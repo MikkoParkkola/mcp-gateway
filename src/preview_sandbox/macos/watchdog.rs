@@ -24,7 +24,7 @@ pub(crate) const BOUND: u64 = 4 << 30;
 pub(crate) const EVERY: Duration = Duration::from_millis(100);
 
 /// The macOS memory bound, as the report states it.
-pub(crate) const MEMORY: &str = "polled every 100 ms: the preview is stopped once its processes \
+pub(crate) const MEMORY: &str = "polled every 100 ms: the preview is killed once its processes \
      together pass 4 GiB; a fast allocation can overshoot that briefly, and a process that \
      leaves the preview's process group is not counted";
 
@@ -45,6 +45,16 @@ pub(crate) enum Stop {
     /// The group's memory could not be measured, so the bound could not be
     /// kept.
     Unmeasurable,
+}
+
+impl Stop {
+    /// The reason as an answer gives it, in either phase.
+    pub(crate) fn words(self) -> &'static str {
+        match self {
+            Self::OverBound { .. } => "its processes together passed 4 GiB",
+            Self::Unmeasurable => "its memory could not be measured",
+        }
+    }
 }
 
 /// The process group the watchdog measures; the real one reads libproc,
@@ -186,16 +196,28 @@ impl Watchdog {
         bound: u64,
         every: Duration,
     ) -> std::io::Result<Self> {
-        let (running, outcome) = start(group, bound, every)?;
-        Ok(Self {
-            running,
-            outcome,
-            leader: (),
-        })
+        Self::scripted_holding((), group, bound, every)
     }
 }
 
 impl<L> Watchdog<L> {
+    /// Watch a scripted group while holding `leader`, for the rows that end
+    /// a real preview under a scripted watchdog.
+    #[cfg(test)]
+    pub(crate) fn scripted_holding(
+        leader: L,
+        group: impl Group + 'static,
+        bound: u64,
+        every: Duration,
+    ) -> std::io::Result<Self> {
+        let (running, outcome) = start(group, bound, every)?;
+        Ok(Self {
+            running,
+            outcome,
+            leader,
+        })
+    }
+
     /// Why the watchdog decided to stop the preview, if it did; recorded
     /// before its kill, so it does not say the group is gone (finishing does).
     pub(crate) fn outcome(&self) -> Option<Stop> {

@@ -34,7 +34,7 @@ mod own_paths;
 // run on Linux CI as well as on macOS.
 #[cfg(any(target_os = "macos", all(test, unix)))]
 mod macos;
-mod preview;
+pub(crate) mod preview;
 #[cfg(unix)]
 mod proxy;
 #[cfg(target_os = "linux")]
@@ -43,6 +43,10 @@ use linux as os;
 /// no release item).
 #[cfg(all(test, target_os = "linux", feature = "webui"))]
 pub(crate) use linux::route_seam_tests as cold_npx;
+/// The web UI route rows' macOS preview whose watchdog reports `Survived`
+/// (test builds with the web UI only; no release item).
+#[cfg(all(test, target_os = "macos", feature = "webui"))]
+pub(crate) use macos::launch::fixture as macos_launch;
 
 /// Every other OS: no sandbox in this release, so every command preview is
 /// refused. macOS has the helper subcommand already, dark: nothing starts it
@@ -148,6 +152,10 @@ pub struct Isolation {
     /// Read-only paths. Anything under `hidden` is empty inside even where
     /// it lies below one of these.
     pub readable: Vec<String>,
+    /// Folders of which only the metadata can be read, no listing and no
+    /// contents (macOS). Empty on Linux, and then left out of the answer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) stat_only: Vec<String>,
     /// Paths covered by an empty read-only mount: system secrets and the
     /// gateway's own state, config and data.
     pub hidden: Vec<String>,
@@ -181,6 +189,7 @@ impl Isolation {
                 .chain(&plan.bound_back)
                 .cloned()
                 .collect(),
+            stat_only: Vec::new(),
             hidden: plan.masked.iter().chain(&plan.hidden).cloned().collect(),
             // The fresh home and /tmp, the two writable devices and the PID
             // namespace's own /proc: the mounts the helper leaves writable.

@@ -6,6 +6,7 @@
 //! process group, and the memory watchdog over that group. [`Guard`] takes
 //! each over as it is made and ends exactly what it holds, in one order.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
@@ -20,9 +21,10 @@ use super::plan::{Plan, ProfilePlan};
 use super::probe::plan_processes;
 use super::probe_run::{HELPER_START, protected_list};
 use super::profile::{self, ProfileInputs, Reach};
-use super::scan::{self, Host};
+use super::scan::{self, Host, Scanned};
 use super::watchdog::{self, Group as _, Kill, Killing, Leader, ProcessGroup, Watchdog};
 use crate::preview_sandbox::helper_args::SANDBOX;
+use crate::preview_sandbox::preview::{Ended, GroupKill};
 use crate::preview_sandbox::{
     Isolation, Network, Preview, Refusal, StartFailed, Started, TEARDOWN_CAP, Target,
 };
@@ -30,9 +32,10 @@ use crate::preview_sandbox::{
 /// CPU seconds each preview process may use: the preview's own 30 s.
 const CPU_SECONDS: u64 = 30;
 
-/// How the report states the macOS cleanup: what the teardown does, never
-/// that anything is gone.
-const CLEANUP: &str = "process group killed, then marked escapees; the home image detached";
+/// How the report states the macOS cleanup: what the teardown does and what
+/// it cannot find, never that anything is gone.
+const CLEANUP: &str = "process group killed, then marked escapees; a process the scan cannot \
+     find stays inside the sandbox; the home image detached";
 
 /// One preview, by what has been made of it so far. Each stage is taken
 /// over the moment it exists, so every early return drops into the one
@@ -44,6 +47,8 @@ pub(crate) struct Guard {
     image: Option<Image>,
     /// The helper's process group, read from its handle at the spawn.
     group: Option<ProcessGroup>,
+    /// A kill of that group was sent, by [`Guard::kill`] or the watchdog.
+    sent: bool,
     /// The leader's pid and unique id, read at the spawn.
     pid: Option<u32>,
     root: Option<u64>,
@@ -56,11 +61,11 @@ pub(crate) struct Guard {
     finished: bool,
 }
 
-/// An escapee scan for the preview marked `mark`: whether it settled.
-type Scanner = fn(mark: &str, kill: Kill, who: scan::Preview) -> bool;
+/// An escapee scan for the preview marked `mark`, and what it found.
+type Scanner = fn(mark: &str, kill: Kill, who: scan::Preview) -> Scanned;
 
 /// The host's escapee scan, named at WARN when it did not settle.
-fn host_scan(mark: &str, kill: Kill, who: scan::Preview) -> bool {
+fn host_scan(mark: &str, kill: Kill, who: scan::Preview) -> Scanned {
     let scanned = scan::scan(&mut Host::new(mark), kill, who);
     if !scanned.clean {
         tracing::warn!(
@@ -69,7 +74,7 @@ fn host_scan(mark: &str, kill: Kill, who: scan::Preview) -> bool {
             "a command preview's processes could not all be confirmed ended"
         );
     }
-    scanned.clean
+    scanned
 }
 
 impl std::fmt::Debug for Guard {
@@ -88,6 +93,7 @@ impl Guard {
             mark,
             image: None,
             group: None,
+            sent: false,
             pid: None,
             root: None,
             leader: None,
@@ -122,7 +128,11 @@ impl Guard {
     /// No group yet, or a kill that did not take.
     pub(crate) fn kill(&mut self) -> io::Result<()> {
         match self.group.as_mut().map(ProcessGroup::kill) {
-            Some(Kill::Signalled | Kill::SeenEmpty) => Ok(()),
+            Some(Kill::Signalled) => {
+                self.sent = true;
+                Ok(())
+            }
+            Some(Kill::SeenEmpty) => Ok(()),
             Some(Kill::NotTaken) => Err(io::Error::other("the preview's group kill did not take")),
             None => Err(io::Error::other("the preview has no process group yet")),
         }
@@ -166,15 +176,20 @@ impl Guard {
     /// leader back; (b) one group kill, and the leader's own; (c) the escapee scan; (d) the
     /// leader's reap, bounded by [`TEARDOWN_CAP`]; (e) the home image
     /// detached and its folder removed, after a clean end only. Whether the
-    /// end was clean: an unclean one keeps the home (MACOS.6).
-    pub(crate) fn finish(&mut self) -> bool {
+    /// end was clean, why the watchdog ended it if it did, and the pids of the
+    /// group kill and the scan: an unclean end keeps the home (MACOS.6).
+    pub(crate) fn finish(&mut self) -> Ended {
         self.finished = true;
         let mut clean = true;
+        let mut ended = Ended::default();
         let leader = match self.watchdog.take() {
             Some(watchdog) => {
                 let finished = watchdog.finish();
-                if finished.killing == Killing::Survived {
-                    clean = false;
+                ended.cause = finished.stop.map(watchdog::Stop::words);
+                match finished.killing {
+                    Killing::NotNeeded => {}
+                    Killing::Emptied => self.sent = true,
+                    Killing::Survived => clean = false,
                 }
                 Some(finished.leader)
             }
@@ -190,16 +205,31 @@ impl Guard {
             // could outlive the preview. It is unreaped, so its pid is still
             // its own; one that has ended already is not harmed.
             let _ = leader.start_kill();
-            clean &= self.scanned(kill);
+            let pid = self.group.as_ref().and(self.pid);
+            ended.group = group_kill(pid, self.sent, kill);
+            let scanned = self.scanned(kill);
+            clean &= scanned.clean;
+            ended.unsettled = !scanned.clean;
+            // A settled scan leaves nobody, a refused kill's process
+            // included; an unsettled one still lists some it sent a kill to.
+            if scanned.clean {
+                ended.killed = scanned.killed;
+            } else {
+                let killed: BTreeSet<u32> = scanned.signalled.into_iter().collect();
+                let left: BTreeSet<u32> = scanned.reported.into_iter().collect();
+                ended.left = left.difference(&killed).copied().collect();
+                ended.killed = killed.into_iter().collect();
+            }
             clean &= reap(leader);
         }
-        self.home(clean)
+        ended.clean = self.home(clean);
+        ended
     }
 
     /// The escapee scan after the group kill; clean only when it settled.
-    fn scanned(&self, kill: Kill) -> bool {
+    fn scanned(&self, kill: Kill) -> Scanned {
         let Some(root) = self.root else {
-            return false;
+            return Scanned::default();
         };
         let who = scan::Preview {
             root,
@@ -230,6 +260,17 @@ impl Guard {
         }
         detached
     }
+}
+
+/// What the end reports of group `pid`: killed if a kill was `sent` before or
+/// `last` sent one, not killed if none took, nothing for a group that was
+/// already empty.
+fn group_kill(pid: Option<u32>, sent: bool, last: Kill) -> Option<GroupKill> {
+    let killed = sent || matches!(last, Kill::Signalled);
+    if !killed && matches!(last, Kill::SeenEmpty) {
+        return None;
+    }
+    pid.map(|pid| GroupKill { pid, killed })
 }
 
 /// Reap `leader` within [`TEARDOWN_CAP`]: whether it was reaped.
@@ -510,6 +551,7 @@ fn isolation(
     Ok(Isolation {
         os: "macos",
         readable: built.readable,
+        stat_only: built.stat_only,
         hidden: built.hidden,
         writable: built.writable,
         network: Network {
@@ -520,6 +562,10 @@ fn isolation(
         memory: watchdog::MEMORY,
     })
 }
+
+#[cfg(test)]
+#[path = "launch_fixture_tests.rs"]
+pub(crate) mod fixture;
 
 #[cfg(tp1)]
 #[cfg(test)]

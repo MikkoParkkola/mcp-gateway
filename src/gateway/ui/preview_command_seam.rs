@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::time::Duration;
 
+use crate::preview_sandbox::preview::Ended;
 use crate::preview_sandbox::{Preview, Refusal, StartFailed, Started, Target};
 
 /// What the fake start does once called.
@@ -71,6 +72,8 @@ struct State {
     host: Option<VecDeque<Result<(), Refusal>>>,
     start: Option<Start>,
     hold: Option<Hold>,
+    /// What the next end reports.
+    scripted_end: Option<Ended>,
     /// A gated reap has started and is waiting for the row.
     reap_waiting: bool,
     /// The row has opened the gate.
@@ -124,6 +127,12 @@ pub(crate) fn open_gate() {
 /// The next reap's wait fails, as `wait()` can on an OS error.
 pub(crate) fn fail_reap() {
     STATE.with_borrow_mut(|state| state.hold = Some(Hold::Fails));
+}
+
+/// The next end runs for real and then reports `ended`, as a macOS end that
+/// names processes does.
+pub(crate) fn end_as(ended: Ended) {
+    STATE.with_borrow_mut(|state| state.scripted_end = Some(ended));
 }
 
 /// The next reaper panics before it waits.
@@ -199,43 +208,45 @@ pub(super) fn start(target: &Target, protected: &[PathBuf]) -> Option<StartFutur
 /// The row's hold and the real end, then the count. A gated hold ends the
 /// preview first and is held after, with tokio's clock paused; the other
 /// holds run around the end.
-/// Whether the end confirmed the reap: a failing hold says no and counts
-/// nothing. A hold serves one reap only, so none is left for a later row on
-/// this thread.
-pub(super) async fn reap(preview: Preview) -> bool {
-    let hold = STATE.with_borrow_mut(|state| state.hold.take());
-    let reaped = match hold {
+/// How the end went: a failing hold confirms nothing and counts nothing. A
+/// hold serves one reap only, so none is left for a later row on this thread.
+/// An end the row scripted stands in for the real one's words, after the real
+/// end ran.
+pub(super) async fn reap(preview: Preview) -> Ended {
+    let (hold, scripted) =
+        STATE.with_borrow_mut(|state| (state.hold.take(), state.scripted_end.take()));
+    let ended = match hold {
         Some(Hold::Wall(delay)) => {
             tokio::time::sleep(delay).await;
-            preview.end().await
+            preview.finish().await
         }
         Some(Hold::Paused(delay)) => {
-            let reaped = preview.end().await;
+            let ended = preview.finish().await;
             tokio::time::pause();
             tokio::time::sleep(delay).await;
-            reaped
+            ended
         }
         // The real end first, then tokio's clock paused before the hold: the
         // gate spins on yields, so the runtime is never idle and the paused
         // clock never advances, and the handler's teardown cap cannot pass
         // however long the row holds the gate in wall time.
         Some(Hold::Gated) => {
-            let reaped = preview.end().await;
+            let ended = preview.finish().await;
             tokio::time::pause();
             STATE.with_borrow_mut(|state| state.reap_waiting = true);
             while !STATE.with_borrow(|state| state.gate_open) {
                 tokio::task::yield_now().await;
             }
-            reaped
+            ended
         }
-        Some(Hold::Fails) => return false,
+        Some(Hold::Fails) => return Ended::default(),
         Some(Hold::Panics) => panic!("the row's reaper panics before it waits"),
-        None => preview.end().await,
+        None => preview.finish().await,
     };
+    let ended = scripted.unwrap_or(ended);
     // A real end that failed is a failure too, as in production.
-    if !reaped {
-        return false;
+    if ended.clean {
+        STATE.with_borrow_mut(|state| state.reaps += 1);
     }
-    STATE.with_borrow_mut(|state| state.reaps += 1);
-    true
+    ended
 }

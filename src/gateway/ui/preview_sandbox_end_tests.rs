@@ -1,0 +1,236 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! What the command preview route says about the processes an end killed or
+//! found and did not kill: by pid only, and nothing where there are none.
+
+use super::*;
+use crate::preview_sandbox::preview::{Ended, GroupKill};
+
+/// One run of F1, which lists its tools, whose end reports `ended`.
+async fn run_ending(ended: Ended) -> Response {
+    run_f1_ending(&[], ended).await
+}
+
+/// One run of F1 with `knobs` whose end reports `ended`.
+async fn run_f1_ending(knobs: &[(&str, &str)], ended: Ended) -> Response {
+    seam::end_as(ended);
+    run_f1(knobs).await.1
+}
+
+/// F1 dying before it answers, as a server killed for its memory does.
+const DIES: &[(&str, &str)] = &[("ON_INIT", "kill")];
+
+/// The kill of group 122, taken or not.
+fn group(killed: bool) -> Option<GroupKill> {
+    Some(GroupKill { pid: 122, killed })
+}
+
+/// A clean end names the group it killed and the processes outside it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_clean_end_names_the_processes_it_killed() {
+    let response = run_ending(Ended {
+        clean: true,
+        group: group(true),
+        killed: vec![123, 124],
+        ..Ended::default()
+    })
+    .await;
+    let (status, body) = opened(response).await;
+    assert_eq!(status, 200, "body {body}");
+    assert_eq!(body["preview"]["teardown"]["group"], json!(122));
+    assert_eq!(body["preview"]["teardown"]["killed"], json!([123, 124]));
+}
+
+/// A real end with nothing to name, which is every Linux end, answers
+/// exactly these members and no more; only the two measured times vary. The
+/// one difference from before the pids: `preview.stopped`, always true and
+/// read by nobody, is no longer there.
+#[tokio::test(flavor = "current_thread")]
+async fn an_end_with_nothing_to_name_adds_nothing_to_the_answer() {
+    let (_server, response) = run_f1(&[]).await;
+    let (status, mut body) = opened(response).await;
+    assert_eq!(status, 200, "body {body}");
+    for measured in ["/preview/elapsed_ms", "/preview/teardown/ms"] {
+        let time = body.pointer_mut(measured).expect("a measured time");
+        assert!(time.is_u64(), "{measured}: {time}");
+        *time = json!(0);
+    }
+    assert_eq!(
+        body,
+        json!({
+            "preview": {
+                "transport": "stdio",
+                "url": null,
+                "package": null,
+                "truncated": false,
+                "elapsed_ms": 0,
+                "isolation": {
+                    "os": "linux",
+                    "readable": ["/usr", "/etc/ssl"],
+                    "hidden": ["/etc/shadow"],
+                    "writable": ["/home/preview"],
+                    "network": {"fetch": "registry.npmjs.org", "run": "none"},
+                    "cleanup": "process namespace killed",
+                    "memory": "a hard limit: no process of the preview can map more than 4 GiB (RLIMIT_AS)",
+                },
+                "teardown": {"ms": 0},
+            },
+            "tools": [],
+            "withheld_tools": [],
+        })
+    );
+}
+
+/// An end that is not clean names, apart, what was killed and what was found
+/// and not killed, the preview's group included.
+#[tokio::test(flavor = "current_thread")]
+async fn an_unclean_end_names_what_it_killed_and_what_it_did_not() {
+    let response = run_ending(Ended {
+        group: group(true),
+        killed: vec![123, 125],
+        left: vec![124],
+        ..Ended::default()
+    })
+    .await;
+    answered(
+        response,
+        500,
+        "the preview did not finish tearing down within 5 s; process group 122 killed; \
+         processes killed, end not confirmed: 123, 125; processes found, not killed: 124",
+    )
+    .await;
+    let response = run_ending(Ended {
+        group: group(false),
+        ..Ended::default()
+    })
+    .await;
+    answered(
+        response,
+        500,
+        "the preview did not finish tearing down within 5 s; process group 122 not killed",
+    )
+    .await;
+}
+
+/// A scan that could not look at every process, and has nobody to name, says
+/// that rather than nothing: silence would read as nobody left.
+#[tokio::test(flavor = "current_thread")]
+async fn a_scan_that_names_nobody_but_did_not_settle_says_so() {
+    let response = run_ending(Ended {
+        group: group(true),
+        unsettled: true,
+        ..Ended::default()
+    })
+    .await;
+    answered(
+        response,
+        500,
+        "the preview did not finish tearing down within 5 s; process group 122 killed; \
+         the scan could not confirm that no other process is left",
+    )
+    .await;
+}
+
+/// A clean end after the memory watchdog killed the preview.
+fn over_memory() -> Ended {
+    Ended {
+        clean: true,
+        cause: Some("its processes together passed 4 GiB"),
+        ..Ended::default()
+    }
+}
+
+/// A preview its memory watchdog killed before it answered says so, with the
+/// status and the shape of any server that died before it answered.
+#[tokio::test(flavor = "current_thread")]
+async fn a_preview_killed_for_its_memory_says_why() {
+    let response = run_f1_ending(DIES, over_memory()).await;
+    let exited = PreviewFailure::Exited.status().as_u16();
+    assert_eq!(exited, 502, "premise: how a Linux server that dies answers");
+    answered(
+        response,
+        exited,
+        "the preview was killed: its processes together passed 4 GiB",
+    )
+    .await;
+}
+
+/// A listing finished before the watchdog's kill stands, as it does when a
+/// server exits just after its listing (`r5p`), and the answer still gives
+/// the kill's reason.
+#[tokio::test(flavor = "current_thread")]
+async fn a_listing_finished_before_the_memory_kill_answers_200_with_the_reason() {
+    seam::end_as(over_memory());
+    let (_server, response) = run_f1(&[("TOOLS", &two_tools())]).await;
+    let (status, body) = opened(response).await;
+    assert_eq!(status, 200, "body {body}");
+    assert_eq!(body["tools"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        body["preview"]["teardown"]["cause"],
+        json!("its processes together passed 4 GiB")
+    );
+}
+
+/// No answer about an end calls a process "stopped" or "gone", in a member's
+/// name or in a text: the words claim more than a macOS end knows.
+#[tokio::test(flavor = "current_thread")]
+async fn no_answer_about_an_end_says_stopped_or_gone() {
+    let named = Ended {
+        clean: true,
+        group: group(true),
+        killed: vec![123],
+        ..Ended::default()
+    };
+    let unmeasured = Ended {
+        cause: Some("its memory could not be measured"),
+        ..named.clone()
+    };
+    let unclean = Ended {
+        clean: false,
+        left: vec![124],
+        ..unmeasured.clone()
+    };
+    for (dies, ended) in [(false, named), (true, unmeasured), (false, unclean)] {
+        let shown = format!("{ended:?}");
+        let knobs = if dies { DIES } else { &[] };
+        let (_, body) = opened(run_f1_ending(knobs, ended).await).await;
+        let body = body.to_string();
+        for word in ["stopped", "gone"] {
+            assert!(!body.contains(word), "{word:?} after {shown}: {body}");
+        }
+    }
+}
+
+/// A macOS preview whose memory watchdog reports `Survived` answers 500 with
+/// the watchdog's reason, and its home stays attached.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "current_thread")]
+async fn a_surviving_watchdog_answers_500_and_keeps_the_home() {
+    use crate::preview_sandbox::macos_launch::{detach_kept, survived_preview};
+    let (_server, mut child) = f1_child(&[]);
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let (preview, home, _temp) = survived_preview(child);
+    seam::script(Scripted::started(Started {
+        stdin: stdin.expect("piped"),
+        stdout: stdout.expect("piped"),
+        stderr: stderr.expect("piped"),
+        isolation: isolation(),
+        preview,
+    }));
+    assert!(home.exists(), "premise: the home is attached");
+    let key = fresh_key();
+    let response = confirmed(key, None).await;
+    let kept = home.exists();
+    if kept {
+        detach_kept(&home);
+    }
+    assert!(kept, "the home is kept attached");
+    answered(
+        response,
+        500,
+        "the preview did not finish tearing down within 5 s; \
+         its processes together passed 4 GiB",
+    )
+    .await;
+    assert!(Busy::for_key(key).is_none(), "Busy stays taken");
+}
