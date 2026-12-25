@@ -182,7 +182,8 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
 ### Security
 
 Where an entry says it affects "the 4.0.0 pre-releases" or "the 4.0 betas", it means the betas
-before the first one whose section below lists the same fix.
+before the first one whose section below lists the same fix. If no beta section lists it, every
+4.0.0 pre-release is affected.
 
 - **R2 checks a tool call even when the caller never listed the backend** (F13, #1141). A `tools/call` on a cold catalogue slot now lists that backend's tools once, as the
   caller, before judging the call's argument keys, instead of forwarding it unchecked. Under
