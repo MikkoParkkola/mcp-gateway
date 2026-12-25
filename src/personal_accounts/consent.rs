@@ -162,7 +162,7 @@ pub(crate) mod witness {
 
     /// Bounds a failure only: an acquisition or an attempt that never arrives
     /// must end the test instead of hanging the suite.
-    const DEADLOCK: Duration = Duration::from_secs(5);
+    const DEADLOCK: Duration = crate::test_wait::HANG_BOUND;
 
     /// One phase of one authority-lock session, logged where the lock is taken.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -494,7 +494,7 @@ mod witness_tests {
         );
         park.release();
         done_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(crate::test_wait::HANG_BOUND)
             .expect("released acquirer completes");
         acquirer.join().expect("park thread");
         assert_eq!(recording.since(mark).len(), 3);

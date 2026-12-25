@@ -2,13 +2,20 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Rows for the helper's npm fetch step (R-env, R-lock-cap).
 
-use super::{LOCK_CAP, fetch_deadline, npm_env, read_lock};
+use super::fetch_deadline;
+use crate::preview_sandbox::npm::{self, Install, LOCK_CAP, Start};
 
 /// Kills "a variable is added, dropped or changed": the npm environment is
 /// exactly this list, the credential and relay port substituted.
 #[test]
 fn the_npm_environment_is_exactly_the_designed_list() {
-    let mut got = npm_env("c0ffee", 41_234, "/usr/lib/node/bin:/usr/lib/npm/bin");
+    let mut got = npm::fetch_env(
+        "c0ffee",
+        41_234,
+        "/usr/lib/node/bin:/usr/lib/npm/bin",
+        super::plan::HOME,
+        super::PREVIEW_CONFIG,
+    );
     got.sort();
     let proxy = "http://x:c0ffee@127.0.0.1:41234";
     let ca = "/etc/mcp-gateway-preview/ca.pem";
@@ -94,11 +101,14 @@ fn the_run_after_a_fetch_is_the_packages_bin() {
     .expect("manifest");
     std::fs::write(package.join("bin/cli.js"), b"#!/usr/bin/env node\n").expect("bin");
     std::fs::write(package.join("bin/o.js"), b"#!/usr/bin/env node\n").expect("other");
-    let run = super::npm_run(
-        home.path(),
+    let pkg = home.path().join("pkg");
+    let install = Install::open(rustix::fs::CWD, &pkg, pkg.clone()).expect("install");
+    let run = npm::run_after(
+        &install,
         "@s/pkg@1.2.3",
         &["--flag".into()],
         "/opt/node/bin",
+        Start::Direct,
     )
     .expect("run");
     let bin = package
@@ -109,7 +119,7 @@ fn the_run_after_a_fetch_is_the_packages_bin() {
     let dot_bin = home.path().join("pkg/node_modules/.bin");
     assert_eq!(
         run,
-        super::Run {
+        npm::Run {
             program: bin.clone(),
             argv: vec![bin, "--flag".into()],
             path: format!("/opt/node/bin:{}", dot_bin.display()),
@@ -121,16 +131,20 @@ fn the_run_after_a_fetch_is_the_packages_bin() {
 /// of exactly 4 MiB is read, one byte more refuses without parsing.
 #[test]
 fn a_lock_over_four_mib_refuses() {
-    let dir = tempfile::tempdir().expect("dir");
     let lock = |len: u64| {
+        let dir = tempfile::tempdir().expect("dir");
         let head = r#"{"packages":{},"pad":""#;
         let pad = usize::try_from(len).expect("len") - head.len() - 2;
-        let path = dir.path().join(format!("lock-{len}.json"));
+        let path = dir.path().join("package-lock.json");
         std::fs::write(&path, format!("{head}{}\"}}", "x".repeat(pad))).expect("lock");
-        path
+        let install =
+            Install::open(rustix::fs::CWD, dir.path(), dir.path().to_owned()).expect("install");
+        (dir, install)
     };
-    read_lock(&lock(LOCK_CAP)).expect("a 4 MiB lock is read");
-    let refused = read_lock(&lock(LOCK_CAP + 1)).expect_err("a lock past 4 MiB refuses");
+    let (_held, fits) = lock(LOCK_CAP);
+    fits.lock().expect("a 4 MiB lock is read");
+    let (_held, over) = lock(LOCK_CAP + 1);
+    let refused = over.lock().expect_err("a lock past 4 MiB refuses");
     assert_eq!(refused, "reading the lock (over 4 MiB)");
 }
 

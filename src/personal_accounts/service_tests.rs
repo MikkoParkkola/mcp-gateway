@@ -13,7 +13,6 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
-use std::time::Duration;
 
 use tokio::sync::oneshot;
 
@@ -27,11 +26,6 @@ use super::{
 };
 
 const KEY: [u8; 32] = [0x51; 32];
-
-/// Bounds a failure only. Every wait in this suite is released by a causal
-/// event; the timeout exists so a missing event fails the case instead of
-/// hanging the suite.
-const DEADLOCK: Duration = Duration::from_secs(5);
 
 fn alice() -> AccountKey {
     AccountKey {
@@ -262,8 +256,10 @@ fn block_on<F: Future>(fut: F) -> F::Output {
         .block_on(fut)
 }
 
+/// Every wait in this suite is released by a causal event. The bound only
+/// makes a missing event fail the case instead of hanging the suite.
 async fn reached<F: Future>(fut: F, boundary: &'static str) -> F::Output {
-    tokio::time::timeout(DEADLOCK, fut)
+    tokio::time::timeout(crate::test_wait::HANG_BOUND, fut)
         .await
         .unwrap_or_else(|_| panic!("{boundary} not reached within deadlock bound"))
 }

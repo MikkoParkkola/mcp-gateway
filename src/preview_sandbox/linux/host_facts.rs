@@ -51,7 +51,7 @@ pub(super) fn classify_with(stderr: &str, host: &HostFacts) -> Refusal {
     // which the one-time profile fixes too.
     if let Some(step) = stderr
         .lines()
-        .find_map(|line| line.strip_prefix("preview-sandbox: refused at "))
+        .find_map(|line| line.strip_prefix(super::REFUSED_AT))
     {
         let denied = step.contains("Permission denied") || step.contains("Operation not permitted");
         let mounting = ["mounting", "binding", "masking", "remounting", "pivoting"]

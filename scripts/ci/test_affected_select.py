@@ -452,8 +452,8 @@ LANE_PR = ("github.event_name == 'pull_request' && github.base_ref == 'docs/rank
 # sha256 over the four legs' other steps (name, if, uses, run), as at the base: this part changes none of them.
 # Child E, which gates those steps, updates this value; the failure message prints the current one.
 # Since then the shared writer's root rows add three steps to int-b and three to lib-b, and the shell-completion
-# rows install fish on the legs that run them.
-EXISTING_DIGEST = "7da6749113f1e4023ec1d10e45a116719cd2cae0acfb5c93e893b52be3170614"
+# rows install fish on the legs that run them, now through the shared completion-shells action.
+EXISTING_DIGEST = "8e3563b6642df7d81450ad970140142df8756713ce9bbd38dfeaebef0dc0cf13"
 
 
 def _yaml(name: str) -> dict:
