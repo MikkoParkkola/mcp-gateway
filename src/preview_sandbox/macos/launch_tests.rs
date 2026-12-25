@@ -139,8 +139,32 @@ fn a_mac_without_the_kill_by_identity_is_refused_by_name() {
     assert!(refused.contains("macOS 15 or later"), "{refused}");
 }
 
-/// The system's denied trees count as well as the protected ones, and a
-/// folder beside a denied one is fine.
+/// Kills "a leader no group kill reached is only waited for": with no group
+/// known, the leader itself is still ended through its own handle, before
+/// the reap that waits for it. The scan is kept out, as it could end the
+/// leader too; it runs afterwards as the row's own cleanup.
+#[test]
+fn a_leader_without_a_known_group_is_still_ended() {
+    let _serial = real_tool_rows();
+    let (_runtime, mut rig) = rig_on(Held::Guard);
+    rig.guard.group = None;
+    rig.guard.scanner = |_, _, _| Scanned::default();
+    // The end forgets who it scanned for; the cleanup's scan needs it.
+    let root = rig.guard.root;
+    let clean = rig.guard.finish().clean;
+    let ended = !exists(rig.leader);
+    rig.guard.scanner = host_scan;
+    rig.guard.root = root;
+    rig.guard.scanned(Kill::NotTaken);
+    let child_gone = gone_soon(rig.child);
+    detach_kept(&mut rig);
+    assert!(ended, "the leader is ended and reaped");
+    assert!(!clean, "an end with no group kill is not a clean one");
+    assert!(child_gone, "cleanup: the marked child is ended");
+}
+
+/// The system's denied trees count as well as the protected ones, a folder
+/// beside a denied one is fine, and a tree every preview may read is not.
 #[test]
 fn the_homes_place_is_outside_every_denied_path() {
     let protected = ["/private/var/x/data".to_owned()];
@@ -149,6 +173,8 @@ fn the_homes_place_is_outside_every_denied_path() {
         ("/private/var/x/data-beside/previews", true),
         ("/private/var/x/data/previews", false),
         ("/Users/u/tmp/previews", false),
+        // In a tree every preview may read, one could read another's home.
+        ("/Library/Frameworks/previews", false),
     ] {
         let placed = outside_denied(Path::new(root), &protected, None);
         assert_eq!(placed.is_ok(), fine, "{root}: {placed:?}");

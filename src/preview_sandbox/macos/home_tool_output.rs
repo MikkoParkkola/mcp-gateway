@@ -73,6 +73,26 @@ impl Printed {
     }
 }
 
+/// `text` with every word that names a disk (`/dev/disk4s1`, `/dev/rdisk4`,
+/// `"disk4"`) replaced by "a disk", trimmed.
+pub(crate) fn without_disk_names(text: &str) -> String {
+    // A word names a disk when any piece of it does (`"disk4"`,
+    // `device=/dev/disk4`, `/dev/disk4s1:`).
+    let names_disk = |word: &str| {
+        word.split(|c: char| !c.is_ascii_alphanumeric() && c != '/')
+            .any(|piece| {
+                let name = piece.strip_prefix("/dev/").unwrap_or(piece);
+                let name = name.strip_prefix('r').unwrap_or(name);
+                name.strip_prefix("disk")
+                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+            })
+    };
+    text.split_whitespace()
+        .map(|word| if names_disk(word) { "a disk" } else { word })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The most 4 KiB chunks one drain pass reads before the caller checks the
 /// tool and its deadline again.
 const DRAIN_PASS: usize = 64;

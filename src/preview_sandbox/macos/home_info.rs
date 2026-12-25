@@ -86,7 +86,9 @@ impl Attached {
 /// whose path cannot be resolved is another image (ours exists, so an
 /// alias of it would resolve), unless it ends in our preview folder's name
 /// and our file name: then the read is `Unknown`. Our own path failing to
-/// resolve, and anything unexpected in the plist, give `Unknown`.
+/// resolve, an entry with no path, and anything unexpected in our own entry
+/// or in the plist's form give `Unknown`; the disks of an entry that is
+/// clearly another image are not read.
 pub(crate) fn binding(printed: &[u8], image: &Path) -> Binding {
     let Ok(image) = std::fs::canonicalize(image) else {
         return Binding::Unknown;
@@ -105,12 +107,6 @@ pub(crate) fn binding(printed: &[u8], image: &Path) -> Binding {
         let Some(Plist::Str(path)) = lookup(entry, "image-path") else {
             return Binding::Unknown;
         };
-        let Some(Plist::Array(entities)) = lookup(entry, "system-entities") else {
-            return Binding::Unknown;
-        };
-        let Some(attached) = attached(entities) else {
-            return Binding::Unknown;
-        };
         let same = Path::new(path) == image
             || match std::fs::canonicalize(path) {
                 Ok(resolved) => resolved == image,
@@ -121,9 +117,18 @@ pub(crate) fn binding(printed: &[u8], image: &Path) -> Binding {
                 Err(_) if tail(Path::new(path)) == tail(&image) => return Binding::Unknown,
                 Err(_) => false,
             };
-        if same {
-            ours.push(attached);
+        // Another image's disks are not looked at: while it is being attached
+        // or detached they can be missing, which says nothing about ours.
+        if !same {
+            continue;
         }
+        let Some(Plist::Array(entities)) = lookup(entry, "system-entities") else {
+            return Binding::Unknown;
+        };
+        let Some(attached) = attached(entities) else {
+            return Binding::Unknown;
+        };
+        ours.push(attached);
     }
     Binding::Entries(ours)
 }
