@@ -577,6 +577,17 @@ fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
     finish(dir, evidence);
 }
 
+/// How the plain tries ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Plain {
+    /// No plain detach ran: no fresh read authorized one in time.
+    NotTried,
+    /// At least one ran, and none succeeded.
+    Refused,
+    /// One succeeded.
+    Detached,
+}
+
 /// Up to [`PLAIN_TRIES`] plain detaches of `disk`, a volume mounted a moment
 /// ago can still be busy. Each try is authorized by a fresh read that must
 /// show our one entry at our mount point with this disk, and every read and
@@ -589,7 +600,7 @@ fn plain_tries(
     dir: &PreviewDir,
     disk: &ImageDisk,
     until: Instant,
-) -> (bool, Option<String>) {
+) -> (Plain, Option<String>) {
     let mount = dir.mount_path();
     // One absolute deadline for every read and detach of the tries, checked
     // before each command starts and handed to it as is; a caller with less
@@ -597,7 +608,7 @@ fn plain_tries(
     let end = until.min(Instant::now() + tool.detach);
     let past = || Instant::now() >= end;
     let mut said: Option<String> = None;
-    let mut detached = false;
+    let mut ended = Plain::NotTried;
     for attempt in 0..PLAIN_TRIES {
         if past() {
             break;
@@ -614,14 +625,15 @@ fn plain_tries(
             said = Some(words);
         }
         if ran == Ran::Ok {
-            detached = true;
+            ended = Plain::Detached;
             break;
         }
+        ended = Plain::Refused;
         if attempt + 1 < PLAIN_TRIES {
             std::thread::sleep(PLAIN_PAUSE.min(end.saturating_duration_since(Instant::now())));
         }
     }
-    (detached, said.filter(|words| !words.is_empty()))
+    (ended, said.filter(|words| !words.is_empty()))
 }
 
 /// Evidence that nothing holds the image of `dir` whose disk is `disk`:
@@ -638,7 +650,8 @@ fn gone(tool: &Hdiutil, dir: &PreviewDir, disk: &ImageDisk, until: Instant) -> O
 /// budget ([`plain_tries`]). Before each, the directory must still be the
 /// one made and a fresh binding must still tie `disk` to our image path
 /// (the gap between that read and the detach is the stated limit). The
-/// forced detach follows only with `volume`, while that volume disk is
+/// forced detach follows only after at least one plain detach was tried and
+/// refused, and only with `volume`, while that volume disk is
 /// mounted at this preview's own mount point; without `volume` there is no
 /// forced detach.
 fn detach_disk(
@@ -651,9 +664,12 @@ fn detach_disk(
     // Plain: the same tries as every other detach, each after a fresh read
     // that must still show our image's one entry at our mount point (or
     // attached with no mount) holding this disk, all inside the one plain
-    // budget, so the forced try below keeps its own time.
-    if plain_tries(tool, dir, disk, Instant::now() + tool.detach).0 {
-        return Detached::Plain;
+    // budget, so the forced try below keeps its own time. It never comes
+    // first: with no plain detach tried, the image is left for a later call.
+    match plain_tries(tool, dir, disk, Instant::now() + tool.detach).0 {
+        Plain::Detached => return Detached::Plain,
+        Plain::NotTried => return Detached::Failed,
+        Plain::Refused => {}
     }
     let Some(volume) = volume else {
         return Detached::Failed;

@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::super::home::{ImageDisk, PreviewDir, Root, Unheld};
+use super::super::home::{ImageDisk, PreviewDir, Root, Unheld, private_dir};
 use super::{Hdiutil, bound_within, gone, plain_tries};
 use crate::preview_sandbox::Refusal;
 
@@ -36,6 +36,8 @@ const NAME_TRIES: usize = 16;
 pub(crate) struct GatewayFolder {
     lock: Arc<std::fs::File>,
     path: PathBuf,
+    /// The folder's device and inode when it was made.
+    identity: (u64, u64),
 }
 
 impl GatewayFolder {
@@ -83,10 +85,23 @@ impl GatewayFolder {
                 return Err(failed("making this gateway's preview folder", e));
             }
         }
+        let made = std::fs::symlink_metadata(&path)
+            .map_err(|e| failed("reading this gateway's preview folder", e))?;
         Ok(Some(Self {
             lock: Arc::new(file),
             path,
+            identity: (made.dev(), made.ino()),
         }))
+    }
+
+    /// The folder and its lock file are still the ones made, and the folder
+    /// is still private: the system's temporary-file cleanup can take either
+    /// from a gateway that runs for days.
+    pub(super) fn still_ours(&self) -> bool {
+        names(&self.path.with_extension("lock"), &self.lock)
+            && private_dir(&self.path, "this gateway's preview folder").is_ok()
+            && std::fs::symlink_metadata(&self.path)
+                .is_ok_and(|now| (now.dev(), now.ino()) == self.identity)
     }
 
     /// The folder this gateway run's previews go in.

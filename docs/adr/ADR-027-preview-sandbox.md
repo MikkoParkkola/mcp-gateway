@@ -401,14 +401,20 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   never evidence, never permission to detach. An attach is accepted only when the listing shows our
   image exactly once, mounted at our mount point, with the disk our attach printed and the volume just
   sampled at the mount point both on that one entry. Every plain detach first takes a fresh read that
-  must list our image exactly once with that disk. A forced detach needs a fresh read as strict as the
-  attach's, plus our volume still mounted here. This closes the reused-disk-number residual. What
-  remains is the short gap between that read and the detach itself.
+  must list our image exactly once with that disk, mounted at our mount point or attached with no
+  mount. A forced detach comes only after at least one plain detach was tried and refused, and needs a
+  fresh read as strict as the attach's, plus our volume still mounted here; when no read authorized a
+  plain detach, the teardown fails and can be called again. This closes the reused-disk-number
+  residual. What remains is the short gap between that read and the detach itself.
   *The teardown rule.* The image file and its folder are removed only with evidence, and evidence has
-  two forms: no attach was ever tried in this folder; or, after an attach, nothing is mounted at the
-  mount point, the image's disk node is gone, and a fresh read lists our image nowhere. A failed
-  attach (it erred, timed out or was refused) reads the binding again, and only our one entry at our
-  mount point is detached, plainly: up to three tries, each behind its own fresh read. The reads and
+  three forms: no attach was ever tried in this folder; or, after an attach whose disk we know, nothing
+  is mounted at the mount point, the image's disk node is gone, and a fresh read lists our image
+  nowhere; or, for a folder a dead gateway run left with no disk on record and no entry of ours to
+  detach, nothing is mounted at the mount point and either the image file is already gone (it is only
+  ever unlinked with evidence) or a fresh, complete read lists our image nowhere. A failed
+  attach (it erred, timed out or was refused) reads the binding again, and only our one entry, at our
+  mount point or attached with no mount, is detached, plainly: up to three tries, each behind its own
+  fresh read. The reads and
   the detaches all share one absolute 10 s deadline, checked before each command starts, since a
   volume mounted a moment ago can still be busy. If it stays attached, the WARN names the image, the
   mount point and `hdiutil`'s own last message, and says to look up the current disk with
@@ -443,9 +449,10 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   What stays is named in a warning with no disk number; what the deadline cuts off is counted in
   one line.
 - *Leftovers (known limit).* The root is in the system's temporary folder, which macOS clears of
-  files nobody touched for some days. If that removes a running gateway's lock file, the gateway
-  keeps its lock and nothing unsafe follows: a folder with no lock file beside it is never touched,
-  so at worst that run's leftovers stay behind for the user to delete.
+  files nobody touched for some days. Before each preview the gateway checks that its folder and lock
+  file are still the ones it made, and runs `prepare_root`'s whole order again when either is gone. A
+  folder that lost only its lock file is not used again, and nothing unsafe follows: a folder with no
+  lock file beside it is never touched, so at worst what is in it stays behind for the user to delete.
 
 **Probe and refusal (SBX.5).** At gateway start the launcher creates a canary file under the gateway's data
 dir, runs the run profile against `/bin/cat <canary>` and requires `EPERM`; any

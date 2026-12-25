@@ -555,6 +555,50 @@ fn a_mounted_volume_whose_plain_tries_are_refused_is_forced_inside_the_bound() {
     assert!(!path.exists(), "then the folder is removed");
 }
 
+/// Kills "forced though no plain detach was tried": the listing before the
+/// first plain try cannot be read, and every later one can.
+#[test]
+fn an_unreadable_first_listing_never_leads_to_a_forced_detach() {
+    let _serial = serial();
+    let (temp, dir, path) = preview_dir();
+    let tool = Hdiutil::system();
+    let (image, temp) = real_image(&tool, dir, temp);
+    let (seen, log) = (temp.path().join("listed"), temp.path().join("detaches"));
+    let mut blind_once = fake(
+        temp.path(),
+        &format!(
+            "if [ \"$1\" = info ] && [ ! -e '{seen}' ]; then : > '{seen}'; exit 1; fi\n\
+             [ \"$1\" = detach ] && echo \"$*\" >> '{log}'\n\
+             exec /usr/bin/hdiutil \"$@\"\n",
+            seen = seen.display(),
+            log = log.display()
+        ),
+    );
+    blind_once.detach = Duration::from_secs(10);
+    blind_once.forced = Duration::from_secs(5);
+    blind_once.info = Duration::from_secs(10);
+    let detached = image.detach(&blind_once);
+    let tries = std::fs::read_to_string(&log).unwrap_or_default();
+    let kept = path.join("home.sparseimage").is_file();
+    // The same handle retries with the real tool.
+    let retried = if detached == Detached::Failed {
+        image.detach(&tool)
+    } else {
+        detached
+    };
+    if retried == Detached::Failed {
+        keep(temp);
+    }
+    assert!(seen.exists(), "the first listing was asked for");
+    assert_eq!(detached, Detached::Failed, "{tries}");
+    assert!(tries.is_empty(), "no detach of either kind ran: {tries}");
+    assert!(kept, "the image stays");
+    assert!(
+        matches!(retried, Detached::Plain | Detached::Forced),
+        "a retry detaches it: {retried:?}"
+    );
+}
+
 #[test]
 fn an_unmounted_volume_refused_once_is_detached_plainly_with_no_warning() {
     let _serial = serial();

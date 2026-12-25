@@ -192,10 +192,12 @@ fn an_image_already_unlinked_leaves_only_empty_folders_to_remove() {
     assert!(warnings.contains("left"), "named: {warnings}");
 }
 
+/// The name's lock file is already there, so making it fresh fails and the
+/// name is dropped. A cleaner taking the lock between our making the file and
+/// our locking it is not shown here: nothing can be put between those two.
 #[test]
-fn a_fresh_name_not_ours_is_dropped_for_a_new_one() {
+fn a_name_whose_lock_file_exists_is_dropped_for_a_new_one() {
     let (_temp, root) = root();
-    // Another gateway's cleaner holds the name's lock file for a moment.
     let lock = root.path().join("taken.lock");
     std::fs::write(&lock, b"").expect("a lock file");
     let _cleaner = held(&lock);
@@ -239,11 +241,14 @@ fn a_slow_detach_is_cut_to_what_is_left_of_the_budget() {
     let text = super::super::binding_tests::listing(&[(&image, "/dev/disk987654", None)]);
     std::fs::write(&printed, text).expect("write");
     let file = temp.path().join("hang.sh");
+    let entered = temp.path().join("detach-entered");
     std::fs::write(
         &file,
         format!(
-            "[ \"$1\" = info ] && exec cat '{}'\n[ \"$1\" = detach ] && exec sleep 60\nexit 0\n",
-            printed.display()
+            "[ \"$1\" = info ] && exec cat '{}'\n\
+             [ \"$1\" = detach ] && : > '{}' && exec sleep 60\nexit 0\n",
+            printed.display(),
+            entered.display()
         ),
     )
     .expect("write");
@@ -256,6 +261,7 @@ fn a_slow_detach_is_cut_to_what_is_left_of_the_budget() {
     let started = std::time::Instant::now();
     let report = clear_leftovers(&tool, &root, &own, Duration::from_secs(3));
     let elapsed = started.elapsed();
+    assert!(entered.exists(), "the hanging detach was started");
     assert!(
         elapsed < Duration::from_secs(15),
         "cut to the budget: {elapsed:?}"
@@ -536,12 +542,7 @@ fn preparing_the_root_clears_a_dead_runs_leftover_and_leaves_a_live_ones() {
     let (dead_lock, dead) = dead_gateway(&root, "dead");
     let (live_lock, live) = dead_gateway(&root, "live");
     let _live_gateway = held(&live_lock);
-    // The ACL steps answer clean; the listing names no image.
-    let (tool, _log) = scripted(
-        temp.path(),
-        Some(&listing(&[])),
-        "[ \"$1\" = -lde ] && echo 'drwx------  2 me  staff  64 x /r' && exit 0",
-    );
+    let tool = clean_root_tool(temp.path());
     let prepared = super::super::root_acl::prepare_with(&tool, temp.path()).expect("prepared");
     assert!(
         !dead.exists() && !dead_lock.exists(),
@@ -569,4 +570,54 @@ fn preparing_the_root_clears_a_dead_runs_leftover_and_leaves_a_live_ones() {
         "our lock is held"
     );
     assert!(prepared.tool().hold.is_some(), "every later step holds it");
+}
+
+/// A fake whose ACL steps answer clean and whose listing names no image.
+fn clean_root_tool(base: &Path) -> Hdiutil {
+    let (tool, _log) = scripted(
+        base,
+        Some(&listing(&[])),
+        "[ \"$1\" = -lde ] && echo 'drwx------  2 me  staff  64 x /r' && exit 0",
+    );
+    tool
+}
+
+/// Kills "the prepared folder is reused unseen": the system's temporary-file
+/// cleanup can take a long-running gateway's folder, and the next preview
+/// must still get one it can use.
+#[test]
+fn a_prepared_folder_that_is_gone_is_made_again() {
+    let (temp, root) = root();
+    let tool = clean_root_tool(temp.path());
+    let first = super::super::root_acl::prepare_with(&tool, temp.path()).expect("prepared");
+    let old = first.folder().path().to_path_buf();
+    drop(first);
+    std::fs::remove_dir(&old).expect("the folder is taken away");
+    let second = super::super::root_acl::prepare_with(&tool, temp.path()).expect("prepared again");
+    let new = second.folder().path();
+    assert!(new.is_dir() && new != old, "a new folder: {new:?}");
+    assert!(new.with_extension("lock").is_file(), "with its lock file");
+    let preview = super::PreviewDir::make(&root, new, "p");
+    assert!(preview.is_ok(), "a preview can use it: {preview:?}");
+    assert!(
+        !old.with_extension("lock").exists(),
+        "the old lock file, held by no preview, is cleared"
+    );
+}
+
+/// Kills "only the folder is looked at": without its lock file a folder is
+/// one no later run would clear, so it is not used again. A preview still in
+/// it keeps it.
+#[test]
+fn a_prepared_folder_whose_lock_file_is_gone_is_left_for_a_new_one() {
+    let (temp, _root) = root();
+    let tool = clean_root_tool(temp.path());
+    let first = super::super::root_acl::prepare_with(&tool, temp.path()).expect("prepared");
+    let old = first.folder().path().to_path_buf();
+    std::fs::remove_file(old.with_extension("lock")).expect("the lock file is taken away");
+    let second = super::super::root_acl::prepare_with(&tool, temp.path()).expect("prepared again");
+    let new = second.folder().path();
+    assert!(new.is_dir() && new != old, "a new folder: {new:?}");
+    assert!(new.with_extension("lock").is_file(), "with its lock file");
+    assert!(old.is_dir(), "the folder still in use is not touched");
 }
