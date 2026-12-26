@@ -115,6 +115,27 @@ async fn rate_limit_is_not_an_auth_failure() {
     assert_eq!(sum_where(&text, AUTH, ""), 0, "{text}");
 }
 
+/// A credential that was not checked, because its address has too many
+/// failures, is not also an invalid one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_429_counts_only_too_many_failures() {
+    let fx = fixture(Setup {
+        auth: Some(key_for_alpha(None)),
+        ..Setup::default()
+    })
+    .await;
+    for n in 0..10 {
+        let guess = format!("wrong-{n}");
+        let status = raw(&fx, "POST", "/mcp/alpha", Some(&guess)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let (status, text) = scrape(raw(&fx, "POST", "/mcp/alpha", Some("wrong")));
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let limited = series(&text, AUTH, r#"kind="too_many_failures""#);
+    assert_eq!(limited, 1, "{text}");
+    assert_eq!(sum_where(&text, AUTH, ""), 1, "{text}");
+}
+
 /// A refused dashboard bootstrap link is an auth failure of its own kind.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn refused_bootstrap_is_counted() {
