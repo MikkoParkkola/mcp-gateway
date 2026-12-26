@@ -6,9 +6,9 @@
 //! The system's verifier answers first, and only a server it accepts is looked
 //! at here, by [`by_path`].
 //!
-//! Windows and macOS can link certificates whose names do not match, and can
-//! fetch what a server leaves out. What the server sent then need not show who
-//! vouches for it, so a complete path has to be found without their help.
+//! The system does not say which path it took, and it may have used certificates
+//! the server did not send. What was sent need not show who vouches for the
+//! server, so a complete path has to be found here, without the system's help.
 //! Elsewhere the system's verifier is webpki, which refuses the eight keys itself.
 #![allow(
     dead_code,
@@ -147,6 +147,19 @@ pub(crate) struct Stores {
     pub(crate) helpers: Vec<CertificateDer<'static>>,
 }
 
+/// Takes every `disallowed` certificate out of `stores`, and returns what is
+/// left of `sent`: a path of our own may not use what the system distrusts.
+pub(crate) fn drop_disallowed<'a>(
+    disallowed: &[CertificateDer<'_>],
+    stores: &mut Stores,
+    sent: &[CertificateDer<'a>],
+) -> Vec<CertificateDer<'a>> {
+    let allowed = |der: &[u8]| !disallowed.iter().any(|known| known.as_ref() == der);
+    stores.roots.retain(|root| allowed(&root.der));
+    stores.helpers.retain(|helper| allowed(helper));
+    sent.iter().filter(|der| allowed(der)).cloned().collect()
+}
+
 /// The caller's `extra` roots, which may vouch for anything.
 fn given(extra: &[CertificateDer<'static>]) -> Vec<StoreRoot> {
     extra
@@ -232,9 +245,17 @@ fn vouches_for_servers(root: &StoreRoot, now: UnixTime) -> bool {
         })
 }
 
-/// Both Windows stores as they are now, and the caller's `extra` roots.
+/// The Windows stores as they are now with the caller's `extra` roots, and
+/// `sent`, both without the certificates Windows holds as disallowed.
+///
+/// Known limit: only whole certificates in that store count. A trust list in it
+/// holds hashes, which the library does not read; those are left to the
+/// system's check, which came first.
 #[cfg(windows)]
-fn installed(extra: &[CertificateDer<'static>]) -> Result<Stores, Refusal> {
+fn installed<'a>(
+    sent: &[CertificateDer<'a>],
+    extra: &[CertificateDer<'static>],
+) -> Result<(Stores, Vec<CertificateDer<'a>>), Refusal> {
     use schannel::cert_context::ValidUses;
     use schannel::cert_store::CertStore;
 
@@ -257,11 +278,19 @@ fn installed(extra: &[CertificateDer<'static>]) -> Result<Stores, Refusal> {
             },
         });
     }
-    let helpers = open("CA")?
-        .certs()
-        .map(|helper| helper.to_der().to_vec().into())
-        .collect();
-    Ok(Stores { roots, helpers })
+    let all = |store: &str| -> Result<Vec<CertificateDer<'static>>, Refusal> {
+        let certificates = open(store)?;
+        Ok(certificates
+            .certs()
+            .map(|certificate| certificate.to_der().to_vec().into())
+            .collect())
+    };
+    let mut stores = Stores {
+        roots,
+        helpers: all("CA")?,
+    };
+    let sent = drop_disallowed(&all("Disallowed")?, &mut stores, sent);
+    Ok((stores, sent))
 }
 
 /// The certificates one domain of the macOS trust settings lists, each with
@@ -361,7 +390,7 @@ fn listed(
         .map(|certificate| (certificate.to_der(), certificate))
         .filter(|(der, _)| wanted(der))
         .map(|(der, certificate)| {
-            // `None`: no settings at all, which macOS takes as "always trust".
+            // `None`: no setting decides for TLS, read as a root here.
             // Known limit: a root limited to mail or to another host still counts
             // here, as the library does not tell those apart.
             let root = matches!(
@@ -416,7 +445,9 @@ impl ServerCertVerifier for Guarded {
             .system
             .verify_server_cert(server, sent, name, ocsp, now)?;
         #[cfg(windows)]
-        let stores = installed(&self.extra)?;
+        let (stores, allowed) = installed(sent, &self.extra)?;
+        #[cfg(windows)]
+        let sent = &allowed[..];
         #[cfg(target_os = "macos")]
         let stores = installed(server, sent, &self.extra)?;
         // Never reached: `guard` adds no check here.

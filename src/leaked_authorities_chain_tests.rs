@@ -139,6 +139,174 @@ fn the_guarded_system_verifier_refuses_a_published_chain() {
     println!("{host}: {refused:?}");
 }
 
+/// A system that accepts every server, so that only our check can refuse.
+#[derive(Debug)]
+struct AcceptsAll(WebPkiSupportedAlgorithms);
+
+impl ServerCertVerifier for AcceptsAll {
+    fn verify_server_cert(
+        &self,
+        _server: &CertificateDer<'_>,
+        _sent: &[CertificateDer<'_>],
+        _name: &ServerName<'_>,
+        _ocsp: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _certificate: &CertificateDer<'_>,
+        _signature: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Err(rustls::Error::General("no handshake here".to_owned()))
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _message: &[u8],
+        _certificate: &CertificateDer<'_>,
+        _signature: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Err(rustls::Error::General("no handshake here".to_owned()))
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.supported_schemes()
+    }
+}
+
+/// A server under a root made here, and that root twice: as it is, and with a
+/// leaked key in place of its own. Nobody can sign with that one.
+struct Made {
+    server: Der,
+    root: Der,
+    leaked_root: Der,
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "test code: throwaway keys, never shipped"
+)]
+fn made() -> Made {
+    use rcgen::{
+        BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, SubjectPublicKeyInfo,
+    };
+    let mut authority = CertificateParams::new(Vec::new()).expect("a root");
+    authority.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    authority
+        .distinguished_name
+        .push(DnType::CommonName, "made for this test");
+    let key = KeyPair::generate().expect("a key");
+    let root = authority.self_signed(&key).expect("a root");
+    let issuer = Issuer::from_params(&authority, &key);
+    let leaked = SubjectPublicKeyInfo::from_der(LEAKED_KEYS[0]).expect("a public key");
+    let leaked_root = authority.signed_by(&leaked, &issuer).expect("a root");
+    let host = CertificateParams::new(vec!["localhost".to_owned()]).expect("a server");
+    let own = KeyPair::generate().expect("a key");
+    let server = host.signed_by(&own, &issuer).expect("a server");
+    Made {
+        server: server.der().clone(),
+        root: root.der().clone(),
+        leaked_root: leaked_root.der().clone(),
+    }
+}
+
+/// The whole wrapper on this machine, stores included, with one more `root`.
+fn wrapped(server: &Der, root: &Der) -> Result<(), rustls::Error> {
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let signatures = provider.signature_verification_algorithms;
+    let guarded = Guarded {
+        system: Arc::new(AcceptsAll(signatures)),
+        extra: vec![root.clone()],
+        signatures,
+    };
+    let name = ServerName::try_from("localhost").expect("a host name");
+    guarded
+        .verify_server_cert(server, &[], &name, &[], NOW)
+        .map(|_| ())
+}
+
+/// Also the row for a root that holds a leaked key itself, right under which
+/// the server is. The key has to be looked at before any signature is.
+#[test]
+fn the_wrapper_refuses_a_leaked_root_the_system_accepts() {
+    let made = made();
+    let refused = wrapped(&made.server, &made.leaked_root).expect_err("a leaked root");
+    let rustls::Error::InvalidCertificate(CertificateError::Other(OtherError(why))) = &refused
+    else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(
+        why.downcast_ref::<Refusal>(),
+        Some(&Refusal::LeakedAuthority)
+    );
+}
+
+#[test]
+fn the_wrapper_accepts_an_ordinary_root() {
+    let made = made();
+    assert_eq!(wrapped(&made.server, &made.root), Ok(()));
+}
+
+/// What Windows disallows is no root, no helper and not a certificate sent.
+#[test]
+fn a_disallowed_certificate_is_dropped_wherever_it_is() {
+    let [bad, good] = [1_u8, 2].map(|number| Der::from(vec![number]));
+    let both = [bad.clone(), good.clone()];
+    let mut stores = Stores {
+        roots: given(&both),
+        helpers: both.to_vec(),
+    };
+    let sent = drop_disallowed(&[bad], &mut stores, &both);
+    assert_eq!(sent, [good.clone()], "sent");
+    assert_eq!(stores.helpers, [good.clone()], "helpers");
+    let roots: Vec<_> = stores.roots.into_iter().map(|root| root.der).collect();
+    assert_eq!(roots, [good], "roots");
+}
+
+/// What a good public server sent, and a time at which all of it is valid.
+#[cfg(target_os = "macos")]
+fn good_server() -> (Vec<Der>, UnixTime) {
+    let file = "tests/fixtures/public-chain/letsencrypt.org.pem";
+    let sent = certificates(&Path::new(env!("CARGO_MANIFEST_DIR")).join(file));
+    // 2026-12-26 00:00 UTC.
+    let now = UnixTime::since_unix_epoch(Duration::from_secs(1_798_243_200));
+    (sent, now)
+}
+
+/// Our own check with the roots this Mac really has, without asking macOS
+/// about the server. A list of roots read wrongly would refuse both.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_roots_of_this_mac_vouch_for_a_good_server_that_sends_its_chain() {
+    let (sent, now) = good_server();
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let signatures = provider.signature_verification_algorithms;
+    let answer = |others: &[Der]| {
+        let stores = installed(&sent[0], others, &[]).expect("readable trust settings");
+        by_path(&sent[0], others, &stores, now, &signatures)
+    };
+    assert_eq!(answer(&sent[1..]), Ok(()));
+    assert_eq!(answer(&[]), Err(Refusal::NoCompletePath), "alone");
+}
+
+/// The same server through macOS itself and then our check, as clients do it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_good_server_passes_macos_and_the_check() {
+    let (sent, now) = good_server();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let system = rustls_platform_verifier::Verifier::new(provider.clone()).expect("macOS");
+    let guarded = guard(Arc::new(system), Vec::new(), &provider);
+    let name = ServerName::try_from("letsencrypt.org").expect("a host name");
+    guarded
+        .verify_server_cert(&sent[0], &sent[1..], &name, &[], now)
+        .expect("a good server is accepted");
+}
+
 /// One domain's list: each certificate by a number, and whether it is a root.
 fn lists(entries: &[(u8, bool)]) -> Listed {
     Ok(entries
