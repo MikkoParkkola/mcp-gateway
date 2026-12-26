@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! ROUTE.2: a cold `npx` preview through the route's handler. The start is
-//! the real Linux sandbox fetching a package from the fake registry (the
+//! this system's real sandbox fetching a package from the fake registry (the
 //! route's scripted-start seam carries it), so the route then runs its
 //! handshake and listing over the fetched server's own pipes, offline. A host
 //! that cannot run the sandbox, npx or the gateway binary skips, except where
@@ -12,8 +12,28 @@ use serde_json::{Value, json};
 use super::seam::{self, Scripted};
 use crate::preview_sandbox::cold_npx;
 
+/// The same server for a Mac, where a bin runs in node. A connection the
+/// sandbox forbids fails with `EPERM`; one that is only not answered does not.
+#[cfg(target_os = "macos")]
+const SERVER: &[u8] = br#"#!/usr/bin/env node
+const answer = seen => require('readline').createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method } = JSON.parse(line);
+  if (id === undefined) return;
+  const results = {
+    'initialize': { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'cold', version: '0' } },
+    'tools/list': { tools: [{ name: 'cold', description: 'fetched ' + seen, inputSchema: { type: 'object' } }] },
+  };
+  const said = results[method] ? { result: results[method] } : { error: { code: -32601, message: 'Method not found' } };
+  console.log(JSON.stringify({ jsonrpc: '2.0', id, ...said }));
+});
+require('net').connect(443, '127.0.0.1')
+  .on('connect', () => answer('online'))
+  .on('error', e => answer(e.code === 'EPERM' ? 'offline' : e.code));
+"#;
+
 /// The fetched package's bin: an MCP stdio server whose one tool says whether
 /// the run phase still saw the fetch's proxy socket.
+#[cfg(target_os = "linux")]
 const SERVER: &[u8] = br#"#!/bin/sh
 PATH=/usr/bin:/bin
 seen=offline

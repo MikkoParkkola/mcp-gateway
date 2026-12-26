@@ -41,6 +41,9 @@ use linux as os;
 pub(crate) use linux::route_seam_tests as cold_npx;
 #[cfg(target_os = "macos")]
 use macos as os;
+/// Those rows' real macOS start, by the same name.
+#[cfg(all(test, target_os = "macos", feature = "webui"))]
+pub(crate) use macos::fetch::rows::route_seam as cold_npx;
 /// The web UI route rows' macOS preview whose watchdog reports `Survived`
 /// (test builds with the web UI only; no release item).
 #[cfg(all(test, target_os = "macos", feature = "webui"))]

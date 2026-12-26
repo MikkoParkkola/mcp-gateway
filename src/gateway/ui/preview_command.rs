@@ -626,10 +626,10 @@ pub(super) mod seam;
 #[path = "preview_sandbox_tests.rs"]
 mod tests;
 
-// The real sandbox fetches the package, so these rows are Linux-only.
-#[cfg(tp3)]
+// The real sandbox fetches the package. On a Mac these rows are in the part
+// of its other fetch rows, which need the same node, npm and helper.
+#[cfg(any(all(tp3, target_os = "linux"), all(tp5, target_os = "macos")))]
 #[cfg(test)]
-#[cfg(target_os = "linux")]
 #[path = "preview_sandbox_cold_npx_tests.rs"]
 mod cold_npx_tests;
 

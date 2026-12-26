@@ -466,4 +466,4 @@ fn judge(step: FetchStep, ran: &Ran, credential: &str) -> Result<(), Refusal> {
 
 #[cfg(test)]
 #[path = "fetch_tests/mod.rs"]
-mod rows;
+pub(in crate::preview_sandbox) mod rows;

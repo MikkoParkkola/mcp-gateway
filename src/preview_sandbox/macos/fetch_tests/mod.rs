@@ -26,6 +26,7 @@ use crate::preview_sandbox::preview::Preview;
 
 #[cfg(tp5)]
 mod npm_rows;
+pub(crate) mod route_seam;
 #[cfg(tp5)]
 mod script_rows;
 
@@ -48,6 +49,22 @@ fn given(name: &str) -> Option<PathBuf> {
         eprintln!("skipped: {name} names nothing");
     }
     found
+}
+
+/// The `npx` files this Mac offers; none where the rows may be skipped.
+fn npxs() -> Vec<PathBuf> {
+    let listed = std::env::var_os("PREVIEW_ROWS_NPX").unwrap_or_default();
+    let named: Vec<PathBuf> = std::env::split_paths(&listed)
+        .filter(|npx| !npx.as_os_str().is_empty())
+        .collect();
+    for npx in &named {
+        assert!(npx.exists(), "PREVIEW_ROWS_NPX: no {}", npx.display());
+    }
+    if named.is_empty() {
+        // Says it was skipped, or fails where the rows are required.
+        let _ = given("PREVIEW_ROWS_NPX");
+    }
+    named
 }
 
 /// One row's own parts. The front is leaked, as the gateway's own is never
@@ -76,23 +93,24 @@ fn on_rig<F: Future<Output = ()>>(row: impl FnOnce(Rig) -> F) {
         .enable_all()
         .build()
         .expect("a runtime");
-    runtime.block_on(async {
-        let holder: &'static Holder = Box::leak(Box::new(Holder::new()));
-        let front = holder.get(Front::bind).await.expect("the front");
-        let prepared = prepare_root(&std::env::temp_dir()).expect("the preview root");
-        let user = user.canonicalize().expect("a canonical home");
-        row(Rig {
-            gateway,
-            user,
-            holder,
-            front,
-            prepared,
-        })
-        .await;
-    });
+    runtime.block_on(async { row(Rig::new(gateway, &user).await).await });
 }
 
 impl Rig {
+    /// Parts on the runtime that runs this.
+    async fn new(gateway: PathBuf, user: &Path) -> Self {
+        let holder: &'static Holder = Box::leak(Box::new(Holder::new()));
+        let front = holder.get(Front::bind).await.expect("the front");
+        let prepared = prepare_root(&std::env::temp_dir()).expect("the preview root");
+        Self {
+            gateway,
+            user: user.canonicalize().expect("a canonical home"),
+            holder,
+            front,
+            prepared,
+        }
+    }
+
     /// `npx args`, its registry on this machine's port `registry`.
     async fn start(
         &self,
