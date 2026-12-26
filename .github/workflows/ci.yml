@@ -46,15 +46,14 @@ jobs:
 
           fence ini 1 | tail -n +2 | diff - deploy/single-node/mcp-gateway.service
 
-          new=$(mktemp -d)
-          env -C "$new" "$PWD/target/release/mcp-gateway" init --profile local --output gateway.yaml
-          mv "$new/gateway.yaml" .
-          if grep store_dir gateway.yaml; then exit 1; fi
           sudo install -D /dev/stdin /etc/mcp-gateway/env <<< "DO_NOT_TRACK=1"
 
           fence bash 1 > first.sh
           bash -ex first.sh
           up
+          sudo ls -lR /etc/mcp-gateway
+          sudo test -d /etc/mcp-gateway/capabilities
+          if sudo grep store_dir /etc/mcp-gateway/gateway.yaml; then exit 1; fi
           old=$(ids)
           [[ $(grep -c ' 700 mcp-gateway ' <<< "$old") == 2 ]]
 
