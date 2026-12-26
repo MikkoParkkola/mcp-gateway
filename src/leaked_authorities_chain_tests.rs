@@ -260,10 +260,11 @@ fn a_disallowed_certificate_is_dropped_wherever_it_is() {
         helpers: both.to_vec(),
     };
     let sent = drop_disallowed(&[bad], &mut stores, &both);
-    assert_eq!(sent, [good.clone()], "sent");
-    assert_eq!(stores.helpers, [good.clone()], "helpers");
+    let left = std::slice::from_ref(&good);
+    assert_eq!(sent, left, "sent");
+    assert_eq!(stores.helpers, left, "helpers");
     let roots: Vec<_> = stores.roots.into_iter().map(|root| root.der).collect();
-    assert_eq!(roots, [good], "roots");
+    assert_eq!(roots, left, "roots");
 }
 
 /// What a good public server sent, and a time at which all of it is valid.
