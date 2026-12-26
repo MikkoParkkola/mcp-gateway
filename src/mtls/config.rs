@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Top-level mTLS configuration block.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MtlsConfig {
     /// Enable mTLS support.
@@ -147,6 +147,22 @@ pub struct ToolScopeConfig {
     pub tools: Vec<String>,
 }
 
+/// Written by hand so a config built in code is as strict as one read from a
+/// file; a derived default would not require a client certificate.
+impl Default for MtlsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            server_cert: String::new(),
+            server_key: String::new(),
+            ca_cert: String::new(),
+            require_client_cert: default_require_client_cert(),
+            crl_path: None,
+            policies: Vec::new(),
+        }
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Tests
 // ─────────────────────────────────────────────────────────────────────────────
@@ -171,6 +187,19 @@ mod tests {
         let cfg: MtlsConfig = crate::yaml::from_str(yaml).unwrap();
         // THEN: strict mode is the default
         assert!(cfg.require_client_cert);
+    }
+
+    #[test]
+    fn a_config_built_in_code_requires_a_client_certificate() {
+        assert!(MtlsConfig::default().require_client_cert);
+    }
+
+    #[test]
+    fn a_config_without_an_mtls_block_requires_a_client_certificate() {
+        let cfg: crate::config::Config =
+            crate::yaml::from_str("server:\n  port: 39400\n").expect("config");
+        assert!(cfg.mtls.require_client_cert);
+        assert!(!cfg.mtls.enabled);
     }
 
     #[test]

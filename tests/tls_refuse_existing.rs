@@ -501,6 +501,75 @@ fn r4c_the_checked_names_are_the_written_names() {
     assert_eq!(names(out.path()), ["agent-one-a.crt", "agent-one-a.key"]);
 }
 
+/// Issues a client named `cn` into a folder that does not exist yet and
+/// expects a refusal that leaves nothing behind, not even that folder.
+fn assert_name_refused(cn: &str) {
+    let ca = fresh_ca();
+    let parent = tempfile::tempdir().expect("parent of --out");
+    let ran = issue_client(ca.path(), cn, &parent.path().join("out"));
+    assert!(!ran.ok, "{cn:?} was accepted as a file name");
+    assert!(
+        names(parent.path()).is_empty(),
+        "{cn:?} left {:?}",
+        names(parent.path())
+    );
+    // Windows may refuse some of these names earlier, when it looks for
+    // existing output, so only the outcome is asserted there.
+    #[cfg(not(windows))]
+    assert!(
+        ran.stderr.contains("--cn") && ran.stderr.contains(&format!("{cn:?}")),
+        "{cn:?}: the refusal names neither --cn nor the name: {}",
+        ran.stderr
+    );
+}
+
+#[test]
+fn n1_a_client_name_with_a_backslash_is_refused() {
+    assert_name_refused(r"..\x");
+}
+
+#[test]
+fn n2_a_dot_name_is_refused() {
+    assert_name_refused("..");
+}
+
+#[test]
+fn n3_an_empty_client_name_is_refused() {
+    assert_name_refused("");
+}
+
+#[test]
+fn n4_a_control_character_is_refused_and_shown_escaped() {
+    assert_name_refused("a\u{7}b");
+}
+
+#[test]
+fn n5_a_windows_device_name_is_refused() {
+    assert_name_refused("nul");
+}
+
+#[test]
+fn n6_a_windows_device_name_with_an_extension_is_refused() {
+    assert_name_refused("COM1.x");
+}
+
+#[cfg(windows)]
+#[test]
+fn n7_a_drive_prefix_is_refused() {
+    assert_name_refused("C:x");
+}
+
+/// Off Windows a colon is an ordinary character in a file name.
+#[cfg(not(windows))]
+#[test]
+fn n8_a_colon_still_names_a_client() {
+    let ca = fresh_ca();
+    let out = tempfile::tempdir().expect("out");
+    let ran = issue_client(ca.path(), "agent:7", out.path());
+    assert!(ran.ok, "issue-client: {}", ran.stderr);
+    assert_eq!(names(out.path()), ["agent:7.crt", "agent:7.key"]);
+}
+
 #[test]
 fn r4d_issue_client_keeps_a_cert_whose_key_is_gone() {
     let ca = fresh_ca();
