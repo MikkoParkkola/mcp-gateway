@@ -305,27 +305,53 @@ fn build_tls_config_enforces_tls13_only() {
     };
     // WHEN: building TLS config
     let tls_cfg = build_tls_config(&config).unwrap();
-    // THEN: only TLS 1.3 is in the supported version list — TLS 1.2 is absent.
-    // rustls exposes the negotiated version via `protocol_version`, but the
-    // supported versions are baked at build time via `builder_with_protocol_versions`.
-    // We verify the indirect observable: the `tls12` feature is absent, so the
-    // rustls ProtocolVersion::TLSv1_2 constant is not reachable.  What we can
-    // assert is that the config was built without error and that the TLS 1.3
-    // builder path was taken (if TLS 1.2 were somehow injected,
-    // `builder_with_protocol_versions(&[&version::TLS13])` would panic or error).
-    //
-    // The primary enforcement is compile-time: the Cargo.toml does NOT include
-    // the "tls12" feature for rustls.  This test documents that invariant.
-    let _ = tls_cfg; // config produced with TLS 1.3 builder
-    // Compile-time invariant: the "tls12" feature for rustls is never enabled.
-    // Primary enforcement is Cargo.toml — this documents intent.
-    #[allow(unexpected_cfgs, clippy::assertions_on_constants)]
-    {
-        assert!(
-            !cfg!(feature = "rustls/tls12"),
-            "tls12 feature must NOT be enabled — TLS 1.2 is explicitly excluded"
-        );
-    }
+    // THEN: a client that speaks only TLS 1.2 is refused for its version. The
+    // refusal comes before any certificate, so the client needs no roots.
+    let (port, report) = crate::test_tls::negotiate_once(Arc::new(tls_cfg));
+    let client = rustls::ClientConfig::builder_with_provider(crate::test_tls::provider(None))
+        .with_protocol_versions(&[&version::TLS12])
+        .expect("reqwest compiles TLS 1.2 in")
+        .with_root_certificates(rustls::RootCertStore::empty())
+        .with_no_client_auth();
+    let refused = crate::test_tls::shake_hands(port, client).expect_err("TLS 1.2 was accepted");
+    assert!(refused.to_string().contains("ProtocolVersion"), "{refused}");
+    assert!(!report.join().expect("server thread").finished);
+}
+
+/// The listener's half of the key exchange, for a client that asks for
+/// post-quantum first and for one that knows none. Neither client trusts the
+/// listener's CA: the group is settled before they look at its certificate.
+#[test]
+fn the_listener_agrees_the_group_a_client_asks_for_first() {
+    use rustls::crypto::aws_lc_rs::kx_group::{X25519, X25519MLKEM768};
+    use rustls::{NamedGroup, RootCertStore, crypto::SupportedKxGroup};
+
+    let agreed = |groups: &[&'static dyn SupportedKxGroup]| {
+        let dir = tempfile::tempdir().unwrap();
+        let (ca_cert, server_cert, server_key) = write_pki_to_dir(dir.path());
+        let listener = build_tls_config(&MtlsConfig {
+            enabled: true,
+            server_cert,
+            server_key,
+            ca_cert,
+            ..Default::default()
+        })
+        .unwrap();
+        let caller =
+            rustls::ClientConfig::builder_with_provider(crate::test_tls::provider(Some(groups)))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(RootCertStore::empty())
+                .with_no_client_auth();
+        let (port, report) = crate::test_tls::negotiate_once(Arc::new(listener));
+        crate::test_tls::shake_hands(port, caller).expect_err("a CA nobody trusts");
+        report.join().expect("server thread").group
+    };
+    assert_eq!(
+        agreed(&[X25519MLKEM768, X25519]),
+        Some(NamedGroup::X25519MLKEM768)
+    );
+    assert_eq!(agreed(&[X25519]), Some(NamedGroup::X25519));
 }
 
 #[test]
