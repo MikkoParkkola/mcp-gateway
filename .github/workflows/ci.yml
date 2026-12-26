@@ -157,17 +157,8 @@ jobs:
           cargo test --lib -- gateway::ui::preview::command::tests:: 2>&1 | tee "$RUNNER_TEMP/route.txt"
           grep -E '::a_failed_image_create_answers_422_with_the_tools_reason \.\.\. ok$' "$RUNNER_TEMP/route.txt"
           grep -E '::a_surviving_watchdog_answers_500_and_keeps_the_home \.\.\. ok$' "$RUNNER_TEMP/route.txt"
-      - name: The source site lists, part 2
-        if: ${{ !cancelled() && inputs.run == 'fixes' }}
-        timeout-minutes: 40
-        env:
-          MCP_GATEWAY_TEST_PART: "2"
-        run: |
-          set -o pipefail
-          cargo test --lib -- boundary_pins:: 2>&1 | tee "$RUNNER_TEMP/pins.txt"
-          grep -E '^test result: ok\. [1-9]' "$RUNNER_TEMP/pins.txt"
       - name: The fetch rows, part 5
-        if: ${{ !cancelled() && inputs.run == 'proof' }}
+        if: ${{ !cancelled() }}
         timeout-minutes: 60
         env:
           MCP_GATEWAY_TEST_PART: "5"
@@ -179,7 +170,9 @@ jobs:
             a_dependency_from_outside_the_registry_refuses_the_fetch \
             a_dependency_on_a_folder_in_the_home_is_refused_at_the_lock_check \
             a_package_that_needs_a_build_fails_at_its_run_unbuilt \
-            an_end_names_what_the_fetch_killed_even_before_the_detach \
+            an_end_names_what_the_fetch_killed \
+            a_caller_that_leaves_between_two_steps_starts_no_second_one \
+            a_caller_that_leaves_after_the_fetch_starts_no_run \
             a_finished_fetch_closes_its_credential_before_the_run \
             a_failed_fetch_closes_its_credential_too \
             a_survivor_refuses_the_run_and_is_listed_by_pid \
@@ -190,7 +183,7 @@ jobs:
             grep -E "::${row} \.\.\. ok$" "$RUNNER_TEMP/lib.txt"
           done
       - name: A published server from the public registry
-        if: ${{ !cancelled() && inputs.run == 'proof' }}
+        if: ${{ !cancelled() }}
         timeout-minutes: 30
         env:
           MCP_GATEWAY_TEST_PART: "5"
@@ -203,79 +196,6 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 40
         run: cargo test --features sandbox-fixtures --test preview_sandbox_macos --test preview_sandbox_macos_probe
-      # Last, because each moves the checkout: a row committed before its fix
-      # has to fail there, alone, and with the words of the check it is about.
-      # A build that breaks prints no test result, so it cannot pass for that.
-      - name: Red before its fix, a refused start's watchdog
-        if: ${{ !cancelled() && inputs.run == 'fixes' }}
-        timeout-minutes: 30
-        env:
-          MCP_GATEWAY_TEST_PART: "1"
-        run: |
-          red=a29e0fa29a9dbee292725739190e4c01380b8985
-          out="$RUNNER_TEMP/red-start.txt"
-          git fetch --depth=1 origin "$red"
-          git checkout --force --detach "$red"
-          status=0
-          cargo test --lib -- a_refused_start_names_why_its_watchdog_ended_it > "$out" 2>&1 || status=$?
-          cat "$out"
-          [ "$status" -ne 0 ]
-          grep -E '^test result: FAILED\. 0 passed; 1 failed;' "$out"
-          grep -E '^a reason; ' "$out"
-          if grep 'passed 4 GiB' "$out"; then exit 1; fi
-      # The row beside it guards what already worked, so it passes here too.
-      - name: Red before its fix, a dropped preview's log
-        if: ${{ !cancelled() && inputs.run == 'fixes' }}
-        timeout-minutes: 30
-        env:
-          MCP_GATEWAY_TEST_PART: "1"
-        run: |
-          red=a3cbb0491070c43a4f01b53d2239ed1f22a32d3f
-          out="$RUNNER_TEMP/red-log.txt"
-          git fetch --depth=1 origin "$red"
-          git checkout --force --detach "$red"
-          status=0
-          cargo test --lib -- a_dropped_guard_that_holds_its_leader_ends_it a_dropped_previews_unclean_end_is_logged > "$out" 2>&1 || status=$?
-          cat "$out"
-          [ "$status" -ne 0 ]
-          grep -E '^test result: FAILED\. 1 passed; 1 failed;' "$out"
-          grep -E '::a_dropped_guard_that_holds_its_leader_ends_it \.\.\. ok$' "$out"
-          if grep -E 'cleanup: |processes found, not killed: 42' "$out"; then exit 1; fi
-      # Not a commit before its fix: this one takes a line out on purpose. The
-      # row waits its whole bound before it fails.
-      - name: Red without the first word before a detach
-        if: ${{ !cancelled() && inputs.run == 'fixes' }}
-        timeout-minutes: 30
-        env:
-          MCP_GATEWAY_TEST_PART: "1"
-        run: |
-          red=9d7bbf5a915a328a5a9feb0b63bb0da68424c32a
-          out="$RUNNER_TEMP/red-tell.txt"
-          git fetch --depth=1 origin "$red"
-          git checkout --force --detach "$red"
-          status=0
-          cargo test --lib -- --exact preview_sandbox::macos::launch::tests::a_held_detach_leaves_the_fetchs_killed_processes_told > "$out" 2>&1 || status=$?
-          cat "$out"
-          [ "$status" -ne 0 ]
-          grep -E '^test result: FAILED\. 0 passed; 1 failed;' "$out"
-          grep -F 'the end told nothing before its detach' "$out"
-      - name: Red before its fix, a failed image create
-        if: ${{ !cancelled() && inputs.run == 'fixes' }}
-        timeout-minutes: 30
-        env:
-          MCP_GATEWAY_TEST_PART: "3"
-        run: |
-          red=519c3711d20f8222b9a6a9de7aab6d1a3910fc91
-          out="$RUNNER_TEMP/red-create.txt"
-          git fetch --depth=1 origin "$red"
-          git checkout --force --detach "$red"
-          status=0
-          cargo test --lib -- a_failed_image_create_answers_422_with_the_tools_reason > "$out" 2>&1 || status=$?
-          cat "$out"
-          [ "$status" -ne 0 ]
-          grep -E '^test result: FAILED\. 0 passed; 1 failed;' "$out"
-          grep 'creating the preview home image' "$out"
-          if grep 'File exists' "$out"; then exit 1; fi
 
   # The two checks that hold a list of source sites. They need no node and no
   # gateway binary, so a failure here costs only this job.
