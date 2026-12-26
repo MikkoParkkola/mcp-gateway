@@ -208,8 +208,8 @@ impl Redactor {
     fn large_spans(&self, text: &str) -> (Vec<(usize, usize)>, Vec<usize>) {
         let mut matched = Vec::new();
         let mut spans = Vec::new();
-        let matches = self.set.matches(text).into_iter();
-        for idx in matches.filter(|&idx| idx != super::QUOTED_NAME) {
+        let rules = self.set.matches(text).into_iter();
+        for idx in rules.filter(|&idx| idx != super::QUOTED_NAME) {
             let mut found = self.spans_of(idx, text, &|_| false);
             if idx == super::AWS_ACCESS_KEY_RULE {
                 let (links, kept): (Vec<_>, Vec<_>) =

@@ -75,14 +75,21 @@ impl Redactor {
         leaf_from: usize,
         findings: &mut Vec<Finding>,
     ) -> Option<String> {
+        // A literal holds `"` only behind a backslash, so with neither that nor
+        // a single quote it has no quoted name, and the walk ran the other
+        // rules. Most documents end here, their literals not walked again.
+        if !text.contains('\\') && !text.contains('\'') {
+            return None;
+        }
         let (mut ranges, mut rules, mut in_key) = (Vec::new(), Vec::new(), false);
         for lit in json_literal::literals(text) {
             let content = &text[lit.start()..lit.end()];
             let hits = if content.contains('\\') {
                 self.quoted_hits(content, DEPTH)
-            } else {
-                // The walk ran the other rules on these bytes.
+            } else if content.contains('\'') {
                 self.hits(&[QUOTED_NAME], content)
+            } else {
+                continue;
             };
             if hits.is_empty()
                 || (!lit.key && decoded(text, &lit).is_some_and(|value| exempt(&value)))

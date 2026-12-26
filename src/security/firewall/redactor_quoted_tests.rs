@@ -293,6 +293,22 @@ fn decoding_and_scanning_plain_text_stay_linear() {
     assert_linear("log: ", "");
 }
 
+/// A string with no backslash can hold a quoted name in single quotes only, so
+/// strings with neither are not read again, however many there are.
+#[test]
+fn strings_with_no_backslash_or_single_quote_cost_no_scan() {
+    let words = vec![r#""short words""#; 1000].join(",");
+    let scanned = |text: String| {
+        let mut leaf = json!(text);
+        super::quoted::work::counted(|| {
+            Redactor::new().scan_and_redact(&mut leaf);
+        })
+    };
+    assert_eq!(scanned(format!("[{words}]")), (0, 0));
+    // One string that needs the read does not bring the others in.
+    assert_eq!(scanned(format!(r#"[{words},"it's"]"#)), (0, "it's".len()));
+}
+
 /// A log line that is no JSON document, holding a string printed with its
 /// escapes, and a document cut off before its end.
 #[test]
