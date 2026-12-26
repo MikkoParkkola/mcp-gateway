@@ -352,43 +352,6 @@ def fetch_release_line() -> None:
     git("fetch", "--quiet", *depth, "origin", RELEASE_LINE)
 
 
-HOME_CASES = 2  # the runner's own env, a caller's env
-
-
-def home_check() -> list[str]:
-    """Two run_cmd calls, one with the runner's env and one with an env of the caller's: each
-    child sees its own existing gateway home with the config and data dirs under it, keeps
-    what the caller put in its env, and the home is gone when run_cmd returns."""
-    probe = ("import json, os\n"
-             "keys = ('MCP_GATEWAY_TEST_HOME_DIR', 'XDG_CONFIG_HOME', 'MCP_GATEWAY_CONFIG_DIR', 'HOME_PROBE')\n"
-             "seen = {k: os.environ.get(k) for k in keys}\n"
-             "seen['exists'] = os.path.isdir(seen['MCP_GATEWAY_TEST_HOME_DIR'] or '')\n"
-             "print(json.dumps(seen))\n")
-    errs, homes = [], []
-    with tempfile.TemporaryDirectory() as tmp:
-        for case, env in (("runner env", None), ("caller env", {**os.environ, "HOME_PROBE": "kept"})):
-            out = run_cmd([sys.executable, "-c", probe], 60, Path(tmp) / "home.log", env)
-            try:
-                seen = json.loads(out.output.strip().splitlines()[-1])
-            except (IndexError, ValueError):
-                errs.append(f"{case}: the probe printed no report: {out.output!r}")
-                continue
-            home = seen["MCP_GATEWAY_TEST_HOME_DIR"] or ""
-            homes.append(home)
-            if not seen["exists"]:
-                errs.append(f"{case}: the command saw no existing home ({home!r})")
-            elif (seen["XDG_CONFIG_HOME"] != os.path.join(home, ".config")
-                  or seen["MCP_GATEWAY_CONFIG_DIR"] != os.path.join(home, ".mcp-gateway")):
-                errs.append(f"{case}: config or data dir outside the home: {seen}")
-            if env is not None and seen["HOME_PROBE"] != "kept":
-                errs.append(f"{case}: the caller's env did not reach the command")
-            if home and os.path.exists(home):
-                errs.append(f"{case}: the home {home} was left behind")
-    if len(homes) == 2 and homes[0] and homes[0] == homes[1]:
-        errs.append("two commands shared one home")
-    return errs
-
-
 FETCH_CASES = 3  # full clone, CI shallow clone, a local partly shallow clone
 
 
@@ -1603,9 +1566,6 @@ def self_test() -> int:
     for err in fetch_check():
         print(f"self-test: release-line fetch: {err}", file=sys.stderr)
         rc = 1
-    for err in home_check():
-        print(f"self-test: private home: {err}", file=sys.stderr)
-        rc = 1
     schemata_cases, schemata_failures = schemata_self_test()
     driver_cases, driver_failures = schemata_driver_self_test() if os.name != "nt" else (0, [])
     schemata_cases += driver_cases
@@ -1614,9 +1574,8 @@ def self_test() -> int:
         print(f"self-test: schemata: {failure}", file=sys.stderr)
         rc = 1
     if rc == 0:
-        total = (len(cases) + 2 + len(bad) + len(refs_ok) + len(refs_bad) + FETCH_CASES + HOME_CASES
-                 + schemata_cases)
-        print(f"self-test: {total} classifier, manifest, ref, release-line fetch and private home cases as expected")
+        total = (len(cases) + 2 + len(bad) + len(refs_ok) + len(refs_bad) + FETCH_CASES + schemata_cases)
+        print(f"self-test: {total} classifier, manifest, ref and release-line fetch cases as expected")
     return rc
 
 

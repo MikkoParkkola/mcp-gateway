@@ -421,6 +421,32 @@ class Recorded(Case):
                          "ROW_01: thread 'checks::kills_row_01' panicked at src/checks.rs:1\n")
 
 
+class PrivateHome(unittest.TestCase):
+    def test_each_command_gets_a_gateway_home_of_its_own_that_is_removed_after_it(self) -> None:
+        """With the runner's env and with a caller's: the child sees an existing home with the config and data
+        dirs under it, and keeps what the caller put in its env."""
+        probe = ("import json, os\n"
+                 "keys = ('MCP_GATEWAY_TEST_HOME_DIR', 'XDG_CONFIG_HOME', 'MCP_GATEWAY_CONFIG_DIR', 'HOME_PROBE')\n"
+                 "seen = {k: os.environ.get(k) for k in keys}\n"
+                 "seen['exists'] = os.path.isdir(seen['MCP_GATEWAY_TEST_HOME_DIR'] or '')\n"
+                 "print(json.dumps(seen))\n")
+        homes = []
+        with tempfile.TemporaryDirectory() as tmp:
+            for env in (None, {**os.environ, "HOME_PROBE": "kept"}):
+                with self.subTest("runner env" if env is None else "caller env"):
+                    out = rm.run_cmd([sys.executable, "-c", probe], 60, Path(tmp) / "home.log", env)
+                    seen = json.loads(out.output.strip().splitlines()[-1])
+                    home = seen["MCP_GATEWAY_TEST_HOME_DIR"]
+                    self.assertTrue(home and seen["exists"], seen)
+                    self.assertEqual(seen["XDG_CONFIG_HOME"], os.path.join(home, ".config"))
+                    self.assertEqual(seen["MCP_GATEWAY_CONFIG_DIR"], os.path.join(home, ".mcp-gateway"))
+                    if env is not None:
+                        self.assertEqual(seen["HOME_PROBE"], "kept")
+                    self.assertFalse(os.path.exists(home), "the home was left behind")
+                    homes.append(home)
+        self.assertEqual(len(set(homes)), 2, "two commands shared one home")
+
+
 class Cargo:
     """cargo and the test programs it builds. `parts` and `targets` say which tests each program holds; a
     program built while a patch is applied fails its tests, any other passes them."""
