@@ -67,15 +67,15 @@ fn creates(log: &std::path::Path) -> Vec<String> {
 
 /// Kills "a busy create ends the preview": the second one, in a folder of its
 /// own, works, and the start goes on to its attach, whose own refusal is
-/// told with the tool's words and not tried again.
+/// told with its exit status and not tried again.
 #[test]
 fn a_create_refused_once_as_busy_is_made_in_a_new_folder() {
     let (_temp, root, tool, log) = creating(&format!("[ $n = 1 ] && {{ {BUSY}; }}"), FREES);
     let text = refused(&root, &tool, true);
     assert_eq!(creates(&log), ["n", "n-2"], "{:?}", calls(&log));
     assert!(!root.path().join("g/n").exists(), "the first folder went");
-    assert!(text.contains("attaching the preview home image"), "{text}");
-    assert!(text.contains("attach failed - Resource busy"), "{text}");
+    let told = "attaching the preview home image (exit status: 1 after ";
+    assert!(text.contains(told), "{text}");
     let ran = calls(&log);
     let attaches = ran.iter().filter(|c| c.starts_with("attach"));
     assert_eq!(attaches.count(), 1, "{ran:?}");
@@ -83,12 +83,13 @@ fn a_create_refused_once_as_busy_is_made_in_a_new_folder() {
 
 /// Kills "try until it works": two refusals are one clear error.
 #[test]
-fn a_create_refused_twice_is_one_error_with_the_tools_words() {
+fn a_create_refused_twice_is_one_error_that_says_so() {
     let (_temp, root, tool, log) = creating(BUSY, FREES);
     let text = refused(&root, &tool, true);
     assert_eq!(creates(&log).len(), 2, "{:?}", calls(&log));
-    assert!(text.contains("creating the preview home image"), "{text}");
-    assert_eq!(text.matches("Resource busy").count(), 1, "{text}");
+    let told = "creating the preview home image (Resource busy, exit status: 1 after ";
+    assert_eq!(text.matches(told).count(), 1, "{text}");
+    assert_eq!(text.matches("on try 2").count(), 1, "{text}");
     for name in ["g/n", "g/n-2"] {
         assert!(!root.path().join(name).exists(), "{name} went");
     }
@@ -102,7 +103,9 @@ fn a_busy_create_whose_image_is_still_held_is_not_tried_again() {
     let (_temp, root, tool, log) = creating(BUSY, held);
     let text = refused(&root, &tool, true);
     assert_eq!(creates(&log), ["n"], "{:?}", calls(&log));
-    assert!(text.contains("create failed - Resource busy"), "{text}");
+    let told = "image (Resource busy, exit status: 1 after ";
+    assert!(text.contains(told), "{text}");
+    assert!(!text.contains("on try 2"), "{text}");
     assert!(root.path().join("g/n").is_dir(), "kept for the next run");
 }
 
@@ -110,7 +113,10 @@ fn a_busy_create_whose_image_is_still_held_is_not_tried_again() {
 #[test]
 fn another_error_or_a_passed_deadline_ends_at_the_first_create() {
     let full = "echo 'hdiutil: create failed - No space left on device' >&2; exit 1";
-    let cases = [(full, true, "No space left"), (BUSY, false, "Resource busy")];
+    let cases = [
+        (full, true, "image (exit status: 1 after "),
+        (BUSY, false, "image (Resource busy, exit status: 1 after "),
+    ];
     for (create, wanted, words) in cases {
         let (_temp, root, tool, log) = creating(create, FREES);
         let text = refused(&root, &tool, wanted);

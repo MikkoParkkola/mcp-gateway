@@ -5,26 +5,73 @@
 use std::time::Instant;
 
 use super::super::home::{ImageDisk, PreviewDir, Unheld};
-use super::{Hdiutil, Image, Ran, finish, gone, listed_by, plain_tries};
+use super::{Hdiutil, Image, Output, Ran, finish, gone, listed_by, plain_tries};
 use crate::preview_sandbox::Refusal;
 
+/// The step a refused create is told as.
+const CREATING: &str = "creating the preview home image";
+/// What `hdiutil` prints when the disk-image system is busy.
+const BUSY: &str = "Resource busy";
+
 /// The home image for the preview `name`, in the folder `place` makes for a
-/// name. Blocking.
+/// name. A create that `hdiutil` refused as busy is tried once more, in a
+/// folder of its own: only when the first folder is gone, which takes proof
+/// that nothing holds its image, and while the home is still `wanted`.
+/// Blocking.
 pub(crate) fn make_home(
     tool: &Hdiutil,
     name: &str,
     place: impl Fn(&str) -> Result<PreviewDir, Refusal>,
-    _wanted: impl Fn() -> bool,
+    wanted: impl Fn() -> bool,
 ) -> Result<Image, Refusal> {
-    Image::make(tool, place(name)?)
+    let began = Instant::now();
+    let dir = place(name)?;
+    let first = dir.path().to_path_buf();
+    let refusal = match Image::make(tool, dir) {
+        Ok(image) => return Ok(image),
+        Err(refusal) => refusal,
+    };
+    if !refused_busy(&refusal) || !matches!(first.try_exists(), Ok(false)) {
+        return Err(refusal);
+    }
+    std::thread::sleep(tool.pause);
+    if !wanted() {
+        return Err(refusal);
+    }
+    let seconds = began.elapsed().as_secs_f32();
+    tracing::warn!(attempt = 1, seconds, refusal = %refusal, "a preview's home image was refused as busy; making it once more");
+    match Image::make(tool, place(&format!("{name}-2"))?) {
+        Err(Refusal::Step(step)) if step.starts_with(CREATING) => {
+            Err(Refusal::Step(format!("{step}, on try 2")))
+        }
+        made => made,
+    }
 }
 
-/// Create the 1 GiB sparse APFS image file at `image`.
-pub(super) fn create(tool: &Hdiutil, image: &std::path::Path) -> Ran {
-    let kind = "create -quiet -size 1g -type SPARSE -fs APFS -volname mcp-preview";
+/// Whether `refusal` is a create that `hdiutil` refused as busy.
+fn refused_busy(refusal: &Refusal) -> bool {
+    matches!(refusal, Refusal::Step(step) if step.starts_with(CREATING) && step.contains(BUSY))
+}
+
+/// Create the 1 GiB sparse APFS image file at `image`. When that fails: the
+/// step, whether `hdiutil` called it busy, its exit and its seconds. Never
+/// with `-quiet`, which would hide that it was busy.
+pub(super) fn create(tool: &Hdiutil, image: &std::path::Path) -> Result<(), String> {
+    let kind = "create -size 1g -type SPARSE -fs APFS -volname mcp-preview";
     let mut args: Vec<&std::ffi::OsStr> = kind.split(' ').map(std::ffi::OsStr::new).collect();
     args.push(image.as_os_str());
-    tool.run(&args, tool.create)
+    let began = Instant::now();
+    let end = began + tool.create;
+    let (ran, errors) = tool.run_program(&tool.program, &args, end, Output::Errors);
+    if ran == Ran::Ok {
+        return Ok(());
+    }
+    let ended = ran.told(began);
+    if String::from_utf8_lossy(&errors.bytes).contains(BUSY) {
+        Err(format!("{CREATING} ({BUSY}, {ended})"))
+    } else {
+        Err(format!("{CREATING} ({ended})"))
+    }
 }
 
 /// What a failed make leaves to settle.
