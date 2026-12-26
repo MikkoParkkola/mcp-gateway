@@ -64,11 +64,12 @@ const AWSSK: usize = CREDENTIAL_PATTERNS.len();
 /// only, and the walks over raw JSON text do not run it.
 const QUOTED_NAME: usize = AWSSK + 1;
 
-/// The connection-string rule's prefix. The barrier [`Spliced`] writes
-/// tracks the same schemes byte by byte; a test pins the lists.
+/// The connection-string rule's prefix, its slashes escaped or not: some JSON
+/// encoders write `\/`. The barrier [`Spliced`] writes tracks the same schemes
+/// byte by byte; a test pins the lists.
 macro_rules! connection_prefix {
     () => {
-        "(?i)(?:postgres|mysql|mongodb|redis)://"
+        r"(?i)(?:postgres|mysql|mongodb|redis):\\*/\\*/"
     };
 }
 
@@ -164,8 +165,11 @@ const CREDENTIAL_PATTERNS: &[(&str, &str)] = &[
         r"-----BEGIN (?:RSA |EC |DSA )?PRIVATE KEY-----",
         "Private Key",
     ),
-    // Bearer token in response body text
-    (r"(?i)bearer\s+[A-Za-z0-9._~+/=-]{20,}", "Bearer Token"),
+    // Bearer token in response body text, a `/` in it escaped or not
+    (
+        r"(?i)bearer\s+(?:[A-Za-z0-9._~+/=-]|\\+/){20,}",
+        "Bearer Token",
+    ),
     // Database connection strings (postgres, mysql, mongodb, redis)
     (
         concat!(connection_prefix!(), r"[^\s]{10,}"),

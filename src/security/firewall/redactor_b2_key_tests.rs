@@ -381,8 +381,8 @@ fn p2_the_patterns_are_the_reviewed_ones() {
         r#"(?i)(?:api[_-]?key|apikey|secret[_-]?key)\s*[:=]\s*['"][A-Za-z0-9+/=]{20,}['"]"#,
         r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]{10,})+",
         r"-----BEGIN (?:RSA |EC |DSA )?PRIVATE KEY-----",
-        r"(?i)bearer\s+[A-Za-z0-9._~+/=-]{20,}",
-        r"(?i)(?:postgres|mysql|mongodb|redis)://[^\s]{10,}",
+        r"(?i)bearer\s+(?:[A-Za-z0-9._~+/=-]|\\+/){20,}",
+        r"(?i)(?:postgres|mysql|mongodb|redis):\\*/\\*/[^\s]{10,}",
         r"sk-proj-[A-Za-z0-9_-]{40,}",
         r"0x[a-fA-F0-9]{64}",
     ];

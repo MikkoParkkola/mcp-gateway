@@ -19,7 +19,7 @@ pub(super) fn collision_suffix(n: usize, spaced: bool) -> String {
 }
 
 /// The connection-string rule's schemes, each with its `://`, as
-/// `connection_prefix!` spells them; the barrier tests pin the two together.
+/// `connection_prefix!` names them; the barrier tests pin the two together.
 pub(super) const SCHEMES: [&[u8]; 4] = [b"postgres://", b"mysql://", b"mongodb://", b"redis://"];
 
 /// The longest scheme with its `://`: how much of a run the matcher keeps.
@@ -80,7 +80,8 @@ impl Spliced {
         if self.prefixed {
             return;
         }
-        if run.len() <= WALKED {
+        // Backslashes before a slash have no limit, so no window holds them.
+        if run.len() <= WALKED || run.contains('\\') {
             self.track(run);
             return;
         }
@@ -128,6 +129,11 @@ impl Spliced {
                 continue;
             }
             if self.prefixed {
+                continue;
+            }
+            // The rule reads `:\/\/` as `://`.
+            let last = self.tail[(self.head + LONGEST - 1) % LONGEST];
+            if folded == b'\\' && self.len > 0 && matches!(last, b':' | b'/') {
                 continue;
             }
             self.tail[self.head] = folded;
