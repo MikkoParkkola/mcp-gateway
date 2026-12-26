@@ -23,12 +23,12 @@ use crate::key_server::KeyServer;
 #[path = "auth_live.rs"]
 pub(crate) mod live;
 
-#[path = "auth_runtime.rs"]
-pub(crate) mod runtime;
 #[path = "auth_failure_limit.rs"]
 pub(crate) mod failure_limit;
 #[path = "auth_judge.rs"]
 pub(crate) mod judge;
+#[path = "auth_runtime.rs"]
+pub(crate) mod runtime;
 use failure_limit::limited_response;
 use judge::Judged;
 #[path = "auth_quota.rs"]

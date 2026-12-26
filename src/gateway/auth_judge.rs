@@ -131,7 +131,9 @@ pub(super) async fn judge_bearer(
             }
             // Signed by a trusted issuer, so not a guess.
             KsCredential::Refused => return Judged::Refused(AuthFailureKind::InvalidCredential),
-            KsCredential::Stale => {}
+            KsCredential::Stale => {
+                failures.report(address, &[Place::Gateway], token, Verdict::Expired);
+            }
             KsCredential::NotOurs => {
                 if verdict == Verdict::Refused {
                     failures.report(address, places, token, Verdict::Refused);

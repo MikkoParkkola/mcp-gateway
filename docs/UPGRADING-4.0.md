@@ -542,7 +542,8 @@ a caller that sent `X-Gateway-Identity-Authority: https://accounts.google.com` w
   client-supplied `X-Gateway-Identity-*` header. The IP allowlist proves the request came
   through the proxy, not that the proxy wrote the header. Startup logs this at `warn`.
 - **Headers from any other peer are refused with 403.** The peer is the direct TCP peer;
-  `X-Forwarded-For` is never read, so a proxy chain lists its last hop.
+  `X-Forwarded-For` is never read for identity, so a proxy chain lists its last hop. It is
+  read only for the limit on failed logins, and only from a listed proxy.
 - **`X-Gateway-Identity` and `X-Gateway-Identity-Authority` are gone.** Proxies send
   `X-Gateway-Identity-Subject` (and optionally `-Label`); either removed header gets 400. The
   authority is always the configured one, and it may not be `mtls`, `agent_oauth`, `api_key`,

@@ -51,9 +51,7 @@ impl LoginAddress {
             }
         });
         Self(address.map(|ip| match ip.to_canonical() {
-            IpAddr::V6(ip) => {
-                IpAddr::V6(Ipv6Addr::from_bits(ip.to_bits() & (u128::MAX << 64)))
-            }
+            IpAddr::V6(ip) => IpAddr::V6(Ipv6Addr::from_bits(ip.to_bits() & (u128::MAX << 64))),
             v4 @ IpAddr::V4(_) => v4,
         }))
     }
@@ -212,7 +210,9 @@ impl Noted {
             warn!(address = ?address.0, "Too many failed logins from this address: blocked until the minute ends");
         }
         if self.evicted_live {
-            warn!("Failed logins from more addresses than the gateway tracks: the oldest counts were dropped");
+            warn!(
+                "Failed logins from more addresses than the gateway tracks: the oldest counts were dropped"
+            );
         }
     }
 }
@@ -335,7 +335,10 @@ impl Remembered {
             }
             self.total += 1;
         }
-        self.addresses.entry(address).or_default().insert(entry, now);
+        self.addresses
+            .entry(address)
+            .or_default()
+            .insert(entry, now);
     }
 
     fn forget(&mut self, address: LoginAddress, places: &[Place], digest: u64) {
@@ -350,7 +353,11 @@ impl Remembered {
             .addresses
             .iter()
             .filter(|(address, _)| only.is_none_or(|only| only == **address))
-            .flat_map(|(address, known)| known.iter().map(move |(entry, used)| (used, *address, *entry)))
+            .flat_map(|(address, known)| {
+                known
+                    .iter()
+                    .map(move |(entry, used)| (used, *address, *entry))
+            })
             .min_by_key(|(used, ..)| **used)
             .map(|(_, address, entry)| (address, entry));
         if let Some((address, entry)) = oldest {

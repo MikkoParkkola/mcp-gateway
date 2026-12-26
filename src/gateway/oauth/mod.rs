@@ -43,6 +43,7 @@ use axum::{
 use tracing::{debug, warn};
 
 use crate::gateway::auth::QuotaPrincipal;
+use crate::gateway::auth::judge::{JudgedAgent, agent_refusal};
 use crate::gateway::middleware::{bearer_unauthorized_response, forbidden_response};
 
 pub use agents::{AgentDefinition, AgentRegistry};
@@ -122,6 +123,10 @@ pub async fn agent_auth_middleware(
         return next.run(request).await;
     }
 
+    // Authentication may have checked this bearer already, under its limit on
+    // failed logins.
+    let judged = request.extensions_mut().remove::<JudgedAgent>();
+
     // Extract bearer token from Authorization header.
     let token_str = request
         .headers()
@@ -140,7 +145,11 @@ pub async fn agent_auth_middleware(
     };
 
     // Validate the agent JWT.
-    match validate_agent_token(token_str, &state.registry) {
+    let validated = judged.map_or_else(
+        || validate_agent_token(token_str, &state.registry),
+        |judged| Ok(judged.into_token()),
+    );
+    match validated {
         Ok(validated) => {
             debug!(
                 agent = %validated.agent.client_id,
@@ -163,14 +172,7 @@ pub async fn agent_auth_middleware(
                 .insert(OAuthAgentIdentity::from_validated(&validated));
             next.run(request).await
         }
-        Err(JwtError::UnknownAgent(id)) => {
-            warn!(agent = %id, "Agent auth: unknown agent");
-            bearer_unauthorized_response("Unknown agent")
-        }
-        Err(ref e) => {
-            warn!(error = %e, "Agent auth: JWT validation failed");
-            bearer_unauthorized_response("Invalid or expired token")
-        }
+        Err(error) => agent_refusal(&error),
     }
 }
 
