@@ -62,6 +62,12 @@ async fn protected(key_server: Option<Arc<KeyServer>>) -> Gateway {
 
 /// `/mcp` is public, and agent authentication is on.
 async fn with_agents(key_server: Option<Arc<KeyServer>>) -> Gateway {
+    let auth = auth(&["/mcp"], vec![key(KEY), key(NEW_KEY)]);
+    agent_gateway(&auth, key_server).await
+}
+
+/// Agent authentication is on, in front of whatever `auth` asks for.
+async fn agent_gateway(auth: &AuthConfig, key_server: Option<Arc<KeyServer>>) -> Gateway {
     let registry = AgentRegistry::new();
     registry.register(AgentDefinition {
         client_id: "agent".to_string(),
@@ -72,8 +78,7 @@ async fn with_agents(key_server: Option<Arc<KeyServer>>) -> Gateway {
         issuer: None,
         audience: Some("limit".to_string()),
     });
-    let auth = auth(&["/mcp"], vec![key(KEY), key(NEW_KEY)]);
-    audience_state(&auth, (key_server, Some(Arc::new(registry))), |meta| meta).await
+    audience_state(auth, (key_server, Some(Arc::new(registry))), |meta| meta).await
 }
 
 /// A key server that takes company tokens as bearers.
@@ -420,8 +425,9 @@ async fn a_bracketed_ipv6_client_has_its_own_count() {
     for n in 0..10 {
         assert_eq!(forwarded(&state, PROXY, client, &wrong(n)).await, REFUSED);
     }
-    let bare = "2001:db8:5::1";
-    assert_eq!(forwarded(&state, PROXY, bare, &wrong(10)).await, LIMITED);
+    for same in ["2001:db8:5::1", "[2001:db8:5::1]:443"] {
+        assert_eq!(forwarded(&state, PROXY, same, &wrong(10)).await, LIMITED);
+    }
     let other = "[2001:db8:6::1]";
     assert_eq!(forwarded(&state, PROXY, other, &wrong(10)).await, REFUSED);
 }
@@ -447,10 +453,10 @@ async fn a_wrong_agent_token_counts_on_a_public_path() {
 /// With authentication off, the agent layer alone decides who gets in.
 #[tokio::test]
 async fn agent_guesses_are_limited_with_authentication_off() {
-    let (state, _dir) = with_agents(None).await;
-    let mut config = (*state.live_config.get()).clone();
-    config.auth.enabled = false;
-    state.live_config.set(config);
+    // Off from the start: a reload changes the keys, never this switch.
+    let (state, _dir) = agent_gateway(&AuthConfig::default(), None).await;
+    let off = !state.live_config.generation().auth().enabled;
+    assert!(off, "the fixture turned authentication on");
     let expires_at = now() + 3600;
     let known = agent_token(AGENT_SECRET, expires_at);
     assert_eq!(login(&state, PEER, &known).await, StatusCode::OK);
