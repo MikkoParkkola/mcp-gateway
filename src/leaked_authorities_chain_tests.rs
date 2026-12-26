@@ -11,7 +11,6 @@ use rustls::RootCertStore;
 use rustls::client::WebPkiServerVerifier;
 use rustls::pki_types::ServerName;
 use rustls::pki_types::pem::PemObject as _;
-use x509_parser::prelude::{FromDer as _, X509Certificate};
 
 use super::*;
 
@@ -308,6 +307,10 @@ fn a_good_server_passes_macos_and_the_check() {
 }
 
 /// One domain's list: each certificate by a number, and whether it is a root.
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the type `trusted` takes, where a domain can also fail"
+)]
 fn lists(entries: &[(u8, bool)]) -> Listed {
     Ok(entries
         .iter()

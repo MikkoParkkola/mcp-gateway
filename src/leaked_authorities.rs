@@ -246,7 +246,9 @@ fn vouches_for_servers(root: &StoreRoot, now: UnixTime) -> bool {
 }
 
 /// The Windows stores as they are now with the caller's `extra` roots, and
-/// `sent`, both without the certificates Windows holds as disallowed.
+/// `sent`, both without the certificates Windows holds as disallowed. The
+/// user's stores opened here also show what the machine's hold:
+/// <https://learn.microsoft.com/en-us/windows-hardware/drivers/install/local-machine-and-current-user-certificate-stores>
 ///
 /// Known limit: only whole certificates in that store count. A trust list in it
 /// holds hashes, which the library does not read; those are left to the
