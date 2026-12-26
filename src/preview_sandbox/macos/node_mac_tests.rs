@@ -171,7 +171,7 @@ fn a_kegs_own_npmrc_is_unreadable_in_the_store_and_through_opt() {
     let keg = formula.path().join("1.0.0");
     let etc = keg.join("etc");
     fs::create_dir_all(&etc).expect("the keg's etc");
-    fs::write(etc.join("npmrc"), "//registry.example/:_authToken=made-up\n").expect("npmrc");
+    fs::write(etc.join("npmrc"), "_authToken=made-up\n").expect("npmrc");
     fs::write(etc.join("other"), "plain\n").expect("a file beside it");
     let opt = tempfile::tempdir_in("/opt/homebrew/opt").expect("a folder under opt");
     let link = opt.path().join("formula");
