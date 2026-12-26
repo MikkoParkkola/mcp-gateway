@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use super::super::home::{ImageDisk, Mount, PreviewDir, Unheld};
-use super::{Binding, Hdiutil, PLAIN_PAUSE, POLL, bound_within};
+use super::{Binding, Hdiutil, POLL, bound_within};
 
 /// What the system lists for `image`. An attach whose tool was killed can
 /// still finish, and the listing can lack a new image for a moment, so "not
@@ -27,7 +27,7 @@ pub(super) fn listed_by(
         if Instant::now() >= end {
             return Binding::Unknown;
         }
-        std::thread::sleep(PLAIN_PAUSE);
+        std::thread::sleep(tool.pause);
     }
 }
 

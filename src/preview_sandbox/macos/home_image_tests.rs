@@ -49,6 +49,7 @@ fn fake(base: &Path, script: &str) -> Hdiutil {
         detach: Duration::from_secs(1),
         forced: Duration::from_secs(1),
         info: Duration::from_secs(5),
+        pause: Duration::from_secs(1),
         chmod: PathBuf::from("/bin/sh"),
         ls: PathBuf::from("/bin/sh"),
         reserve: 0,

@@ -55,6 +55,7 @@ fn logging(base: &Path, listing: &str, rest: &str) -> (Hdiutil, PathBuf) {
         detach: Duration::from_secs(2),
         forced: Duration::from_secs(2),
         info: Duration::from_secs(2),
+        pause: Duration::from_millis(50),
         chmod: PathBuf::from("/bin/sh"),
         ls: PathBuf::from("/bin/sh"),
         reserve: 0,

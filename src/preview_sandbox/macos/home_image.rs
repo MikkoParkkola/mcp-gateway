@@ -32,6 +32,8 @@ pub(crate) struct Hdiutil {
     /// The deadline of each listing step: `hdiutil info`, and the root's
     /// `chmod` and `ls`.
     pub(crate) info: Duration,
+    /// The pause before a step that was refused is tried again.
+    pub(crate) pause: Duration,
     /// The root's ACL steps, by absolute path (`/bin/chmod`, `/bin/ls`);
     /// `lead` comes before their arguments too.
     pub(crate) chmod: PathBuf,
@@ -59,6 +61,7 @@ impl Hdiutil {
             detach: Duration::from_secs(10),
             forced: Duration::from_secs(5),
             info: Duration::from_secs(10),
+            pause: Duration::from_secs(1),
             chmod: PathBuf::from("/bin/chmod"),
             ls: PathBuf::from("/bin/ls"),
             reserve: RESERVE_BYTES,
@@ -509,83 +512,15 @@ impl Image {
     }
 }
 
-/// Create the 1 GiB sparse APFS image file at `image`.
-fn create(tool: &Hdiutil, image: &std::path::Path) -> Ran {
-    let size: [&std::ffi::OsStr; 4] = [
-        "-size".as_ref(),
-        "1g".as_ref(),
-        "-type".as_ref(),
-        "SPARSE".as_ref(),
-    ];
-    let fs: [&std::ffi::OsStr; 4] = [
-        "-fs".as_ref(),
-        "APFS".as_ref(),
-        "-volname".as_ref(),
-        "mcp-preview".as_ref(),
-    ];
-    let mut args: Vec<&std::ffi::OsStr> = vec!["create".as_ref(), "-quiet".as_ref()];
-    args.extend(size);
-    args.extend(fs);
-    args.push(image.as_os_str());
-    tool.run(&args, tool.create)
-}
+/// Making the image, and settling a failed make.
+#[path = "home_make.rs"]
+mod make;
+pub(crate) use make::make_home;
+use make::{Settle, create, settle};
 
-/// How often a failed make's cleanup tries its plain detach, and the pause
-/// between tries: a volume mounted a moment ago can still be busy.
+/// How often a failed make's cleanup tries its plain detach: a volume mounted
+/// a moment ago can still be busy.
 const PLAIN_TRIES: u32 = 3;
-const PLAIN_PAUSE: Duration = Duration::from_secs(1);
-
-/// What a failed make leaves to settle.
-#[derive(Clone, Copy, Debug)]
-enum Settle {
-    /// No attach was tried: the never-attached evidence decides.
-    Unattached,
-    /// The create failed. `hdiutil` attaches the image itself to format it,
-    /// and can remove the file and leave the disk attached ("Resource busy",
-    /// macOS 26.7.3: 8 of 8 failed creates).
-    Created,
-    /// An attach was tried and may have mounted something.
-    Attached,
-}
-
-/// After a failed make. Before any attach, the never-attached evidence
-/// decides. After one, a fresh binding is read: only when it lists our image
-/// exactly once, at our mount point or attached with no mount, is that entry's
-/// disk detached, plainly and never forced; teardown then follows only with
-/// evidence that nothing holds the image. After a failed create, reads that
-/// keep listing the image nowhere ([`listed_by`]) are evidence too. Otherwise
-/// nothing is touched and the directory is named at WARN.
-fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
-    let evidence = match what {
-        Settle::Unattached => Unheld::never_attached(dir),
-        Settle::Created | Settle::Attached => {
-            let settled = Instant::now() + tool.info * u32::from(matches!(what, Settle::Created));
-            let listed = listed_by(tool, &dir.image_path(), settled, settled + tool.info);
-            match listed.ours_here_or_unmounted(&dir.mount_path()) {
-                Some(one) => {
-                    let disk = ImageDisk::from_binding(one);
-                    let (_, refused) = plain_tries(tool, dir, &disk, Instant::now() + tool.detach);
-                    let evidence = gone(tool, dir, &disk, Instant::now() + tool.info);
-                    if let Err(held) = &evidence {
-                        // No disk number: one can be reused, and a user who
-                        // detached by it could detach something else.
-                        tracing::warn!(
-                            image = %dir.image_path().display(),
-                            mount = %dir.mount_path().display(),
-                            held,
-                            hdiutil = %refused.as_deref().unwrap_or(""),
-                            "a refused preview home image may still be attached; find its current disk with hdiutil info and detach that before removing its folder"
-                        );
-                    }
-                    evidence.ok()
-                }
-                None if matches!(what, Settle::Created) => Unheld::nothing_held(dir, &listed),
-                None => None,
-            }
-        }
-    };
-    finish(dir, evidence);
-}
 
 /// How the plain tries ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -618,8 +553,8 @@ fn plain_tries(
     // A caller with less time left (the leftover cleaner) cuts it to `until`.
     let end = until.min(Instant::now() + tool.detach);
     let past = || Instant::now() >= end;
-    let pause =
-        || std::thread::sleep(PLAIN_PAUSE.min(end.saturating_duration_since(Instant::now())));
+    let left = || end.saturating_duration_since(Instant::now());
+    let pause = || std::thread::sleep(tool.pause.min(left()));
     let mut said: Option<String> = None;
     let mut ended = Plain::NotTried;
     let mut tries = 0;
@@ -725,7 +660,7 @@ fn detach_disk(
         if left.is_zero() {
             return (Detached::Failed, said);
         }
-        std::thread::sleep(PLAIN_PAUSE.min(left));
+        std::thread::sleep(tool.pause.min(left));
     }
 }
 
