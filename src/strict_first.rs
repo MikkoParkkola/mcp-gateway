@@ -586,7 +586,8 @@ pub(crate) fn repeat() -> reqwest::retry::Builder {
 }
 
 fn found_old_host(error: &(dyn StdError + 'static)) -> bool {
-    std::iter::successors(Some(error), |&error| error.source()).any(|error| error.is::<OldHost>())
+    std::iter::successors(Some(error), |&error| error.source())
+        .any(<dyn StdError + 'static>::is::<OldHost>)
 }
 
 // ── WebSocket ────────────────────────────────────────────────────────────────
@@ -602,11 +603,11 @@ pub(crate) struct WebSocketTls {
 static WEB_SOCKET: LazyLock<Result<WebSocketTls, rustls::Error>> = LazyLock::new(|| {
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    WebSocketTls::new(roots, Arc::clone(Hosts::shared()))
+    WebSocketTls::new(&roots, Arc::clone(Hosts::shared()))
 });
 
 impl WebSocketTls {
-    fn new(roots: RootCertStore, hosts: Arc<Hosts>) -> Result<Self, rustls::Error> {
+    fn new(roots: &RootCertStore, hosts: Arc<Hosts>) -> Result<Self, rustls::Error> {
         let config = |groups: Vec<&'static dyn SupportedKxGroup>,
                       versions: &[&'static SupportedProtocolVersion]| {
             let provider = rustls::crypto::CryptoProvider {
