@@ -246,6 +246,7 @@ impl OAuthClient {
         // what a name resolves to.
         crate::security::ssrf::validate_url_not_ssrf(endpoint)?;
         crate::security::ssrf::pinned_client_builder()
+            .map_err(|e| Error::OAuth(format!("Failed to create OAuth HTTP client: {e}")))?
             .timeout(REVOKE_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .https_only(true)
