@@ -261,10 +261,6 @@ jobs:
       - name: With the test door
         if: ${{ !cancelled() && steps.control.outcome == 'success' }}
         run: cargo check --keep-going --lib --bins --examples --features sandbox-fixtures
-      # Built and listed, not run, by the real macOS job's own command.
-      - name: The library's tests, part 5
-        if: ${{ !cancelled() && steps.control.outcome == 'success' }}
-        run: bash scripts/ci/lib-parts.sh export 5 "$RUNNER_TEMP/parts"
       # A denied warning in the library stops the binaries and examples from
       # being checked at all; listed only, every target shows its own.
       - name: Every finding, when one was denied
