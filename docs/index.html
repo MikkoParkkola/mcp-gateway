@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MCP Gateway: unlimited MCP tools at one fixed context cost</title>
-<meta name="description" content="A single Rust binary between your AI client and all of its tools. Connect any number of MCP servers and REST APIs; the agent sees a compact set of 11 tools and finds the rest on demand.">
+<meta name="description" content="A single Rust binary between your AI client and all of its tools. Connect any number of MCP servers and REST APIs; the agent sees a compact set of at most 11 tools and finds the rest on demand.">
 <link rel="canonical" href="https://mikkoparkkola.github.io/mcp-gateway/">
 <link rel="icon" href="site/mark.svg" type="image/svg+xml">
 <meta property="og:title" content="MCP Gateway: unlimited MCP tools at one fixed context cost">
@@ -49,7 +49,7 @@
   <section class="hero">
     <p class="plate">MCP Gateway</p>
     <h1>Unlimited MCP servers, tools and APIs. One fixed context cost.</h1>
-    <p class="lede">Plug every tool you own into Claude, Cursor, Codex or any MCP client. MCP Gateway is a single Rust binary that sits between an AI client and all of its tools. The agent sees a compact set of meta-tools (11 in the default setup) instead of hundreds of tool definitions, and finds and calls the right backend tool when it needs it.</p>
+    <p class="lede">Plug every tool you own into Claude, Cursor, Codex or any MCP client. MCP Gateway is a single Rust binary that sits between an AI client and all of its tools. The agent sees a compact set of meta-tools (at most 11 in the default setup) instead of hundreds of tool definitions, and finds and calls the right backend tool when it needs it.</p>
     <div class="actions">
       <a class="btn primary" href="#install">Install</a>
       <a class="btn" href="https://github.com/MikkoParkkola/mcp-gateway">View on GitHub</a>
@@ -86,7 +86,7 @@
   <section id="why">
     <h2>Why use it</h2>
     <div class="grid wide">
-      <article><h3>One fixed context cost</h3><p>The client loads the same 11 tools in the default setup, whether you connect three servers or three hundred.</p></article>
+      <article><h3>One fixed context cost</h3><p>The client loads at most 11 tools in the default setup, whether you connect three servers or three hundred.</p></article>
       <article><h3>One place for every server and API</h3><p>One command imports the MCP servers you already use. 140+ REST capabilities, such as GitHub and Stripe, are built in.</p></article>
       <article><h3>Old and new MCP versions</h3><p>Clients and servers on different MCP versions, from 2024-11-05 to 2026-07-28, can make ordinary tool calls to each other.</p></article>
       <article><h3>Security in the path</h3><p>A firewall checks requests and responses, and access rules decide which caller sees which tools.</p></article>
@@ -129,7 +129,7 @@
         <h3>Find and call</h3>
         <ul>
           <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/README.md#meta-tools">One search</a> across every connected server and API</li>
-          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/TASKS.md">Long-running calls</a> continue in the background as tasks</li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/TASKS.md">Long-running calls</a> can continue in the background as tasks, when the client asks for it</li>
           <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/PROTOCOL_COMPATIBILITY.md">Version bridging</a> between older and newer MCP clients and servers</li>
           <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/CODE_MODE.md">Code Mode</a> shows two tools instead of 11 <span class="tag">opt-in</span></li>
         </ul>
