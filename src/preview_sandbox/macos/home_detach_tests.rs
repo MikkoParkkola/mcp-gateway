@@ -48,8 +48,9 @@ fn a_teardown_detach_refused_once_succeeds_on_a_later_plain_try() {
 }
 
 #[test]
-fn a_teardown_detach_refused_every_time_fails_after_three_plain_tries() {
-    let (_temp, dir, tool, log) = unmounted_detach(99);
+fn a_teardown_detach_refused_every_time_fails_once_its_budget_is_used_up() {
+    let (_temp, dir, mut tool, log) = unmounted_detach(999);
+    tool.detach = Duration::from_secs(4);
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let volume = PathBuf::from("/dev/disk9876540s1");
     let started = std::time::Instant::now();
@@ -57,7 +58,7 @@ fn a_teardown_detach_refused_every_time_fails_after_three_plain_tries() {
     let elapsed = started.elapsed();
     let tries = detaches(&log);
     assert_eq!(detached, Detached::Failed, "{:?}", calls(&log));
-    assert_eq!(tries.len(), 3, "three plain tries: {tries:?}");
+    assert!(tries.len() > 3, "tries for as long as it lasts: {tries:?}");
     // Not mounted here: the forced detach is not ours to use.
     assert!(tries.iter().all(|t| !t.contains("-force")), "never forced");
     assert!(
@@ -126,7 +127,7 @@ fn an_image_a_failed_create_left_attached_is_detached() {
     let path = dir.path().to_path_buf();
     let made = super::super::Image::make(&tool, dir);
     assert!(made.is_err(), "the create failed");
-    assert_eq!(detaches(&log), ["detach -quiet /dev/disk987654"]);
+    assert_eq!(detaches(&log), ["detach /dev/disk987654"]);
     assert!(!path.exists(), "then the folder goes: {:?}", calls(&log));
 }
 
@@ -157,7 +158,7 @@ fn an_image_a_failed_create_left_is_detached_when_listed_only_later() {
     let path = dir.path().to_path_buf();
     let made = super::super::Image::make(&tool, dir);
     assert!(made.is_err(), "the create failed");
-    assert_eq!(detaches(&log), ["detach -quiet /dev/disk987654"]);
+    assert_eq!(detaches(&log), ["detach /dev/disk987654"]);
     assert!(!path.exists(), "then the folder goes: {:?}", calls(&log));
 }
 
@@ -165,14 +166,15 @@ fn an_image_a_failed_create_left_is_detached_when_listed_only_later() {
 /// run finds it, and the warning says why.
 #[test]
 fn an_image_a_failed_create_left_attached_and_busy_is_kept_and_named() {
-    let (_temp, dir, tool, log) =
+    let (_temp, dir, mut tool, log) =
         failed_create("echo 'hdiutil: detach failed - Resource busy' >&2; exit 16");
+    tool.detach = Duration::from_secs(4);
     let path = dir.path().to_path_buf();
     let (made, warnings) =
         crate::test_log_capture::capture_warnings(|| super::super::Image::make(&tool, dir));
     assert!(made.is_err(), "the create failed");
     let tries = detaches(&log);
-    assert_eq!(tries.len(), 3, "three plain tries: {tries:?}");
+    assert!(tries.len() > 3, "tries for as long as it lasts: {tries:?}");
     assert!(tries.iter().all(|t| !t.contains("-force")), "never forced");
     assert!(path.is_dir(), "the folder stays for the next run");
     let line = warnings
@@ -275,11 +277,11 @@ fn an_unreadable_listing_is_asked_again_before_any_detach() {
     assert_eq!(detached, Detached::Plain, "{:?}", calls(&log));
     assert_eq!(
         calls(&log),
-        [
-            "info -plist",
-            "info -plist",
-            "detach -quiet /dev/disk987654"
-        ],
+        ["info -plist", "info -plist", "detach /dev/disk987654"],
         "two reads, then one plain detach"
     );
 }
+
+/// The rows on a tool that says "Resource busy".
+#[path = "home_busy_tests.rs"]
+mod busy_tests;
