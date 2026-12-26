@@ -377,6 +377,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                     commands::confirm::Consent::from_flag(yes || force),
                     commands::config_write::RewriteMode::from_dry_run(dry_run),
                 )
+                .await
             }
             #[cfg(not(feature = "webui"))]
             {

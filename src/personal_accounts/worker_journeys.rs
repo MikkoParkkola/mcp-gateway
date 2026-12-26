@@ -91,6 +91,12 @@ pub(crate) trait JourneyService: Send + Sync {
 
     /// `GET /accounts/v1/callback` (design §6.2): admit, exchange, commit.
     async fn callback(&self, request: CallbackRequest) -> CallbackOutcome;
+
+    /// Whether any account holds token material that may be Google's. A store
+    /// that cannot answer counts as holding: that only withholds a revoke.
+    async fn google_held(&self) -> bool {
+        true
+    }
 }
 
 #[async_trait::async_trait]
@@ -199,6 +205,13 @@ where
 
     async fn callback(&self, request: CallbackRequest) -> CallbackOutcome {
         self.complete_callback(request).await
+    }
+
+    async fn google_held(&self) -> bool {
+        let answered = self
+            .offload(|service| Ok(service.store().google_grant_held()))
+            .await;
+        !matches!(answered, Ok(Ok(false)))
     }
 }
 

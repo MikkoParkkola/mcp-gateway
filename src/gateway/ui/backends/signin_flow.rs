@@ -10,6 +10,7 @@ use axum::http::StatusCode;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
+use super::ending::google_elsewhere;
 use crate::backend::Backend;
 use crate::backend::sign_in_flow::{Flow, Outcome, Phase};
 use crate::gateway::auth::AuthenticatedClient;
@@ -338,12 +339,16 @@ impl Run {
             return lead.end(Some(&self.cancelled()));
         };
         let cancel = lead.cancel_token().clone();
+        let mut unsaved = None;
         let end = tokio::select! {
             biased;
             decided = &mut outcome => decided,
             () = cancel.cancelled() => match self.take_flow() {
                 // Still in the slot: nobody decided, the backend did.
-                Some(_) => Ok(Outcome::Cancelled),
+                Some(flow) => {
+                    unsaved = flow.grant;
+                    Ok(Outcome::Cancelled)
+                }
                 // A confirm took it: its commit runs to completion, so wait
                 // for the outcome it reaches.
                 None => outcome.await,
@@ -367,6 +372,12 @@ impl Run {
             }
         };
         self.finish(lead, end);
+        // A stop or removal of the server ended a sign-in the person had
+        // already approved: after the gate is free, end it at the provider.
+        if let Some(grant) = unsaved {
+            let google = google_elsewhere(&self.state, &self.backend.name).await;
+            self.client.end_unsaved(grant.into_token(), google).await;
+        }
     }
 
     /// End the login with what the decision was: success only after a
@@ -555,7 +566,7 @@ pub(super) async fn decide(
         Err(refused) => return refused,
     };
     let Taken {
-        grant,
+        mut grant,
         generation,
         until,
         outcome,
@@ -570,6 +581,8 @@ pub(super) async fn decide(
     // it), so the save takes a token nothing cancels, and ends at the flow's
     // own `until`.
     let never = tokio_util::sync::CancellationToken::new();
+    // Used only if the server was removed meanwhile and the save is refused.
+    grant.google = google_elsewhere(state, &backend.name).await;
     let saved = client.save_confirmed(grant, &never, until).await;
     let ok = saved.is_ok();
     if ok {

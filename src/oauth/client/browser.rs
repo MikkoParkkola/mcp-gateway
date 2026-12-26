@@ -85,6 +85,13 @@ pub(super) fn announce_on_stderr(url: &str) {
     announce_to(&mut std::io::stderr(), url);
 }
 
+/// Tell the person at the terminal one sentence, on stderr for the same reason.
+/// A failed write is ignored as in [`announce_to`].
+pub(super) fn tell_on_stderr(sentence: &str) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr(), "{sentence}");
+}
+
 /// Write the prompt to `out`. A failed write is not an error the login can act
 /// on, so it is ignored, as `eprintln!` ignores it.
 pub(super) fn announce_to(out: &mut impl std::io::Write, url: &str) {

@@ -50,7 +50,10 @@ pub(crate) use consent_identity::ConsentIdentity;
 
 pub(crate) use http::GatewayProviderHttp;
 // For `revoke`, the one caller outside this module of the RFC 7009 half.
-pub(in crate::personal_accounts) use grant_flow::{ProviderRevocation, TokenTypeHint};
+pub(in crate::personal_accounts) use grant_flow::{
+    ProviderRevocation, TokenTypeHint, revoke_tokens,
+};
+pub(in crate::personal_accounts) use http::post_form;
 
 #[cfg(tp5)]
 #[cfg(test)]
